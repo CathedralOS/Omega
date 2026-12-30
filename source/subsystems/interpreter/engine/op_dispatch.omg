@@ -21,6 +21,76 @@ use {psi_declaration_encoding}/tags.omg;
 use {psi_declaration_encoding}/wire.omg;
 use memory/storage.omg;
 use instructions/values.omg as scalar_values;
+use instructions/wide_values.omg;
+
+machine exec_integer_cast_vm(
+    interpreter: @mutable |storage|::InterpreterState,
+    operand: |scalar_values|::ScalarVal,
+    target_type: |places|::ScalarTypeWire,
+    widen_only: bool8,
+    qualifications: u64
+) -> |scalar_values|::ArithResult {
+    let target_sign: u8 = target_type.sub_tag;
+    let target_width: u16 = target_type.width_bits;
+    let target_compact: bool8 = |scalar_values|::is_supported_int_carrier(target_sign, target_width);
+    let target_wide: bool8 = |scalar_values|::is_wide_only_int_carrier(target_sign, target_width);
+    let use_wide: bool8 = operand.tag == |scalar_values|::VAL_WIDE_INT || target_wide;
+    let outcome: |scalar_values|::ArithResult = match {
+        target_type.tag != |places|::SCALAR_INTEGER -> |scalar_values|::ArithResult {
+                status: |scalar_values|::ARITH_ERR,
+                val: |scalar_values|::zero_val()
+            },
+        operand.tag != |scalar_values|::VAL_INT && operand.tag != |scalar_values|::VAL_WIDE_INT ->
+            |scalar_values|::ArithResult {
+                status: |scalar_values|::ARITH_ERR,
+                val: |scalar_values|::zero_val()
+            },
+        !target_compact && !target_wide -> |scalar_values|::ArithResult {
+                status: |scalar_values|::ARITH_UNAVAILABLE,
+                val: |scalar_values|::zero_val()
+            },
+        !use_wide -> {
+            let allow: bool8 = match widen_only {
+                true -> |wide_values|::wide_can_widen_to(operand.sign, operand.width_bits, target_sign, target_width),
+                false -> |wide_values|::wide_can_exact_cast_to(operand.sign, target_sign)
+            };
+            match allow {
+                false -> |scalar_values|::ArithResult {
+                        status: |scalar_values|::ARITH_ERR,
+                        val: |scalar_values|::zero_val()
+                    },
+                true -> {
+                    let cv: |scalar_values|::ArithResult = |scalar_values|::int_convert_exact(operand, target_sign, target_width);
+                    match cv.status == |scalar_values|::ARITH_OK {
+                        true ->
+                            |scalar_values|::ArithResult {
+                                status: |scalar_values|::ARITH_OK,
+                                val: |scalar_values|::with_qualifications(cv.val, qualifications)
+                            },
+                        false -> cv
+                    }
+                }
+            }
+        },
+        _ -> {
+            let resolved: |wide_values|::WideArithResult = |storage|::wide_resolve_val(@($interpreter), operand);
+            match resolved.status == |scalar_values|::ARITH_OK {
+                false -> |scalar_values|::ArithResult { status: resolved.status, val: |scalar_values|::zero_val() },
+                true -> {
+                    let converted: |wide_values|::WideArithResult = match widen_only {
+                        true -> |wide_values|::wide_widen(resolved.val, target_sign, target_width),
+                        false -> |wide_values|::wide_convert_exact(resolved.val, target_sign, target_width)
+                    };
+                    match converted.status == |scalar_values|::ARITH_OK {
+                        false -> |scalar_values|::ArithResult { status: converted.status, val: |scalar_values|::zero_val() },
+                        true -> |storage|::wide_intern_val(interpreter, converted.val, qualifications)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
 
 machine exec_math_binary_primitive(
     interpreter: @mutable |storage|::InterpreterState,
@@ -32,10 +102,15 @@ machine exec_math_binary_primitive(
     qualifications: u64
 ) -> |engine|::OpOutcome {
     let sign: u8 = scalar_result_type.sub_tag;
-    let outcome: |engine|::OpOutcome = match !|scalar_values|::is_supported_int_carrier(sign, scalar_result_type.width_bits) {
-        true -> |engine|::yield_op(|engine|::RunEvent::Unavailable),
-        false -> {
-            let width: u16 = |scalar_values|::effective_width(sign, scalar_result_type.width_bits);
+    let width_raw: u16 = scalar_result_type.width_bits;
+    let result_compact: bool8 = |scalar_values|::is_supported_int_carrier(sign, width_raw);
+    let result_wide: bool8 = |scalar_values|::is_wide_only_int_carrier(sign, width_raw);
+    let use_wide: bool8 = left.tag == |scalar_values|::VAL_WIDE_INT || right.tag == |scalar_values|::VAL_WIDE_INT || result_wide;
+    let outcome: |engine|::OpOutcome = match {
+        scalar_result_type.tag != |places|::SCALAR_INTEGER -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 30u8 }),
+        !result_compact && !result_wide -> |engine|::yield_op(|engine|::RunEvent::Unavailable),
+        !use_wide -> {
+            let width: u16 = |scalar_values|::effective_width(sign, width_raw);
             let ar: |scalar_values|::ArithResult = match prim {
                 1u8 -> |scalar_values|::int_add(left, right, sign, width, 2u8),
                 2u8 -> |scalar_values|::int_sub(left, right, sign, width, 2u8),
@@ -52,6 +127,43 @@ machine exec_math_binary_primitive(
             match {
                 ar.status == |scalar_values|::ARITH_OK ->
                     match |storage|::frame_set_scalar(interpreter, scalar_result_id, |scalar_values|::with_qualifications(ar.val, qualifications)) {
+                        true -> |engine|::cont_op(),
+                        false -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 29u8 })
+                    },
+                ar.status == |scalar_values|::ARITH_TRAP -> |engine|::yield_op(|engine|::RunEvent::Crashed { cause: 1u8 }),
+                ar.status == |scalar_values|::ARITH_UNAVAILABLE -> |engine|::yield_op(|engine|::RunEvent::Unavailable),
+                _ -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 30u8 })
+            }
+        },
+        _ -> {
+            let lw: |wide_values|::WideArithResult = |storage|::wide_resolve_val(@($interpreter), left);
+            let rw: |wide_values|::WideArithResult = |storage|::wide_resolve_val(@($interpreter), right);
+            let ar: |scalar_values|::ArithResult = match {
+                lw.status != |scalar_values|::ARITH_OK -> |scalar_values|::ArithResult { status: lw.status, val: |scalar_values|::zero_val() },
+                rw.status != |scalar_values|::ARITH_OK -> |scalar_values|::ArithResult { status: rw.status, val: |scalar_values|::zero_val() },
+                _ -> {
+                    let wr: |wide_values|::WideArithResult = match prim {
+                        1u8 -> |wide_values|::wide_add(lw.val, rw.val, sign, width_raw, 2u8),
+                        2u8 -> |wide_values|::wide_sub(lw.val, rw.val, sign, width_raw, 2u8),
+                        3u8 -> |wide_values|::wide_mul(lw.val, rw.val, sign, width_raw, 2u8),
+                        4u8 -> |wide_values|::wide_divrem(lw.val, rw.val, sign, width_raw, false, 2u8),
+                        5u8 -> |wide_values|::wide_divrem(lw.val, rw.val, sign, width_raw, true, 2u8),
+                        6u8 -> |wide_values|::wide_shift(lw.val, rw.val, sign, width_raw, false, false),
+                        7u8 -> |wide_values|::wide_shift(lw.val, rw.val, sign, width_raw, true, false),
+                        _ -> |wide_values|::WideArithResult {
+                                status: |scalar_values|::ARITH_ERR,
+                                val: |wide_values|::wide_zero(0u8, 0u16)
+                            }
+                    };
+                    match wr.status == |scalar_values|::ARITH_OK {
+                        false -> |scalar_values|::ArithResult { status: wr.status, val: |scalar_values|::zero_val() },
+                        true -> |storage|::wide_intern_val(interpreter, wr.val, qualifications)
+                    }
+                }
+            };
+            match {
+                ar.status == |scalar_values|::ARITH_OK ->
+                    match |storage|::frame_set_scalar(interpreter, scalar_result_id, ar.val) {
                         true -> |engine|::cont_op(),
                         false -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 29u8 })
                     },
@@ -96,23 +208,53 @@ machine exec_op_payload(
         1u8 -> {
             let st_r: |wire|::ReadU8Result = |wire|::read_u8(reader, semantic);
             match {
-                st_r.status != |codec|::CODEC_OK || !has_scalar_result -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 10u8 }),
+                st_r.status != |codec|::CODEC_OK || !has_scalar_result || scalar_result_type.tag != |places|::SCALAR_INTEGER ->
+                    |engine|::yield_op(|engine|::RunEvent::Malformed { code: 10u8 }),
                 !|scalar_values|::is_supported_scalar_type(scalar_result_type) -> |engine|::yield_op(|engine|::RunEvent::Unavailable),
                 st_r.value != 1u8 && st_r.value != 2u8 -> |engine|::yield_op(|engine|::RunEvent::Unavailable),
                 _ -> {
                     let raw: |scalar_values|::ScalarVal = |indexing|::read_u128_le(reader, semantic);
                     match raw.tag == |scalar_values|::VAL_INT {
                         false -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 10u8 }),
-                        true -> {
-                            let entry_value: |scalar_values|::ScalarVal = |scalar_values|::with_qualifications(
-                                |scalar_values|::int_val_from_type(scalar_result_type, raw.lo, raw.hi),
-                                site.scalar.qualifications
-                            );
-                            match entry_value.tag == |scalar_values|::VAL_INT && |storage|::frame_set_scalar(interpreter, scalar_result_id, entry_value) {
-                                true -> |engine|::cont_op(),
-                                false -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 11u8 })
+                        true ->
+                            match |scalar_values|::is_wide_only_int_carrier(scalar_result_type.sub_tag, scalar_result_type.width_bits) {
+                                false -> {
+                                    let entry_value: |scalar_values|::ScalarVal = |scalar_values|::with_qualifications(
+                                        |scalar_values|::int_val_from_type(scalar_result_type, raw.lo, raw.hi),
+                                        site.scalar.qualifications
+                                    );
+                                    match entry_value.tag == |scalar_values|::VAL_INT && |storage|::frame_set_scalar(interpreter, scalar_result_id, entry_value) {
+                                        true -> |engine|::cont_op(),
+                                        false -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 11u8 })
+                                    }
+                                },
+                                true -> {
+                                    let made: |wide_values|::WideArithResult = |wide_values|::wide_from_i128_u128(
+                                        scalar_result_type.sub_tag,
+                                        scalar_result_type.width_bits,
+                                        st_r.value == 1u8,
+                                        raw.lo,
+                                        raw.hi
+                                    );
+                                    match {
+                                        made.status == |scalar_values|::ARITH_UNAVAILABLE -> |engine|::yield_op(|engine|::RunEvent::Unavailable),
+                                        made.status != |scalar_values|::ARITH_OK -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 11u8 }),
+                                        _ -> {
+                                            let interned: |scalar_values|::ArithResult = |storage|::wide_intern_val(
+                                                interpreter,
+                                                made.val,
+                                                site.scalar.qualifications
+                                            );
+                                            match {
+                                                interned.status == |scalar_values|::ARITH_UNAVAILABLE -> |engine|::yield_op(|engine|::RunEvent::Unavailable),
+                                                interned.status == |scalar_values|::ARITH_OK && |storage|::frame_set_scalar(interpreter, scalar_result_id, interned.val) ->
+                                                    |engine|::cont_op(),
+                                                _ -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 11u8 })
+                                            }
+                                        }
+                                    }
+                                }
                             }
-                        }
                     }
                 }
             }
@@ -150,11 +292,13 @@ machine exec_op_payload(
         19u8 -> {
             let aid: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
             let got: |storage|::ScalarLookupResult = |storage|::frame_get_scalar(interpreter, aid.value);
+            let compact_ok: bool8 = |scalar_values|::is_supported_int_carrier(scalar_result_type.sub_tag, scalar_result_type.width_bits);
+            let wide_ok: bool8 = |scalar_values|::is_wide_only_int_carrier(scalar_result_type.sub_tag, scalar_result_type.width_bits);
             match {
-                aid.status != |codec|::CODEC_OK || !got.found || !has_scalar_result -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 16u8 }),
-                !|scalar_values|::is_supported_int_carrier(scalar_result_type.sub_tag, scalar_result_type.width_bits) ->
-                    |engine|::yield_op(|engine|::RunEvent::Unavailable),
-                _ -> {
+                aid.status != |codec|::CODEC_OK || !got.found || !has_scalar_result || scalar_result_type.tag != |places|::SCALAR_INTEGER ->
+                    |engine|::yield_op(|engine|::RunEvent::Malformed { code: 16u8 }),
+                !compact_ok && !wide_ok -> |engine|::yield_op(|engine|::RunEvent::Unavailable),
+                !wide_ok && got.val.tag != |scalar_values|::VAL_WIDE_INT -> {
                     let width: u16 = |scalar_values|::effective_width(scalar_result_type.sub_tag, scalar_result_type.width_bits);
                     let scalar_value: |scalar_values|::ScalarVal = |scalar_values|::with_qualifications(
                         |scalar_values|::int_bitwise(got.val, got.val, scalar_result_type.sub_tag, width, 3u8),
@@ -163,6 +307,26 @@ machine exec_op_payload(
                     match |storage|::frame_set_scalar(interpreter, scalar_result_id, scalar_value) {
                         true -> |engine|::cont_op(),
                         false -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 17u8 })
+                    }
+                },
+                _ -> {
+                    let resolved: |wide_values|::WideArithResult = |storage|::wide_resolve_val(@($interpreter), got.val);
+                    let wr: |wide_values|::WideArithResult = match resolved.status == |scalar_values|::ARITH_OK {
+                        false -> resolved,
+                        true -> |wide_values|::wide_bitwise(resolved.val, resolved.val, scalar_result_type.sub_tag, scalar_result_type.width_bits, 3u8)
+                    };
+                    match {
+                        wr.status == |scalar_values|::ARITH_UNAVAILABLE -> |engine|::yield_op(|engine|::RunEvent::Unavailable),
+                        wr.status != |scalar_values|::ARITH_OK -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 17u8 }),
+                        _ -> {
+                            let interned: |scalar_values|::ArithResult = |storage|::wide_intern_val(interpreter, wr.val, site.scalar.qualifications);
+                            match {
+                                interned.status == |scalar_values|::ARITH_UNAVAILABLE -> |engine|::yield_op(|engine|::RunEvent::Unavailable),
+                                interned.status == |scalar_values|::ARITH_OK && |storage|::frame_set_scalar(interpreter, scalar_result_id, interned.val) ->
+                                    |engine|::cont_op(),
+                                _ -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 17u8 })
+                            }
+                        }
                     }
                 }
             }
@@ -174,20 +338,12 @@ machine exec_op_payload(
             match aid.status == |codec|::CODEC_OK && got.found && has_scalar_result {
                 false -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 18u8 }),
                 true -> {
-                    let cv: |scalar_values|::ArithResult = |scalar_values|::int_convert_exact(
-                        got.val,
-                        scalar_result_type.sub_tag,
-                        scalar_result_type.width_bits
-                    );
+                    let cv: |scalar_values|::ArithResult = exec_integer_cast_vm(interpreter, got.val, scalar_result_type, true, site.scalar.qualifications);
                     match {
                         cv.status == |scalar_values|::ARITH_UNAVAILABLE -> |engine|::yield_op(|engine|::RunEvent::Unavailable),
                         cv.status != |scalar_values|::ARITH_OK -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 19u8 }),
                         _ ->
-                            match |storage|::frame_set_scalar(
-                                    interpreter,
-                                    scalar_result_id,
-                                    |scalar_values|::with_qualifications(cv.val, site.scalar.qualifications)
-                                ) {
+                            match |storage|::frame_set_scalar(interpreter, scalar_result_id, cv.val) {
                                 true -> |engine|::cont_op(),
                                 false -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 20u8 })
                             }
@@ -207,10 +363,12 @@ machine exec_op_payload(
             match payload_valid {
                 false -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 21u8 }),
                 true -> {
-                    let converted: |scalar_values|::ArithResult = |scalar_values|::int_convert_exact(
+                    let converted: |scalar_values|::ArithResult = exec_integer_cast_vm(
+                        interpreter,
                         operand_lookup.val,
-                        scalar_result_type.sub_tag,
-                        scalar_result_type.width_bits
+                        scalar_result_type,
+                        false,
+                        site.scalar.qualifications
                     );
                     match {
                         converted.status == |scalar_values|::ARITH_UNAVAILABLE -> |engine|::yield_op(|engine|::RunEvent::Unavailable),
@@ -218,11 +376,7 @@ machine exec_op_payload(
                             |engine|::yield_op(|engine|::RunEvent::ScalarObligationViolated { obligation: obligation_id.value }),
                         converted.status != |scalar_values|::ARITH_OK -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 22u8 }),
                         _ ->
-                            match |storage|::frame_set_scalar(
-                                    interpreter,
-                                    scalar_result_id,
-                                    |scalar_values|::with_qualifications(converted.val, site.scalar.qualifications)
-                                ) {
+                            match |storage|::frame_set_scalar(interpreter, scalar_result_id, converted.val) {
                                 true -> |engine|::cont_op(),
                                 false -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 23u8 })
                             }
@@ -243,18 +397,16 @@ machine exec_op_payload(
                             match aid.status == |codec|::CODEC_OK && got.found {
                                 false -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 25u8 }),
                                 true -> {
-                                    let cv: |scalar_values|::ArithResult = |scalar_values|::int_convert_exact(
+                                    let cv: |scalar_values|::ArithResult = exec_integer_cast_vm(
+                                        interpreter,
                                         got.val,
-                                        scalar_result_type.sub_tag,
-                                        scalar_result_type.width_bits
+                                        scalar_result_type,
+                                        false,
+                                        site.scalar.qualifications
                                     );
                                     match {
                                         cv.status == |scalar_values|::ARITH_OK ->
-                                            match |storage|::frame_set_scalar(
-                                                    interpreter,
-                                                    scalar_result_id,
-                                                    |scalar_values|::with_qualifications(cv.val, site.scalar.qualifications)
-                                                ) {
+                                            match |storage|::frame_set_scalar(interpreter, scalar_result_id, cv.val) {
                                                 true -> |engine|::cont_op(),
                                                 false -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 26u8 })
                                             },
@@ -1263,18 +1415,21 @@ machine exec_op_payload(
                     };
                     let left_lookup: |storage|::ScalarLookupResult = |storage|::frame_get_scalar(interpreter, left_argument.value);
                     let right_lookup: |storage|::ScalarLookupResult = |storage|::frame_get_scalar(interpreter, right_argument.value);
-                    let obligation_operands_ok: bool8 = !has_obligation || (scalar_result_type.tag == |places|::SCALAR_INTEGER && left_lookup.val.tag == |scalar_values|::VAL_INT
-                        && right_lookup.val.tag == |scalar_values|::VAL_INT);
+                    let left_is_int: bool8 = left_lookup.val.tag == |scalar_values|::VAL_INT || left_lookup.val.tag == |scalar_values|::VAL_WIDE_INT;
+                    let right_is_int: bool8 = right_lookup.val.tag == |scalar_values|::VAL_INT || right_lookup.val.tag == |scalar_values|::VAL_WIDE_INT;
+                    let obligation_operands_ok: bool8 = !has_obligation || (scalar_result_type.tag == |places|::SCALAR_INTEGER && left_is_int && right_is_int);
                     let payload_valid: bool8 = obligation_id.status == |codec|::CODEC_OK && reader.offset == site.payload_end && left_lookup.found
                         && right_lookup.found && has_scalar_result && obligation_operands_ok;
                     match payload_valid {
                         false -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 75u8 }),
                         true -> {
-                            let arith_result: |scalar_values|::ArithResult = |scalar_and_atomic_operations|::exec_scalar_binary_arith(
+                            let arith_result: |scalar_values|::ArithResult = |scalar_and_atomic_operations|::exec_scalar_binary_arith_vm(
+                                interpreter,
                                 tag,
                                 left_lookup.val,
                                 right_lookup.val,
-                                scalar_result_type
+                                scalar_result_type,
+                                site.scalar.qualifications
                             );
                             match {
                                 arith_result.status == |scalar_values|::ARITH_UNAVAILABLE -> |engine|::yield_op(|engine|::RunEvent::Unavailable),
@@ -1282,11 +1437,7 @@ machine exec_op_payload(
                                     |engine|::yield_op(|engine|::RunEvent::ScalarObligationViolated { obligation: obligation_id.value }),
                                 arith_result.status != |scalar_values|::ARITH_OK -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 76u8 }),
                                 _ ->
-                                    match |storage|::frame_set_scalar(
-                                            interpreter,
-                                            scalar_result_id,
-                                            |scalar_values|::with_qualifications(arith_result.val, site.scalar.qualifications)
-                                        ) {
+                                    match |storage|::frame_set_scalar(interpreter, scalar_result_id, arith_result.val) {
                                         true -> |engine|::cont_op(),
                                         false -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 77u8 })
                                     }

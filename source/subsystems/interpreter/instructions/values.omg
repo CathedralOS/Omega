@@ -15,6 +15,7 @@ public const VAL_INT: u8 = 2u8;
 public const VAL_FLOAT32: u8 = 3u8;
 public const VAL_FLOAT64: u8 = 4u8;
 public const VAL_CALLABLE: u8 = 5u8;
+public const VAL_WIDE_INT: u8 = 6u8;
 
 public const ARITH_OK: u8 = 0u8;
 public const ARITH_TRAP: u8 = 1u8;
@@ -184,12 +185,41 @@ public machine is_supported_int_carrier(
     }
 }
 
+public machine is_wide_only_int_carrier(
+    sign: u8,
+    width_bits: u16
+) -> bool8 {
+    transition {
+        sign == |places|::INT_WIRE_SIGNED || sign == |places|::INT_WIRE_UNSIGNED -> width_bits > 128u16 && width_bits <= 1024u16,
+        sign == |places|::INT_WIRE_UNBOUNDED_SIGNED || sign == |places|::INT_WIRE_UNBOUNDED_UNSIGNED -> width_bits == 0u16,
+        _ -> false
+    }
+}
+
+public machine wide_zero_scalar(
+    sign: u8,
+    width_bits: u16
+) -> ScalarVal {
+    let eff_width: u16 = match sign == |places|::INT_WIRE_UNBOUNDED_SIGNED || sign == |places|::INT_WIRE_UNBOUNDED_UNSIGNED {
+        true -> 0u16,
+        false -> width_bits
+    };
+    ScalarVal {
+        tag: VAL_WIDE_INT,
+        sign: sign,
+        width_bits: eff_width,
+        lo: 0u64,
+        hi: 0u64,
+        qualifications: 0u64
+    }
+}
+
 public machine is_supported_scalar_type(
     ty: |places|::ScalarTypeWire
 ) -> bool8 {
     let outcome: bool8 = match {
         ty.tag == |places|::SCALAR_BOOLEAN || ty.tag == |places|::SCALAR_BOOLEAN_BITS -> |places|::boolean_width(ty) != 0u16,
-        ty.tag == |places|::SCALAR_INTEGER -> is_supported_int_carrier(ty.sub_tag, ty.width_bits),
+        ty.tag == |places|::SCALAR_INTEGER -> is_supported_int_carrier(ty.sub_tag, ty.width_bits) || is_wide_only_int_carrier(ty.sub_tag, ty.width_bits),
         ty.tag == |places|::SCALAR_IEEE_FLOAT -> ty.sub_tag == 1u8 || ty.sub_tag == 2u8,
         ty.tag == |places|::SCALAR_CALLABLE -> ty.contract_id != 0u64,
         _ -> false
@@ -220,10 +250,11 @@ public machine scalar_matches_type(
             value.tag == VAL_BOOL && bit_width != 0u16 && value.width_bits == bit_width
         },
         ty.tag == |places|::SCALAR_INTEGER ->
-            value.tag == VAL_INT && is_supported_int_carrier(ty.sub_tag, ty.width_bits) && value.sign == ty.sub_tag && value.width_bits == effective_width(
+            (value.tag == VAL_INT && is_supported_int_carrier(ty.sub_tag, ty.width_bits) && value.sign == ty.sub_tag && value.width_bits == effective_width(
                 ty.sub_tag,
                 ty.width_bits
-            ) && int_fits_in(value, ty.sub_tag, ty.width_bits),
+            ) && int_fits_in(value, ty.sub_tag, ty.width_bits)) || (value.tag == VAL_WIDE_INT && is_wide_only_int_carrier(ty.sub_tag, ty.width_bits)
+                && value.sign == ty.sub_tag && value.width_bits == ty.width_bits),
         ty.tag == |places|::SCALAR_IEEE_FLOAT -> (ty.sub_tag == 1u8 && value.tag == VAL_FLOAT32) || (ty.sub_tag == 2u8 && value.tag == VAL_FLOAT64),
         ty.tag == |places|::SCALAR_CALLABLE -> value.tag == VAL_CALLABLE && ty.contract_id != 0u64 && value.hi == ty.contract_id,
         _ -> false
@@ -1414,9 +1445,12 @@ public machine int_bit_op(
     value: ScalarVal,
     res_ty: |places|::ScalarTypeWire
 ) -> ArithResult {
-    let outcome: ArithResult = match !is_supported_int_carrier(value.sign, value.width_bits) || !is_supported_int_carrier(res_ty.sub_tag, res_ty.width_bits) {
-        true -> ArithResult { status: ARITH_UNAVAILABLE, val: zero_val() },
-        false -> {
+    let outcome: ArithResult = match {
+        value.tag == VAL_WIDE_INT || is_wide_only_int_carrier(res_ty.sub_tag, res_ty.width_bits) -> ArithResult { status: ARITH_ERR, val: zero_val() },
+        value.tag != VAL_INT -> ArithResult { status: ARITH_ERR, val: zero_val() },
+        !is_supported_int_carrier(value.sign, value.width_bits) || !is_supported_int_carrier(res_ty.sub_tag, res_ty.width_bits) ->
+            ArithResult { status: ARITH_UNAVAILABLE, val: zero_val() },
+        _ -> {
             let width: u16 = effective_width(value.sign, value.width_bits);
             let rw: u16 = effective_width(res_ty.sub_tag, res_ty.width_bits);
             match operation {
@@ -1465,26 +1499,30 @@ public machine scalar_rep_view(
     value: ScalarVal,
     res_ty: |places|::ScalarTypeWire
 ) -> ArithResult {
-    let outcome: ArithResult = match res_ty.tag {
-        1u8 -> ArithResult { status: ARITH_OK, val: bool_val((value.lo & 1u64) != 0u64) },
-        2u8 ->
-            match is_supported_int_carrier(res_ty.sub_tag, res_ty.width_bits) {
-                false -> ArithResult { status: ARITH_UNAVAILABLE, val: zero_val() },
-                true -> ArithResult {
-                        status: ARITH_OK,
-                        val: int_val_from_type(res_ty, value.lo, value.hi)
-                    }
-            },
-        3u8 ->
-            match res_ty.sub_tag {
-                1u8 -> ArithResult {
-                        status: ARITH_OK,
-                        val: float32_val((value.lo & 4294967295u64) as u32)
+    let outcome: ArithResult = match value.tag == VAL_WIDE_INT {
+        true -> ArithResult { status: ARITH_ERR, val: zero_val() },
+        false ->
+            match res_ty.tag {
+                1u8 -> ArithResult { status: ARITH_OK, val: bool_val((value.lo & 1u64) != 0u64) },
+                2u8 ->
+                    match is_supported_int_carrier(res_ty.sub_tag, res_ty.width_bits) {
+                        false -> ArithResult { status: ARITH_UNAVAILABLE, val: zero_val() },
+                        true -> ArithResult {
+                                status: ARITH_OK,
+                                val: int_val_from_type(res_ty, value.lo, value.hi)
+                            }
                     },
-                2u8 -> ArithResult { status: ARITH_OK, val: float64_val(value.lo) },
+                3u8 ->
+                    match res_ty.sub_tag {
+                        1u8 -> ArithResult {
+                                status: ARITH_OK,
+                                val: float32_val((value.lo & 4294967295u64) as u32)
+                            },
+                        2u8 -> ArithResult { status: ARITH_OK, val: float64_val(value.lo) },
+                        _ -> ArithResult { status: ARITH_ERR, val: zero_val() }
+                    },
                 _ -> ArithResult { status: ARITH_ERR, val: zero_val() }
-            },
-        _ -> ArithResult { status: ARITH_ERR, val: zero_val() }
+            }
     };
     outcome
 }

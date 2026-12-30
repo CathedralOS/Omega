@@ -123,14 +123,24 @@ machine resolve_machine_sig(
                                 true -> |callable|::decode_value_declaration(@mutable parameter_reader, semantic),
                                 false -> |callable|::ScalarDeclaration { status: |codec|::CODEC_OK, .. }
                             };
+                            let first_not_wide: bool8 = first_declaration.scalar_type.tag != |places|::SCALAR_INTEGER || !|scalar_values|::is_wide_only_int_carrier(
+                                first_declaration.scalar_type.sub_tag,
+                                first_declaration.scalar_type.width_bits
+                            );
                             let first_declaration_valid: bool8 = scalar_parameter_count.value < 1u32 || (first_declaration.status == |codec|::CODEC_OK
-                                && first_declaration.qualifications == 0u64 && |scalar_values|::is_supported_scalar_type(first_declaration.scalar_type));
+                                && first_declaration.qualifications == 0u64 && |scalar_values|::is_supported_scalar_type(first_declaration.scalar_type)
+                                && first_not_wide);
                             let second_declaration: |callable|::ScalarDeclaration = match first_declaration_valid && scalar_parameter_count.value >= 2u32 {
                                 true -> |callable|::decode_value_declaration(@mutable parameter_reader, semantic),
                                 false -> |callable|::ScalarDeclaration { status: |codec|::CODEC_OK, .. }
                             };
+                            let second_not_wide: bool8 = second_declaration.scalar_type.tag != |places|::SCALAR_INTEGER || !|scalar_values|::is_wide_only_int_carrier(
+                                second_declaration.scalar_type.sub_tag,
+                                second_declaration.scalar_type.width_bits
+                            );
                             let second_declaration_valid: bool8 = first_declaration_valid && (scalar_parameter_count.value < 2u32 || (second_declaration.status == |codec|::CODEC_OK
-                                && second_declaration.qualifications == 0u64 && |scalar_values|::is_supported_scalar_type(second_declaration.scalar_type)));
+                                && second_declaration.qualifications == 0u64 && |scalar_values|::is_supported_scalar_type(second_declaration.scalar_type)
+                                && second_not_wide));
                             mutable structural_parameter_reader: |wire|::WireReader = |wire|::WireReader { offset: entry.contract.structural_parameters_start };
                             let structural_parameter_count: |wire|::ReadU32Result = match second_declaration_valid {
                                 true -> |wire|::read_u32(@mutable structural_parameter_reader, semantic),
@@ -506,6 +516,7 @@ machine exec_fast_bin_scalar(
                     commit_unit_charge(interpreter);
                     |storage|::frame_set_scalar(interpreter, fast.a, |scalar_values|::bool_val_from_type(result_type, truth))
                 },
+                l0.val.tag == |scalar_values|::VAL_WIDE_INT || l1.val.tag == |scalar_values|::VAL_WIDE_INT -> false,
                 _ -> {
                     let result_type: |places|::ScalarTypeWire = |places|::ScalarTypeWire {
                         tag: fast.aux_c,
@@ -735,16 +746,14 @@ machine exec_fast_direct_call(
                         true -> |storage|::frame_get_scalar(interpreter, fast.d),
                         false -> |storage|::ScalarLookupResult { found: true, val: |scalar_values|::zero_val() }
                     };
-                    let first_scalar_valid: bool8 = fast.aux_a < 1u8 || (first_scalar.found && first_scalar.val.qualifications == 0u64 && |scalar_values|::scalar_matches_type(
-                        first_scalar.val,
-                        sig.sc0_ty
-                    ));
+                    let first_scalar_valid: bool8 = fast.aux_a < 1u8 || (first_scalar.found && first_scalar.val.tag != |scalar_values|::VAL_WIDE_INT
+                        && first_scalar.val.qualifications == 0u64 && |scalar_values|::scalar_matches_type(first_scalar.val, sig.sc0_ty));
                     let second_scalar: |storage|::ScalarLookupResult = match first_scalar_valid && fast.aux_a >= 2u8 {
                         true -> |storage|::frame_get_scalar(interpreter, fast.e),
                         false -> |storage|::ScalarLookupResult { found: true, val: |scalar_values|::zero_val() }
                     };
-                    let second_scalar_valid: bool8 = first_scalar_valid && (fast.aux_a < 2u8 || (second_scalar.found && second_scalar.val.qualifications == 0u64
-                        && |scalar_values|::scalar_matches_type(second_scalar.val, sig.sc1_ty)));
+                    let second_scalar_valid: bool8 = first_scalar_valid && (fast.aux_a < 2u8 || (second_scalar.found && second_scalar.val.tag != |scalar_values|::VAL_WIDE_INT
+                        && second_scalar.val.qualifications == 0u64 && |scalar_values|::scalar_matches_type(second_scalar.val, sig.sc1_ty)));
                     match !second_scalar_valid {
                         true -> false,
                         false -> {
@@ -939,18 +948,14 @@ machine exec_fast_jump(
                                 true -> |storage|::frame_get_scalar(interpreter, arg0_id),
                                 false -> |storage|::ScalarLookupResult { found: true, val: |scalar_values|::zero_val() }
                             };
-                            let g0_ok: bool8 = argument_count < 1u8 || (g0.found && g0.val.qualifications == 0u64 && |scalar_values|::scalar_matches_type(
-                                g0.val,
-                                p0_type
-                            ));
+                            let g0_ok: bool8 = argument_count < 1u8 || (g0.found && g0.val.tag != |scalar_values|::VAL_WIDE_INT && g0.val.qualifications == 0u64
+                                && |scalar_values|::scalar_matches_type(g0.val, p0_type));
                             let g1: |storage|::ScalarLookupResult = match g0_ok && argument_count >= 2u8 {
                                 true -> |storage|::frame_get_scalar(interpreter, arg1_id),
                                 false -> |storage|::ScalarLookupResult { found: true, val: |scalar_values|::zero_val() }
                             };
-                            let g1_ok: bool8 = g0_ok && (argument_count < 2u8 || (g1.found && g1.val.qualifications == 0u64 && |scalar_values|::scalar_matches_type(
-                                g1.val,
-                                p1_type
-                            )));
+                            let g1_ok: bool8 = g0_ok && (argument_count < 2u8 || (g1.found && g1.val.tag != |scalar_values|::VAL_WIDE_INT && g1.val.qualifications == 0u64
+                                && |scalar_values|::scalar_matches_type(g1.val, p1_type)));
                             let st_slot: |storage|::IndexLookupResult = match g1_ok && structural_count >= 1u8 {
                                 true -> |storage|::frame_get_place_slot(interpreter, structural_argument_id),
                                 false -> |storage|::IndexLookupResult { found: true, index: 0u64 }

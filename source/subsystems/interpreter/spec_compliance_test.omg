@@ -5,7 +5,8 @@ use {compiler_foundation}/native_bindings.omg as native;
 //              ByteSequenceSubslice source-vs-result access, LE write access,
 //              projected ReleaseReference (108), DecomposeStructuralValue (140).
 //   - AUD2-P1-5: UpgradeMutability (146) reference & view descriptor upgrades.
-//   - AUD3-03: Arbitrary-width (>128) & unbounded (i/u) integers fail closed Unavailable.
+//   - AUD3-03: Arbitrary-width (129..=1024) & unbounded (i/u) integers execute end-to-end;
+//              unsupported widths (>1024, 0, bad unbounded width) & >1024-bit runtime results fail closed Unavailable.
 //   - AUD3-04: Ordered cleanup-action streams (DiscardRoot, RetireHome, InvokeOwned) on
 //              ReturnUnit, Return, ReturnStructural, Jump, Conditional, StructuralCase.
 //   - AUD3-01: Strict trusted-producer vs contained-untrusted execution split.
@@ -32,6 +33,8 @@ use {system}/virtual_memory/dynamic_buffer.omg;
 use boundaries.omg as bounds;
 use engine.omg;
 use engine_test.omg as fixtures;
+use instructions/values.omg as scalar_values;
+use instructions/wide_values.omg;
 use memory/storage.omg;
 
 public trait SpecComplianceTests {
@@ -878,8 +881,148 @@ public machine test_aud2_p1_5_upgrade_mutability(
 }
 
 // ============================================================================
-// 4. AUD3-03: Arbitrary-width (>128) & unbounded (i/u) integers fail closed
+// 4. AUD3-03: Wide (129..=1024) & unbounded (i/u) integers + fail-closed limits
 // ============================================================================
+
+machine int_wire_type(
+    sub_tag: u8,
+    width_bits: u16
+) -> |places|::ScalarTypeWire {
+    |places|::ScalarTypeWire {
+        tag: |places|::SCALAR_INTEGER,
+        sub_tag: sub_tag,
+        width_bits: width_bits,
+        contract_id: 0u64
+    }
+}
+
+machine write_signed_int_const(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8],
+    operation_id: u64,
+    value_id: u64,
+    scalar_type: |places|::ScalarTypeWire,
+    qualifications: u64,
+    low: u64,
+    high: u64
+) {
+    write_op_scalar_qual(writer, buffer, operation_id, value_id, scalar_type, qualifications);
+    _ = |wire|::write_u8(writer, buffer, 1u8);
+    _ = |wire|::write_u8(writer, buffer, 1u8);
+    _ = |wire|::write_u64(writer, buffer, low);
+    _ = |wire|::write_u64(writer, buffer, high);
+    write_trailer(writer, buffer);
+}
+
+machine write_unary_op(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8],
+    operation_id: u64,
+    result_id: u64,
+    result_type: |places|::ScalarTypeWire,
+    op_tag: u8,
+    operand_id: u64
+) {
+    write_op_scalar_qual(writer, buffer, operation_id, result_id, result_type, 0u64);
+    _ = |wire|::write_u8(writer, buffer, op_tag);
+    _ = |wire|::write_id(writer, buffer, operand_id);
+    write_trailer(writer, buffer);
+}
+
+machine write_exact_cast_op(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8],
+    operation_id: u64,
+    result_id: u64,
+    result_type: |places|::ScalarTypeWire,
+    operand_id: u64,
+    obligation_id: u64
+) {
+    write_op_scalar_qual(writer, buffer, operation_id, result_id, result_type, 0u64);
+    _ = |wire|::write_u8(writer, buffer, 21u8);
+    _ = |wire|::write_id(writer, buffer, operand_id);
+    _ = |wire|::write_u64(writer, buffer, obligation_id);
+    write_trailer(writer, buffer);
+}
+
+machine write_bin_op(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8],
+    operation_id: u64,
+    result_id: u64,
+    result_type: |places|::ScalarTypeWire,
+    op_tag: u8,
+    left_id: u64,
+    right_id: u64
+) {
+    write_op_scalar_qual(writer, buffer, operation_id, result_id, result_type, 0u64);
+    _ = |wire|::write_u8(writer, buffer, op_tag);
+    _ = |wire|::write_id(writer, buffer, left_id);
+    _ = |wire|::write_id(writer, buffer, right_id);
+    write_trailer(writer, buffer);
+}
+
+machine write_obl_bin_op(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8],
+    operation_id: u64,
+    result_id: u64,
+    result_type: |places|::ScalarTypeWire,
+    op_tag: u8,
+    left_id: u64,
+    right_id: u64,
+    obligation_id: u64
+) {
+    write_op_scalar_qual(writer, buffer, operation_id, result_id, result_type, 0u64);
+    _ = |wire|::write_u8(writer, buffer, op_tag);
+    _ = |wire|::write_id(writer, buffer, left_id);
+    _ = |wire|::write_id(writer, buffer, right_id);
+    _ = |wire|::write_u64(writer, buffer, obligation_id);
+    write_trailer(writer, buffer);
+}
+
+machine write_trapping_bin_op(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8],
+    operation_id: u64,
+    result_id: u64,
+    result_type: |places|::ScalarTypeWire,
+    primitive: u8,
+    left_id: u64,
+    right_id: u64
+) {
+    write_op_scalar_qual(writer, buffer, operation_id, result_id, result_type, 0u64);
+    _ = |wire|::write_u8(writer, buffer, 91u8);
+    _ = |wire|::write_u8(writer, buffer, primitive);
+    _ = |wire|::write_id(writer, buffer, left_id);
+    _ = |wire|::write_id(writer, buffer, right_id);
+    write_trailer(writer, buffer);
+}
+
+machine write_trapping_cast_op(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8],
+    operation_id: u64,
+    result_id: u64,
+    result_type: |places|::ScalarTypeWire,
+    operand_id: u64
+) {
+    write_op_scalar_qual(writer, buffer, operation_id, result_id, result_type, 0u64);
+    _ = |wire|::write_u8(writer, buffer, 91u8);
+    _ = |wire|::write_u8(writer, buffer, 8u8);
+    _ = |wire|::write_id(writer, buffer, operand_id);
+    write_trailer(writer, buffer);
+}
+
+machine is_crashed_cause(
+    event: |engine|::RunEvent,
+    expected_cause: u8
+) -> bool8 {
+    transition event {
+        |engine|::RunEvent::Crashed { cause } -> cause == expected_cause,
+        _ -> false
+    }
+}
 
 public machine test_aud3_03_wide_and_unbounded_integers_fail_closed(
     bufs: @mutable |fixtures|::EngineTestBufs
@@ -888,7 +1031,13 @@ public machine test_aud3_03_wide_and_unbounded_integers_fail_closed(
     terminates?
     crashes? Trap
 {
-    // Negative 1: u256 IntegerConstant fails closed Unavailable before execution (never truncates to 64).
+    let u1024t: |places|::ScalarTypeWire = int_wire_type(|places|::INT_WIRE_UNSIGNED, 1024u16);
+    let u1025t: |places|::ScalarTypeWire = int_wire_type(|places|::INT_WIRE_UNSIGNED, 1025u16);
+    let u0t: |places|::ScalarTypeWire = int_wire_type(|places|::INT_WIRE_UNSIGNED, 0u16);
+    let bad_unb_s: |places|::ScalarTypeWire = int_wire_type(|places|::INT_WIRE_UNBOUNDED_SIGNED, 64u16);
+    let unb_u: |places|::ScalarTypeWire = int_wire_type(|places|::INT_WIRE_UNBOUNDED_UNSIGNED, 0u16);
+
+    // Positive 1: u256 IntegerConstant executes cleanly and returns exact wide integer via entry_wide_int.
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
     let empty_offset: u64 = writer.offset;
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
@@ -896,41 +1045,134 @@ public machine test_aud3_03_wide_and_unbounded_integers_fail_closed(
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1u32);
     write_block_header_plain(@mutable writer, @mutable bufs.semantic[..], 10u64, 1u32);
     write_int_const(@mutable writer, @mutable bufs.semantic[..], 400u64, 1u64, u256_type(), 0u64, 42u64, 0u64);
-    write_return_unit(@mutable writer, @mutable bufs.semantic[..], 954u64);
+    write_return_scalar(@mutable writer, @mutable bufs.semantic[..], 954u64, 1u64);
     register_machine_row(bufs, 0u64, 1u64, 10u64, empty_offset, 0u64, empty_offset, 0u64, blocks_offset, writer.offset);
-    expect_true(run_program(bufs, writer.offset, 1u64, 0u64, 0u64) in |engine|::RunEvent::Unavailable);
+    expect_true(run_program(bufs, writer.offset, 1u64, 0u64, 0u64) in |engine|::RunEvent::CompleteNonUnit);
+    let res1: |wide_values|::WideArithResult = |storage|::entry_wide_int(@bufs.vm);
+    expect_true(res1.status == |scalar_values|::ARITH_OK && res1.val.sign == |places|::INT_WIRE_UNSIGNED && res1.val.width_bits == 256u16 && !res1.val.negative
+        && res1.val.limbs[0u64] == 42u64 && res1.val.limbs[1u64] == 0u64);
 
-    // Negative 2: Unbounded signed integer (`i`) block parameter fails closed Unavailable during indexing.
+    // Positive 2: UnboundedSigned (`i`) block parameter passes -77 cleanly across Jump and returns exact wide int.
     writer = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
     let empty_offset_2: u64 = writer.offset;
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
     let blocks_offset_2: u64 = writer.offset;
-    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1u32);
-    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 10u64);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 2u32);
+    write_block_header_plain(@mutable writer, @mutable bufs.semantic[..], 10u64, 1u32);
+    let neg77_lo: u64 = 0xffffffffffffffb3u64;
+    let all_ones: u64 = 18446744073709551615u64;
+    write_signed_int_const(@mutable writer, @mutable bufs.semantic[..], 401u64, 1u64, unbounded_signed_type(), 0u64, neg77_lo, all_ones);
+    // Jump(edge=955, target=20, scalar_args=[v1])
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 14u8);
+    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 955u64);
+    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 20u64);
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1u32);
     _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 1u64);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
+    _ = |wire|::write_bool(@mutable writer, @mutable bufs.semantic[..], false);
+    // Block 20: scalar param v2: UnboundedSigned, Return(v2)
+    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 20u64);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1u32);
+    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 2u64);
     _ = |places|::encode_scalar_type_wire(@mutable writer, @mutable bufs.semantic[..], unbounded_signed_type());
     _ = |wire|::write_u64(@mutable writer, @mutable bufs.semantic[..], 0u64);
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
-    write_return_unit(@mutable writer, @mutable bufs.semantic[..], 955u64);
+    write_return_scalar(@mutable writer, @mutable bufs.semantic[..], 956u64, 2u64);
     register_machine_row(bufs, 0u64, 1u64, 10u64, empty_offset_2, 0u64, empty_offset_2, 0u64, blocks_offset_2, writer.offset);
-    expect_true(run_program(bufs, writer.offset, 1u64, 0u64, 0u64) in |engine|::RunEvent::Unavailable);
+    expect_true(run_program(bufs, writer.offset, 1u64, 0u64, 0u64) in |engine|::RunEvent::CompleteNonUnit);
+    let res2: |wide_values|::WideArithResult = |storage|::entry_wide_int(@bufs.vm);
+    expect_true(res2.status == |scalar_values|::ARITH_OK && res2.val.sign == |places|::INT_WIRE_UNBOUNDED_SIGNED && res2.val.width_bits == 0u16
+        && res2.val.negative && res2.val.limbs[0u64] == 77u64 && res2.val.limbs[1u64] == 0u64);
 
-    // Positive: u128 IntegerConstant initializes and completes cleanly.
+    // Positive 3: u128 IntegerConstant stays on the compact fast path and completes cleanly.
     writer = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
     let empty_offset_3: u64 = writer.offset;
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
     let blocks_offset_3: u64 = writer.offset;
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1u32);
     write_block_header_plain(@mutable writer, @mutable bufs.semantic[..], 10u64, 1u32);
-    write_int_const(@mutable writer, @mutable bufs.semantic[..], 401u64, 1u64, u128_type(), 0u64, 99u64, 7u64);
-    write_return_unit(@mutable writer, @mutable bufs.semantic[..], 956u64);
+    write_int_const(@mutable writer, @mutable bufs.semantic[..], 402u64, 1u64, u128_type(), 0u64, 99u64, 7u64);
+    write_return_unit(@mutable writer, @mutable bufs.semantic[..], 957u64);
     register_machine_row(bufs, 0u64, 1u64, 10u64, empty_offset_3, 0u64, empty_offset_3, 0u64, blocks_offset_3, writer.offset);
     expect_true(run_program(bufs, writer.offset, 1u64, 0u64, 0u64) in |engine|::RunEvent::CompleteUnit);
     expect_true(|fixtures|::vm_scalar(@bufs.vm, 0u64).lo == 99u64 && |fixtures|::vm_scalar(@bufs.vm, 0u64).hi == 7u64);
+
+    // Negative 1: u1025 (> 1024 bits) IntegerConstant fails closed Unavailable.
+    writer = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
+    let empty_offset_4: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
+    let blocks_offset_4: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1u32);
+    write_block_header_plain(@mutable writer, @mutable bufs.semantic[..], 10u64, 1u32);
+    write_int_const(@mutable writer, @mutable bufs.semantic[..], 403u64, 1u64, u1025t, 0u64, 1u64, 0u64);
+    write_return_unit(@mutable writer, @mutable bufs.semantic[..], 958u64);
+    register_machine_row(bufs, 0u64, 1u64, 10u64, empty_offset_4, 0u64, empty_offset_4, 0u64, blocks_offset_4, writer.offset);
+    expect_true(run_program(bufs, writer.offset, 1u64, 0u64, 0u64) in |engine|::RunEvent::Unavailable);
+
+    // Negative 2: i2048 (> 1024-bit signed wire carrier) fails closed Unavailable.
+    let i2048t: |places|::ScalarTypeWire = int_wire_type(|places|::INT_WIRE_SIGNED, 2048u16);
+    writer = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
+    let empty_offset_5: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
+    let blocks_offset_5: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1u32);
+    write_block_header_plain(@mutable writer, @mutable bufs.semantic[..], 10u64, 1u32);
+    write_int_const(@mutable writer, @mutable bufs.semantic[..], 404u64, 1u64, i2048t, 0u64, 1u64, 0u64);
+    write_return_unit(@mutable writer, @mutable bufs.semantic[..], 959u64);
+    register_machine_row(bufs, 0u64, 1u64, 10u64, empty_offset_5, 0u64, empty_offset_5, 0u64, blocks_offset_5, writer.offset);
+    expect_true(run_program(bufs, writer.offset, 1u64, 0u64, 0u64) in |engine|::RunEvent::Unavailable);
+
+    // Negative 3: u0 and malformed UnboundedSigned(width=64) fail closed in carrier predicates & wide constructors,
+    // and raw wire u0 fails closed Malformed at scalar type decoding.
+    expect_true(!|scalar_values|::is_supported_scalar_type(u0t));
+    expect_true(!|scalar_values|::is_supported_scalar_type(bad_unb_s));
+    expect_true(|wide_values|::wide_from_i128_u128(|places|::INT_WIRE_UNSIGNED, 0u16, false, 0u64, 0u64).status == |scalar_values|::ARITH_UNAVAILABLE);
+    expect_true(|wide_values|::wide_from_i128_u128(|places|::INT_WIRE_UNBOUNDED_SIGNED, 64u16, false, 1u64, 0u64).status == |scalar_values|::ARITH_UNAVAILABLE);
+    writer = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
+    let empty_offset_6: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
+    let blocks_offset_6: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1u32);
+    write_block_header_plain(@mutable writer, @mutable bufs.semantic[..], 10u64, 1u32);
+    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 405u64);
+    _ = |wire|::write_bool(@mutable writer, @mutable bufs.semantic[..], false);
+    _ = |wire|::write_optional_id(@mutable writer, @mutable bufs.semantic[..], false, 0u64);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 1u8);
+    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 1u64);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], |places|::SCALAR_INTEGER);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], |places|::INT_WIRE_UNSIGNED);
+    _ = |wire|::write_u16(@mutable writer, @mutable bufs.semantic[..], 0u16);
+    _ = |wire|::write_u64(@mutable writer, @mutable bufs.semantic[..], 0u64);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 1u8);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 2u8);
+    _ = |wire|::write_u64(@mutable writer, @mutable bufs.semantic[..], 0u64);
+    _ = |wire|::write_u64(@mutable writer, @mutable bufs.semantic[..], 0u64);
+    write_trailer(@mutable writer, @mutable bufs.semantic[..]);
+    write_return_unit(@mutable writer, @mutable bufs.semantic[..], 960u64);
+    register_machine_row(bufs, 0u64, 1u64, 10u64, empty_offset_6, 0u64, empty_offset_6, 0u64, blocks_offset_6, writer.offset);
+    expect_true(run_program(bufs, writer.offset, 1u64, 0u64, 0u64) in |engine|::RunEvent::Malformed);
+
+    // Negative 4: Unbounded runtime value exceeding 1024 bits (2^600 * 2^600) fails closed Unavailable.
+    writer = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
+    let empty_offset_7: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
+    let blocks_offset_7: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1u32);
+    write_block_header_plain(@mutable writer, @mutable bufs.semantic[..], 10u64, 5u32);
+    write_int_const(@mutable writer, @mutable bufs.semantic[..], 406u64, 1u64, u1024t, 0u64, 1u64, 0u64);
+    write_int_const(@mutable writer, @mutable bufs.semantic[..], 407u64, 2u64, u64_type(), 0u64, 600u64, 0u64);
+    write_bin_op(@mutable writer, @mutable bufs.semantic[..], 408u64, 3u64, u1024t, 17u8, 1u64, 2u64);
+    write_unary_op(@mutable writer, @mutable bufs.semantic[..], 409u64, 4u64, unb_u, 20u8, 3u64);
+    write_obl_bin_op(@mutable writer, @mutable bufs.semantic[..], 410u64, 5u64, unb_u, 26u8, 4u64, 4u64, 800u64);
+    write_return_unit(@mutable writer, @mutable bufs.semantic[..], 961u64);
+    register_machine_row(bufs, 0u64, 1u64, 10u64, empty_offset_7, 0u64, empty_offset_7, 0u64, blocks_offset_7, writer.offset);
+    expect_true(run_program(bufs, writer.offset, 1u64, 0u64, 0u64) in |engine|::RunEvent::Unavailable);
 }
 
 // ============================================================================
@@ -2249,10 +2491,7 @@ public machine test_virtual_memory_and_allocation_boundaries(
     let no_access: [u8; 0] = [];
     write_boundary_call_op(@mutable writer, @mutable bufs.semantic[..], 800u64, @mmap_args[..], @no_places[..], @no_access[..]);
     // 8 = ConvertIntegerExact(7: i64 -> u64)
-    write_op_scalar_qual(@mutable writer, @mutable bufs.semantic[..], 108u64, 8u64, u64_type(), 0u64);
-    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 20u8);
-    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 7u64);
-    write_trailer(@mutable writer, @mutable bufs.semantic[..]);
+    write_exact_cast_op(@mutable writer, @mutable bufs.semantic[..], 108u64, 8u64, u64_type(), 7u64, 908u64);
     // 9 = VM_WRITE_BYTES(base=8, src=place 1) -> u64
     write_op_scalar_qual(@mutable writer, @mutable bufs.semantic[..], 109u64, 9u64, u64_type(), 0u64);
     let rw_scalars: [u64; 1] = [8u64];
@@ -3764,4 +4003,553 @@ public machine test_wc_i3_scalar_obligation_violated_twins(
     expect_true(run_i3_cast_case(bufs, 21u8, u16t, u8t, false, 300u64, 0u64, 0u64) in |engine|::RunEvent::Malformed);
     // 24: ExactIntegerAdd with zero obligation_id -> Malformed
     expect_true(run_i3_binary_case(bufs, 24u8, u8t, u8t, u8t, false, 200u64, 0u64, 100u64, 0u64, 0u64) in |engine|::RunEvent::Malformed);
+}
+
+// ============================================================================
+// 14. W3-INTERP-WIDE: Wide (129..=1024) & unbounded (i/u) VM execution twins
+// ============================================================================
+
+machine run_wide_binary_simple(
+    bufs: @mutable |fixtures|::EngineTestBufs,
+    op_tag: u8,
+    has_obligation: bool8,
+    left_type: |places|::ScalarTypeWire,
+    left_signed_lit: bool8,
+    left_lo: u64,
+    left_hi: u64,
+    right_type: |places|::ScalarTypeWire,
+    right_signed_lit: bool8,
+    right_lo: u64,
+    right_hi: u64,
+    result_type: |places|::ScalarTypeWire,
+    obligation_id: u64
+) -> |engine|::RunEvent
+    terminates?
+    crashes? Trap
+{
+    mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
+    let empty_offset: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
+    let blocks_offset: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1u32);
+    write_block_header_plain(@mutable writer, @mutable bufs.semantic[..], 10u64, 3u32);
+    match left_signed_lit {
+        true -> write_signed_int_const(@mutable writer, @mutable bufs.semantic[..], 100u64, 1u64, left_type, 0u64, left_lo, left_hi),
+        false -> write_int_const(@mutable writer, @mutable bufs.semantic[..], 100u64, 1u64, left_type, 0u64, left_lo, left_hi)
+    };
+    match right_signed_lit {
+        true -> write_signed_int_const(@mutable writer, @mutable bufs.semantic[..], 101u64, 2u64, right_type, 0u64, right_lo, right_hi),
+        false -> write_int_const(@mutable writer, @mutable bufs.semantic[..], 101u64, 2u64, right_type, 0u64, right_lo, right_hi)
+    };
+    match has_obligation {
+        true -> write_obl_bin_op(@mutable writer, @mutable bufs.semantic[..], 102u64, 3u64, result_type, op_tag, 1u64, 2u64, obligation_id),
+        false -> write_bin_op(@mutable writer, @mutable bufs.semantic[..], 102u64, 3u64, result_type, op_tag, 1u64, 2u64)
+    };
+    write_return_scalar(@mutable writer, @mutable bufs.semantic[..], 950u64, 3u64);
+    register_machine_row(bufs, 0u64, 1u64, 10u64, empty_offset, 0u64, empty_offset, 0u64, blocks_offset, writer.offset);
+    run_program(bufs, writer.offset, 1u64, 0u64, 0u64)
+}
+
+machine run_wide_record_u256_case(
+    bufs: @mutable |fixtures|::EngineTestBufs,
+    store_nonzero: bool8
+) -> |engine|::RunEvent
+    terminates?
+    crashes? Trap
+{
+    mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
+    let empty_offset: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
+
+    // Packed record type 60 with 1 scalar u256 field (id=300, identity=300).
+    let rec_start: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1u32);
+    let field: |sfield|::FieldDeclaration = |sfield|::FieldDeclaration {
+        header: |sfield|::StructuralFieldHeader {
+            field_id: 300u64,
+            identity: 300u32,
+            declaration_identity: 300u32,
+            relevance: |sfield|::TAG_RELEVANCE_RELEVANT,
+            has_inline_carrier: false,
+            inline_carrier: 0u64
+        },
+        field_type: |sfield|::FieldType::Scalar { value: u256_type() },
+        end: 0u64
+    };
+    _ = |sfield|::encode_field(@mutable writer, @mutable bufs.semantic[..], @field);
+    let rec_end: u64 = writer.offset;
+    let rows_id: @mutable [|storage|::CatalogStructuralRow] = |fixtures|::test_structural_types_mut(@mutable bufs.catalog_bufs);
+    rows_id[0u64].header.type_id = 60u64;
+    let rows_tag: @mutable [|storage|::CatalogStructuralRow] = |fixtures|::test_structural_types_mut(@mutable bufs.catalog_bufs);
+    rows_tag[0u64].header.shape.shape_tag = |structural_type_wire|::TAG_RECORD_PACKED;
+    let rows_off: @mutable [|storage|::CatalogStructuralRow] = |fixtures|::test_structural_types_mut(@mutable bufs.catalog_bufs);
+    rows_off[0u64].header.shape.offset = rec_start;
+    let rows_nc: @mutable [|storage|::CatalogStructuralRow] = |fixtures|::test_structural_types_mut(@mutable bufs.catalog_bufs);
+    rows_nc[0u64].header.no_code_affine_cleanup = true;
+    let rows_dc: @mutable [|storage|::CatalogStructuralRow] = |fixtures|::test_structural_types_mut(@mutable bufs.catalog_bufs);
+    rows_dc[0u64].header.descriptor_cleanup = false;
+    let rows_end: @mutable [|storage|::CatalogStructuralRow] = |fixtures|::test_structural_types_mut(@mutable bufs.catalog_bufs);
+    rows_end[0u64].payload_end = rec_end;
+
+    let blocks_offset: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1u32);
+    let op_count: u32 = match store_nonzero {
+        true -> 6u32,
+        false -> 2u32
+    };
+    write_block_header_plain(@mutable writer, @mutable bufs.semantic[..], 10u64, op_count);
+    write_op_struct(@mutable writer, @mutable bufs.semantic[..], 1u64, 1u64, 60u64, |tags|::MULTIPLICITY_UNRESTRICTED);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 103u8);
+    write_trailer(@mutable writer, @mutable bufs.semantic[..]);
+    match store_nonzero {
+        false -> {
+            write_op_scalar_qual(@mutable writer, @mutable bufs.semantic[..], 2u64, 1u64, u256_type(), 0u64);
+            _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 38u8);
+            _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 1u64);
+            _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
+            _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 300u64);
+            write_trailer(@mutable writer, @mutable bufs.semantic[..]);
+            write_return_scalar(@mutable writer, @mutable bufs.semantic[..], 951u64, 1u64);
+        },
+        true -> {
+            write_int_const(@mutable writer, @mutable bufs.semantic[..], 2u64, 1u64, u256_type(), 0u64, 1u64, 0u64);
+            write_int_const(@mutable writer, @mutable bufs.semantic[..], 3u64, 2u64, u64_type(), 0u64, 200u64, 0u64);
+            write_bin_op(@mutable writer, @mutable bufs.semantic[..], 4u64, 3u64, u256_type(), 17u8, 1u64, 2u64);
+            write_op_unit(@mutable writer, @mutable bufs.semantic[..], 5u64);
+            _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 46u8);
+            _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 1u64);
+            _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
+            _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 300u64);
+            _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 3u64);
+            write_trailer(@mutable writer, @mutable bufs.semantic[..]);
+            write_op_scalar_qual(@mutable writer, @mutable bufs.semantic[..], 6u64, 4u64, u256_type(), 0u64);
+            _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 38u8);
+            _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 1u64);
+            _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
+            _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 300u64);
+            write_trailer(@mutable writer, @mutable bufs.semantic[..]);
+            write_return_scalar(@mutable writer, @mutable bufs.semantic[..], 952u64, 4u64);
+        }
+    };
+    register_machine_row(bufs, 0u64, 1u64, 10u64, empty_offset, 0u64, empty_offset, 0u64, blocks_offset, writer.offset);
+    run_program(bufs, writer.offset, 1u64, 0u64, 1u64)
+}
+
+machine run_wide_u128_i256_roundtrip_case(
+    bufs: @mutable |fixtures|::EngineTestBufs,
+    use_trapping_cast: bool8
+) -> |engine|::RunEvent
+    terminates?
+    crashes? Trap
+{
+    let i256t: |places|::ScalarTypeWire = int_wire_type(|places|::INT_WIRE_SIGNED, 256u16);
+    let all_ones: u64 = 18446744073709551615u64;
+    mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
+    let empty_offset: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
+    let blocks_offset: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1u32);
+    write_block_header_plain(@mutable writer, @mutable bufs.semantic[..], 10u64, 6u32);
+    write_int_const(@mutable writer, @mutable bufs.semantic[..], 1u64, 1u64, u128_type(), 0u64, all_ones, all_ones);
+    write_unary_op(@mutable writer, @mutable bufs.semantic[..], 2u64, 2u64, i256t, 20u8, 1u64);
+    write_int_const(@mutable writer, @mutable bufs.semantic[..], 3u64, 3u64, i256t, 0u64, 1u64, 0u64);
+    write_obl_bin_op(@mutable writer, @mutable bufs.semantic[..], 4u64, 4u64, i256t, 24u8, 2u64, 3u64, 801u64);
+    write_obl_bin_op(@mutable writer, @mutable bufs.semantic[..], 5u64, 5u64, i256t, 25u8, 4u64, 3u64, 802u64);
+    match use_trapping_cast {
+        true -> write_trapping_cast_op(@mutable writer, @mutable bufs.semantic[..], 6u64, 6u64, u128_type(), 5u64),
+        false -> write_exact_cast_op(@mutable writer, @mutable bufs.semantic[..], 6u64, 6u64, u128_type(), 5u64, 803u64)
+    };
+    write_return_scalar(@mutable writer, @mutable bufs.semantic[..], 953u64, 6u64);
+    register_machine_row(bufs, 0u64, 1u64, 10u64, empty_offset, 0u64, empty_offset, 0u64, blocks_offset, writer.offset);
+    run_program(bufs, writer.offset, 1u64, 0u64, 0u64)
+}
+
+machine run_wide_unbounded_jump_and_call_case(
+    bufs: @mutable |fixtures|::EngineTestBufs
+) -> |engine|::RunEvent
+    terminates?
+    crashes? Trap
+{
+    let u512t: |places|::ScalarTypeWire = int_wire_type(|places|::INT_WIRE_UNSIGNED, 512u16);
+    let unb_s: |places|::ScalarTypeWire = unbounded_signed_type();
+    mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
+    let empty_offset: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
+
+    // Callee m2 scalar parameter list: [id 10: i, id 11: i]
+    let m2_params_offset: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 2u32);
+    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 10u64);
+    _ = |places|::encode_scalar_type_wire(@mutable writer, @mutable bufs.semantic[..], unb_s);
+    _ = |wire|::write_u64(@mutable writer, @mutable bufs.semantic[..], 0u64);
+    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 11u64);
+    _ = |places|::encode_scalar_type_wire(@mutable writer, @mutable bufs.semantic[..], unb_s);
+    _ = |wire|::write_u64(@mutable writer, @mutable bufs.semantic[..], 0u64);
+
+    // Machine 1: block 10 computes a = widen(1u512 << 300), b = 0i - widen(1u512 << 200), Jump to block 20(a, b)
+    let m1_blocks_offset: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 2u32);
+    write_block_header_plain(@mutable writer, @mutable bufs.semantic[..], 10u64, 9u32);
+    write_int_const(@mutable writer, @mutable bufs.semantic[..], 1u64, 1u64, u512t, 0u64, 1u64, 0u64);
+    write_int_const(@mutable writer, @mutable bufs.semantic[..], 2u64, 2u64, u64_type(), 0u64, 300u64, 0u64);
+    write_bin_op(@mutable writer, @mutable bufs.semantic[..], 3u64, 3u64, u512t, 17u8, 1u64, 2u64);
+    write_unary_op(@mutable writer, @mutable bufs.semantic[..], 4u64, 4u64, unb_s, 20u8, 3u64);
+    write_int_const(@mutable writer, @mutable bufs.semantic[..], 5u64, 5u64, u64_type(), 0u64, 200u64, 0u64);
+    write_bin_op(@mutable writer, @mutable bufs.semantic[..], 6u64, 6u64, u512t, 17u8, 1u64, 5u64);
+    write_unary_op(@mutable writer, @mutable bufs.semantic[..], 7u64, 7u64, unb_s, 20u8, 6u64);
+    write_int_const(@mutable writer, @mutable bufs.semantic[..], 8u64, 8u64, unb_s, 0u64, 0u64, 0u64);
+    write_obl_bin_op(@mutable writer, @mutable bufs.semantic[..], 9u64, 9u64, unb_s, 25u8, 8u64, 7u64, 804u64);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 14u8);
+    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 954u64);
+    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 20u64);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 2u32);
+    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 4u64);
+    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 9u64);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
+    _ = |wire|::write_bool(@mutable writer, @mutable bufs.semantic[..], false);
+    // Block 20: scalar params (v20: i, v21: i), v22 = Call(m2, [v20, v21]), Return(v22)
+    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 20u64);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 2u32);
+    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 20u64);
+    _ = |places|::encode_scalar_type_wire(@mutable writer, @mutable bufs.semantic[..], unb_s);
+    _ = |wire|::write_u64(@mutable writer, @mutable bufs.semantic[..], 0u64);
+    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 21u64);
+    _ = |places|::encode_scalar_type_wire(@mutable writer, @mutable bufs.semantic[..], unb_s);
+    _ = |wire|::write_u64(@mutable writer, @mutable bufs.semantic[..], 0u64);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1u32);
+    write_op_scalar_qual(@mutable writer, @mutable bufs.semantic[..], 10u64, 22u64, unb_s, 0u64);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 33u8);
+    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 2u64);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 2u32);
+    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 20u64);
+    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 21u64);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
+    write_trailer(@mutable writer, @mutable bufs.semantic[..]);
+    write_return_scalar(@mutable writer, @mutable bufs.semantic[..], 955u64, 22u64);
+    let m1_end_offset: u64 = writer.offset;
+
+    // Machine 2: v12 = ExactIntegerAdd(10, 11), Return(12)
+    let m2_blocks_offset: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1u32);
+    write_block_header_plain(@mutable writer, @mutable bufs.semantic[..], 30u64, 1u32);
+    write_obl_bin_op(@mutable writer, @mutable bufs.semantic[..], 11u64, 12u64, unb_s, 24u8, 10u64, 11u64, 805u64);
+    write_return_scalar(@mutable writer, @mutable bufs.semantic[..], 956u64, 12u64);
+    let m2_end_offset: u64 = writer.offset;
+
+    register_machine_row(bufs, 0u64, 1u64, 10u64, empty_offset, 0u64, empty_offset, 0u64, m1_blocks_offset, m1_end_offset);
+    register_machine_row(bufs, 1u64, 2u64, 30u64, m2_params_offset, 2u64, empty_offset, 0u64, m2_blocks_offset, m2_end_offset);
+    run_program(bufs, m2_end_offset, 2u64, 0u64, 0u64)
+}
+
+machine run_wide_u256_max_plus_one_case(
+    bufs: @mutable |fixtures|::EngineTestBufs,
+    use_trapping: bool8
+) -> |engine|::RunEvent
+    terminates?
+    crashes? Trap
+{
+    mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
+    let empty_offset: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
+    let blocks_offset: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1u32);
+    write_block_header_plain(@mutable writer, @mutable bufs.semantic[..], 10u64, 4u32);
+    write_int_const(@mutable writer, @mutable bufs.semantic[..], 1u64, 1u64, u256_type(), 0u64, 0u64, 0u64);
+    write_unary_op(@mutable writer, @mutable bufs.semantic[..], 2u64, 2u64, u256_type(), 19u8, 1u64);
+    write_int_const(@mutable writer, @mutable bufs.semantic[..], 3u64, 3u64, u256_type(), 0u64, 1u64, 0u64);
+    match use_trapping {
+        true -> write_trapping_bin_op(@mutable writer, @mutable bufs.semantic[..], 4u64, 4u64, u256_type(), 1u8, 2u64, 3u64),
+        false -> write_obl_bin_op(@mutable writer, @mutable bufs.semantic[..], 4u64, 4u64, u256_type(), 24u8, 2u64, 3u64, 811u64)
+    };
+    write_return_unit(@mutable writer, @mutable bufs.semantic[..], 957u64);
+    register_machine_row(bufs, 0u64, 1u64, 10u64, empty_offset, 0u64, empty_offset, 0u64, blocks_offset, writer.offset);
+    run_program(bufs, writer.offset, 1u64, 0u64, 0u64)
+}
+
+machine run_wide_i192_min_div_neg1_case(
+    bufs: @mutable |fixtures|::EngineTestBufs,
+    use_trapping: bool8
+) -> |engine|::RunEvent
+    terminates?
+    crashes? Trap
+{
+    let i192t: |places|::ScalarTypeWire = int_wire_type(|places|::INT_WIRE_SIGNED, 192u16);
+    let all_ones: u64 = 18446744073709551615u64;
+    mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
+    let empty_offset: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
+    let blocks_offset: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1u32);
+    write_block_header_plain(@mutable writer, @mutable bufs.semantic[..], 10u64, 8u32);
+    write_int_const(@mutable writer, @mutable bufs.semantic[..], 1u64, 1u64, i192t, 0u64, 1u64, 0u64);
+    write_int_const(@mutable writer, @mutable bufs.semantic[..], 2u64, 2u64, u64_type(), 0u64, 190u64, 0u64);
+    write_obl_bin_op(@mutable writer, @mutable bufs.semantic[..], 3u64, 3u64, i192t, 23u8, 1u64, 2u64, 808u64);
+    write_int_const(@mutable writer, @mutable bufs.semantic[..], 4u64, 4u64, i192t, 0u64, 0u64, 0u64);
+    write_obl_bin_op(@mutable writer, @mutable bufs.semantic[..], 5u64, 5u64, i192t, 25u8, 4u64, 3u64, 809u64);
+    write_obl_bin_op(@mutable writer, @mutable bufs.semantic[..], 6u64, 6u64, i192t, 25u8, 5u64, 3u64, 810u64);
+    write_signed_int_const(@mutable writer, @mutable bufs.semantic[..], 7u64, 7u64, i192t, 0u64, all_ones, all_ones);
+    match use_trapping {
+        true -> write_trapping_bin_op(@mutable writer, @mutable bufs.semantic[..], 8u64, 8u64, i192t, 4u8, 6u64, 7u64),
+        false -> write_obl_bin_op(@mutable writer, @mutable bufs.semantic[..], 8u64, 8u64, i192t, 27u8, 6u64, 7u64, 813u64)
+    };
+    write_return_unit(@mutable writer, @mutable bufs.semantic[..], 958u64);
+    register_machine_row(bufs, 0u64, 1u64, 10u64, empty_offset, 0u64, empty_offset, 0u64, blocks_offset, writer.offset);
+    run_program(bufs, writer.offset, 1u64, 0u64, 0u64)
+}
+
+machine run_wide_trapping_simple(
+    bufs: @mutable |fixtures|::EngineTestBufs,
+    primitive: u8,
+    left_type: |places|::ScalarTypeWire,
+    left_signed_lit: bool8,
+    left_lo: u64,
+    left_hi: u64,
+    right_type: |places|::ScalarTypeWire,
+    right_lo: u64,
+    right_hi: u64,
+    result_type: |places|::ScalarTypeWire
+) -> |engine|::RunEvent
+    terminates?
+    crashes? Trap
+{
+    mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
+    let empty_offset: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
+    let blocks_offset: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1u32);
+    let op_count: u32 = match primitive == 8u8 {
+        true -> 2u32,
+        false -> 3u32
+    };
+    write_block_header_plain(@mutable writer, @mutable bufs.semantic[..], 10u64, op_count);
+    match left_signed_lit {
+        true -> write_signed_int_const(@mutable writer, @mutable bufs.semantic[..], 1u64, 1u64, left_type, 0u64, left_lo, left_hi),
+        false -> write_int_const(@mutable writer, @mutable bufs.semantic[..], 1u64, 1u64, left_type, 0u64, left_lo, left_hi)
+    };
+    match primitive == 8u8 {
+        true -> {
+            write_trapping_cast_op(@mutable writer, @mutable bufs.semantic[..], 2u64, 2u64, result_type, 1u64);
+            write_return_scalar(@mutable writer, @mutable bufs.semantic[..], 959u64, 2u64);
+        },
+        false -> {
+            write_int_const(@mutable writer, @mutable bufs.semantic[..], 2u64, 2u64, right_type, 0u64, right_lo, right_hi);
+            write_trapping_bin_op(@mutable writer, @mutable bufs.semantic[..], 3u64, 3u64, result_type, primitive, 1u64, 2u64);
+            write_return_scalar(@mutable writer, @mutable bufs.semantic[..], 959u64, 3u64);
+        }
+    };
+    register_machine_row(bufs, 0u64, 1u64, 10u64, empty_offset, 0u64, empty_offset, 0u64, blocks_offset, writer.offset);
+    run_program(bufs, writer.offset, 1u64, 0u64, 0u64)
+}
+
+machine run_wide_unary_case(
+    bufs: @mutable |fixtures|::EngineTestBufs,
+    op_tag: u8,
+    source_type: |places|::ScalarTypeWire,
+    source_signed_lit: bool8,
+    source_lo: u64,
+    source_hi: u64,
+    result_type: |places|::ScalarTypeWire,
+    obligation_id: u64
+) -> |engine|::RunEvent
+    terminates?
+    crashes? Trap
+{
+    mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
+    let empty_offset: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
+    let blocks_offset: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1u32);
+    write_block_header_plain(@mutable writer, @mutable bufs.semantic[..], 10u64, 2u32);
+    match source_signed_lit {
+        true -> write_signed_int_const(@mutable writer, @mutable bufs.semantic[..], 1u64, 1u64, source_type, 0u64, source_lo, source_hi),
+        false -> write_int_const(@mutable writer, @mutable bufs.semantic[..], 1u64, 1u64, source_type, 0u64, source_lo, source_hi)
+    };
+    match {
+        op_tag == 21u8 -> write_exact_cast_op(@mutable writer, @mutable bufs.semantic[..], 2u64, 2u64, result_type, 1u64, obligation_id),
+        op_tag == 155u8 -> {
+            write_op_scalar_qual(@mutable writer, @mutable bufs.semantic[..], 2u64, 2u64, result_type, 0u64);
+            _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 155u8);
+            _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 0u8);
+            _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 1u64);
+            write_trailer(@mutable writer, @mutable bufs.semantic[..]);
+        },
+        _ -> write_unary_op(@mutable writer, @mutable bufs.semantic[..], 2u64, 2u64, result_type, op_tag, 1u64)
+    };
+    write_return_scalar(@mutable writer, @mutable bufs.semantic[..], 960u64, 2u64);
+    register_machine_row(bufs, 0u64, 1u64, 10u64, empty_offset, 0u64, empty_offset, 0u64, blocks_offset, writer.offset);
+    run_program(bufs, writer.offset, 1u64, 0u64, 0u64)
+}
+
+public machine test_w3_wide_and_unbounded_integers_vm_twins(
+    bufs: @mutable |fixtures|::EngineTestBufs
+)
+    satisfies SpecComplianceTests::run
+    terminates?
+    crashes? Trap
+{
+    let u192t: |places|::ScalarTypeWire = int_wire_type(|places|::INT_WIRE_UNSIGNED, 192u16);
+    let i192t: |places|::ScalarTypeWire = int_wire_type(|places|::INT_WIRE_SIGNED, 192u16);
+    let i256t: |places|::ScalarTypeWire = int_wire_type(|places|::INT_WIRE_SIGNED, 256u16);
+    let u1024t: |places|::ScalarTypeWire = int_wire_type(|places|::INT_WIRE_UNSIGNED, 1024u16);
+    let addrt: |places|::ScalarTypeWire = int_wire_type(|places|::INT_WIRE_ADDRESS, 0u16);
+    let unb_s: |places|::ScalarTypeWire = unbounded_signed_type();
+    let unb_u: |places|::ScalarTypeWire = int_wire_type(|places|::INT_WIRE_UNBOUNDED_UNSIGNED, 0u16);
+    let all_ones: u64 = 18446744073709551615u64;
+
+    // Positive 1: u256 arithmetic, bitwise, shifts (compact + wide count), trapping mul (op 91),
+    // saturating/wrapping add, and u1024 addition end-to-end.
+    mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
+    let empty_offset: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
+    let blocks_offset: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1u32);
+    write_block_header_plain(@mutable writer, @mutable bufs.semantic[..], 10u64, 15u32);
+    write_int_const(@mutable writer, @mutable bufs.semantic[..], 1u64, 1u64, u256_type(), 0u64, 1u64, 0u64);
+    write_int_const(@mutable writer, @mutable bufs.semantic[..], 2u64, 2u64, u64_type(), 0u64, 200u64, 0u64);
+    write_obl_bin_op(@mutable writer, @mutable bufs.semantic[..], 3u64, 3u64, u256_type(), 23u8, 1u64, 2u64, 830u64);
+    write_int_const(@mutable writer, @mutable bufs.semantic[..], 4u64, 4u64, u256_type(), 0u64, 3u64, 0u64);
+    write_trapping_bin_op(@mutable writer, @mutable bufs.semantic[..], 5u64, 5u64, u256_type(), 3u8, 3u64, 4u64);
+    write_obl_bin_op(@mutable writer, @mutable bufs.semantic[..], 6u64, 6u64, u256_type(), 27u8, 5u64, 4u64, 831u64);
+    write_obl_bin_op(@mutable writer, @mutable bufs.semantic[..], 7u64, 7u64, u256_type(), 28u8, 5u64, 4u64, 832u64);
+    write_bin_op(@mutable writer, @mutable bufs.semantic[..], 8u64, 8u64, u256_type(), 15u8, 6u64, 4u64);
+    write_bin_op(@mutable writer, @mutable bufs.semantic[..], 9u64, 9u64, u256_type(), 16u8, 8u64, 4u64);
+    write_int_const(@mutable writer, @mutable bufs.semantic[..], 10u64, 10u64, u256_type(), 0u64, 199u64, 0u64);
+    write_obl_bin_op(@mutable writer, @mutable bufs.semantic[..], 11u64, 11u64, u256_type(), 22u8, 9u64, 10u64, 833u64);
+    write_unary_op(@mutable writer, @mutable bufs.semantic[..], 12u64, 12u64, u256_type(), 19u8, 7u64);
+    write_bin_op(@mutable writer, @mutable bufs.semantic[..], 13u64, 13u64, u256_type(), 4u8, 12u64, 1u64);
+    write_bin_op(@mutable writer, @mutable bufs.semantic[..], 14u64, 14u64, u256_type(), 3u8, 13u64, 1u64);
+    write_obl_bin_op(@mutable writer, @mutable bufs.semantic[..], 15u64, 15u64, u256_type(), 24u8, 11u64, 14u64, 834u64);
+    write_return_scalar(@mutable writer, @mutable bufs.semantic[..], 961u64, 15u64);
+    register_machine_row(bufs, 0u64, 1u64, 10u64, empty_offset, 0u64, empty_offset, 0u64, blocks_offset, writer.offset);
+    expect_true(run_program(bufs, writer.offset, 1u64, 0u64, 0u64) in |engine|::RunEvent::CompleteNonUnit);
+    let p1: |wide_values|::WideArithResult = |storage|::entry_wide_int(@bufs.vm);
+    expect_true(p1.status == |scalar_values|::ARITH_OK && p1.val.limbs[0u64] == 2u64 && p1.val.limbs[1u64] == 0u64 && p1.val.width_bits == 256u16);
+
+    // Positive 1b: u1024 (1 << 1000) + (1 << 1000) == (1 << 1001) (limbs[15] == 1 << 41).
+    writer = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
+    let empty_1b: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
+    let blocks_1b: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1u32);
+    write_block_header_plain(@mutable writer, @mutable bufs.semantic[..], 10u64, 4u32);
+    write_int_const(@mutable writer, @mutable bufs.semantic[..], 1u64, 1u64, u1024t, 0u64, 1u64, 0u64);
+    write_int_const(@mutable writer, @mutable bufs.semantic[..], 2u64, 2u64, u64_type(), 0u64, 1000u64, 0u64);
+    write_bin_op(@mutable writer, @mutable bufs.semantic[..], 3u64, 3u64, u1024t, 17u8, 1u64, 2u64);
+    write_obl_bin_op(@mutable writer, @mutable bufs.semantic[..], 4u64, 4u64, u1024t, 24u8, 3u64, 3u64, 835u64);
+    write_return_scalar(@mutable writer, @mutable bufs.semantic[..], 962u64, 4u64);
+    register_machine_row(bufs, 0u64, 1u64, 10u64, empty_1b, 0u64, empty_1b, 0u64, blocks_1b, writer.offset);
+    expect_true(run_program(bufs, writer.offset, 1u64, 0u64, 0u64) in |engine|::RunEvent::CompleteNonUnit);
+    let p1b: |wide_values|::WideArithResult = |storage|::entry_wide_int(@bufs.vm);
+    expect_true(p1b.status == |scalar_values|::ARITH_OK && p1b.val.width_bits == 1024u16 && p1b.val.limbs[15u64] == 2199023255552u64 && p1b.val.limbs[0u64] == 0u64);
+
+    // Positive 1c: Comparisons (wide vs wide and mixed compact u64 vs wide u256 / i192).
+    expect_true(run_wide_binary_simple(bufs, 11u8, false, u64_type(), false, 5u64, 0u64, u256_type(), false, 5u64, 0u64, bool_type(), 0u64) in |engine|::RunEvent::CompleteNonUnit);
+    expect_true(
+        match bufs.vm.entry_result {
+            |storage|::EntryResult::Scalar { value } -> value.tag == |scalar_values|::VAL_BOOL && value.lo == 1u64,
+            _ -> false
+        }
+    );
+    expect_true(run_wide_binary_simple(bufs, 12u8, false, i192t, true, all_ones, all_ones, u64_type(), false, 0u64, 0u64, bool_type(), 0u64) in |engine|::RunEvent::CompleteNonUnit);
+    expect_true(
+        match bufs.vm.entry_result {
+            |storage|::EntryResult::Scalar { value } -> value.tag == |scalar_values|::VAL_BOOL && value.lo == 1u64,
+            _ -> false
+        }
+    );
+    expect_true(run_wide_binary_simple(bufs, 13u8, false, u256_type(), false, 10u64, 0u64, u256_type(), false, 9u64, 0u64, bool_type(), 0u64) in |engine|::RunEvent::CompleteNonUnit);
+    expect_true(
+        match bufs.vm.entry_result {
+            |storage|::EntryResult::Scalar { value } -> value.tag == |scalar_values|::VAL_BOOL && value.lo == 0u64,
+            _ -> false
+        }
+    );
+
+    // Positive 2: u128::MAX -> i256 (IntegerWiden) -> +1 - 1 -> u128 (exact & trapping cast).
+    expect_true(run_wide_u128_i256_roundtrip_case(bufs, false) in |engine|::RunEvent::CompleteNonUnit);
+    expect_true(
+        match bufs.vm.entry_result {
+            |storage|::EntryResult::Scalar { value } ->
+                value.tag == |scalar_values|::VAL_INT && value.sign == |places|::INT_WIRE_UNSIGNED && value.width_bits == 128u16 && value.lo == all_ones
+                    && value.hi == all_ones,
+            _ -> false
+        }
+    );
+    expect_true(run_wide_u128_i256_roundtrip_case(bufs, true) in |engine|::RunEvent::CompleteNonUnit);
+    expect_true(
+        match bufs.vm.entry_result {
+            |storage|::EntryResult::Scalar { value } ->
+                value.tag == |scalar_values|::VAL_INT && value.width_bits == 128u16 && value.lo == all_ones && value.hi == all_ones,
+            _ -> false
+        }
+    );
+
+    // Positive 3: UnboundedSigned arithmetic across Jump block params AND Call/Return.
+    expect_true(run_wide_unbounded_jump_and_call_case(bufs) in |engine|::RunEvent::CompleteNonUnit);
+    let p3: |wide_values|::WideArithResult = |storage|::entry_wide_int(@bufs.vm);
+    expect_true(p3.status == |scalar_values|::ARITH_OK && p3.val.sign == |places|::INT_WIRE_UNBOUNDED_SIGNED && p3.val.width_bits == 0u16 && !p3.val.negative
+        && p3.val.limbs[0u64] == 0u64 && p3.val.limbs[1u64] == 0u64 && p3.val.limbs[2u64] == 0u64 && p3.val.limbs[3u64] == 0xffffffffffffff00u64
+        && p3.val.limbs[4u64] == 17592186044415u64 && p3.val.limbs[5u64] == 0u64);
+
+    // Positive 4: Zero-initialized structural record u256 field (lo == 0 sentinel)
+    // and non-zero u256 WriteScalarField / ReadScalarField round-trip.
+    expect_true(run_wide_record_u256_case(bufs, false) in |engine|::RunEvent::CompleteNonUnit);
+    expect_true(
+        match bufs.vm.entry_result {
+            |storage|::EntryResult::Scalar { value } ->
+                value.tag == |scalar_values|::VAL_WIDE_INT && value.sign == |places|::INT_WIRE_UNSIGNED && value.width_bits == 256u16 && value.lo == 0u64
+                    && value.hi == 0u64,
+            _ -> false
+        }
+    );
+    let p4_zero: |wide_values|::WideArithResult = |storage|::entry_wide_int(@bufs.vm);
+    expect_true(p4_zero.status == |scalar_values|::ARITH_OK && |wide_values|::wide_is_zero(@p4_zero.val.limbs));
+    expect_true(run_wide_record_u256_case(bufs, true) in |engine|::RunEvent::CompleteNonUnit);
+    let p4_nz: |wide_values|::WideArithResult = |storage|::entry_wide_int(@bufs.vm);
+    expect_true(p4_nz.status == |scalar_values|::ARITH_OK && p4_nz.val.limbs[3u64] == 256u64 && p4_nz.val.limbs[0u64] == 0u64);
+
+    // Negative Twins A: Obligation violations paired 1:1 with TrappingInteger (op 91 -> Crashed { cause: 1 }).
+    expect_true(is_scalar_obligation_violated(run_wide_u256_max_plus_one_case(bufs, false), 811u64));
+    expect_true(is_crashed_cause(run_wide_u256_max_plus_one_case(bufs, true), 1u8));
+    expect_true(is_scalar_obligation_violated(
+        run_wide_binary_simple(bufs, 27u8, true, u256_type(), false, 5u64, 0u64, u256_type(), false, 0u64, 0u64, u256_type(), 812u64),
+        812u64
+    ));
+    expect_true(is_crashed_cause(run_wide_trapping_simple(bufs, 4u8, u256_type(), false, 5u64, 0u64, u256_type(), 0u64, 0u64, u256_type()), 1u8));
+    expect_true(is_scalar_obligation_violated(run_wide_i192_min_div_neg1_case(bufs, false), 813u64));
+    expect_true(is_crashed_cause(run_wide_i192_min_div_neg1_case(bufs, true), 1u8));
+    expect_true(is_scalar_obligation_violated(
+        run_wide_binary_simple(bufs, 25u8, true, unb_u, false, 1u64, 0u64, unb_u, false, 2u64, 0u64, unb_u, 814u64),
+        814u64
+    ));
+    expect_true(is_crashed_cause(run_wide_trapping_simple(bufs, 2u8, unb_u, false, 1u64, 0u64, unb_u, 2u64, 0u64, unb_u), 1u8));
+    expect_true(is_scalar_obligation_violated(run_wide_unary_case(bufs, 21u8, i256t, true, all_ones, all_ones, u256_type(), 815u64), 815u64));
+    expect_true(is_crashed_cause(run_wide_trapping_simple(bufs, 8u8, i256t, true, all_ones, all_ones, i256t, 0u64, 0u64, u256_type()), 1u8));
+
+    // Negative Twins B: Fail-closed Malformed twins (Rust-oracle parity).
+    expect_true(run_wide_unary_case(bufs, 20u8, i256t, false, 5u64, 0u64, u128_type(), 0u64) in |engine|::RunEvent::Malformed);
+    expect_true(run_wide_unary_case(bufs, 20u8, u256_type(), false, 5u64, 0u64, u256_type(), 0u64) in |engine|::RunEvent::Malformed);
+    expect_true(run_wide_unary_case(bufs, 20u8, i192t, false, 5u64, 0u64, u256_type(), 0u64) in |engine|::RunEvent::Malformed);
+    expect_true(run_wide_binary_simple(bufs, 14u8, false, unb_s, false, 1u64, 0u64, unb_s, false, 2u64, 0u64, unb_s, 0u64) in |engine|::RunEvent::Malformed);
+    expect_true(run_wide_binary_simple(bufs, 4u8, false, unb_u, false, 1u64, 0u64, unb_u, false, 2u64, 0u64, unb_u, 0u64) in |engine|::RunEvent::Malformed);
+    expect_true(run_wide_binary_simple(bufs, 3u8, false, unb_s, false, 1u64, 0u64, unb_s, false, 2u64, 0u64, unb_s, 0u64) in |engine|::RunEvent::Malformed);
+    expect_true(run_wide_unary_case(bufs, 19u8, unb_s, false, 1u64, 0u64, unb_s, 0u64) in |engine|::RunEvent::Malformed);
+    expect_true(run_wide_binary_simple(bufs, 17u8, false, unb_s, false, 1u64, 0u64, u64_type(), false, 2u64, 0u64, unb_s, 0u64) in |engine|::RunEvent::Malformed);
+    expect_true(run_wide_binary_simple(bufs, 23u8, true, unb_s, false, 1u64, 0u64, u64_type(), false, 2u64, 0u64, unb_s, 820u64) in |engine|::RunEvent::Malformed);
+    expect_true(run_wide_binary_simple(bufs, 17u8, false, u256_type(), false, 1u64, 0u64, unb_u, false, 2u64, 0u64, u256_type(), 0u64) in |engine|::RunEvent::Malformed);
+    expect_true(run_wide_binary_simple(bufs, 17u8, false, u256_type(), false, 1u64, 0u64, addrt, false, 2u64, 0u64, u256_type(), 0u64) in |engine|::RunEvent::Malformed);
+    expect_true(run_wide_binary_simple(bufs, 24u8, true, u256_type(), false, 1u64, 0u64, u192t, false, 1u64, 0u64, u256_type(), 821u64) in |engine|::RunEvent::Malformed);
+    expect_true(run_wide_binary_simple(bufs, 11u8, false, addrt, false, 1u64, 0u64, u256_type(), false, 1u64, 0u64, bool_type(), 0u64) in |engine|::RunEvent::Malformed);
+    expect_true(run_wide_binary_simple(bufs, 24u8, true, addrt, false, 1u64, 0u64, u256_type(), false, 1u64, 0u64, u256_type(), 822u64) in |engine|::RunEvent::Malformed);
+    expect_true(run_wide_unary_case(bufs, 155u8, u256_type(), false, 1u64, 0u64, u32_type(), 0u64) in |engine|::RunEvent::Malformed);
+    expect_true(run_wide_unary_case(bufs, 101u8, u256_type(), false, 1u64, 0u64, u256_type(), 0u64) in |engine|::RunEvent::Malformed);
 }

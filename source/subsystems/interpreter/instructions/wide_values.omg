@@ -969,6 +969,55 @@ public machine wide_from_i64(
     outcome
 }
 
+public machine wide_from_i128_u128(
+    sign: u8,
+    width_bits: u16,
+    val_is_signed: bool8,
+    lo: u64,
+    hi: u64
+) -> WideArithResult {
+    let neg: bool8 = val_is_signed && (hi >> 63u64) != 0u64;
+    mutable mag: [u64; 16] = zero_limbs();
+    match neg {
+        false -> {
+            mag[0u64] = lo;
+            mag[1u64] = hi;
+        },
+        true -> {
+            let nlo: u64 = |scalar_values|::wadd64(~lo, 1u64);
+            let carry: u64 = match nlo == 0u64 {
+                true -> 1u64,
+                false -> 0u64
+            };
+            mag[0u64] = nlo;
+            mag[1u64] = |scalar_values|::wadd64(~hi, carry);
+        }
+    };
+    let eff_neg: bool8 = neg && !wide_is_zero(@mag);
+    let outcome: WideArithResult = match {
+        !is_supported_wide_int_carrier(sign, width_bits) -> WideArithResult {
+                status: |scalar_values|::ARITH_UNAVAILABLE,
+                val: wide_zero(sign, width_bits)
+            },
+        !sign_mag_fits_carrier(@mag, eff_neg, sign, width_bits) -> WideArithResult {
+                status: |scalar_values|::ARITH_ERR,
+                val: wide_zero(sign, width_bits)
+            },
+        _ ->
+            WideArithResult {
+                status: |scalar_values|::ARITH_OK,
+                val: WideIntVal {
+                    limbs: mag,
+                    sign: sign,
+                    width_bits: effective_wide_width(sign, width_bits),
+                    negative: eff_neg,
+                    qualifications: 0u64
+                }
+            }
+    };
+    outcome
+}
+
 public machine wide_from_le_bytes(
     sign: u8,
     width_bits: u16,
@@ -1151,6 +1200,114 @@ public machine wide_le(
     wide_lt(left, right) || wide_eq(left, right)
 }
 
+public machine wide_same_carrier(
+    left_sign: u8,
+    left_width: u16,
+    right_sign: u8,
+    right_width: u16
+) -> bool8 {
+    left_sign == right_sign && effective_wide_width(left_sign, left_width) == effective_wide_width(right_sign, right_width)
+}
+
+public machine wide_value_admitted(
+    value: WideIntVal
+) -> bool8 {
+    is_supported_wide_int_carrier(value.sign, value.width_bits) && sign_mag_fits_carrier(@value.limbs, value.negative, value.sign, value.width_bits)
+}
+
+public data WideCmpResult [copy] {
+    status: u8;
+    ordering: u8;
+}
+
+public machine wide_compare_checked(
+    left: WideIntVal,
+    right: WideIntVal
+) -> WideCmpResult {
+    let left_addr: bool8 = left.sign == |places|::INT_WIRE_ADDRESS;
+    let right_addr: bool8 = right.sign == |places|::INT_WIRE_ADDRESS;
+    let outcome: WideCmpResult = match {
+        !is_supported_wide_int_carrier(left.sign, left.width_bits) || !is_supported_wide_int_carrier(right.sign, right.width_bits) ->
+            WideCmpResult { status: |scalar_values|::ARITH_UNAVAILABLE, ordering: 1u8 },
+        !sign_mag_fits_carrier(@left.limbs, left.negative, left.sign, left.width_bits) || !sign_mag_fits_carrier(@right.limbs, right.negative, right.sign, right.width_bits) ->
+            WideCmpResult { status: |scalar_values|::ARITH_ERR, ordering: 1u8 },
+        (left_addr || right_addr) && !wide_same_carrier(left.sign, left.width_bits, right.sign, right.width_bits) ->
+            WideCmpResult { status: |scalar_values|::ARITH_ERR, ordering: 1u8 },
+        wide_eq(left, right) -> WideCmpResult { status: |scalar_values|::ARITH_OK, ordering: 1u8 },
+        wide_lt(left, right) -> WideCmpResult { status: |scalar_values|::ARITH_OK, ordering: 0u8 },
+        _ -> WideCmpResult { status: |scalar_values|::ARITH_OK, ordering: 2u8 }
+    };
+    outcome
+}
+
+public machine wide_can_widen_to(
+    source_sign: u8,
+    source_width: u16,
+    target_sign: u8,
+    target_width: u16
+) -> bool8 {
+    let sw: u16 = effective_wide_width(source_sign, source_width);
+    let tw: u16 = effective_wide_width(target_sign, target_width);
+    let src_fixed: bool8 = source_sign == |places|::INT_WIRE_SIGNED || source_sign == |places|::INT_WIRE_UNSIGNED;
+    let dst_fixed: bool8 = target_sign == |places|::INT_WIRE_SIGNED || target_sign == |places|::INT_WIRE_UNSIGNED;
+    let src_unb: bool8 = is_unbounded_int_sign(source_sign);
+    let dst_unb: bool8 = is_unbounded_int_sign(target_sign);
+    let same: bool8 = wide_same_carrier(source_sign, source_width, target_sign, target_width);
+    transition {
+        same -> false,
+        source_sign == |places|::INT_WIRE_ADDRESS || target_sign == |places|::INT_WIRE_ADDRESS -> false,
+        src_fixed && dst_fixed ->
+            sw < tw && (source_sign == target_sign || (source_sign == |places|::INT_WIRE_UNSIGNED && target_sign == |places|::INT_WIRE_SIGNED)),
+        src_fixed && dst_unb -> target_sign == |places|::INT_WIRE_UNBOUNDED_SIGNED || source_sign == |places|::INT_WIRE_UNSIGNED,
+        src_unb && dst_unb -> source_sign == |places|::INT_WIRE_UNBOUNDED_UNSIGNED && target_sign == |places|::INT_WIRE_UNBOUNDED_SIGNED,
+        _ -> false
+    }
+}
+
+public machine wide_can_exact_cast_to(
+    source_sign: u8,
+    target_sign: u8
+) -> bool8 {
+    let src_fixed: bool8 = source_sign == |places|::INT_WIRE_SIGNED || source_sign == |places|::INT_WIRE_UNSIGNED;
+    let dst_fixed: bool8 = target_sign == |places|::INT_WIRE_SIGNED || target_sign == |places|::INT_WIRE_UNSIGNED;
+    let src_unb: bool8 = is_unbounded_int_sign(source_sign);
+    let dst_unb: bool8 = is_unbounded_int_sign(target_sign);
+    let src_addr: bool8 = source_sign == |places|::INT_WIRE_ADDRESS;
+    let dst_addr: bool8 = target_sign == |places|::INT_WIRE_ADDRESS;
+    ((src_fixed || src_unb) && (dst_fixed || dst_unb)) || (src_fixed && dst_addr) || (src_addr && dst_fixed)
+}
+
+public machine wide_widen(
+    value: WideIntVal,
+    target_sign: u8,
+    target_width: u16
+) -> WideArithResult {
+    let outcome: WideArithResult = match {
+        !is_supported_wide_int_carrier(value.sign, value.width_bits) || !is_supported_wide_int_carrier(target_sign, target_width) ->
+            WideArithResult {
+                status: |scalar_values|::ARITH_UNAVAILABLE,
+                val: wide_zero(target_sign, target_width)
+            },
+        !wide_can_widen_to(value.sign, value.width_bits, target_sign, target_width) || !sign_mag_fits_carrier(@value.limbs, value.negative, value.sign, value.width_bits) || !sign_mag_fits_carrier(@value.limbs, value.negative, target_sign, target_width) ->
+            WideArithResult {
+                status: |scalar_values|::ARITH_ERR,
+                val: wide_zero(target_sign, target_width)
+            },
+        _ ->
+            WideArithResult {
+                status: |scalar_values|::ARITH_OK,
+                val: WideIntVal {
+                    limbs: value.limbs,
+                    sign: target_sign,
+                    width_bits: effective_wide_width(target_sign, target_width),
+                    negative: value.negative && !wide_is_zero(@value.limbs),
+                    qualifications: 0u64
+                }
+            }
+    };
+    outcome
+}
+
 public machine wide_convert_exact(
     value: WideIntVal,
     target_sign: u8,
@@ -1160,6 +1317,11 @@ public machine wide_convert_exact(
         !is_supported_wide_int_carrier(value.sign, value.width_bits) || !is_supported_wide_int_carrier(target_sign, target_width) ->
             WideArithResult {
                 status: |scalar_values|::ARITH_UNAVAILABLE,
+                val: wide_zero(target_sign, target_width)
+            },
+        !wide_can_exact_cast_to(value.sign, target_sign) || !sign_mag_fits_carrier(@value.limbs, value.negative, value.sign, value.width_bits) ->
+            WideArithResult {
+                status: |scalar_values|::ARITH_ERR,
                 val: wide_zero(target_sign, target_width)
             },
         !sign_mag_fits_carrier(@value.limbs, value.negative, target_sign, target_width) ->
@@ -1294,6 +1456,21 @@ machine signed_mag_add(
     outcome
 }
 
+machine wide_binary_types_ok(
+    left: WideIntVal,
+    right: WideIntVal,
+    sign: u8,
+    width_bits: u16
+) -> bool8 {
+    sign != |places|::INT_WIRE_ADDRESS && left.sign != |places|::INT_WIRE_ADDRESS && right.sign != |places|::INT_WIRE_ADDRESS && wide_same_carrier(
+        left.sign,
+        left.width_bits,
+        sign,
+        width_bits
+    ) && wide_same_carrier(right.sign, right.width_bits, sign, width_bits) && sign_mag_fits_carrier(@left.limbs, left.negative, left.sign, left.width_bits)
+        && sign_mag_fits_carrier(@right.limbs, right.negative, right.sign, right.width_bits)
+}
+
 public machine wide_add(
     left: WideIntVal,
     right: WideIntVal,
@@ -1301,13 +1478,17 @@ public machine wide_add(
     width_bits: u16,
     mode: u8
 ) -> WideArithResult {
-    let outcome: WideArithResult = match !is_supported_wide_int_carrier(sign, width_bits) || !is_supported_wide_int_carrier(left.sign, left.width_bits)
-            || !is_supported_wide_int_carrier(right.sign, right.width_bits) {
-        true -> WideArithResult {
+    let outcome: WideArithResult = match {
+        !is_supported_wide_int_carrier(sign, width_bits) || !is_supported_wide_int_carrier(left.sign, left.width_bits) || !is_supported_wide_int_carrier(right.sign, right.width_bits) ->
+            WideArithResult {
                 status: |scalar_values|::ARITH_UNAVAILABLE,
                 val: wide_zero(sign, width_bits)
             },
-        false -> {
+        !wide_binary_types_ok(left, right, sign, width_bits) -> WideArithResult {
+                status: |scalar_values|::ARITH_ERR,
+                val: wide_zero(sign, width_bits)
+            },
+        _ -> {
             let res: SignedMagResult = signed_mag_add(@left.limbs, left.negative, @right.limbs, right.negative);
             finalize_signed_mag(@res.limbs, res.negative, res.overflow_backing, sign, width_bits, mode)
         }
@@ -1322,13 +1503,17 @@ public machine wide_sub(
     width_bits: u16,
     mode: u8
 ) -> WideArithResult {
-    let outcome: WideArithResult = match !is_supported_wide_int_carrier(sign, width_bits) || !is_supported_wide_int_carrier(left.sign, left.width_bits)
-            || !is_supported_wide_int_carrier(right.sign, right.width_bits) {
-        true -> WideArithResult {
+    let outcome: WideArithResult = match {
+        !is_supported_wide_int_carrier(sign, width_bits) || !is_supported_wide_int_carrier(left.sign, left.width_bits) || !is_supported_wide_int_carrier(right.sign, right.width_bits) ->
+            WideArithResult {
                 status: |scalar_values|::ARITH_UNAVAILABLE,
                 val: wide_zero(sign, width_bits)
             },
-        false -> {
+        !wide_binary_types_ok(left, right, sign, width_bits) -> WideArithResult {
+                status: |scalar_values|::ARITH_ERR,
+                val: wide_zero(sign, width_bits)
+            },
+        _ -> {
             let neg_right: bool8 = !right.negative && !wide_is_zero(@right.limbs);
             let res: SignedMagResult = signed_mag_add(@left.limbs, left.negative, @right.limbs, neg_right);
             finalize_signed_mag(@res.limbs, res.negative, res.overflow_backing, sign, width_bits, mode)
@@ -1344,13 +1529,17 @@ public machine wide_mul(
     width_bits: u16,
     mode: u8
 ) -> WideArithResult {
-    let outcome: WideArithResult = match !is_supported_wide_int_carrier(sign, width_bits) || !is_supported_wide_int_carrier(left.sign, left.width_bits)
-            || !is_supported_wide_int_carrier(right.sign, right.width_bits) {
-        true -> WideArithResult {
+    let outcome: WideArithResult = match {
+        !is_supported_wide_int_carrier(sign, width_bits) || !is_supported_wide_int_carrier(left.sign, left.width_bits) || !is_supported_wide_int_carrier(right.sign, right.width_bits) ->
+            WideArithResult {
                 status: |scalar_values|::ARITH_UNAVAILABLE,
                 val: wide_zero(sign, width_bits)
             },
-        false -> {
+        !wide_binary_types_ok(left, right, sign, width_bits) -> WideArithResult {
+                status: |scalar_values|::ARITH_ERR,
+                val: wide_zero(sign, width_bits)
+            },
+        _ -> {
             let prod: LimbsMulResult = limbs_mul_full(@left.limbs, @right.limbs);
             let overflow_1024: bool8 = !wide_is_zero(@prod.high);
             let l_neg: bool8 = left.negative && !wide_is_zero(@left.limbs);
@@ -1370,13 +1559,17 @@ public machine wide_divrem(
     is_rem: bool8,
     mode: u8
 ) -> WideArithResult {
-    let outcome: WideArithResult = match !is_supported_wide_int_carrier(sign, width_bits) || !is_supported_wide_int_carrier(left.sign, left.width_bits)
-            || !is_supported_wide_int_carrier(right.sign, right.width_bits) {
-        true -> WideArithResult {
+    let outcome: WideArithResult = match {
+        !is_supported_wide_int_carrier(sign, width_bits) || !is_supported_wide_int_carrier(left.sign, left.width_bits) || !is_supported_wide_int_carrier(right.sign, right.width_bits) ->
+            WideArithResult {
                 status: |scalar_values|::ARITH_UNAVAILABLE,
                 val: wide_zero(sign, width_bits)
             },
-        false -> {
+        !wide_binary_types_ok(left, right, sign, width_bits) -> WideArithResult {
+                status: |scalar_values|::ARITH_ERR,
+                val: wide_zero(sign, width_bits)
+            },
+        _ -> {
             let unbounded: bool8 = is_unbounded_int_sign(sign);
             match {
                 unbounded && mode != 2u8 -> WideArithResult {
@@ -1485,68 +1678,23 @@ public machine wide_shift(
     is_right: bool8,
     wrapping_mode: bool8
 ) -> WideArithResult {
-    let outcome: WideArithResult = match !is_supported_wide_int_carrier(sign, width_bits) || !is_supported_wide_int_carrier(value.sign, value.width_bits)
-            || !is_supported_wide_int_carrier(count.sign, count.width_bits) {
-        true -> WideArithResult {
+    let val_fixed: bool8 = sign == |places|::INT_WIRE_SIGNED || sign == |places|::INT_WIRE_UNSIGNED;
+    let cnt_fixed: bool8 = count.sign == |places|::INT_WIRE_SIGNED || count.sign == |places|::INT_WIRE_UNSIGNED;
+    let outcome: WideArithResult = match {
+        !is_supported_wide_int_carrier(sign, width_bits) || !is_supported_wide_int_carrier(value.sign, value.width_bits) || !is_supported_wide_int_carrier(count.sign, count.width_bits) ->
+            WideArithResult {
                 status: |scalar_values|::ARITH_UNAVAILABLE,
                 val: wide_zero(sign, width_bits)
             },
-        false -> {
-            let unbounded: bool8 = is_unbounded_int_sign(sign);
+        !val_fixed || !cnt_fixed || !wide_same_carrier(value.sign, value.width_bits, sign, width_bits) || !sign_mag_fits_carrier(@value.limbs, value.negative, value.sign, value.width_bits) || !sign_mag_fits_carrier(@count.limbs, count.negative, count.sign, count.width_bits) ->
+            WideArithResult {
+                status: |scalar_values|::ARITH_ERR,
+                val: wide_zero(sign, width_bits)
+            },
+        _ -> {
             let c_neg: bool8 = count.negative && !wide_is_zero(@count.limbs);
             let c_fits_16: bool8 = !c_neg && !limbs_has_bits_at_or_above(@count.limbs, 16u16);
-            match {
-                unbounded && wrapping_mode -> WideArithResult {
-                        status: |scalar_values|::ARITH_ERR,
-                        val: wide_zero(sign, 0u16)
-                    },
-                unbounded && c_neg -> WideArithResult {
-                        status: |scalar_values|::ARITH_TRAP,
-                        val: wide_zero(sign, 0u16)
-                    },
-                unbounded && !is_right -> {
-                    match !c_fits_16 || count.limbs[0u64] >= WIDE_BIT_WIDTH as u64 {
-                        true ->
-                            match wide_is_zero(@value.limbs) {
-                                true -> WideArithResult {
-                                        status: |scalar_values|::ARITH_OK,
-                                        val: wide_zero(sign, 0u16)
-                                    },
-                                false -> WideArithResult {
-                                        status: |scalar_values|::ARITH_UNAVAILABLE,
-                                        val: wide_zero(sign, 0u16)
-                                    }
-                            },
-                        false -> {
-                            let shifted: LimbsAddResult = limbs_shl_bits(@value.limbs, count.limbs[0u64] as u16);
-                            finalize_signed_mag(@shifted.limbs, value.negative, shifted.carry != 0u64, sign, 0u16, 2u8)
-                        }
-                    }
-                },
-                unbounded && is_right -> {
-                    // Arithmetic floor shift right on unbounded signed/unsigned integers.
-                    match !c_fits_16 || count.limbs[0u64] >= WIDE_BIT_WIDTH as u64 {
-                        true ->
-                            match value.negative && !wide_is_zero(@value.limbs) {
-                                true -> wide_from_i64(sign, 0u16, -1i64),
-                                false -> WideArithResult {
-                                        status: |scalar_values|::ARITH_OK,
-                                        val: wide_zero(sign, 0u16)
-                                    }
-                            },
-                        false -> {
-                            let sh: u16 = count.limbs[0u64] as u16;
-                            let mag_shifted: [u64; 16] = limbs_shr_bits(@value.limbs, sh);
-                            let dropped: bool8 = !wide_is_zero(@limbs_mask_width(@value.limbs, sh));
-                            let neg_val: bool8 = value.negative && !wide_is_zero(@value.limbs);
-                            let adjusted: LimbsAddResult = match neg_val && dropped {
-                                true -> limbs_add_u64(@mag_shifted, 1u64),
-                                false -> LimbsAddResult { limbs: mag_shifted, carry: 0u64 }
-                            };
-                            finalize_signed_mag(@adjusted.limbs, neg_val, adjusted.carry != 0u64, sign, 0u16, 2u8)
-                        }
-                    }
-                },
+            match true {
                 _ -> {
                     let ew: u16 = effective_wide_width(sign, width_bits);
                     let ew64: u64 = ew as u64;
@@ -1658,13 +1806,27 @@ public machine wide_bitwise(
     operation: u8
 ) -> WideArithResult {
     // op: 0=and, 1=or, 2=xor, 3=not
+    let is_fixed: bool8 = sign == |places|::INT_WIRE_SIGNED || sign == |places|::INT_WIRE_UNSIGNED;
+    let unary_not: bool8 = operation == 3u8;
+    let left_ok: bool8 = wide_same_carrier(left.sign, left.width_bits, sign, width_bits) && sign_mag_fits_carrier(
+        @left.limbs,
+        left.negative,
+        left.sign,
+        left.width_bits
+    );
+    let right_ok: bool8 = unary_not || (wide_same_carrier(right.sign, right.width_bits, sign, width_bits) && sign_mag_fits_carrier(
+        @right.limbs,
+        right.negative,
+        right.sign,
+        right.width_bits
+    ));
     let outcome: WideArithResult = match {
-        !is_supported_wide_int_carrier(sign, width_bits) || is_unbounded_int_sign(sign) ->
+        !is_supported_wide_int_carrier(sign, width_bits) || !is_supported_wide_int_carrier(left.sign, left.width_bits) || (!unary_not && !is_supported_wide_int_carrier(right.sign, right.width_bits)) ->
             WideArithResult {
                 status: |scalar_values|::ARITH_UNAVAILABLE,
                 val: wide_zero(sign, width_bits)
             },
-        operation > 3u8 -> WideArithResult {
+        !is_fixed || operation > 3u8 || !left_ok || !right_ok -> WideArithResult {
                 status: |scalar_values|::ARITH_ERR,
                 val: wide_zero(sign, width_bits)
             },

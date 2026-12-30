@@ -20,6 +20,7 @@ use {psi_declaration_encoding}/wire.omg;
 use boundaries.omg as bounds;
 use memory/storage.omg;
 use instructions/values.omg as scalar_values;
+use instructions/wide_values.omg;
 
 machine exec_scalar_binary_arith(
     operation_tag: u8,
@@ -95,6 +96,121 @@ machine exec_scalar_binary_arith(
                         status: |scalar_values|::ARITH_ERR,
                         val: |scalar_values|::zero_val()
                     }
+            }
+        }
+    };
+    outcome
+}
+
+machine exec_wide_binary_arith_vm(
+    interpreter: @mutable |storage|::InterpreterState,
+    operation_tag: u8,
+    left: |scalar_values|::ScalarVal,
+    right: |scalar_values|::ScalarVal,
+    result_type: |places|::ScalarTypeWire,
+    qualifications: u64
+) -> |scalar_values|::ArithResult {
+    let lw: |wide_values|::WideArithResult = |storage|::wide_resolve_val(@($interpreter), left);
+    let rw: |wide_values|::WideArithResult = |storage|::wide_resolve_val(@($interpreter), right);
+    let sign: u8 = result_type.sub_tag;
+    let width: u16 = result_type.width_bits;
+    let is_cmp: bool8 = operation_tag == 11u8 || operation_tag == 12u8 || operation_tag == 13u8;
+    let outcome: |scalar_values|::ArithResult = match {
+        lw.status != |scalar_values|::ARITH_OK -> |scalar_values|::ArithResult { status: lw.status, val: |scalar_values|::zero_val() },
+        rw.status != |scalar_values|::ARITH_OK -> |scalar_values|::ArithResult { status: rw.status, val: |scalar_values|::zero_val() },
+        is_cmp -> {
+            let cmp: |wide_values|::WideCmpResult = |wide_values|::wide_compare_checked(lw.val, rw.val);
+            match cmp.status == |scalar_values|::ARITH_OK {
+                false -> |scalar_values|::ArithResult { status: cmp.status, val: |scalar_values|::zero_val() },
+                true -> {
+                    let truth: bool8 = match operation_tag {
+                        11u8 -> cmp.ordering == 1u8,
+                        12u8 -> cmp.ordering == 0u8,
+                        _ -> cmp.ordering != 2u8
+                    };
+                    let bval: |scalar_values|::ScalarVal = |scalar_values|::bool_val_from_type(result_type, truth);
+                    match bval.tag == |scalar_values|::VAL_BOOL {
+                        true ->
+                            |scalar_values|::ArithResult {
+                                status: |scalar_values|::ARITH_OK,
+                                val: |scalar_values|::with_qualifications(bval, qualifications)
+                            },
+                        false -> |scalar_values|::ArithResult {
+                                status: |scalar_values|::ARITH_ERR,
+                                val: |scalar_values|::zero_val()
+                            }
+                    }
+                }
+            }
+        },
+        result_type.tag != |places|::SCALAR_INTEGER -> |scalar_values|::ArithResult {
+                status: |scalar_values|::ARITH_ERR,
+                val: |scalar_values|::zero_val()
+            },
+        !|wide_values|::is_supported_wide_int_carrier(sign, width) ->
+            |scalar_values|::ArithResult {
+                status: |scalar_values|::ARITH_UNAVAILABLE,
+                val: |scalar_values|::zero_val()
+            },
+        _ -> {
+            let wr: |wide_values|::WideArithResult = match operation_tag {
+                3u8 -> |wide_values|::wide_add(lw.val, rw.val, sign, width, 0u8),
+                4u8 -> |wide_values|::wide_add(lw.val, rw.val, sign, width, 1u8),
+                5u8 -> |wide_values|::wide_sub(lw.val, rw.val, sign, width, 0u8),
+                6u8 -> |wide_values|::wide_sub(lw.val, rw.val, sign, width, 1u8),
+                7u8 -> |wide_values|::wide_mul(lw.val, rw.val, sign, width, 0u8),
+                8u8 -> |wide_values|::wide_mul(lw.val, rw.val, sign, width, 1u8),
+                14u8 -> |wide_values|::wide_bitwise(lw.val, rw.val, sign, width, 0u8),
+                15u8 -> |wide_values|::wide_bitwise(lw.val, rw.val, sign, width, 1u8),
+                16u8 -> |wide_values|::wide_bitwise(lw.val, rw.val, sign, width, 2u8),
+                17u8 -> |wide_values|::wide_shift(lw.val, rw.val, sign, width, false, true),
+                18u8 -> |wide_values|::wide_shift(lw.val, rw.val, sign, width, true, true),
+                22u8 -> |wide_values|::wide_shift(lw.val, rw.val, sign, width, true, false),
+                23u8 -> |wide_values|::wide_shift(lw.val, rw.val, sign, width, false, false),
+                24u8 -> |wide_values|::wide_add(lw.val, rw.val, sign, width, 2u8),
+                25u8 -> |wide_values|::wide_sub(lw.val, rw.val, sign, width, 2u8),
+                26u8 -> |wide_values|::wide_mul(lw.val, rw.val, sign, width, 2u8),
+                27u8 -> |wide_values|::wide_divrem(lw.val, rw.val, sign, width, false, 2u8),
+                28u8 -> |wide_values|::wide_divrem(lw.val, rw.val, sign, width, true, 2u8),
+                29u8 -> |wide_values|::wide_divrem(lw.val, rw.val, sign, width, false, 0u8),
+                30u8 -> |wide_values|::wide_divrem(lw.val, rw.val, sign, width, true, 0u8),
+                31u8 -> |wide_values|::wide_divrem(lw.val, rw.val, sign, width, false, 1u8),
+                32u8 -> |wide_values|::wide_divrem(lw.val, rw.val, sign, width, true, 1u8),
+                _ -> |wide_values|::WideArithResult {
+                        status: |scalar_values|::ARITH_ERR,
+                        val: |wide_values|::wide_zero(0u8, 0u16)
+                    }
+            };
+            match wr.status == |scalar_values|::ARITH_OK {
+                false -> |scalar_values|::ArithResult { status: wr.status, val: |scalar_values|::zero_val() },
+                true -> |storage|::wide_intern_val(interpreter, wr.val, qualifications)
+            }
+        }
+    };
+    outcome
+}
+
+machine exec_scalar_binary_arith_vm(
+    interpreter: @mutable |storage|::InterpreterState,
+    operation_tag: u8,
+    left: |scalar_values|::ScalarVal,
+    right: |scalar_values|::ScalarVal,
+    result_type: |places|::ScalarTypeWire,
+    qualifications: u64
+) -> |scalar_values|::ArithResult {
+    let needs_wide: bool8 = operation_tag != 10u8 && (left.tag == |scalar_values|::VAL_WIDE_INT || right.tag == |scalar_values|::VAL_WIDE_INT
+        || (result_type.tag == |places|::SCALAR_INTEGER && |scalar_values|::is_wide_only_int_carrier(result_type.sub_tag, result_type.width_bits)));
+    let outcome: |scalar_values|::ArithResult = match needs_wide {
+        true -> exec_wide_binary_arith_vm(interpreter, operation_tag, left, right, result_type, qualifications),
+        false -> {
+            let compact: |scalar_values|::ArithResult = exec_scalar_binary_arith(operation_tag, left, right, result_type);
+            match compact.status == |scalar_values|::ARITH_OK {
+                true ->
+                    |scalar_values|::ArithResult {
+                        status: |scalar_values|::ARITH_OK,
+                        val: |scalar_values|::with_qualifications(compact.val, qualifications)
+                    },
+                false -> compact
             }
         }
     };
@@ -543,6 +659,13 @@ machine scalar_type_from_val(
                 width_bits: value.width_bits,
                 contract_id: 0u64
             },
+        |scalar_values|::VAL_WIDE_INT ->
+            |places|::ScalarTypeWire {
+                tag: |places|::SCALAR_INTEGER,
+                sub_tag: value.sign,
+                width_bits: value.width_bits,
+                contract_id: 0u64
+            },
         _ -> |places|::ScalarTypeWire { tag: 0u8, sub_tag: 0u8, width_bits: 0u16, contract_id: 0u64 }
     };
     outcome
@@ -843,7 +966,8 @@ machine exec_read_scalar_application(
                         && found.val.tag == |scalar_values|::VAL_FLOAT64);
                     let callable_ok: bool8 = scalar_result_type.tag == |places|::SCALAR_CALLABLE && found.val.tag == |scalar_values|::VAL_CALLABLE
                         && found.val.hi == scalar_result_type.contract_id;
-                    let matched: bool8 = scalar_types_equal(actual_type, scalar_result_type) || float_ok || callable_ok;
+                    let matched: bool8 = (scalar_types_equal(actual_type, scalar_result_type) && (found.val.tag != |scalar_values|::VAL_WIDE_INT
+                        || |storage|::scalar_matches_type_vm(@($interpreter), found.val, scalar_result_type))) || float_ok || callable_ok;
                     match matched && |storage|::frame_set_scalar(interpreter, scalar_result_id, found.val) {
                         true -> |engine|::cont_op(),
                         false -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 175u8 })
