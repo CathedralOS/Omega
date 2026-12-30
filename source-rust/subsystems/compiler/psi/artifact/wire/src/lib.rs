@@ -95,8 +95,11 @@ pub mod test_support {
 #[doc(hidden)]
 pub mod sealing {
     pub use crate::foundation_validation::calls::installed_interrupts::validate as validate_installed_interrupts;
-    pub use crate::module_wire::{EncodedMachineFragment, StreamingFormat330Encoder};
+    pub use crate::module_wire::{
+        EncodedMachineFragment, StreamingFormat330Encoder, rebind_folded_declarations,
+    };
     pub use crate::sections::artifact_manifest::manifest_for_semantic;
+    pub use crate::sections::debug_map::rebind_debug_fingerprint;
     pub use crate::semantic_module::{
         close_execution_module, decode_closed_parts, decode_closed_parts_within,
         decode_verified_body_within, decode_verified_module_bytes, encode_closed_execution_module,
