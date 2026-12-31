@@ -161,15 +161,20 @@ Built-in integers have explicit widths (`u8`, `i32`, `u64`, or any `u<WIDTH>`/`i
 while bare `u` and `i` are unbounded integers. See
 [integer widths](../spec/language/numeric_values.md#width-indexed-integers).
 
-Booleans also have explicit widths. Use `bool8` for a byte or `bool1` for
-a single bit in a packed layout. An array does not pack itself.
+Use `bool` for a predicate result or local truth value. It is unsized.
+Choose a width for a stored field, array element or foreign call. Use
+`bool8` for a byte or `bool1` for a single bit in a packed layout.
+An array does not pack itself.
 
 ```omega
-let enabled: bool8 = next_health > 5;
+let healthy: bool = next_health > 5;
+let enabled: bool8 = healthy as bool8;
 let visible: bool1 = enabled && next_health < 100;
 ```
 
-The local tells the comparison or logical expression which width to produce.
+The local tells the comparison or logical expression which type to produce.
+An explicit cast preserves truth. Reading a `bool8` byte of `0x80` as
+`bool` yields true. Storing that truth back as `bool8` writes `0x01`.
 The same comparison used directly as a guard needs no stored result.
 In generic code, write `bool<Width>` for a positive static width.
 See [Boolean widths](../spec/language/numeric_values.md#width-indexed-booleans).

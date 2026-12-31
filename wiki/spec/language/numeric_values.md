@@ -166,20 +166,21 @@ replace Omega's result-based `Trapping` policy.
 
 ## Width-indexed Booleans
 
-A Boolean has two logical values, `false` and `true`. Its computational carrier
-is `boolN`, where N is a positive decimal bit width, or `bool<WIDTH>` for a
-static width expression. Use the same width grammar, positivity obligation,
+A Boolean has two logical values, `false` and `true`. Bare `bool` is a concrete,
+width-independent computational type. It is unsized. Use it for truth in
+mathematical definitions, machine parameters and results, local computations
+and generic applications that do not require a sized type. Omitting the width
+never requests inference, a default width or a zero-bit representation.
+
+Sized Boolean types are `boolN`, where N is a positive decimal bit width,
+or `bool<WIDTH>` for a static width expression. Use the same width grammar, positivity obligation,
 substitution and canonical width identity as [width-indexed integers](#width-indexed-integers).
-Thus `bool8` and `bool<8>` are the same type; `bool1`, `bool8` and `u8` are
-three different types. No Boolean is an integer. Bare `bool` is not a type.
-Report it at the type spelling, for example:
+Thus `bool8` and `bool<8>` are the same type. `bool`, `bool1`, `bool8` and
+`u8` are four distinct types. No Boolean is an integer.
 
-> Plain `bool` is not supported. Use `bool8` for byte-sized storage or
-> `bool1` for a single bit in a packed layout.
-
-A truth literal, built-in comparison or logical result takes its carrier width from
+A truth literal, built-in comparison or logical result takes its carrier from
 the expected Boolean type, including a parameter, field, local or result.
-A guard or proposition needs only truth, not a storage width. No default
+A guard or proposition needs only truth. Neither bare `bool` nor a default
 width breaks an overload tie or supplies a missing type annotation. The
 width of a comparison's result does not select or convert its operands.
 An authored operator's signature still fixes its result type.
@@ -187,6 +188,14 @@ Existing typed values retain their carrier identity; truth in a guard does
 not make different-width storage interchangeable.
 
 ```omega
+machine greater(left: u32, right: u32) -> bool {
+    left > right
+}
+
+machine stored_result(left: u32, right: u32) -> bool8 {
+    greater(left, right) as bool8
+}
+
 machine below<const Width: u64>(value: u32, limit: u32) -> bool<Width>
     requires Width > 0
 {
@@ -194,7 +203,16 @@ machine below<const Width: u64>(value: u32, limit: u32) -> bool<Width>
 }
 ```
 
-Reading a Boolean tests its N value bits: zero means false and **any
+### Boolean conversions and storage
+
+An explicit `as bool` or `as bool<WIDTH>` (including `as bool1` and
+`as bool8`) converts between Boolean carriers by truth, with no range
+obligation. Check the destination width and any additional domain or
+qualification requirements. A typed value keeps its carrier until converted.
+The conversion gives no integer cast, byte-copy guarantee or permission to
+materialize proof-only evidence.
+
+Reading a sized Boolean tests its N value bits: zero means false and **any
 nonzero value means true**. Padding is not a value bit. Assigning a
 Boolean value writes zero for false and one for true in those bits.
 Reading is not a write-back. A raw representation copy is not a Boolean
@@ -204,9 +222,20 @@ byte alone. Compare Boolean values by truth, not by raw encoding.
 This rule neither makes integers conditions nor permits skipping a
 boundary's additional representation or domain checks.
 
-Psi must preserve or reconstruct the selected width wherever typed storage
-or calls observe it. Proofs reason about truth: equality of two true values
-does not imply equality of their underlying bytes.
+An implementation may choose an internal realization for a local `bool`
+or an internal call carrying one. This choice supplies no observable layout.
+Reject `bool` wherever a sized type or storage contract is required, including
+stored record fields and array elements, foreign ABI parameters and results,
+raw representation views and recasts, `size_of::<bool>()` and
+`align_of::<bool>()`. Diagnose the use requiring layout and suggest an
+explicit width. A generic declaration that stores its parameter must enforce
+that requirement on substitution.
+
+Psi preserves the distinction between bare and sized carriers and the
+selected width wherever typed storage or calls observe it. In proofs, the
+[two-element interpretation](../proofs/inductive_profile.md#primitive-rules)
+maps false to zero and true to one for every Boolean carrier. Truth equality
+does not imply equality of stored bytes or interchangeability of source types.
 
 Width is observable in type identity, reflection and layout contracts.
 The [selected layout](../layouts/plans.md#derived-consumers) determines
@@ -300,7 +329,7 @@ provide these total type queries taking a type argument and returning `bool8`:
 | `is_unsigned_integer::<Carrier>()` | Every `u<WIDTH>` and unbounded `u`. |
 | `is_fixed_width_integer::<Carrier>()` | Every `i<WIDTH>` and `u<WIDTH>`, not unbounded `i`/`u`. |
 
-Every other carrier returns false, including all Boolean widths, addresses, floats, and
+Every other carrier returns false, including bare and sized Booleans, addresses, floats, and
 proof-only `Int`/`Nat`. Transparent aliases keep their underlying carrier's
 classification, while unrelated nominal types backed by an integer do not
 become integers. Classifying a qualified carrier never strips its domains,

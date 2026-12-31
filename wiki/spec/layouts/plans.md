@@ -177,6 +177,12 @@ a fabricated fixed `size_of`. Erased fields add no physical storage; a valid
 zero-sized layout may report zero, whereas a proof-only carrier with no runtime
 layout gets no fabricated size or alignment.
 
+The [unsized Boolean](../language/numeric_values.md#boolean-conversions-and-storage)
+has no default storage geometry. Both queries reject `bool`. Require an
+explicit Boolean width for storage, raw views and foreign ABI classification.
+An internal calling convention or temporary register choice cannot supply
+that width.
+
 An explicit representation application names the geometry being measured. A
 bare `size_of::<Value>()` or `align_of::<Value>()` uses the default-storage rule for
 that occurrence and does not attach a layout to the declaration of `Value`. Queries
