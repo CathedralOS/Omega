@@ -269,6 +269,17 @@ public machine add_strict_into(
     ok_w && ps.ok && pn.ok
 }
 
+public machine add_not_equal_into(
+    ne: @mutable [AtomPair],
+    counts: @mutable BoundsCounts,
+    first_value: Atom,
+    second_value: Atom
+) -> bool8 {
+    let push_result: PairPushResult = push_pair_into(ne, counts.ne_len, first_value, second_value);
+    counts.ne_len = push_result.new_len;
+    push_result.ok
+}
+
 // --- CSR order closure (1:1 port of `IndexBounds::close` from `index_relations.rs`) ---
 public data TermPair [copy] {
     left_id: u32;
@@ -1857,31 +1868,71 @@ machine ne_matches_slice_loop(
     outcome
 }
 
+// Mirrors Rust #30549 `IndexBounds::excludes_fixed_index`:
+// A fixed literal need not occur in the order graph. If selector <= 12 and a
+// store writes element 15, the weak edge selector <= 12 already separates them.
+// An endpoint itself still requires a strict edge or explicit disequality.
+machine excludes_fixed_index_slice_loop(
+    equalities: @[AtomPair],
+    equality_length: u64,
+    weak_pairs: @[AtomPair],
+    weak_length: u64,
+    selector: Atom,
+    other: Atom,
+    pair_index: u64
+) -> bool8
+    requires equality_length <= equalities.length
+    requires weak_length <= weak_pairs.length
+    requires pair_index <= weak_length
+    terminates by weak_length - pair_index
+{
+    let outcome: bool8 = match !other.is_literal || pair_index >= weak_length {
+        true -> false,
+        false -> {
+            let lower: Atom = representative_slice_loop(equalities, equality_length, weak_pairs[pair_index].left, equality_length);
+            let upper: Atom = representative_slice_loop(equalities, equality_length, weak_pairs[pair_index].right, equality_length);
+            let separated_above: bool8 = atom_eq(lower, selector) && upper.is_literal && other.val > upper.val;
+            let separated_below: bool8 = atom_eq(upper, selector) && lower.is_literal && other.val < lower.val;
+            match separated_above || separated_below {
+                true -> true,
+                false -> excludes_fixed_index_slice_loop(equalities, equality_length, weak_pairs, weak_length, selector, other, pair_index + 1u64)
+            }
+        }
+    };
+    outcome
+}
+
 // Relation codes: 0 = Equal, 1 = NotEqual, 2 = Unknown
 public machine compare_atoms_slice(
     eqs: @[AtomPair],
+    weak: @[AtomPair],
     ne: @[AtomPair],
     counts: BoundsCounts,
     first_value: Atom,
     second_value: Atom
 ) -> u64 {
-    let outcome: u64 = match counts.eq_len <= eqs.length && counts.ne_len <= ne.length {
+    let outcome: u64 = match counts.eq_len <= eqs.length && counts.weak_len <= weak.length && counts.ne_len <= ne.length {
         false -> 2u64,
         true -> {
-            let na: Atom = representative_slice_loop(eqs, counts.eq_len, first_value, counts.eq_len);
-            let nb: Atom = representative_slice_loop(eqs, counts.eq_len, second_value, counts.eq_len);
-            match atom_eq(na, nb) {
+            let normalized_first: Atom = representative_slice_loop(eqs, counts.eq_len, first_value, counts.eq_len);
+            let normalized_second: Atom = representative_slice_loop(eqs, counts.eq_len, second_value, counts.eq_len);
+            match atom_eq(normalized_first, normalized_second) {
                 true -> 0u64,
                 false ->
-                    match na.is_literal && nb.is_literal {
+                    match normalized_first.is_literal && normalized_second.is_literal {
                         true -> 1u64,
                         false ->
-                            match counts.ne_len == 0u64 {
-                                true -> 2u64,
+                            match excludes_fixed_index_slice_loop(eqs, counts.eq_len, weak, counts.weak_len, normalized_first, normalized_second, 0u64)
+                                    || excludes_fixed_index_slice_loop(eqs, counts.eq_len, weak, counts.weak_len, normalized_second, normalized_first, 0u64) {
+                                true -> 1u64,
                                 false ->
-                                    match ne_matches_slice_loop(eqs, counts.eq_len, ne, counts.ne_len, na, nb, 0u64) {
-                                        true -> 1u64,
-                                        false -> 2u64
+                                    match counts.ne_len == 0u64 {
+                                        true -> 2u64,
+                                        false ->
+                                            match ne_matches_slice_loop(eqs, counts.eq_len, ne, counts.ne_len, normalized_first, normalized_second, 0u64) {
+                                                true -> 1u64,
+                                                false -> 2u64
+                                            }
                                     }
                             }
                     }

@@ -652,3 +652,178 @@ public machine test_direct_storage_write_and_invocation_mutation_policy()
     assert_true(|transfer|::invocation_flow_may_mutate_policy(false, false, true, false));
     assert_true(|transfer|::invocation_flow_may_mutate_policy(false, false, false, true));
 }
+
+// Mirrors Rust #30498 (`flow_preparation.rs::captured_residences` +
+// `indexed_field_reborrow` positive / `indexed_field_overlap` negative).
+public machine test_runtime_indexed_field_reborrow_captured_residence_alternatives()
+    satisfies DescriptorDataflowTransferTests::run
+    crashes? Trap
+{
+    // 1. Policy classification positive cases:
+    let exported_fixed: |transfer_policy|::CapturedResidenceCheck = |transfer_policy|::CapturedResidenceCheck {
+        has_captured_reference_crossing: false,
+        has_exported_fixed_path: true,
+        captured_address_valid: false,
+        formation_positions_present: false,
+        runtime_index_count: 0u64,
+        carrier_length_known: false,
+        carrier_length: 0u64,
+        prefix_crosses_reference: false,
+        suffix_crosses_reference: false
+    };
+    assert_true(|transfer|::classify_captured_residence_resolution(exported_fixed) == |transfer_policy|::CAPTURED_RESIDENCE_FIXED_PATH);
+
+    let dynamic_inline_field: |transfer_policy|::CapturedResidenceCheck = |transfer_policy|::CapturedResidenceCheck {
+        has_captured_reference_crossing: false,
+        has_exported_fixed_path: false,
+        captured_address_valid: true,
+        formation_positions_present: true,
+        runtime_index_count: 1u64,
+        carrier_length_known: true,
+        carrier_length: 2u64,
+        prefix_crosses_reference: false,
+        suffix_crosses_reference: false
+    };
+    assert_true(|transfer|::classify_captured_residence_resolution(dynamic_inline_field) == |transfer_policy|::CAPTURED_RESIDENCE_RUNTIME_INDEX_ALTERNATIVES);
+
+    // Exact cap boundary (4096) is admitted; 4097 fails closed.
+    mutable at_cap: |transfer_policy|::CapturedResidenceCheck = dynamic_inline_field;
+    at_cap.carrier_length = |transfer_policy|::RUNTIME_INDEX_ALTERNATIVES_CAP;
+    assert_true(|transfer|::classify_captured_residence_resolution(at_cap) == |transfer_policy|::CAPTURED_RESIDENCE_RUNTIME_INDEX_ALTERNATIVES);
+    at_cap.carrier_length = |transfer_policy|::RUNTIME_INDEX_ALTERNATIVES_CAP + 1u64;
+    assert_true(|transfer|::classify_captured_residence_resolution(at_cap) == |transfer_policy|::CAPTURED_RESIDENCE_REFUSED_NO_FIXED_ADDRESS);
+
+    // 2. Policy classification fail-closed negative twins:
+    mutable missing_formation: |transfer_policy|::CapturedResidenceCheck = dynamic_inline_field;
+    missing_formation.formation_positions_present = false;
+    assert_true(|transfer|::classify_captured_residence_resolution(missing_formation) == |transfer_policy|::CAPTURED_RESIDENCE_REFUSED_NO_FIXED_ADDRESS);
+
+    mutable nested_dynamic: |transfer_policy|::CapturedResidenceCheck = dynamic_inline_field;
+    nested_dynamic.runtime_index_count = 2u64;
+    assert_true(|transfer|::classify_captured_residence_resolution(nested_dynamic) == |transfer_policy|::CAPTURED_RESIDENCE_REFUSED_NO_FIXED_ADDRESS);
+
+    mutable zero_length: |transfer_policy|::CapturedResidenceCheck = dynamic_inline_field;
+    zero_length.carrier_length = 0u64;
+    assert_true(|transfer|::classify_captured_residence_resolution(zero_length) == |transfer_policy|::CAPTURED_RESIDENCE_REFUSED_NO_FIXED_ADDRESS);
+
+    mutable prefix_ref: |transfer_policy|::CapturedResidenceCheck = dynamic_inline_field;
+    prefix_ref.prefix_crosses_reference = true;
+    assert_true(|transfer|::classify_captured_residence_resolution(prefix_ref) == |transfer_policy|::CAPTURED_RESIDENCE_REFUSED_REFERENCE_CROSSING);
+
+    mutable suffix_ref: |transfer_policy|::CapturedResidenceCheck = dynamic_inline_field;
+    suffix_ref.suffix_crosses_reference = true;
+    assert_true(|transfer|::classify_captured_residence_resolution(suffix_ref) == |transfer_policy|::CAPTURED_RESIDENCE_REFUSED_REFERENCE_CROSSING);
+
+    mutable captured_ref: |transfer_policy|::CapturedResidenceCheck = exported_fixed;
+    captured_ref.has_captured_reference_crossing = true;
+    assert_true(|transfer|::classify_captured_residence_resolution(captured_ref) == |transfer_policy|::CAPTURED_RESIDENCE_REFUSED_REFERENCE_CROSSING);
+
+    // 3. Concrete expansion of `table.routes[route_index].address` for `[Route; 2]`:
+    let routes_field: |transfer_policy|::CapturedPathSegment = |transfer_policy|::CapturedPathSegment {
+        kind: |transfer_policy|::CAPTURED_PATH_SEG_FIELD,
+        value: 10u64
+    };
+    let runtime_selector: |transfer_policy|::CapturedPathSegment = |transfer_policy|::CapturedPathSegment {
+        kind: |transfer_policy|::CAPTURED_PATH_SEG_RUNTIME_INDEX,
+        value: 0u64
+    };
+    let address_field: |transfer_policy|::CapturedPathSegment = |transfer_policy|::CapturedPathSegment {
+        kind: |transfer_policy|::CAPTURED_PATH_SEG_FIELD,
+        value: 20u64
+    };
+    let captured_path: [|transfer_policy|::CapturedPathSegment; 3] = [routes_field, runtime_selector, address_field];
+    mutable expanded_segments: [|transfer_policy|::CapturedPathSegment; 6] = zero_value::<[|transfer_policy|::CapturedPathSegment; 6]>();
+    mutable expanded_offsets: [u64; 3] = zero_value::<[u64; 3]>();
+
+    let expanded: |transfer_policy|::RuntimeIndexAlternativesOutcome = |transfer|::expand_runtime_index_captured_alternatives(
+        @captured_path[..],
+        2u64,
+        true,
+        false,
+        @mutable expanded_segments[..],
+        @mutable expanded_offsets[..]
+    );
+    assert_true(expanded.status == |transfer_policy|::CAPTURED_RESIDENCE_RUNTIME_INDEX_ALTERNATIVES);
+    assert_true(expanded.alternative_count == 2u64 && expanded.total_segments == 6u64);
+    assert_true(expanded_offsets[0u64] == 0u64 && expanded_offsets[1u64] == 3u64 && expanded_offsets[2u64] == 6u64);
+    // Alternative 0: routes[0].address
+    assert_true(expanded_segments[0u64].kind == |transfer_policy|::CAPTURED_PATH_SEG_FIELD && expanded_segments[0u64].value == 10u64);
+    assert_true(expanded_segments[1u64].kind == |transfer_policy|::CAPTURED_PATH_SEG_FIXED_INDEX && expanded_segments[1u64].value == 0u64);
+    assert_true(expanded_segments[2u64].kind == |transfer_policy|::CAPTURED_PATH_SEG_FIELD && expanded_segments[2u64].value == 20u64);
+    // Alternative 1: routes[1].address
+    assert_true(expanded_segments[3u64].kind == |transfer_policy|::CAPTURED_PATH_SEG_FIELD && expanded_segments[3u64].value == 10u64);
+    assert_true(expanded_segments[4u64].kind == |transfer_policy|::CAPTURED_PATH_SEG_FIXED_INDEX && expanded_segments[4u64].value == 1u64);
+    assert_true(expanded_segments[5u64].kind == |transfer_policy|::CAPTURED_PATH_SEG_FIELD && expanded_segments[5u64].value == 20u64);
+
+    // Pinned alternatives detect overlapping write to `table.routes[1].address[0]` via overlap_tracker:
+    let flat_segments: [u64; 7] = [10u64, 0u64, 20u64, 10u64, 1u64, 20u64, 0u64];
+    assert_true(|transfer|::loc_contains_slices(1u64, @flat_segments[3u64..6u64], 1u64, @flat_segments[3u64..7u64]));
+    assert_true(!|transfer|::loc_contains_slices(1u64, @flat_segments[0u64..3u64], 1u64, @flat_segments[3u64..7u64]));
+
+    // 4. Concrete expansion fail-closed negative twins:
+    assert_true(|transfer|::expand_runtime_index_captured_alternatives(
+        @captured_path[..],
+        2u64,
+        false,
+        false,
+        @mutable expanded_segments[..],
+        @mutable expanded_offsets[..]
+    ).status == |transfer_policy|::CAPTURED_RESIDENCE_REFUSED_NO_FIXED_ADDRESS);
+
+    assert_true(|transfer|::expand_runtime_index_captured_alternatives(
+        @captured_path[..],
+        2u64,
+        true,
+        true,
+        @mutable expanded_segments[..],
+        @mutable expanded_offsets[..]
+    ).status == |transfer_policy|::CAPTURED_RESIDENCE_REFUSED_REFERENCE_CROSSING);
+
+    // Referent segment in suffix fails closed with reference-crossing error.
+    let referent_segment: |transfer_policy|::CapturedPathSegment = |transfer_policy|::CapturedPathSegment {
+        kind: |transfer_policy|::CAPTURED_PATH_SEG_REFERENT,
+        value: 0u64
+    };
+    let referent_path: [|transfer_policy|::CapturedPathSegment; 3] = [routes_field, runtime_selector, referent_segment];
+    assert_true(|transfer|::expand_runtime_index_captured_alternatives(
+        @referent_path[..],
+        2u64,
+        true,
+        false,
+        @mutable expanded_segments[..],
+        @mutable expanded_offsets[..]
+    ).status == |transfer_policy|::CAPTURED_RESIDENCE_REFUSED_REFERENCE_CROSSING);
+
+    // Nested runtime indices fail closed.
+    let nested_path: [|transfer_policy|::CapturedPathSegment; 3] = [routes_field, runtime_selector, runtime_selector];
+    assert_true(|transfer|::expand_runtime_index_captured_alternatives(
+        @nested_path[..],
+        2u64,
+        true,
+        false,
+        @mutable expanded_segments[..],
+        @mutable expanded_offsets[..]
+    ).status == |transfer_policy|::CAPTURED_RESIDENCE_REFUSED_NO_FIXED_ADDRESS);
+
+    // Unknown segment kind fails closed.
+    let unknown_segment: |transfer_policy|::CapturedPathSegment = |transfer_policy|::CapturedPathSegment { kind: 9u8, value: 0u64 };
+    let unknown_path: [|transfer_policy|::CapturedPathSegment; 2] = [runtime_selector, unknown_segment];
+    assert_true(|transfer|::expand_runtime_index_captured_alternatives(
+        @unknown_path[..],
+        2u64,
+        true,
+        false,
+        @mutable expanded_segments[..],
+        @mutable expanded_offsets[..]
+    ).status == |transfer_policy|::CAPTURED_RESIDENCE_REFUSED_NO_FIXED_ADDRESS);
+
+    // Undersized output buffer fails closed.
+    assert_true(|transfer|::expand_runtime_index_captured_alternatives(
+        @captured_path[..],
+        2u64,
+        true,
+        false,
+        @mutable expanded_segments[0u64..5u64],
+        @mutable expanded_offsets[..]
+    ).status == |transfer_policy|::CAPTURED_RESIDENCE_REFUSED_NO_FIXED_ADDRESS);
+}

@@ -173,3 +173,57 @@ public machine boundary_access_is_sealed_borrow_view_permission_execution(
 {
     |operation_permission_checks|::is_sealed_borrow_view_permission_execution(execution_kind, sub_op)
 }
+
+public machine boundary_access_closed_provider_effects_admitted(
+    is_bounded_core_service: bool8,
+    has_closed_envelope: bool8,
+    has_effects: bool8,
+    has_reference_outputs: bool8,
+    outputs_bounded_by_inputs: bool8
+) -> bool8
+    reaches none
+{
+    |boundary_access_rules|::closed_provider_effects_admitted(
+        is_bounded_core_service,
+        has_closed_envelope,
+        has_effects,
+        has_reference_outputs,
+        outputs_bounded_by_inputs
+    )
+}
+
+public machine boundary_access_reference_outputs_bounded_by_inputs(
+    parameters: @[|boundary_access_rules|::BoundaryFormalParam],
+    effects: @[|boundary_access_rules|::StoredEffectSpec],
+    outputs: @[|boundary_access_rules|::ReferenceOutputSpec],
+    dependencies: @[|boundary_access_rules|::LifetimeDependencySpec]
+) -> bool8
+    reaches none
+{
+    |boundary_access_rules|::reference_outputs_bounded_by_inputs(parameters, effects, outputs, dependencies)
+}
+
+public machine boundary_access_collect_packed_record_borrow_accesses(
+    has_closed_envelope: bool8,
+    formal_access: u64,
+    root_type_id: u64,
+    max_depth: u64,
+    records: @[|boundary_access_rules|::PackedRecordDecl],
+    fields: @[|boundary_access_rules|::PackedRecordField],
+    pending_scratch: @mutable [|boundary_access_rules|::PendingPackedRecord],
+    out_accesses: @mutable [|boundary_access_rules|::PackedRecordAccessRow]
+) -> |boundary_access_rules|::PackedRecordAccessOutcome
+    reaches none
+    ensures result.access_count <= out_accesses.length
+{
+    |boundary_access_rules|::collect_packed_record_borrow_accesses(
+        has_closed_envelope,
+        formal_access,
+        root_type_id,
+        max_depth,
+        records,
+        fields,
+        pending_scratch,
+        out_accesses
+    )
+}

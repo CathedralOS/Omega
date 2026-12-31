@@ -447,3 +447,579 @@ public machine is_read_only_compiler_primitive_boundary(
     };
     outcome
 }
+
+// =========================================================================
+// Mirrors Rust #30493 (`boundary_accesses.rs`):
+// closed non-unsafe Provider calls taking borrowed packed records carrying
+// borrowed byte/element views and bounded reference outputs.
+// =========================================================================
+
+public const ACCESS_OP_READ: u64 = 0u64;
+public const ACCESS_OP_WRITE: u64 = 1u64;
+public const ACCESS_OP_COMPOUND_MUTATION: u64 = 2u64;
+
+public const VIEW_ACCESS_NONE: u64 = 4u64;
+
+public const BYTE_CARRIER_BOUNDED_OWNED: u8 = 0u8;
+public const BYTE_CARRIER_BORROWED_MUTABLE: u8 = 1u8;
+public const BYTE_CARRIER_BORROWED_UNSPECIFIED: u8 = 2u8;
+public const BYTE_CARRIER_BORROWED_SHARED: u8 = 3u8;
+
+public const PACKED_FIELD_SCALAR: u8 = 0u8;
+public const PACKED_FIELD_BYTE_SEQUENCE: u8 = 1u8;
+public const PACKED_FIELD_INLINE_STRUCTURAL: u8 = 2u8;
+public const PACKED_FIELD_ELEMENT_VIEW: u8 = 3u8;
+public const PACKED_FIELD_NESTED_PACKED_RECORD: u8 = 4u8;
+
+public const PACKED_RECORD_MAX_DEPTH: u64 = 4u64;
+
+public data BoundaryFormalParam [copy] {
+    access: u64;
+    is_packed_record: bool8;
+}
+
+public data StoredEffectSpec [copy] {
+    parameter_index: u64;
+}
+
+public data LifetimeDependencySpec [copy] {
+    argument_index: u64;
+    access: u64;
+}
+
+public data ReferenceOutputSpec [copy] {
+    destination_parameter: u64;
+    path_length: u64;
+    access: u64;
+    dependency_start: u64;
+    dependency_end: u64;
+}
+
+machine param_is_mutable_packed_record(
+    parameters: @[BoundaryFormalParam],
+    parameter_index: u64
+) -> bool8
+    reaches none
+{
+    let outcome: bool8 = match parameter_index < parameters.length {
+        false -> false,
+        true -> parameters[parameter_index].access == FORMAL_ACCESS_MUTABLE_BORROW && parameters[parameter_index].is_packed_record
+    };
+    outcome
+}
+
+machine check_stored_effects_loop(
+    parameters: @[BoundaryFormalParam],
+    effects: @[StoredEffectSpec],
+    effect_index: u64
+) -> bool8
+    reaches none
+    requires effect_index <= effects.length
+    terminates by effects.length - effect_index
+{
+    let outcome: bool8 = match effect_index == effects.length {
+        true -> true,
+        false ->
+            match param_is_mutable_packed_record(parameters, effects[effect_index].parameter_index) {
+                false -> false,
+                true -> check_stored_effects_loop(parameters, effects, effect_index + 1u64)
+            }
+    };
+    outcome
+}
+
+machine check_output_dependencies_loop(
+    parameters: @[BoundaryFormalParam],
+    dependencies: @[LifetimeDependencySpec],
+    output_access: u64,
+    dependency_index: u64,
+    dependency_end: u64
+) -> bool8
+    reaches none
+    requires dependency_end <= dependencies.length
+    requires dependency_index <= dependency_end
+    terminates by dependency_end - dependency_index
+{
+    let outcome: bool8 = match dependency_index == dependency_end {
+        true -> true,
+        false -> {
+            let dependency: LifetimeDependencySpec = dependencies[dependency_index];
+            let access_compatible: bool8 = dependency.access < 4u64 && (output_access != FORMAL_ACCESS_MUTABLE_BORROW || dependency.access == FORMAL_ACCESS_MUTABLE_BORROW);
+            match dependency.argument_index < parameters.length && access_compatible {
+                false -> false,
+                true -> check_output_dependencies_loop(parameters, dependencies, output_access, dependency_index + 1u64, dependency_end)
+            }
+        }
+    };
+    outcome
+}
+
+machine check_reference_outputs_loop(
+    parameters: @[BoundaryFormalParam],
+    outputs: @[ReferenceOutputSpec],
+    dependencies: @[LifetimeDependencySpec],
+    output_index: u64
+) -> bool8
+    reaches none
+    requires output_index <= outputs.length
+    terminates by outputs.length - output_index
+{
+    let outcome: bool8 = match output_index == outputs.length {
+        true -> true,
+        false -> {
+            let output_spec: ReferenceOutputSpec = outputs[output_index];
+            let header_valid: bool8 = output_spec.access < 4u64 && output_spec.path_length > 0u64 && param_is_mutable_packed_record(
+                parameters,
+                output_spec.destination_parameter
+            ) && output_spec.dependency_start <= output_spec.dependency_end && output_spec.dependency_end <= dependencies.length;
+            match header_valid {
+                false -> false,
+                true ->
+                    match check_output_dependencies_loop(parameters, dependencies, output_spec.access, output_spec.dependency_start, output_spec.dependency_end) {
+                        false -> false,
+                        true -> check_reference_outputs_loop(parameters, outputs, dependencies, output_index + 1u64)
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+// Mirrors `Permissions::reference_outputs_bounded_by_inputs` (`#30493`):
+// every stored effect and reference output must target a non-empty field path
+// of a `@mutable` packed-record parameter, and every lifetime dependency must
+// originate from a call parameter without upgrading a shared borrow to mutable.
+public machine reference_outputs_bounded_by_inputs(
+    parameters: @[BoundaryFormalParam],
+    effects: @[StoredEffectSpec],
+    outputs: @[ReferenceOutputSpec],
+    dependencies: @[LifetimeDependencySpec]
+) -> bool8
+    reaches none
+{
+    outputs.length > 0u64 && check_stored_effects_loop(parameters, effects, 0u64) && check_reference_outputs_loop(parameters, outputs, dependencies, 0u64)
+}
+
+// Mirrors closed-provider effects & reference-output admission gate (`#30493`).
+public machine closed_provider_effects_admitted(
+    is_bounded_core_service: bool8,
+    has_closed_envelope: bool8,
+    has_effects: bool8,
+    has_reference_outputs: bool8,
+    outputs_bounded_by_inputs: bool8
+) -> bool8
+    reaches none
+{
+    transition !has_effects && !has_reference_outputs {
+        true -> true,
+        false -> (!is_bounded_core_service) && has_closed_envelope && has_reference_outputs && outputs_bounded_by_inputs
+    }
+}
+
+public data PackedRecordDecl [copy] {
+    type_id: u64;
+    is_packed_record: bool8;
+    is_governed_scalar: bool8;
+    has_shared_mutation: bool8;
+    field_start: u64;
+    field_end: u64;
+}
+
+public data PackedRecordField [copy] {
+    field_id: u64;
+    is_erased: bool8;
+    has_custom_storage: bool8;
+    field_kind: u8;
+    scalar_kind: u64;
+    byte_carrier_kind: u8;
+    is_governed_scalar: bool8;
+    is_inline_data: bool8;
+    has_shared_mutation: bool8;
+    element_is_governed_scalar: bool8;
+    element_is_inline_data: bool8;
+    element_has_shared_mutation: bool8;
+    view_access: u64;
+    child_type_id: u64;
+}
+
+public data PackedRecordAccessRow [copy] {
+    record_type_id: u64;
+    field_id: u64;
+    operation: u64;
+    is_byte_view: bool8;
+    is_element_view: bool8;
+}
+
+public data PendingPackedRecord [copy] {
+    type_id: u64;
+    remaining_depth: u64;
+}
+
+public data PackedRecordAccessOutcome [copy] {
+    ok: bool8;
+    access_count: u64;
+}
+
+data PackedFieldScanState [copy] {
+    ok: bool8;
+    access_count: u64;
+    pending_count: u64;
+}
+
+machine find_packed_record_handle(
+    records: @[PackedRecordDecl],
+    type_id: u64,
+    index: u64
+) -> u64
+    reaches none
+    requires index <= records.length
+    terminates by records.length - index
+{
+    transition {
+        index == records.length -> 0u64,
+        records[index].type_id == type_id -> index + 1u64,
+        _ -> find_packed_record_handle(records, type_id, index + 1u64)
+    }
+}
+
+machine classify_packed_byte_view_op(
+    carrier_kind: u8,
+    container_mutable: bool8
+) -> u64
+    reaches none
+{
+    // Returns 0 (Read), 2 (CompoundMutation), or 99 (Refused).
+    let outcome: u64 = match carrier_kind {
+        1u8 ->
+            match container_mutable {
+                true -> ACCESS_OP_COMPOUND_MUTATION,
+                false -> 99u64
+            },
+        2u8 ->
+            match container_mutable {
+                true -> ACCESS_OP_COMPOUND_MUTATION,
+                false -> ACCESS_OP_READ
+            },
+        3u8 -> ACCESS_OP_READ,
+        _ -> 99u64
+    };
+    outcome
+}
+
+machine classify_packed_element_view_op(
+    view_access: u64,
+    container_mutable: bool8
+) -> u64
+    reaches none
+{
+    // Returns 0 (Read), 2 (CompoundMutation), or 99 (Refused).
+    let outcome: u64 = match {
+        view_access == FORMAL_ACCESS_MUTABLE_BORROW && container_mutable -> ACCESS_OP_COMPOUND_MUTATION,
+        view_access == VIEW_ACCESS_NONE || view_access == FORMAL_ACCESS_SHARED_BORROW -> ACCESS_OP_READ,
+        _ -> 99u64
+    };
+    outcome
+}
+
+machine scan_packed_record_fields_loop(
+    fields: @[PackedRecordField],
+    record_type_id: u64,
+    container_mutable: bool8,
+    remaining_depth: u64,
+    field_index: u64,
+    field_end: u64,
+    pending: @mutable [PendingPackedRecord],
+    pending_count: u64,
+    out_accesses: @mutable [PackedRecordAccessRow],
+    access_count: u64
+) -> PackedFieldScanState
+    reaches none
+    requires field_end <= fields.length
+    requires field_index <= field_end
+    requires pending_count <= pending.length
+    requires access_count <= out_accesses.length
+    ensures result.pending_count <= pending.length
+    ensures result.access_count <= out_accesses.length
+    terminates by field_end - field_index
+{
+    let refused: PackedFieldScanState = PackedFieldScanState {
+        ok: false,
+        access_count: access_count,
+        pending_count: pending_count
+    };
+    let outcome: PackedFieldScanState = match field_index == field_end {
+        true -> PackedFieldScanState {
+                ok: true,
+                access_count: access_count,
+                pending_count: pending_count
+            },
+        false -> {
+            let field: PackedRecordField = fields[field_index];
+            match field.is_erased {
+                true ->
+                    scan_packed_record_fields_loop(
+                        fields,
+                        record_type_id,
+                        container_mutable,
+                        remaining_depth,
+                        field_index + 1u64,
+                        field_end,
+                        pending,
+                        pending_count,
+                        out_accesses,
+                        access_count
+                    ),
+                false ->
+                    match field.has_custom_storage {
+                        true -> refused,
+                        false ->
+                            match field.field_kind {
+                                0u8 ->
+                                    match non_address_scalar(field.scalar_kind) {
+                                        false -> refused,
+                                        true ->
+                                            scan_packed_record_fields_loop(
+                                                fields,
+                                                record_type_id,
+                                                container_mutable,
+                                                remaining_depth,
+                                                field_index + 1u64,
+                                                field_end,
+                                                pending,
+                                                pending_count,
+                                                out_accesses,
+                                                access_count
+                                            )
+                                    },
+                                1u8 ->
+                                    match field.is_governed_scalar {
+                                        true -> refused,
+                                        false ->
+                                            match field.byte_carrier_kind == BYTE_CARRIER_BOUNDED_OWNED {
+                                                true ->
+                                                    scan_packed_record_fields_loop(
+                                                        fields,
+                                                        record_type_id,
+                                                        container_mutable,
+                                                        remaining_depth,
+                                                        field_index + 1u64,
+                                                        field_end,
+                                                        pending,
+                                                        pending_count,
+                                                        out_accesses,
+                                                        access_count
+                                                    ),
+                                                false -> {
+                                                    let byte_operation: u64 = classify_packed_byte_view_op(field.byte_carrier_kind, container_mutable);
+                                                    match byte_operation <= ACCESS_OP_COMPOUND_MUTATION && access_count < out_accesses.length {
+                                                        false -> refused,
+                                                        true -> {
+                                                            out_accesses[access_count] = PackedRecordAccessRow {
+                                                                record_type_id: record_type_id,
+                                                                field_id: field.field_id,
+                                                                operation: byte_operation,
+                                                                is_byte_view: true,
+                                                                is_element_view: false
+                                                            };
+                                                            scan_packed_record_fields_loop(
+                                                                fields,
+                                                                record_type_id,
+                                                                container_mutable,
+                                                                remaining_depth,
+                                                                field_index + 1u64,
+                                                                field_end,
+                                                                pending,
+                                                                pending_count,
+                                                                out_accesses,
+                                                                access_count + 1u64
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                    },
+                                2u8 ->
+                                    match field.is_governed_scalar || !field.is_inline_data || (!container_mutable && field.has_shared_mutation) {
+                                        true -> refused,
+                                        false ->
+                                            scan_packed_record_fields_loop(
+                                                fields,
+                                                record_type_id,
+                                                container_mutable,
+                                                remaining_depth,
+                                                field_index + 1u64,
+                                                field_end,
+                                                pending,
+                                                pending_count,
+                                                out_accesses,
+                                                access_count
+                                            )
+                                    },
+                                3u8 -> {
+                                    let element_valid: bool8 = !field.is_governed_scalar && !field.element_is_governed_scalar && field.element_is_inline_data
+                                        && !field.element_has_shared_mutation;
+                                    let element_operation: u64 = classify_packed_element_view_op(field.view_access, container_mutable);
+                                    match element_valid && element_operation <= ACCESS_OP_COMPOUND_MUTATION && access_count < out_accesses.length {
+                                        false -> refused,
+                                        true -> {
+                                            out_accesses[access_count] = PackedRecordAccessRow {
+                                                record_type_id: record_type_id,
+                                                field_id: field.field_id,
+                                                operation: element_operation,
+                                                is_byte_view: false,
+                                                is_element_view: true
+                                            };
+                                            scan_packed_record_fields_loop(
+                                                fields,
+                                                record_type_id,
+                                                container_mutable,
+                                                remaining_depth,
+                                                field_index + 1u64,
+                                                field_end,
+                                                pending,
+                                                pending_count,
+                                                out_accesses,
+                                                access_count + 1u64
+                                            )
+                                        }
+                                    }
+                                },
+                                4u8 ->
+                                    match !field.is_governed_scalar && remaining_depth > 0u64 && field.child_type_id != 0u64 && pending_count < pending.length {
+                                        false -> refused,
+                                        true -> {
+                                            pending[pending_count] = PendingPackedRecord {
+                                                type_id: field.child_type_id,
+                                                remaining_depth: remaining_depth - 1u64
+                                            };
+                                            scan_packed_record_fields_loop(
+                                                fields,
+                                                record_type_id,
+                                                container_mutable,
+                                                remaining_depth,
+                                                field_index + 1u64,
+                                                field_end,
+                                                pending,
+                                                pending_count + 1u64,
+                                                out_accesses,
+                                                access_count
+                                            )
+                                        }
+                                    },
+                                _ -> refused
+                            }
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+machine process_pending_packed_records_loop(
+    records: @[PackedRecordDecl],
+    fields: @[PackedRecordField],
+    container_mutable: bool8,
+    pending: @mutable [PendingPackedRecord],
+    cursor: u64,
+    pending_count: u64,
+    out_accesses: @mutable [PackedRecordAccessRow],
+    access_count: u64
+) -> PackedRecordAccessOutcome
+    reaches none
+    requires cursor <= pending.length
+    requires pending_count <= pending.length
+    requires access_count <= out_accesses.length
+    ensures result.access_count <= out_accesses.length
+    terminates by pending.length - cursor
+{
+    let refused: PackedRecordAccessOutcome = PackedRecordAccessOutcome { ok: false, access_count: 0u64 };
+    let outcome: PackedRecordAccessOutcome = match cursor >= pending_count {
+        true -> PackedRecordAccessOutcome { ok: true, access_count: access_count },
+        false -> {
+            let work_item: PendingPackedRecord = pending[cursor];
+            let handle: u64 = find_packed_record_handle(records, work_item.type_id, 0u64);
+            match handle > 0u64 && handle <= records.length {
+                false -> refused,
+                true -> {
+                    let record: PackedRecordDecl = records[handle - 1u64];
+                    let record_valid: bool8 = record.is_packed_record && !record.is_governed_scalar && record.field_start <= record.field_end
+                        && record.field_end <= fields.length && access_count < out_accesses.length;
+                    match record_valid {
+                        false -> refused,
+                        true -> {
+                            let root_operation: u64 = match container_mutable || record.has_shared_mutation {
+                                true -> ACCESS_OP_COMPOUND_MUTATION,
+                                false -> ACCESS_OP_READ
+                            };
+                            out_accesses[access_count] = PackedRecordAccessRow {
+                                record_type_id: record.type_id,
+                                field_id: 0u64,
+                                operation: root_operation,
+                                is_byte_view: false,
+                                is_element_view: false
+                            };
+                            let scanned: PackedFieldScanState = scan_packed_record_fields_loop(
+                                fields,
+                                record.type_id,
+                                container_mutable,
+                                work_item.remaining_depth,
+                                record.field_start,
+                                record.field_end,
+                                pending,
+                                pending_count,
+                                out_accesses,
+                                access_count + 1u64
+                            );
+                            match scanned.ok {
+                                false -> refused,
+                                true ->
+                                    process_pending_packed_records_loop(
+                                        records,
+                                        fields,
+                                        container_mutable,
+                                        pending,
+                                        cursor + 1u64,
+                                        scanned.pending_count,
+                                        out_accesses,
+                                        scanned.access_count
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// Mirrors `Permissions::push_packed_record_borrow_accesses` (`#30493`):
+// checks a borrowed packed record across a closed non-unsafe provider boundary,
+// emitting root storage access plus projected accesses for every borrowed byte
+// view, inline-element view, and nested packed record up to `max_depth` (4).
+public machine collect_packed_record_borrow_accesses(
+    has_closed_envelope: bool8,
+    formal_access: u64,
+    root_type_id: u64,
+    max_depth: u64,
+    records: @[PackedRecordDecl],
+    fields: @[PackedRecordField],
+    pending_scratch: @mutable [PendingPackedRecord],
+    out_accesses: @mutable [PackedRecordAccessRow]
+) -> PackedRecordAccessOutcome
+    reaches none
+    ensures result.access_count <= out_accesses.length
+{
+    let refused: PackedRecordAccessOutcome = PackedRecordAccessOutcome { ok: false, access_count: 0u64 };
+    let access_valid: bool8 = formal_access == FORMAL_ACCESS_SHARED_BORROW || formal_access == FORMAL_ACCESS_MUTABLE_BORROW;
+    let outcome: PackedRecordAccessOutcome = match !has_closed_envelope || !access_valid || root_type_id == 0u64 || max_depth > PACKED_RECORD_MAX_DEPTH
+            || pending_scratch.length == 0u64 {
+        true -> refused,
+        false -> {
+            let container_mutable: bool8 = formal_access == FORMAL_ACCESS_MUTABLE_BORROW;
+            pending_scratch[0u64] = PendingPackedRecord { type_id: root_type_id, remaining_depth: max_depth };
+            process_pending_packed_records_loop(records, fields, container_mutable, pending_scratch, 0u64, 1u64, out_accesses, 0u64)
+        }
+    };
+    outcome
+}

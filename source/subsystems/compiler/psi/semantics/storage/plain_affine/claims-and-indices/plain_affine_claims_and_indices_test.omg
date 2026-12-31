@@ -280,6 +280,16 @@ machine add_strict_bound(
     ));
 }
 
+machine add_not_equal_bound(
+    table: @mutable TestBoundsTable,
+    first_value: |index_relations|::Atom,
+    second_value: |index_relations|::Atom
+)
+    crashes? Trap
+{
+    assert_true(|facade|::claims_and_indices_add_not_equal_into(@mutable table.inequalities[..], @mutable table.counts, first_value, second_value));
+}
+
 machine close_bounds_table(
     table: @mutable TestBoundsTable
 )
@@ -320,7 +330,7 @@ machine compare_table_atoms(
     first_value: |index_relations|::Atom,
     second_value: |index_relations|::Atom
 ) -> u64 {
-    |index_relations|::compare_atoms_slice(@table.equalities[..], @table.inequalities[..], table.counts, first_value, second_value)
+    |index_relations|::compare_atoms_slice(@table.equalities[..], @table.weak_pairs[..], @table.inequalities[..], table.counts, first_value, second_value)
 }
 
 machine reset_plan_tables(
@@ -1164,6 +1174,7 @@ public machine test_bounds_table_and_csr_closure_unbounded_slices()
     // 1. 70-edge equality chain (exceeding old 16-entry cap & 64-bit visited_mask):
     // v_70 == v_69 == ... == v_1 == literal(7) -> representative(v_70) == literal(7) and compare(v_70, v_0) == 0.
     mutable equalities: [|index_relations|::AtomPair; 80] = zero_value::<[|index_relations|::AtomPair; 80]>();
+    mutable empty_weak: [|index_relations|::AtomPair; 1] = zero_value::<[|index_relations|::AtomPair; 1]>();
     mutable inequalities: [|index_relations|::AtomPair; 128] = zero_value::<[|index_relations|::AtomPair; 128]>();
     mutable counts: |index_relations|::BoundsCounts = |index_relations|::empty_bounds_counts();
 
@@ -1175,7 +1186,7 @@ public machine test_bounds_table_and_csr_closure_unbounded_slices()
     let variable_seventy: |index_relations|::Atom = make_variable_atom(70u64);
     let representative: |index_relations|::Atom = |facade|::claims_and_indices_representative_slice(@equalities[..], counts.eq_len, variable_seventy);
     assert_true(|index_relations|::atom_eq(representative, literal_seven));
-    assert_true(|facade|::claims_and_indices_compare_atoms_slice(@equalities[..], @inequalities[..], counts, variable_seventy, literal_seven) == 0u64);
+    assert_true(|facade|::claims_and_indices_compare_atoms_slice(@equalities[..], @empty_weak[..], @inequalities[..], counts, variable_seventy, literal_seven) == 0u64);
 
     // 2. Disjoint multi-component CSR order closure exceeding old 16-pair & 64-atom caps:
     // 24 independent 3-node triples (72 distinct atoms, 48 initial weak edges, 24 initial strict edges):
@@ -1231,10 +1242,10 @@ public machine test_bounds_table_and_csr_closure_unbounded_slices()
     let triple_last_end: |index_relations|::Atom = make_variable_atom(171u64);
     assert_true(|facade|::claims_and_indices_bounds_has_pair_slice(@closure_strict[..], closure_counts.strict_len, triple_first_start, triple_first_end));
     assert_true(|facade|::claims_and_indices_bounds_has_pair_slice(@closure_strict[..], closure_counts.strict_len, triple_last_start, triple_last_end));
-    assert_true(compare_atoms(@closure_equalities[..], @closure_inequalities[..], closure_counts, triple_last_start, triple_last_end) == 1u64);
-    assert_true(compare_atoms(@closure_equalities[..], @closure_inequalities[..], closure_counts, triple_first_start, triple_last_start) == 2u64);
+    assert_true(compare_atoms(@closure_equalities[..], @closure_weak[..], @closure_inequalities[..], closure_counts, triple_last_start, triple_last_end) == 1u64);
+    assert_true(compare_atoms(@closure_equalities[..], @closure_weak[..], @closure_inequalities[..], closure_counts, triple_first_start, triple_last_start) == 2u64);
     // Antisymmetry cycle collapsed d0 == d1 == d2:
-    assert_true(compare_atoms(@closure_equalities[..], @closure_inequalities[..], closure_counts, cycle_first, cycle_third) == 0u64);
+    assert_true(compare_atoms(@closure_equalities[..], @closure_weak[..], @closure_inequalities[..], closure_counts, cycle_first, cycle_third) == 0u64);
 
     // Fail-closed on undersized equality table:
     mutable tiny_equalities: [|index_relations|::AtomPair; 1] = zero_value::<[|index_relations|::AtomPair; 1]>();
@@ -1254,12 +1265,13 @@ public machine test_bounds_table_and_csr_closure_unbounded_slices()
 
     machine compare_atoms(
         equality_pairs: @[|index_relations|::AtomPair],
+        weak_table: @[|index_relations|::AtomPair],
         inequality_pairs: @[|index_relations|::AtomPair],
         bounds_counts: |index_relations|::BoundsCounts,
         left_atom: |index_relations|::Atom,
         right_atom: |index_relations|::Atom
     ) -> u64 {
-        |facade|::claims_and_indices_compare_atoms_slice(equality_pairs, inequality_pairs, bounds_counts, left_atom, right_atom)
+        |facade|::claims_and_indices_compare_atoms_slice(equality_pairs, weak_table, inequality_pairs, bounds_counts, left_atom, right_atom)
     }
 
     machine close_bounds(
@@ -1613,6 +1625,109 @@ public machine test_claims_plan_tables_unbounded_slices()
             false -> {
                 assert_true(|facade|::claims_and_indices_released_claim_record_slice(table_state, rows, slots, current, 5000u64 + current));
                 insert_released_claims(table_state, rows, slots, current + 1u64, limit)
+            }
+        };
+    }
+}
+
+// Mirrors Rust #30549 `fixed_indices_outside_an_interval_are_disjoint_in_either_order`.
+public machine test_fixed_indices_outside_selector_bound_disjoint()
+    satisfies PlainAffineClaimsAndIndicesTests::run
+    crashes? Trap
+{
+    let selector_one: |index_relations|::Atom = make_variable_atom(1u64);
+    let selector_two: |index_relations|::Atom = make_variable_atom(2u64);
+    let selector_alias: |index_relations|::Atom = make_variable_atom(3u64);
+
+    // 3 <= selector_one < 12, selector_two != 12, closed.
+    mutable bounded: TestBoundsTable = empty_bounds_table();
+    add_weak_bound(@mutable bounded, make_literal_atom(3u64), selector_one);
+    add_strict_bound(@mutable bounded, selector_one, make_literal_atom(12u64));
+    add_not_equal_bound(@mutable bounded, selector_two, make_literal_atom(12u64));
+    close_bounds_table(@mutable bounded);
+
+    // Fixed indices strictly below lower bound or at/beyond strict upper bound are NotEqual (1) in either order.
+    let disjoint_indices: [u64; 4] = [2u64, 12u64, 13u64, 27u64];
+    check_disjoint_either_order(@bounded, selector_one, @disjoint_indices[..], 0u64);
+
+    // Indices inside [3, 11] remain Unknown (2) in either order.
+    let interior_indices: [u64; 3] = [3u64, 4u64, 11u64];
+    check_unknown_either_order(@bounded, selector_one, @interior_indices[..], 0u64);
+
+    // Unrelated disequality selector_two != 12 keeps selector_two vs 13 Unknown (2), while 12 is NotEqual (1).
+    assert_true(compare_table_atoms(@bounded, selector_two, make_literal_atom(12u64)) == 1u64);
+    assert_true(compare_table_atoms(@bounded, selector_two, make_literal_atom(13u64)) == 2u64);
+    assert_true(compare_table_atoms(@bounded, make_literal_atom(13u64), selector_two) == 2u64);
+
+    // Inclusive upper bound only (no strict/ne edges): endpoint 12 stays Unknown (2), 13 is NotEqual (1).
+    mutable inclusive_upper: TestBoundsTable = empty_bounds_table();
+    add_weak_bound(@mutable inclusive_upper, selector_one, make_literal_atom(12u64));
+    assert_true(compare_table_atoms(@inclusive_upper, selector_one, make_literal_atom(12u64)) == 2u64);
+    assert_true(compare_table_atoms(@inclusive_upper, make_literal_atom(12u64), selector_one) == 2u64);
+    assert_true(compare_table_atoms(@inclusive_upper, selector_one, make_literal_atom(13u64)) == 1u64);
+    assert_true(compare_table_atoms(@inclusive_upper, make_literal_atom(13u64), selector_one) == 1u64);
+
+    // Inclusive lower bound only (no strict/ne edges): endpoint 5 stays Unknown (2), 4 is NotEqual (1).
+    mutable inclusive_lower: TestBoundsTable = empty_bounds_table();
+    add_weak_bound(@mutable inclusive_lower, make_literal_atom(5u64), selector_one);
+    assert_true(compare_table_atoms(@inclusive_lower, selector_one, make_literal_atom(5u64)) == 2u64);
+    assert_true(compare_table_atoms(@inclusive_lower, selector_one, make_literal_atom(4u64)) == 1u64);
+    assert_true(compare_table_atoms(@inclusive_lower, make_literal_atom(4u64), selector_one) == 1u64);
+
+    // Equality representative propagation: selector_alias == selector_one <= 12 separates 15, keeps 12 Unknown.
+    add_equal_bound(@mutable inclusive_upper, selector_alias, selector_one);
+    assert_true(compare_table_atoms(@inclusive_upper, selector_alias, make_literal_atom(15u64)) == 1u64);
+    assert_true(compare_table_atoms(@inclusive_upper, make_literal_atom(15u64), selector_alias) == 1u64);
+    assert_true(compare_table_atoms(@inclusive_upper, selector_alias, make_literal_atom(12u64)) == 2u64);
+
+    // Negative twin: undersized weak slice fails closed to Unknown (2).
+    assert_true(|facade|::claims_and_indices_compare_atoms_slice(
+        @inclusive_upper.equalities[..],
+        @inclusive_upper.weak_pairs[0u64..0u64],
+        @inclusive_upper.inequalities[..],
+        inclusive_upper.counts,
+        selector_one,
+        make_literal_atom(13u64)
+    ) == 2u64);
+
+    machine check_disjoint_either_order(
+        table: @TestBoundsTable,
+        selector: |index_relations|::Atom,
+        indices: @[u64],
+        position: u64
+    )
+        requires position <= indices.length
+        terminates by indices.length - position
+        crashes? Trap
+    {
+        match position == indices.length {
+            true -> {},
+            false -> {
+                let fixed_atom: |index_relations|::Atom = make_literal_atom(indices[position]);
+                assert_true(compare_table_atoms(table, selector, fixed_atom) == 1u64);
+                assert_true(compare_table_atoms(table, fixed_atom, selector) == 1u64);
+                check_disjoint_either_order(table, selector, indices, position + 1u64)
+            }
+        };
+    }
+
+    machine check_unknown_either_order(
+        table: @TestBoundsTable,
+        selector: |index_relations|::Atom,
+        indices: @[u64],
+        position: u64
+    )
+        requires position <= indices.length
+        terminates by indices.length - position
+        crashes? Trap
+    {
+        match position == indices.length {
+            true -> {},
+            false -> {
+                let fixed_atom: |index_relations|::Atom = make_literal_atom(indices[position]);
+                assert_true(compare_table_atoms(table, selector, fixed_atom) == 2u64);
+                assert_true(compare_table_atoms(table, fixed_atom, selector) == 2u64);
+                check_unknown_either_order(table, selector, indices, position + 1u64)
             }
         };
     }

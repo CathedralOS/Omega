@@ -741,3 +741,419 @@ public machine test_core_resident_and_core_each_boundary_permissions()
     assert_true(is_sealed_borrow_view(|operation_permission_checks|::OP_PERM_EXEC_CORE_EACH, 24u8));
     assert_true(!is_sealed_borrow_view(|operation_permission_checks|::OP_PERM_EXEC_CORE_EACH, 10u8));
 }
+
+// Mirrors Rust #30493 (`boundary_accesses.rs`: `push_packed_record_borrow_accesses`
+// and `reference_outputs_bounded_by_inputs` for closed non-unsafe providers).
+public machine test_closed_provider_packed_record_borrow_accesses_and_bounded_outputs()
+    satisfies BoundaryAccessPermissionsTests::run
+    crashes? Trap
+{
+    // Record catalog:
+    //   type 10: outer packed record (fields 0..6):
+    //     0: mutable byte view (field 101)
+    //     1: shared byte view (field 102)
+    //     2: non-address scalar u32 (field 103)
+    //     3: mutable inline element view (field 104)
+    //     4: erased field (field 105, custom storage ignored because erased)
+    //     5: nested packed record child type 20 (field 106)
+    //   type 20: inner packed record (fields 6..8):
+    //     6: shared byte view (field 201)
+    //     7: bounded owned byte sequence (field 202)
+    //   type 30: shared-safe packed record (fields 6..8)
+    let records: [|boundary_access_rules|::PackedRecordDecl; 3] = [
+        |boundary_access_rules|::PackedRecordDecl {
+            type_id: 10u64,
+            is_packed_record: true,
+            is_governed_scalar: false,
+            has_shared_mutation: false,
+            field_start: 0u64,
+            field_end: 6u64
+        },
+        |boundary_access_rules|::PackedRecordDecl {
+            type_id: 20u64,
+            is_packed_record: true,
+            is_governed_scalar: false,
+            has_shared_mutation: false,
+            field_start: 6u64,
+            field_end: 8u64
+        },
+        |boundary_access_rules|::PackedRecordDecl {
+            type_id: 30u64,
+            is_packed_record: true,
+            is_governed_scalar: false,
+            has_shared_mutation: false,
+            field_start: 6u64,
+            field_end: 8u64
+        }
+    ];
+    let fields: [|boundary_access_rules|::PackedRecordField; 8] = [
+        |boundary_access_rules|::PackedRecordField {
+            field_id: 101u64,
+            is_erased: false,
+            has_custom_storage: false,
+            field_kind: |boundary_access_rules|::PACKED_FIELD_BYTE_SEQUENCE,
+            scalar_kind: 0u64,
+            byte_carrier_kind: |boundary_access_rules|::BYTE_CARRIER_BORROWED_MUTABLE,
+            is_governed_scalar: false,
+            is_inline_data: false,
+            has_shared_mutation: false,
+            element_is_governed_scalar: false,
+            element_is_inline_data: false,
+            element_has_shared_mutation: false,
+            view_access: 0u64,
+            child_type_id: 0u64
+        },
+        |boundary_access_rules|::PackedRecordField {
+            field_id: 102u64,
+            is_erased: false,
+            has_custom_storage: false,
+            field_kind: |boundary_access_rules|::PACKED_FIELD_BYTE_SEQUENCE,
+            scalar_kind: 0u64,
+            byte_carrier_kind: |boundary_access_rules|::BYTE_CARRIER_BORROWED_SHARED,
+            is_governed_scalar: false,
+            is_inline_data: false,
+            has_shared_mutation: false,
+            element_is_governed_scalar: false,
+            element_is_inline_data: false,
+            element_has_shared_mutation: false,
+            view_access: 0u64,
+            child_type_id: 0u64
+        },
+        |boundary_access_rules|::PackedRecordField {
+            field_id: 103u64,
+            is_erased: false,
+            has_custom_storage: false,
+            field_kind: |boundary_access_rules|::PACKED_FIELD_SCALAR,
+            scalar_kind: 2u64,
+            byte_carrier_kind: 0u8,
+            is_governed_scalar: false,
+            is_inline_data: true,
+            has_shared_mutation: false,
+            element_is_governed_scalar: false,
+            element_is_inline_data: false,
+            element_has_shared_mutation: false,
+            view_access: 0u64,
+            child_type_id: 0u64
+        },
+        |boundary_access_rules|::PackedRecordField {
+            field_id: 104u64,
+            is_erased: false,
+            has_custom_storage: false,
+            field_kind: |boundary_access_rules|::PACKED_FIELD_ELEMENT_VIEW,
+            scalar_kind: 0u64,
+            byte_carrier_kind: 0u8,
+            is_governed_scalar: false,
+            is_inline_data: false,
+            has_shared_mutation: false,
+            element_is_governed_scalar: false,
+            element_is_inline_data: true,
+            element_has_shared_mutation: false,
+            view_access: |boundary_access_rules|::FORMAL_ACCESS_MUTABLE_BORROW,
+            child_type_id: 0u64
+        },
+        |boundary_access_rules|::PackedRecordField {
+            field_id: 105u64,
+            is_erased: true,
+            has_custom_storage: true,
+            field_kind: |boundary_access_rules|::PACKED_FIELD_SCALAR,
+            scalar_kind: 3u64,
+            byte_carrier_kind: 0u8,
+            is_governed_scalar: true,
+            is_inline_data: false,
+            has_shared_mutation: true,
+            element_is_governed_scalar: false,
+            element_is_inline_data: false,
+            element_has_shared_mutation: false,
+            view_access: 0u64,
+            child_type_id: 0u64
+        },
+        |boundary_access_rules|::PackedRecordField {
+            field_id: 106u64,
+            is_erased: false,
+            has_custom_storage: false,
+            field_kind: |boundary_access_rules|::PACKED_FIELD_NESTED_PACKED_RECORD,
+            scalar_kind: 0u64,
+            byte_carrier_kind: 0u8,
+            is_governed_scalar: false,
+            is_inline_data: false,
+            has_shared_mutation: false,
+            element_is_governed_scalar: false,
+            element_is_inline_data: false,
+            element_has_shared_mutation: false,
+            view_access: 0u64,
+            child_type_id: 20u64
+        },
+        |boundary_access_rules|::PackedRecordField {
+            field_id: 201u64,
+            is_erased: false,
+            has_custom_storage: false,
+            field_kind: |boundary_access_rules|::PACKED_FIELD_BYTE_SEQUENCE,
+            scalar_kind: 0u64,
+            byte_carrier_kind: |boundary_access_rules|::BYTE_CARRIER_BORROWED_SHARED,
+            is_governed_scalar: false,
+            is_inline_data: false,
+            has_shared_mutation: false,
+            element_is_governed_scalar: false,
+            element_is_inline_data: false,
+            element_has_shared_mutation: false,
+            view_access: 0u64,
+            child_type_id: 0u64
+        },
+        |boundary_access_rules|::PackedRecordField {
+            field_id: 202u64,
+            is_erased: false,
+            has_custom_storage: false,
+            field_kind: |boundary_access_rules|::PACKED_FIELD_BYTE_SEQUENCE,
+            scalar_kind: 0u64,
+            byte_carrier_kind: |boundary_access_rules|::BYTE_CARRIER_BOUNDED_OWNED,
+            is_governed_scalar: false,
+            is_inline_data: false,
+            has_shared_mutation: false,
+            element_is_governed_scalar: false,
+            element_is_inline_data: false,
+            element_has_shared_mutation: false,
+            view_access: 0u64,
+            child_type_id: 0u64
+        }
+    ];
+    mutable pending: [|boundary_access_rules|::PendingPackedRecord; 8] = zero_value::<[|boundary_access_rules|::PendingPackedRecord; 8]>();
+    mutable accesses: [|boundary_access_rules|::PackedRecordAccessRow; 8] = zero_value::<[|boundary_access_rules|::PackedRecordAccessRow; 8]>();
+
+    // 1. Positive: mutable packed record under closed envelope projects root + views + nested packed record.
+    let mutable_outcome: |boundary_access_rules|::PackedRecordAccessOutcome = |boundary_access_permissions|::boundary_access_collect_packed_record_borrow_accesses(
+        true,
+        |boundary_access_rules|::FORMAL_ACCESS_MUTABLE_BORROW,
+        10u64,
+        |boundary_access_rules|::PACKED_RECORD_MAX_DEPTH,
+        @records[..],
+        @fields[..],
+        @mutable pending[..],
+        @mutable accesses[..]
+    );
+    assert_true(mutable_outcome.ok && mutable_outcome.access_count == 6u64);
+    // 0: root type 10 CompoundMutation
+    assert_true(accesses[0u64].record_type_id == 10u64 && accesses[0u64].field_id == 0u64 && accesses[0u64].operation == |boundary_access_rules|::ACCESS_OP_COMPOUND_MUTATION);
+    // 1: field 101 mutable byte view CompoundMutation
+    assert_true(accesses[1u64].field_id == 101u64 && accesses[1u64].operation == |boundary_access_rules|::ACCESS_OP_COMPOUND_MUTATION && accesses[1u64].is_byte_view);
+    // 2: field 102 shared byte view Read
+    assert_true(accesses[2u64].field_id == 102u64 && accesses[2u64].operation == |boundary_access_rules|::ACCESS_OP_READ && accesses[2u64].is_byte_view);
+    // 3: field 104 mutable element view CompoundMutation
+    assert_true(accesses[3u64].field_id == 104u64 && accesses[3u64].operation == |boundary_access_rules|::ACCESS_OP_COMPOUND_MUTATION && accesses[3u64].is_element_view);
+    // 4: nested type 20 root CompoundMutation
+    assert_true(accesses[4u64].record_type_id == 20u64 && accesses[4u64].field_id == 0u64 && accesses[4u64].operation == |boundary_access_rules|::ACCESS_OP_COMPOUND_MUTATION);
+    // 5: nested field 201 shared byte view Read
+    assert_true(accesses[5u64].record_type_id == 20u64 && accesses[5u64].field_id == 201u64 && accesses[5u64].operation == |boundary_access_rules|::ACCESS_OP_READ
+        && accesses[5u64].is_byte_view);
+
+    // 2. Positive: shared packed record (type 30) emits root Read + shared byte view Read (owned byte sequence covered by root).
+    let shared_outcome: |boundary_access_rules|::PackedRecordAccessOutcome = |boundary_access_permissions|::boundary_access_collect_packed_record_borrow_accesses(
+        true,
+        |boundary_access_rules|::FORMAL_ACCESS_SHARED_BORROW,
+        30u64,
+        |boundary_access_rules|::PACKED_RECORD_MAX_DEPTH,
+        @records[..],
+        @fields[..],
+        @mutable pending[..],
+        @mutable accesses[..]
+    );
+    assert_true(shared_outcome.ok && shared_outcome.access_count == 2u64);
+    assert_true(accesses[0u64].record_type_id == 30u64 && accesses[0u64].operation == |boundary_access_rules|::ACCESS_OP_READ);
+    assert_true(accesses[1u64].field_id == 201u64 && accesses[1u64].operation == |boundary_access_rules|::ACCESS_OP_READ && accesses[1u64].is_byte_view);
+
+    // 3. Negative twins for packed record borrows:
+    // Shared container holding mutable byte view (type 10 field 101) fails closed.
+    assert_true(!|boundary_access_permissions|::boundary_access_collect_packed_record_borrow_accesses(
+        true,
+        |boundary_access_rules|::FORMAL_ACCESS_SHARED_BORROW,
+        10u64,
+        |boundary_access_rules|::PACKED_RECORD_MAX_DEPTH,
+        @records[..],
+        @fields[..],
+        @mutable pending[..],
+        @mutable accesses[..]
+    ).ok);
+
+    // Missing closed envelope or Owned formal access fails closed.
+    assert_true(!|boundary_access_permissions|::boundary_access_collect_packed_record_borrow_accesses(
+        false,
+        |boundary_access_rules|::FORMAL_ACCESS_MUTABLE_BORROW,
+        10u64,
+        |boundary_access_rules|::PACKED_RECORD_MAX_DEPTH,
+        @records[..],
+        @fields[..],
+        @mutable pending[..],
+        @mutable accesses[..]
+    ).ok);
+    assert_true(!|boundary_access_permissions|::boundary_access_collect_packed_record_borrow_accesses(
+        true,
+        |boundary_access_rules|::FORMAL_ACCESS_OWNED,
+        10u64,
+        |boundary_access_rules|::PACKED_RECORD_MAX_DEPTH,
+        @records[..],
+        @fields[..],
+        @mutable pending[..],
+        @mutable accesses[..]
+    ).ok);
+
+    // Depth 0 refuses nested packed record (type 10 -> type 20).
+    assert_true(!|boundary_access_permissions|::boundary_access_collect_packed_record_borrow_accesses(
+        true,
+        |boundary_access_rules|::FORMAL_ACCESS_MUTABLE_BORROW,
+        10u64,
+        0u64,
+        @records[..],
+        @fields[..],
+        @mutable pending[..],
+        @mutable accesses[..]
+    ).ok);
+
+    // Governed scalar, raw address scalar, custom storage, shared mutation through shared borrow, and non-inline element view all fail closed.
+    mutable bad_fields: [|boundary_access_rules|::PackedRecordField; 1] = [fields[2u64]];
+    let single_record: [|boundary_access_rules|::PackedRecordDecl; 1] = [|boundary_access_rules|::PackedRecordDecl { type_id: 40u64, is_packed_record: true, is_governed_scalar: false, has_shared_mutation: false, field_start: 0u64, field_end: 1u64 }];
+    // Raw address scalar (scalar_kind == 3)
+    bad_fields[0u64].scalar_kind = 3u64;
+    assert_true(!|boundary_access_permissions|::boundary_access_collect_packed_record_borrow_accesses(
+        true,
+        |boundary_access_rules|::FORMAL_ACCESS_MUTABLE_BORROW,
+        40u64,
+        4u64,
+        @single_record[..],
+        @bad_fields[..],
+        @mutable pending[..],
+        @mutable accesses[..]
+    ).ok);
+
+    // Governed inline field
+    bad_fields[0u64] = fields[2u64];
+    bad_fields[0u64].field_kind = |boundary_access_rules|::PACKED_FIELD_INLINE_STRUCTURAL;
+    bad_fields[0u64].is_governed_scalar = true;
+    assert_true(!|boundary_access_permissions|::boundary_access_collect_packed_record_borrow_accesses(
+        true,
+        |boundary_access_rules|::FORMAL_ACCESS_MUTABLE_BORROW,
+        40u64,
+        4u64,
+        @single_record[..],
+        @bad_fields[..],
+        @mutable pending[..],
+        @mutable accesses[..]
+    ).ok);
+
+    // Shared mutation inside inline field through shared borrow fails closed
+    bad_fields[0u64].is_governed_scalar = false;
+    bad_fields[0u64].has_shared_mutation = true;
+    assert_true(!|boundary_access_permissions|::boundary_access_collect_packed_record_borrow_accesses(
+        true,
+        |boundary_access_rules|::FORMAL_ACCESS_SHARED_BORROW,
+        40u64,
+        4u64,
+        @single_record[..],
+        @bad_fields[..],
+        @mutable pending[..],
+        @mutable accesses[..]
+    ).ok);
+
+    // Custom storage fails closed
+    bad_fields[0u64].has_shared_mutation = false;
+    bad_fields[0u64].has_custom_storage = true;
+    assert_true(!|boundary_access_permissions|::boundary_access_collect_packed_record_borrow_accesses(
+        true,
+        |boundary_access_rules|::FORMAL_ACCESS_MUTABLE_BORROW,
+        40u64,
+        4u64,
+        @single_record[..],
+        @bad_fields[..],
+        @mutable pending[..],
+        @mutable accesses[..]
+    ).ok);
+
+    // Non-inline element view fails closed
+    bad_fields[0u64] = fields[3u64];
+    bad_fields[0u64].element_is_inline_data = false;
+    assert_true(!|boundary_access_permissions|::boundary_access_collect_packed_record_borrow_accesses(
+        true,
+        |boundary_access_rules|::FORMAL_ACCESS_MUTABLE_BORROW,
+        40u64,
+        4u64,
+        @single_record[..],
+        @bad_fields[..],
+        @mutable pending[..],
+        @mutable accesses[..]
+    ).ok);
+
+    // 4. reference_outputs_bounded_by_inputs & closed_provider_effects_admitted:
+    // Parameters: 0 = @mutable packed record, 1 = @shared non-packed slice
+    let parameters: [|boundary_access_rules|::BoundaryFormalParam; 2] = [
+        |boundary_access_rules|::BoundaryFormalParam {
+            access: |boundary_access_rules|::FORMAL_ACCESS_MUTABLE_BORROW,
+            is_packed_record: true
+        },
+        |boundary_access_rules|::BoundaryFormalParam {
+            access: |boundary_access_rules|::FORMAL_ACCESS_SHARED_BORROW,
+            is_packed_record: false
+        }
+    ];
+    let valid_effects: [|boundary_access_rules|::StoredEffectSpec; 1] = [|boundary_access_rules|::StoredEffectSpec { parameter_index: 0u64 }];
+    let valid_dependencies: [|boundary_access_rules|::LifetimeDependencySpec; 2] = [
+        |boundary_access_rules|::LifetimeDependencySpec {
+            argument_index: 0u64,
+            access: |boundary_access_rules|::FORMAL_ACCESS_MUTABLE_BORROW
+        },
+        |boundary_access_rules|::LifetimeDependencySpec {
+            argument_index: 1u64,
+            access: |boundary_access_rules|::FORMAL_ACCESS_SHARED_BORROW
+        }
+    ];
+    let valid_outputs: [|boundary_access_rules|::ReferenceOutputSpec; 2] = [
+        |boundary_access_rules|::ReferenceOutputSpec {
+            destination_parameter: 0u64,
+            path_length: 1u64,
+            access: |boundary_access_rules|::FORMAL_ACCESS_MUTABLE_BORROW,
+            dependency_start: 0u64,
+            dependency_end: 1u64
+        },
+        |boundary_access_rules|::ReferenceOutputSpec {
+            destination_parameter: 0u64,
+            path_length: 1u64,
+            access: |boundary_access_rules|::FORMAL_ACCESS_SHARED_BORROW,
+            dependency_start: 1u64,
+            dependency_end: 2u64
+        }
+    ];
+    assert_true(|boundary_access_permissions|::boundary_access_reference_outputs_bounded_by_inputs(
+        @parameters[..],
+        @valid_effects[..],
+        @valid_outputs[..],
+        @valid_dependencies[..]
+    ));
+    assert_true(|boundary_access_permissions|::boundary_access_closed_provider_effects_admitted(false, true, true, true, true));
+    assert_true(|boundary_access_permissions|::boundary_access_closed_provider_effects_admitted(true, false, false, false, false));
+
+    // Negative twins: shared-to-mutable upgrade, empty path, non-packed destination, bounded core service, and effects without outputs all fail closed.
+    let upgraded_output: [|boundary_access_rules|::ReferenceOutputSpec; 1] = [|boundary_access_rules|::ReferenceOutputSpec { destination_parameter: 0u64, path_length: 1u64, access: |boundary_access_rules|::FORMAL_ACCESS_MUTABLE_BORROW, dependency_start: 1u64, dependency_end: 2u64 }];
+    assert_true(!|boundary_access_permissions|::boundary_access_reference_outputs_bounded_by_inputs(
+        @parameters[..],
+        @valid_effects[..],
+        @upgraded_output[..],
+        @valid_dependencies[..]
+    ));
+
+    let empty_path_output: [|boundary_access_rules|::ReferenceOutputSpec; 1] = [|boundary_access_rules|::ReferenceOutputSpec { destination_parameter: 0u64, path_length: 0u64, access: |boundary_access_rules|::FORMAL_ACCESS_SHARED_BORROW, dependency_start: 1u64, dependency_end: 2u64 }];
+    assert_true(!|boundary_access_permissions|::boundary_access_reference_outputs_bounded_by_inputs(
+        @parameters[..],
+        @valid_effects[..],
+        @empty_path_output[..],
+        @valid_dependencies[..]
+    ));
+
+    let bad_effect: [|boundary_access_rules|::StoredEffectSpec; 1] = [|boundary_access_rules|::StoredEffectSpec { parameter_index: 1u64 }];
+    assert_true(!|boundary_access_permissions|::boundary_access_reference_outputs_bounded_by_inputs(
+        @parameters[..],
+        @bad_effect[..],
+        @valid_outputs[..],
+        @valid_dependencies[..]
+    ));
+
+    assert_true(!|boundary_access_permissions|::boundary_access_closed_provider_effects_admitted(true, true, true, true, true));
+    assert_true(!|boundary_access_permissions|::boundary_access_closed_provider_effects_admitted(false, false, true, true, true));
+    assert_true(!|boundary_access_permissions|::boundary_access_closed_provider_effects_admitted(false, true, true, false, true));
+}

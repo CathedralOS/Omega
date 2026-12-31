@@ -143,3 +143,32 @@ public machine invocation_flow_may_mutate_policy(
 {
     |transfer_policy|::invocation_flow_may_mutate_policy(has_unknown_write_frame, has_direct_call_writes, has_indirect_writes, has_unresolved_contents_writes)
 }
+
+public machine classify_captured_residence_resolution(
+    check: |transfer_policy|::CapturedResidenceCheck
+) -> u8
+    reaches none
+{
+    |transfer_policy|::classify_captured_residence_resolution(check)
+}
+
+public machine expand_runtime_index_captured_alternatives(
+    captured_path: @[|transfer_policy|::CapturedPathSegment],
+    carrier_length: u64,
+    formation_positions_present: bool8,
+    prefix_crosses_reference: bool8,
+    out_segments: @mutable [|transfer_policy|::CapturedPathSegment],
+    out_offsets: @mutable [u64]
+) -> |transfer_policy|::RuntimeIndexAlternativesOutcome
+    reaches none
+    ensures result.total_segments <= out_segments.length
+{
+    |transfer_policy|::expand_runtime_index_captured_alternatives(
+        captured_path,
+        carrier_length,
+        formation_positions_present,
+        prefix_crosses_reference,
+        out_segments,
+        out_offsets
+    )
+}
