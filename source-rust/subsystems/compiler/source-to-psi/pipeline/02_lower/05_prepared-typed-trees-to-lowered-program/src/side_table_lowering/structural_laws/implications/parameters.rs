@@ -115,6 +115,45 @@ impl<'syntax> Reader<'_, 'syntax> {
                 }
                 Some(level)
             }
+            ExpressionNode::Call(_) => {
+                let call = context.syntax.expressions.call(expression);
+                if !call.callee.is_valid()
+                    || call.receiver.is_valid()
+                    || call.is_runtime_invoke
+                    || !call.machine_arguments.is_empty()
+                    || !call.lifetime_arguments.is_empty()
+                    || !call.evidence_arguments.is_empty()
+                    || call
+                        .operational_acknowledgement
+                        .has_waiting_acknowledgement()
+                {
+                    return None;
+                }
+                let ExpressionNode::Name {
+                    application: None, ..
+                } = context.syntax.expressions.expression(call.callee)
+                else {
+                    return None;
+                };
+                let callee_symbol = context
+                    .resolved
+                    .expression_symbol(context.dense_index, call.callee)?;
+                if context.resolved.intrinsic(callee_symbol.raw())
+                    != Some(IntrinsicDeclaration::ProofMaximumLevel)
+                {
+                    return None;
+                }
+                let [left_expr, right_expr] = context
+                    .syntax
+                    .expressions
+                    .expression_handles(call.arguments)
+                else {
+                    return None;
+                };
+                let left = self.expression_level(*left_expr)?;
+                let right = self.expression_level(*right_expr)?;
+                Some(Level::Maximum(Box::new(left), Box::new(right)))
+            }
             _ => None,
         }
     }

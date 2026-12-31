@@ -427,6 +427,9 @@ impl BuildPreludeDeclarations {
                 | IntrinsicDeclaration::ProofOpenBox
                 | IntrinsicDeclaration::ProofSquashIntro
                 | IntrinsicDeclaration::ProofOpenSquash
+                | IntrinsicDeclaration::ProofReflexivity
+                | IntrinsicDeclaration::ProofEliminateIdentity
+                | IntrinsicDeclaration::ProofMaximumLevel
                 | IntrinsicDeclaration::Boolean
                 | IntrinsicDeclaration::Accessor
                 | IntrinsicDeclaration::LayoutStorage
@@ -1066,6 +1069,9 @@ pub(super) fn preregister_appended_builtin_atomics(
             | IntrinsicDeclaration::ProofOpenBox
             | IntrinsicDeclaration::ProofSquashIntro
             | IntrinsicDeclaration::ProofOpenSquash
+            | IntrinsicDeclaration::ProofReflexivity
+            | IntrinsicDeclaration::ProofEliminateIdentity
+            | IntrinsicDeclaration::ProofMaximumLevel
             | IntrinsicDeclaration::Boolean
             | IntrinsicDeclaration::Accessor
             | IntrinsicDeclaration::LayoutStorage

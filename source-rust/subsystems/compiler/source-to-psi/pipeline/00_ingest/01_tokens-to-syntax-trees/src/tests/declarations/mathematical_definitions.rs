@@ -355,3 +355,32 @@ fn mathematical_roots_and_their_bodies_are_retained_on_syntax_trees() {
     );
     assert_ne!(definition, other_body);
 }
+
+#[test]
+fn mathematical_identity_static_selection_parses_in_type_positions() {
+    let parsed = parse(
+        "let symmetry<u: |proof|::Level, T: |proof|::Type<u>>(start: T, end: T, equality: |proof|::Identity::<T>(start, end)): |proof|::Identity::<T>(end, start) = equality;",
+    );
+    let definition = single_definition(&parsed);
+    let parameters = parsed.items.mathematical_parameters(definition.parameters);
+    assert_eq!(parameters.len(), 3);
+    for ty_handle in [
+        parsed.items.mathematical_parameter(parameters[2]).ty,
+        definition.result,
+    ] {
+        let MathematicalTypeNode::Application { callee, arguments } =
+            parsed.items.mathematical_type(ty_handle)
+        else {
+            panic!("expected Identity type application");
+        };
+        assert_eq!(parsed.expressions.expression_handles(*arguments).len(), 2);
+        let MathematicalTypeNode::Ordinary(reference) = parsed.items.mathematical_type(*callee)
+        else {
+            panic!("expected ordinary callee for Identity");
+        };
+        assert!(matches!(
+            parsed.type_references.type_reference(*reference),
+            TypeReferenceNode::StaticSelection(_)
+        ));
+    }
+}

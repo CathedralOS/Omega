@@ -2,12 +2,14 @@
 // have the same grammar. Their owner translates failures at the original cursor.
 use {source_parser_token_input}/token_input.omg as input;
 use {source_parser_expressions}/parse/state.omg as expr_state;
+use {source_parser_expressions}/primary/static_calls.omg as generic;
 use references.omg;
 use arguments/expression_lists.omg as lists;
 use {psi_tokens}/compact.omg as tokens;
 use {psi_tokens}/punctuation.omg as punct;
 use {syntax_trees_text}/mathematics.omg as math;
 use {syntax_trees_text}/syntax_trees.omg as trees;
+use {syntax_trees_text}/types/types.omg;
 use {syntax_trees_text}/storage/relocation.omg as spans;
 use {syntax_trees_text}/names/identifiers.omg;
 use {system}/virtual_memory/dynamic_buffer.omg;
@@ -253,6 +255,7 @@ machine advance(
                     }
                 },
                 _ -> {
+                    let checkpoint: |trees|::OperandCheckpoint = |trees|::operand_checkpoint(tables);
                     match |references|::parse_type_reference_handle_with_stack(
                             source,
                             stream,
@@ -268,15 +271,56 @@ machine advance(
                                 result: Read::Refused { error: Error::Type { issue: error }, site: site }
                             },
                         |references|::TypeResult::Parsed { handle, rest } -> {
-                            let atom: Read = push_type(@mutable tables.mathematics, |math|::TypeNode::Ordinary { reference: handle }, generation, rest);
-                            match atom {
-                                Read::Parsed { handle as node,.. } ->
-                                    Progress::Next {
-                                        cursor: rest,
-                                        depth: depth,
-                                        step: Step::Domain { handle: node, binder: |identifiers|::ident_missing() }
-                                    },
-                                _ -> Progress::Done { result: atom }
+                            match |generic|::at_expression_arguments(stream, rest) {
+                                false -> {
+                                    let atom: Read = push_type(@mutable tables.mathematics, |math|::TypeNode::Ordinary { reference: handle }, generation, rest);
+                                    match atom {
+                                        Read::Parsed { handle as node,.. } ->
+                                            Progress::Next {
+                                                cursor: rest,
+                                                depth: depth,
+                                                step: Step::Domain { handle: node, binder: |identifiers|::ident_missing() }
+                                            },
+                                        _ -> Progress::Done { result: atom }
+                                    }
+                                },
+                                true -> {
+                                    |trees|::rewind_operand(tables, checkpoint);
+                                    match |references|::parse_static_selection_with_stack(source, stream, cursor, generation, tables, stack) {
+                                        |references|::TypeResult::Incomplete -> Progress::Done { result: Read::Incomplete },
+                                        |references|::TypeResult::Refused { error, site } ->
+                                            Progress::Done {
+                                                result: Read::Refused { error: Error::Type { issue: error }, site: site }
+                                            },
+                                        |references|::TypeResult::Parsed { handle as selection, rest as selection_rest } -> {
+                                            let selected_ref: |spans|::PageHandle = |types|::insert(
+                                                @mutable tables.type_references,
+                                                generation,
+                                                |types|::TypeReferenceNode::StaticSelection { selection: selection }
+                                            );
+                                            match selected_ref.arena_index == 0 {
+                                                true -> Progress::Done { result: Read::Incomplete },
+                                                false -> {
+                                                    let atom: Read = push_type(
+                                                        @mutable tables.mathematics,
+                                                        |math|::TypeNode::Ordinary { reference: selected_ref },
+                                                        generation,
+                                                        selection_rest
+                                                    );
+                                                    match atom {
+                                                        Read::Parsed { handle as node,.. } ->
+                                                            Progress::Next {
+                                                                cursor: selection_rest,
+                                                                depth: depth,
+                                                                step: Step::Domain { handle: node, binder: |identifiers|::ident_missing() }
+                                                            },
+                                                        _ -> Progress::Done { result: atom }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }

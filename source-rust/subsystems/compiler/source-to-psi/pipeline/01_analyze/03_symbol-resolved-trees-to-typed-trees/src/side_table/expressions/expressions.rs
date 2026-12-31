@@ -283,6 +283,9 @@ impl<'input> SideTableTyper<'input> {
                                     | IntrinsicDeclaration::ProofOpenBox
                                     | IntrinsicDeclaration::ProofSquashIntro
                                     | IntrinsicDeclaration::ProofOpenSquash
+                                    | IntrinsicDeclaration::ProofReflexivity
+                                    | IntrinsicDeclaration::ProofEliminateIdentity
+                                    | IntrinsicDeclaration::ProofMaximumLevel
                             )
                         )
                     {

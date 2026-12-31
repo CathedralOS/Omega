@@ -1251,7 +1251,9 @@ impl<'input> SideTableTyper<'input> {
                         | IntrinsicDeclaration::ProofUnbox
                         | IntrinsicDeclaration::ProofOpenBox
                         | IntrinsicDeclaration::ProofSquashIntro
-                        | IntrinsicDeclaration::ProofOpenSquash,
+                        | IntrinsicDeclaration::ProofOpenSquash
+                        | IntrinsicDeclaration::ProofReflexivity
+                        | IntrinsicDeclaration::ProofEliminateIdentity,
                     ) => {
                         if !self.in_contract && !self.in_mathematical_definition {
                             self.record_refusal(TypeRefusalKind::NotCallable, span, None, None);
@@ -1277,6 +1279,16 @@ impl<'input> SideTableTyper<'input> {
                             }
                         }
                         Some(TypeId::BOOL)
+                    }
+                    Some(IntrinsicDeclaration::ProofMaximumLevel) => {
+                        if !self.in_contract
+                            && !self.in_mathematical_definition
+                            && self.type_argument_depth == 0
+                        {
+                            self.record_refusal(TypeRefusalKind::NotCallable, span, None, None);
+                            return None;
+                        }
+                        Some(TypeId::U64)
                     }
                     Some(
                         IntrinsicDeclaration::Snapshot

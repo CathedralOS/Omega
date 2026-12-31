@@ -1219,3 +1219,445 @@ public let bad_apply<Carrier: |proof|::Type<0>>(
         "expected Stage 06 proof kernel NotAFunction refusal, got:\n{report}"
     );
 }
+
+#[test]
+fn proof_reflexivity_infers_and_checks_carrier_including_nested_absurd() {
+    const POSITIVE_SOURCE: &str = r#"use {omega}/language/core/proof/foundation.omg as proof;
+
+public let refl_inferred<level: |proof|::Level, Carrier: |proof|::Type<level>>(
+    value: Carrier
+): |proof|::Identity::<Carrier>(value, value) =
+    |proof|::reflexivity(value);
+
+public let refl_explicit<level: |proof|::Level, Carrier: |proof|::Type<level>>(
+    value: Carrier
+): |proof|::Identity::<Carrier>(value, value) =
+    |proof|::reflexivity::<Carrier>(value);
+
+public let refl_absurd_explicit<level: |proof|::Level, Carrier: |proof|::Type<level>>(
+    contradiction: |proof|::Empty
+): |proof|::Identity::<Carrier>(|proof|::absurd::<Carrier>(contradiction), |proof|::absurd::<Carrier>(contradiction)) =
+    |proof|::reflexivity::<Carrier>(|proof|::absurd(contradiction));
+
+public let refl_absurd_from_expected<level: |proof|::Level, Carrier: |proof|::Type<level>>(
+    contradiction: |proof|::Empty
+): |proof|::Identity::<Carrier>(|proof|::absurd::<Carrier>(contradiction), |proof|::absurd::<Carrier>(contradiction)) =
+    |proof|::reflexivity(|proof|::absurd(contradiction));
+"#;
+
+    for flags in [&["--check"][..], &["--check", "--verify"]] {
+        let (output, report) = invoke(POSITIVE_SOURCE, flags);
+        assert!(output.status.success(), "{report}");
+    }
+
+    // Negative 1: Ambiguous carrier for nested `absurd` without explicit or expected Identity carrier.
+    const BAD_AMBIGUOUS_CARRIER: &str = r#"use {omega}/language/core/proof/foundation.omg as proof;
+
+let consume<level: |proof|::Level, Carrier: |proof|::Type<level>>(value: Carrier): Carrier = value;
+
+public let bad<level: |proof|::Level, Carrier: |proof|::Type<level>>(
+    contradiction: |proof|::Empty
+): Carrier =
+    consume::<level, Carrier>(|proof|::reflexivity(|proof|::absurd(contradiction)));
+"#;
+    let (output, report) = invoke(BAD_AMBIGUOUS_CARRIER, &["--check", "--verify"]);
+    assert_eq!(output.status.code(), Some(1), "{report}");
+
+    // Negative 2: Mismatched endpoints in `Identity`.
+    const BAD_ENDPOINTS: &str = r#"use {omega}/language/core/proof/foundation.omg as proof;
+
+public let bad<level: |proof|::Level, Carrier: |proof|::Type<level>>(
+    first: Carrier,
+    second: Carrier
+): |proof|::Identity::<Carrier>(first, second) =
+    |proof|::reflexivity(first);
+"#;
+    let (output, report) = invoke(BAD_ENDPOINTS, &["--check", "--verify"]);
+    assert_eq!(output.status.code(), Some(1), "{report}");
+
+    // Negative 3: Conflicting explicit carrier type.
+    const BAD_CARRIER: &str = r#"use {omega}/language/core/proof/foundation.omg as proof;
+
+public let bad<
+    level: |proof|::Level,
+    First: |proof|::Type<level>,
+    Second: |proof|::Type<level>
+>(
+    value: First
+): |proof|::Identity::<First>(value, value) =
+    |proof|::reflexivity::<Second>(value);
+"#;
+    let (output, report) = invoke(BAD_CARRIER, &["--check", "--verify"]);
+    assert_eq!(output.status.code(), Some(1), "{report}");
+
+    // Negative 4: Executable runtime call to `reflexivity` must reject.
+    const BAD_EXECUTABLE: &str = r#"use {omega}/language/core/proof/foundation.omg as proof;
+
+public machine bad(value: u64) -> u64 {
+    let _ = |proof|::reflexivity(value);
+    value
+}
+"#;
+    let (output, report) = invoke(BAD_EXECUTABLE, &["--check"]);
+    assert_eq!(output.status.code(), Some(1), "{report}");
+}
+
+#[test]
+fn proof_eliminate_identity_checks_dependent_motives_computation_strict_boxing_and_no_uip() {
+    const POSITIVE_SOURCE: &str = r#"use {omega}/language/core/proof/foundation.omg as proof;
+
+let reverse_goal<level: |proof|::Level, Carrier: |proof|::Type<level>>(
+    start: Carrier,
+    target: Carrier,
+    evidence: |proof|::Identity::<Carrier>(start, target)
+): |proof|::Type<level> =
+    |proof|::Identity::<Carrier>(target, start);
+
+public let symmetry<level: |proof|::Level, Carrier: |proof|::Type<level>>(
+    start: Carrier,
+    end: Carrier,
+    equality: |proof|::Identity::<Carrier>(start, end)
+): |proof|::Identity::<Carrier>(end, start) =
+    |proof|::eliminate_identity(
+        equality,
+        reverse_goal::<level, Carrier>(start),
+        |proof|::reflexivity(start)
+    );
+
+// Computation rule at reflexivity: `symmetry(start, start, reflexivity(start))` reduces to `reflexivity(start)`.
+public let symmetry_at_refl<level: |proof|::Level, Carrier: |proof|::Type<level>>(
+    start: Carrier
+): |proof|::Identity::<|proof|::Identity::<Carrier>(start, start)>(
+    symmetry::<level, Carrier>(start, start, |proof|::reflexivity(start)),
+    |proof|::reflexivity(start)
+) =
+    |proof|::reflexivity(|proof|::reflexivity(start));
+
+// Motive depending on BOTH the endpoint AND its identity proof.
+let proof_dependent_motive<level: |proof|::Level, Carrier: |proof|::Type<level>>(
+    start: Carrier,
+    target: Carrier,
+    evidence: |proof|::Identity::<Carrier>(start, target)
+): |proof|::Type<level> =
+    |proof|::Identity::<|proof|::Identity::<Carrier>(start, target)>(evidence, evidence);
+
+public let proof_self_eq<level: |proof|::Level, Carrier: |proof|::Type<level>>(
+    start: Carrier,
+    end: Carrier,
+    equality: |proof|::Identity::<Carrier>(start, end)
+): |proof|::Identity::<|proof|::Identity::<Carrier>(start, end)>(equality, equality) =
+    |proof|::eliminate_identity(
+        equality,
+        proof_dependent_motive::<level, Carrier>(start),
+        |proof|::reflexivity(|proof|::reflexivity(start))
+    );
+
+// Independent levels: carrier at `carrier_level`, strict motive at `predicate_level`.
+let strict_motive<
+    carrier_level: |proof|::Level,
+    predicate_level: |proof|::Level,
+    Carrier: |proof|::Type<carrier_level>
+>(
+    predicate: Carrier -> |proof|::Strict<predicate_level>,
+    start: Carrier,
+    target: Carrier,
+    evidence: |proof|::Identity::<Carrier>(start, target)
+): |proof|::Strict<predicate_level> =
+    predicate(target);
+
+public let transport_strict_local<
+    carrier_level: |proof|::Level,
+    predicate_level: |proof|::Level,
+    Carrier: |proof|::Type<carrier_level>
+>(
+    predicate: Carrier -> |proof|::Strict<predicate_level>,
+    start: Carrier,
+    end: Carrier,
+    equality: |proof|::Identity::<Carrier>(start, end),
+    witness: predicate(start)
+): predicate(end) =
+    |proof|::eliminate_identity(
+        equality,
+        strict_motive::<carrier_level, predicate_level, Carrier>(predicate, start),
+        witness
+    );
+
+public let transport_strict_at_refl<
+    carrier_level: |proof|::Level,
+    predicate_level: |proof|::Level,
+    Carrier: |proof|::Type<carrier_level>
+>(
+    predicate: Carrier -> |proof|::Strict<predicate_level>,
+    start: Carrier,
+    witness: predicate(start)
+): predicate(start) =
+    transport_strict_local::<carrier_level, predicate_level, Carrier>(
+        predicate,
+        start,
+        start,
+        |proof|::reflexivity(start),
+        witness
+    );
+"#;
+
+    for flags in [&["--check"][..], &["--check", "--verify"]] {
+        let (output, report) = invoke(POSITIVE_SOURCE, flags);
+        assert!(output.status.success(), "{report}");
+    }
+
+    // Negative 1: Wrong base type for `eliminate_identity`.
+    const BAD_BASE: &str = r#"use {omega}/language/core/proof/foundation.omg as proof;
+
+let reverse_goal<level: |proof|::Level, Carrier: |proof|::Type<level>>(
+    start: Carrier,
+    target: Carrier,
+    evidence: |proof|::Identity::<Carrier>(start, target)
+): |proof|::Type<level> =
+    |proof|::Identity::<Carrier>(target, start);
+
+public let bad<level: |proof|::Level, Carrier: |proof|::Type<level>>(
+    start: Carrier,
+    end: Carrier,
+    equality: |proof|::Identity::<Carrier>(start, end)
+): |proof|::Identity::<Carrier>(end, start) =
+    |proof|::eliminate_identity(
+        equality,
+        reverse_goal::<level, Carrier>(start),
+        start
+    );
+"#;
+    let (output, report) = invoke(BAD_BASE, &["--check", "--verify"]);
+    assert_eq!(output.status.code(), Some(1), "{report}");
+
+    // Negative 2: Wrong motive universe level.
+    const BAD_MOTIVE_LEVEL: &str = r#"use {omega}/language/core/proof/foundation.omg as proof;
+
+let bad_motive<
+    carrier_level: |proof|::Level,
+    target_level: |proof|::Level,
+    Carrier: |proof|::Type<carrier_level>
+>(
+    family: Carrier -> |proof|::Type<target_level>,
+    start: Carrier,
+    target: Carrier,
+    evidence: |proof|::Identity::<Carrier>(start, target)
+): |proof|::Type<carrier_level> =
+    family(target);
+"#;
+    let (output, report) = invoke(BAD_MOTIVE_LEVEL, &["--check", "--verify"]);
+    assert_eq!(output.status.code(), Some(1), "{report}");
+
+    // Negative 3: Proof relevance without UIP (cannot equate arbitrary loops `p` and `q`).
+    const BAD_UIP: &str = r#"use {omega}/language/core/proof/foundation.omg as proof;
+
+public let fake_uip<level: |proof|::Level, Carrier: |proof|::Type<level>>(
+    point: Carrier,
+    first_loop: |proof|::Identity::<Carrier>(point, point),
+    second_loop: |proof|::Identity::<Carrier>(point, point)
+): |proof|::Identity::<|proof|::Identity::<Carrier>(point, point)>(first_loop, second_loop) =
+    |proof|::reflexivity(first_loop);
+"#;
+    let (output, report) = invoke(BAD_UIP, &["--check", "--verify"]);
+    assert_eq!(output.status.code(), Some(1), "{report}");
+
+    // Negative 4: Executable call to `eliminate_identity` must reject.
+    const BAD_EXECUTABLE: &str = r#"use {omega}/language/core/proof/foundation.omg as proof;
+
+public machine bad(value: u64) -> u64 {
+    let _ = |proof|::eliminate_identity(value, value, value);
+    value
+}
+"#;
+    let (output, report) = invoke(BAD_EXECUTABLE, &["--check"]);
+    assert_eq!(output.status.code(), Some(1), "{report}");
+}
+
+#[test]
+fn proof_maximum_level_checks_symbolic_nesting_reordering_substitution_and_rejects_lowering_or_runtime()
+ {
+    const POSITIVE_SOURCE: &str = r#"use {omega}/language/core/proof/foundation.omg as proof;
+
+// Reordering: `maximum_level(first, second)` equals `maximum_level(second, first)`.
+public let max_commutative<first: |proof|::Level, second: |proof|::Level>(
+    carrier: |proof|::Type<|proof|::maximum_level(first, second)>
+): |proof|::Type<|proof|::maximum_level(second, first)> =
+    carrier;
+
+// Nesting & associativity: `max(first, max(second, third))` equals `max(max(first, second), third)`.
+public let max_associative<
+    first: |proof|::Level,
+    second: |proof|::Level,
+    third: |proof|::Level
+>(
+    carrier: |proof|::Type<|proof|::maximum_level(first, |proof|::maximum_level(second, third))>
+): |proof|::Type<|proof|::maximum_level(|proof|::maximum_level(first, second), third)> =
+    carrier;
+
+// Strict sort with maximum_level and independent symbolic levels.
+public let strict_max<first: |proof|::Level, second: |proof|::Level>(
+    claim: |proof|::Strict<|proof|::maximum_level(first, second)>
+): |proof|::Strict<|proof|::maximum_level(second, first)> =
+    claim;
+
+// Substitution into maximum_level at both concrete and symbolic successor levels.
+public let use_max_concrete(
+    carrier: |proof|::Type<1>
+): |proof|::Type<1> =
+    max_commutative::<0, 1>(carrier);
+
+public let use_max_symbolic<base: |proof|::Level>(
+    carrier: |proof|::Type<base + 1>
+): |proof|::Type<base + 1> =
+    max_commutative::<base, base + 1>(carrier);
+
+// Monomorphic maximum_level in return type.
+public let mono_max(): |proof|::Type<|proof|::maximum_level(0, 1)> =
+    |proof|::Type::<0>;
+"#;
+
+    for flags in [&["--check"][..], &["--check", "--verify"]] {
+        let (output, report) = invoke(POSITIVE_SOURCE, flags);
+        assert!(output.status.success(), "{report}");
+    }
+
+    // Negative 1: Universe lowering (`Type<maximum_level(u, v)>` into `Type<u>`) must reject.
+    const BAD_LOWERING: &str = r#"use {omega}/language/core/proof/foundation.omg as proof;
+
+public let lower<first: |proof|::Level, second: |proof|::Level>(
+    carrier: |proof|::Type<|proof|::maximum_level(first, second)>
+): |proof|::Type<first> =
+    carrier;
+"#;
+    let (output, report) = invoke(BAD_LOWERING, &["--check", "--verify"]);
+    assert_eq!(output.status.code(), Some(1), "{report}");
+
+    // Negative 2: Runtime operand passed to `maximum_level` must reject.
+    const BAD_RUNTIME_OPERAND: &str = r#"use {omega}/language/core/proof/foundation.omg as proof;
+
+public let bad<const N: u64>(
+    carrier: |proof|::Type<|proof|::maximum_level(N, 0)>
+): |proof|::Type<0> =
+    carrier;
+"#;
+    let (output, report) = invoke(BAD_RUNTIME_OPERAND, &["--check", "--verify"]);
+    assert_eq!(output.status.code(), Some(1), "{report}");
+
+    // Negative 3: Value-position `maximum_level` in a mathematical definition must reject.
+    const BAD_VALUE_POSITION: &str = r#"use {omega}/language/core/proof/foundation.omg as proof;
+
+public let bad<first: |proof|::Level, second: |proof|::Level>(): u64 =
+    |proof|::maximum_level(first, second);
+"#;
+    let (output, report) = invoke(BAD_VALUE_POSITION, &["--check", "--verify"]);
+    assert_eq!(output.status.code(), Some(1), "{report}");
+
+    // Negative 4: Executable runtime call to `maximum_level` must reject.
+    const BAD_EXECUTABLE: &str = r#"use {omega}/language/core/proof/foundation.omg as proof;
+
+public machine bad() -> u64 {
+    |proof|::maximum_level(0, 1)
+}
+"#;
+    let (output, report) = invoke(BAD_EXECUTABLE, &["--check"]);
+    assert_eq!(output.status.code(), Some(1), "{report}");
+}
+
+#[test]
+fn core_equality_helpers_import_reject_lookalike_and_zero_runtime_materialization() {
+    const POSITIVE_SOURCE: &str = r#"use {omega}/language/core/proof/foundation.omg as proof;
+use {omega}/language/core/proof/equality.omg as eq;
+
+public let sym_trans<level: |proof|::Level, Carrier: |proof|::Type<level>>(
+    first: Carrier,
+    second: Carrier,
+    third: Carrier,
+    first_eq: |proof|::Identity::<Carrier>(first, second),
+    second_eq: |proof|::Identity::<Carrier>(second, third)
+): |proof|::Identity::<Carrier>(third, first) =
+    |eq|::symmetry::<level, Carrier>(
+        first,
+        third,
+        |eq|::transitivity::<level, Carrier>(first, second, third, first_eq, second_eq)
+    );
+
+public let apply_congr<
+    domain_level: |proof|::Level,
+    codomain_level: |proof|::Level,
+    Domain: |proof|::Type<domain_level>,
+    Codomain: |proof|::Type<codomain_level>
+>(
+    function: Domain -> Codomain,
+    start: Domain,
+    end: Domain,
+    equality: |proof|::Identity::<Domain>(start, end)
+): |proof|::Identity::<Codomain>(function(start), function(end)) =
+    |eq|::congruence::<domain_level, codomain_level, Domain, Codomain>(function, start, end, equality);
+
+public let use_transport<
+    carrier_level: |proof|::Level,
+    family_level: |proof|::Level,
+    Carrier: |proof|::Type<carrier_level>
+>(
+    family: Carrier -> |proof|::Type<family_level>,
+    start: Carrier,
+    end: Carrier,
+    equality: |proof|::Identity::<Carrier>(start, end),
+    witness: family(start)
+): family(end) =
+    |eq|::transport::<carrier_level, family_level, Carrier>(family, start, end, equality, witness);
+
+public let use_transport_strict<
+    carrier_level: |proof|::Level,
+    predicate_level: |proof|::Level,
+    Carrier: |proof|::Type<carrier_level>
+>(
+    predicate: Carrier -> |proof|::Strict<predicate_level>,
+    start: Carrier,
+    end: Carrier,
+    equality: |proof|::Identity::<Carrier>(start, end),
+    evidence: predicate(start)
+): predicate(end) =
+    |eq|::transport_strict::<carrier_level, predicate_level, Carrier>(predicate, start, end, equality, evidence);
+
+public machine main() {
+}
+"#;
+
+    for flags in [&["--check"][..], &["--check", "--verify"]] {
+        let (output, report) = invoke(POSITIVE_SOURCE, flags);
+        assert!(output.status.success(), "{report}");
+    }
+
+    // Zero runtime materialization: an executable program importing `foundation.omg`
+    // and `equality.omg` runs cleanly via `omega run` without emitting runtime code
+    // for any mathematical proof definition.
+    let (run_output, run_report) = invoke(POSITIVE_SOURCE, &["run"]);
+    assert!(run_output.status.success(), "{run_report}");
+
+    // Negative: Local lookalike module exporting `reflexivity` must NOT be treated
+    // as the authenticated foundation operation.
+    const FAKE_FOUNDATION: &str = r#"public machine reflexivity(value: u64) -> u64 {
+    value
+}
+"#;
+    const LOOKALIKE_MAIN: &str = r#"use {omega}/language/core/proof/foundation.omg as proof;
+use fake_foundation.omg as fake;
+
+public let bad<level: |proof|::Level, Carrier: |proof|::Type<level>>(
+    value: Carrier
+): |proof|::Identity::<Carrier>(value, value) =
+    |fake|::reflexivity(value);
+"#;
+    let (lookalike_output, lookalike_report) = super::program::invoke_files(
+        &[
+            ("fake_foundation.omg", FAKE_FOUNDATION),
+            ("main.omg", LOOKALIKE_MAIN),
+        ],
+        &["--check", "--verify"],
+    );
+    assert_eq!(
+        lookalike_output.status.code(),
+        Some(1),
+        "{lookalike_report}"
+    );
+}
