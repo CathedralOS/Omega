@@ -1,14 +1,18 @@
 // Runs the wave-based fixed-point loop that checks arrival obligations and weakens failed inferred join predicates.
 
+use arena::NumericId;
 use semantic_vocabulary::{BlockId, ObligationId, Proposition};
 use terminal_check_tables::values::Justification;
 use terminal_check_tables::{Checked, Construct, MachineTables, ProgramPoint, RefusalReason};
 
 use super::inference::prepare;
-use super::scope::block_position;
+use super::scope::{block_position, for_each_machine_invariant, has_machine_invariants};
 use super::{BlockPredicates, CheckedJoinFacts, Machine, SavedJoinVerdict};
 use crate::storage::places::InlineBitset;
 use crate::{Discharged, refusal};
+
+const PARALLEL_ARRIVAL_THRESHOLD: usize = 32;
+const PARALLEL_ARRIVAL_CHUNK: usize = 8;
 
 struct PendingArrivalMeta {
     slot: usize,
@@ -21,9 +25,17 @@ struct PendingArrivalMeta {
 
 type UsedRows = Option<Box<[terminal_check_tables::KnowledgeId]>>;
 
-fn cited_rows_unchanged(rows: &UsedRows, weakened: &[terminal_check_tables::KnowledgeId]) -> bool {
-    rows.as_deref()
-        .is_some_and(|rows| !rows.iter().any(|row| weakened.contains(row)))
+#[inline]
+fn knowledge_row_bit(row: terminal_check_tables::KnowledgeId) -> usize {
+    usize::try_from(row.get() - 1).unwrap_or(usize::MAX)
+}
+
+fn cited_rows_unchanged(rows: &UsedRows, weakened: &InlineBitset) -> bool {
+    rows.as_deref().is_some_and(|rows| {
+        !rows
+            .iter()
+            .any(|&row| weakened.contains(knowledge_row_bit(row)))
+    })
 }
 
 // Arrival formation has already renamed each scalar parameter to its live argument.
@@ -244,7 +256,7 @@ pub(crate) fn check<'a>(
     let invariants = &machine.module.proofs.scalar_block_invariants;
     // No rows can be inferred or checked without candidates or arrivals.
     // Authored invariants still need admission even on a straight-line body.
-    if !has_work && !invariants.iter().any(|row| row.machine == machine.id) {
+    if !has_work && !has_machine_invariants(invariants, machine.id) {
         if decided.is_some() {
             machine.plan.release_caches();
         }
@@ -326,9 +338,10 @@ pub(crate) fn check<'a>(
             return Ok((cached_weakened, None));
         }
         // Final discharge must issue identity verdicts in the final law scope.
-        for invariant in invariants.iter().filter(|row| row.machine == machine.id) {
+        for_each_machine_invariant(invariants, machine.id, |invariant| {
             predicates.record_authored(invariant);
-        }
+            Ok(())
+        })?;
     } else {
         artifacts::compile_timings::counters::record_join_prepare();
         prepared_knowledge = prepare(
@@ -347,7 +360,7 @@ pub(crate) fn check<'a>(
         )?;
     }
     let mut slot_proved = InlineBitset::new();
-    let mut weakened_rows: Vec<terminal_check_tables::KnowledgeId> = Vec::new();
+    let mut weakened_rows = InlineBitset::new();
     let mut failed_targets = InlineBitset::new();
     let mut will_weaken = InlineBitset::new();
     let mut weakened = Vec::new();
@@ -371,15 +384,13 @@ pub(crate) fn check<'a>(
         },
     }
     let mut edge_not_absurd = crate::places::InlineBitset::new();
+    let verified_arrivals = &machine.plan.verified_arrivals;
+    let verified_goals = machine.verified_goals;
     let from_outcome = |slot: usize, outcome: crate::ArrivalOutcome| match outcome {
         crate::ArrivalOutcome::Pending { entry, share_goal } => {
             entry.publish(
-                &machine.plan.verified_arrivals[slot],
-                if share_goal {
-                    machine.verified_goals
-                } else {
-                    None
-                },
+                &verified_arrivals[slot],
+                if share_goal { verified_goals } else { None },
             );
             JoinVerdict::Discharged(Discharged::Verified)
         }
@@ -606,17 +617,7 @@ pub(crate) fn check<'a>(
             Ok(())
         };
 
-        let _ = (release_proofs, any_weakenable, block_count);
-        // Check weakenable backedges before forward entries so loop invariants
-        // that fail on backedges mark `will_weaken` immediately and skip proving
-        // or verifying forward entry edges on doomed waves.
-        if any_weakenable {
-            sequential_items.extend(parallel_items);
-            sequential_items.sort_by_key(|(item, _)| !item.is_backedge);
-        } else {
-            sequential_items.extend(parallel_items);
-        }
-
+        let _ = (release_proofs, block_count);
         let mut pending_arrival_meta: Vec<PendingArrivalMeta> = Vec::new();
         let mut pending_arrival_proofs: Vec<crate::discharge::PendingBatchProof> = Vec::new();
         let allow_defer_verify = matches!(
@@ -624,31 +625,37 @@ pub(crate) fn check<'a>(
             crate::ArrivalDisposition::VerifyOnly { .. }
         );
         let mut sequential_knowledge: Option<crate::KnowledgeIndex> = prepared_knowledge.take();
-        if !sequential_items.is_empty() {
-            if allow_defer_verify {
-                let settled = verify_arrivals(
-                    ArrivalTrail {
-                        graph: machine.graph,
-                        context: machine.context,
-                        verified_goals: machine.verified_goals,
-                    },
-                    tables,
-                    &mut sequential_knowledge,
-                    activity,
-                    sequential_items
-                        .iter()
-                        .filter(|(item, _)| !item.is_identity)
-                        .filter_map(|(item, formed)| {
-                            Some((
-                                item.slot,
-                                item.point,
-                                formed.as_ref().ok()?,
-                                item.disjunct_hint,
-                            ))
-                        }),
-                    &mut slot_used_rows,
-                )?;
-                for (item, _) in &sequential_items {
+
+        // Check weakenable backedges before forward entries so loop invariants
+        // that fail on backedges mark `will_weaken` immediately and skip proving
+        // or verifying forward entry edges on doomed waves.
+        if any_weakenable && parallel_items.len() > 1 {
+            parallel_items.sort_by_key(|(item, _)| !item.is_backedge);
+        }
+
+        // First settle scalar arrivals through the L1d dominator trail pass.
+        if allow_defer_verify && !parallel_items.is_empty() {
+            let settled = verify_arrivals(
+                ArrivalTrail {
+                    graph: machine.graph,
+                    context: machine.context,
+                    verified_goals: machine.verified_goals,
+                },
+                tables,
+                &mut sequential_knowledge,
+                activity,
+                parallel_items.iter().filter_map(|(item, formed)| {
+                    Some((
+                        item.slot,
+                        item.point,
+                        formed.as_ref().ok()?,
+                        item.disjunct_hint,
+                    ))
+                }),
+                &mut slot_used_rows,
+            )?;
+            if !settled.is_empty() {
+                for (item, _) in &parallel_items {
                     if settled.contains(item.slot) {
                         record_outcome(
                             item.slot,
@@ -661,8 +668,301 @@ pub(crate) fn check<'a>(
                         )?;
                     }
                 }
-                sequential_items.retain(|(item, _)| !settled.contains(item.slot));
+                parallel_items.retain(|(item, _)| !settled.contains(item.slot));
             }
+        }
+
+        // Parallelize remaining non-identity arrivals inside giant machines ove
+        // one read-only `SharedKnowledgeIndex` with thread-local scratch and
+        // deterministic slot-order commit through the same `decide_indexed_with_arrivals`
+        // core (zero dual paths).
+        let run_parallel_arrivals = machine.allow_nested_parallel
+            && worker_budget::current_workers() > 1
+            && parallel_items.len() >= PARALLEL_ARRIVAL_THRESHOLD
+            && activity.has_constant_search_budget();
+        if run_parallel_arrivals {
+            use worker_budget::prelude::*;
+
+            // Build the shared read-only knowledge index once before fanning out.
+            let shared_knowledge = match &sequential_knowledge {
+                Some(index) => index.shared_handle(),
+                None => {
+                    let built = sequential_knowledge.insert(crate::KnowledgeIndex::checkout_from(
+                        &mut activity.scratch,
+                        machine.graph,
+                        tables,
+                    )?);
+                    built.shared_handle()
+                }
+            };
+            let knowledge_is_clean = sequential_knowledge
+                .as_ref()
+                .is_some_and(crate::KnowledgeIndex::is_clean);
+
+            // Group weakenable arrivals by join target in flat CSR arrays so each
+            // target's backedge-first order and early-exit on weakening stay
+            // deterministic regardless of thread scheduling; non-weakenable items
+            // stay 1-per-unit with zero inner heap allocations.
+            let mut unit_items: Vec<usize> = Vec::with_capacity(parallel_items.len());
+            let mut unit_ranges: Vec<(usize, usize)> = Vec::with_capacity(parallel_items.len());
+            if any_weakenable {
+                let mut head_by_target = vec![usize::MAX; block_count];
+                let mut tail_by_target = vec![usize::MAX; block_count];
+                let mut next_in_target = vec![usize::MAX; parallel_items.len()];
+                for (item_pos, (item, _)) in parallel_items.iter().enumerate() {
+                    if item.target_can_weaken {
+                        let target_slot = block_position(item.target);
+                        let tail = tail_by_target[target_slot];
+                        if tail == usize::MAX {
+                            head_by_target[target_slot] = item_pos;
+                        } else {
+                            next_in_target[tail] = item_pos;
+                        }
+                        tail_by_target[target_slot] = item_pos;
+                    }
+                }
+                for (item_pos, (item, _)) in parallel_items.iter().enumerate() {
+                    if item.target_can_weaken {
+                        let target_slot = block_position(item.target);
+                        if head_by_target[target_slot] == item_pos {
+                            let start = unit_items.len();
+                            let mut cursor = item_pos;
+                            while cursor != usize::MAX {
+                                unit_items.push(cursor);
+                                cursor = next_in_target[cursor];
+                            }
+                            unit_ranges.push((start, unit_items.len() - start));
+                        }
+                    } else {
+                        let start = unit_items.len();
+                        unit_items.push(item_pos);
+                        unit_ranges.push((start, 1));
+                    }
+                }
+            } else {
+                for item_pos in 0..parallel_items.len() {
+                    unit_items.push(item_pos);
+                    unit_ranges.push((item_pos, 1));
+                }
+            }
+
+            let workers = worker_budget::current_workers().min(4);
+            let want_counterexamples = counterexamples.is_some();
+            let context = machine.context;
+            let graph = machine.graph;
+            let machine_id = machine.id;
+            let unreached = machine.unreached;
+            let base_activity = activity.continuation();
+            let initial_exhausted = base_activity.exhausted_steps();
+
+            struct ParallelArrivalOutcome {
+                item_pos: usize,
+                verdict: Checked<JoinVerdict>,
+                used_rows: UsedRows,
+                local_activity: crate::ProofSearchActivity,
+                counterexample_count: usize,
+            }
+
+            let mut lanes: Vec<_> = (0..workers)
+                .map(|_| crate::CheckingScratch::default())
+                .collect();
+            let mut chunk_results: Vec<(
+                usize,
+                Vec<ParallelArrivalOutcome>,
+                Vec<(ObligationId, crate::prove::OrderCounterexample)>,
+                InlineBitset,
+            )> = lanes
+                .par_iter_mut()
+                .enumerate()
+                .flat_map(|(worker, lane_scratch)| {
+                    let mut knowledge =
+                        crate::KnowledgeIndex::from_shared(shared_knowledge.clone());
+                    let mut local_not_absurd = edge_not_absurd.clone();
+                    let mut local_batches = Vec::new();
+                    for (chunk_idx, chunk) in unit_ranges
+                        .chunks(PARALLEL_ARRIVAL_CHUNK)
+                        .enumerate()
+                        .skip(worker)
+                        .step_by(workers)
+                    {
+                        let mut outcomes = Vec::with_capacity(chunk.len());
+                        let mut batch_counterexamples = Vec::new();
+                        let mut run_one = |item_pos: usize| -> ParallelArrivalOutcome {
+                            let (item, formed) = &parallel_items[item_pos];
+                            let mut local_activity = base_activity
+                                .independent_scope_with_scratch(std::mem::take(lane_scratch));
+                            local_activity.set_exhausted_steps(initial_exhausted);
+                            let ce_before = batch_counterexamples.len();
+                            let mut used_rows_slot: UsedRows = None;
+                            let verdict = if matches!(formed, Ok(Proposition::Truth))
+                                && allow_defer_verify
+                                && knowledge_is_clean
+                                && graph.locate_with_dominance_info(item.point).is_ok()
+                            {
+                                used_rows_slot = Some(Box::default());
+                                Ok(JoinVerdict::Discharged(Discharged::Verified))
+                            } else {
+                                formed.clone().and_then(|goal| {
+                                    crate::decide_indexed_with_arrivals(
+                                        &mut crate::discharge::DecisionContext {
+                                            context,
+                                            graph,
+                                            tables,
+                                            knowledge: &mut knowledge,
+                                            id: machine_id,
+                                            activity: &mut local_activity,
+                                            verified_goals,
+                                        },
+                                        crate::discharge::ObligationTarget {
+                                            obligation: item.obligation,
+                                            point: item.point,
+                                            goal,
+                                            unreached,
+                                        },
+                                        crate::discharge::ArrivalSlot {
+                                            verified_arrivals,
+                                            slot: item.slot,
+                                            disposition: scalar_disposition,
+                                            diagnose: want_diagnose && !item.target_can_weaken,
+                                            capture_used_rows: Some(&mut used_rows_slot),
+                                            defer_verify: allow_defer_verify,
+                                            edge_not_absurd: Some(&mut local_not_absurd),
+                                            disjunct_hint: item.disjunct_hint,
+                                        },
+                                        want_counterexamples.then_some(&mut batch_counterexamples),
+                                    )
+                                    .map(|outcome| from_outcome(item.slot, outcome))
+                                })
+                            };
+                            *lane_scratch = std::mem::take(&mut local_activity.scratch);
+                            ParallelArrivalOutcome {
+                                item_pos,
+                                verdict,
+                                used_rows: used_rows_slot,
+                                local_activity,
+                                counterexample_count: batch_counterexamples.len() - ce_before,
+                            }
+                        };
+                        for &(start, len) in chunk {
+                            for &item_pos in &unit_items[start..start + len] {
+                                let outcome = run_one(item_pos);
+                                let item_weakened = outcome.verdict.is_err()
+                                    && parallel_items[item_pos].0.target_can_weaken;
+                                outcomes.push(outcome);
+                                if item_weakened {
+                                    break;
+                                }
+                            }
+                        }
+                        local_batches.push((
+                            chunk_idx,
+                            outcomes,
+                            batch_counterexamples,
+                            InlineBitset::new(),
+                        ));
+                    }
+                    if let Some(last) = local_batches.last_mut() {
+                        last.3 = local_not_absurd;
+                    }
+                    local_batches
+                })
+                .collect();
+
+            chunk_results.sort_unstable_by_key(|(chunk_idx, _, _, _)| *chunk_idx);
+            let mut committed_items = InlineBitset::new();
+            let mut budget_transitioned = false;
+            for (_, outcomes, batch_counterexamples, lane_not_absurd) in chunk_results {
+                for bit in lane_not_absurd.iter_ones() {
+                    edge_not_absurd.insert(bit);
+                }
+                let mut ce_iter = batch_counterexamples.into_iter();
+                for mut outcome in outcomes {
+                    let (item, _) = &parallel_items[outcome.item_pos];
+                    if budget_transitioned {
+                        activity.record_continuation_work(&mut outcome.local_activity);
+                        for _ in 0..outcome.counterexample_count {
+                            let _ = ce_iter.next();
+                        }
+                        continue;
+                    }
+                    if item.target_can_weaken && will_weaken.contains(block_position(item.target)) {
+                        activity.record_continuation_work(&mut outcome.local_activity);
+                        committed_items.insert(outcome.item_pos);
+                        for _ in 0..outcome.counterexample_count {
+                            let _ = ce_iter.next();
+                        }
+                        continue;
+                    }
+                    if initial_exhausted > 0 {
+                        let delta = outcome
+                            .local_activity
+                            .exhausted_steps()
+                            .saturating_sub(initial_exhausted);
+                        outcome.local_activity.set_exhausted_steps(delta);
+                    }
+                    let was_constant = activity.has_constant_search_budget();
+                    if item.target_can_weaken && outcome.verdict.is_err() {
+                        activity.record_continuation_work(&mut outcome.local_activity);
+                    } else {
+                        activity.merge(outcome.local_activity);
+                    }
+                    if was_constant && !activity.has_constant_search_budget() {
+                        budget_transitioned = true;
+                    }
+                    committed_items.insert(outcome.item_pos);
+                    if let Some(ce) = counterexamples.as_deref_mut() {
+                        ce.extend(ce_iter.by_ref().take(outcome.counterexample_count));
+                    } else {
+                        for _ in 0..outcome.counterexample_count {
+                            let _ = ce_iter.next();
+                        }
+                    }
+                    if let Ok(JoinVerdict::DeferredVerify { pending, cache }) = outcome.verdict {
+                        pending_arrival_meta.push(PendingArrivalMeta {
+                            slot: item.slot,
+                            index: item.index,
+                            obligation: item.obligation,
+                            target: item.target,
+                            target_can_weaken: item.target_can_weaken,
+                            cache,
+                        });
+                        pending_arrival_proofs.push(*pending);
+                    } else {
+                        if outcome.verdict.is_ok() {
+                            slot_used_rows[item.slot] = outcome.used_rows;
+                        } else {
+                            slot_used_rows[item.slot] = None;
+                        }
+                        record_outcome(
+                            item.slot,
+                            item.index,
+                            item.obligation,
+                            item.target,
+                            item.target_can_weaken,
+                            outcome.verdict,
+                            &mut will_weaken,
+                        )?;
+                    }
+                }
+            }
+            if budget_transitioned {
+                for (item_pos, entry) in parallel_items.into_iter().enumerate() {
+                    if !committed_items.contains(item_pos) {
+                        sequential_items.push(entry);
+                    }
+                }
+                if any_weakenable && sequential_items.len() > 1 {
+                    sequential_items.sort_by_key(|(item, _)| !item.is_backedge);
+                }
+            }
+        } else {
+            sequential_items.extend(parallel_items);
+            if any_weakenable && sequential_items.len() > 1 {
+                sequential_items.sort_by_key(|(item, _)| !item.is_backedge);
+            }
+        }
+
+        if !sequential_items.is_empty() {
             let mut knowledge_verified_clean: Option<bool> = sequential_knowledge
                 .as_ref()
                 .map(crate::KnowledgeIndex::is_clean);
@@ -1036,7 +1336,7 @@ pub(crate) fn check<'a>(
                     .proposition = id;
                 predicates.clear_edge_arm_hints_for_block(target);
                 weakened.push(target);
-                weakened_rows.push(row);
+                weakened_rows.insert(knowledge_row_bit(row));
             }
         }
         if weakened.len() == changed_since {
@@ -1521,8 +1821,9 @@ fn probe_surviving_scalar_conjuncts(
             sequential_knowledge.insert(built)
         }
     };
-    let mut kept = Vec::new();
-    for &part in candidates {
+    let mut renamed_goals: Vec<(usize, Proposition)> = Vec::with_capacity(candidates.len());
+    let mut proved_mask = InlineBitset::new();
+    for (candidate_index, &part) in candidates.iter().enumerate() {
         if !super::inference::is_pure_scalar_renameable(part, &join.structural_parameters, tables) {
             continue;
         }
@@ -1535,7 +1836,35 @@ fn probe_surviving_scalar_conjuncts(
             continue;
         };
         if goal == Proposition::Truth {
-            kept.push(part.clone());
+            proved_mask.insert(candidate_index);
+            continue;
+        }
+        renamed_goals.push((candidate_index, goal));
+    }
+
+    // Batch-prove surviving conjuncts in one dominator-trail pass before
+    // invoking the full Prover on any remaining undecided conjuncts.
+    if !renamed_goals.is_empty()
+        && crate::prove::dominator_trail::eligible(machine.graph, activity.mode())
+    {
+        let shared = knowledge.shared_handle();
+        let trail = &mut activity.scratch.worker().dominator_trail;
+        let trail_items: Vec<(ProgramPoint, &Proposition, Option<usize>)> = renamed_goals
+            .iter()
+            .map(|(_, goal)| (point, goal, None))
+            .collect();
+        if let Ok(hits) =
+            shared.verify_trail(trail, machine.context, machine.graph, tables, trail_items)
+        {
+            for hit in hits.into_iter().flatten() {
+                let (candidate_index, _) = &renamed_goals[hit.index];
+                proved_mask.insert(*candidate_index);
+            }
+        }
+    }
+
+    for (candidate_index, goal) in renamed_goals {
+        if proved_mask.contains(candidate_index) {
             continue;
         }
         let Ok(available) =
@@ -1562,6 +1891,13 @@ fn probe_surviving_scalar_conjuncts(
         .is_ok();
         activity.record_continuation_work(&mut probe);
         if proved {
+            proved_mask.insert(candidate_index);
+        }
+    }
+
+    let mut kept = Vec::new();
+    for (candidate_index, &part) in candidates.iter().enumerate() {
+        if proved_mask.contains(candidate_index) {
             kept.push(part.clone());
         }
     }
@@ -1835,9 +2171,13 @@ mod wave_tests {
         assert_eq!(rows[1].as_deref(), Some([].as_slice()));
         tables.knowledge.get_mut(unrelated).unwrap().proposition =
             tables.propositions.intern(Proposition::Truth);
-        assert!(cited_rows_unchanged(&rows[0], &[unrelated]));
-        assert!(!cited_rows_unchanged(&rows[0], &[cited]));
-        assert!(!cited_rows_unchanged(&None, &[unrelated]));
+        let mut weakened_unrelated = InlineBitset::new();
+        weakened_unrelated.insert(knowledge_row_bit(unrelated));
+        let mut weakened_cited = InlineBitset::new();
+        weakened_cited.insert(knowledge_row_bit(cited));
+        assert!(cited_rows_unchanged(&rows[0], &weakened_unrelated));
+        assert!(!cited_rows_unchanged(&rows[0], &weakened_cited));
+        assert!(!cited_rows_unchanged(&None, &weakened_unrelated));
         tables.knowledge.get_mut(cited).unwrap().proposition =
             tables.propositions.intern(Proposition::Truth);
         let after_weaken = verify_arrivals(
@@ -1965,5 +2305,207 @@ mod wave_tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn machine_invariants_lookup_handles_canonical_and_unsorted_tables() {
+        use super::super::scope::{
+            find_machine_invariant, for_each_machine_invariant, has_machine_invariants,
+        };
+        use semantic_vocabulary::{BlockId, MachineId, Proposition};
+        use terminal_psi::ScalarBlockInvariant;
+
+        let make = |machine: u64, header: u64| ScalarBlockInvariant {
+            machine: MachineId::new(machine).unwrap(),
+            header: BlockId::new(header).unwrap(),
+            predicate: Proposition::Truth,
+            arrivals: Vec::new(),
+        };
+        let canonical = vec![make(2, 1), make(2, 3), make(5, 2), make(9, 4)];
+        assert!(!has_machine_invariants(
+            &canonical,
+            MachineId::new(1).unwrap()
+        ));
+        assert!(has_machine_invariants(
+            &canonical,
+            MachineId::new(2).unwrap()
+        ));
+        assert!(!has_machine_invariants(
+            &canonical,
+            MachineId::new(4).unwrap()
+        ));
+        assert!(has_machine_invariants(
+            &canonical,
+            MachineId::new(9).unwrap()
+        ));
+        assert!(!has_machine_invariants(
+            &canonical,
+            MachineId::new(10).unwrap()
+        ));
+
+        let mut visited = Vec::new();
+        for_each_machine_invariant(&canonical, MachineId::new(2).unwrap(), |row| {
+            visited.push(row.header.get());
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(visited, vec![1, 3]);
+        assert!(
+            find_machine_invariant(
+                &canonical,
+                MachineId::new(2).unwrap(),
+                BlockId::new(3).unwrap()
+            )
+            .is_some()
+        );
+        assert!(
+            find_machine_invariant(
+                &canonical,
+                MachineId::new(2).unwrap(),
+                BlockId::new(2).unwrap()
+            )
+            .is_none()
+        );
+
+        let unsorted = vec![make(9, 1), make(2, 4), make(5, 2)];
+        assert!(has_machine_invariants(
+            &unsorted,
+            MachineId::new(2).unwrap()
+        ));
+        assert!(has_machine_invariants(
+            &unsorted,
+            MachineId::new(9).unwrap()
+        ));
+        assert!(!has_machine_invariants(
+            &unsorted,
+            MachineId::new(7).unwrap()
+        ));
+
+        let interior_unsorted = vec![make(1, 1), make(3, 1), make(2, 1), make(4, 1)];
+        assert!(has_machine_invariants(
+            &interior_unsorted,
+            MachineId::new(2).unwrap()
+        ));
+        assert_eq!(
+            find_machine_invariant(
+                &interior_unsorted,
+                MachineId::new(2).unwrap(),
+                BlockId::new(1).unwrap()
+            )
+            .map(|row| row.machine.get()),
+            Some(2)
+        );
+    }
+
+    #[test]
+    fn batched_scalar_conjunct_probing_preserves_surviving_facts_with_negative_twin() {
+        let build_loop = |postcondition: &str| {
+            format!(
+                "public machine shrink_bounded(n: u64, bound: u64, flag: bool8) -> u64
+                    requires n <= bound
+                    requires bound <= 1000u64
+                    ensures {postcondition}
+                    terminates by n
+                {{
+                    let step: u64 = match flag {{
+                        true -> n,
+                        false -> 0u64
+                    }};
+                    transition step > 0u64 {{
+                        true -> shrink_bounded(step - 1u64, bound, false),
+                        false -> bound
+                    }}
+                }}"
+            )
+        };
+        let judge = |source: &str| {
+            let outcome = judge_compilation_judgment(
+                crate::test_pipeline::prepare_source_with_core(source, Some("shrink_bounded")),
+                request(None),
+            );
+            outcome
+                .judgment
+                .verdicts
+                .into_iter()
+                .map(|verdict| matches!(verdict, Ok(RouteVerdict::Accepted(_))))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(judge(&build_loop("result <= 1000u64")), vec![true]);
+        assert_eq!(judge(&build_loop("result <= 999u64")), vec![false]);
+    }
+
+    #[test]
+    fn wide_join_wave_parallel_matches_serial_with_negative_twin() {
+        let mut arms = String::new();
+        for index in 0..40u64 {
+            arms.push_str(&format!(
+                "{index}u64 -> {index}u64,
+"
+            ));
+        }
+        let build_source = |limit: u64| {
+            format!(
+                "public machine wide_match(tag: u64) -> u64 ensures result <= {limit}u64 {{
+                    let chosen: u64 = match tag {{
+                        {arms}
+                        _ -> 0u64
+                    }};
+                    chosen
+                }}"
+            )
+        };
+        let judge = |source: &str, workers: usize| {
+            worker_budget::ExecutionBudget::with_workers(workers)
+                .unwrap()
+                .run(|| {
+                    let outcome = judge_compilation_judgment(
+                        crate::test_pipeline::prepare_source_with_core(source, Some("wide_match")),
+                        request(None),
+                    );
+                    outcome
+                        .judgment
+                        .verdicts
+                        .into_iter()
+                        .map(|verdict| matches!(verdict, Ok(RouteVerdict::Accepted(_))))
+                        .collect::<Vec<_>>()
+                })
+        };
+        let positive = build_source(39);
+        let negative = build_source(38);
+        assert_eq!(judge(&positive, 1), vec![true]);
+        assert_eq!(judge(&positive, 4), vec![true]);
+        assert_eq!(judge(&negative, 1), vec![false]);
+        assert_eq!(judge(&negative, 4), vec![false]);
+
+        let record_seals = |workers: usize| {
+            worker_budget::ExecutionBudget::with_workers(workers)
+                .unwrap()
+                .run(|| {
+                    let session = ProofSession::new([29; 32], None);
+                    let outcome = judge_compilation_judgment(
+                        crate::test_pipeline::prepare_source_with_core(
+                            &positive,
+                            Some("wide_match"),
+                        ),
+                        request(Some(&session)),
+                    );
+                    assert!(matches!(
+                        outcome.judgment.verdicts.first(),
+                        Some(Ok(RouteVerdict::Accepted(_)))
+                    ));
+                    drop(outcome);
+                    let ledger = session.take_output().expect("recorded wide-join proofs");
+                    let seals = ledger.decode_all_seals().unwrap();
+                    seals
+                        .iter()
+                        .enumerate()
+                        .map(|(slot, machine)| {
+                            terminal_codec::proof_ledger::encode_machine_seals_blob(slot, machine)
+                                .unwrap()
+                        })
+                        .collect::<Vec<_>>()
+                })
+        };
+        assert_eq!(record_seals(1), record_seals(4));
     }
 }

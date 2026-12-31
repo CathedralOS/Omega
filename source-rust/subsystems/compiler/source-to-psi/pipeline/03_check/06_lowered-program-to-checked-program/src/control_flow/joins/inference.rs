@@ -36,7 +36,7 @@ pub(super) fn admit_authored<'a, 'proof>(
     references: &mut terminal_semantics::descriptor_results::DescriptorAnalysis<'a>,
     predicates: &mut BlockPredicates<'proof>,
 ) -> Checked<()> {
-    for invariant in invariants.iter().filter(|row| row.machine == id) {
+    super::scope::for_each_machine_invariant(invariants, id, |invariant| {
         arrivals::admit(id, lowered, tables, invariant, graph)?;
         let header = block(lowered, invariant.header).ok_or_else(|| {
             refusal(
@@ -69,8 +69,8 @@ pub(super) fn admit_authored<'a, 'proof>(
         predicates.append(tables, invariant.header, predicate);
         predicates.record_required(invariant.header, predicate);
         predicates.record_authored(invariant);
-    }
-    Ok(())
+        Ok(())
+    })
 }
 
 /// Prepares declared and inferred block-entry predicates for both normal checking
