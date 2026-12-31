@@ -131,8 +131,70 @@ pub enum AsmInstructionAvailability {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WordOperation {
     Add,
+    AddWithCarry(CarryChain),
     Subtract,
     BitwiseAnd,
+}
+
+/// Chain instructions consume a single incoming bit. The two x86 chains
+/// update just that bit. Arm ADCS updates the arithmetic flags together.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CarryChain {
+    Carry,
+    Overflow,
+    Nzcv,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProductForm {
+    /// Unsigned high half of two explicit 64-bit register inputs.
+    High,
+    /// High and low destinations, implicit data register and explicit source.
+    Split,
+}
+
+/// Logical status bits use their x86 image positions for snapshot packing.
+/// Arm uses only C, Z, N and V. C denotes no borrow after subtraction.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FlagEffects {
+    pub reads: u16,
+    pub defines: u16,
+    pub undefined: u16,
+}
+
+impl FlagEffects {
+    pub const CARRY: u16 = 1;
+    pub const ZERO: u16 = 1 << 6;
+    pub const OVERFLOW: u16 = 1 << 11;
+    pub const NZCV: u16 = Self::CARRY | Self::ZERO | Self::OVERFLOW | (1 << 7);
+    pub const STATUS: u16 = Self::NZCV | (1 << 2) | (1 << 4);
+
+    pub const fn preserves(self, flag: u16) -> bool {
+        (self.defines | self.undefined) & flag == 0
+    }
+}
+
+impl WordOperation {
+    pub const fn flags(self, architecture: AsmTargetApplicability) -> FlagEffects {
+        use CarryChain::{Carry, Nzcv, Overflow};
+        let all = if matches!(architecture, AsmTargetApplicability::Aarch64) {
+            FlagEffects::NZCV
+        } else {
+            FlagEffects::STATUS
+        };
+        let (reads, defines, undefined) = match self {
+            Self::Add | Self::Subtract => (0, all, 0),
+            Self::BitwiseAnd => (0, all & !16, 16),
+            Self::AddWithCarry(Carry) => (FlagEffects::CARRY, FlagEffects::CARRY, 0),
+            Self::AddWithCarry(Overflow) => (FlagEffects::OVERFLOW, FlagEffects::OVERFLOW, 0),
+            Self::AddWithCarry(Nzcv) => (FlagEffects::CARRY, FlagEffects::NZCV, 0),
+        };
+        FlagEffects {
+            reads,
+            defines,
+            undefined,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -170,6 +232,7 @@ pub enum AsmInstructionShape {
     CheckedReturn,
     JumpState,
     Arithmetic(ArithmeticForm),
+    UnsignedProduct(ProductForm),
     JumpZeroFlag { when_set: bool },
     Halt,
     SwapGsBase,
@@ -986,6 +1049,28 @@ pub struct AsmInstructionContract {
 }
 
 impl AsmInstructionContract {
+    pub fn word_feature(self) -> Option<crate::cpu_features::CpuFeature> {
+        use crate::cpu_features::{CpuFeature, X86TargetFeature};
+        if let AsmInstructionShape::Arithmetic(form) = self.shape {
+            return match form.operation {
+                WordOperation::AddWithCarry(CarryChain::Carry | CarryChain::Overflow) => {
+                    Some(CpuFeature::X86_64(X86TargetFeature::Adx))
+                }
+                WordOperation::AddWithCarry(CarryChain::Nzcv)
+                | WordOperation::Add
+                | WordOperation::BitwiseAnd
+                | WordOperation::Subtract => None,
+            };
+        }
+        if let AsmInstructionShape::UnsignedProduct(form) = self.shape {
+            return match form {
+                ProductForm::Split => Some(CpuFeature::X86_64(X86TargetFeature::Bmi2)),
+                ProductForm::High => None,
+            };
+        }
+        None
+    }
+
     fn without_side_effects(shape: AsmInstructionShape, target: AsmTargetApplicability) -> Self {
         Self {
             availability: AsmInstructionAvailability::UserChecked,
@@ -1333,6 +1418,32 @@ pub fn asm_catalog_entry(mnemonic: &str) -> Option<AsmCatalogEntry> {
         })
     };
     let entry = match mnemonic {
+        "mulx" => Contract(AsmInstructionContract::without_side_effects(
+            AsmInstructionShape::UnsignedProduct(ProductForm::Split),
+            X86_64,
+        )),
+        "umulh" => Contract(AsmInstructionContract::without_side_effects(
+            AsmInstructionShape::UnsignedProduct(ProductForm::High),
+            Aarch64,
+        )),
+        "adcx" => arithmetic(
+            X86_64,
+            WordOperation::AddWithCarry(CarryChain::Carry),
+            InPlace,
+            &["cf"],
+        ),
+        "adox" => arithmetic(
+            X86_64,
+            WordOperation::AddWithCarry(CarryChain::Overflow),
+            InPlace,
+            &["of"],
+        ),
+        "adcs" => arithmetic(
+            Aarch64,
+            WordOperation::AddWithCarry(CarryChain::Nzcv),
+            SeparateDestination,
+            &["nzcv"],
+        ),
         "add" => arithmetic(X86_64, Add, InPlace, &["rflags"]),
         "sub" => arithmetic(X86_64, Subtract, InPlace, &["rflags"]),
         "test" => arithmetic(X86_64, BitwiseAnd, FlagsOnly, &["rflags"]),

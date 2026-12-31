@@ -1,3 +1,4 @@
+use {compiler_foundation}/language-core/machine/cpu_features.omg as cpu;
 use {lowered_program_names}/lowered_types.omg as types;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
 use {lowered_program_names}/assembly_contracts.omg as plan;
@@ -30,6 +31,7 @@ machine arithmetic(
     scope: |places|::Scope,
     state: @mutable [|scalar|::Value],
     kind: |plan|::Arithmetic,
+    chain: u64,
     destination: u32,
     left: u32,
     right: u32
@@ -39,29 +41,45 @@ machine arithmetic(
     let first: |scalar|::Value = |places|::read(program, scope, state, left);
     let second: |scalar|::Value = |scalar|::convert(|places|::read(program, scope, state, right), first.carrier);
     let identical: bool8 = |places|::identical(lhs, rhs) || |scalar|::same_origin(first, second);
-    let output: |scalar|::Value = |scalar|::calculate(kind, first, second, identical);
+    let slot: u64 = |registers|::ASM_ZERO_FLAG_SLOT;
+    let previous: |scalar|::Value = match slot < state.length {
+        true -> state[slot],
+        false -> |scalar|::Value { .. }
+    };
+    let arm: bool8 = scope.target == |registers|::ASM_TARGET_AARCH64;
+    let partial: |scalar|::Value = |scalar|::calculate(kind, first, second, identical);
+    mutable output: |scalar|::Value = |scalar|::accumulate(partial, previous, chain);
+    let split: bool8 = !arm && chain != 0;
     let writes: bool8 = (kind in |plan|::Arithmetic::Add) || (kind in |plan|::Arithmetic::Subtract);
     let failure: u8 = match {
         |registers|::ASM_ZERO_FLAG_SLOT >= state.length || !(lhs in |plan|::Row::Register) -> |verdict|::CHECK_REFUSAL_INVALID_SSA_USE,
         !(rhs in |plan|::Row::Register) && !(rhs in |plan|::Row::Integer) -> |verdict|::CHECK_REFUSAL_INVALID_SSA_USE,
         writes && !(|plan|::read(@program.types.assembly, destination) in |plan|::Row::Register) -> |verdict|::CHECK_REFUSAL_INVALID_SSA_USE,
         !writes && destination != 0 -> |verdict|::CHECK_REFUSAL_INVALID_SSA_USE,
+        chain != 0 && (!(kind in |plan|::Arithmetic::Add) || !(rhs in |plan|::Row::Register) || (arm && chain != 1)) -> |verdict|::CHECK_REFUSAL_INVALID_SSA_USE,
+        split && (scope.guaranteed_x86 & |cpu|::x86_feature_bit(|cpu|::X86_FEATURE_ADX)) == 0 -> |verdict|::CHECK_REFUSAL_PRECONDITION,
         output.carrier == 0 -> |verdict|::CHECK_REFUSAL_UNINITIALIZED_LOCAL,
         _ -> {
             let flags: |scalar|::Value = |scalar|::flags(kind, first, second, output, identical);
-            forget_zero_source(state, state.length);
-            state[|registers|::ASM_ZERO_FLAG_SLOT] = flags;
+            let subtraction: bool8 = (kind in |plan|::Arithmetic::Compare) || (kind in |plan|::Arithmetic::Subtract);
+            match split {
+                true -> {
+                    output.zero_source = false;
+                },
+                false -> forget_zero_source(state, state.length)
+            };
+            state[|registers|::ASM_ZERO_FLAG_SLOT] = |scalar|::update_flags(previous, flags, chain, arm, subtraction);
             match writes {
                 true -> |places|::write(program, scope, state, destination, output, false),
                 false -> {
                     let preserved: bool8 = ((kind in |plan|::Arithmetic::Test) && identical) || ((kind in |plan|::Arithmetic::Compare) && second.maximum == 0);
-                    let slot: u64 = match lhs {
+                    let source_slot: u64 = match lhs {
                         |plan|::Row::Register { view } -> |registers|::parent(view),
                         _ -> state.length
                     };
-                    match preserved && slot < state.length {
+                    match preserved && source_slot < state.length {
                         true -> {
-                            state[slot].zero_source = state[slot].carrier == first.carrier;
+                            state[source_slot].zero_source = state[source_slot].carrier == first.carrier;
                         },
                         false -> {}
                     };
@@ -71,6 +89,48 @@ machine arithmetic(
         }
     };
     failure
+}
+
+machine product(
+    program: @|ir|::LoweredProgram,
+    scope: |places|::Scope,
+    state: @mutable [|scalar|::Value],
+    high: u32,
+    low: u32,
+    left: u32,
+    right: u32
+) -> u8 {
+    let first: |scalar|::Value = |places|::read(program, scope, state, left);
+    let second: |scalar|::Value = |places|::read(program, scope, state, right);
+    let top: |scalar|::Value = |scalar|::product(first, second, true);
+    let bottom: |scalar|::Value = |scalar|::product(first, second, false);
+    let valid: bool8 = match |plan|::read(@program.types.assembly, high) {
+        |plan|::Row::Register { view } ->
+            match {
+                low == 0 -> scope.target == |registers|::ASM_TARGET_AARCH64 && view >= 128u32,
+                scope.target != |registers|::ASM_TARGET_X86_64 -> false,
+                _ ->
+                    match |plan|::read(@program.types.assembly, low) {
+                        |plan|::Row::Register { view as other } -> |registers|::parent(view) != |registers|::parent(other),
+                        _ -> false
+                    }
+            },
+        _ -> false
+    };
+    let refusal: u8 = match {
+        !valid || !(|plan|::read(@program.types.assembly, left) in |plan|::Row::Register) || !(|plan|::read(@program.types.assembly, right) in |plan|::Row::Register) ->
+            |verdict|::CHECK_REFUSAL_INVALID_SSA_USE,
+        low != 0 && (scope.guaranteed_x86 & |cpu|::x86_feature_bit(|cpu|::X86_FEATURE_BMI2)) == 0 -> |verdict|::CHECK_REFUSAL_PRECONDITION,
+        top.carrier == 0 -> |verdict|::CHECK_REFUSAL_UNINITIALIZED_LOCAL,
+        _ -> {
+            let saved: u8 = |places|::write(program, scope, state, high, top, false);
+            match saved == |verdict|::CHECK_REFUSAL_NONE && low != 0 {
+                true -> |places|::write(program, scope, state, low, bottom, false),
+                false -> saved
+            }
+        }
+    };
+    refusal
 }
 
 machine control_write(
@@ -251,7 +311,8 @@ public machine block(
                 |plan|::Row::Ensure { predicate } -> check(before, terms, predicate, |verdict|::CHECK_REFUSAL_POSTCONDITION),
                 |plan|::Row::Initialize { destination, source } -> transfer(program, before, state, destination, source, true),
                 |plan|::Row::Move { destination, source } -> transfer(program, before, state, destination, source, false),
-                |plan|::Row::Calculate { kind, destination, left, right } -> arithmetic(program, before, state, kind, destination, left, right),
+                |plan|::Row::Product { high, low, left, right } -> product(program, before, state, high, low, left, right),
+                |plan|::Row::Calculate { kind, chain, destination, left, right } -> arithmetic(program, before, state, kind, chain, destination, left, right),
                 |plan|::Row::ControlWrite { source, register } -> control_write(program, before, state, source, register),
                 |plan|::Row::Clobber { view } -> clobber(state, scope.target, view),
                 |plan|::Row::Snapshot { destination } -> snapshot(program, before, state, destination),

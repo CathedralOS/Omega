@@ -700,6 +700,136 @@ machine main() crashes? Trap {{
     }
 }
 
+fn check_word_program(directory: &Path, target: &str, entry: &str) {
+    project::assert_omega_succeeds(directory, &["run", "--target", target, entry]);
+    let _artifact = emit_and_decode_psi(directory, target, entry, "words.psi");
+    project::assert_omega_succeeds(directory, &["run", "--target", target, "words.psi"]);
+    project::assert_omega_succeeds(directory, &["build", "--target", target, entry]);
+}
+
+#[test]
+fn arm_carry_is_no_borrow_and_high_product_uses_both_old_words() {
+    let source = r#"
+asm machine combine(seed: u64) -> u64 {
+    mov x0, seed;
+    mov x1, 1;
+    subs x2, x0, x1;
+    umulh x2, x0, x1;
+    adcs x0, x0, x1;
+    ret;
+}
+asm machine square(seed: u64) -> u64 {
+    mov x0, seed;
+    umulh x0, x0, x0;
+    ret;
+}
+machine main() crashes? Trap {
+    let below: u64 = combine(0u64);
+    let equal: u64 = combine(1u64);
+    let wrapped: u64 = combine(18446744073709551615u64);
+    let high: u64 = square(18446744073709551615u64);
+    transition below == 1 && equal == 3 && wrapped == 1 && high == 18446744073709551614u64 { true -> ok(), false -> bad() }
+    machine ok() {}
+    machine bad() crashes Trap { crash Trap; }
+}
+"#;
+    let target = "linux_arm64";
+    check_word_program(stage_source(source).path(), target, "main.omg");
+    for (invalid, reason) in [
+        (source.replace("subs x2, x0, x1;", ""), "register before"),
+        (
+            source.replace("umulh x0, x0, x0", "umulh w0, w0, w0"),
+            "same-width register",
+        ),
+        (
+            source.replace("adcs x0, x0, x1", "adcs x0, x0, 1"),
+            "register",
+        ),
+    ] {
+        let (output, _) = observations::run(
+            &stage_source(&invalid),
+            &["--check", "--target", target],
+            &["main.omg"],
+        );
+        project::assert_output_refused(&output, &[reason], target);
+    }
+}
+
+#[test]
+fn x86_products_preserve_independent_chains_and_require_target_features() {
+    let build = r#"
+use main.omg as app;
+use {omega}/language/core/hardware/x86_64.omg as chip;
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Application { name: "chains" };
+    builder.cpu_features.linux_x86_64[0] = CpuFeatureSetting::<|chip|::Feature>::Set {
+        feature: |chip|::Feature::Adx, policy: CpuFeaturePolicy::Guaranteed
+    };
+    builder.cpu_features.linux_x86_64[1] = CpuFeatureSetting::<|chip|::Feature>::Set {
+        feature: |chip|::Feature::Bmi2, policy: CpuFeaturePolicy::Guaranteed
+    };
+    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
+}
+"#;
+    let source = r#"
+asm machine combine(seed: u64) -> u64 {
+    mov rax, seed;
+    mov rbx, 1;
+    add rax, rbx;
+    mov rdx, seed;
+    mov rax, seed;
+    mulx rdx, rax, rax;
+    adcx rax, rdx;
+    adox rax, rdx;
+    ret;
+}
+machine main() crashes? Trap {
+    let carry: u64 = combine(18446744073709551615u64);
+    let overflow: u64 = combine(9223372036854775807u64);
+    transition carry == 18446744073709551614u64 && overflow == 9223372036854775808u64 { true -> ok(), false -> bad() }
+    machine ok() {}
+    machine bad() crashes Trap { crash Trap; }
+}
+"#;
+    let stage = |source: &str, build: &str| {
+        project::stage(
+            "checked-chains",
+            &[("main.omg", source), ("build.omg", build)],
+        )
+    };
+    let target = "linux_x86_64";
+    check_word_program(stage(source, build).path(), target, "build.omg");
+    for (invalid, settings, reason) in [
+        (
+            source.replace("mov rdx, seed;", ""),
+            build.to_owned(),
+            "register before",
+        ),
+        (
+            source.replace("mulx rdx, rax", "mulx rax, rax"),
+            build.to_owned(),
+            "distinct physical",
+        ),
+        (
+            source.replace("add rax, rbx;", ""),
+            build.to_owned(),
+            "register before",
+        ),
+        (
+            source.to_owned(),
+            build.replace("Guaranteed", "Disabled"),
+            "disabled CPU feature",
+        ),
+    ] {
+        let (output, _) = observations::run(
+            &stage(&invalid, &settings),
+            &["--check", "--target", target],
+            &["build.omg"],
+        );
+        project::assert_output_refused(&output, &[reason], target);
+    }
+}
+
 #[test]
 fn semantic_arithmetic_cannot_promise_an_exact_encoding() {
     let source = r#"

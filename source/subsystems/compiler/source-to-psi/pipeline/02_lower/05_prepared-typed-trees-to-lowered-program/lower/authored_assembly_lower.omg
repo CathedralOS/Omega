@@ -74,6 +74,8 @@ public data AsmRegisterState [copy] {
     local_start: u32;
     target: u8;
     service: u32;
+    carry_local: u32;
+    overflow_local: u32;
     flags_image: u32;
     flags_mask: u32;
     zf_local: u32;
@@ -197,6 +199,8 @@ public machine empty_register_state(
         local_start: 0,
         target: 0,
         service: 0,
+        carry_local: 0,
+        overflow_local: 0,
         flags_image: 0,
         flags_mask: 0,
         zf_local: |lowered_program|::LOCAL_NONE,

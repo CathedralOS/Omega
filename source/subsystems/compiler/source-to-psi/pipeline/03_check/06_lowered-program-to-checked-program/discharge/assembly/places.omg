@@ -15,6 +15,7 @@ public data Scope [copy] {
     limit: u32;
     target: u8;
     service: u32;
+    guaranteed_x86: u32;
 }
 
 public machine local_slot(

@@ -200,7 +200,7 @@ machine countdown(
     _ = append(@mutable program, |plan|::Row::Move { destination: incoming, source: seed });
     let counter: u32 = append(@mutable program, register);
     let decrement: u32 = append(@mutable program, |plan|::Row::Integer { value: step, carrier: |types|::TYPE_U32 });
-    _ = append(@mutable program, |plan|::Row::Calculate { kind: |plan|::Arithmetic::Subtract, destination: counter, left: counter, right: decrement });
+    _ = append(@mutable program, |plan|::Row::Calculate { chain: 0, kind: |plan|::Arithmetic::Subtract, destination: counter, left: counter, right: decrement });
     let observed: u32 = append(@mutable program, register);
     let literal: u32 = append(@mutable program, |plan|::Row::Integer { value: expected, carrier: |types|::TYPE_U32 });
     let equality: u32 = append(@mutable program, |plan|::Row::Binary { operation: |ir|::OP_EQ, left: observed, right: literal });
@@ -250,7 +250,7 @@ machine countdown(
                 |buffer|::CreateOutcome::Ok { buffer as edges } -> {
                     mutable targets: |buffer|::DynamicBuffer<u32> = move edges;
                     let choices: @mutable [u32] = |buffer|::as_mut_slice::<u32>(@mutable targets);
-                    let refusal: u8 = |assembly|::verify(@program, owner, graph, |buffer|::as_mut_slice::<|scalar|::Value>(@mutable values), choices);
+                    let refusal: u8 = |assembly|::verify(@program, owner, 0, graph, |buffer|::as_mut_slice::<|scalar|::Value>(@mutable values), choices);
                     match refusal == |verdict|::CHECK_REFUSAL_NONE {
                         true -> require_true(choices.length > 2 && choices[2] == 0),
                         false -> {}
@@ -276,4 +276,27 @@ public machine test_countdown_converges_and_requires_strict_progress()
     require_true(countdown(0, |registers|::ASM_TARGET_X86_64, 1, 1, true) == |verdict|::CHECK_REFUSAL_POSTCONDITION);
     require_true(countdown(0, |registers|::ASM_TARGET_X86_64, 0, 0, true) == |verdict|::CHECK_REFUSAL_UNRANKED_CYCLE);
     require_true(countdown(0, |registers|::ASM_TARGET_X86_64, 1, 0, false) == |verdict|::CHECK_REFUSAL_UNRANKED_CYCLE);
+}
+
+public machine test_carry_inputs_and_product_halves()
+    satisfies AssemblyTests::run
+    crashes? Trap
+{
+    let full: |scalar|::Value = |scalar|::exact(|types|::TYPE_U64, 18446744073709551615u64);
+    let zero: |scalar|::Value = |scalar|::exact(|types|::TYPE_U64, 0);
+    let one: |scalar|::Value = |scalar|::exact(|types|::TYPE_U64, 1);
+    let high: |scalar|::Value = |scalar|::product(full, full, true);
+    let low: |scalar|::Value = |scalar|::product(full, full, false);
+    require_true(high.minimum == 18446744073709551614u64 && low.maximum == 1);
+    let unknown: |scalar|::Value = |scalar|::Value { .. };
+    require_true(|scalar|::accumulate(zero, unknown, 1).carrier == 0);
+    let equal: |scalar|::Value = |scalar|::flags(|plan|::Arithmetic::Subtract, one, one, zero, true);
+    let arm: |scalar|::Value = |scalar|::update_flags(unknown, equal, 0, true, true);
+    require_true(|scalar|::accumulate(zero, arm, 1).minimum == 1);
+    let sum: |scalar|::Value = |scalar|::accumulate(full, arm, 1);
+    let status: |scalar|::Value = |scalar|::flags(|plan|::Arithmetic::Add, zero, full, sum, false);
+    let merged: |scalar|::Value = |scalar|::update_flags(arm, status, 2048, false, false);
+    require_true(sum.maximum == 0 && (merged.bits & 2113u64) == 2113u64);
+    let joined: |scalar|::Value = |scalar|::join(merged, equal, false);
+    require_true((joined.mask & 2049u64) == 0);
 }

@@ -819,6 +819,7 @@ public machine check_and_publish_assembly_machine(
     machine_slot: u64,
     machine_id: u32,
     routine: |ir|::LoweredMachine,
+    guaranteed_x86: u32,
     scratch: @mutable AssemblyCheckScratch,
     verdict: @mutable |checks|::CheckedProgramVerdict
 ) -> AssemblyMachineCheckOutcome
@@ -852,7 +853,15 @@ public machine check_and_publish_assembly_machine(
                         _ -> {
                             let state: @mutable [|scalar|::Value] = |buffer|::as_mut_slice::<|scalar|::Value>(@mutable scratch.assembly_exit);
                             match bind(program, work_arena, wave_span, machine_slot, routine, entry.inst_start, state, inputs) {
-                                true -> |assembly|::verify(program, machine_id, graph, state, |buffer|::as_mut_slice::<u32>(@mutable scratch.known_taken)),
+                                true ->
+                                    |assembly|::verify(
+                                        program,
+                                        machine_id,
+                                        guaranteed_x86,
+                                        graph,
+                                        state,
+                                        |buffer|::as_mut_slice::<u32>(@mutable scratch.known_taken)
+                                    ),
                                 false -> |checks|::CHECK_REFUSAL_INVALID_SSA_USE
                             }
                         }

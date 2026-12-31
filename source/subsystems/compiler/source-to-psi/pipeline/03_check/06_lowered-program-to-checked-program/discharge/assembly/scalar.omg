@@ -377,7 +377,7 @@ public machine flags(
             let operand: u64 = right.minimum;
             let after: u64 = output.minimum;
             let carry: bool8 = match kind {
-                |plan|::Arithmetic::Add -> after < before,
+                |plan|::Arithmetic::Add -> after < before || (after == before && operand != 0),
                 |plan|::Arithmetic::Compare -> before < operand,
                 |plan|::Arithmetic::Subtract -> before < operand,
                 |plan|::Arithmetic::Test -> false
@@ -417,6 +417,79 @@ public machine flags(
                 false -> 0u64
             };
             with_bits(unknown, mask | clear, zero)
+        }
+    };
+    result
+}
+
+// Exact inputs retain a precise product. Otherwise either half can have
+// any word value. Neither destination inherits an operand's provenance.
+public machine product(
+    left: Value,
+    right: Value,
+    high: bool8
+) -> Value {
+    let limit: u64 = |known|::all_bits_u64(width(left.carrier));
+    let result: Value = match {
+        left.carrier != right.carrier || (left.carrier != |types|::TYPE_U64 && left.carrier != |types|::TYPE_U32) -> Value { .. },
+        left.minimum != left.maximum || right.minimum != right.maximum -> interval(left.carrier, 0, limit),
+        !high -> exact(left.carrier, (left.minimum *% right.minimum) & limit),
+        left.carrier == |types|::TYPE_U32 -> exact(left.carrier, (left.minimum *% right.minimum) >> 32u64),
+        _ -> {
+            let left_low: u64 = left.minimum & WORD;
+            let right_low: u64 = right.minimum & WORD;
+            let left_high: u64 = left.minimum >> 32u64;
+            let right_high: u64 = right.minimum >> 32u64;
+            let carry: u64 = (left_low *% right_low) >> 32u64;
+            let cross: u64 = (left_high *% right_low) +% carry;
+            let middle: u64 = (left_low *% right_high) +% (cross & WORD);
+            exact(left.carrier, (left_high *% right_high) +% (cross >> 32u64) +% (middle >> 32u64))
+        }
+    };
+    result
+}
+
+public machine accumulate(
+    partial: Value,
+    previous: Value,
+    chain: u64
+) -> Value {
+    let result: Value = match {
+        chain == 0 -> partial,
+        (chain != 1 && chain != 2048) || previous.carrier != |types|::TYPE_U64 || partial.carrier == 0 -> Value { .. },
+        _ -> {
+            let input: Value = match {
+                (previous.mask & chain) == 0 -> interval(partial.carrier, 0, 1),
+                (previous.bits & chain) == 0 -> exact(partial.carrier, 0),
+                _ -> exact(partial.carrier, 1)
+            };
+            calculate(|plan|::Arithmetic::Add, partial, input, false)
+        }
+    };
+    result
+}
+
+public machine update_flags(
+    previous: Value,
+    produced: Value,
+    chain: u64,
+    arm: bool8,
+    subtraction: bool8
+) -> Value {
+    let unknown: Value = interval(|types|::TYPE_U64, 0, 18446744073709551615u64);
+    let result: Value = match {
+        arm && subtraction -> with_bits(unknown, produced.mask, produced.bits ^ (produced.mask & 1u64)),
+        arm || chain == 0 -> produced,
+        _ -> {
+            let known: u64 = match (produced.mask & 1u64) != 0 {
+                true -> chain,
+                false -> 0u64
+            };
+            let value: u64 = match (produced.bits & 1u64) != 0 {
+                true -> chain,
+                false -> 0u64
+            };
+            with_bits(unknown, (previous.mask & ~chain) | known, (previous.bits & ~chain) | value)
         }
     };
     result

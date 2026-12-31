@@ -1347,3 +1347,60 @@ fn ordinary_scalar_result_matches_native_calling_conventions() {
         }
     }
 }
+
+#[test]
+fn arithmetic_chains_define_only_their_own_status_bits() {
+    use super::{FlagEffects as Flag, ProductForm};
+    use crate::cpu_features::{CpuFeature, X86TargetFeature};
+    for (mnemonic, reads, defines, undefined, feature) in [
+        (
+            "adcx",
+            Flag::CARRY,
+            Flag::CARRY,
+            0,
+            Some(X86TargetFeature::Adx),
+        ),
+        (
+            "adox",
+            Flag::OVERFLOW,
+            Flag::OVERFLOW,
+            0,
+            Some(X86TargetFeature::Adx),
+        ),
+        ("adcs", Flag::CARRY, Flag::NZCV, 0, None),
+        ("test", 0, Flag::STATUS & !16, 16, None),
+        ("subs", 0, Flag::NZCV, 0, None),
+    ] {
+        let Some(AsmCatalogEntry::Contract(contract)) = asm_catalog_entry(mnemonic) else {
+            panic!("{mnemonic}")
+        };
+        let AsmInstructionShape::Arithmetic(form) = contract.shape else {
+            panic!("{mnemonic}")
+        };
+        let effects = form.operation.flags(contract.target);
+        assert_eq!(
+            effects,
+            Flag {
+                reads,
+                defines,
+                undefined
+            }
+        );
+        assert_eq!(
+            effects.preserves(Flag::ZERO),
+            matches!(mnemonic, "adcx" | "adox")
+        );
+        assert_eq!(contract.word_feature(), feature.map(CpuFeature::X86_64));
+    }
+    for (mnemonic, form, feature) in [
+        ("mulx", ProductForm::Split, Some(X86TargetFeature::Bmi2)),
+        ("umulh", ProductForm::High, None),
+    ] {
+        let Some(AsmCatalogEntry::Contract(contract)) = asm_catalog_entry(mnemonic) else {
+            panic!("{mnemonic}")
+        };
+        assert_eq!(contract.shape, AsmInstructionShape::UnsignedProduct(form));
+        assert_eq!(contract.word_feature(), feature.map(CpuFeature::X86_64));
+        assert_eq!(contract.flags_data_flow, AsmFlagsDataFlow::None);
+    }
+}

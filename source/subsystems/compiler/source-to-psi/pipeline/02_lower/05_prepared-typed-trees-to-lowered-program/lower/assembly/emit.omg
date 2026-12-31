@@ -122,7 +122,17 @@ machine reserve(
                         _ -> false
                     }
                 },
-                |plan|::Row::Calculate { .. } -> {
+                |plan|::Row::Product { .. } -> true,
+                |plan|::Row::Calculate { chain,.. } -> {
+                    match {
+                        chain == 1u64 && frame.carry_local == 0 -> {
+                            frame.carry_local = |ir|::append_local(program, 0, |types|::TYPE_U64, false, true);
+                        },
+                        chain == 2048u64 && frame.overflow_local == 0 -> {
+                            frame.overflow_local = |ir|::append_local(program, 0, |types|::TYPE_U64, false, true);
+                        },
+                        _ -> {}
+                    };
                     frame.has_flag_producer = true;
                     true
                 },
@@ -212,12 +222,74 @@ machine transfer(
     |values|::store(program, typed, body, frame, destination, carrier, value)
 }
 
+// A split product uses the same high half as UMULH. Both reads dominate
+// both writes, including when an explicit output is the implicit input.
+machine product(
+    program: @mutable |ir|::LoweredProgram,
+    typed: @|typing|::TypedSyntaxSideTable,
+    body: |values|::Block,
+    frame: @mutable |hardware|::AsmRegisterState,
+    high: u32,
+    low: u32,
+    left: u32,
+    right: u32
+) -> bool8
+    reaches |memory|::OsPageMemory
+{
+    let term: |plan|::Row = |plan|::read(@program.types.assembly, left);
+    let carrier: u32 = |values|::carrier(program, typed, body, term);
+    let first: u32 = |values|::source(program, typed, body, frame, left, carrier);
+    let second: u32 = |values|::source(program, typed, body, frame, right, carrier);
+    let block: u32 = body.id;
+    let shift: u32 = |flags|::constant(program, block, |types|::TYPE_U64, 32);
+    let mask: u32 = |flags|::constant(program, block, |types|::TYPE_U64, 4294967295u64);
+    let ok: bool8 = match {
+        first == 0 || second == 0 -> false,
+        carrier == |types|::TYPE_U32 && low != 0 -> {
+            let wide_left: u32 = |ir|::append_inst(program, block, |ir|::OP_CAST, |types|::TYPE_U64, first, 0, 0);
+            let wide_right: u32 = |ir|::append_inst(program, block, |ir|::OP_CAST, |types|::TYPE_U64, second, 0, 0);
+            let full: u32 = |flags|::word(program, block, |types|::TYPE_U64, |ir|::OP_MUL, wide_left, wide_right);
+            let upper: u32 = |flags|::word(program, block, |types|::TYPE_U64, |ir|::OP_SHR, full, shift);
+            let lower: u32 = |flags|::word(program, block, |types|::TYPE_U64, |ir|::OP_BIT_AND, full, mask);
+            let top: u32 = |ir|::append_inst(program, block, |ir|::OP_CAST, carrier, upper, 0, 0);
+            let bottom: u32 = |ir|::append_inst(program, block, |ir|::OP_CAST, carrier, lower, 0, 0);
+            |values|::store(program, typed, body, frame, low, carrier, bottom) && |values|::store(program, typed, body, frame, high, carrier, top)
+        },
+        carrier == |types|::TYPE_U64 -> {
+            let left_low: u32 = |flags|::word(program, block, carrier, |ir|::OP_BIT_AND, first, mask);
+            let right_low: u32 = |flags|::word(program, block, carrier, |ir|::OP_BIT_AND, second, mask);
+            let left_high: u32 = |flags|::word(program, block, carrier, |ir|::OP_SHR, first, shift);
+            let right_high: u32 = |flags|::word(program, block, carrier, |ir|::OP_SHR, second, shift);
+            let lower: u32 = |flags|::word(program, block, carrier, |ir|::OP_MUL, left_low, right_low);
+            let carry: u32 = |flags|::word(program, block, carrier, |ir|::OP_SHR, lower, shift);
+            let first_cross: u32 = |flags|::word(program, block, carrier, |ir|::OP_MUL, left_high, right_low);
+            let cross: u32 = |flags|::word(program, block, carrier, |ir|::OP_ADD, first_cross, carry);
+            let cross_low: u32 = |flags|::word(program, block, carrier, |ir|::OP_BIT_AND, cross, mask);
+            let second_cross: u32 = |flags|::word(program, block, carrier, |ir|::OP_MUL, left_low, right_high);
+            let middle: u32 = |flags|::word(program, block, carrier, |ir|::OP_ADD, second_cross, cross_low);
+            let upper: u32 = |flags|::word(program, block, carrier, |ir|::OP_MUL, left_high, right_high);
+            let cross_high: u32 = |flags|::word(program, block, carrier, |ir|::OP_SHR, cross, shift);
+            let middle_high: u32 = |flags|::word(program, block, carrier, |ir|::OP_SHR, middle, shift);
+            let adjust: u32 = |flags|::word(program, block, carrier, |ir|::OP_ADD, cross_high, middle_high);
+            let top: u32 = |flags|::word(program, block, carrier, |ir|::OP_ADD, upper, adjust);
+            let bottom: u32 = match low != 0 {
+                true -> |flags|::word(program, block, carrier, |ir|::OP_MUL, first, second),
+                false -> 0u32
+            };
+            (low == 0 || |values|::store(program, typed, body, frame, low, carrier, bottom)) && |values|::store(program, typed, body, frame, high, carrier, top)
+        },
+        _ -> false
+    };
+    ok
+}
+
 machine calculate(
     program: @mutable |ir|::LoweredProgram,
     typed: @|typing|::TypedSyntaxSideTable,
     body: |values|::Block,
     frame: @mutable |hardware|::AsmRegisterState,
     kind: |plan|::Arithmetic,
+    chain: u64,
     destination: u32,
     left: u32,
     right: u32
@@ -241,13 +313,15 @@ machine calculate(
     let valid: bool8 = match first != 0 && second != 0 {
         false -> false,
         true -> {
-            let result: u32 = |ir|::append_inst(program, body.id, operation, carrier, first, second, policy);
+            let partial: u32 = |ir|::append_inst(program, body.id, operation, carrier, first, second, policy);
+            let result: u32 = |flags|::accumulate(program, body.id, carrier, frame, chain, partial);
             result != 0 && (destination == 0 || |values|::store(program, typed, body, frame, destination, carrier, result)) && |flags|::produce(
                 program,
                 body.id,
                 carrier,
                 frame,
                 kind,
+                chain,
                 first,
                 second,
                 result
@@ -296,7 +370,9 @@ machine effects(
             let row: |plan|::Row = |plan|::read(@program.types.assembly, cursor);
             let valid: bool8 = match row {
                 |plan|::Row::Move { destination, source } -> transfer(program, typed, body, frame, destination, source),
-                |plan|::Row::Calculate { kind, destination, left, right } -> calculate(program, typed, body, frame, kind, destination, left, right),
+                |plan|::Row::Product { high, low, left, right } -> product(program, typed, body, frame, high, low, left, right),
+                |plan|::Row::Calculate { kind, chain, destination, left, right } ->
+                    calculate(program, typed, body, frame, kind, chain, destination, left, right),
                 |plan|::Row::Snapshot { destination } -> {
                     let image: u32 = |flags|::snapshot(program, body.id, frame);
                     |values|::store(program, typed, body, frame, destination, |types|::TYPE_U64, image)
@@ -304,7 +380,7 @@ machine effects(
                 |plan|::Row::Restore { source } -> {
                     let image: u32 = |values|::source(program, typed, body, frame, source, |types|::TYPE_U64);
                     system_write(program, body, frame, image, |operations|::SYSREG_RFLAGS) && |hardware|::restore_zero_flag(program, body.id, frame, image)
-                        && (frame.flags_image == 0 || |flags|::restore(program, body.id, frame, image))
+                        && |flags|::restore(program, body.id, frame, image)
                 },
                 |plan|::Row::ControlWrite { source, register } -> {
                     let code: u8 = match frame.target == |ir|::ASM_WIRE_TARGET_X86_64 && register <= |catalog|::ASM_CTRL_REG_CR4 {

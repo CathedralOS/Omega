@@ -6993,6 +6993,10 @@ public machine check_machine_symbolic(
                                                 machine_slot,
                                                 machine_id,
                                                 lowered_machine,
+                                                match policy.cpu_policies.architecture == |cpu_features|::CPU_ARCH_X86_64 {
+                                                    true -> policy.cpu_policies.guaranteed_bits & ~policy.cpu_policies.disabled_bits,
+                                                    false -> 0u32
+                                                },
                                                 asm_scratch,
                                                 verdict
                                             )
