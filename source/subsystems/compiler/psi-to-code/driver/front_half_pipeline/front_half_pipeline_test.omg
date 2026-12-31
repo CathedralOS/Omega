@@ -1555,3 +1555,318 @@ public machine test_shared_abstract_midend_positive_and_negative_twins(
         }
     }
 }
+
+public machine test_wave3_frame_sroa_and_invariant_block_params_twins(
+    bufs: @mutable FrontHalfTestBufs
+)
+    satisfies FrontHalfPipelineTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    // --- Case 1: Positive non-escaping FRAME_ADDRESS SROA ---
+    bufs.abstract_program.admitted = true;
+    bufs.abstract_program.target_arch = |abstract_ir|::TARGET_ARCH_WASM;
+    bufs.abstract_program.entry_machine_id = 1u64;
+    bufs.abstract_program.function_count = 1u64;
+    bufs.abstract_program.block_count = 1u64;
+    bufs.abstract_program.operation_count = 4u64;
+    bufs.abstract_program.arguments.count = 0u64;
+    bufs.abstract_program.bindings.count = 0u64;
+
+    bufs.ab_functions[0u64] = |abstract_ir|::AbstractFunctionEntry {
+        row: |control_defs|::AbstractFunctionRow {
+            machine_id: 1u64,
+            entry_block_id: 1u32,
+            struct_params_start: 0u32,
+            struct_params_len: 0u32,
+            blocks_start: 0u32,
+            blocks_len: 1u32
+        },
+        signature: |call_defs|::AbstractCallSignature {
+            kind: 0u8,
+            result_kind: 1u8,
+            result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+            ..
+        },
+        assembly_target_req: |abstract_ir|::TARGET_REQ_ANY,
+        assembly_verbatim: false
+    };
+    bufs.ab_blocks[0u64] = |abstract_ir|::AbstractBlockEntry {
+        row: |control_defs|::AbstractBlockRow { block_id: 1u32, op_count: 4u32, .. },
+        operations_start: 0u32,
+        operations_len: 4u32,
+        ..
+    };
+    bufs.ab_terminators[0u64] = |abstract_ir|::AbstractTerminatorEntry {
+        value_id: 3u32,
+        terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
+        return_kind: 1u8,
+        ..
+    };
+    // v1 = FRAME_ADDRESS(8B), v2 = 77, STORE_FIELD(v1, off=0, 8B, v2), v3 = LOAD_FIELD(v1, off=0, 8B)
+    bufs.ab_operations[0u64] = |abstract_ir|::AbstractOperationEntry {
+        psi_machine: 1u64,
+        psi_operation: 100u64,
+        result_value_id: 1u64,
+        local_storage_bytes: 8u32,
+        operation_kind: |abstract_ir|::ADMIT_OP_FRAME_ADDRESS,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        ..
+    };
+    bufs.ab_operations[1u64] = |abstract_ir|::AbstractOperationEntry {
+        psi_machine: 1u64,
+        psi_operation: 101u64,
+        result_value_id: 2u64,
+        immediate_magnitude: 77u64,
+        has_immediate: true,
+        operation_kind: |abstract_ir|::ADMIT_OP_CONST_INT,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        ..
+    };
+    bufs.ab_operations[2u64] = |abstract_ir|::AbstractOperationEntry {
+        psi_machine: 1u64,
+        psi_operation: 102u64,
+        left_value_id: 1u64,
+        right_value_id: 2u64,
+        storage_byte_offset: 0u32,
+        storage_access_bytes: 8u8,
+        storage_window_root_kind: 3u8,
+        operation_kind: |abstract_ir|::ADMIT_OP_STORE_FIELD,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_UNIT,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        ..
+    };
+    bufs.ab_operations[3u64] = |abstract_ir|::AbstractOperationEntry {
+        psi_machine: 1u64,
+        psi_operation: 103u64,
+        result_value_id: 3u64,
+        left_value_id: 1u64,
+        storage_byte_offset: 0u32,
+        storage_access_bytes: 8u8,
+        storage_window_root_kind: 3u8,
+        operation_kind: |abstract_ir|::ADMIT_OP_LOAD_FIELD,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        ..
+    };
+
+    // Negative twin: empty Build selection leaves SROA untouched.
+    let empty_sroa: |driver|::MidEndStats = |driver|::optimize_program(
+        @mutable bufs.abstract_program,
+        |selections|::OptimizationSelections { mask: 0u128 },
+        @mutable bufs.ab_functions[..],
+        @mutable bufs.ab_blocks[..],
+        @mutable bufs.ab_terminators[..],
+        @mutable bufs.ab_operations[..],
+        @mutable bufs.ab_arguments[..],
+        @mutable bufs.ab_bindings[..]
+    );
+    require_ok(empty_sroa.frame_sroa_rewrites_and_elisions == 0u64 && bufs.ab_blocks[0u64].operations_len == 4u32);
+
+    // Positive run: LOAD_FIELD forwarded, STORE_FIELD & FRAME_ADDRESS deleted, return rewritten to v2!
+    let sroa_stats: |driver|::MidEndStats = |driver|::optimize_program(
+        @mutable bufs.abstract_program,
+        all_opt_selections(),
+        @mutable bufs.ab_functions[..],
+        @mutable bufs.ab_blocks[..],
+        @mutable bufs.ab_terminators[..],
+        @mutable bufs.ab_operations[..],
+        @mutable bufs.ab_arguments[..],
+        @mutable bufs.ab_bindings[..]
+    );
+    require_ok(sroa_stats.frame_sroa_rewrites_and_elisions >= 3u64 && bufs.ab_blocks[0u64].operations_len == 1u32 && bufs.ab_operations[0u64].operation_kind == |abstract_ir|::ADMIT_OP_CONST_INT
+        && bufs.ab_terminators[0u64].value_id == 2u32);
+
+    // --- Case 2: Negative twin — escaping FRAME_ADDRESS passed to CALL_EXTERNAL is NOT elided ---
+    bufs.abstract_program.operation_count = 3u64;
+    bufs.abstract_program.arguments.count = 1u64;
+    bufs.ab_arguments[0u64] = 1u32;
+    bufs.ab_blocks[0u64].operations_start = 0u32;
+    bufs.ab_blocks[0u64].operations_len = 3u32;
+    bufs.ab_blocks[0u64].row.op_count = 3u32;
+    bufs.ab_terminators[0u64] = |abstract_ir|::AbstractTerminatorEntry {
+        value_id: 2u32,
+        terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
+        return_kind: 1u8,
+        ..
+    };
+    bufs.ab_operations[0u64] = |abstract_ir|::AbstractOperationEntry {
+        psi_machine: 1u64,
+        psi_operation: 200u64,
+        result_value_id: 1u64,
+        local_storage_bytes: 8u32,
+        operation_kind: |abstract_ir|::ADMIT_OP_FRAME_ADDRESS,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        ..
+    };
+    bufs.ab_operations[1u64] = |abstract_ir|::AbstractOperationEntry {
+        psi_machine: 1u64,
+        psi_operation: 201u64,
+        result_value_id: 2u64,
+        call_target_id: 99u64,
+        arguments: |abstract_ir|::CallArgumentSpan { start: 0u32, count: 1u32 },
+        operation_kind: |abstract_ir|::ADMIT_OP_CALL_EXTERNAL,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        ..
+    };
+    bufs.ab_operations[2u64] = |abstract_ir|::AbstractOperationEntry {
+        psi_machine: 1u64,
+        psi_operation: 202u64,
+        left_value_id: 1u64,
+        right_value_id: 2u64,
+        storage_byte_offset: 0u32,
+        storage_access_bytes: 8u8,
+        storage_window_root_kind: 3u8,
+        operation_kind: |abstract_ir|::ADMIT_OP_STORE_FIELD,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_UNIT,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        ..
+    };
+    let esc_stats: |driver|::MidEndStats = |driver|::optimize_program(
+        @mutable bufs.abstract_program,
+        all_opt_selections(),
+        @mutable bufs.ab_functions[..],
+        @mutable bufs.ab_blocks[..],
+        @mutable bufs.ab_terminators[..],
+        @mutable bufs.ab_operations[..],
+        @mutable bufs.ab_arguments[..],
+        @mutable bufs.ab_bindings[..]
+    );
+    require_ok(esc_stats.frame_sroa_rewrites_and_elisions == 0u64 && bufs.ab_blocks[0u64].operations_len == 3u32);
+
+    // --- Case 3: Positive invariant block-parameter elimination (self-looping loop param p10 <- v2) ---
+    bufs.abstract_program.function_count = 1u64;
+    bufs.abstract_program.block_count = 3u64;
+    bufs.abstract_program.operation_count = 2u64;
+    bufs.abstract_program.arguments.count = 0u64;
+    bufs.abstract_program.bindings.count = 2u64;
+    bufs.ab_functions[0u64].row.blocks_start = 0u32;
+    bufs.ab_functions[0u64].row.blocks_len = 3u32;
+    bufs.ab_functions[0u64].row.entry_block_id = 1u32;
+    bufs.ab_functions[0u64].signature.scalar_params = |abstract_ir|::scalar_type_span(0u32, 1u32);
+    // Block 1 (entry): v2 = 99; jump block 2 (p10 <- v2)
+    bufs.ab_blocks[0u64] = |abstract_ir|::AbstractBlockEntry {
+        row: |control_defs|::AbstractBlockRow { block_id: 1u32, op_count: 1u32, .. },
+        operations_start: 0u32,
+        operations_len: 1u32,
+        scalar_param_count: 0u64,
+        ..
+    };
+    // Block 2 (loop): param p10; branch on param v1 -> block 2 (p10 <- p10) else block 3
+    bufs.ab_blocks[1u64] = |abstract_ir|::AbstractBlockEntry {
+        row: |control_defs|::AbstractBlockRow { block_id: 2u32, op_count: 1u32, .. },
+        operations_start: 1u32,
+        operations_len: 1u32,
+        scalar_param_count: 1u64,
+        ..
+    };
+    // Block 3 (exit): return p10
+    bufs.ab_blocks[2u64] = |abstract_ir|::AbstractBlockEntry {
+        row: |control_defs|::AbstractBlockRow { block_id: 3u32, op_count: 0u32, .. },
+        operations_start: 2u32,
+        operations_len: 0u32,
+        scalar_param_count: 0u64,
+        ..
+    };
+    bufs.ab_operations[0u64] = |abstract_ir|::AbstractOperationEntry {
+        psi_machine: 1u64,
+        psi_operation: 300u64,
+        result_value_id: 2u64,
+        immediate_magnitude: 99u64,
+        has_immediate: true,
+        operation_kind: |abstract_ir|::ADMIT_OP_CONST_INT,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        ..
+    };
+    bufs.ab_operations[1u64] = |abstract_ir|::AbstractOperationEntry {
+        psi_machine: 1u64,
+        psi_operation: 301u64,
+        result_value_id: 3u64,
+        left_value_id: 1u64,
+        right_value_id: 2u64,
+        operation_kind: |abstract_ir|::ADMIT_OP_COMPARE,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_BOOL,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        ..
+    };
+    bufs.ab_bindings[0u64] = |abstract_ir|::ScalarBinding {
+        argument: 2u32,
+        parameter: 10u32,
+        scalar_type: |abstract_ir|::SCALAR_TYPE_U64
+    };
+    bufs.ab_bindings[1u64] = |abstract_ir|::ScalarBinding {
+        argument: 10u32,
+        parameter: 10u32,
+        scalar_type: |abstract_ir|::SCALAR_TYPE_U64
+    };
+    bufs.ab_terminators[0u64] = |abstract_ir|::AbstractTerminatorEntry {
+        true_target_block: 2u64,
+        scalar_edges: |abstract_ir|::ScalarSuccessors {
+            taken: |abstract_ir|::ScalarEdge { start: 0u32, count: 1u32 },
+            other: |abstract_ir|::ScalarEdge { start: 0u32, count: 0u32 }
+        },
+        terminator_kind: |abstract_ir|::ADMIT_TERM_JUMP,
+        ..
+    };
+    bufs.ab_terminators[1u64] = |abstract_ir|::AbstractTerminatorEntry {
+        value_id: 3u32,
+        true_target_block: 2u64,
+        false_target_block: 3u64,
+        scalar_edges: |abstract_ir|::ScalarSuccessors {
+            taken: |abstract_ir|::ScalarEdge { start: 1u32, count: 1u32 },
+            other: |abstract_ir|::ScalarEdge { start: 0u32, count: 0u32 }
+        },
+        terminator_kind: |abstract_ir|::ADMIT_TERM_BRANCH,
+        ..
+    };
+    bufs.ab_terminators[2u64] = |abstract_ir|::AbstractTerminatorEntry {
+        value_id: 10u32,
+        terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
+        return_kind: 1u8,
+        ..
+    };
+    let inv_stats: |driver|::MidEndStats = |driver|::optimize_program(
+        @mutable bufs.abstract_program,
+        all_opt_selections(),
+        @mutable bufs.ab_functions[..],
+        @mutable bufs.ab_blocks[..],
+        @mutable bufs.ab_terminators[..],
+        @mutable bufs.ab_operations[..],
+        @mutable bufs.ab_arguments[..],
+        @mutable bufs.ab_bindings[..]
+    );
+    require_ok(inv_stats.invariant_block_params_eliminated == 1u64 && bufs.ab_blocks[1u64].scalar_param_count == 0u64 && bufs.ab_terminators[0u64].scalar_edges.taken.count == 0u32
+        && bufs.ab_terminators[1u64].scalar_edges.taken.count == 0u32 && bufs.ab_terminators[2u64].value_id == 2u32);
+
+    // --- Case 4: Negative twin — non-invariant block param (v2 on entry, v1 on backedge) is NOT eliminated ---
+    bufs.ab_blocks[1u64].scalar_param_count = 1u64;
+    bufs.ab_bindings[0u64] = |abstract_ir|::ScalarBinding {
+        argument: 2u32,
+        parameter: 10u32,
+        scalar_type: |abstract_ir|::SCALAR_TYPE_U64
+    };
+    bufs.ab_bindings[1u64] = |abstract_ir|::ScalarBinding {
+        argument: 1u32,
+        parameter: 10u32,
+        scalar_type: |abstract_ir|::SCALAR_TYPE_U64
+    };
+    bufs.ab_terminators[0u64].scalar_edges.taken.count = 1u32;
+    bufs.ab_terminators[1u64].scalar_edges.taken.count = 1u32;
+    bufs.ab_terminators[2u64].value_id = 10u32;
+    let non_inv_stats: |driver|::MidEndStats = |driver|::optimize_program(
+        @mutable bufs.abstract_program,
+        all_opt_selections(),
+        @mutable bufs.ab_functions[..],
+        @mutable bufs.ab_blocks[..],
+        @mutable bufs.ab_terminators[..],
+        @mutable bufs.ab_operations[..],
+        @mutable bufs.ab_arguments[..],
+        @mutable bufs.ab_bindings[..]
+    );
+    require_ok(non_inv_stats.invariant_block_params_eliminated == 0u64 && bufs.ab_blocks[1u64].scalar_param_count == 1u64 && bufs.ab_terminators[2u64].value_id == 10u32);
+}
