@@ -189,15 +189,16 @@ public machine lower_data_symbolic_invariants_with_predicates(
                             mutable scratch: |sc|::SymbolicContractScratch = move scratch_init;
                             |sc|::clause_scope_reset(@mutable scope, |sc|::CLAUSE_OWNER_DATA_INVARIANT, data_symbol, page_generation(tables));
                             _ = |sc|::clause_scope_load_predicate_summaries(@mutable scope, predicates);
+                            _ = |sc|::clause_scope_load_domain_predicates(
+                                @mutable scope,
+                                |dynamic_buffer|::as_slice::<|sym_tables|::DomainPredicateRow>(@catalog.domain_predicates)
+                            );
                             let subject_sym: u32 = |resolved_side|::find_child_by_decl_and_kind(resolved, data_symbol, 0u32, |resolved_side|::KIND_PARAMETER);
                             let data_type: u32 = match (data_symbol as u64) <= typed.sym_types.length {
                                 true -> |typed_side|::sym_types_get(typed, (data_symbol - 1u32) as u64),
                                 false -> |typed_side|::TYPE_NONE
                             };
-                            let self_place: u32 = match subject_sym != |resolved_side|::SYMBOL_NONE {
-                                true -> subject_sym,
-                                false -> |sc|::PLACE_ID_SELF_BASE
-                            };
+                            let self_place: u32 = |sc|::PLACE_ID_SELF_BASE;
                             _ = |sc|::clause_scope_bind(
                                 @mutable scope,
                                 |sc|::ClauseBindingRow {
@@ -279,7 +280,7 @@ public machine lower_data_symbolic_invariants_with_predicates(
                         },
                     false -> {
                         let fact: |machine_decl|::ProofFact = |machine_decl|::clause_facts_get(clauses, fact_slot);
-                        let res: |props|::PropLowerResult = |props|::lower_proof_fact(
+                        let res: |props|::PropLowerResult = |props|::lower_proof_fact_at(
                             tables,
                             resolved,
                             typed,
@@ -287,6 +288,7 @@ public machine lower_data_symbolic_invariants_with_predicates(
                             scope,
                             scratch,
                             @mutable catalog.contract_props,
+                            fact_slot,
                             fact
                         );
                         match res.ok {
@@ -474,6 +476,10 @@ public machine lower_domain_symbolic_predicate_with_predicates(
                                     };
                                     |sc|::clause_scope_reset(@mutable scope, |sc|::CLAUSE_OWNER_DOMAIN_PREDICATE, domain_symbol, page_generation(tables));
                                     _ = |sc|::clause_scope_load_predicate_summaries(@mutable scope, predicates);
+                                    _ = |sc|::clause_scope_load_domain_predicates(
+                                        @mutable scope,
+                                        |dynamic_buffer|::as_slice::<|sym_tables|::DomainPredicateRow>(@catalog.domain_predicates)
+                                    );
                                     _ = |sc|::clause_scope_bind(
                                         @mutable scope,
                                         |sc|::ClauseBindingRow {
@@ -599,7 +605,17 @@ public machine lower_domain_symbolic_predicate_with_predicates(
                     true -> outcome_error(|sc|::SYM_LOWER_ERR_INVALID_HANDLE),
                     false -> {
                         let fact: |machine_decl|::ProofFact = |machine_decl|::clause_facts_get(clauses, fact_slot);
-                        let res: |props|::PropLowerResult = |props|::lower_proof_fact(tables, resolved, typed, prepared, scope, scratch, arena, fact);
+                        let res: |props|::PropLowerResult = |props|::lower_proof_fact_at(
+                            tables,
+                            resolved,
+                            typed,
+                            prepared,
+                            scope,
+                            scratch,
+                            arena,
+                            fact_slot,
+                            fact
+                        );
                         match res.ok {
                             true ->
                                 match |dynamic_buffer|::push_in_place::<u32>(out_props, res.prop_id) {
@@ -803,6 +819,10 @@ public machine lower_boundary_symbolic_contract_with_predicates(
                                                         page_generation(tables)
                                                     );
                                                     _ = |sc|::clause_scope_load_predicate_summaries(@mutable scope, predicates);
+                                                    _ = |sc|::clause_scope_load_domain_predicates(
+                                                        @mutable scope,
+                                                        |dynamic_buffer|::as_slice::<|sym_tables|::DomainPredicateRow>(@catalog.domain_predicates)
+                                                    );
                                                     _ = |sc|::clause_scope_bind_parameters(
                                                         @mutable scope,
                                                         parameters,
@@ -963,7 +983,17 @@ public machine lower_boundary_symbolic_contract_with_predicates(
                     true -> outcome_error(|sc|::SYM_LOWER_ERR_INVALID_HANDLE),
                     false -> {
                         let fact: |machine_decl|::ProofFact = |machine_decl|::clause_facts_get(clauses, fact_slot);
-                        let res: |props|::PropLowerResult = |props|::lower_proof_fact(tables, resolved, typed, prepared, scope, scratch, arena, fact);
+                        let res: |props|::PropLowerResult = |props|::lower_proof_fact_at(
+                            tables,
+                            resolved,
+                            typed,
+                            prepared,
+                            scope,
+                            scratch,
+                            arena,
+                            fact_slot,
+                            fact
+                        );
                         match res.ok {
                             true ->
                                 match |dynamic_buffer|::push_in_place::<u32>(out_props, res.prop_id) {
@@ -1309,6 +1339,43 @@ public machine lower_machine_symbolic_contracts_with_context(
 ) -> CatalogLowerOutcome
     reaches |virtual_memory|::OsPageMemory
 {
+    let empty_helpers: [|sc|::InlineHelperRow; 0] = [];
+    lower_machine_symbolic_contracts_full(
+        tables,
+        parameters,
+        clauses,
+        resolved,
+        typed,
+        prepared,
+        declaration,
+        machine_symbol,
+        machine_id,
+        spec_id,
+        satisfied_requirement_symbol,
+        predicates,
+        @empty_helpers[..],
+        catalog
+    )
+}
+
+public machine lower_machine_symbolic_contracts_full(
+    tables: @|trees|::SyntaxTreeTables,
+    parameters: @|machine_decl|::ParameterPage,
+    clauses: @|machine_decl|::ClausePage,
+    resolved: @|resolved_side|::ResolvedSyntaxSideTable,
+    typed: @|typed_side|::TypedSyntaxSideTable,
+    prepared: @|prepared_side|::PreparedSyntaxSideTable,
+    declaration: |machine_decl|::Machine,
+    machine_symbol: u32,
+    machine_id: u32,
+    spec_id: u32,
+    satisfied_requirement_symbol: u32,
+    predicates: @[|lowered_program|::PredicateSummary],
+    inline_helpers: @[|sc|::InlineHelperRow],
+    catalog: @mutable |sym_tables|::SymbolicCatalog
+) -> CatalogLowerOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
     let outcome: CatalogLowerOutcome = match machine_symbol == |resolved_side|::SYMBOL_NONE || machine_id == 0u32 {
         true -> outcome_error(|sc|::SYM_LOWER_ERR_INVALID_HANDLE),
         false ->
@@ -1330,6 +1397,11 @@ public machine lower_machine_symbolic_contracts_with_context(
                             |sc|::clause_scope_reset(@mutable scope, |sc|::CLAUSE_OWNER_MACHINE_REQUIRES, machine_symbol, page_generation(tables));
                             scope.spec_id = spec_id;
                             _ = |sc|::clause_scope_load_predicate_summaries(@mutable scope, predicates);
+                            _ = |sc|::clause_scope_load_inline_helpers(@mutable scope, inline_helpers);
+                            _ = |sc|::clause_scope_load_domain_predicates(
+                                @mutable scope,
+                                |dynamic_buffer|::as_slice::<|sym_tables|::DomainPredicateRow>(@catalog.domain_predicates)
+                            );
                             _ = |sc|::clause_scope_bind_parameters(@mutable scope, parameters, resolved, typed, machine_symbol, declaration.parameters);
                             scope.result_type_id = return_type;
 
@@ -1598,7 +1670,7 @@ public machine lower_machine_symbolic_contracts_with_context(
                     true -> outcome_error(|sc|::SYM_LOWER_ERR_INVALID_HANDLE),
                     false -> {
                         let fact: |machine_decl|::ProofFact = |machine_decl|::clause_facts_get(clauses, fact_slot);
-                        let res: |props|::PropLowerResult = |props|::lower_proof_fact(
+                        let res: |props|::PropLowerResult = |props|::lower_proof_fact_at(
                             tables,
                             resolved,
                             typed,
@@ -1606,6 +1678,7 @@ public machine lower_machine_symbolic_contracts_with_context(
                             scope,
                             scratch,
                             @mutable catalog.contract_props,
+                            fact_slot,
                             fact
                         );
                         match res.ok {
@@ -2127,6 +2200,51 @@ public machine lower_machine_range_symbolic_contracts_checked(
     )
 }
 
+public machine lower_machine_range_symbolic_contracts_with_helpers(
+    tables: @|trees|::SyntaxTreeTables,
+    parameters: @|machine_decl|::ParameterPage,
+    clauses: @|machine_decl|::ClausePage,
+    resolved: @|resolved_side|::ResolvedSyntaxSideTable,
+    typed: @|typed_side|::TypedSyntaxSideTable,
+    prepared: @|prepared_side|::PreparedSyntaxSideTable,
+    declaration: |machine_decl|::Machine,
+    machine_symbol: u32,
+    first_machine: u32,
+    end_machine: u32,
+    satisfied_requirement_symbol: u32,
+    machines: @|dynamic_buffer|::DynamicBuffer<|lowered_program|::LoweredMachine>,
+    predicates: @|dynamic_buffer|::DynamicBuffer<|lowered_program|::PredicateSummary>,
+    predicate_count: u64,
+    inline_helpers: @[|sc|::InlineHelperRow],
+    catalog: @mutable |sym_tables|::SymbolicCatalog
+) -> CatalogLowerOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let machines_ro: @[|lowered_program|::LoweredMachine] = |dynamic_buffer|::as_slice::<|lowered_program|::LoweredMachine>(machines);
+    let pred_rows: @[|lowered_program|::PredicateSummary] = |dynamic_buffer|::as_slice::<|lowered_program|::PredicateSummary>(predicates);
+    let active_preds_len: u64 = match predicate_count <= pred_rows.length {
+        true -> predicate_count,
+        false -> pred_rows.length
+    };
+    lower_machine_range_symbolic_contracts_slices_full(
+        tables,
+        parameters,
+        clauses,
+        resolved,
+        typed,
+        prepared,
+        declaration,
+        machine_symbol,
+        first_machine,
+        end_machine,
+        satisfied_requirement_symbol,
+        machines_ro,
+        @pred_rows[0u64..active_preds_len],
+        inline_helpers,
+        catalog
+    )
+}
+
 public machine lower_machine_range_symbolic_contracts_slices(
     tables: @|trees|::SyntaxTreeTables,
     parameters: @|machine_decl|::ParameterPage,
@@ -2141,6 +2259,45 @@ public machine lower_machine_range_symbolic_contracts_slices(
     satisfied_requirement_symbol: u32,
     machines: @[|lowered_program|::LoweredMachine],
     predicates: @[|lowered_program|::PredicateSummary],
+    catalog: @mutable |sym_tables|::SymbolicCatalog
+) -> CatalogLowerOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let empty_helpers: [|sc|::InlineHelperRow; 0] = [];
+    lower_machine_range_symbolic_contracts_slices_full(
+        tables,
+        parameters,
+        clauses,
+        resolved,
+        typed,
+        prepared,
+        declaration,
+        machine_symbol,
+        first_machine,
+        end_machine,
+        satisfied_requirement_symbol,
+        machines,
+        predicates,
+        @empty_helpers[..],
+        catalog
+    )
+}
+
+public machine lower_machine_range_symbolic_contracts_slices_full(
+    tables: @|trees|::SyntaxTreeTables,
+    parameters: @|machine_decl|::ParameterPage,
+    clauses: @|machine_decl|::ClausePage,
+    resolved: @|resolved_side|::ResolvedSyntaxSideTable,
+    typed: @|typed_side|::TypedSyntaxSideTable,
+    prepared: @|prepared_side|::PreparedSyntaxSideTable,
+    declaration: |machine_decl|::Machine,
+    machine_symbol: u32,
+    first_machine: u32,
+    end_machine: u32,
+    satisfied_requirement_symbol: u32,
+    machines: @[|lowered_program|::LoweredMachine],
+    predicates: @[|lowered_program|::PredicateSummary],
+    inline_helpers: @[|sc|::InlineHelperRow],
     catalog: @mutable |sym_tables|::SymbolicCatalog
 ) -> CatalogLowerOutcome
     reaches |virtual_memory|::OsPageMemory
@@ -2161,6 +2318,7 @@ public machine lower_machine_range_symbolic_contracts_slices(
                 satisfied_requirement_symbol,
                 machines,
                 predicates,
+                inline_helpers,
                 0u32,
                 0u32,
                 |sc|::SYM_LOWER_OK,
@@ -2191,6 +2349,7 @@ public machine lower_machine_range_symbolic_contracts_slices(
         satisfied_requirement_symbol: u32,
         machines: @[|lowered_program|::LoweredMachine],
         predicates: @[|lowered_program|::PredicateSummary],
+        inline_helpers: @[|sc|::InlineHelperRow],
         lowered_count: u32,
         failed_count: u32,
         first_err: u8,
@@ -2216,7 +2375,7 @@ public machine lower_machine_range_symbolic_contracts_slices(
                     true -> machines[slot].spec_id,
                     false -> 0u32
                 };
-                let step: CatalogLowerOutcome = lower_machine_symbolic_contracts_with_context(
+                let step: CatalogLowerOutcome = lower_machine_symbolic_contracts_full(
                     tables,
                     parameters,
                     clauses,
@@ -2229,6 +2388,7 @@ public machine lower_machine_range_symbolic_contracts_slices(
                     spec_id,
                     satisfied_requirement_symbol,
                     predicates,
+                    inline_helpers,
                     catalog
                 );
                 let next_err: u8 = match first_err == |sc|::SYM_LOWER_OK && !step.ok {
@@ -2256,6 +2416,7 @@ public machine lower_machine_range_symbolic_contracts_slices(
                             satisfied_requirement_symbol,
                             machines,
                             predicates,
+                            inline_helpers,
                             lowered_count +| step.lowered_clauses,
                             failed_count +| step.failed_clauses,
                             next_err,
