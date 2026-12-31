@@ -65,6 +65,7 @@ impl<Requirement> BuildSelectionRequest<Requirement> {
                     | BuildOperation::ServiceAudit
                     | BuildOperation::WireCompatibilityRequest
                     | BuildOperation::TestGroupRegistration
+                    | BuildOperation::MathematicsExport
             ),
             Self::Entry(_) | Self::ProviderReadiness(_) | Self::Service { .. } => false,
         }
@@ -238,6 +239,33 @@ impl ProductDeclarationRequest {
                 || operand.source_span.span.start >= operand.source_span.span.end
             {
                 return Err("Build product operand has no authored declaration locator".into());
+            }
+            if self.operation.product_operand_role(position)
+                == Some(ProductOperandRole::MathematicalDefinition)
+            {
+                if operand.application.is_some() {
+                    return Err(format!(
+                        "mathematical export operand `{}` must name the whole declaration without generic or ordinary application",
+                        operand.path
+                    ));
+                }
+                let locator =
+                    semantic_vocabulary::SourceLocator::parse(&operand.path).ok_or_else(|| {
+                        format!(
+                            "mathematical export operand `{}` is not a valid declaration locator",
+                            operand.path
+                        )
+                    })?;
+                if locator.member().is_some()
+                    || locator.declaration.contains([
+                        '(', ')', '<', '>', '[', ']', ',', '.', ' ', '\t', '\n', '\r',
+                    ])
+                {
+                    return Err(format!(
+                        "mathematical export operand `{}` must name one unapplied mathematical declaration",
+                        operand.path
+                    ));
+                }
             }
             if self.operation.product_operand_role(position)
                 == Some(ProductOperandRole::WireCompatibilityFact)

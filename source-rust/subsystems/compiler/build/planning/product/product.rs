@@ -395,7 +395,8 @@ impl<'a> ProductStage<'a> {
                 | BuildOperation::CaseDescription
                 | BuildOperation::ServiceDescription
                 | BuildOperation::EnableUnsafe
-                | BuildOperation::ProviderExport => common.push(selection.clone()),
+                | BuildOperation::ProviderExport
+                | BuildOperation::MathematicsExport => common.push(selection.clone()),
             }
         }
         let target_name = profile.target_name();
@@ -1305,4 +1306,308 @@ fn lookup_supplier_index<T>(
         .binary_search_by_key(&package, |(key, _)| *key)
         .ok()
         .map(|offset| offset + 1)
+}
+
+#[cfg(test)]
+mod mathematics_export_end_to_end_tests {
+    use super::*;
+    use package_manager::project::{ProjectInput, open_products};
+    use source_declarations::declaration_selection::BuildOperation;
+
+    fn write_temp_project(
+        prefix: &str,
+        files: &[(&str, &str)],
+    ) -> platform_custody::temporary_directory::TemporaryDirectory {
+        let temp = platform_custody::temporary_directory::TemporaryDirectory::create(prefix, false)
+            .unwrap();
+        for &(relative_path, contents) in files {
+            let destination = temp.path().join(relative_path);
+            if let Some(parent) = destination.parent() {
+                std::fs::create_dir_all(parent).unwrap();
+            }
+            std::fs::write(destination, contents).unwrap();
+        }
+        temp
+    }
+
+    #[test]
+    fn executed_helper_export_mathematics_resolves_polymorphic_let_and_ignores_unexecuted_paths() {
+        let cantor = "\
+use {omega}/language/core/proof/foundation.omg as foundation;
+public let identity_poly<u: |foundation|::Level, A: |foundation|::Type<u>>(x: A): A = x;
+public let unexecuted_def(): bool8 = true;
+public let uncalled_def(): bool8 = true;
+let private_def(): bool8 = true;
+public boundary let axiom_def(): bool8;
+public machine ordinary_machine() -> u32 { 0u32 }
+";
+        let build = "\
+use cantor.omg as cantor;
+
+machine register_exports(builder: @mutable BuildPlan) {
+    Build::export_mathematics::<|cantor|::identity_poly>(builder);
+}
+
+machine unused_helper(builder: @mutable BuildPlan) {
+    Build::export_mathematics::<|cantor|::uncalled_def>(builder);
+}
+
+machine should_export(flag: bool8) -> bool8 {
+    flag
+}
+
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Package { name: \"cantor\" };
+    register_exports(builder);
+    match should_export(false) {
+        true -> {
+            Build::export_mathematics::<|cantor|::unexecuted_def>(builder);
+        },
+        false -> {}
+    };
+}
+";
+        let temp = write_temp_project(
+            "omega-export-math-e2e",
+            &[("build.omg", build), ("cantor.omg", cantor)],
+        );
+        let entry = temp.path().join("build.omg");
+        let profile = TargetProfile::WindowsX64;
+        let products = open_products(
+            ProjectInput::File(&entry),
+            &[profile],
+            true,
+            true,
+            &temp.path().join("out"),
+            Default::default(),
+        )
+        .expect(
+            "Build must record Build::export_mathematics without instantiating polymorphic let",
+        );
+        let product = products.select(profile).expect("selected product");
+        let math_selections: Vec<_> = product
+            .evaluated()
+            .configuration
+            .product_selection_requests
+            .iter()
+            .filter(|selection| selection.request.operation == BuildOperation::MathematicsExport)
+            .collect();
+        assert_eq!(math_selections.len(), 1);
+        assert_eq!(
+            math_selections[0].request.operands[0].path.as_ref(),
+            "|cantor|::identity_poly"
+        );
+        assert!(math_selections[0].selecting_machine.is_some());
+
+        let stage = product
+            .product_stage(&[profile])
+            .expect("product stage builds cleanly");
+        let mut advisories = Vec::new();
+        let mut usage = source_compiler::DeclarationUsageAdvisories::default();
+        let mut timings = source_compiler::CompileTimings::default();
+        stage
+            .publish(&mut advisories, &mut usage, &mut timings)
+            .expect("Product resolution admits public transparent polymorphic let");
+    }
+
+    #[test]
+    fn negative_twins_reject_invalid_export_mathematics_end_to_end() {
+        let cantor = "\
+use {omega}/language/core/proof/foundation.omg as foundation;
+public let identity_poly<u: |foundation|::Level, A: |foundation|::Type<u>>(x: A): A = x;
+let private_def(): bool8 = true;
+public boundary let axiom_def(): bool8;
+public machine ordinary_machine() -> u32 { 0u32 }
+public data OrdinaryData { value: u32; }
+public const ORDINARY_CONST: u32 = 1u32;
+";
+        let profile = TargetProfile::WindowsX64;
+
+        // 1. Unexecuted branch alone records zero Build::export_mathematics selections.
+        let unexecuted_build = "\
+use cantor.omg as cantor;
+machine should_export(flag: bool8) -> bool8 { flag }
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Package { name: \"cantor\" };
+    match should_export(false) {
+        true -> {
+            Build::export_mathematics::<|cantor|::identity_poly>(builder);
+        },
+        false -> {}
+    };
+}
+";
+        let temp = write_temp_project(
+            "omega-export-math-unexec",
+            &[("build.omg", unexecuted_build), ("cantor.omg", cantor)],
+        );
+        let products = open_products(
+            ProjectInput::File(&temp.path().join("build.omg")),
+            &[profile],
+            true,
+            true,
+            &temp.path().join("out"),
+            Default::default(),
+        )
+        .expect("unexecuted Build::export_mathematics opens cleanly");
+        let product = products.select(profile).expect("selected product");
+        assert!(
+            product
+                .evaluated()
+                .configuration
+                .product_selection_requests
+                .iter()
+                .all(|selection| selection.request.operation != BuildOperation::MathematicsExport)
+        );
+
+        // 2. Applied generic operand (`def::<u0>`) fails closed during Build compilation.
+        let applied_build = "\
+use cantor.omg as cantor;
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Package { name: \"cantor\" };
+    Build::export_mathematics::<|cantor|::identity_poly::<u0>>(builder);
+}
+";
+        let applied_temp = write_temp_project(
+            "omega-export-math-applied",
+            &[("build.omg", applied_build), ("cantor.omg", cantor)],
+        );
+        assert!(
+            open_products(
+                ProjectInput::File(&applied_temp.path().join("build.omg")),
+                &[profile],
+                true,
+                true,
+                &applied_temp.path().join("out"),
+                Default::default(),
+            )
+            .is_err(),
+            "applied generic Build::export_mathematics::<def::<u0>> must be rejected"
+        );
+
+        // 3. Product resolution rejects private let, boundary let assumption, ordinary machine/data/const, and missing symbol.
+        for (label, operand) in [
+            ("private", "|cantor|::private_def"),
+            ("assumption", "|cantor|::axiom_def"),
+            ("machine", "|cantor|::ordinary_machine"),
+            ("data", "|cantor|::OrdinaryData"),
+            ("const", "|cantor|::ORDINARY_CONST"),
+            ("missing", "|cantor|::renamed_symbol"),
+        ] {
+            let build_source = format!(
+                "use cantor.omg as cantor;\n\
+                 machine build(builder: @mutable BuildPlan) {{\n\
+                     builder.product = BuildProduct::Package {{ name: \"cantor\" }};\n\
+                     Build::export_mathematics::<{operand}>(builder);\n\
+                 }}\n"
+            );
+            let case_temp = write_temp_project(
+                &format!("omega-export-math-{label}"),
+                &[("build.omg", &build_source), ("cantor.omg", cantor)],
+            );
+            let opened = open_products(
+                ProjectInput::File(&case_temp.path().join("build.omg")),
+                &[profile],
+                true,
+                true,
+                &case_temp.path().join("out"),
+                Default::default(),
+            )
+            .unwrap_or_else(|err| panic!("Build failed unexpectedly for {label}: {err:?}"));
+            let case_product = opened.select(profile).expect("selected product");
+            let stage = case_product
+                .product_stage(&[profile])
+                .expect("product stage");
+            let mut advisories = Vec::new();
+            let mut usage = source_compiler::DeclarationUsageAdvisories::default();
+            let mut timings = source_compiler::CompileTimings::default();
+            assert!(
+                stage
+                    .publish(&mut advisories, &mut usage, &mut timings)
+                    .is_err(),
+                "Product resolution must reject {label} operand `{operand}`"
+            );
+        }
+
+        // 4. Ambiguous unqualified mathematical export across two visible Product files is rejected.
+        let duplicate_file = "public let dup_def(): bool8 = true;\n";
+        let ambiguous_build = "\
+use a.omg as mod_a;
+use b.omg as mod_b;
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Package { name: \"cantor\" };
+    Build::export_mathematics::<dup_def>(builder);
+}
+";
+        let ambiguous_temp = write_temp_project(
+            "omega-export-math-ambig",
+            &[
+                ("build.omg", ambiguous_build),
+                ("a.omg", duplicate_file),
+                ("b.omg", duplicate_file),
+            ],
+        );
+        let ambig_opened = open_products(
+            ProjectInput::File(&ambiguous_temp.path().join("build.omg")),
+            &[profile],
+            true,
+            true,
+            &ambiguous_temp.path().join("out"),
+            Default::default(),
+        )
+        .expect("ambiguous Build::export_mathematics records selection for Product resolution");
+        let ambig_product = ambig_opened.select(profile).expect("selected product");
+        let ambig_stage = ambig_product
+            .product_stage(&[profile])
+            .expect("product stage");
+        let mut ambig_advisories = Vec::new();
+        let mut ambig_usage = source_compiler::DeclarationUsageAdvisories::default();
+        let mut ambig_timings = source_compiler::CompileTimings::default();
+        assert!(
+            ambig_stage
+                .publish(&mut ambig_advisories, &mut ambig_usage, &mut ambig_timings)
+                .is_err(),
+            "Product resolution must reject ambiguous unqualified mathematical export"
+        );
+
+        // 5. Spoofed user `export_mathematics` never registers a mathematical export.
+        let spoof_build = "\
+use spoof.omg as FakeBuild;
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Package { name: \"cantor\" };
+    |FakeBuild|::export_mathematics::<u64>(builder);
+}
+";
+        let spoof_helper = "\
+public machine export_mathematics<T>(builder: @mutable BuildPlan) {
+}
+";
+        let spoof_temp = write_temp_project(
+            "omega-export-math-spoof",
+            &[
+                ("build.omg", spoof_build),
+                ("spoof.omg", spoof_helper),
+                ("cantor.omg", cantor),
+            ],
+        );
+        let spoofed = open_products(
+            ProjectInput::File(&spoof_temp.path().join("build.omg")),
+            &[profile],
+            true,
+            true,
+            &spoof_temp.path().join("out"),
+            Default::default(),
+        )
+        .expect("user helper named export_mathematics compiles as ordinary Build helper");
+        let spoof_product = spoofed.select(profile).expect("selected product");
+        assert!(
+            spoof_product
+                .evaluated()
+                .configuration
+                .product_selection_requests
+                .iter()
+                .all(|selection| selection.request.operation != BuildOperation::MathematicsExport),
+            "spoofed user export_mathematics must never register a MathematicsExport selection"
+        );
+    }
 }

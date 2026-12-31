@@ -6,6 +6,7 @@ use {omega}/language/core/collections/slice.omg;
 
 use resolved_syntax_side_table.omg as side;
 use boundary_primitives.omg as primitives;
+use {compiler_foundation}/language-core/build_ops.omg;
 use {compiler_foundation}/language-core/bundled_files.omg as files;
 use {compiler_foundation}/language-core/intrinsics/sealed_intrinsics.omg as sealed;
 use source_selection.omg;
@@ -602,6 +603,10 @@ public machine test_wired_all_symbol_table_entrypoints()
     let bc_export: |side|::BuildCallResult = |symbol_table|::symt_build_call_from_member("export_provider");
     require_true(bc_export.found && bc_export.call_kind == |side|::BUILD_CALL_EXPORT_PROVIDER);
     require_true(|symbol_table|::symt_build_call_selection_operation(bc_export.call_kind).found);
+    let bc_math: |side|::BuildCallResult = |symbol_table|::symt_build_call_from_member("export_mathematics");
+    require_true(bc_math.found && bc_math.call_kind == |side|::BUILD_CALL_EXPORT_MATHEMATICS);
+    let math_sel_op: |build_ops|::BuildOperationResult = |symbol_table|::symt_build_call_selection_operation(bc_math.call_kind);
+    require_true(math_sel_op.found && math_sel_op.op == |build_ops|::BUILD_OP_MATHEMATICS_EXPORT);
     let bc_unsafe: |side|::BuildCallResult = |symbol_table|::symt_build_call_from_member("enable_unsafe");
     require_true(bc_unsafe.found && bc_unsafe.call_kind == |side|::BUILD_CALL_ENABLE_UNSAFE);
     require_true(|symbol_table|::symt_build_call_selection_operation(bc_unsafe.call_kind).found);

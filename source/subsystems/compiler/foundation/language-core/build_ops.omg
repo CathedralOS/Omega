@@ -95,7 +95,8 @@ public const BUILD_OP_CASE_DESCRIPTION: u8 = 15u8;
 public const BUILD_OP_SERVICE_DESCRIPTION: u8 = 16u8;
 public const BUILD_OP_ENABLE_UNSAFE: u8 = 17u8;
 public const BUILD_OP_PROVIDER_EXPORT: u8 = 18u8;
-public const BUILD_OP_CALL_TARGET_COUNT: u64 = 16u64;
+public const BUILD_OP_MATHEMATICS_EXPORT: u8 = 19u8;
+public const BUILD_OP_CALL_TARGET_COUNT: u64 = 17u64;
 
 public data BuildOperationResult [copy] {
     found: bool8;
@@ -133,6 +134,7 @@ public machine build_op_all_at(
         13u64 -> BuildOperationResult { found: true, op: BUILD_OP_NATIVE_BINDING },
         14u64 -> BuildOperationResult { found: true, op: BUILD_OP_NATIVE_EXPORT },
         15u64 -> BuildOperationResult { found: true, op: BUILD_OP_TEST_GROUP_REGISTRATION },
+        16u64 -> BuildOperationResult { found: true, op: BUILD_OP_MATHEMATICS_EXPORT },
         _ -> BuildOperationResult { found: false, op: 0u8 }
     }
 }
@@ -152,7 +154,7 @@ public machine build_op_selects_product_declarations(
 {
     operation == BUILD_OP_PROVIDER_SELECTION || operation == BUILD_OP_PROVIDER_EXPORT || operation == BUILD_OP_NATIVE_BINDING || operation == BUILD_OP_NATIVE_EXPORT
         || operation == BUILD_OP_SERVICE_EXCLUSION || operation == BUILD_OP_SERVICE_AUDIT || operation == BUILD_OP_BOUNDARY_ACCEPTANCE || operation == BUILD_OP_WIRE_COMPATIBILITY_REQUEST
-        || operation == BUILD_OP_REPRESENTATION_SELECTION || operation == BUILD_OP_TEST_GROUP_REGISTRATION
+        || operation == BUILD_OP_REPRESENTATION_SELECTION || operation == BUILD_OP_TEST_GROUP_REGISTRATION || operation == BUILD_OP_MATHEMATICS_EXPORT
 }
 
 public machine build_op_has_designated_operands(
@@ -189,6 +191,7 @@ public machine build_op_authored_spelling(
         16u8 -> "service",
         17u8 -> "enable_unsafe",
         18u8 -> "export_provider",
+        19u8 -> "export_mathematics",
         _ -> ""
     }
 }
@@ -215,6 +218,7 @@ public machine build_op_from_call_target(
         bytes_eq(target, "bind_native") -> BuildOperationResult { found: true, op: BUILD_OP_NATIVE_BINDING },
         bytes_eq(target, "export_native") -> BuildOperationResult { found: true, op: BUILD_OP_NATIVE_EXPORT },
         bytes_eq(target, "group") -> BuildOperationResult { found: true, op: BUILD_OP_TEST_GROUP_REGISTRATION },
+        bytes_eq(target, "export_mathematics") -> BuildOperationResult { found: true, op: BUILD_OP_MATHEMATICS_EXPORT },
         _ -> BuildOperationResult { found: false, op: 0u8 }
     };
     outcome
@@ -235,6 +239,7 @@ public const ROLE_FIELD: u8 = 9u8;
 public const ROLE_CASE: u8 = 10u8;
 public const ROLE_DOMAIN: u8 = 11u8;
 public const ROLE_CHECKED_MACHINE: u8 = 12u8;
+public const ROLE_MATHEMATICAL_DEFINITION: u8 = 13u8;
 
 public data ProductOperandRoleResult [copy] {
     found: bool8;
@@ -264,6 +269,7 @@ public machine build_op_product_operand_role(
             ProductOperandRoleResult { found: true, role: ROLE_DATA },
         position == 1u64 && operation == BUILD_OP_REPRESENTATION_SELECTION -> ProductOperandRoleResult { found: true, role: ROLE_REPRESENTATION },
         operation == BUILD_OP_WIRE_COMPATIBILITY_REQUEST && position >= 4u64 -> ProductOperandRoleResult { found: true, role: ROLE_WIRE_COMPATIBILITY_FACT },
+        position == 0u64 && operation == BUILD_OP_MATHEMATICS_EXPORT -> ProductOperandRoleResult { found: true, role: ROLE_MATHEMATICAL_DEFINITION },
         _ -> ProductOperandRoleResult { found: false, role: 0u8 }
     }
 }
@@ -275,7 +281,7 @@ public machine build_op_product_operand_count_valid(
     reaches none
 {
     transition {
-        operation == BUILD_OP_SERVICE_DESCRIPTION || operation == BUILD_OP_ENABLE_UNSAFE || operation == BUILD_OP_NATIVE_BINDING || operation == BUILD_OP_NATIVE_EXPORT || operation == BUILD_OP_PARAMETER_DESCRIPTION || operation == BUILD_OP_FIELD_DESCRIPTION || operation == BUILD_OP_CASE_DESCRIPTION || operation == BUILD_OP_SERVICE_EXCLUSION || operation == BUILD_OP_SERVICE_AUDIT || operation == BUILD_OP_BOUNDARY_ACCEPTANCE ->
+        operation == BUILD_OP_SERVICE_DESCRIPTION || operation == BUILD_OP_ENABLE_UNSAFE || operation == BUILD_OP_NATIVE_BINDING || operation == BUILD_OP_NATIVE_EXPORT || operation == BUILD_OP_PARAMETER_DESCRIPTION || operation == BUILD_OP_FIELD_DESCRIPTION || operation == BUILD_OP_CASE_DESCRIPTION || operation == BUILD_OP_SERVICE_EXCLUSION || operation == BUILD_OP_SERVICE_AUDIT || operation == BUILD_OP_BOUNDARY_ACCEPTANCE || operation == BUILD_OP_MATHEMATICS_EXPORT ->
             (count == 1u64),
         operation == BUILD_OP_PROVIDER_SELECTION || operation == BUILD_OP_PROVIDER_EXPORT || operation == BUILD_OP_REPRESENTATION_SELECTION -> (count == 2u64),
         operation == BUILD_OP_TEST_GROUP_REGISTRATION -> (count == 1u64 || count == 2u64),

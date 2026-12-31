@@ -35,6 +35,8 @@ pub enum BuildOperation {
     EnableUnsafe,
     /// Make a closed satisfaction available to consumers of this Product.
     ProviderExport,
+    /// Publish one public, transparent mathematical `let` definition in Psi (`Build::export_mathematics`).
+    MathematicsExport,
 }
 
 impl BuildOperation {
@@ -61,13 +63,14 @@ impl BuildOperation {
                 | Self::WireCompatibilityRequest
                 | Self::RepresentationSelection
                 | Self::TestGroupRegistration
+                | Self::MathematicsExport
         )
     }
 
     // @Note: excludes `ParameterDescription`, `FieldDescription`, and
     // `CaseDescription`, which are reached via `reflect::*` spellings rather
     // than bare Build call targets (matching `from_call_target`).
-    pub const ALL: [Self; 16] = [
+    pub const ALL: [Self; 17] = [
         Self::ProviderReadiness,
         Self::ServiceDescription,
         Self::EnableUnsafe,
@@ -84,6 +87,7 @@ impl BuildOperation {
         Self::NativeBinding,
         Self::NativeExport,
         Self::TestGroupRegistration,
+        Self::MathematicsExport,
     ];
 
     pub const fn authored_spelling(self) -> &'static str {
@@ -107,6 +111,7 @@ impl BuildOperation {
             Self::WireCompatibilityRequest => "require_wire_compatibility",
             Self::LogWriteLine => "write_line",
             Self::TestGroupRegistration => "group",
+            Self::MathematicsExport => "export_mathematics",
         }
     }
 
@@ -128,6 +133,7 @@ impl BuildOperation {
             "bind_native" => Self::NativeBinding,
             "export_native" => Self::NativeExport,
             "group" => Self::TestGroupRegistration,
+            "export_mathematics" => Self::MathematicsExport,
             _ => return None,
         })
     }
@@ -151,6 +157,8 @@ pub enum ProductOperandRole {
     /// A domain naming a qualification inside a static Product type argument.
     Domain,
     CheckedMachine,
+    /// A public, transparent mathematical `let` declaration (`Build::export_mathematics`).
+    MathematicalDefinition,
 }
 
 impl BuildOperation {
@@ -181,6 +189,7 @@ impl BuildOperation {
             }
             (Self::RepresentationSelection, 1) => Some(Role::Representation),
             (Self::WireCompatibilityRequest, 4..) => Some(Role::WireCompatibilityFact),
+            (Self::MathematicsExport, 0) => Some(Role::MathematicalDefinition),
             _ => None,
         }
     }
@@ -198,7 +207,10 @@ impl BuildOperation {
             | Self::ProviderExport
             | Self::ProviderReadiness
             | Self::RepresentationSelection => count == 2,
-            Self::ServiceExclusion | Self::ServiceAudit | Self::BoundaryAcceptance => count == 1,
+            Self::ServiceExclusion
+            | Self::ServiceAudit
+            | Self::BoundaryAcceptance
+            | Self::MathematicsExport => count == 1,
             Self::TestGroupRegistration => matches!(count, 1 | 2),
             Self::WireCompatibilityRequest => count >= 5,
             Self::OptimizationSelection | Self::OptimizationReportRequest | Self::LogWriteLine => {
@@ -228,7 +240,8 @@ impl BuildOperation {
             | Self::ServiceAudit
             | Self::BoundaryAcceptance
             | Self::WireCompatibilityRequest
-            | Self::RepresentationSelection => Some((Protocol::Select, 1)),
+            | Self::RepresentationSelection
+            | Self::MathematicsExport => Some((Protocol::Select, 1)),
             Self::OptimizationSelection
             | Self::OptimizationReportRequest
             | Self::LogWriteLine
@@ -316,5 +329,36 @@ impl BuildFacet {
             (Self::Optimizations, "emit_report") => BuildFacetMethod::EmitReport,
             _ => return None,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{BuildOperation, ProductOperandRole};
+    use crate::build_protocol::SelectionProtocolOperation;
+
+    #[test]
+    fn mathematics_export_operation_contract() {
+        let operation = BuildOperation::MathematicsExport;
+        assert_eq!(operation.authored_spelling(), "export_mathematics");
+        assert_eq!(
+            BuildOperation::from_call_target("export_mathematics"),
+            Some(operation)
+        );
+        assert!(operation.selects_product_declarations());
+        assert!(operation.has_designated_operands());
+        assert!(!operation.uses_tests_facet());
+        assert_eq!(
+            operation.product_operand_role(0),
+            Some(ProductOperandRole::MathematicalDefinition)
+        );
+        assert_eq!(operation.product_operand_role(1), None);
+        assert!(!operation.product_operand_count_valid(0));
+        assert!(operation.product_operand_count_valid(1));
+        assert!(!operation.product_operand_count_valid(2));
+        assert_eq!(
+            operation.product_recording_operation(),
+            Some((SelectionProtocolOperation::Select, 1))
+        );
     }
 }

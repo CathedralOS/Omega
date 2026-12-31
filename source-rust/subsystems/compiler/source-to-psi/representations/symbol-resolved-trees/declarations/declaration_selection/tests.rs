@@ -111,3 +111,62 @@ fn build_operation_spellings_reject_non_operations() {
         );
     }
 }
+
+#[test]
+fn mathematics_export_shape_accepts_unapplied_declaration_and_rejects_applications() {
+    let make_request =
+        |operands: Vec<super::ProductDeclarationOperand>| super::ProductDeclarationRequest {
+            source_span: source_span(1, 40),
+            operation: BuildOperation::MathematicsExport,
+            operands: operands.into(),
+        };
+    let bare = super::ProductDeclarationOperand {
+        path: Box::from("diagonal"),
+        source_span: source_span(25, 33),
+        application: None,
+    };
+    let qualified = super::ProductDeclarationOperand {
+        path: Box::from("|cantor|::diagonal"),
+        source_span: source_span(25, 43),
+        application: None,
+    };
+    assert_eq!(make_request(vec![bare.clone()]).validate_shape(), Ok(()));
+    assert_eq!(make_request(vec![qualified]).validate_shape(), Ok(()));
+
+    // Negative twins: wrong arity, applied generic graph, ordinary call spelling, nested member.
+    assert!(make_request(vec![]).validate_shape().is_err());
+    assert!(
+        make_request(vec![bare.clone(), bare])
+            .validate_shape()
+            .is_err()
+    );
+    let applied_generic = super::ProductDeclarationOperand {
+        path: Box::from("|cantor|::diagonal"),
+        source_span: source_span(25, 49),
+        application: Some(std::sync::Arc::new(
+            super::product_operands::ProductStaticOperandGraph::default(),
+        )),
+    };
+    assert!(
+        make_request(vec![applied_generic])
+            .validate_shape()
+            .is_err()
+    );
+    for malformed in [
+        "diagonal::<u0>",
+        "diagonal(x)",
+        "|cantor|::Outer::diagonal",
+        "||::diagonal",
+        "",
+    ] {
+        let operand = super::ProductDeclarationOperand {
+            path: Box::from(malformed),
+            source_span: source_span(25, 40),
+            application: None,
+        };
+        assert!(
+            make_request(vec![operand]).validate_shape().is_err(),
+            "expected `{malformed}` to fail shape validation"
+        );
+    }
+}

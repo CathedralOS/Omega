@@ -238,6 +238,7 @@ pub enum BuildCall {
     AuditService,
     AwaitProvider,
     ExportProvider,
+    ExportMathematics,
     Unsupported,
 }
 
@@ -259,6 +260,7 @@ impl BuildCall {
             "audit_service" => Self::AuditService,
             "await_provider" => Self::AwaitProvider,
             "export_provider" => Self::ExportProvider,
+            "export_mathematics" => Self::ExportMathematics,
             _ => return None,
         })
     }
@@ -277,6 +279,7 @@ impl BuildCall {
             Self::RequireWireCompatibility => Some(BuildOperation::WireCompatibilityRequest),
             Self::AwaitProvider => Some(BuildOperation::ProviderReadiness),
             Self::ExportProvider => Some(BuildOperation::ProviderExport),
+            Self::ExportMathematics => Some(BuildOperation::MathematicsExport),
             Self::Bind
             | Self::ExcludeCrash
             | Self::ExcludePhysicalAuthority

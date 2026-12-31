@@ -333,7 +333,8 @@ fn publication_rows(
                                 | BuildOperation::TestGroupRegistration
                                 | BuildOperation::ServiceDescription
                                 | BuildOperation::EnableUnsafe
-                                | BuildOperation::ProviderExport => {
+                                | BuildOperation::ProviderExport
+                                | BuildOperation::MathematicsExport => {
                                     return Err(refuse(
                                         "invalid Build description operation".into(),
                                     ));
@@ -518,7 +519,8 @@ fn publication_rows(
                                     BuildOperation::RepresentationSelection
                                     | BuildOperation::ServiceExclusion
                                     | BuildOperation::ServiceAudit
-                                    | BuildOperation::BoundaryAcceptance,
+                                    | BuildOperation::BoundaryAcceptance
+                                    | BuildOperation::MathematicsExport,
                                     Selection::Prepare | Selection::Select,
                                     None,
                                 )

@@ -956,9 +956,17 @@ impl TerminalBuildBindingAdapter {
                             targeted_provider_composition_mode(tail, provider_option, group)?;
                         (Some(target), Some(mode))
                     }
-                    (operation, Action::Select, []) if operation.selects_product_declarations() => {
-                        (None, None)
-                    }
+                    (
+                        BuildOperation::ProviderExport
+                        | BuildOperation::RepresentationSelection
+                        | BuildOperation::ServiceExclusion
+                        | BuildOperation::ServiceAudit
+                        | BuildOperation::BoundaryAcceptance
+                        | BuildOperation::WireCompatibilityRequest
+                        | BuildOperation::MathematicsExport,
+                        Action::Select,
+                        [],
+                    ) => (None, None),
                     _ => {
                         return Err(refuse(
                             "Product selection disagrees with its operation or evaluated operands",

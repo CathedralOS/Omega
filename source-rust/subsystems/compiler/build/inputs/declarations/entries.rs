@@ -96,7 +96,8 @@ impl CheckedEntrySchema {
                 | BuildOperation::CaseDescription
                 | BuildOperation::ServiceDescription
                 | BuildOperation::EnableUnsafe
-                | BuildOperation::ProviderExport => {}
+                | BuildOperation::ProviderExport
+                | BuildOperation::MathematicsExport => {}
             }
         }
         if policy == EntryPolicy::ArtifactOnly && binds_native {
@@ -186,5 +187,17 @@ mod tests {
             artifact_only: true,
         });
         assert!(CheckedEntrySchema::check(Some(&artifact), &[], selections, &[], &[]).is_err());
+
+        // `Build::export_mathematics` is allowed on packages, applications, and artifact-only builds,
+        // and rejected on interpreted successors.
+        Arc::make_mut(&mut selection.request).operation = BuildOperation::MathematicsExport;
+        let math_selections = std::slice::from_ref(&selection);
+        let package = BuildDeclaration::Package(PackageDeclaration {
+            name: ProjectName::parse("cantor").unwrap(),
+        });
+        assert!(CheckedEntrySchema::check(Some(&package), &[], math_selections, &[], &[]).is_ok());
+        assert!(CheckedEntrySchema::check(None, &[], math_selections, &[], &[]).is_ok());
+        assert!(CheckedEntrySchema::check(Some(&artifact), &[], math_selections, &[], &[]).is_ok());
+        assert!(CheckedEntrySchema::check_successor(&[], math_selections, &[]).is_err());
     }
 }
