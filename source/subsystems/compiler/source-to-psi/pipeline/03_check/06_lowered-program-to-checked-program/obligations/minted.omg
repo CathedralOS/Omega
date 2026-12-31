@@ -2226,6 +2226,9 @@ machine reverse_sweep_obligations_step(
     claimed_flags: @[u8],
     before_valid: @[u8],
     before_points: @[|lp_obl|::ProgramPoint],
+    inv_rows: @[|lp_edges|::InvocationRow],
+    inv_start: u64,
+    inv_len: u64,
     obl_start: u64,
     machine_inst_base: u64,
     cursor: u64,
@@ -2259,6 +2262,47 @@ machine reverse_sweep_obligations_step(
                         }
                     }
                 },
+                row.kind == |lp_obl|::OBL_RANK_COMPARISON ->
+                    match claimed_flags[cursor] != 0u8 {
+                        true -> verdict_ok(machine_id, counters),
+                        false ->
+                            match row.aux_id != 0u64 && row.secondary_id > 0u64 {
+                                false -> verdict_refused(MINTED_ERR_UNCLAIMED_OBLIGATION, machine_id, row.primary_id, obl_id),
+                                true -> {
+                                    let inv_idx: u64 = row.secondary_id - 1u64;
+                                    match inv_idx >= inv_start && inv_idx - inv_start < inv_len && inv_idx < inv_rows.length {
+                                        false -> verdict_refused(MINTED_ERR_OBLIGATION_MISMATCH, machine_id, row.primary_id, obl_id),
+                                        true -> {
+                                            let inv_row: |lp_edges|::InvocationRow = inv_rows[inv_idx];
+                                            match inv_row.site_operation != 0u32 {
+                                                true -> {
+                                                    let op_ok: bool8 = ((inv_row.site_operation as u64) - 1u64) >= machine_inst_base;
+                                                    match op_ok {
+                                                        false -> verdict_refused(MINTED_ERR_OBLIGATION_MISMATCH, machine_id, row.primary_id, obl_id),
+                                                        true -> {
+                                                            let local_idx: u64 = ((inv_row.site_operation as u64) - 1u64) - machine_inst_base;
+                                                            match local_idx < before_valid.length && local_idx < before_points.length && before_valid[local_idx] != 0u8 {
+                                                                false -> verdict_refused(MINTED_ERR_OBLIGATION_MISMATCH, machine_id, row.primary_id, obl_id),
+                                                                true ->
+                                                                    match program_point_eq(row.created_at, before_points[local_idx]) {
+                                                                        true -> verdict_ok(machine_id, counters),
+                                                                        false -> verdict_refused(MINTED_ERR_POINT_MISMATCH, machine_id, row.primary_id, obl_id)
+                                                                    }
+                                                            }
+                                                        }
+                                                    }
+                                                },
+                                                false ->
+                                                    match inv_row.site_block != 0u32 && (row.created_at.kind == |lp_obl|::PT_BLOCK_ENTRY || row.created_at.kind == |lp_obl|::PT_AFTER_OPERATION) {
+                                                        true -> verdict_ok(machine_id, counters),
+                                                        false -> verdict_refused(MINTED_ERR_POINT_MISMATCH, machine_id, row.primary_id, obl_id)
+                                                    }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    },
                 is_minted_claimed_kind(row.kind) ->
                     match claimed_flags[cursor] != 0u8 {
                         true -> verdict_ok(machine_id, counters),
@@ -2276,6 +2320,9 @@ machine reverse_sweep_obligations_step(
                         claimed_flags,
                         before_valid,
                         before_points,
+                        inv_rows,
+                        inv_start,
+                        inv_len,
                         obl_start,
                         machine_inst_base,
                         cursor + 1u64,
@@ -2546,6 +2593,9 @@ public machine verify_minted_machine(
                                                                 claimed_obl_ro,
                                                                 |dynamic_buffer|::as_slice::<u8>(@scratch.before_op_valid),
                                                                 |dynamic_buffer|::as_slice::<|lp_obl|::ProgramPoint>(@scratch.before_op_points),
+                                                                inv_rows,
+                                                                inv_start,
+                                                                inv_len,
                                                                 obl_start,
                                                                 machine_inst_base,
                                                                 0u64,

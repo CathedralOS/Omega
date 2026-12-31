@@ -34,7 +34,7 @@ use {stage06_proof_floats}/symbolic_adapter.omg as flt_adapt;
 use {stage06_proof_ordering}/premise_order.omg as ord_po;
 use {stage06_proof_prove}/prover.omg;
 use {stage06_proof_search}/fact_tables.omg as search_tables;
-use {stage06_proof_search}/splitting.omg as splitting;
+use {stage06_proof_search}/splitting.omg;
 use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 use assembly_obligations.omg as asm_obl;
@@ -496,10 +496,7 @@ public machine build_obligation_goal_symbolic(
                 false ->
                     match row.kind == |lp_obl|::OBL_IRREFUTABLE_CASE {
                         true ->
-                            match inputs.explicit_goal_prop_id != |sa|::SYMBOLIC_NONE && |sa|::symbolic_arena_get_prop(
-                                    @$arena,
-                                    inputs.explicit_goal_prop_id
-                                ).found {
+                            match inputs.explicit_goal_prop_id != |sa|::SYMBOLIC_NONE && |sa|::symbolic_arena_get_prop(@$arena, inputs.explicit_goal_prop_id).found {
                                 true -> GoalBuildOutcome {
                                         status: GOAL_BUILD_OK,
                                         goal_prop_id: inputs.explicit_goal_prop_id,
@@ -513,11 +510,7 @@ public machine build_obligation_goal_symbolic(
                                                 detail_code: row.kind
                                             },
                                         false -> {
-                                            let case_prop: u32 = |sa|::symbolic_arena_intern_case_membership(
-                                                arena,
-                                                inputs.case_subject_id,
-                                                row.secondary_id
-                                            );
+                                            let case_prop: u32 = |sa|::symbolic_arena_intern_case_membership(arena, inputs.case_subject_id, row.secondary_id);
                                             match case_prop != |sa|::SYMBOLIC_NONE {
                                                 true -> GoalBuildOutcome {
                                                         status: GOAL_BUILD_OK,
@@ -543,12 +536,7 @@ public machine build_obligation_goal_symbolic(
                                                 detail_code: row.kind
                                             },
                                         false -> {
-                                            let zero_term: u32 = |sa|::symbolic_arena_intern_scalar_int(
-                                                arena,
-                                                inputs.int_type_id,
-                                                0u64,
-                                                false
-                                            );
+                                            let zero_term: u32 = |sa|::symbolic_arena_intern_scalar_int(arena, inputs.int_type_id, 0u64, false);
                                             let pos_prop: u32 = |sa|::symbolic_arena_intern_scalar_relation(
                                                 arena,
                                                 |sa|::PROP_NODE_LESS_THAN,
@@ -603,8 +591,10 @@ public machine build_obligation_goal_symbolic(
                                         false ->
                                             match row.kind == |lp_obl|::OBL_THEOREM_REQUIREMENT || row.kind == |lp_obl|::OBL_CALL_REQUIREMENT {
                                                 true ->
-                                                    match inputs.explicit_goal_prop_id != |sa|::SYMBOLIC_NONE
-                                                            && |sa|::symbolic_arena_get_prop(@$arena, inputs.explicit_goal_prop_id).found {
+                                                    match inputs.explicit_goal_prop_id != |sa|::SYMBOLIC_NONE && |sa|::symbolic_arena_get_prop(
+                                                            @$arena,
+                                                            inputs.explicit_goal_prop_id
+                                                        ).found {
                                                         true ->
                                                             GoalBuildOutcome {
                                                                 status: GOAL_BUILD_OK,
@@ -743,23 +733,44 @@ public machine build_obligation_goal_symbolic(
                                                                         },
                                                                         false ->
                                                                             match row.kind == |lp_obl|::OBL_DATA_DOMAIN {
-                                                                                true -> {
-                                                                                    let pred_prop: u32 = match inputs.clause_prop_id != |sa|::SYMBOLIC_NONE {
-                                                                                        true -> inputs.clause_prop_id,
-                                                                                        false ->
-                                                                                            find_domain_predicate_prop(
-                                                                                                |dynamic_buffer|::as_slice::<|sym_tables|::DomainPredicateRow>(@catalog.domain_predicates),
-                                                                                                (row.secondary_id & 4294967295u64) as u32,
-                                                                                                0u64
+                                                                                true ->
+                                                                                    match inputs.explicit_goal_prop_id != |sa|::SYMBOLIC_NONE {
+                                                                                        true ->
+                                                                                            match |sa|::symbolic_arena_get_prop(
+                                                                                                    @$arena,
+                                                                                                    inputs.explicit_goal_prop_id
+                                                                                                ).found {
+                                                                                                true ->
+                                                                                                    GoalBuildOutcome {
+                                                                                                        status: GOAL_BUILD_OK,
+                                                                                                        goal_prop_id: inputs.explicit_goal_prop_id,
+                                                                                                        detail_code: 0u8
+                                                                                                    },
+                                                                                                false ->
+                                                                                                    GoalBuildOutcome {
+                                                                                                        status: GOAL_BUILD_ERR_MISSING_CONTRACT,
+                                                                                                        goal_prop_id: 0u32,
+                                                                                                        detail_code: row.kind
+                                                                                                    }
+                                                                                            },
+                                                                                        false -> {
+                                                                                            let pred_prop: u32 = match inputs.clause_prop_id != |sa|::SYMBOLIC_NONE {
+                                                                                                true -> inputs.clause_prop_id,
+                                                                                                false ->
+                                                                                                    find_domain_predicate_prop(
+                                                                                                        |dynamic_buffer|::as_slice::<|sym_tables|::DomainPredicateRow>(@catalog.domain_predicates),
+                                                                                                        (row.secondary_id & 4294967295u64) as u32,
+                                                                                                        0u64
+                                                                                                    )
+                                                                                            };
+                                                                                            resolve_substituted_goal_prop(
+                                                                                                arena,
+                                                                                                pred_prop,
+                                                                                                false,
+                                                                                                subst_bindings
                                                                                             )
-                                                                                    };
-                                                                                    resolve_substituted_goal_prop(
-                                                                                        arena,
-                                                                                        pred_prop,
-                                                                                        false,
-                                                                                        subst_bindings
-                                                                                    )
-                                                                                },
+                                                                                        }
+                                                                                    },
                                                                                 false ->
                                                                                     match row.kind == |lp_obl|::OBL_ARRIVAL_INVARIANT {
                                                                                         true ->
@@ -3792,12 +3803,7 @@ public machine discharge_goal_symbolic(
                 detail_id: target.goal_prop_id
             },
         false -> {
-            let concrete: u8 = |verify|::check_concrete_proposition_symbolic(
-                @$arena,
-                values,
-                target.goal_prop_id,
-                @mutable discharge_scratch.worklist_u64
-            );
+            let concrete: u8 = |verify|::check_concrete_proposition_symbolic(@$arena, values, target.goal_prop_id, @mutable discharge_scratch.worklist_u64);
             match concrete != |verify|::VERIFY_OK {
                 true -> {
                     let err_status: u8 = match concrete == |verify|::VERIFY_ERR_RIGID_VALUE {
@@ -3875,7 +3881,19 @@ public machine discharge_goal_symbolic(
                                             )
                                         },
                                         false ->
-                                            discharge_live_goal(target, graph, knowledge, values, invocations, arena, catalog, prover_pool, verify_scratch, ledger_batch, discharge_scratch)
+                                            discharge_live_goal(
+                                                target,
+                                                graph,
+                                                knowledge,
+                                                values,
+                                                invocations,
+                                                arena,
+                                                catalog,
+                                                prover_pool,
+                                                verify_scratch,
+                                                ledger_batch,
+                                                discharge_scratch
+                                            )
                                     }
                                 }
                             }
@@ -3938,14 +3956,7 @@ public machine discharge_goal_symbolic(
 
                 // Step 5A: Specialized `PROP_NODE_CASE`.
                 let case_dec: u8 = match goal_lookup.found && goal_lookup.node.kind == |sa|::PROP_NODE_CASE {
-                    true ->
-                        decide_case_goal_symbolic(
-                            @$prop_arena,
-                            goal_target.goal_prop_id,
-                            assumptions_slice,
-                            axioms_slice,
-                            @mutable d_scratch.worklist_u32
-                        ),
+                    true -> decide_case_goal_symbolic(@$prop_arena, goal_target.goal_prop_id, assumptions_slice, axioms_slice, @mutable d_scratch.worklist_u32),
                     false -> DECIDE_UNPROVED
                 };
                 match case_dec == DECIDE_PROVED {
@@ -4050,8 +4061,10 @@ public machine discharge_goal_symbolic(
                 true -> true,
                 false -> {
                     let synth_row: u32 = ((1000000000u64 +| cursor) & 4294967295u64) as u32;
-                    let pushed: bool8 = |dynamic_buffer|::push_in_place::<u32>(out_rows, synth_row)
-                        && |dynamic_buffer|::push_in_place::<u32>(out_props, extra[cursor]);
+                    let pushed: bool8 = |dynamic_buffer|::push_in_place::<u32>(out_rows, synth_row) && |dynamic_buffer|::push_in_place::<u32>(
+                        out_props,
+                        extra[cursor]
+                    );
                     match pushed {
                         false -> false,
                         true -> append_extra_axioms(extra, out_rows, out_props, cursor + 1u64)
@@ -4213,22 +4226,81 @@ public machine discharge_goal_symbolic(
                                                     detail_id: 0u32
                                                 },
                                             false -> {
-                                                let beyond_floor: bool8 = match d_scratch.floor_only && d_scratch.enable_search {
-                                                    false -> false,
-                                                    true -> {
-                                                        mutable full_opts: |splitting|::SearchOptions = |splitting|::default_options();
-                                                        full_opts.mode = |search_tables|::MODE_FULL;
-                                                        let empty_shape2: [u64; 0] = [];
-                                                        let f_res: |splitting|::SearchResult = |splitting|::symbolic_prove_under(
-                                                            prop_arena,
-                                                            @mutable d_scratch.search_scratch,
-                                                            assumptions_slice,
-                                                            axioms_slice,
-                                                            goal_target.goal_prop_id,
-                                                            full_opts,
-                                                            @empty_shape2[..]
-                                                        );
-                                                        f_res.valid && f_res.proved
+                                                let beyond_floor: bool8 = match !d_scratch.floor_only {
+                                                    true -> false,
+                                                    false -> {
+                                                        let bf_trail: bool8 = match |prover|::prover_begin_machine(
+                                                                @mutable d_scratch.escalation_pool,
+                                                                val_cnt,
+                                                                prop_cnt,
+                                                                term_cnt
+                                                            ) && load_hyps_into_prover(
+                                                                @mutable d_scratch.escalation_pool,
+                                                                @$prop_arena,
+                                                                |dynamic_buffer|::as_slice::<u32>(@v_scratch.hypotheses.assumption_rows),
+                                                                assumptions_slice,
+                                                                false,
+                                                                0u64
+                                                            ) && load_hyps_into_prover(
+                                                                @mutable d_scratch.escalation_pool,
+                                                                @$prop_arena,
+                                                                |dynamic_buffer|::as_slice::<u32>(@v_scratch.hypotheses.axiom_rows),
+                                                                axioms_slice,
+                                                                true,
+                                                                0u64
+                                                            ) {
+                                                            false -> false,
+                                                            true -> {
+                                                                let bf_p: |prover|::ProverOutcome = |prover|::prover_discharge_goal(
+                                                                    @mutable d_scratch.escalation_pool,
+                                                                    @$prop_arena,
+                                                                    goal_target.obligation_id,
+                                                                    goal_target.goal_prop_id,
+                                                                    true
+                                                                );
+                                                                match bf_p.status == |prover|::PROVE_STATUS_PROVED_TRAIL || bf_p.status == |prover|::PROVE_STATUS_PROVED_EXACT
+                                                                        || bf_p.status == |prover|::PROVE_STATUS_PROVED_ESCALATED {
+                                                                    false -> false,
+                                                                    true ->
+                                                                        |verify|::verify_trail_batch_online(
+                                                                            @$prop_arena,
+                                                                            @mutable d_scratch.escalation_pool.batch
+                                                                        ).status == |verify|::VERIFY_OK
+                                                                }
+                                                            }
+                                                        };
+                                                        match bf_trail {
+                                                            true -> true,
+                                                            false ->
+                                                                match try_order_kernel_escalation(
+                                                                        @$prop_arena,
+                                                                        goal_target.goal_prop_id,
+                                                                        assumptions_slice,
+                                                                        axioms_slice,
+                                                                        @mutable d_scratch.ord_scratch
+                                                                    ) {
+                                                                    true -> true,
+                                                                    false ->
+                                                                        match !d_scratch.enable_search {
+                                                                            true -> false,
+                                                                            false -> {
+                                                                                mutable full_opts: |splitting|::SearchOptions = |splitting|::default_options();
+                                                                                full_opts.mode = |search_tables|::MODE_FULL;
+                                                                                let empty_shape2: [u64; 0] = [];
+                                                                                let f_res: |splitting|::SearchResult = |splitting|::symbolic_prove_under(
+                                                                                    prop_arena,
+                                                                                    @mutable d_scratch.search_scratch,
+                                                                                    assumptions_slice,
+                                                                                    axioms_slice,
+                                                                                    goal_target.goal_prop_id,
+                                                                                    full_opts,
+                                                                                    @empty_shape2[..]
+                                                                                );
+                                                                                f_res.valid && f_res.proved
+                                                                            }
+                                                                        }
+                                                                }
+                                                        }
                                                     }
                                                 };
                                                 DischargeOutcome {
