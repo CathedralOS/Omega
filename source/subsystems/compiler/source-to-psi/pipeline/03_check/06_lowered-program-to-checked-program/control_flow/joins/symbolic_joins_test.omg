@@ -1330,3 +1330,189 @@ public machine test_structural_disj_subsumption_and_multi_level_congruence_twins
         }
     };
 }
+
+public machine test_egraph_congruence_closure_and_bottom_up_nested_twins()
+    satisfies SymbolicJoinsTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |sa|::symbolic_arena_create() {
+        |sa|::SymbolicPropArenaCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |sa|::SymbolicPropArenaCreateOutcome::Ok { arena as arena_init } -> {
+            mutable arena: |sa|::SymbolicPropArena = move arena_init;
+            let int_u64: u32 = |sa|::symbolic_arena_intern_int_type(
+                @mutable arena,
+                |sa|::IntTypeRow {
+                    carrier: |lp_val|::INT_CARRIER_FIXED,
+                    sign: |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED,
+                    bits: 64u16
+                }
+            );
+            let scalar_u64: u32 = |sa|::symbolic_arena_intern_scalar_type(
+                @mutable arena,
+                |sa|::ScalarTypeRow {
+                    kind: |lp_val|::SCALAR_TYPE_INTEGER,
+                    int_carrier: |lp_val|::INT_CARRIER_FIXED,
+                    int_sign: |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED,
+                    float_format: |lp_val|::IEEE_FMT_NONE,
+                    int_bits: 64u16,
+                    callable_contract_id: 0u64
+                }
+            );
+            let scalar_bool: u32 = |sa|::symbolic_arena_intern_scalar_type(
+                @mutable arena,
+                |sa|::ScalarTypeRow {
+                    kind: |lp_val|::SCALAR_TYPE_BOOLEAN,
+                    int_carrier: |lp_val|::INT_CARRIER_FIXED,
+                    int_sign: |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED,
+                    float_format: |lp_val|::IEEE_FMT_NONE,
+                    int_bits: 0u16,
+                    callable_contract_id: 0u64
+                }
+            );
+
+            let t_pos: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 10u32, scalar_u64);
+            let t_pos_copy: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 11u32, scalar_u64);
+            let t_written: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 12u32, scalar_u64);
+            let t_written_copy: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 13u32, scalar_u64);
+            let t_limit: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 14u32, scalar_u64);
+            let t_limit_copy: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 15u32, scalar_u64);
+            let t_rem: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 16u32, scalar_u64);
+            let t_sum1: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 17u32, scalar_u64);
+            let t_sum2: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 18u32, scalar_u64);
+            let t_diff1: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 19u32, scalar_u64);
+            let t_rem_diff: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 20u32, scalar_u64);
+            let t_eq_flag: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 21u32, scalar_bool);
+            let t_false: u32 = |sa|::symbolic_arena_intern_scalar_bool(@mutable arena, false);
+
+            // Two distinct EXACT_ADD terms both present in premises (`add_canon` and `add_alias`).
+            let add_canon: u32 = |sa|::symbolic_arena_intern_scalar_binary(@mutable arena, |st|::SCALAR_KIND_EXACT_ADD, t_pos, t_written, int_u64);
+            let add_alias: u32 = |sa|::symbolic_arena_intern_scalar_binary(@mutable arena, |st|::SCALAR_KIND_EXACT_ADD, t_pos_copy, t_written_copy, int_u64);
+            let sub_rem: u32 = |sa|::symbolic_arena_intern_scalar_binary(@mutable arena, |st|::SCALAR_KIND_EXACT_SUBTRACT, t_rem, t_written, int_u64);
+            let sub_alias: u32 = |sa|::symbolic_arena_intern_scalar_binary(@mutable arena, |st|::SCALAR_KIND_EXACT_SUBTRACT, t_limit_copy, t_sum2, int_u64);
+            let eq_alias: u32 = |sa|::symbolic_arena_intern_scalar_binary(@mutable arena, |st|::SCALAR_KIND_INTEGER_EQUAL, t_rem_diff, t_diff1, int_u64);
+
+            // Fresh 2-level nested goal terms NOT in premise nodes:
+            // `sub_canon = EXACT_SUBTRACT(limit, EXACT_ADD(pos, written))`
+            // `eq_canon  = INTEGER_EQUAL(EXACT_SUBTRACT(rem, written), sub_canon)`
+            let sub_canon: u32 = |sa|::symbolic_arena_intern_scalar_binary(@mutable arena, |st|::SCALAR_KIND_EXACT_SUBTRACT, t_limit, add_canon, int_u64);
+            let eq_canon: u32 = |sa|::symbolic_arena_intern_scalar_binary(@mutable arena, |st|::SCALAR_KIND_INTEGER_EQUAL, sub_rem, sub_canon, int_u64);
+            // Non-commutative flipped subtraction (MUST NOT match `sub_alias`!).
+            let sub_flipped: u32 = |sa|::symbolic_arena_intern_scalar_binary(@mutable arena, |st|::SCALAR_KIND_EXACT_SUBTRACT, add_canon, t_limit, int_u64);
+            // Wrong-operator term (`EXACT_SUBTRACT` instead of `EXACT_ADD`, MUST NOT match `add_alias`!).
+            let sub_pos_written: u32 = |sa|::symbolic_arena_intern_scalar_binary(@mutable arena, |st|::SCALAR_KIND_EXACT_SUBTRACT, t_pos, t_written, int_u64);
+
+            let p_pos_eq: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_EQUAL, t_pos_copy, t_pos);
+            let p_written_eq: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_EQUAL, t_written_copy, t_written);
+            let p_limit_eq: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_EQUAL, t_limit_copy, t_limit);
+            let p_sum1_def: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_EQUAL, t_sum1, add_canon);
+            let p_sum2_def: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_EQUAL, t_sum2, add_alias);
+            let p_sum1_le: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_OR_EQUAL, t_sum1, t_limit);
+            let p_diff1_def: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_EQUAL, t_diff1, sub_alias);
+            let p_rem_diff_def: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_EQUAL, t_rem_diff, sub_rem);
+            let p_eq_flag_def: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_EQUAL, t_eq_flag, eq_alias);
+            let p_eq_flag_false: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_EQUAL, t_eq_flag, t_false);
+            let p_lt_lr: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_THAN, t_rem_diff, t_diff1);
+            let p_lt_rl: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_THAN, t_diff1, t_rem_diff);
+            let p_ne_pair: [u32; 2] = [p_lt_lr, p_lt_rl];
+            let p_rem_ne_diff: u32 = |sa|::symbolic_arena_intern_disjunction(@mutable arena, @p_ne_pair[..]);
+
+            // Positive goal:
+            //   1. `sum2 == EXACT_ADD(pos, written)` (merges two compound nodes already in state.nodes)
+            //   2. `sum2 <= limit` (order propagation across congruence-merged equality)
+            //   3. `INTEGER_EQUAL(sub_rem, EXACT_SUBTRACT(limit, add_canon)) == false` (depth-2 bottom-up lookup)
+            //   4. `sub_rem < sub_canon || sub_canon < sub_rem` (trichotomy inequality over resolved compound term)
+            let g_sum2_eq: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_EQUAL, t_sum2, add_canon);
+            let g_sum2_le: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_OR_EQUAL, t_sum2, t_limit);
+            let g_eq_false: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_EQUAL, eq_canon, t_false);
+            let g_lt_lr: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_THAN, sub_rem, sub_canon);
+            let g_lt_rl: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_THAN, sub_canon, sub_rem);
+            let g_ne_pair: [u32; 2] = [g_lt_lr, g_lt_rl];
+            let g_ne_canon: u32 = |sa|::symbolic_arena_intern_disjunction(@mutable arena, @g_ne_pair[..]);
+            let g_pos_parts: [u32; 4] = [g_sum2_eq, g_sum2_le, g_eq_false, g_ne_canon];
+            let goal_pos: u32 = |sa|::symbolic_arena_intern_conjunction(@mutable arena, @g_pos_parts[..]);
+
+            // Negative twin B: non-commutative subtraction flip MUST refuse.
+            let g_bad_flip: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_EQUAL, t_diff1, sub_flipped);
+            // Negative twin C: wrong scalar operator (`EXACT_SUBTRACT` vs `EXACT_ADD`) MUST refuse.
+            let g_bad_op: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_EQUAL, t_sum2, sub_pos_written);
+
+            match |sj|::dominance_row_index_create() {
+                |sj|::DominanceRowIndexCreateOutcome::Failed -> {
+                    |sa|::symbolic_arena_release(move arena);
+                    crash Trap;
+                },
+                |sj|::DominanceRowIndexCreateOutcome::Ok { index as dom_init } -> {
+                    mutable dom: |sj|::DominanceRowIndex = move dom_init;
+                    require_ok(|sj|::dominance_row_index_init(@mutable dom, 4u64));
+                    // Block 2 (slot 1): full congruence premises.
+                    require_ok(|sj|::dominance_row_index_push_block_fact(@mutable dom, 1u64, p_pos_eq));
+                    require_ok(|sj|::dominance_row_index_push_block_fact(@mutable dom, 1u64, p_written_eq));
+                    require_ok(|sj|::dominance_row_index_push_block_fact(@mutable dom, 1u64, p_limit_eq));
+                    require_ok(|sj|::dominance_row_index_push_block_fact(@mutable dom, 1u64, p_sum1_def));
+                    require_ok(|sj|::dominance_row_index_push_block_fact(@mutable dom, 1u64, p_sum2_def));
+                    require_ok(|sj|::dominance_row_index_push_block_fact(@mutable dom, 1u64, p_sum1_le));
+                    require_ok(|sj|::dominance_row_index_push_block_fact(@mutable dom, 1u64, p_diff1_def));
+                    require_ok(|sj|::dominance_row_index_push_block_fact(@mutable dom, 1u64, p_rem_diff_def));
+                    require_ok(|sj|::dominance_row_index_push_block_fact(@mutable dom, 1u64, p_eq_flag_def));
+                    require_ok(|sj|::dominance_row_index_push_block_fact(@mutable dom, 1u64, p_eq_flag_false));
+                    require_ok(|sj|::dominance_row_index_push_block_fact(@mutable dom, 1u64, p_rem_ne_diff));
+
+                    // Block 3 (slot 2): missing `pos_copy == pos` -> MUST refuse `sum2 == add_canon`!
+                    require_ok(|sj|::dominance_row_index_push_block_fact(@mutable dom, 2u64, p_written_eq));
+                    require_ok(|sj|::dominance_row_index_push_block_fact(@mutable dom, 2u64, p_limit_eq));
+                    require_ok(|sj|::dominance_row_index_push_block_fact(@mutable dom, 2u64, p_sum1_def));
+                    require_ok(|sj|::dominance_row_index_push_block_fact(@mutable dom, 2u64, p_sum2_def));
+                    require_ok(|sj|::dominance_row_index_push_block_fact(@mutable dom, 2u64, p_sum1_le));
+                    require_ok(|sj|::dominance_row_index_push_block_fact(@mutable dom, 2u64, p_diff1_def));
+                    require_ok(|sj|::dominance_row_index_push_block_fact(@mutable dom, 2u64, p_rem_diff_def));
+                    require_ok(|sj|::dominance_row_index_push_block_fact(@mutable dom, 2u64, p_eq_flag_def));
+                    require_ok(|sj|::dominance_row_index_push_block_fact(@mutable dom, 2u64, p_eq_flag_false));
+                    require_ok(|sj|::dominance_row_index_push_block_fact(@mutable dom, 2u64, p_rem_ne_diff));
+
+                    let idom: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+                    let allowed: [u32; 6] = [10u32, 12u32, 14u32, 16u32, 18u32, 19u32];
+                    let empty_substs: [|sj|::ParamSubstitutionRow; 0] = [];
+
+                    match |sj|::join_plan_create() {
+                        |sj|::JoinPlanCreateOutcome::Failed -> {
+                            |sj|::dominance_row_index_release(move dom);
+                            |sa|::symbolic_arena_release(move arena);
+                            crash Trap;
+                        },
+                        |sj|::JoinPlanCreateOutcome::Ok { plan as plan_init } -> {
+                            mutable plan: |sj|::JoinPlan = move plan_init;
+                            require_ok(|sj|::join_plan_add_block(@mutable plan, 4u32, true, goal_pos, @allowed[..]));
+                            require_ok(|sj|::join_plan_add_arrival(@mutable plan, 1u32, 2u32, 4u32, 1u32, @empty_substs[..]));
+                            require_ok(|sj|::join_plan_prepare_and_infer(@mutable arena, @mutable plan, @dom, @idom[..], |sj|::DEFAULT_INFERRED_ATOM_BUDGET) == |sj|::JOIN_OK);
+                            let pos_res: |sj|::JoinCheckOutcome = |sj|::check_joins_fixed_point(@mutable arena, @mutable plan, @dom, @idom[..]);
+                            require_ok(pos_res.ok && pos_res.status == |sj|::JOIN_OK && pos_res.weakened_steps == 0u32);
+
+                            // Negative twin B: non-commutative subtraction operand swap MUST refuse.
+                            require_ok(|sj|::block_predicates_record_authored(@mutable plan.predicates, 4u32, g_bad_flip, 0u32));
+                            let neg_flip: |sj|::JoinCheckOutcome = |sj|::check_joins_fixed_point(@mutable arena, @mutable plan, @dom, @idom[..]);
+                            require_ok(!neg_flip.ok && neg_flip.status == |sj|::JOIN_ERR_UNPROVED_AUTHORED && neg_flip.failed_edge_id == 1u32);
+
+                            // Negative twin C: mismatched operator (`EXACT_SUBTRACT` vs `EXACT_ADD`) MUST refuse.
+                            require_ok(|sj|::block_predicates_record_authored(@mutable plan.predicates, 4u32, g_bad_op, 0u32));
+                            let neg_op: |sj|::JoinCheckOutcome = |sj|::check_joins_fixed_point(@mutable arena, @mutable plan, @dom, @idom[..]);
+                            require_ok(!neg_op.ok && neg_op.status == |sj|::JOIN_ERR_UNPROVED_AUTHORED && neg_op.failed_edge_id == 1u32);
+
+                            // Negative twin A: missing `pos_copy == pos` on arrival edge 2 MUST refuse `goal_pos`.
+                            require_ok(|sj|::block_predicates_record_authored(@mutable plan.predicates, 4u32, goal_pos, 0u32));
+                            require_ok(|sj|::join_plan_add_arrival(@mutable plan, 2u32, 3u32, 4u32, 2u32, @empty_substs[..]));
+                            let neg_missing: |sj|::JoinCheckOutcome = |sj|::check_joins_fixed_point(@mutable arena, @mutable plan, @dom, @idom[..]);
+                            require_ok(!neg_missing.ok && neg_missing.status == |sj|::JOIN_ERR_UNPROVED_AUTHORED && neg_missing.failed_edge_id == 2u32);
+
+                            |sj|::join_plan_release(move plan);
+                        }
+                    };
+                    |sj|::dominance_row_index_release(move dom);
+                }
+            };
+            |sa|::symbolic_arena_release(move arena);
+        }
+    };
+}

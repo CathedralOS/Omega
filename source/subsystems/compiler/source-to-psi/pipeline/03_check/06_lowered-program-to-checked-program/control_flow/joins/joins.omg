@@ -5471,6 +5471,303 @@ machine join_uf_compress_step(
     outcome
 }
 
+data JoinCompoundNode [copy] {
+    node_idx: u32;
+    term_id: u32;
+    a_term: u32;
+    b_term: u32;
+    a_idx: u32;
+    b_idx: u32;
+    aux: u32;
+    flags: u16;
+    kind: u8;
+    type_tag: u8;
+    is_binary: bool8;
+    is_commutative: bool8;
+}
+
+machine join_collect_compound_nodes_step(
+    arena: @|sa|::SymbolicPropArena,
+    nodes: @[u32],
+    cursor: u64,
+    out_compounds: @mutable |dynamic_buffer|::DynamicBuffer<JoinCompoundNode>
+) -> bool8
+    requires cursor <= nodes.length
+    terminates by nodes.length - cursor
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match cursor >= nodes.length {
+        true -> true,
+        false -> {
+            let term_id: u32 = nodes[cursor];
+            let sl: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, term_id);
+            let pushed: bool8 = match sl.found {
+                false -> true,
+                true -> {
+                    let node: |sa|::ScalarTermNode = sl.node;
+                    let is_unary: bool8 = is_unary_scalar_for_scope(node.kind);
+                    let is_binary: bool8 = is_binary_scalar_for_scope(node.kind);
+                    match !is_unary && !is_binary {
+                        true -> true,
+                        false -> {
+                            let a_pos: u64 = join_find_node_index(nodes, node.a, 0u64);
+                            let a_idx: u32 = match a_pos < nodes.length {
+                                true -> clamp_u64_to_u32(a_pos),
+                                false -> NO_ROW_U32
+                            };
+                            let b_pos: u64 = match is_binary {
+                                true -> join_find_node_index(nodes, node.b, 0u64),
+                                false -> nodes.length
+                            };
+                            let b_idx: u32 = match is_binary && b_pos < nodes.length {
+                                true -> clamp_u64_to_u32(b_pos),
+                                false -> NO_ROW_U32
+                            };
+                            |dynamic_buffer|::push_in_place::<JoinCompoundNode>(
+                                out_compounds,
+                                JoinCompoundNode {
+                                    node_idx: clamp_u64_to_u32(cursor),
+                                    term_id: term_id,
+                                    a_term: node.a,
+                                    b_term: node.b,
+                                    a_idx: a_idx,
+                                    b_idx: b_idx,
+                                    aux: node.aux,
+                                    flags: node.flags,
+                                    kind: node.kind,
+                                    type_tag: node.type_tag,
+                                    is_binary: is_binary,
+                                    is_commutative: is_binary && join_is_commutative_scalar_kind(node.kind)
+                                }
+                            )
+                        }
+                    }
+                }
+            };
+            match !pushed {
+                true -> false,
+                false -> join_collect_compound_nodes_step(arena, nodes, cursor + 1u64, out_compounds)
+            }
+        }
+    };
+    outcome
+}
+
+machine join_uf_operand_equiv(
+    arena: @|sa|::SymbolicPropArena,
+    parent: @[u32],
+    left_term: u32,
+    left_idx: u32,
+    right_term: u32,
+    right_idx: u32
+) -> bool8
+    reaches none
+{
+    let outcome: bool8 = match left_term == right_term {
+        true -> true,
+        false -> {
+            let root_match: bool8 = left_idx != NO_ROW_U32 && right_idx != NO_ROW_U32 && (left_idx as u64) < parent.length && (right_idx as u64) < parent.length
+                && join_uf_find_root(parent, left_idx, parent.length +| 1u64) == join_uf_find_root(parent, right_idx, parent.length +| 1u64);
+            match root_match {
+                true -> true,
+                false -> {
+                    let li: JoinIntLitLookup = join_scalar_int_literal(arena, left_term);
+                    let ri: JoinIntLitLookup = join_scalar_int_literal(arena, right_term);
+                    let lb: JoinBoolLitLookup = join_scalar_bool_literal(arena, left_term);
+                    let rb: JoinBoolLitLookup = join_scalar_bool_literal(arena, right_term);
+                    match {
+                        li.found && ri.found -> join_compare_signed_int(li.is_neg, li.mag, ri.is_neg, ri.mag) == JOIN_CMP_EQ,
+                        lb.found && rb.found -> lb.value == rb.value,
+                        _ -> false
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine join_uf_congruence_inner_step(
+    arena: @|sa|::SymbolicPropArena,
+    compounds: @[JoinCompoundNode],
+    left_row: JoinCompoundNode,
+    right_pos: u64,
+    parent: @mutable [u32],
+    merged_rels: @mutable |dynamic_buffer|::DynamicBuffer<JoinRelRow>,
+    merged_any: bool8
+) -> u8
+    requires right_pos <= compounds.length
+    terminates by compounds.length - right_pos
+    reaches |virtual_memory|::OsPageMemory
+{
+    // Returns: 0 = ok unchanged, 1 = ok merged, 2 = alloc failed.
+    let outcome: u8 = match right_pos >= compounds.length {
+        true ->
+            match merged_any {
+                true -> 1u8,
+                false -> 0u8
+            },
+        false -> {
+            let right_row: JoinCompoundNode = compounds[right_pos];
+            let shape_match: bool8 = left_row.kind == right_row.kind && left_row.type_tag == right_row.type_tag && left_row.aux == right_row.aux
+                && left_row.flags == right_row.flags;
+            match !shape_match || (left_row.node_idx as u64) >= parent.length || (right_row.node_idx as u64) >= parent.length {
+                true -> join_uf_congruence_inner_step(arena, compounds, left_row, right_pos + 1u64, parent, merged_rels, merged_any),
+                false -> {
+                    let fuel: u64 = parent.length +| 1u64;
+                    let left_root: u32 = join_uf_find_root(@$parent, left_row.node_idx, fuel);
+                    let right_root: u32 = join_uf_find_root(@$parent, right_row.node_idx, fuel);
+                    match left_root == right_root {
+                        true -> join_uf_congruence_inner_step(arena, compounds, left_row, right_pos + 1u64, parent, merged_rels, merged_any),
+                        false -> {
+                            let congruent: bool8 = match !left_row.is_binary {
+                                true -> join_uf_operand_equiv(arena, @$parent, left_row.a_term, left_row.a_idx, right_row.a_term, right_row.a_idx),
+                                false ->
+                                    (join_uf_operand_equiv(arena, @$parent, left_row.a_term, left_row.a_idx, right_row.a_term, right_row.a_idx)
+                                        && join_uf_operand_equiv(arena, @$parent, left_row.b_term, left_row.b_idx, right_row.b_term, right_row.b_idx))
+                                        || (left_row.is_commutative && join_uf_operand_equiv(
+                                        arena,
+                                        @$parent,
+                                        left_row.a_term,
+                                        left_row.a_idx,
+                                        right_row.b_term,
+                                        right_row.b_idx
+                                    ) && join_uf_operand_equiv(arena, @$parent, left_row.b_term, left_row.b_idx, right_row.a_term, right_row.a_idx))
+                            };
+                            match !congruent {
+                                true -> join_uf_congruence_inner_step(arena, compounds, left_row, right_pos + 1u64, parent, merged_rels, merged_any),
+                                false -> {
+                                    match left_root < right_root {
+                                        true ->
+                                            match (right_root as u64) < parent.length {
+                                                true -> {
+                                                    parent[right_root as u64] = left_root;
+                                                },
+                                                false -> {}
+                                            },
+                                        false ->
+                                            match (left_root as u64) < parent.length {
+                                                true -> {
+                                                    parent[left_root as u64] = right_root;
+                                                },
+                                                false -> {}
+                                            }
+                                    };
+                                    let pushed: bool8 = |dynamic_buffer|::push_in_place::<JoinRelRow>(
+                                        merged_rels,
+                                        JoinRelRow {
+                                            kind: JOIN_REL_EQ,
+                                            left_term: left_row.term_id,
+                                            right_term: right_row.term_id,
+                                            left_idx: left_row.node_idx,
+                                            right_idx: right_row.node_idx
+                                        }
+                                    );
+                                    match !pushed {
+                                        true -> 2u8,
+                                        false -> join_uf_congruence_inner_step(arena, compounds, left_row, right_pos + 1u64, parent, merged_rels, true)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine join_uf_congruence_outer_step(
+    arena: @|sa|::SymbolicPropArena,
+    compounds: @[JoinCompoundNode],
+    left_pos: u64,
+    parent: @mutable [u32],
+    merged_rels: @mutable |dynamic_buffer|::DynamicBuffer<JoinRelRow>,
+    merged_any: bool8
+) -> u8
+    requires left_pos <= compounds.length
+    terminates by compounds.length - left_pos
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: u8 = match left_pos >= compounds.length {
+        true ->
+            match merged_any {
+                true -> 1u8,
+                false -> 0u8
+            },
+        false -> {
+            let step_res: u8 = join_uf_congruence_inner_step(arena, compounds, compounds[left_pos], left_pos + 1u64, parent, merged_rels, merged_any);
+            match step_res == 2u8 {
+                true -> 2u8,
+                false -> join_uf_congruence_outer_step(arena, compounds, left_pos + 1u64, parent, merged_rels, step_res == 1u8)
+            }
+        }
+    };
+    outcome
+}
+
+machine join_uf_congruence_loop(
+    arena: @|sa|::SymbolicPropArena,
+    compounds: @[JoinCompoundNode],
+    parent: @mutable [u32],
+    merged_rels: @mutable |dynamic_buffer|::DynamicBuffer<JoinRelRow>,
+    remaining: u64
+) -> bool8
+    terminates by remaining
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match remaining == 0u64 || compounds.length < 2u64 {
+        true -> true,
+        false -> {
+            let pass_res: u8 = join_uf_congruence_outer_step(arena, compounds, 0u64, parent, merged_rels, false);
+            match {
+                pass_res == 2u8 -> false,
+                pass_res == 0u8 -> true,
+                _ -> join_uf_congruence_loop(arena, compounds, parent, merged_rels, remaining - 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+machine join_append_rel_rows_step(
+    src: @[JoinRelRow],
+    cursor: u64,
+    dst: @mutable |dynamic_buffer|::DynamicBuffer<JoinRelRow>
+) -> bool8
+    requires cursor <= src.length
+    terminates by src.length - cursor
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match cursor >= src.length {
+        true -> true,
+        false ->
+            match !|dynamic_buffer|::push_in_place::<JoinRelRow>(dst, src[cursor]) {
+                true -> false,
+                false -> join_append_rel_rows_step(src, cursor + 1u64, dst)
+            }
+    };
+    outcome
+}
+
+machine join_run_uf_and_congruence(
+    arena: @|sa|::SymbolicPropArena,
+    state: @mutable JoinRelState,
+    compounds_ro: @[JoinCompoundNode],
+    merged_rels: @mutable |dynamic_buffer|::DynamicBuffer<JoinRelRow>
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let nodes_ro: @[u32] = |dynamic_buffer|::as_slice::<u32>(@state.nodes);
+    let rels_mut: @mutable [JoinRelRow] = |dynamic_buffer|::as_mut_slice::<JoinRelRow>(@mutable state.rels);
+    let parent_mut: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable state.eq_comp);
+    _ = join_uf_union_rels_step(nodes_ro, rels_mut, parent_mut, 0u64, rels_mut.length);
+    let cc_ok: bool8 = join_uf_congruence_loop(arena, compounds_ro, parent_mut, merged_rels, compounds_ro.length);
+    _ = join_uf_compress_step(parent_mut, 0u64, parent_mut.length);
+    cc_ok
+}
+
 machine join_build_eq_components(
     arena: @|sa|::SymbolicPropArena,
     state: @mutable JoinRelState
@@ -5487,14 +5784,38 @@ machine join_build_eq_components(
     };
     let outcome: bool8 = match !const_ok {
         true -> false,
-        false -> {
-            let nodes_ro: @[u32] = |dynamic_buffer|::as_slice::<u32>(@state.nodes);
-            let rels_mut: @mutable [JoinRelRow] = |dynamic_buffer|::as_mut_slice::<JoinRelRow>(@mutable state.rels);
-            let parent_mut: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable state.eq_comp);
-            _ = join_uf_union_rels_step(nodes_ro, rels_mut, parent_mut, 0u64, rels_mut.length);
-            _ = join_uf_compress_step(parent_mut, 0u64, parent_mut.length);
-            true
-        }
+        false ->
+            match |dynamic_buffer|::allocate::<JoinCompoundNode>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> false,
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as compounds_init } -> {
+                    mutable compounds: |dynamic_buffer|::DynamicBuffer<JoinCompoundNode> = move compounds_init;
+                    let col_ok: bool8 = join_collect_compound_nodes_step(arena, |dynamic_buffer|::as_slice::<u32>(@state.nodes), 0u64, @mutable compounds);
+                    let run_ok: bool8 = match !col_ok {
+                        true -> false,
+                        false ->
+                            match |dynamic_buffer|::allocate::<JoinRelRow>(0u64) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> false,
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as merged_init } -> {
+                                    mutable merged_rels: |dynamic_buffer|::DynamicBuffer<JoinRelRow> = move merged_init;
+                                    let cong_ok: bool8 = join_run_uf_and_congruence(
+                                        arena,
+                                        state,
+                                        |dynamic_buffer|::as_slice::<JoinCompoundNode>(@compounds),
+                                        @mutable merged_rels
+                                    );
+                                    let app_ok: bool8 = match !cong_ok {
+                                        true -> false,
+                                        false -> join_append_rel_rows_step(|dynamic_buffer|::as_slice::<JoinRelRow>(@merged_rels), 0u64, @mutable state.rels)
+                                    };
+                                    |dynamic_buffer|::release::<JoinRelRow>(move merged_rels);
+                                    app_ok
+                                }
+                            }
+                    };
+                    |dynamic_buffer|::release::<JoinCompoundNode>(move compounds);
+                    run_ok
+                }
+            }
     };
     outcome
 }
@@ -5569,7 +5890,7 @@ machine run_join_state_congruent_worklist(
                         false -> {
                             let ln: |sa|::ScalarTermNode = lsl.node;
                             let rn: |sa|::ScalarTermNode = rsl.node;
-                            match ln.kind != rn.kind || ln.aux != rn.aux || ln.flags != rn.flags {
+                            match ln.kind != rn.kind || ln.type_tag != rn.type_tag || ln.aux != rn.aux || ln.flags != rn.flags {
                                 true -> false,
                                 false ->
                                     match {
@@ -5642,7 +5963,7 @@ machine join_state_nodes_congruent_1(
         false -> {
             let ln: |sa|::ScalarTermNode = lsl.node;
             let rn: |sa|::ScalarTermNode = rsl.node;
-            match ln.kind != rn.kind || ln.aux != rn.aux || ln.flags != rn.flags {
+            match ln.kind != rn.kind || ln.type_tag != rn.type_tag || ln.aux != rn.aux || ln.flags != rn.flags {
                 true -> false,
                 false ->
                     match {
@@ -5715,11 +6036,18 @@ machine join_state_nodes_congruent_1(
     outcome
 }
 
-machine join_state_find_congruent_node_step(
+machine join_state_match_compound_in_nodes(
     arena: @|sa|::SymbolicPropArena,
     state: @JoinRelState,
     nodes: @[u32],
-    target_term: u32,
+    kind: u8,
+    type_tag: u8,
+    aux: u32,
+    flags: u16,
+    is_binary: bool8,
+    is_commutative: bool8,
+    left_operand: u32,
+    right_operand: u32,
     cursor: u64
 ) -> u32
     requires cursor <= nodes.length
@@ -5727,12 +6055,171 @@ machine join_state_find_congruent_node_step(
     reaches |virtual_memory|::OsPageMemory
 {
     let outcome: u32 = match cursor >= nodes.length {
-        true -> target_term,
+        true -> |sa|::SYMBOLIC_NONE,
         false -> {
             let cand: u32 = nodes[cursor];
-            match join_state_nodes_congruent_1(arena, state, target_term, cand) {
+            let sl: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, cand);
+            let matched: bool8 = match sl.found {
+                false -> false,
+                true -> {
+                    let cn: |sa|::ScalarTermNode = sl.node;
+                    match cn.kind != kind || cn.type_tag != type_tag || cn.aux != aux || cn.flags != flags {
+                        true -> false,
+                        false ->
+                            match !is_binary {
+                                true -> join_state_terms_equiv_base(arena, state, cn.a, left_operand),
+                                false ->
+                                    (join_state_terms_equiv_base(arena, state, cn.a, left_operand) && join_state_terms_equiv_base(
+                                        arena,
+                                        state,
+                                        cn.b,
+                                        right_operand
+                                    )) || (is_commutative && join_state_terms_equiv_base(arena, state, cn.a, right_operand) && join_state_terms_equiv_base(
+                                        arena,
+                                        state,
+                                        cn.b,
+                                        left_operand
+                                    ))
+                            }
+                    }
+                }
+            };
+            match matched {
                 true -> cand,
-                false -> join_state_find_congruent_node_step(arena, state, nodes, target_term, cursor + 1u64)
+                false ->
+                    join_state_match_compound_in_nodes(
+                        arena,
+                        state,
+                        nodes,
+                        kind,
+                        type_tag,
+                        aux,
+                        flags,
+                        is_binary,
+                        is_commutative,
+                        left_operand,
+                        right_operand,
+                        cursor + 1u64
+                    )
+            }
+        }
+    };
+    outcome
+}
+
+machine join_lookup_resolved_term(
+    keys: @[u32],
+    vals: @[u32],
+    term_id: u32,
+    cursor: u64
+) -> u32
+    requires cursor <= keys.length
+    terminates by keys.length - cursor
+    reaches none
+{
+    let outcome: u32 = match cursor >= keys.length || cursor >= vals.length {
+        true -> term_id,
+        false ->
+            match keys[cursor] == term_id {
+                true -> vals[cursor],
+                false -> join_lookup_resolved_term(keys, vals, term_id, cursor + 1u64)
+            }
+    };
+    outcome
+}
+
+machine join_resolve_compound_bottom_up_loop(
+    arena: @|sa|::SymbolicPropArena,
+    state: @JoinRelState,
+    nodes: @[u32],
+    work_stack: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
+    resolved_keys: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+    resolved_vals: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+    fuel: u64
+) -> bool8
+    terminates by fuel
+    reaches |virtual_memory|::OsPageMemory
+{
+    let pending: u64 = work_stack.length;
+    let outcome: bool8 = match {
+        pending == 0u64 -> true,
+        fuel == 0u64 -> false,
+        _ -> {
+            let entry: u64 = |dynamic_buffer|::as_slice::<u64>(@$work_stack)[pending - 1u64];
+            |dynamic_buffer|::truncate::<u64>(work_stack, pending - 1u64);
+            let phase: u64 = entry >> 32u64;
+            let term_id: u32 = (entry & 4294967295u64) as u32;
+            match phase == 0u64 {
+                true -> {
+                    let already_in_nodes: bool8 = join_find_node_index(nodes, term_id, 0u64) < nodes.length;
+                    let already_resolved: bool8 = u32_slice_contains(|dynamic_buffer|::as_slice::<u32>(@$resolved_keys), term_id, 0u64);
+                    match already_in_nodes || already_resolved {
+                        true -> join_resolve_compound_bottom_up_loop(arena, state, nodes, work_stack, resolved_keys, resolved_vals, fuel - 1u64),
+                        false -> {
+                            let sl: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, term_id);
+                            let is_unary: bool8 = sl.found && is_unary_scalar_for_scope(sl.node.kind);
+                            let is_binary: bool8 = sl.found && is_binary_scalar_for_scope(sl.node.kind);
+                            match !is_unary && !is_binary {
+                                true -> join_resolve_compound_bottom_up_loop(arena, state, nodes, work_stack, resolved_keys, resolved_vals, fuel - 1u64),
+                                false -> {
+                                    let reduce_entry: u64 = (1u64 << 32u64) | (term_id as u64);
+                                    let ok1: bool8 = |dynamic_buffer|::push_in_place::<u64>(work_stack, reduce_entry);
+                                    let ok2: bool8 = ok1 && match is_binary {
+                                        true -> |dynamic_buffer|::push_in_place::<u64>(work_stack, sl.node.b as u64),
+                                        false -> true
+                                    };
+                                    let ok3: bool8 = ok2 && |dynamic_buffer|::push_in_place::<u64>(work_stack, sl.node.a as u64);
+                                    match !ok3 {
+                                        true -> false,
+                                        false ->
+                                            join_resolve_compound_bottom_up_loop(arena, state, nodes, work_stack, resolved_keys, resolved_vals, fuel - 1u64)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                false -> {
+                    let sl: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, term_id);
+                    let rec_ok: bool8 = match sl.found {
+                        false -> true,
+                        true -> {
+                            let sn: |sa|::ScalarTermNode = sl.node;
+                            let is_binary: bool8 = is_binary_scalar_for_scope(sn.kind);
+                            let is_comm: bool8 = is_binary && join_is_commutative_scalar_kind(sn.kind);
+                            let keys_ro: @[u32] = |dynamic_buffer|::as_slice::<u32>(@$resolved_keys);
+                            let vals_ro: @[u32] = |dynamic_buffer|::as_slice::<u32>(@$resolved_vals);
+                            let a_res: u32 = join_lookup_resolved_term(keys_ro, vals_ro, sn.a, 0u64);
+                            let b_res: u32 = match is_binary {
+                                true -> join_lookup_resolved_term(keys_ro, vals_ro, sn.b, 0u64),
+                                false -> 0u32
+                            };
+                            let hit: u32 = join_state_match_compound_in_nodes(
+                                arena,
+                                state,
+                                nodes,
+                                sn.kind,
+                                sn.type_tag,
+                                sn.aux,
+                                sn.flags,
+                                is_binary,
+                                is_comm,
+                                a_res,
+                                b_res,
+                                0u64
+                            );
+                            match hit == |sa|::SYMBOLIC_NONE {
+                                true -> true,
+                                false ->
+                                    |dynamic_buffer|::push_in_place::<u32>(resolved_keys, term_id) && |dynamic_buffer|::push_in_place::<u32>(resolved_vals, hit)
+                            }
+                        }
+                    };
+                    match !rec_ok {
+                        true -> false,
+                        false -> join_resolve_compound_bottom_up_loop(arena, state, nodes, work_stack, resolved_keys, resolved_vals, fuel - 1u64)
+                    }
+                }
             }
         }
     };
@@ -5752,9 +6239,82 @@ machine join_state_find_congruent_node(
         true -> target_term,
         false -> {
             let sl: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, target_term);
-            match sl.found && (is_unary_scalar_for_scope(sl.node.kind) || is_binary_scalar_for_scope(sl.node.kind)) {
-                false -> target_term,
-                true -> join_state_find_congruent_node_step(arena, state, nodes, target_term, 0u64)
+            let is_unary: bool8 = sl.found && is_unary_scalar_for_scope(sl.node.kind);
+            let is_binary: bool8 = sl.found && is_binary_scalar_for_scope(sl.node.kind);
+            match !is_unary && !is_binary {
+                true -> target_term,
+                false -> {
+                    let sn: |sa|::ScalarTermNode = sl.node;
+                    let is_comm: bool8 = is_binary && join_is_commutative_scalar_kind(sn.kind);
+                    let direct_hit: u32 = join_state_match_compound_in_nodes(
+                        arena,
+                        state,
+                        nodes,
+                        sn.kind,
+                        sn.type_tag,
+                        sn.aux,
+                        sn.flags,
+                        is_binary,
+                        is_comm,
+                        sn.a,
+                        sn.b,
+                        0u64
+                    );
+                    match direct_hit != |sa|::SYMBOLIC_NONE {
+                        true -> direct_hit,
+                        false -> {
+                            let has_comp_child: bool8 = join_scalar_is_compound(arena, sn.a) || (is_binary && join_scalar_is_compound(arena, sn.b));
+                            match !has_comp_child {
+                                true -> target_term,
+                                false ->
+                                    match |dynamic_buffer|::allocate::<u64>(16u64) {
+                                        |dynamic_buffer|::CreateOutcome::Failed -> target_term,
+                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as work_init } -> {
+                                            mutable work_stack: |dynamic_buffer|::DynamicBuffer<u64> = move work_init;
+                                            let res: u32 = match |dynamic_buffer|::allocate::<u32>(8u64) {
+                                                |dynamic_buffer|::CreateOutcome::Failed -> target_term,
+                                                |dynamic_buffer|::CreateOutcome::Ok { buffer as keys_init } -> {
+                                                    mutable resolved_keys: |dynamic_buffer|::DynamicBuffer<u32> = move keys_init;
+                                                    let inner: u32 = match |dynamic_buffer|::allocate::<u32>(8u64) {
+                                                        |dynamic_buffer|::CreateOutcome::Failed -> target_term,
+                                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as vals_init } -> {
+                                                            mutable resolved_vals: |dynamic_buffer|::DynamicBuffer<u32> = move vals_init;
+                                                            let seeded: bool8 = |dynamic_buffer|::push_in_place::<u64>(@mutable work_stack, target_term as u64);
+                                                            let ok: bool8 = seeded && join_resolve_compound_bottom_up_loop(
+                                                                arena,
+                                                                state,
+                                                                nodes,
+                                                                @mutable work_stack,
+                                                                @mutable resolved_keys,
+                                                                @mutable resolved_vals,
+                                                                64u64
+                                                            );
+                                                            let found: u32 = match ok {
+                                                                true ->
+                                                                    join_lookup_resolved_term(
+                                                                        |dynamic_buffer|::as_slice::<u32>(@resolved_keys),
+                                                                        |dynamic_buffer|::as_slice::<u32>(@resolved_vals),
+                                                                        target_term,
+                                                                        0u64
+                                                                    ),
+                                                                false -> target_term
+                                                            };
+                                                            |dynamic_buffer|::release::<u32>(move resolved_vals);
+                                                            found
+                                                        }
+                                                    };
+                                                    |dynamic_buffer|::release::<u32>(move resolved_keys);
+                                                    inner
+                                                }
+                                            };
+                                            |dynamic_buffer|::release::<u64>(move work_stack);
+                                            res
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
             }
         }
     };
@@ -6134,14 +6694,23 @@ machine populate_join_rel_state(
         false -> false,
         true -> join_ingest_bools_into_rels(arena, 0u64, bools_len, state)
     };
+    let pre_eq_ok: bool8 = match bools_ok {
+        false -> false,
+        true -> join_build_eq_components(arena, state)
+    };
+    let rels_before_struct: u64 = state.rels.length;
     let nodes_len: u64 = state.nodes.length;
-    let struct_ok: bool8 = match bools_ok {
+    let struct_ok: bool8 = match pre_eq_ok {
         false -> false,
         true -> join_ingest_structural_node_edges(arena, 0u64, nodes_len, state)
     };
     let ing_ok: bool8 = match struct_ok {
         false -> false,
-        true -> join_build_eq_components(arena, state)
+        true ->
+            match state.rels.length > rels_before_struct {
+                true -> join_build_eq_components(arena, state),
+                false -> true
+            }
     };
     match ing_ok && !state.has_contradiction {
         true -> {
