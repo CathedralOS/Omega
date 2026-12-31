@@ -401,19 +401,35 @@ pub(super) fn is_placed_borrow(
     let [_, view] = call.machine_arguments.as_ref() else {
         return Ok(false);
     };
+    Ok(placed_access(context, call).is_some()
+        && placed(context, machine, view.type_reference)?.is_some())
+}
+
+// Specialization and expression lowering must agree on which borrows
+// establish a local view. Only backing operations need a resource profile.
+fn placed_access(
+    context: &SideTableContext<'_>,
+    call: &TableCallExpression,
+) -> Option<(language_core::ReferenceAccess, StructuralAccess)> {
     if !call.callee.is_valid() {
-        return Ok(false);
+        return None;
     }
     let expressions = &context.syntax.expressions;
     let ExpressionNode::Name { members, .. } = expressions.expression(call.callee) else {
-        return Ok(false);
+        return None;
     };
-    Ok(library_member(
-        context,
-        expressions.identifier_path_members(*members),
-        ACCESS,
-        "view_mut",
-    ) && placed(context, machine, view.type_reference)?.is_some())
+    let path = expressions.identifier_path_members(*members);
+    match path.last()?.as_str(context.syntax).rsplit("::").next()? {
+        "view" if library_member(context, path, ACCESS, "view") => Some((
+            language_core::ReferenceAccess::Shared,
+            StructuralAccess::SharedBorrow,
+        )),
+        "view_mut" if library_member(context, path, ACCESS, "view_mut") => Some((
+            language_core::ReferenceAccess::Mutable,
+            StructuralAccess::MutableBorrow,
+        )),
+        _ => None,
+    }
 }
 
 impl BodyLowerer<'_, '_> {
@@ -529,9 +545,7 @@ impl BodyLowerer<'_, '_> {
         let member_name = path
             .last()
             .and_then(|member| member.as_str(self.context.syntax).rsplit("::").next());
-        if member_name == Some("view_mut")
-            && library_member(&self.context, path, ACCESS, "view_mut")
-        {
+        if let Some((access, structural_access)) = placed_access(&self.context, call) {
             if self.context.views.is_empty() {
                 return Ok(None);
             }
@@ -577,9 +591,7 @@ impl BodyLowerer<'_, '_> {
             }
             let place = if let ExpressionNode::Borrow(borrow) = expressions.expression(*argument) {
                 let place = self.lower_expression(borrow.target)?;
-                if borrow.access != language_core::ReferenceAccess::Mutable
-                    || place.result != Some(ValueType::record(schema))
-                {
+                if borrow.access != access || place.result != Some(ValueType::record(schema)) {
                     return Err(fail());
                 }
                 place
@@ -592,7 +604,7 @@ impl BodyLowerer<'_, '_> {
                     borrowed
                 } else {
                     let Some(StorageShape::Reference {
-                        access: StructuralAccess::MutableBorrow,
+                        access: source_access,
                         referent,
                     }) = self
                         .context
@@ -602,7 +614,7 @@ impl BodyLowerer<'_, '_> {
                     else {
                         return Err(fail());
                     };
-                    if *referent != schema {
+                    if *referent != schema || *source_access != structural_access {
                         return Err(fail());
                     }
                     Expression {
@@ -616,11 +628,11 @@ impl BodyLowerer<'_, '_> {
             let reference = self.context.intern_reference_record(
                 machine,
                 ValueType::record(carrier),
-                StructuralAccess::MutableBorrow,
+                structural_access,
             )?;
             return Ok(Some(Expression::new(
                 ExpressionKind::EstablishAccessReference {
-                    access: language_core::ReferenceAccess::Mutable,
+                    access,
                     place: std::sync::Arc::new(place),
                 },
                 Some(ValueType::record(reference)),
