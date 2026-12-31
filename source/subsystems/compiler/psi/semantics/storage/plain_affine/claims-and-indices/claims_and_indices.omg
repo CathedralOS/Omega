@@ -233,6 +233,15 @@ public machine claims_and_indices_add_strict_into(
     |index_relations_and_transfers|::add_strict_into(eqs, weak, strict, ne, counts, first_value, second_value)
 }
 
+public machine claims_and_indices_add_not_equal_into(
+    ne: @mutable [|index_relations_and_transfers|::AtomPair],
+    counts: @mutable |index_relations_and_transfers|::BoundsCounts,
+    first_value: |index_relations_and_transfers|::Atom,
+    second_value: |index_relations_and_transfers|::Atom
+) -> bool8 {
+    |index_relations_and_transfers|::add_not_equal_into(ne, counts, first_value, second_value)
+}
+
 public machine claims_and_indices_close_bounds_into(
     eqs: @mutable [|index_relations_and_transfers|::AtomPair],
     weak: @mutable [|index_relations_and_transfers|::AtomPair],
@@ -273,12 +282,13 @@ public machine claims_and_indices_close_bounds_into(
 
 public machine claims_and_indices_compare_atoms_slice(
     eqs: @[|index_relations_and_transfers|::AtomPair],
+    weak: @[|index_relations_and_transfers|::AtomPair],
     ne: @[|index_relations_and_transfers|::AtomPair],
     counts: |index_relations_and_transfers|::BoundsCounts,
     first_value: |index_relations_and_transfers|::Atom,
     second_value: |index_relations_and_transfers|::Atom
 ) -> u64 {
-    |index_relations_and_transfers|::compare_atoms_slice(eqs, ne, counts, first_value, second_value)
+    |index_relations_and_transfers|::compare_atoms_slice(eqs, weak, ne, counts, first_value, second_value)
 }
 
 public machine claims_and_indices_bounds_has_pair_slice(
