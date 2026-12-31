@@ -79,9 +79,46 @@ machine find_u32_slot_step(
     outcome
 }
 
+// Exact lossless bit-level IEEE-754 binary32 -> binary64 widening (zero host
+// float instructions, strictly order- and equality-preserving across all 2^32
+// patterns including +/-0, subnormals, normals, +/-Inf, and NaN).
+public machine widen_f32_bits_to_f64_bits(
+    bits32: u64
+) -> u64
+    reaches none
+{
+    let sign: u64 = (bits32 >> 31u64) & 1u64;
+    let exp32: u64 = (bits32 >> 23u64) & 255u64;
+    let frac32: u64 = bits32 & 8388607u64;
+    let sign_shifted: u64 = sign <<% 63u64;
+    let outcome: u64 = match {
+        exp32 == 255u64 -> sign_shifted | (2047u64 <<% 52u64) | (frac32 <<% 29u64),
+        exp32 == 0u64 && frac32 == 0u64 -> sign_shifted,
+        exp32 == 0u64 -> normalize_subnormal(sign_shifted, frac32, 897u64, 24u64),
+        _ -> sign_shifted | ((exp32 +| 896u64) <<% 52u64) | (frac32 <<% 29u64)
+    };
+    outcome
+
+    machine normalize_subnormal(
+        sign_shifted: u64,
+        mantissa: u64,
+        exp64: u64,
+        remaining: u64
+    ) -> u64
+        terminates by remaining
+        reaches none
+    {
+        transition {
+            remaining == 0u64 || (mantissa & 8388608u64) != 0u64 -> sign_shifted | (exp64 <<% 52u64) | ((mantissa & 8388607u64) <<% 29u64),
+            _ -> normalize_subnormal(sign_shifted, mantissa <<% 1u64, exp64 -| 1u64, remaining - 1u64)
+        }
+    }
+}
+
 // Registers a `ScalarTermNode` handle into caller-owned dense `(term_ids, term_infos)` tables.
-// Recognizes `SCALAR_KIND_IEEE_FLOAT_LITERAL` (`FloatLitRow.bits`) as `TERM_F64_LIT`;
-// all other valid scalar term handles bind as `TERM_VAR`. Fails closed on invalid handles.
+// Recognizes `SCALAR_KIND_IEEE_FLOAT_LITERAL` (`FloatLitRow.bits`, both binary64 and
+// exact bit-widened binary32) as `TERM_F64_LIT`; all other valid scalar term handles bind
+// as `TERM_VAR`. Fails closed on invalid handles or out-of-range binary32 bit payloads.
 public machine symbolic_bind_float_term(
     arena: @|sa|::SymbolicPropArena,
     term_id: u32,
@@ -116,18 +153,18 @@ public machine symbolic_bind_float_term(
                                                 row: |sa|::FloatLitRow { format: |lp_val|::IEEE_FMT_NONE, bits: 0u64 }
                                             }
                                     };
-                                    let valid_fmt: bool8 = lit_lookup.found && (lit_lookup.row.format == |lp_val|::IEEE_FMT_BINARY32 || lit_lookup.row.format == |lp_val|::IEEE_FMT_BINARY64);
-                                    match valid_fmt {
+                                    let is_f64: bool8 = lit_lookup.found && lit_lookup.row.format == |lp_val|::IEEE_FMT_BINARY64;
+                                    let is_f32: bool8 = lit_lookup.found && lit_lookup.row.format == |lp_val|::IEEE_FMT_BINARY32 && lit_lookup.row.bits <= 4294967295u64;
+                                    match is_f64 || is_f32 {
                                         false -> FloatTermBindResult { ok: false, slot: 0u64, next_term_count: term_count },
                                         true -> {
                                             term_ids[term_count] = term_id;
-                                            term_infos[term_count] = match lit_lookup.row.format == |lp_val|::IEEE_FMT_BINARY64 {
-                                                true ->
-                                                    |ieee_float_order|::FloatTermInfo {
-                                                        kind: |ieee_float_order|::TERM_F64_LIT,
-                                                        f64_bits: lit_lookup.row.bits
-                                                    },
-                                                false -> |ieee_float_order|::FloatTermInfo { kind: |ieee_float_order|::TERM_VAR, f64_bits: 0u64 }
+                                            term_infos[term_count] = |ieee_float_order|::FloatTermInfo {
+                                                kind: |ieee_float_order|::TERM_F64_LIT,
+                                                f64_bits: match is_f64 {
+                                                    true -> lit_lookup.row.bits,
+                                                    false -> widen_f32_bits_to_f64_bits(lit_lookup.row.bits)
+                                                }
                                             };
                                             FloatTermBindResult {
                                                 ok: true,

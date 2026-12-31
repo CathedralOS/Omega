@@ -3534,8 +3534,14 @@ machine ingest_arith_definition(
                                 true -> {
                                     let r_lit: |ord|::OptI128 = |ord|::scalar_int_literal_i128(arena, rhs_node.b);
                                     let l_lit: |ord|::OptI128 = |ord|::scalar_int_literal_i128(arena, rhs_node.a);
-                                    let one_on_right: bool8 = r_lit.present && r_lit.value == 1i128;
-                                    let one_on_left: bool8 = !one_on_right && l_lit.present && l_lit.value == 1i128;
+                                    let r_slot_w: u32 = trail_slot_for_term_ro(@$state, arena, rhs_node.b);
+                                    let l_slot_w: u32 = trail_slot_for_term_ro(@$state, arena, rhs_node.a);
+                                    let r_bv_w: TrailBoundsView = trail_slot_bounds(@$state, r_slot_w);
+                                    let l_bv_w: TrailBoundsView = trail_slot_bounds(@$state, l_slot_w);
+                                    let one_on_right: bool8 = (r_lit.present && r_lit.value == 1i128) || (r_bv_w.valid && r_bv_w.lower == 1i128
+                                        && r_bv_w.upper == 1i128);
+                                    let one_on_left: bool8 = !one_on_right && ((l_lit.present && l_lit.value == 1i128) || (l_bv_w.valid && l_bv_w.lower == 1i128
+                                        && l_bv_w.upper == 1i128));
                                     let base_term: u32 = match one_on_right {
                                         true -> rhs_node.a,
                                         false -> rhs_node.b
@@ -3582,6 +3588,18 @@ machine ingest_arith_definition(
                                                             match !ok {
                                                                 true -> {
                                                                     state.overflowed = true;
+                                                                },
+                                                                false -> {}
+                                                            };
+                                                            match (res_slot as u64) < |dynamic_buffer|::len::<u32>(@state.arith.inc_defs) {
+                                                                true -> {
+                                                                    let incs: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable state.arith.inc_defs);
+                                                                    match (res_slot as u64) < incs.length && incs[res_slot as u64] == TRAIL_NONE {
+                                                                        true -> {
+                                                                            incs[res_slot as u64] = def_idx;
+                                                                        },
+                                                                        false -> {}
+                                                                    };
                                                                 },
                                                                 false -> {}
                                                             };

@@ -169,6 +169,50 @@ public machine lookup_vertex(
     outcome
 }
 
+// Read-only lookup for a unit single-atom vertex `+1 * atom` without allocating
+// coefficients in `forms` or mutating `graph`.
+public machine lookup_atom_vertex(
+    graph: @OrderGraph,
+    forms: @|affine|::NormalForms,
+    atom: u64
+) -> u32 {
+    let outcome: u32 = match atom == 0u64 {
+        true -> 0u32,
+        false -> {
+            let hash: u64 = (14695981039346656037u64 ^ atom) *% 1099511628211u64;
+            let head: u32 = |tables|::dirty_find(@graph.buckets, hash, 1u32);
+            find_atom_vertex(|db|::as_slice::<Vertex>(@graph.vertices), forms, atom, head, graph.vertices.length)
+        }
+    };
+    outcome
+
+    machine find_atom_vertex(
+        vertices: @[Vertex],
+        forms: @|affine|::NormalForms,
+        atom: u64,
+        handle: u32,
+        remaining: u64
+    ) -> u32
+        terminates by remaining
+    {
+        let index: u64 = handle as u64;
+        let candidate: Vertex = match index > 0u64 && index <= vertices.length {
+            true -> vertices[index - 1u64],
+            false -> Vertex { .. }
+        };
+        let col: |affine|::Coefficient = match candidate.form.valid && candidate.form.length == 1u64 {
+            true -> |affine|::item(forms, candidate.form, 0u64),
+            false -> |affine|::Coefficient { .. }
+        };
+        let same: bool8 = candidate.form.valid && candidate.form.length == 1u64 && col.atom == atom && col.amount == 1i64;
+        transition {
+            remaining == 0u64 || handle == 0u32 -> 0u32,
+            same -> handle,
+            _ -> find_atom_vertex(vertices, forms, atom, candidate.collision, remaining - 1u64)
+        }
+    }
+}
+
 public machine vertex(
     graph: @mutable OrderGraph,
     forms: @|affine|::NormalForms,

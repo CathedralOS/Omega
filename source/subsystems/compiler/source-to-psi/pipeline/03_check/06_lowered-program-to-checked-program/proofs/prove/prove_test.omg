@@ -1588,6 +1588,32 @@ public machine test_w3a_p3_recursive_query_cast_case_and_disj_elim_twins()
                     |trail|::trail_assume_row(@mutable state, @arena, 32u32, p_a1_eq, true);
                     require_true(!|trail|::trail_query(@mutable state, @arena, g_call_disj).proved);
 
+                    // W3A-P4 (`[28_ok[0]]`): `WRAPPING_ADD` with value-bound singleton `[1, 1]` under `i < n` proves `j <= n`, while without `i < n` it refuses.
+                    let t_wi: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 21u32, u64_sc);
+                    let t_wn: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 22u32, u64_sc);
+                    let t_w1: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 23u32, u64_sc);
+                    let t_wj: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 24u32, u64_sc);
+                    let t_lit1: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable arena, u64_ty, 1u64, false);
+                    let t_wadd: u32 = |sa|::symbolic_arena_intern_scalar_binary(@mutable arena, |st|::SCALAR_KIND_WRAPPING_ADD, t_wi, t_w1, u64_ty);
+                    let p_w1_eq: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_EQUAL, t_w1, t_lit1);
+                    let p_wj_def: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_EQUAL, t_wj, t_wadd);
+                    let p_wi_lt_wn: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_THAN, t_wi, t_wn);
+                    let g_wj_le_wn: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_OR_EQUAL, t_wj, t_wn);
+
+                    require_true(|trail|::trail_begin(@mutable state, 32u64, 256u64, 256u64));
+                    |trail|::trail_assume_row(@mutable state, @arena, 40u32, p_wi_lt_wn, false);
+                    |trail|::trail_assume_row(@mutable state, @arena, 41u32, p_w1_eq, true);
+                    |trail|::trail_assume_row(@mutable state, @arena, 42u32, p_wj_def, true);
+                    |trail|::trail_relax(@mutable state);
+                    require_true(|trail|::trail_query(@mutable state, @arena, g_wj_le_wn).proved);
+
+                    // Negative twin: without `i < n`, wrapping `i +% 1` may wrap around 0 and MUST NOT prove `j <= n`.
+                    require_true(|trail|::trail_begin(@mutable state, 32u64, 256u64, 256u64));
+                    |trail|::trail_assume_row(@mutable state, @arena, 41u32, p_w1_eq, true);
+                    |trail|::trail_assume_row(@mutable state, @arena, 42u32, p_wj_def, true);
+                    |trail|::trail_relax(@mutable state);
+                    require_true(!|trail|::trail_query(@mutable state, @arena, g_wj_le_wn).proved);
+
                     |trail|::trail_release(move state);
                     |sa|::symbolic_arena_release(move arena);
                 }

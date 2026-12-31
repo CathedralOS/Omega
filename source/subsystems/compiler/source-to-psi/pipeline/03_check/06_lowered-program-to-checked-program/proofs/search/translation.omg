@@ -2335,8 +2335,8 @@ machine scale_interval_i64(
     coeff: i64
 ) -> IntegerAffineBound {
     let outcome: IntegerAffineBound = match {
-        !bound.lower.valid || !bound.upper.valid -> IntegerAffineBound { .. },
         coeff == 0i64 -> exact_literal(|terms|::Literal { valid: true,.. }),
+        !bound.lower.valid || !bound.upper.valid -> IntegerAffineBound { .. },
         coeff == 1i64 -> bound,
         coeff == -1i64 -> IntegerAffineBound {
                 lower: negate_literal(bound.upper),
@@ -2470,6 +2470,216 @@ machine form_interval_bound(
     }
 }
 
+machine form_proves_nonnegative(
+    bound: IntegerAffineBound,
+    strict: bool8
+) -> bool8 {
+    bound.lower.valid && match strict {
+        true -> !bound.lower.negative && bound.lower.magnitude >= 1u64,
+        false -> !bound.lower.negative || bound.lower.magnitude == 0u64
+    }
+}
+
+// Compute a sound interval bound on `form` after cancelling `(+a * u, -b * v)`
+// pairs via exact `OrderGraph` paths `u -> v` (`v >= u + delta => u - v <= -delta`).
+// Uses `cache.forms.coefficients` tail as an ephemeral working slice and truncates
+// it back before returning so no cached `NormalForms` spans are ever affected.
+machine graph_reduced_bound(
+    storage: @|arena|::SymbolicPropArena,
+    cache: @mutable OrderScratch,
+    form: |affine|::Form,
+    want_upper: bool8
+) -> IntegerAffineBound
+    reaches |vm|::OsPageMemory
+{
+    let plain: IntegerAffineBound = form_interval_bound(storage, @$cache, form);
+    let neg_const: |linear|::OptionalI64 = match want_upper {
+        true -> |linear|::OptionalI64 { present: true, value: form.constant },
+        false -> |linear|::checked_neg_i64(form.constant)
+    };
+    let outcome: IntegerAffineBound = match !form.valid || form.length < 2u64 || !cache.prepared || cache.graph.arcs.length == 0u64 || !neg_const.present {
+        true -> plain,
+        false -> {
+            let work_start: u64 = cache.forms.coefficients.length;
+            let copied: bool8 = copy_form_work(@mutable cache.forms, form, !want_upper, 0u64);
+            let work_len: u64 = cache.forms.coefficients.length -| work_start;
+            let reduced: IntegerAffineBound = match !copied || work_len != form.length {
+                true -> plain,
+                false -> {
+                    let final_k: i64 = cancel_pos_loop(cache, work_start, work_len, 0u64, neg_const.value);
+                    let raw: IntegerAffineBound = form_interval_bound(
+                        storage,
+                        @$cache,
+                        |affine|::Form {
+                            valid: true,
+                            start: work_start,
+                            length: work_len,
+                            constant: final_k
+                        }
+                    );
+                    let oriented: IntegerAffineBound = match want_upper {
+                        true -> raw,
+                        false ->
+                            IntegerAffineBound {
+                                lower: negate_literal(raw.upper),
+                                upper: negate_literal(raw.lower),
+                                within_carrier: raw.within_carrier,
+                                ..
+                            }
+                    };
+                    tighten(plain, oriented)
+                }
+            };
+            |db|::truncate::<|affine|::Coefficient>(@mutable cache.forms.coefficients, work_start);
+            reduced
+        }
+    };
+    outcome
+
+    machine copy_form_work(
+        forms: @mutable |affine|::NormalForms,
+        form: |affine|::Form,
+        negate: bool8,
+        cursor: u64
+    ) -> bool8
+        requires cursor <= form.length
+        terminates by form.length - cursor
+        reaches |vm|::OsPageMemory
+    {
+        let res: bool8 = match cursor == form.length {
+            true -> true,
+            false -> {
+                let entry: |affine|::Coefficient = |affine|::item(@$forms, form, cursor);
+                let amt: |linear|::OptionalI64 = match negate {
+                    true -> |linear|::checked_neg_i64(entry.amount),
+                    false -> |linear|::OptionalI64 { present: true, value: entry.amount }
+                };
+                match amt.present && |db|::push_in_place::<|affine|::Coefficient>(
+                        @mutable forms.coefficients,
+                        |affine|::Coefficient { atom: entry.atom, amount: amt.value }
+                    ) {
+                    false -> false,
+                    true -> copy_form_work(forms, form, negate, cursor + 1u64)
+                }
+            }
+        };
+        res
+    }
+
+    machine cancel_neg_loop(
+        cache: @mutable OrderScratch,
+        work_start: u64,
+        work_len: u64,
+        pos_idx: u64,
+        src_vertex: u32,
+        neg_idx: u64,
+        cur_k: i64
+    ) -> i64
+        requires neg_idx <= work_len
+        terminates by work_len - neg_idx
+        reaches |vm|::OsPageMemory
+    {
+        let res: i64 = match neg_idx == work_len {
+            true -> cur_k,
+            false -> {
+                let coeffs_ro: @[|affine|::Coefficient] = |db|::as_slice::<|affine|::Coefficient>(@cache.forms.coefficients);
+                let pos_slot: u64 = work_start +| pos_idx;
+                let neg_slot: u64 = work_start +| neg_idx;
+                let pos_amt: i64 = match pos_slot < coeffs_ro.length {
+                    true -> coeffs_ro[pos_slot].amount,
+                    false -> 0i64
+                };
+                let neg_entry: |affine|::Coefficient = match neg_slot < coeffs_ro.length {
+                    true -> coeffs_ro[neg_slot],
+                    false -> |affine|::Coefficient { .. }
+                };
+                let next_k: i64 = match pos_amt > 0i64 && neg_entry.amount < 0i64 {
+                    false -> cur_k,
+                    true -> {
+                        let dst_vertex: u32 = |paths|::lookup_atom_vertex(@cache.graph, @cache.forms, neg_entry.atom);
+                        match dst_vertex == 0u32 {
+                            true -> cur_k,
+                            false -> {
+                                let path_res: |paths|::Result = |paths|::distance(@mutable cache.graph, src_vertex, dst_vertex);
+                                let neg_mag: |linear|::OptionalI64 = |linear|::checked_neg_i64(neg_entry.amount);
+                                let neg_dist: |linear|::OptionalI64 = |linear|::checked_neg_i64(path_res.distance);
+                                match path_res.known && !path_res.contradiction && neg_mag.present && neg_dist.present {
+                                    false -> cur_k,
+                                    true -> {
+                                        let cancel_amt: i64 = match pos_amt <= neg_mag.value {
+                                            true -> pos_amt,
+                                            false -> neg_mag.value
+                                        };
+                                        let delta_k: |linear|::OptionalI64 = |linear|::checked_mul_i64(cancel_amt, neg_dist.value);
+                                        let sum_k: |linear|::OptionalI64 = match delta_k.present {
+                                            true -> |linear|::checked_add_i64(cur_k, delta_k.value),
+                                            false -> |linear|::OptionalI64 { .. }
+                                        };
+                                        let new_pos: |linear|::OptionalI64 = |linear|::checked_sub_i64(pos_amt, cancel_amt);
+                                        let new_neg: |linear|::OptionalI64 = |linear|::checked_add_i64(neg_entry.amount, cancel_amt);
+                                        match sum_k.present && new_pos.present && new_neg.present {
+                                            false -> cur_k,
+                                            true -> {
+                                                let coeffs_mut: @mutable [|affine|::Coefficient] = |db|::as_mut_slice::<|affine|::Coefficient>(@mutable cache.forms.coefficients);
+                                                match pos_slot < coeffs_mut.length && neg_slot < coeffs_mut.length {
+                                                    true -> {
+                                                        coeffs_mut[pos_slot].amount = new_pos.value;
+                                                        coeffs_mut[neg_slot].amount = new_neg.value;
+                                                        sum_k.value
+                                                    },
+                                                    false -> cur_k
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                };
+                cancel_neg_loop(cache, work_start, work_len, pos_idx, src_vertex, neg_idx + 1u64, next_k)
+            }
+        };
+        res
+    }
+
+    machine cancel_pos_loop(
+        cache: @mutable OrderScratch,
+        work_start: u64,
+        work_len: u64,
+        pos_idx: u64,
+        cur_k: i64
+    ) -> i64
+        requires pos_idx <= work_len
+        terminates by work_len - pos_idx
+        reaches |vm|::OsPageMemory
+    {
+        let res: i64 = match pos_idx == work_len {
+            true -> cur_k,
+            false -> {
+                let coeffs_ro: @[|affine|::Coefficient] = |db|::as_slice::<|affine|::Coefficient>(@cache.forms.coefficients);
+                let pos_slot: u64 = work_start +| pos_idx;
+                let pos_entry: |affine|::Coefficient = match pos_slot < coeffs_ro.length {
+                    true -> coeffs_ro[pos_slot],
+                    false -> |affine|::Coefficient { .. }
+                };
+                let next_k: i64 = match pos_entry.amount > 0i64 {
+                    false -> cur_k,
+                    true -> {
+                        let src_vertex: u32 = |paths|::lookup_atom_vertex(@cache.graph, @cache.forms, pos_entry.atom);
+                        match src_vertex == 0u32 {
+                            true -> cur_k,
+                            false -> cancel_neg_loop(cache, work_start, work_len, pos_idx, src_vertex, 0u64, cur_k)
+                        }
+                    }
+                };
+                cancel_pos_loop(cache, work_start, work_len, pos_idx + 1u64, next_k)
+            }
+        };
+        res
+    }
+}
+
 machine try_single_premise_bound(
     storage: @|arena|::SymbolicPropArena,
     cache: @mutable OrderScratch,
@@ -2490,7 +2700,7 @@ machine try_single_premise_bound(
         true -> |affine|::combine(@mutable cache.forms, lhs_form, 1i64, premise.distance, sign),
         false -> |affine|::Form { .. }
     };
-    let upper_raw: IntegerAffineBound = form_interval_bound(storage, @$cache, upper_form);
+    let upper_raw: IntegerAffineBound = graph_reduced_bound(storage, cache, upper_form, true);
     let upper_b: IntegerAffineBound = IntegerAffineBound {
         lower: upper_raw.lower,
         upper: neighbor(upper_raw.upper, prem_strict, true),
@@ -2516,7 +2726,7 @@ machine try_single_premise_bound(
                 true -> |affine|::combine(@mutable cache.forms, rhs_form, 1i64, premise.distance, neg_sign),
                 false -> |affine|::Form { .. }
             };
-            let lower_raw: IntegerAffineBound = form_interval_bound(storage, @$cache, lower_form);
+            let lower_raw: IntegerAffineBound = graph_reduced_bound(storage, cache, lower_form, false);
             let lower_b: IntegerAffineBound = IntegerAffineBound {
                 lower: neighbor(lower_raw.lower, prem_strict, false),
                 upper: lower_raw.upper,
@@ -2526,7 +2736,24 @@ machine try_single_premise_bound(
             let lower_ok: bool8 = (lower_form.valid && endpoints_prove(left_bound, lower_b, node_kind)) || (lower_form.valid && lhs_form.valid
                 && |paths|::proves(@mutable cache.graph, @cache.forms, lhs_form, lower_form, goal_strict && !prem_strict));
             |db|::truncate::<|affine|::Coefficient>(@mutable cache.forms.coefficients, saved_len);
-            lower_ok
+            match lower_ok {
+                true -> true,
+                false -> {
+                    // Remainder form: `(rhs - lhs) - sign * premise.distance >= (goal_strict && !prem_strict ? 1 : 0)`.
+                    let goal_dist: |affine|::Form = match lhs_form.valid && rhs_form.valid && premise.distance.valid {
+                        true -> |affine|::combine(@mutable cache.forms, rhs_form, 1i64, lhs_form, -1i64),
+                        false -> |affine|::Form { .. }
+                    };
+                    let rem_form: |affine|::Form = match goal_dist.valid {
+                        true -> |affine|::combine(@mutable cache.forms, goal_dist, 1i64, premise.distance, neg_sign),
+                        false -> |affine|::Form { .. }
+                    };
+                    let rem_b: IntegerAffineBound = graph_reduced_bound(storage, cache, rem_form, false);
+                    let rem_ok: bool8 = rem_form.valid && form_proves_nonnegative(rem_b, goal_strict && !prem_strict);
+                    |db|::truncate::<|affine|::Coefficient>(@mutable cache.forms.coefficients, saved_len);
+                    rem_ok
+                }
+            }
         }
     };
     outcome
@@ -2543,7 +2770,7 @@ machine affine_premise_bound_proves(
     reaches |vm|::OsPageMemory
 {
     let is_ineq: bool8 = order_relation(node.kind) && !equality_relation(node.kind);
-    let outcome: bool8 = match !is_ineq || !cache.prepared || cache.orders.length == 0u64 {
+    let outcome: bool8 = match !is_ineq || !cache.prepared {
         true -> false,
         false -> {
             // Do NOT truncate `cache.forms.coefficients` across `normalize`:
@@ -2551,7 +2778,15 @@ machine affine_premise_bound_proves(
             // that must remain valid for all subsequent queries.
             let lhs_form: |affine|::Form = |affine|::normalize(storage, @mutable cache.forms, |facts|::Term { domain: domain, handle: node.a });
             let rhs_form: |affine|::Form = |affine|::normalize(storage, @mutable cache.forms, |facts|::Term { domain: domain, handle: node.b });
-            scan_orders(storage, cache, node.kind, lhs_form, rhs_form, left_bound, right_bound, cache.orders.length)
+            let saved_dist_len: u64 = cache.forms.coefficients.length;
+            let goal_dist: |affine|::Form = match lhs_form.valid && rhs_form.valid {
+                true -> |affine|::combine(@mutable cache.forms, rhs_form, 1i64, lhs_form, -1i64),
+                false -> |affine|::Form { .. }
+            };
+            let direct_dist_b: IntegerAffineBound = graph_reduced_bound(storage, cache, goal_dist, false);
+            let direct_ok: bool8 = goal_dist.valid && form_proves_nonnegative(direct_dist_b, strict_relation(node.kind));
+            |db|::truncate::<|affine|::Coefficient>(@mutable cache.forms.coefficients, saved_dist_len);
+            direct_ok || scan_orders(storage, cache, node.kind, lhs_form, rhs_form, left_bound, right_bound, cache.orders.length)
         }
     };
     outcome
