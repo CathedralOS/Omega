@@ -1,0 +1,179 @@
+// One edge at a time. Conditional arms have the same payload as a jump.
+// The second arm has no tag or condition on either wire or digest.
+use {psi_declaration_encoding}/wire.omg;
+use {psi_declaration_encoding}/error.omg as err;
+use {psi_packed_tables}/varint.omg;
+use codecs/sections/structure/structural_columns.omg as lists;
+use codecs/sections/structure/machine_body/leaf_primitives.omg as leaf;
+use codecs/sections/structure/machine_body/content_and_cleanup.omg as actions;
+use codecs/values/semantic_prefix.omg as prefix;
+use verification/operation_evidence.omg as evidence;
+
+public data Edge [copy] {
+    tag: u8;
+    condition: u64;
+    identity: u64;
+    target: u64;
+    mask: u8;
+    arguments: |lists|::Span;
+    scalars: |lists|::Span;
+    proofs: |lists|::Span;
+    structural: |lists|::Span;
+    cleanup: |lists|::Span;
+}
+
+machine payload(
+    reader: @mutable |wire|::WireReader,
+    input: @[u8],
+    column: bool8,
+    bit: u8,
+    mask: @mutable u8,
+    span: @mutable |lists|::Span
+) -> bool8 {
+    mutable sites: |evidence|::SiteMatches;
+    mutable empty: [|prefix|::IdentitySlot; 1];
+    let start: u64 = reader.offset;
+    let ok: bool8 = match column && ($mask & bit) == 0u8 {
+        true -> true,
+        false -> {
+            let status: u8 = match {
+                bit == 1u8 -> |leaf|::skip_counted_ids(reader, input),
+                bit == 2u8 -> |leaf|::skip_scalar_terms(reader, input),
+                bit == 4u8 -> |leaf|::skip_proof_terms(reader, input),
+                bit == 8u8 -> |leaf|::skip_structural_arguments(reader, input, @empty[..0], @mutable sites),
+                bit == 16u8 -> |actions|::skip_cleanup_actions(reader, input, @empty[..0], @mutable sites),
+                _ -> |err|::CODEC_ERR_INVALID_TAG
+            };
+            match {
+                status != |err|::CODEC_OK -> false,
+                reader.offset -| start == 4 -> !column,
+                _ -> {
+                    $span = |lists|::Span { start: start, end: reader.offset };
+                    $mask = $mask | bit;
+                    true
+                }
+            }
+        }
+    };
+    ok
+}
+
+machine read_lists(
+    input: @[u8],
+    reader: @mutable |wire|::WireReader,
+    column: bool8,
+    row: @mutable Edge
+) -> bool8 {
+    payload(reader, input, column, 1u8, @mutable row.mask, @mutable row.arguments) && payload(
+        reader,
+        input,
+        column,
+        2u8,
+        @mutable row.mask,
+        @mutable row.scalars
+    ) && payload(reader, input, column, 4u8, @mutable row.mask, @mutable row.proofs) && payload(
+        reader,
+        input,
+        column,
+        8u8,
+        @mutable row.mask,
+        @mutable row.structural
+    ) && payload(reader, input, column, 16u8, @mutable row.mask, @mutable row.cleanup)
+}
+
+public machine capture(
+    input: @[u8],
+    reader: @mutable |wire|::WireReader,
+    tag: u8,
+    row: @mutable Edge
+) -> bool8 {
+    row.tag = tag;
+    let valid: bool8 = match tag == 15u8 {
+        false -> tag == 0u8 || tag == 14u8,
+        true -> {
+            let condition: |wire|::ReadU64Result = |wire|::read_id(reader, input);
+            row.condition = condition.value;
+            condition.status == |err|::CODEC_OK
+        }
+    };
+    let identity: |wire|::ReadU64Result = |wire|::read_id(reader, input);
+    let target: |wire|::ReadU64Result = |wire|::read_id(reader, input);
+    row.identity = identity.value;
+    row.target = target.value;
+    valid && identity.status == |err|::CODEC_OK && target.status == |err|::CODEC_OK && read_lists(input, reader, false, row)
+}
+
+public machine encode(
+    row: @Edge,
+    output: @mutable [u8]
+) -> u64 {
+    mutable offset: u64 = 0;
+    match row.tag != 0u8 && output.length > 0 {
+        true -> {
+            output[0] = row.tag;
+            offset = 1;
+        },
+        false -> {}
+    };
+    let start: u64 = match row.tag == 15u8 {
+        true -> |varint|::put(output, offset, row.condition),
+        false -> offset
+    };
+    let after: u64 = |varint|::put(output, start, row.identity);
+    let last: u64 = |varint|::put(output, after, row.target);
+    let length: u64 = match (row.tag != 0u8 && start == 0) || after == 0 || last == 0 || last >= output.length {
+        true -> 0,
+        false -> {
+            output[last] = row.mask;
+            last + 1
+        }
+    };
+    length
+}
+
+machine expand_edge(
+    input: @[u8],
+    reader: @mutable |wire|::WireReader,
+    output: @mutable [u8],
+    writer: @mutable |wire|::WireWriter
+) -> bool8 {
+    let identity: |varint|::Number = |varint|::get(input, reader.offset);
+    let target: |varint|::Number = |varint|::get(input, identity.next);
+    let offset: u64 = target.next;
+    let valid: bool8 = match !identity.ok || identity.value == 0 || !target.ok || target.value == 0 || offset >= input.length {
+        true -> false,
+        false -> {
+            mutable row: Edge;
+            row.mask = input[offset];
+            reader.offset = offset + 1;
+            row.mask < 32u8 && read_lists(input, reader, true, @mutable row) && |wire|::write_id(writer, output, identity.value) == |err|::CODEC_OK
+                && |wire|::write_id(writer, output, target.value) == |err|::CODEC_OK && |lists|::write_list(input, row.arguments, writer, output)
+                && |lists|::write_list(input, row.scalars, writer, output) && |lists|::write_list(input, row.proofs, writer, output) && |lists|::write_list(
+                input,
+                row.structural,
+                writer,
+                output
+            ) && |lists|::write_list(input, row.cleanup, writer, output)
+        }
+    };
+    valid
+}
+
+// The caller has consumed the tag. The optional assembly exit follows both arms.
+public machine expand(
+    tag: u8,
+    input: @[u8],
+    reader: @mutable |wire|::WireReader,
+    output: @mutable [u8],
+    writer: @mutable |wire|::WireWriter
+) -> bool8 {
+    let ready: bool8 = match tag == 15u8 {
+        true -> {
+            let condition: |varint|::Number = |varint|::get(input, reader.offset);
+            reader.offset = condition.next;
+            condition.ok && condition.value != 0 && |wire|::write_id(writer, output, condition.value) == |err|::CODEC_OK
+        },
+        false -> tag == 14u8
+    };
+    ready && expand_edge(input, reader, output, writer) && (tag == 14u8 || expand_edge(input, reader, output, writer))
+}

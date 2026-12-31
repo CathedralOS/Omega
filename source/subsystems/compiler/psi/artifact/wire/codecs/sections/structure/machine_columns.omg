@@ -4,6 +4,7 @@ use {psi_declaration_encoding}/wire.omg as fields;
 use {psi_declaration_encoding}/error.omg as err;
 use {psi_packed_tables}/operations.omg;
 use {psi_packed_tables}/varint.omg;
+use codecs/sections/structure/branch_columns.omg as branches;
 use codecs/sections/structure/structural_columns.omg as results;
 use codecs/sections/structure/machine_body/body_fields.omg as body;
 use codecs/sections/structure/machine_body/terminators_and_exit.omg as exits;
@@ -326,7 +327,18 @@ machine exit_fields(
     writer: @mutable |fields|::WireWriter
 ) -> bool8 {
     let start: u64 = reader.offset;
-    read_exit_fields(input, reader) && transfer(input, start, reader.offset, output, writer)
+    let valid: bool8 = match {
+        start >= input.length -> false,
+        input[start] == 14u8 || input[start] == 15u8 -> {
+            let tag: u8 = input[start];
+            reader.offset = start + 1;
+            let branch: bool8 = |fields|::write_u8(writer, output, tag) == |err|::CODEC_OK && |branches|::expand(tag, input, reader, output, writer);
+            let suffix: u64 = reader.offset;
+            branch && |exits|::decode_optional_assembly_exit(reader, input) == |err|::CODEC_OK && transfer(input, suffix, reader.offset, output, writer)
+        },
+        _ -> read_exit_fields(input, reader) && transfer(input, start, reader.offset, output, writer)
+    };
+    valid
 }
 
 machine payload(
@@ -478,6 +490,7 @@ public data Fragment [copy] {
     case Invalid;
     case Machine(start: u64, end: u64);
     case Header(identity: u64, count: u64, lists: BlockLists);
+    case Successor(row: |branches|::Edge, start: u64, end: u64);
     case Block(start: u64, end: u64);
     case Operation(header: |operations|::OperationHeader, structural: |results|::Result, start: u64, end: u64);
 }
@@ -492,6 +505,7 @@ public data Cursor [copy] {
     operations: u64;
     in_machine: bool8;
     in_block: bool8;
+    second_arm: bool8;
 }
 
 public machine next(
@@ -520,6 +534,24 @@ public machine next(
         cursor.in_block && cursor.operations > 0 -> {
             cursor.operations = cursor.operations -| 1;
             read_operation(input, @mutable reader, @mutable cursor.projection)
+        },
+        cursor.in_block && (cursor.second_arm || input[start] == 14u8 || input[start] == 15u8) -> {
+            let tag: u8 = match cursor.second_arm {
+                true -> 0u8,
+                false -> {
+                    reader.offset = start + 1;
+                    input[start]
+                }
+            };
+            mutable row: |branches|::Edge;
+            let valid: bool8 = |branches|::capture(input, @mutable reader, tag, @mutable row);
+            let suffix: u64 = reader.offset;
+            cursor.second_arm = tag == 15u8;
+            cursor.in_block = cursor.second_arm;
+            match valid && (cursor.second_arm || |exits|::decode_optional_assembly_exit(@mutable reader, input) == |err|::CODEC_OK) {
+                true -> Fragment::Successor { row: row, start: suffix, end: reader.offset },
+                false -> Fragment::Invalid
+            }
         },
         cursor.in_block -> {
             cursor.in_block = false;
@@ -584,6 +616,21 @@ machine split_fragments(
                         blocks,
                         children
                     )
+                },
+                Fragment::Successor { row, start, end } -> {
+                    mutable bytes: [u8; 32];
+                    let length: u64 = |branches|::encode(@row, @mutable bytes[..]);
+                    length > 0 && transfer(@bytes[..], 0, length, blocks, children) && write_span(input, row.arguments, blocks, children) && write_span(
+                        input,
+                        row.scalars,
+                        blocks,
+                        children
+                    ) && write_span(input, row.proofs, blocks, children) && write_span(input, row.structural, blocks, children) && write_span(
+                        input,
+                        row.cleanup,
+                        blocks,
+                        children
+                    ) && transfer(input, start, end, blocks, children)
                 },
                 Fragment::Block { start, end } -> transfer(input, start, end, blocks, children),
                 Fragment::Operation { header, structural, start, end } -> {

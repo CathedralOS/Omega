@@ -21,6 +21,7 @@
 
 pub(crate) mod assembly_exit;
 mod body_slab;
+mod branch_columns;
 #[cfg(test)]
 use terminal_psi as psi;
 #[cfg(test)]

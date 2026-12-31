@@ -4,6 +4,7 @@
 use {psi_packed_tables}/packed.omg;
 use {psi_packed_tables}/page.omg;
 use {psi_packed_tables}/varint.omg;
+use {psi_artifact_wire}/codecs/sections/structure/branch_columns.omg as branches;
 use {psi_artifact_wire}/codecs/sections/structure/structural_columns.omg as results;
 use {psi_artifact_wire}/codecs/sections/structure/machine_columns.omg as rows;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
@@ -216,6 +217,41 @@ machine append_fragments(
                         lists.structural.start,
                         lists.structural.end
                     ))
+                },
+                |rows|::Fragment::Successor { row, start, end } -> {
+                    mutable bytes: [u8; 32];
+                    let length: u64 = |branches|::encode(@row, @mutable bytes[..]);
+                    length != 0 && length <= bytes.length && append_bytes(@mutable state.blocks, @mutable state.compressor, output, @bytes[..length], 0)
+                        && (row.arguments.end == 0 || append_span(
+                        @mutable state.blocks,
+                        @mutable state.compressor,
+                        output,
+                        input,
+                        row.arguments.start,
+                        row.arguments.end
+                    )) && (row.scalars.end == 0 || append_span(
+                        @mutable state.blocks,
+                        @mutable state.compressor,
+                        output,
+                        input,
+                        row.scalars.start,
+                        row.scalars.end
+                    )) && (row.proofs.end == 0 || append_span(@mutable state.blocks, @mutable state.compressor, output, input, row.proofs.start, row.proofs.end))
+                        && (row.structural.end == 0 || append_span(
+                        @mutable state.blocks,
+                        @mutable state.compressor,
+                        output,
+                        input,
+                        row.structural.start,
+                        row.structural.end
+                    )) && (row.cleanup.end == 0 || append_span(
+                        @mutable state.blocks,
+                        @mutable state.compressor,
+                        output,
+                        input,
+                        row.cleanup.start,
+                        row.cleanup.end
+                    )) && (start == end || append_span(@mutable state.blocks, @mutable state.compressor, output, input, start, end))
                 },
                 |rows|::Fragment::Block { start, end } -> append_span(@mutable state.blocks, @mutable state.compressor, output, input, start, end),
                 |rows|::Fragment::Operation { header, structural, start, end } -> {
