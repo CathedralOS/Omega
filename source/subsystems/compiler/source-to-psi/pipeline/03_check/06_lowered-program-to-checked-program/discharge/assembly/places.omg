@@ -36,13 +36,22 @@ public machine parameter_type(
     carrier
 }
 
+public machine view_carrier(
+    view: u32
+) -> u32 {
+    transition view >= 128 {
+        true -> |types|::TYPE_U64,
+        false -> |types|::TYPE_U32
+    }
+}
+
 public machine view_valid(
     view: u32,
     target: u8
 ) -> bool8 {
-    let slot: u64 = view as u64;
-    (target == |registers|::ASM_TARGET_X86_64 && slot < |registers|::ASM_ZERO_FLAG_SLOT) || (target == |registers|::ASM_TARGET_AARCH64 && slot >= |registers|::ASM_ARM_REGISTER_START
-        && slot < |registers|::ASM_SCRATCH_SLOT_COUNT)
+    let slot: u64 = |registers|::parent(view);
+    view <= 255 && ((target == |registers|::ASM_TARGET_X86_64 && slot < |registers|::ASM_ZERO_FLAG_SLOT) || (target == |registers|::ASM_TARGET_AARCH64
+        && slot >= |registers|::ASM_ARM_REGISTER_START && slot < |registers|::ASM_SCRATCH_SLOT_COUNT))
 }
 
 public machine scalar_type(
@@ -202,11 +211,13 @@ public machine read(
             match term {
                 |plan|::Row::Integer { value, carrier } -> |scalar|::exact(carrier, value),
                 |plan|::Row::Truth { value } -> |scalar|::boolean(value),
-                |plan|::Row::Register { view } ->
-                    match (view as u64) < state.length && view_valid(view, scope.target) {
-                        true -> state[view as u64],
+                |plan|::Row::Register { view } -> {
+                    let slot: u64 = |registers|::parent(view);
+                    match slot < state.length && view_valid(view, scope.target) {
+                        true -> |scalar|::register_value(state[slot], view_carrier(view)),
                         false -> |scalar|::Value { .. }
-                    },
+                    }
+                },
                 |plan|::Row::Parameter { local } -> {
                     let slot: u64 = local_slot(local);
                     let carrier: u32 = parameter_type(program, scope.machine, local);
@@ -270,7 +281,7 @@ public machine write(
             match term {
                 |plan|::Row::Register { view } ->
                     match view_valid(view, scope.target) {
-                        true -> assign(state, view as u64, value, |types|::TYPE_U32, initialize),
+                        true -> assign(state, |registers|::parent(view), value, view_carrier(view), initialize),
                         false -> |verdict|::CHECK_REFUSAL_INVALID_SSA_USE
                     },
                 |plan|::Row::Dereference { local } -> {

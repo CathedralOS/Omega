@@ -322,10 +322,13 @@ frame at `[RSP]`, `3` `Syscall` `RCX`/`R11`/`RSP` arrival with user `GS.base`)
 on a `PrivilegeExit` block of an x86-64 exact-control hardware-entry
 `asm machine`.
 
-Register bytes 0–13 select `eax`, `ebx`, `ecx`, `edx`, `esi`, `edi`, then
-`r8d` through `r15d`. Bytes 22–50 select `w0` through `w28`. Other bytes
-reject. These views hold live 32-bit integers and require their architecture
-on the machine. Each view can occur once on an edge. Readers reject earlier
+Bits 0–6 of a register byte select the physical parent. Slots 0–13 select
+`rax`, `rbx`, `rcx`, `rdx`, `rsi`, `rdi`, then `r8` through `r15`. Slots
+22–50 select `x0` through `x28`. Other slots reject. Bit 7 selects the
+64-bit view when set and the 32-bit view otherwise. Narrow writes clear
+the upper half. The live integer must match the view width and the machine
+must require that architecture. Each parent occurs at most once on an
+edge, even across widths. Readers reject earlier
 format markers before reading the payload.
 
 Marker 303 encodes section 54 as a counted list of task activation demands.

@@ -130,6 +130,32 @@ fn received_jump_and_conditional_preserve_register_order_on_the_adjacent_edge() 
 }
 
 #[test]
+fn wide_handoffs_need_matching_values_and_distinct_physical_parents() {
+    for conditional in [false, true] {
+        let mut module = edge_module(conditional);
+        let blocks = &mut module.machines[0].blocks;
+        let OperationResult::Scalar(value) = &mut blocks[0].operations[0].result else {
+            unreachable!()
+        };
+        value.scalar_type = unsigned(64);
+        blocks[1].parameters[0].scalar_type = unsigned(64);
+        assert!(decode_module(&encode_raw(&module).unwrap()).is_err());
+        for (wide, accepted) in [("rcx", true), ("rax", false)] {
+            module.machines[0].blocks[0].assembly_exit = Some(AssemblyExitConstraint::Adjacent {
+                target: BlockId::new(2).unwrap(),
+                registers: vec![AsmRegisterView::from_name(wide).unwrap(), register(0)].into(),
+            });
+            let received = decode_module(&encode_raw(&module).unwrap());
+            if accepted {
+                assert_eq!(received.unwrap(), module);
+            } else {
+                assert!(received.is_err());
+            }
+        }
+    }
+}
+
+#[test]
 fn malformed_register_edges_fail_at_receipt() {
     for (slots, target, conditional) in [
         (vec![0], 2, false),

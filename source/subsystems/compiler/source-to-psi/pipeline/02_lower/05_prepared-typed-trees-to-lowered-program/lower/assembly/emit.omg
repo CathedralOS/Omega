@@ -12,6 +12,39 @@ use lower/authored_assembly_lower.omg as hardware;
 use lower/assembly/values.omg;
 use lower/assembly/flags.omg;
 
+// Discover the largest view before binding inputs. Allocation must not
+// depend on which spelling the source happens to use first.
+machine collect_widths(
+    program: @|ir|::LoweredProgram,
+    frame: @mutable |hardware|::AsmRegisterState,
+    cursor: u32,
+    limit: u32
+)
+    requires cursor <= limit
+    terminates by limit - cursor
+{
+    match cursor < limit {
+        true -> {
+            let term: |plan|::Row = |plan|::read(@program.types.assembly, cursor);
+            match term in |plan|::Row::Register {
+                true -> {
+                    let view: u32 = term.view;
+                    let slot: u64 = |registers|::parent(view);
+                    match slot < |registers|::ASM_SCRATCH_SLOT_COUNT && view >= 128 {
+                        true -> {
+                            frame.types[slot] = |types|::TYPE_U64;
+                        },
+                        false -> {}
+                    };
+                },
+                false -> {}
+            };
+            collect_widths(program, frame, cursor + 1, limit)
+        },
+        false -> {}
+    };
+}
+
 machine allocate(
     program: @mutable |ir|::LoweredProgram,
     frame: @mutable |hardware|::AsmRegisterState,
@@ -23,9 +56,10 @@ machine allocate(
         slot >= |registers|::ASM_SCRATCH_SLOT_COUNT || slot == |registers|::ASM_ZERO_FLAG_SLOT -> false,
         frame.locals[slot] != 0 -> true,
         _ -> {
-            let id: u32 = |ir|::append_local(program, 0, |types|::TYPE_U32, false, true);
+            let carrier: u32 = |hardware|::word_type(frame.types[slot] == |types|::TYPE_U64);
+            let id: u32 = |ir|::append_local(program, 0, carrier, false, true);
             frame.locals[slot] = id;
-            frame.types[slot] = |types|::TYPE_U32;
+            frame.types[slot] = carrier;
             id != 0
         }
     };
@@ -67,13 +101,24 @@ machine reserve(
         false -> {
             let row: |plan|::Row = |plan|::read(@program.types.assembly, cursor);
             let valid: bool8 = match row {
-                |plan|::Row::Register { view } -> allocate(program, frame, view as u64),
+                |plan|::Row::Register { view } -> |registers|::valid_view(view) && allocate(program, frame, |registers|::parent(view)),
                 |plan|::Row::Initialize { destination, source } -> {
                     let target: |plan|::Row = |plan|::read(@program.types.assembly, destination);
-                    let input: u32 = |values|::source(program, typed, entry, frame, source, |types|::TYPE_U32);
+                    let carrier: u32 = |values|::carrier(program, typed, entry, target);
+                    let input: u32 = |values|::source(program, typed, entry, frame, source, carrier);
                     match target {
-                        |plan|::Row::Register { view } if (view as u64) < |registers|::ASM_SCRATCH_SLOT_COUNT ->
-                            !frame.initialized[view as u64] && |values|::store(program, typed, entry, frame, destination, |types|::TYPE_U32, input),
+                        |plan|::Row::Register { view } -> {
+                            let slot: u64 = |registers|::parent(view);
+                            slot < |registers|::ASM_SCRATCH_SLOT_COUNT && !frame.initialized[slot] && |values|::store(
+                                program,
+                                typed,
+                                entry,
+                                frame,
+                                destination,
+                                carrier,
+                                input
+                            )
+                        },
                         _ -> false
                     }
                 },
@@ -97,7 +142,10 @@ machine reserve(
                 |plan|::Row::ControlWrite { .. } -> true,
                 |plan|::Row::Clobber { .. } -> true,
                 |plan|::Row::Snapshot { .. } -> true,
-                |plan|::Row::Restore { .. } -> true,
+                |plan|::Row::Restore { .. } -> {
+                    frame.has_flag_producer = true;
+                    true
+                },
                 _ -> false
             };
             match valid && |ir|::is_ok(program) {
@@ -126,6 +174,10 @@ public machine prepare(
             frame.local_start = local_start;
             frame.service = service;
             let entry: |values|::Block = |values|::Block { id: block_id, base: local_start, inputs: inputs };
+            match first <= limit as u64 && (limit as u64) <= program.types.assembly.length +| 1 {
+                true -> collect_widths(program, frame, first as u32, limit),
+                false -> {}
+            };
             first <= limit as u64 && first <= 4294967295u64 && (limit as u64) <= program.types.assembly.length +| 1 && reserve(
                 program,
                 typed,
@@ -172,8 +224,10 @@ machine calculate(
 ) -> bool8
     reaches |memory|::OsPageMemory
 {
-    let first: u32 = |values|::source(program, typed, body, frame, left, |types|::TYPE_U32);
-    let second: u32 = |values|::source(program, typed, body, frame, right, |types|::TYPE_U32);
+    let term: |plan|::Row = |plan|::read(@program.types.assembly, left);
+    let carrier: u32 = |values|::carrier(program, typed, body, term);
+    let first: u32 = |values|::source(program, typed, body, frame, left, carrier);
+    let second: u32 = |values|::source(program, typed, body, frame, right, carrier);
     let operation: u8 = match kind {
         |plan|::Arithmetic::Add -> |ir|::OP_ADD,
         |plan|::Arithmetic::Subtract -> |ir|::OP_SUB,
@@ -187,10 +241,11 @@ machine calculate(
     let valid: bool8 = match first != 0 && second != 0 {
         false -> false,
         true -> {
-            let result: u32 = |ir|::append_inst(program, body.id, operation, |types|::TYPE_U32, first, second, policy);
-            result != 0 && (destination == 0 || |values|::store(program, typed, body, frame, destination, |types|::TYPE_U32, result)) && |flags|::produce(
+            let result: u32 = |ir|::append_inst(program, body.id, operation, carrier, first, second, policy);
+            result != 0 && (destination == 0 || |values|::store(program, typed, body, frame, destination, carrier, result)) && |flags|::produce(
                 program,
                 body.id,
+                carrier,
                 frame,
                 kind,
                 first,
@@ -204,15 +259,13 @@ machine calculate(
 
 machine system_write(
     program: @mutable |ir|::LoweredProgram,
-    typed: @|typing|::TypedSyntaxSideTable,
     body: |values|::Block,
     frame: @|hardware|::AsmRegisterState,
-    source: u32,
+    value: u32,
     register: u8
 ) -> bool8
     reaches |memory|::OsPageMemory
 {
-    let value: u32 = |values|::source(program, typed, body, frame, source, |types|::TYPE_U64);
     value != 0 && frame.service != 0 && |operations|::sysreg_is_writable(register) && |hardware|::emit_register_access_inst(
         program,
         body.id,
@@ -248,18 +301,18 @@ machine effects(
                     let image: u32 = |flags|::snapshot(program, body.id, frame);
                     |values|::store(program, typed, body, frame, destination, |types|::TYPE_U64, image)
                 },
-                |plan|::Row::Restore { source } ->
-                    system_write(program, typed, body, frame, source, |operations|::SYSREG_RFLAGS) && (frame.flags_image == 0 || |flags|::clear(
-                        program,
-                        body.id,
-                        frame
-                    )),
+                |plan|::Row::Restore { source } -> {
+                    let image: u32 = |values|::source(program, typed, body, frame, source, |types|::TYPE_U64);
+                    system_write(program, body, frame, image, |operations|::SYSREG_RFLAGS) && |hardware|::restore_zero_flag(program, body.id, frame, image)
+                        && (frame.flags_image == 0 || |flags|::restore(program, body.id, frame, image))
+                },
                 |plan|::Row::ControlWrite { source, register } -> {
                     let code: u8 = match frame.target == |ir|::ASM_WIRE_TARGET_X86_64 && register <= |catalog|::ASM_CTRL_REG_CR4 {
                         true -> |operations|::SYSREG_CR0 + register,
                         false -> register
                     };
-                    system_write(program, typed, body, frame, source, code)
+                    let value: u32 = |values|::source(program, typed, body, frame, source, |types|::TYPE_U64);
+                    system_write(program, body, frame, value, code)
                 },
                 |plan|::Row::Clobber { view } ->
                     match (view as u64) < |registers|::ASM_SCRATCH_SLOT_COUNT {

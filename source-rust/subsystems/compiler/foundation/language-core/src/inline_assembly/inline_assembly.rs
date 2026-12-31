@@ -33,47 +33,86 @@ mod register_operations;
 pub struct AsmRegisterView(u8);
 
 impl AsmRegisterView {
+    const WIDE: u8 = 0x80;
+
     pub fn from_scratch_slot(slot: usize) -> Option<Self> {
-        let name = *ASM_SCRATCH_NAMES.get(slot)?;
-        scratch_register(name)?;
-        Some(Self(u8::try_from(slot).ok()?))
+        if slot < ASM_ZERO_FLAG_SLOT
+            || (scratch_registers::ASM_ARM_REGISTER_START..ASM_SCRATCH_SLOT_COUNT).contains(&slot)
+        {
+            Some(Self(slot as u8))
+        } else {
+            None
+        }
     }
 
-    pub const fn slot(self) -> u8 {
+    pub fn from_name(name: &str) -> Option<Self> {
+        let (slot, _, clobber) = scratch_register(name)?;
+        Some(Self(
+            slot as u8 | if name == clobber { Self::WIDE } else { 0 },
+        ))
+    }
+
+    pub fn from_tag(tag: u8) -> Option<Self> {
+        Self::from_scratch_slot(usize::from(Self(tag).slot()))?;
+        Some(Self(tag))
+    }
+
+    pub const fn tag(self) -> u8 {
         self.0
     }
 
-    pub fn name(self) -> &'static str {
-        ASM_SCRATCH_NAMES[usize::from(self.0)]
+    /// Both widths define the whole parent. A narrow write zeroes its high half.
+    pub const fn slot(self) -> u8 {
+        self.0 & !Self::WIDE
     }
 
-    /// The entire physical register written by this 32-bit view, including the zeroed high bits.
+    pub const fn bits(self) -> u16 {
+        if self.0 & Self::WIDE != 0 { 64 } else { 32 }
+    }
+
+    pub fn name(self) -> &'static str {
+        if self.bits() == 64 {
+            self.clobber()
+        } else {
+            ASM_SCRATCH_NAMES[usize::from(self.slot())]
+        }
+    }
+
+    pub fn clobber(self) -> &'static str {
+        let slot = usize::from(self.slot());
+        if slot < ASM_ZERO_FLAG_SLOT {
+            ASM_SCRATCH_CLOBBERS[slot]
+        } else {
+            scratch_registers::ASM_ARM_CLOBBERS[slot - scratch_registers::ASM_ARM_REGISTER_START]
+        }
+    }
+
     pub fn parent(self) -> crate::native_call::MachineRegister {
         use crate::native_call::MachineRegister::*;
         const X86_PARENTS: [crate::native_call::MachineRegister; ASM_ZERO_FLAG_SLOT] = [
             X86Rax, X86Rbx, X86Rcx, X86Rdx, X86Rsi, X86Rdi, X86R8, X86R9, X86R10, X86R11, X86R12,
             X86R13, X86R14, X86R15,
         ];
-        if let Some(parent) = X86_PARENTS.get(usize::from(self.0)) {
+        if let Some(parent) = X86_PARENTS.get(usize::from(self.slot())) {
             *parent
         } else {
-            Aarch64X(self.0 - scratch_registers::ASM_ARM_REGISTER_START as u8)
+            Aarch64X(self.slot() - scratch_registers::ASM_ARM_REGISTER_START as u8)
         }
     }
 
     pub fn target(self) -> AsmTargetApplicability {
-        if usize::from(self.0) < ASM_ZERO_FLAG_SLOT {
+        if usize::from(self.slot()) < ASM_ZERO_FLAG_SLOT {
             AsmTargetApplicability::X86_64
         } else {
             AsmTargetApplicability::Aarch64
         }
     }
 
-    /// Whether this 32-bit scratch register view is the ordinary scalar integer
-    /// result register for its architecture (`eax` on x86-64, `w0` on AArch64).
+    /// Whether this scratch register view is the ordinary scalar integer
+    /// result register for its architecture (`rax` on x86-64, `x0` on AArch64).
     pub const fn is_ordinary_scalar_result(self) -> bool {
         matches!(
-            self.0 as usize,
+            self.slot() as usize,
             0 | scratch_registers::ASM_ARM_REGISTER_START
         )
     }
@@ -130,7 +169,7 @@ impl ArithmeticForm {
 pub enum AsmInstructionShape {
     CheckedReturn,
     JumpState,
-    Arithmetic32(ArithmeticForm),
+    Arithmetic(ArithmeticForm),
     JumpZeroFlag { when_set: bool },
     Halt,
     SwapGsBase,
@@ -1285,7 +1324,7 @@ pub fn asm_catalog_entry(mnemonic: &str) -> Option<AsmCatalogEntry> {
             flags_data_flow: AsmFlagsDataFlow::ArithmeticResult,
             clobbers,
             ..AsmInstructionContract::without_side_effects(
-                AsmInstructionShape::Arithmetic32(ArithmeticForm {
+                AsmInstructionShape::Arithmetic(ArithmeticForm {
                     operation,
                     operands,
                 }),

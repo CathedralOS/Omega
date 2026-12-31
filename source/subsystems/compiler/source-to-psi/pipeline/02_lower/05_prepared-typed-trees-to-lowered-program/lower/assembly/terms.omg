@@ -196,8 +196,9 @@ public machine register(
         requirements,
         view.target
     );
+    let tag: u32 = |registers|::tag(view.slot, view.wide);
     transition usable {
-        true -> |plan|::Row::Register { view: view.slot as u32 },
+        true -> |plan|::Row::Register { view: tag },
         false -> |plan|::Row::Invalid
     }
 }

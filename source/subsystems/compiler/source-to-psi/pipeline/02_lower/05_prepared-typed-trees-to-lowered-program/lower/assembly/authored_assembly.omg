@@ -364,7 +364,7 @@ public machine needs_proof(
                 let entry: |catalog|::AsmCatalogEntry = |instructions|::lookup(tables, generation, item);
                 let shape: u8 = entry.contract.shape;
                 match entry.entry_kind == |catalog|::ASM_CATALOG_CONTRACT && (shape == |catalog|::ASM_SHAPE_REGISTER_MOVE || shape == |catalog|::ASM_SHAPE_MEMORY_TRANSFER
-                        || shape == |catalog|::ASM_SHAPE_ARITHMETIC32 || shape == |catalog|::ASM_SHAPE_FLAGS_RESTORE || shape == |catalog|::ASM_SHAPE_FLAGS_SNAPSHOT
+                        || shape == |catalog|::ASM_SHAPE_ARITHMETIC || shape == |catalog|::ASM_SHAPE_FLAGS_RESTORE || shape == |catalog|::ASM_SHAPE_FLAGS_SNAPSHOT
                         || shape == |catalog|::ASM_SHAPE_JUMP_ZERO_FLAG || shape == |catalog|::ASM_SHAPE_JUMP_STATE) {
                     true -> true,
                     false -> has_values(tables, list, generation, remaining - 1)
@@ -395,7 +395,7 @@ public machine prepare(
     |operands|::validate(tables, graph.blocks, handle.generation, program);
     let base: u32 = match {
         !|ir|::is_ok(program) || index == 0 || index > program.blocks.length || local_start > program.local_count -> 0u32,
-        result_type != |types|::TYPE_UNIT && result_type != |types|::TYPE_U32 -> 0u32,
+        result_type != |types|::TYPE_UNIT && result_type != |types|::TYPE_U32 && result_type != |types|::TYPE_U64 -> 0u32,
         _ -> {
             let entry: |ir|::LoweredBlock = |ir|::blocks_at(program, index - 1);
             let scope: |terms|::Scope = |terms|::Scope {

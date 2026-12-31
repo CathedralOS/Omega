@@ -37,7 +37,7 @@ machine arithmetic(
     let lhs: |plan|::Row = |plan|::read(@program.types.assembly, left);
     let rhs: |plan|::Row = |plan|::read(@program.types.assembly, right);
     let first: |scalar|::Value = |places|::read(program, scope, state, left);
-    let second: |scalar|::Value = |scalar|::convert(|places|::read(program, scope, state, right), |types|::TYPE_U32);
+    let second: |scalar|::Value = |scalar|::convert(|places|::read(program, scope, state, right), first.carrier);
     let identical: bool8 = |places|::identical(lhs, rhs) || |scalar|::same_origin(first, second);
     let output: |scalar|::Value = |scalar|::calculate(kind, first, second, identical);
     let writes: bool8 = (kind in |plan|::Arithmetic::Add) || (kind in |plan|::Arithmetic::Subtract);
@@ -55,9 +55,13 @@ machine arithmetic(
                 true -> |places|::write(program, scope, state, destination, output, false),
                 false -> {
                     let preserved: bool8 = ((kind in |plan|::Arithmetic::Test) && identical) || ((kind in |plan|::Arithmetic::Compare) && second.maximum == 0);
-                    match preserved && (lhs in |plan|::Row::Register) && (lhs.view as u64) < state.length {
+                    let slot: u64 = match lhs {
+                        |plan|::Row::Register { view } -> |registers|::parent(view),
+                        _ -> state.length
+                    };
+                    match preserved && slot < state.length {
                         true -> {
-                            state[lhs.view as u64].zero_source = true;
+                            state[slot].zero_source = state[slot].carrier == first.carrier;
                         },
                         false -> {}
                     };
@@ -93,9 +97,10 @@ machine clobber(
     target: u8,
     view: u32
 ) -> u8 {
-    let status: u8 = match |places|::view_valid(view, target) && (view as u64) < state.length {
+    let slot: u64 = |registers|::parent(view);
+    let status: u8 = match |places|::view_valid(view, target) && slot < state.length {
         true -> {
-            state[view as u64] = |scalar|::Value { .. };
+            state[slot] = |scalar|::Value { .. };
             |verdict|::CHECK_REFUSAL_NONE
         },
         false -> |verdict|::CHECK_REFUSAL_INVALID_SSA_USE
@@ -137,16 +142,9 @@ machine restore(
         image.carrier != |types|::TYPE_U64 || !((place in |plan|::Row::Parameter) || (place in |plan|::Row::Dereference) || (place in |plan|::Row::Field) || (place in |plan|::Row::Element)) ->
             |verdict|::CHECK_REFUSAL_PRECONDITION,
         _ -> {
-            let prior: |scalar|::Value = state[slot];
             forget_zero_source(state, state.length);
-            // A restore alone cannot produce the lowered branch condition.
-            // It may preserve an established ZF only if the saved flag
-            // agrees. All other arithmetic relationships have expired.
-            let common: u64 = prior.mask & image.mask & |scalar|::ZERO_FLAG;
-            state[slot] = match common != 0 && ((prior.bits ^ image.bits) & common) == 0 {
-                true -> |scalar|::with_bits(|places|::unknown(|types|::TYPE_U64), common, image.bits & common),
-                false -> |scalar|::Value { .. }
-            };
+            let mask: u64 = image.mask & |catalog|::X86_FLAGS_ARITHMETIC_MASK;
+            state[slot] = |scalar|::with_bits(|places|::unknown(|types|::TYPE_U64), mask, image.bits & mask);
             |verdict|::CHECK_REFUSAL_NONE
         }
     };

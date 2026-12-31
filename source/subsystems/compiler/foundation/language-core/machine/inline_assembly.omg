@@ -88,7 +88,7 @@ public const ASM_SHAPE_CHECKED_RETURN: u8 = 0u8;
 public const ASM_SHAPE_JUMP_STATE: u8 = 1u8;
 // One arithmetic shape. Its payload pairs the operation (low byte) with
 // an independent operand layout (high byte).
-public const ASM_SHAPE_ARITHMETIC32: u8 = 2u8;
+public const ASM_SHAPE_ARITHMETIC: u8 = 2u8;
 public const ASM_WORD_ADD: u16 = 1u16;
 public const ASM_WORD_SUBTRACT: u16 = 2u16;
 public const ASM_WORD_BIT_AND: u16 = 3u16;
@@ -2586,6 +2586,19 @@ machine is_unmodeled_memory_access_mnemonic(
     }
 }
 
+public machine fits_immediate(
+    target: u8,
+    wide: bool8,
+    value: u64
+) -> bool8
+    reaches none
+{
+    transition wide && target == |scratch_registers|::ASM_TARGET_X86_64 {
+        true -> value <= 2147483647u64 || value >= 18446744071562067968u64,
+        false -> word_immediate(target, value)
+    }
+}
+
 public machine word_immediate(
     target: u8,
     value: u64
@@ -2616,7 +2629,7 @@ public machine word_form(
         operation: operation,
         separate_destination: separate,
         writes_destination: writes,
-        valid: contract.shape == ASM_SHAPE_ARITHMETIC32 && (writes || layout == ASM_WORD_FLAGS_ONLY) && (operation == ASM_WORD_ADD || operation == ASM_WORD_SUBTRACT
+        valid: contract.shape == ASM_SHAPE_ARITHMETIC && (writes || layout == ASM_WORD_FLAGS_ONLY) && (operation == ASM_WORD_ADD || operation == ASM_WORD_SUBTRACT
             || operation == ASM_WORD_BIT_AND)
     }
 }
@@ -2629,7 +2642,7 @@ machine arithmetic32(
 ) -> AsmCatalogEntry
     reaches none
 {
-    mutable contract: AsmInstructionContract = contract_without_side_effects(ASM_SHAPE_ARITHMETIC32, operation | layout, target);
+    mutable contract: AsmInstructionContract = contract_without_side_effects(ASM_SHAPE_ARITHMETIC, operation | layout, target);
     contract.flags_data_flow = ASM_FLAGS_FLOW_ARITHMETIC_RESULT;
     contract.clobber_table = clobbers;
     entry_contract(contract)

@@ -467,7 +467,7 @@ fn addition_establishes_the_same_arithmetic_flag_flow_as_subtraction() {
     ] {
         assert_eq!(
             contract.shape,
-            AsmInstructionShape::Arithmetic32(ArithmeticForm {
+            AsmInstructionShape::Arithmetic(ArithmeticForm {
                 operation,
                 operands: WordOperands::InPlace,
             })
@@ -1192,7 +1192,7 @@ fn word_forms_bind_inputs_independently_of_the_flag_operation() {
         let Some(AsmCatalogEntry::Contract(contract)) = asm_catalog_entry(name) else {
             panic!("missing {name}");
         };
-        let AsmInstructionShape::Arithmetic32(form) = contract.shape else {
+        let AsmInstructionShape::Arithmetic(form) = contract.shape else {
             panic!("wrong shape for {name}");
         };
         assert_eq!(contract.target, target);
@@ -1216,7 +1216,7 @@ fn comparison_and_arm_local_edges_retain_catalog_target_demands() {
     };
     assert_eq!(
         compare.shape,
-        AsmInstructionShape::Arithmetic32(ArithmeticForm {
+        AsmInstructionShape::Arithmetic(ArithmeticForm {
             operation: WordOperation::Subtract,
             operands: WordOperands::FlagsOnly,
         })

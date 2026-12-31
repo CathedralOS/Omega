@@ -66,19 +66,13 @@ pub const ASM_SCRATCH_CLOBBERS: [&str; ASM_ZERO_FLAG_SLOT] = [
     "rax", "rbx", "rcx", "rdx", "rsi", "rdi", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15",
 ];
 
-// Hardware x86 register views that exist on the CPU (64/16/8-bit aliases,
+// Hardware x86 register views that exist on the CPU (16/8-bit aliases,
 // stack/frame pointers, non-ZF flags) but are intentionally refused by the
-// 32-bit scratch model so diagnostics can distinguish them from typos.
+// whole-register scratch model so diagnostics can distinguish them from typos.
 pub fn is_unmodeled_x86_scratch_view(name: &str) -> bool {
     matches!(
         name,
-        "rax"
-            | "rbx"
-            | "rcx"
-            | "rdx"
-            | "rsi"
-            | "rdi"
-            | "rsp"
+        "rsp"
             | "rbp"
             | "esp"
             | "ebp"
@@ -102,14 +96,6 @@ pub fn is_unmodeled_x86_scratch_view(name: &str) -> bool {
             | "dil"
             | "spl"
             | "bpl"
-            | "r8"
-            | "r9"
-            | "r10"
-            | "r11"
-            | "r12"
-            | "r13"
-            | "r14"
-            | "r15"
             | "r8w"
             | "r9w"
             | "r10w"
@@ -155,31 +141,31 @@ pub fn scratch_register(
         ))
     };
     match name {
-        "eax" => x86(0),
-        "ebx" => x86(1),
-        "ecx" => x86(2),
-        "edx" => x86(3),
-        "esi" => x86(4),
-        "edi" => x86(5),
-        "r8d" => x86(6),
-        "r9d" => x86(7),
-        "r10d" => x86(8),
-        "r11d" => x86(9),
-        "r12d" => x86(10),
-        "r13d" => x86(11),
-        "r14d" => x86(12),
-        "r15d" => x86(13),
+        "eax" | "rax" => x86(0),
+        "ebx" | "rbx" => x86(1),
+        "ecx" | "rcx" => x86(2),
+        "edx" | "rdx" => x86(3),
+        "esi" | "rsi" => x86(4),
+        "edi" | "rdi" => x86(5),
+        "r8d" | "r8" => x86(6),
+        "r9d" | "r9" => x86(7),
+        "r10d" | "r10" => x86(8),
+        "r11d" | "r11" => x86(9),
+        "r12d" | "r12" => x86(10),
+        "r13d" | "r13" => x86(11),
+        "r14d" | "r14" => x86(12),
+        "r15d" | "r15" => x86(13),
         _ => {
             let bytes = name.as_bytes();
-            if bytes.first() != Some(&b'w') {
+            if !matches!(bytes.first(), Some(b'w' | b'x')) {
                 return None;
             }
             // Match raw ASCII bytes rather than `str::parse` so leading zeros
             // (`w00`), signs, and reserved registers (`w29` fp, `w30` lr, `w31`/`wzr`)
             // are rejected directly.
             let register = match bytes {
-                [b'w', d0 @ b'0'..=b'9'] => (d0 - b'0') as usize,
-                [b'w', d0 @ b'1'..=b'2', d1 @ b'0'..=b'9'] => {
+                [_, d0 @ b'0'..=b'9'] => (d0 - b'0') as usize,
+                [_, d0 @ b'1'..=b'2', d1 @ b'0'..=b'9'] => {
                     let value = ((d0 - b'0') * 10 + (d1 - b'0')) as usize;
                     if value <= 28 {
                         value
@@ -198,13 +184,13 @@ pub fn scratch_register(
     }
 }
 
-// Hardware AArch64 views intentionally excluded from the `w0..w28` scratch
-// model (64-bit `x0..x28`, frame/link registers `29`/`30`, and `wsp`/`xzr`/`wzr`).
+// Hardware AArch64 views intentionally excluded from the scratch
+// model (frame/link registers `29`/`30`, and `wsp`/`xzr`/`wzr`).
 pub fn is_unmodeled_aarch64_scratch_view(name: &str) -> bool {
     matches!(
         name,
         "wsp" | "xzr" | "wzr" | "x31" | "w31" | "w29" | "w30" | "x29" | "x30"
-    ) || ASM_ARM_CLOBBERS.contains(&name)
+    )
 }
 
 #[cfg(test)]
@@ -239,6 +225,23 @@ mod tests {
         }
         assert_eq!(scratch_register("w00"), None);
         assert_eq!(scratch_register("w29"), None);
-        assert_eq!(scratch_register("rax"), None);
+        for slot in 0..ASM_SCRATCH_SLOT_COUNT {
+            let Some(narrow) = super::super::AsmRegisterView::from_scratch_slot(slot) else {
+                continue;
+            };
+            let wide = super::super::AsmRegisterView::from_name(narrow.clobber()).unwrap();
+            assert_eq!(wide.slot(), narrow.slot());
+            assert_eq!(wide.parent(), narrow.parent());
+            assert_eq!((narrow.bits(), wide.bits()), (32, 64));
+            for view in [narrow, wide] {
+                assert_eq!(
+                    super::super::AsmRegisterView::from_tag(view.tag()),
+                    Some(view)
+                );
+            }
+        }
+        for name in ["x00", "x29", "sp", "wsp", "xzr", "ax", "ah", "r8w", "rsp"] {
+            assert_eq!(scratch_register(name), None);
+        }
     }
 }
