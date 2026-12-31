@@ -229,78 +229,120 @@ impl Proving<'_> {
         {
             return points;
         }
+        let _ = self.collect_lift_points(context, goal, &mut points, 0);
+        points
+    }
+
+    fn collect_lift_points(
+        &mut self,
+        context: &Context,
+        raw_term: TermHandle,
+        points: &mut Vec<TermHandle>,
+        depth: usize,
+    ) -> TermHandle {
+        const MAX_LIFT_POINT_DEPTH: usize = 32;
+        if depth >= MAX_LIFT_POINT_DEPTH {
+            return raw_term;
+        }
         let retain = |declaration: u32| self.definitions.retains_in_whnf(declaration);
-        let mut pending = vec![goal];
-        while let Some(raw_term) = pending.pop() {
-            let Ok(term) = proof_admission::weak_head_normalize_retaining(
+        let Ok(term) = proof_admission::weak_head_normalize_retaining(
+            self.arena,
+            context.signature(),
+            raw_term,
+            &mut Budget::new(SEARCH_COMPUTING),
+            &retain,
+        ) else {
+            return raw_term;
+        };
+        let (head, arguments) = super::super::equality::spine(self.arena, term);
+        if let Term::Constant {
+            declaration: proof_admission::QUOTIENT_LIFT,
+            levels,
+        } = self.arena.get(head)
+            && arguments.len() >= 7
+        {
+            let [carrier, relation, result, sets, operation, respect, class] = [
+                arguments[0],
+                arguments[1],
+                arguments[2],
+                arguments[3],
+                arguments[4],
+                arguments[5],
+                arguments[6],
+            ];
+            let extra = &arguments[7..];
+            // Reduce the quotient-class argument bottom-up first so nested
+            // lifted operations like `neg(neg(x))` or `add(add(x, y), z)`
+            // expose their inner `QUOTIENT_PROJECT` representative to the
+            // enclosing `QUOTIENT_LIFT`.
+            let class_reduced = self.collect_lift_points(context, class, points, depth + 1);
+            for &arg in extra {
+                let _ = self.collect_lift_points(context, arg, points, depth + 1);
+            }
+            let class_whnf = proof_admission::weak_head_normalize_retaining(
                 self.arena,
                 context.signature(),
-                raw_term,
+                class_reduced,
                 &mut Budget::new(SEARCH_COMPUTING),
                 &retain,
-            ) else {
-                continue;
-            };
-            let (head, arguments) = super::super::equality::spine(self.arena, term);
+            )
+            .unwrap_or(class_reduced);
+            let (projected, projection) = super::super::equality::spine(self.arena, class_whnf);
             if let (
                 Term::Constant {
-                    declaration: proof_admission::QUOTIENT_LIFT,
-                    levels,
+                    declaration: proof_admission::QUOTIENT_PROJECT,
+                    ..
                 },
-                [carrier, relation, result, sets, operation, respect, class],
-            ) = (self.arena.get(head), arguments.as_slice())
+                [over, by, representative],
+            ) = (self.arena.get(projected), projection.as_slice())
+                && self.arena.structurally_equal(*over, carrier)
+                && self.arena.structurally_equal(*by, relation)
             {
-                let class_whnf = proof_admission::weak_head_normalize_retaining(
-                    self.arena,
-                    context.signature(),
-                    *class,
-                    &mut Budget::new(SEARCH_COMPUTING),
-                    &retain,
-                )
-                .unwrap_or(*class);
-                let (projected, projection) = super::super::equality::spine(self.arena, class_whnf);
-                if let (
-                    Term::Constant {
-                        declaration: proof_admission::QUOTIENT_PROJECT,
-                        ..
-                    },
-                    [over, by, representative],
-                ) = (self.arena.get(projected), projection.as_slice())
-                    && self.arena.structurally_equal(*over, *carrier)
-                    && self.arena.structurally_equal(*by, *relation)
+                let point = self.arena.insert(Term::Constant {
+                    declaration: proof_admission::QUOTIENT_LIFT_BETA,
+                    levels,
+                });
+                let beta = self.arena.apply_arguments(
+                    point,
+                    &[
+                        carrier,
+                        relation,
+                        result,
+                        sets,
+                        operation,
+                        respect,
+                        *representative,
+                    ],
+                );
+                if !points
+                    .iter()
+                    .any(|&existing| self.arena.structurally_equal(existing, beta))
                 {
-                    let point = self.arena.insert(Term::Constant {
-                        declaration: proof_admission::QUOTIENT_LIFT_BETA,
-                        levels,
-                    });
-                    points.push(self.arena.apply_arguments(
-                        point,
-                        &[
-                            *carrier,
-                            *relation,
-                            *result,
-                            *sets,
-                            *operation,
-                            *respect,
-                            *representative,
-                        ],
-                    ));
-                    // What the point computes to may apply a lifted
-                    // operation again: an operation on k classes is a
-                    // chain of hoisted `lift` levels.
-                    let computed = self.arena.apply_arguments(*operation, &[*representative]);
-                    pending.push(computed);
+                    points.push(beta);
                 }
+                // What the point computes to may apply a lifted operation
+                // again: an operation on k classes is a chain of hoisted
+                // `lift` levels, and its reduced form may itself be a
+                // `QUOTIENT_PROJECT` consumed by an outer `QUOTIENT_LIFT`.
+                let mut computed = self.arena.apply_arguments(operation, &[*representative]);
+                if !extra.is_empty() {
+                    computed = self.arena.apply_arguments(computed, extra);
+                }
+                return self.collect_lift_points(context, computed, points, depth + 1);
             }
-            pending.extend(
-                self.arena
-                    .get(term)
-                    .bound_children()
-                    .filter(|&(_, bound)| bound == 0)
-                    .map(|(child, _)| child),
-            );
+            return term;
         }
-        points
+        let children: Vec<TermHandle> = self
+            .arena
+            .get(term)
+            .bound_children()
+            .filter(|&(_, bound)| bound == 0)
+            .map(|(child, _)| child)
+            .collect();
+        for child in children {
+            let _ = self.collect_lift_points(context, child, points, depth + 1);
+        }
+        term
     }
 
     /// A proof that two classes of a quotient are equal, by the quotient's

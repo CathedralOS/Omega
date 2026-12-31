@@ -1193,11 +1193,68 @@ pub(super) fn append(
     append_quotient_scheme(context, signature);
     let mut fuel_ctx = FuelContext::default();
 
+    // Order source files topologically by import edges (dependencies before
+    // importers) while preserving exact declaration order within each file,
+    // matching `implications::append`. Without this, an importer whose file
+    // path sorts before a dependency (e.g. `a.omg` importing `z_lib.omg`)
+    // would lower its laws before its imported helper theorems exist in the
+    // signature.
+    let mut source_order: Vec<source_text::SourceId> = Vec::new();
+    for &(machine, _, _, _) in &context.structural_laws {
+        let source_id = machine.name.source_span().source_id;
+        if !source_order.contains(&source_id) {
+            source_order.push(source_id);
+        }
+    }
+    let mut sorted_sources: Vec<source_text::SourceId> = Vec::with_capacity(source_order.len());
+    let mut visited_sources: Vec<source_text::SourceId> = Vec::with_capacity(source_order.len());
+    fn visit_source(
+        source: source_text::SourceId,
+        aliases: &[(source_text::SourceId, Box<str>, source_text::SourceId)],
+        present: &[source_text::SourceId],
+        visited: &mut Vec<source_text::SourceId>,
+        sorted: &mut Vec<source_text::SourceId>,
+    ) {
+        if visited.contains(&source) {
+            return;
+        }
+        visited.push(source);
+        for &(importer, _, target) in aliases {
+            if importer == source {
+                visit_source(target, aliases, present, visited, sorted);
+            }
+        }
+        if present.contains(&source) {
+            sorted.push(source);
+        }
+    }
+    for &source_id in &source_order {
+        visit_source(
+            source_id,
+            &context.resolved.file_alias_spellings,
+            &source_order,
+            &mut visited_sources,
+            &mut sorted_sources,
+        );
+    }
+    let ordered_laws: Vec<_> = sorted_sources
+        .iter()
+        .flat_map(|&source_id| {
+            context
+                .structural_laws
+                .iter()
+                .copied()
+                .filter(move |&(machine, _, _, _)| {
+                    machine.name.source_span().source_id == source_id
+                })
+        })
+        .collect();
+
     // Pass 1: abstract trait laws and recursive-data structural laws first so
     // recursive functions (e.g. `core/math/nat.omg::add`) and representative
     // theorems are always declared with their defining equations before any
     // quotient induction law references them, independent of source-file path order.
-    for &(machine, owner, id, symbol) in &context.structural_laws {
+    for &(machine, owner, id, symbol) in &ordered_laws {
         if symbol == quotient_induct::QUOTIENT_INDUCT_MARKER {
             continue;
         }
@@ -1217,7 +1274,7 @@ pub(super) fn append(
     }
 
     // Pass 2: quotient induction and direct quotient proof laws second.
-    for &(machine, owner, id, symbol) in &context.structural_laws {
+    for &(machine, owner, id, symbol) in &ordered_laws {
         if symbol != quotient_induct::QUOTIENT_INDUCT_MARKER {
             continue;
         }
