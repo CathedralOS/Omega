@@ -1846,9 +1846,15 @@ public data DominanceKnowledgeNode [copy] {
     next_node: u32;
 }
 
+public data DominanceEdgeFact [copy] {
+    edge_id: u32;
+    prop_id: u32;
+}
+
 public data DominanceRowIndex [linear] {
     block_heads: |dynamic_buffer|::DynamicBuffer<u32>;
     nodes: |dynamic_buffer|::DynamicBuffer<DominanceKnowledgeNode>;
+    edge_facts: |dynamic_buffer|::DynamicBuffer<DominanceEdgeFact>;
 }
 
 public data DominanceRowIndexCreateOutcome {
@@ -1869,8 +1875,20 @@ public machine dominance_row_index_create(
                     DominanceRowIndexCreateOutcome::Failed
                 },
                 |dynamic_buffer|::CreateOutcome::Ok { buffer as nodes } ->
-                    DominanceRowIndexCreateOutcome::Ok {
-                        index: DominanceRowIndex { block_heads: move block_heads, nodes: move nodes }
+                    match |dynamic_buffer|::allocate::<DominanceEdgeFact>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<DominanceKnowledgeNode>(move nodes);
+                            |dynamic_buffer|::release::<u32>(move block_heads);
+                            DominanceRowIndexCreateOutcome::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as edge_facts } ->
+                            DominanceRowIndexCreateOutcome::Ok {
+                                index: DominanceRowIndex {
+                                    block_heads: move block_heads,
+                                    nodes: move nodes,
+                                    edge_facts: move edge_facts
+                                }
+                            }
                     }
             }
     };
@@ -1882,7 +1900,8 @@ public machine dominance_row_index_release(
 )
     reaches |virtual_memory|::OsPageMemory
 {
-    let { block_heads, nodes } = move index;
+    let { block_heads, nodes, edge_facts } = move index;
+    |dynamic_buffer|::release::<DominanceEdgeFact>(move edge_facts);
     |dynamic_buffer|::release::<DominanceKnowledgeNode>(move nodes);
     |dynamic_buffer|::release::<u32>(move block_heads);
 }
@@ -1895,7 +1914,25 @@ public machine dominance_row_index_init(
 {
     |dynamic_buffer|::clear::<u32>(@mutable index.block_heads);
     |dynamic_buffer|::clear::<DominanceKnowledgeNode>(@mutable index.nodes);
+    |dynamic_buffer|::clear::<DominanceEdgeFact>(@mutable index.edge_facts);
     |dynamic_buffer|::resize_fill_in_place::<u32>(@mutable index.block_heads, block_count, NO_ROW_U32)
+}
+
+public machine dominance_row_index_push_edge_fact(
+    index: @mutable DominanceRowIndex,
+    edge_id: u32,
+    prop_id: u32
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match edge_id == 0u32 || prop_id == |sa|::SYMBOLIC_NONE {
+        true -> false,
+        false -> |dynamic_buffer|::push_in_place::<DominanceEdgeFact>(
+            @mutable index.edge_facts,
+            DominanceEdgeFact { edge_id: edge_id, prop_id: prop_id }
+        )
+    };
+    outcome
 }
 
 public machine dominance_row_index_push_block_fact(
@@ -2065,6 +2102,75 @@ machine walk_dominator_chain_facts(
 }
 
 // Describes the dominating facts available at `source_block` projected onto `allowed_values`.
+machine collect_edge_facts(
+    edges: @[DominanceEdgeFact],
+    edge_id: u32,
+    out_props: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+    cursor: u64
+) -> bool8
+    requires cursor <= edges.length
+    terminates by edges.length - cursor
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match cursor >= edges.length {
+        true -> true,
+        false -> {
+            let row: DominanceEdgeFact = edges[cursor];
+            let pushed: bool8 = match row.edge_id == edge_id {
+                false -> true,
+                true -> {
+                    let existing: @[u32] = |dynamic_buffer|::as_slice::<u32>(@$out_props);
+                    match u32_slice_contains(existing, row.prop_id, 0u64) {
+                        true -> true,
+                        false -> |dynamic_buffer|::push_in_place::<u32>(out_props, row.prop_id)
+                    }
+                }
+            };
+            match pushed {
+                false -> false,
+                true -> collect_edge_facts(edges, edge_id, out_props, cursor + 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+public machine describe_edge_arrival_facts(
+    arena: @mutable |sa|::SymbolicPropArena,
+    index: @DominanceRowIndex,
+    preds: @BlockPredicates,
+    source_block: u32,
+    edge_id: u32,
+    idom: @[u32],
+    allowed_values: @[u32]
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: u32 = match source_block == 0u32 {
+        true -> |sa|::symbolic_arena_intern_truth(arena),
+        false ->
+            match |dynamic_buffer|::allocate::<u32>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> |sa|::SYMBOLIC_NONE,
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as facts_init } -> {
+                    mutable facts: |dynamic_buffer|::DynamicBuffer<u32> = move facts_init;
+                    let slot: u64 = (source_block - 1u32) as u64;
+                    let walked: bool8 = walk_dominator_chain_facts(index, preds, idom, slot, @mutable facts, sat_add_u64(index.block_heads.length, 1u64))
+                        && collect_edge_facts(|dynamic_buffer|::as_slice::<DominanceEdgeFact>(@index.edge_facts), edge_id, @mutable facts, 0u64);
+                    let raw_conj: u32 = match walked {
+                        false -> |sa|::SYMBOLIC_NONE,
+                        true -> join_intern_conjunction(arena, |dynamic_buffer|::as_slice::<u32>(@facts))
+                    };
+                    |dynamic_buffer|::release::<u32>(move facts);
+                    match raw_conj == |sa|::SYMBOLIC_NONE {
+                        true -> |sa|::SYMBOLIC_NONE,
+                        false -> join_project(arena, raw_conj, allowed_values)
+                    }
+                }
+            }
+    };
+    outcome
+}
+
 public machine describe_arrival_facts(
     arena: @mutable |sa|::SymbolicPropArena,
     index: @DominanceRowIndex,
@@ -2217,6 +2323,48 @@ machine goal_atomic_proved(
     outcome
 }
 
+machine conj_all_members_proved(
+    arena: @|sa|::SymbolicPropArena,
+    conj_node: |sa|::PropositionNode,
+    cursor: u32,
+    premises: @[u32]
+) -> bool8
+    requires cursor <= conj_node.b
+    terminates by conj_node.b - cursor
+    reaches none
+{
+    let outcome: bool8 = match cursor >= conj_node.b {
+        true -> true,
+        false -> {
+            let m: |sa|::U32HandleLookup = |sa|::symbolic_arena_member_at(arena, conj_node, cursor);
+            match m.found && goal_atomic_proved(arena, m.handle, premises) {
+                false -> false,
+                true -> conj_all_members_proved(arena, conj_node, cursor + 1u32, premises)
+            }
+        }
+    };
+    outcome
+}
+
+machine goal_conj_or_atomic_proved(
+    arena: @|sa|::SymbolicPropArena,
+    goal_id: u32,
+    premises: @[u32]
+) -> bool8
+    reaches none
+{
+    let gl: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, goal_id);
+    let outcome: bool8 = match gl.found {
+        false -> false,
+        true ->
+            match gl.node.kind == |sa|::PROP_NODE_CONJUNCTION {
+                true -> conj_all_members_proved(arena, gl.node, 0u32, premises),
+                false -> goal_atomic_proved(arena, goal_id, premises)
+            }
+    };
+    outcome
+}
+
 machine disj_any_arm_proved(
     arena: @|sa|::SymbolicPropArena,
     disj_node: |sa|::PropositionNode,
@@ -2231,7 +2379,7 @@ machine disj_any_arm_proved(
         true -> false,
         false -> {
             let m: |sa|::U32HandleLookup = |sa|::symbolic_arena_member_at(arena, disj_node, cursor);
-            match m.found && goal_atomic_proved(arena, m.handle, premises) {
+            match m.found && goal_conj_or_atomic_proved(arena, m.handle, premises) {
                 true -> true,
                 false -> disj_any_arm_proved(arena, disj_node, cursor + 1u32, premises)
             }
@@ -2253,13 +2401,13 @@ machine single_goal_unit_proved(
         false -> false,
         true ->
             match gl.node.kind == |sa|::PROP_NODE_DISJUNCTION {
-                false -> goal_atomic_proved(arena, goal_id, premises),
+                false -> goal_conj_or_atomic_proved(arena, goal_id, premises),
                 true -> {
                     let hinted_ok: bool8 = match arm_hint.found {
                         false -> false,
                         true -> {
                             let m: |sa|::U32HandleLookup = |sa|::symbolic_arena_member_at(arena, gl.node, arm_hint.arm_index);
-                            m.found && goal_atomic_proved(arena, m.handle, premises)
+                            m.found && goal_conj_or_atomic_proved(arena, m.handle, premises)
                         }
                     };
                     hinted_ok || disj_any_arm_proved(arena, gl.node, 0u32, premises)
@@ -2572,7 +2720,7 @@ machine collect_block_arrival_descriptions(
                         false -> false,
                         true -> {
                             let allowed: @[u32] = @av_pool[av_start..(av_start + av_len)];
-                            let desc: u32 = describe_arrival_facts(arena, dom_index, @plan.predicates, arr.source_block, idom, allowed);
+                            let desc: u32 = describe_edge_arrival_facts(arena, dom_index, @plan.predicates, arr.source_block, arr.edge_id, idom, allowed);
                             match desc == |sa|::SYMBOLIC_NONE {
                                 true -> false,
                                 false -> {
@@ -2850,6 +2998,11 @@ machine check_single_arrival_step(
                                                         src_slot,
                                                         @mutable premises_buf,
                                                         sat_add_u64(dom_index.block_heads.length, 1u64)
+                                                    ) && collect_edge_facts(
+                                                        |dynamic_buffer|::as_slice::<DominanceEdgeFact>(@dom_index.edge_facts),
+                                                        arr.edge_id,
+                                                        @mutable premises_buf,
+                                                        0u64
                                                     );
                                                     let collected_conj: bool8 = walked && join_collect_conjuncts(@$arena, pred_id, @mutable conj_buf);
                                                     let subst_start: u64 = arr.subst_start as u64;

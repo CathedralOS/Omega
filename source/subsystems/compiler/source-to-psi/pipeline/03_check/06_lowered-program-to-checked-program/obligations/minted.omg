@@ -2634,8 +2634,9 @@ public machine verify_minted_program_machine(
             },
         true -> {
             let m: |lp_ir|::LoweredMachine = machines[machine_slot];
+            let mid: u32 = ((machine_slot +| 1u64) & 4294967295u64) as u32;
             verify_minted_machine(
-                m.sym_id,
+                mid,
                 m,
                 |dynamic_buffer|::as_slice::<|lp_ir|::LoweredBlock>(@program.blocks),
                 |dynamic_buffer|::as_slice::<|lp_ir|::LoweredInst>(@program.insts),

@@ -528,7 +528,7 @@ machine test_multi_wave_admitted_full_pipeline()
                             assert_coord(|dynamic_buffer|::push_in_place::<|lp_ir|::LoweredCrashRoute>(
                                 @mutable program.crash_routes,
                                 |lp_ir|::LoweredCrashRoute {
-                                    machine_id: 102u32,
+                                    machine_id: 3u32,
                                     cause: |lp_ir|::CRASH_TRAP,
                                     unconditional: true,
                                     guaranteed: true
@@ -548,7 +548,7 @@ machine test_multi_wave_admitted_full_pipeline()
                             assert_coord(|sym_tables|::symbolic_catalog_push_machine_requires(
                                 @mutable program.symbolic_catalog,
                                 |sym_tables|::ContractClauseRow {
-                                    machine_id: 100u32,
+                                    machine_id: 1u32,
                                     clause_index: 0u32,
                                     prop_id: m0_cat_req,
                                     flags: 0u32
@@ -557,7 +557,7 @@ machine test_multi_wave_admitted_full_pipeline()
                             assert_coord(|sym_tables|::symbolic_catalog_push_machine_ensures(
                                 @mutable program.symbolic_catalog,
                                 |sym_tables|::ContractClauseRow {
-                                    machine_id: 100u32,
+                                    machine_id: 1u32,
                                     clause_index: 0u32,
                                     prop_id: m0_cat_req,
                                     flags: 0u32
@@ -566,7 +566,7 @@ machine test_multi_wave_admitted_full_pipeline()
                             assert_coord(|dynamic_buffer|::push_in_place::<|sym_tables|::MachineContractSpan>(
                                 @mutable program.symbolic_catalog.machine_spans,
                                 |sym_tables|::MachineContractSpan {
-                                    machine_id: 100u32,
+                                    machine_id: 1u32,
                                     requires_start: 0u32,
                                     requires_len: 1u32,
                                     ensures_start: 0u32,
@@ -710,7 +710,7 @@ machine test_multi_wave_admitted_full_pipeline()
                             assert_coord(|dynamic_buffer|::push_in_place::<|sym_tables|::MachineWaveSpan>(
                                 @mutable program.wave_tables.machine_spans,
                                 |sym_tables|::MachineWaveSpan {
-                                    machine_id: 100u32,
+                                    machine_id: 1u32,
                                     value_start: 0u32,
                                     value_len: 2u32,
                                     knowledge_start: 0u32,
@@ -759,7 +759,7 @@ machine test_multi_wave_admitted_full_pipeline()
                             assert_coord(|dynamic_buffer|::push_in_place::<|sym_tables|::MachineWaveSpan>(
                                 @mutable program.wave_tables.machine_spans,
                                 |sym_tables|::MachineWaveSpan {
-                                    machine_id: 101u32,
+                                    machine_id: 2u32,
                                     value_start: m1_val_start,
                                     value_len: 1u32,
                                     knowledge_start: m1_know_start,
@@ -780,7 +780,7 @@ machine test_multi_wave_admitted_full_pipeline()
 
                             let policy: |mach|::MachineCheckPolicy = |mach|::machine_check_policy_default();
                             let w0_out: |disc|::WaveCheckOutcome = |disc|::check_wave_symbolic(
-                                @mutable program,
+                                @program,
                                 @mutable session,
                                 4u64,
                                 0u64,
@@ -856,7 +856,7 @@ machine test_multi_wave_admitted_full_pipeline()
                             assert_coord(|dynamic_buffer|::push_in_place::<|sym_tables|::MachineWaveSpan>(
                                 @mutable program.wave_tables.machine_spans,
                                 |sym_tables|::MachineWaveSpan {
-                                    machine_id: 102u32,
+                                    machine_id: 3u32,
                                     value_start: 0u32,
                                     value_len: 1u32,
                                     knowledge_start: 0u32,
@@ -883,7 +883,7 @@ machine test_multi_wave_admitted_full_pipeline()
                             assert_coord(|dynamic_buffer|::push_in_place::<|sym_tables|::MachineWaveSpan>(
                                 @mutable program.wave_tables.machine_spans,
                                 |sym_tables|::MachineWaveSpan {
-                                    machine_id: 103u32,
+                                    machine_id: 4u32,
                                     value_start: m3_val_start,
                                     value_len: 1u32,
                                     knowledge_start: 1u32,
@@ -903,7 +903,7 @@ machine test_multi_wave_admitted_full_pipeline()
                             ));
 
                             let w1_out: |disc|::WaveCheckOutcome = |disc|::check_wave_symbolic(
-                                @mutable program,
+                                @program,
                                 @mutable session,
                                 4u64,
                                 2u64,
@@ -995,7 +995,7 @@ machine test_negative_tampered_minted_missing_obligation()
                             assert_coord(|dynamic_buffer|::push_in_place::<|sym_tables|::MachineWaveSpan>(
                                 @mutable program.wave_tables.machine_spans,
                                 |sym_tables|::MachineWaveSpan {
-                                    machine_id: 200u32,
+                                    machine_id: 1u32,
                                     value_start: 0u32,
                                     value_len: 2u32,
                                     knowledge_start: 0u32,
@@ -1015,7 +1015,7 @@ machine test_negative_tampered_minted_missing_obligation()
                             ));
 
                             let wave_out: |disc|::WaveCheckOutcome = |disc|::check_wave_symbolic(
-                                @mutable program,
+                                @program,
                                 @mutable session,
                                 4u64,
                                 0u64,
@@ -1080,7 +1080,7 @@ machine populate_unproved_add_case(
     ) == 1u32 && |dynamic_buffer|::push_in_place::<|sym_tables|::MachineWaveSpan>(
         @mutable program.wave_tables.machine_spans,
         |sym_tables|::MachineWaveSpan {
-            machine_id: 210u32,
+            machine_id: 1u32,
             value_start: 0u32,
             value_len: 2u32,
             knowledge_start: 0u32,
@@ -1162,7 +1162,7 @@ machine populate_unproved_index_read_case(
     ) == 1u32 && |dynamic_buffer|::push_in_place::<|sym_tables|::MachineWaveSpan>(
         @mutable program.wave_tables.machine_spans,
         |sym_tables|::MachineWaveSpan {
-            machine_id: 210u32,
+            machine_id: 1u32,
             value_start: 0u32,
             value_len: 2u32,
             knowledge_start: 0u32,
@@ -1215,7 +1215,7 @@ machine run_unproved_op_case(
                                 true -> populate_unproved_index_read_case(@mutable program)
                             };
                             let fin: |disc|::FinishWavesOutcome = |disc|::check_program_symbolic(
-                                @mutable program,
+                                @program,
                                 @mutable session,
                                 4u64,
                                 |mach|::machine_check_policy_default(),
@@ -1318,7 +1318,7 @@ machine test_negative_active_loan_conflict()
                             assert_coord(|dynamic_buffer|::push_in_place::<|sym_tables|::MachineWaveSpan>(
                                 @mutable program.wave_tables.machine_spans,
                                 |sym_tables|::MachineWaveSpan {
-                                    machine_id: 220u32,
+                                    machine_id: 1u32,
                                     value_start: 0u32,
                                     value_len: 1u32,
                                     knowledge_start: 0u32,
@@ -1338,7 +1338,7 @@ machine test_negative_active_loan_conflict()
                             ));
 
                             let fin: |disc|::FinishWavesOutcome = |disc|::check_program_symbolic(
-                                @mutable program,
+                                @program,
                                 @mutable session,
                                 4u64,
                                 |mach|::machine_check_policy_default(),
@@ -1418,7 +1418,7 @@ machine test_negative_unstated_crash_and_unsafe_atom_excess()
                             assert_coord(|dynamic_buffer|::push_in_place::<|sym_tables|::MachineWaveSpan>(
                                 @mutable program.wave_tables.machine_spans,
                                 |sym_tables|::MachineWaveSpan {
-                                    machine_id: 230u32,
+                                    machine_id: 1u32,
                                     value_start: 0u32,
                                     value_len: 0u32,
                                     knowledge_start: 0u32,
@@ -1438,7 +1438,7 @@ machine test_negative_unstated_crash_and_unsafe_atom_excess()
                             ));
 
                             let fin: |disc|::FinishWavesOutcome = |disc|::check_program_symbolic(
-                                @mutable program,
+                                @program,
                                 @mutable session,
                                 4u64,
                                 |mach|::machine_check_policy_default(),
@@ -1500,7 +1500,7 @@ machine test_negative_unstated_crash_and_unsafe_atom_excess()
                             assert_coord(|dynamic_buffer|::push_in_place::<|sym_tables|::MachineWaveSpan>(
                                 @mutable program.wave_tables.machine_spans,
                                 |sym_tables|::MachineWaveSpan {
-                                    machine_id: 231u32,
+                                    machine_id: 1u32,
                                     value_start: 0u32,
                                     value_len: 1u32,
                                     knowledge_start: 0u32,
@@ -1520,7 +1520,7 @@ machine test_negative_unstated_crash_and_unsafe_atom_excess()
                             ));
 
                             let fin: |disc|::FinishWavesOutcome = |disc|::check_program_symbolic(
-                                @mutable program,
+                                @program,
                                 @mutable session,
                                 4u64,
                                 |mach|::machine_check_policy_default(),
@@ -1598,7 +1598,7 @@ machine test_negative_unstated_crash_and_unsafe_atom_excess()
                             assert_coord(|dynamic_buffer|::push_in_place::<|sym_tables|::MachineWaveSpan>(
                                 @mutable program.wave_tables.machine_spans,
                                 |sym_tables|::MachineWaveSpan {
-                                    machine_id: 232u32,
+                                    machine_id: 1u32,
                                     value_start: 0u32,
                                     value_len: 1u32,
                                     knowledge_start: 0u32,
@@ -1617,7 +1617,7 @@ machine test_negative_unstated_crash_and_unsafe_atom_excess()
                                 }
                             ));
                             let w0: |disc|::WaveCheckOutcome = |disc|::check_wave_symbolic(
-                                @mutable program,
+                                @program,
                                 @mutable session,
                                 4u64,
                                 0u64,
@@ -1649,7 +1649,7 @@ machine test_negative_unstated_crash_and_unsafe_atom_excess()
                             assert_coord(|dynamic_buffer|::push_in_place::<|sym_tables|::MachineWaveSpan>(
                                 @mutable program.wave_tables.machine_spans,
                                 |sym_tables|::MachineWaveSpan {
-                                    machine_id: 233u32,
+                                    machine_id: 2u32,
                                     value_start: 0u32,
                                     value_len: 0u32,
                                     knowledge_start: 0u32,
@@ -1668,7 +1668,7 @@ machine test_negative_unstated_crash_and_unsafe_atom_excess()
                                 }
                             ));
                             let w1: |disc|::WaveCheckOutcome = |disc|::check_wave_symbolic(
-                                @mutable program,
+                                @program,
                                 @mutable session,
                                 4u64,
                                 1u64,
@@ -1762,7 +1762,7 @@ machine test_negative_unproved_join_and_unranked_call_cycle()
                             assert_coord(|dynamic_buffer|::push_in_place::<|sym_tables|::MachineWaveSpan>(
                                 @mutable program.wave_tables.machine_spans,
                                 |sym_tables|::MachineWaveSpan {
-                                    machine_id: 240u32,
+                                    machine_id: 1u32,
                                     value_start: 0u32,
                                     value_len: 1u32,
                                     knowledge_start: 0u32,
@@ -1782,7 +1782,7 @@ machine test_negative_unproved_join_and_unranked_call_cycle()
                             ));
 
                             let fin: |disc|::FinishWavesOutcome = |disc|::check_program_symbolic(
-                                @mutable program,
+                                @program,
                                 @mutable session,
                                 4u64,
                                 |mach|::machine_check_policy_default(),
@@ -1869,7 +1869,7 @@ machine test_negative_unproved_join_and_unranked_call_cycle()
                             assert_coord(|dynamic_buffer|::push_in_place::<|sym_tables|::MachineWaveSpan>(
                                 @mutable program.wave_tables.machine_spans,
                                 |sym_tables|::MachineWaveSpan {
-                                    machine_id: 250u32,
+                                    machine_id: 1u32,
                                     value_start: 0u32,
                                     value_len: 0u32,
                                     knowledge_start: 0u32,
@@ -1904,7 +1904,7 @@ machine test_negative_unproved_join_and_unranked_call_cycle()
                             assert_coord(|dynamic_buffer|::push_in_place::<|sym_tables|::MachineWaveSpan>(
                                 @mutable program.wave_tables.machine_spans,
                                 |sym_tables|::MachineWaveSpan {
-                                    machine_id: 251u32,
+                                    machine_id: 2u32,
                                     value_start: 0u32,
                                     value_len: 0u32,
                                     knowledge_start: 0u32,
@@ -1924,7 +1924,7 @@ machine test_negative_unproved_join_and_unranked_call_cycle()
                             ));
 
                             let fin: |disc|::FinishWavesOutcome = |disc|::check_program_symbolic(
-                                @mutable program,
+                                @program,
                                 @mutable session,
                                 4u64,
                                 |mach|::machine_check_policy_default(),

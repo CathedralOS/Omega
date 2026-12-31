@@ -4632,6 +4632,41 @@ machine query_atomic_goal(
                                     upper_step: TRAIL_NONE
                                 }
                             },
+                            ml.node.kind == |st|::MATH_KIND_MULTIPLY -> {
+                                let la: TrailBoundsView = math_leaf_bounds(state, arena, ml.node.a);
+                                let rb: TrailBoundsView = math_leaf_bounds(state, arena, ml.node.b);
+                                match !la.valid || !rb.valid {
+                                    true -> TrailBoundsView {
+                                            valid: false,
+                                            is_signed: false,
+                                            lower: 0i128,
+                                            upper: 0i128,
+                                            lower_step: TRAIL_NONE,
+                                            upper_step: TRAIL_NONE
+                                        },
+                                    false -> {
+                                        let p1: |ord|::OptI128 = |ord|::checked_mul_i128(la.lower, rb.lower);
+                                        let p2: |ord|::OptI128 = |ord|::checked_mul_i128(la.lower, rb.upper);
+                                        let p3: |ord|::OptI128 = |ord|::checked_mul_i128(la.upper, rb.lower);
+                                        let p4: |ord|::OptI128 = |ord|::checked_mul_i128(la.upper, rb.upper);
+                                        let all_ok: bool8 = p1.present && p2.present && p3.present && p4.present;
+                                        let min12: i128 = match p1.value <= p2.value { true -> p1.value, false -> p2.value };
+                                        let min34: i128 = match p3.value <= p4.value { true -> p3.value, false -> p4.value };
+                                        let min_all: i128 = match min12 <= min34 { true -> min12, false -> min34 };
+                                        let max12: i128 = match p1.value >= p2.value { true -> p1.value, false -> p2.value };
+                                        let max34: i128 = match p3.value >= p4.value { true -> p3.value, false -> p4.value };
+                                        let max_all: i128 = match max12 >= max34 { true -> max12, false -> max34 };
+                                        TrailBoundsView {
+                                            valid: all_ok,
+                                            is_signed: true,
+                                            lower: min_all,
+                                            upper: max_all,
+                                            lower_step: TRAIL_NONE,
+                                            upper_step: TRAIL_NONE
+                                        }
+                                    }
+                                }
+                            },
                             _ -> TrailBoundsView {
                                     valid: false,
                                     is_signed: false,

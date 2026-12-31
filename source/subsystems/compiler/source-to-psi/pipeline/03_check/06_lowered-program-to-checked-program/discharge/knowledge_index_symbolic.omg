@@ -454,6 +454,44 @@ public machine symbolic_graph_dom_push_block(
     outcome
 }
 
+public machine symbolic_graph_dom_init_ops(
+    graph: @mutable SymbolicGraphDom,
+    span_len: u64
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    |dynamic_buffer|::clear::<u32>(@mutable graph.op_block_slots);
+    |dynamic_buffer|::clear::<u32>(@mutable graph.op_positions);
+    let outcome: bool8 = match span_len > SYM_HANDLE_LIMIT {
+        true -> false,
+        false ->
+            |dynamic_buffer|::resize_fill_in_place::<u32>(@mutable graph.op_block_slots, span_len, SYM_NO_IDOM)
+                && |dynamic_buffer|::resize_fill_in_place::<u32>(@mutable graph.op_positions, span_len, 0u32)
+    };
+    outcome
+}
+
+public machine symbolic_graph_dom_set_op(
+    graph: @mutable SymbolicGraphDom,
+    local_idx: u64,
+    block_slot: u32,
+    position: u32
+) -> bool8
+    reaches none
+{
+    let blocks_mut: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable graph.op_block_slots);
+    let pos_mut: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable graph.op_positions);
+    let outcome: bool8 = match local_idx < blocks_mut.length && local_idx < pos_mut.length {
+        false -> false,
+        true -> {
+            blocks_mut[local_idx] = block_slot;
+            pos_mut[local_idx] = position;
+            true
+        }
+    };
+    outcome
+}
+
 public machine symbolic_graph_dom_push_op(
     graph: @mutable SymbolicGraphDom,
     block_slot: u32,
@@ -1786,8 +1824,40 @@ data ValueRowLookup [copy] {
     row: |lp_val|::ValueRow;
 }
 
-public machine definition_of_symbolic_row(
-    tables: @|sym_tables|::WaveCheckTables,
+machine value_row_at_slice(
+    rows: @[|lp_val|::ValueRow],
+    value_id: u32
+) -> ValueRowLookup
+    reaches none
+{
+    let empty: |lp_val|::ValueRow = |lp_val|::ValueRow {
+        scalar_type: 0u8,
+        origin: |lp_val|::ValueOrigin {
+            kind: 0u8,
+            primary_id: 0u64,
+            secondary_id: 0u64,
+            after_op: 0u64
+        },
+        is_rigid: false,
+        rigid_param: 0u32
+    };
+    let outcome: ValueRowLookup = match value_id == 0u32 {
+        true -> ValueRowLookup { found: false, row: empty },
+        false -> {
+            let slot: u64 = (value_id - 1u32) as u64;
+            match slot < rows.length {
+                true -> ValueRowLookup { found: true, row: rows[slot] },
+                false -> ValueRowLookup { found: false, row: empty }
+            }
+        }
+    };
+    outcome
+}
+
+public machine definition_of_symbolic_row_in_arena(
+    arena: @|sa|::SymbolicPropArena,
+    values: @[|lp_val|::ValueRow],
+    invocations: @|lp_edges|::InvocationTable,
     row: |lp_val|::KnowledgeRow,
     row_value_ids: @[u32]
 ) -> DefinitionClassification
@@ -1796,19 +1866,19 @@ public machine definition_of_symbolic_row(
     let jkind: u8 = row.justification.kind;
     let outcome: DefinitionClassification = match {
         jkind == |lp_val|::JUST_OPERATION_SEMANTICS -> {
-            let unique_val: u32 = find_unique_op_val(tables, row.justification.primary_id, row_value_ids, 0u64, 0u32);
+            let unique_val: u32 = find_unique_op_val_in(values, row.justification.primary_id, row_value_ids, 0u64, 0u32);
             DefinitionClassification { is_axiom: true, defined_value_id: unique_val }
         },
         jkind == |lp_val|::JUST_CALLEE_GUARANTEE -> {
-            let def_id: u32 = |kid|::prop_defined_value(@tables.body_props, row.proposition);
+            let def_id: u32 = |kid|::prop_defined_value(arena, row.proposition);
             match def_id == |sa|::SYMBOLIC_NONE {
                 true -> DefinitionClassification { is_axiom: false, defined_value_id: 0u32 },
                 false -> {
                     let inv: |lp_edges|::InvocationLookup = match row.justification.primary_id <= 4294967295u64 {
-                        true -> |lp_edges|::invocation_table_get(@tables.invocations, row.justification.primary_id as u32),
+                        true -> |lp_edges|::invocation_table_get(invocations, row.justification.primary_id as u32),
                         false -> |lp_edges|::InvocationLookup { found: false, row: |lp_edges|::invocation_row_empty() }
                     };
-                    let val: ValueRowLookup = wave_value_row_at(tables, def_id);
+                    let val: ValueRowLookup = value_row_at_slice(values, def_id);
                     let matches_call: bool8 = inv.found && val.found && val.row.origin.kind == |lp_val|::ORIGIN_OPERATION && inv.row.site_operation != 0u32
                         && val.row.origin.primary_id == (inv.row.site_operation as u64);
                     match matches_call {
@@ -1822,8 +1892,8 @@ public machine definition_of_symbolic_row(
     };
     outcome
 
-    machine find_unique_op_val(
-        tables: @|sym_tables|::WaveCheckTables,
+    machine find_unique_op_val_in(
+        rows: @[|lp_val|::ValueRow],
         op_id: u64,
         vals: @[u32],
         entry_index: u64,
@@ -1837,13 +1907,13 @@ public machine definition_of_symbolic_row(
             false -> current_def,
             true -> {
                 let candidate: u32 = vals[entry_index];
-                let lookup: ValueRowLookup = wave_value_row_at(tables, candidate);
+                let lookup: ValueRowLookup = value_row_at_slice(rows, candidate);
                 let is_match: bool8 = lookup.found && lookup.row.origin.kind == |lp_val|::ORIGIN_OPERATION && lookup.row.origin.primary_id == op_id;
                 match is_match {
-                    false -> find_unique_op_val(tables, op_id, vals, entry_index + 1u64, current_def),
+                    false -> find_unique_op_val_in(rows, op_id, vals, entry_index + 1u64, current_def),
                     true ->
                         match current_def == 0u32 || current_def == candidate {
-                            true -> find_unique_op_val(tables, op_id, vals, entry_index + 1u64, candidate),
+                            true -> find_unique_op_val_in(rows, op_id, vals, entry_index + 1u64, candidate),
                             false -> 0u32
                         }
                 }
@@ -1851,6 +1921,22 @@ public machine definition_of_symbolic_row(
         };
         out
     }
+}
+
+public machine definition_of_symbolic_row(
+    tables: @|sym_tables|::WaveCheckTables,
+    row: |lp_val|::KnowledgeRow,
+    row_value_ids: @[u32]
+) -> DefinitionClassification
+    reaches |virtual_memory|::OsPageMemory
+{
+    definition_of_symbolic_row_in_arena(
+        @tables.body_props,
+        |dynamic_buffer|::as_slice::<|lp_val|::ValueRow>(@tables.values),
+        @tables.invocations,
+        row,
+        row_value_ids
+    )
 }
 
 data GuardedArm [copy] {

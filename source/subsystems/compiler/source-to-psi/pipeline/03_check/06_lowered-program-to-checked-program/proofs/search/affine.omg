@@ -578,3 +578,29 @@ public machine normalize(
     };
     outcome
 }
+
+public data NormalFormsCreateOutcome {
+    case Ok(forms: NormalForms);
+    case Failed;
+}
+
+public machine try_create_normal_forms(
+) -> NormalFormsCreateOutcome
+    reaches |vm|::OsPageMemory
+{
+    let outcome: NormalFormsCreateOutcome = match |facts|::try_alloc_quad_empty::<Form, Form, Coefficient, |facts|::Term>() {
+        |facts|::BufferQuadOutcome::<Form, Form, Coefficient, |facts|::Term>::Failed -> NormalFormsCreateOutcome::Failed,
+        |facts|::BufferQuadOutcome::<Form, Form, Coefficient, |facts|::Term>::Ok { quad } -> {
+            let { first as scalars, second as maths, third as coefficients, fourth as pending } = move quad;
+            NormalFormsCreateOutcome::Ok {
+                forms: NormalForms {
+                    scalars: move scalars,
+                    maths: move maths,
+                    coefficients: move coefficients,
+                    pending: move pending
+                }
+            }
+        }
+    };
+    outcome
+}

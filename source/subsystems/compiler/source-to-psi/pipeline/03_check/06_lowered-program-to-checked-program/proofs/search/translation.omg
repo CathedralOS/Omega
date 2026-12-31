@@ -1413,10 +1413,11 @@ public machine translated_fact_order(
     };
     let candidate: TranslatedOrderFact = order_form(storage, cache, 0u32, exposed, 0u64, 0u64);
     let start: u64 = candidate.distance.start;
+    let floor_term_ok: bool8 = full || floor_allows_equal_term_order(@$storage, exposed, candidate);
     let result_order: bool8 = ready && exposed != 0u32 && (|terms|::closed(@$storage, exposed) == |terms|::HOLDS || (full && translation_holds(
         @$cache,
         candidate
-    )) || equal_term_order(cache, candidate) || (candidate.distance.valid && direct_policy_or_divide_bound(@$storage, cache, exposed)));
+    )) || (floor_term_ok && equal_term_order(cache, candidate)) || direct_policy_or_divide_bound_mode(@$storage, context, cache, exposed, full));
     |db|::truncate::<|affine|::Coefficient>(@mutable cache.forms.coefficients, start);
     result_order
 }
@@ -2037,6 +2038,614 @@ machine endpoints_prove(
     outcome
 }
 
+
+machine literal_from_i64(
+    value: i64
+) -> |terms|::Literal {
+    let outcome: |terms|::Literal = match {
+        value == |linear|::I64_MIN_VALUE -> |terms|::Literal { valid: true, negative: true, magnitude: 9223372036854775808u64, .. },
+        value < 0i64 -> |terms|::Literal { valid: true, negative: true, magnitude: (0i64 - value) as u64, .. },
+        _ -> |terms|::Literal { valid: true, negative: false, magnitude: value as u64, .. }
+    };
+    outcome
+}
+
+machine negate_literal(
+    value: |terms|::Literal
+) -> |terms|::Literal {
+    |terms|::Literal {
+        valid: value.valid,
+        negative: !value.negative && value.magnitude != 0u64,
+        magnitude: value.magnitude,
+        int_type: value.int_type
+    }
+}
+
+machine scale_interval_i64(
+    bound: IntegerAffineBound,
+    coeff: i64
+) -> IntegerAffineBound {
+    let outcome: IntegerAffineBound = match {
+        !bound.lower.valid || !bound.upper.valid -> IntegerAffineBound { .. },
+        coeff == 0i64 -> exact_literal(|terms|::Literal { valid: true, .. }),
+        coeff == 1i64 -> bound,
+        coeff == -1i64 -> IntegerAffineBound {
+                lower: negate_literal(bound.upper),
+                upper: negate_literal(bound.lower),
+                within_carrier: bound.within_carrier,
+                ..
+            },
+        _ -> {
+            let factor: |terms|::Literal = literal_from_i64(coeff);
+            let p1: |terms|::Literal = mathematical(|kinds|::MATH_KIND_MULTIPLY, bound.lower, factor);
+            let p2: |terms|::Literal = mathematical(|kinds|::MATH_KIND_MULTIPLY, bound.upper, factor);
+            IntegerAffineBound {
+                lower: smaller(p1, p2),
+                upper: larger(p1, p2),
+                within_carrier: p1.valid && p2.valid,
+                ..
+            }
+        }
+    };
+    outcome
+}
+
+machine add_intervals(
+    first: IntegerAffineBound,
+    second: IntegerAffineBound
+) -> IntegerAffineBound {
+    let lo: |terms|::Literal = mathematical(|kinds|::MATH_KIND_ADD, first.lower, second.lower);
+    let hi: |terms|::Literal = mathematical(|kinds|::MATH_KIND_ADD, first.upper, second.upper);
+    IntegerAffineBound {
+        lower: lo,
+        upper: hi,
+        within_carrier: lo.valid && hi.valid,
+        ..
+    }
+}
+
+machine tighten_value_scalar_bounds(
+    storage: @|arena|::SymbolicPropArena,
+    scalars: @[IntegerAffineBound],
+    value_id: u32,
+    integer: |arena|::IntTypeRow,
+    position: u64,
+    current: IntegerAffineBound
+) -> IntegerAffineBound
+    requires position <= scalars.length
+    terminates by scalars.length - position
+{
+    let outcome: IntegerAffineBound = match position == scalars.length {
+        true -> current,
+        false -> {
+            let handle: u32 = match position <= 4294967295u64 {
+                true -> position as u32,
+                false -> 0u32
+            };
+            let entry: |arena|::ScalarNodeLookup = |arena|::symbolic_arena_get_scalar(storage, handle);
+            let matches: bool8 = entry.found && entry.node.kind == |kinds|::SCALAR_KIND_VALUE && entry.node.a == value_id;
+            let next: IntegerAffineBound = match matches {
+                false -> current,
+                true -> {
+                    let c: |terms|::Carrier = |terms|::carrier(storage, handle);
+                    match c.valid && c.kind == |terms|::INTEGER && c.integer.carrier == integer.carrier
+                            && c.integer.sign == integer.sign && c.integer.bits == integer.bits {
+                        true -> tighten(current, scalars[position]),
+                        false -> current
+                    }
+                }
+            };
+            tighten_value_scalar_bounds(storage, scalars, value_id, integer, position + 1u64, next)
+        }
+    };
+    outcome
+}
+
+machine atom_interval_bound(
+    storage: @|arena|::SymbolicPropArena,
+    cache: @OrderScratch,
+    atom: u64
+) -> IntegerAffineBound {
+    let handle: u32 = (atom & 4294967295u64) as u32;
+    let domain: u8 = ((atom >> 32u64) & 255u64) as u8;
+    let outcome: IntegerAffineBound = match {
+        domain == |facts|::SCALAR -> scalar_bound(cache, handle),
+        domain == |facts|::MATH -> mathematical_bound(cache, handle),
+        domain == 0u8 -> {
+            let integer: |arena|::IntTypeRow = |arena|::IntTypeRow {
+                carrier: ((atom >> 58u64) & 63u64) as u8,
+                sign: ((atom >> 56u64) & 3u64) as u8,
+                bits: ((atom >> 40u64) & 65535u64) as u16
+            };
+            let base: IntegerAffineBound = carrier_bound(integer);
+            tighten_value_scalar_bounds(storage, |db|::as_slice::<IntegerAffineBound>(@cache.scalar_bounds), handle, integer, 0u64, base)
+        },
+        _ -> IntegerAffineBound { .. }
+    };
+    outcome
+}
+
+machine form_interval_bound(
+    storage: @|arena|::SymbolicPropArena,
+    cache: @OrderScratch,
+    form: |affine|::Form
+) -> IntegerAffineBound {
+    let outcome: IntegerAffineBound = match !form.valid {
+        true -> IntegerAffineBound { .. },
+        false -> walk(storage, cache, form, 0u64, exact_literal(literal_from_i64(form.constant)))
+    };
+    outcome
+
+    machine walk(
+        storage: @|arena|::SymbolicPropArena,
+        cache: @OrderScratch,
+        form: |affine|::Form,
+        cursor: u64,
+        acc: IntegerAffineBound
+    ) -> IntegerAffineBound
+        requires cursor <= form.length
+        terminates by form.length - cursor
+    {
+        let res: IntegerAffineBound = match cursor == form.length || !acc.lower.valid || !acc.upper.valid {
+            true -> acc,
+            false -> {
+                let item: |affine|::Coefficient = |affine|::item(@cache.forms, form, cursor);
+                let term_b: IntegerAffineBound = scale_interval_i64(atom_interval_bound(storage, cache, item.atom), item.amount);
+                walk(storage, cache, form, cursor + 1u64, add_intervals(acc, term_b))
+            }
+        };
+        res
+    }
+}
+
+machine try_single_premise_bound(
+    storage: @|arena|::SymbolicPropArena,
+    cache: @mutable OrderScratch,
+    node_kind: u8,
+    lhs_form: |affine|::Form,
+    rhs_form: |affine|::Form,
+    left_bound: IntegerAffineBound,
+    right_bound: IntegerAffineBound,
+    premise: TranslatedOrderFact,
+    sign: i64
+) -> bool8
+    reaches |vm|::OsPageMemory
+{
+    let goal_strict: bool8 = strict_relation(node_kind);
+    let prem_strict: bool8 = premise.strict && sign > 0i64;
+    let saved_len: u64 = cache.forms.coefficients.length;
+    let upper_form: |affine|::Form = match lhs_form.valid && premise.distance.valid {
+        true -> |affine|::combine(@mutable cache.forms, lhs_form, 1i64, premise.distance, sign),
+        false -> |affine|::Form { .. }
+    };
+    let upper_raw: IntegerAffineBound = form_interval_bound(storage, @$cache, upper_form);
+    let upper_b: IntegerAffineBound = IntegerAffineBound {
+        lower: upper_raw.lower,
+        upper: neighbor(upper_raw.upper, prem_strict, true),
+        within_carrier: upper_raw.within_carrier,
+        ..
+    };
+    let upper_ok: bool8 = (upper_form.valid && endpoints_prove(upper_b, right_bound, node_kind))
+        || (upper_form.valid && rhs_form.valid && |paths|::proves(@mutable cache.graph, @cache.forms, upper_form, rhs_form, goal_strict && !prem_strict));
+    |db|::truncate::<|affine|::Coefficient>(@mutable cache.forms.coefficients, saved_len);
+    let outcome: bool8 = match upper_ok {
+        true -> true,
+        false -> {
+            let neg_sign: i64 = match sign >= 0i64 {
+                true -> -1i64,
+                false -> 1i64
+            };
+            let lower_form: |affine|::Form = match rhs_form.valid && premise.distance.valid {
+                true -> |affine|::combine(@mutable cache.forms, rhs_form, 1i64, premise.distance, neg_sign),
+                false -> |affine|::Form { .. }
+            };
+            let lower_raw: IntegerAffineBound = form_interval_bound(storage, @$cache, lower_form);
+            let lower_b: IntegerAffineBound = IntegerAffineBound {
+                lower: neighbor(lower_raw.lower, prem_strict, false),
+                upper: lower_raw.upper,
+                within_carrier: lower_raw.within_carrier,
+                ..
+            };
+            let lower_ok: bool8 = (lower_form.valid && endpoints_prove(left_bound, lower_b, node_kind))
+                || (lower_form.valid && lhs_form.valid && |paths|::proves(@mutable cache.graph, @cache.forms, lhs_form, lower_form, goal_strict && !prem_strict));
+            |db|::truncate::<|affine|::Coefficient>(@mutable cache.forms.coefficients, saved_len);
+            lower_ok
+        }
+    };
+    outcome
+}
+
+machine affine_premise_bound_proves(
+    storage: @|arena|::SymbolicPropArena,
+    cache: @mutable OrderScratch,
+    node: |arena|::PropositionNode,
+    domain: u8,
+    left_bound: IntegerAffineBound,
+    right_bound: IntegerAffineBound
+) -> bool8
+    reaches |vm|::OsPageMemory
+{
+    let is_ineq: bool8 = order_relation(node.kind) && !equality_relation(node.kind);
+    let outcome: bool8 = match !is_ineq || !cache.prepared || cache.orders.length == 0u64 {
+        true -> false,
+        false -> {
+            let saved_len: u64 = cache.forms.coefficients.length;
+            let lhs_form: |affine|::Form = |affine|::normalize(storage, @mutable cache.forms, |facts|::Term { domain: domain, handle: node.a });
+            let rhs_form: |affine|::Form = |affine|::normalize(storage, @mutable cache.forms, |facts|::Term { domain: domain, handle: node.b });
+            let proved: bool8 = scan_orders(storage, cache, node.kind, lhs_form, rhs_form, left_bound, right_bound, cache.orders.length);
+            |db|::truncate::<|affine|::Coefficient>(@mutable cache.forms.coefficients, saved_len);
+            proved
+        }
+    };
+    outcome
+
+    machine scan_orders(
+        storage: @|arena|::SymbolicPropArena,
+        cache: @mutable OrderScratch,
+        node_kind: u8,
+        lhs_form: |affine|::Form,
+        rhs_form: |affine|::Form,
+        left_bound: IntegerAffineBound,
+        right_bound: IntegerAffineBound,
+        remaining: u64
+    ) -> bool8
+        reaches |vm|::OsPageMemory
+        terminates by remaining
+    {
+        let res: bool8 = match remaining == 0u64 || remaining > cache.orders.length {
+            true -> false,
+            false -> {
+                let idx: u64 = remaining - 1u64;
+                let premise: TranslatedOrderFact = |db|::as_slice::<TranslatedOrderFact>(@cache.orders)[idx];
+                let ok_pos: bool8 = try_single_premise_bound(storage, cache, node_kind, lhs_form, rhs_form, left_bound, right_bound, premise, 1i64);
+                let ok_neg: bool8 = !ok_pos && premise.equality
+                    && try_single_premise_bound(storage, cache, node_kind, lhs_form, rhs_form, left_bound, right_bound, premise, -1i64);
+                match ok_pos || ok_neg {
+                    true -> true,
+                    false -> scan_orders(storage, cache, node_kind, lhs_form, rhs_form, left_bound, right_bound, remaining - 1u64)
+                }
+            }
+        };
+        res
+    }
+}
+
+
+machine is_var_binary_arith_node(
+    storage: @|arena|::SymbolicPropArena,
+    term_id: u32
+) -> bool8 {
+    let lk: |arena|::ScalarNodeLookup = |arena|::symbolic_arena_get_scalar(storage, term_id);
+    let k: u8 = lk.node.kind;
+    let is_arith: bool8 = lk.found && (k == |kinds|::SCALAR_KIND_EXACT_ADD || k == |kinds|::SCALAR_KIND_EXACT_SUBTRACT || k == |kinds|::SCALAR_KIND_EXACT_MULTIPLY);
+    let outcome: bool8 = match is_arith {
+        false -> false,
+        true -> {
+            let la: |arena|::ScalarNodeLookup = |arena|::symbolic_arena_get_scalar(storage, lk.node.a);
+            let lb: |arena|::ScalarNodeLookup = |arena|::symbolic_arena_get_scalar(storage, lk.node.b);
+            let a_lit: bool8 = la.found && |terms|::integer_literal(la.node.kind);
+            let b_lit: bool8 = lb.found && |terms|::integer_literal(lb.node.kind);
+            !a_lit && !b_lit
+        }
+    };
+    outcome
+}
+
+machine scalar_has_non_const_var_binary_l2(
+    storage: @|arena|::SymbolicPropArena,
+    term_id: u32
+) -> bool8 {
+    let lk: |arena|::ScalarNodeLookup = |arena|::symbolic_arena_get_scalar(storage, term_id);
+    let k: u8 = lk.node.kind;
+    let is_arith: bool8 = lk.found && (k == |kinds|::SCALAR_KIND_EXACT_ADD || k == |kinds|::SCALAR_KIND_EXACT_SUBTRACT || k == |kinds|::SCALAR_KIND_EXACT_MULTIPLY);
+    is_var_binary_arith_node(storage, term_id)
+        || (is_arith && (is_var_binary_arith_node(storage, lk.node.a) || is_var_binary_arith_node(storage, lk.node.b)))
+}
+
+machine scalar_has_non_const_var_binary(
+    storage: @|arena|::SymbolicPropArena,
+    term_id: u32
+) -> bool8 {
+    let lk: |arena|::ScalarNodeLookup = |arena|::symbolic_arena_get_scalar(storage, term_id);
+    let k: u8 = lk.node.kind;
+    let is_arith: bool8 = lk.found && (k == |kinds|::SCALAR_KIND_EXACT_ADD || k == |kinds|::SCALAR_KIND_EXACT_SUBTRACT || k == |kinds|::SCALAR_KIND_EXACT_MULTIPLY);
+    is_var_binary_arith_node(storage, term_id)
+        || (is_arith && (scalar_has_non_const_var_binary_l2(storage, lk.node.a) || scalar_has_non_const_var_binary_l2(storage, lk.node.b)))
+}
+
+machine floor_allows_equal_term_order(
+    storage: @|arena|::SymbolicPropArena,
+    exposed: u32,
+    candidate: TranslatedOrderFact
+) -> bool8 {
+    let lk: |arena|::PropNodeLookup = |arena|::symbolic_arena_get_prop(storage, exposed);
+    let outcome: bool8 = match !lk.found {
+        true -> false,
+        false ->
+            match lk.node.a == lk.node.b {
+                true -> true,
+                false -> {
+                    let has_two_var_arith: bool8 = |terms|::scalar_relation(lk.node.kind)
+                        && (scalar_has_non_const_var_binary(storage, lk.node.a)
+                            || scalar_has_non_const_var_binary(storage, lk.node.b));
+                    !has_two_var_arith || candidate.left.length == 0u64 || candidate.right.length == 0u64
+                }
+            }
+    };
+    outcome
+}
+
+machine find_eq_partner_in_facts(
+    storage: @|arena|::SymbolicPropArena,
+    fact_rows: @[|facts|::Fact],
+    target: u32,
+    avoid: u32,
+    prefer_arith: bool8,
+    cursor: u64,
+    fallback: u32
+) -> u32
+    requires cursor <= fact_rows.length
+    terminates by fact_rows.length - cursor
+{
+    let res: u32 = match cursor == fact_rows.length {
+        true -> fallback,
+        false -> {
+            let plk: |arena|::PropNodeLookup = |arena|::symbolic_arena_get_prop(storage, fact_rows[cursor].proposition);
+            let cand: u32 = match plk.found && plk.node.kind == |arena|::PROP_NODE_EQUAL {
+                false -> 0u32,
+                true ->
+                    match {
+                        plk.node.a == target && plk.node.b != target && plk.node.b != avoid -> plk.node.b,
+                        plk.node.b == target && plk.node.a != target && plk.node.a != avoid -> plk.node.a,
+                        _ -> 0u32
+                    }
+            };
+            match cand == 0u32 {
+                true -> find_eq_partner_in_facts(storage, fact_rows, target, avoid, prefer_arith, cursor + 1u64, fallback),
+                false -> {
+                    let clk: |arena|::ScalarNodeLookup = |arena|::symbolic_arena_get_scalar(storage, cand);
+                    let is_a: bool8 = clk.found && (clk.node.kind == |kinds|::SCALAR_KIND_EXACT_ADD || clk.node.kind == |kinds|::SCALAR_KIND_EXACT_SUBTRACT);
+                    match prefer_arith && is_a {
+                        true -> cand,
+                        false -> {
+                            let next_fb: u32 = match fallback == 0u32 {
+                                true -> cand,
+                                false -> fallback
+                            };
+                            find_eq_partner_in_facts(storage, fact_rows, target, avoid, prefer_arith, cursor + 1u64, next_fb)
+                        }
+                    }
+                }
+            }
+        }
+    };
+    res
+}
+
+machine resolve_scalar_arith_def(
+    storage: @|arena|::SymbolicPropArena,
+    fact_rows: @[|facts|::Fact],
+    term_id: u32,
+    prev_id: u32,
+    hops: u64
+) -> u32
+    terminates by hops
+{
+    let lk: |arena|::ScalarNodeLookup = |arena|::symbolic_arena_get_scalar(storage, term_id);
+    let is_arith: bool8 = lk.found && (lk.node.kind == |kinds|::SCALAR_KIND_EXACT_ADD || lk.node.kind == |kinds|::SCALAR_KIND_EXACT_SUBTRACT);
+    let outcome: u32 = match {
+        is_arith -> term_id,
+        hops == 0u64 || !lk.found -> term_id,
+        _ -> {
+            let next_t: u32 = find_eq_partner_in_facts(storage, fact_rows, term_id, prev_id, true, 0u64, 0u32);
+            match next_t == 0u32 || next_t == term_id {
+                true -> term_id,
+                false -> resolve_scalar_arith_def(storage, fact_rows, next_t, term_id, hops - 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+machine facts_have_strict_positive(
+    storage: @|arena|::SymbolicPropArena,
+    fact_rows: @[|facts|::Fact],
+    term_id: u32,
+    pos: u64
+) -> bool8
+    requires pos <= fact_rows.length
+    terminates by fact_rows.length - pos
+{
+    let res: bool8 = match pos == fact_rows.length {
+        true -> false,
+        false -> {
+            let plk: |arena|::PropNodeLookup = |arena|::symbolic_arena_get_prop(storage, fact_rows[pos].proposition);
+            let hit: bool8 = match !plk.found {
+                true -> false,
+                false ->
+                    match {
+                        plk.node.kind == |arena|::PROP_NODE_LESS_THAN && plk.node.b == term_id -> {
+                            let lit: |terms|::Literal = |terms|::literal(storage, plk.node.a);
+                            lit.valid && !lit.negative
+                        },
+                        plk.node.kind == |arena|::PROP_NODE_LESS_OR_EQUAL && plk.node.b == term_id -> {
+                            let lit: |terms|::Literal = |terms|::literal(storage, plk.node.a);
+                            lit.valid && !lit.negative && lit.magnitude >= 1u64
+                        },
+                        _ -> false
+                    }
+            };
+            match hit {
+                true -> true,
+                false -> facts_have_strict_positive(storage, fact_rows, term_id, pos + 1u64)
+            }
+        }
+    };
+    res
+}
+
+machine scalar_bound_strictly_positive(
+    storage: @|arena|::SymbolicPropArena,
+    cache: @OrderScratch,
+    fact_rows: @[|facts|::Fact],
+    term_id: u32,
+    prev_id: u32,
+    hops: u64
+) -> bool8
+    terminates by hops
+{
+    let b: IntegerAffineBound = integer_affine_bound(cache, |facts|::Term { domain: |facts|::SCALAR, handle: term_id });
+    let direct: bool8 = (b.lower.valid && !b.lower.negative && b.lower.magnitude >= 1u64)
+        || facts_have_strict_positive(storage, fact_rows, term_id, 0u64);
+    let outcome: bool8 = match direct || hops == 0u64 {
+        true -> direct,
+        false -> {
+            let next_t: u32 = find_eq_partner_in_facts(storage, fact_rows, term_id, prev_id, false, 0u64, 0u32);
+            match next_t == 0u32 || next_t == term_id {
+                true -> false,
+                false -> scalar_bound_strictly_positive(storage, cache, fact_rows, next_t, term_id, hops - 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+machine facts_have_le_or_eq(
+    storage: @|arena|::SymbolicPropArena,
+    fact_rows: @[|facts|::Fact],
+    left_term: u32,
+    right_term: u32,
+    pos: u64
+) -> bool8
+    requires pos <= fact_rows.length
+    terminates by fact_rows.length - pos
+{
+    let res: bool8 = match pos == fact_rows.length {
+        true -> false,
+        false -> {
+            let plk: |arena|::PropNodeLookup = |arena|::symbolic_arena_get_prop(storage, fact_rows[pos].proposition);
+            let hit: bool8 = plk.found && (
+                (plk.node.kind == |arena|::PROP_NODE_EQUAL && ((plk.node.a == left_term && plk.node.b == right_term) || (plk.node.b == left_term && plk.node.a == right_term)))
+                || ((plk.node.kind == |arena|::PROP_NODE_LESS_OR_EQUAL || plk.node.kind == |arena|::PROP_NODE_LESS_THAN) && plk.node.a == left_term && plk.node.b == right_term)
+            );
+            match hit {
+                true -> true,
+                false -> facts_have_le_or_eq(storage, fact_rows, left_term, right_term, pos + 1u64)
+            }
+        }
+    };
+    res
+}
+
+machine floor_terms_le_via_right(
+    storage: @|arena|::SymbolicPropArena,
+    cache: @OrderScratch,
+    fact_rows: @[|facts|::Fact],
+    left_term: u32,
+    right_term: u32,
+    prev_r: u32,
+    hops_r: u64
+) -> bool8
+    terminates by hops_r
+{
+    let lb: IntegerAffineBound = integer_affine_bound(cache, |facts|::Term { domain: |facts|::SCALAR, handle: left_term });
+    let rb: IntegerAffineBound = integer_affine_bound(cache, |facts|::Term { domain: |facts|::SCALAR, handle: right_term });
+    let direct: bool8 = left_term == right_term || endpoints_prove(lb, rb, |arena|::PROP_NODE_LESS_OR_EQUAL)
+        || facts_have_le_or_eq(storage, fact_rows, left_term, right_term, 0u64);
+    let outcome: bool8 = match direct || hops_r == 0u64 {
+        true -> direct,
+        false -> {
+            let next_r: u32 = find_eq_partner_in_facts(storage, fact_rows, right_term, prev_r, false, 0u64, 0u32);
+            match next_r == 0u32 || next_r == right_term {
+                true -> false,
+                false -> floor_terms_le_via_right(storage, cache, fact_rows, left_term, next_r, right_term, hops_r - 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+machine floor_terms_le_chained(
+    storage: @|arena|::SymbolicPropArena,
+    cache: @OrderScratch,
+    fact_rows: @[|facts|::Fact],
+    left_term: u32,
+    right_term: u32,
+    prev_l: u32,
+    hops_l: u64
+) -> bool8
+    terminates by hops_l
+{
+    let direct: bool8 = floor_terms_le_via_right(storage, cache, fact_rows, left_term, right_term, 0u32, 8u64);
+    let outcome: bool8 = match direct || hops_l == 0u64 {
+        true -> direct,
+        false -> {
+            let next_l: u32 = find_eq_partner_in_facts(storage, fact_rows, left_term, prev_l, false, 0u64, 0u32);
+            match next_l == 0u32 || next_l == left_term {
+                true -> false,
+                false -> floor_terms_le_chained(storage, cache, fact_rows, next_l, right_term, left_term, hops_l - 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+machine floor_strict_offset_proves(
+    storage: @|arena|::SymbolicPropArena,
+    context: @|facts|::Known,
+    cache: @OrderScratch,
+    node: |arena|::PropositionNode,
+    domain: u8
+) -> bool8 {
+    let is_ord: bool8 = domain == |facts|::SCALAR
+        && (node.kind == |arena|::PROP_NODE_LESS_THAN || node.kind == |arena|::PROP_NODE_LESS_OR_EQUAL);
+    let outcome: bool8 = match !is_ord {
+        true -> false,
+        false -> {
+            let fact_rows: @[|facts|::Fact] = |db|::as_slice::<|facts|::Fact>(@context.facts);
+            let rhs_def: u32 = resolve_scalar_arith_def(storage, fact_rows, node.b, 0u32, 8u64);
+            let rhs_lk: |arena|::ScalarNodeLookup = |arena|::symbolic_arena_get_scalar(storage, rhs_def);
+            let add_ok: bool8 = rhs_lk.found && rhs_lk.node.kind == |kinds|::SCALAR_KIND_EXACT_ADD
+                && scalar_bound_strictly_positive(storage, cache, fact_rows, rhs_lk.node.b, 0u32, 8u64)
+                && floor_terms_le_chained(storage, cache, fact_rows, node.a, rhs_lk.node.a, 0u32, 8u64);
+            match add_ok {
+                true -> true,
+                false -> {
+                    let lhs_def: u32 = resolve_scalar_arith_def(storage, fact_rows, node.a, 0u32, 8u64);
+                    let lhs_lk: |arena|::ScalarNodeLookup = |arena|::symbolic_arena_get_scalar(storage, lhs_def);
+                    lhs_lk.found && lhs_lk.node.kind == |kinds|::SCALAR_KIND_EXACT_SUBTRACT
+                        && scalar_bound_strictly_positive(storage, cache, fact_rows, lhs_lk.node.b, 0u32, 8u64)
+                        && floor_terms_le_chained(storage, cache, fact_rows, lhs_lk.node.a, node.b, 0u32, 8u64)
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine direct_policy_or_divide_bound_mode(
+    storage: @|arena|::SymbolicPropArena,
+    context: @|facts|::Known,
+    cache: @mutable OrderScratch,
+    goal: u32,
+    full: bool8
+) -> bool8
+    reaches |vm|::OsPageMemory
+{
+    let entry: |arena|::PropNodeLookup = |arena|::symbolic_arena_get_prop(storage, goal);
+    let node: |arena|::PropositionNode = entry.node;
+    let domain: u8 = match |terms|::scalar_relation(node.kind) {
+        true -> |facts|::SCALAR,
+        false -> |facts|::MATH
+    };
+    let compatible: bool8 = |terms|::math_relation(node.kind) || |terms|::valid_relation(storage, node);
+    let ready: bool8 = entry.found && compatible && prepare_bounds(storage, cache);
+    let left: IntegerAffineBound = integer_affine_bound(@$cache, |facts|::Term { domain: domain, handle: node.a });
+    let right: IntegerAffineBound = integer_affine_bound(@$cache, |facts|::Term { domain: domain, handle: node.b });
+    ready && (endpoints_prove(left, right, node.kind) || (full && affine_premise_bound_proves(storage, cache, node, domain, left, right))
+        || (!full && floor_strict_offset_proves(storage, context, cache, node, domain)))
+}
+
 public machine direct_policy_or_divide_bound(
     storage: @|arena|::SymbolicPropArena,
     cache: @mutable OrderScratch,
@@ -2054,7 +2663,7 @@ public machine direct_policy_or_divide_bound(
     let ready: bool8 = entry.found && compatible && prepare_bounds(storage, cache);
     let left: IntegerAffineBound = integer_affine_bound(@$cache, |facts|::Term { domain: domain, handle: node.a });
     let right: IntegerAffineBound = integer_affine_bound(@$cache, |facts|::Term { domain: domain, handle: node.b });
-    ready && endpoints_prove(left, right, node.kind)
+    ready && (endpoints_prove(left, right, node.kind) || affine_premise_bound_proves(storage, cache, node, domain, left, right))
 }
 
 public machine inconsistent_orders(
@@ -2070,4 +2679,58 @@ public machine inconsistent_orders(
         true -> |paths|::inconsistent_orders(@mutable cache.graph),
         false -> 0u32
     }
+}
+
+public data OrderScratchCreateOutcome {
+    case Ok(scratch: OrderScratch);
+    case Failed;
+}
+
+public machine try_create_order_scratch(
+) -> OrderScratchCreateOutcome
+    reaches |vm|::OsPageMemory
+{
+    let outcome: OrderScratchCreateOutcome = match |facts|::try_alloc_quad_empty::<IntegerAffineBound, IntegerAffineBound, TranslatedOrderFact, u32>() {
+        |facts|::BufferQuadOutcome::<IntegerAffineBound, IntegerAffineBound, TranslatedOrderFact, u32>::Failed -> OrderScratchCreateOutcome::Failed,
+        |facts|::BufferQuadOutcome::<IntegerAffineBound, IntegerAffineBound, TranslatedOrderFact, u32>::Ok { quad as q1 } ->
+            match |db|::allocate::<u32>(0u64) {
+                |db|::CreateOutcome::<u32>::Failed -> {
+                    |facts|::release_quad::<IntegerAffineBound, IntegerAffineBound, TranslatedOrderFact, u32>(move q1);
+                    OrderScratchCreateOutcome::Failed
+                },
+                |db|::CreateOutcome::<u32>::Ok { buffer as sources } ->
+                    match |affine|::try_create_normal_forms() {
+                        |affine|::NormalFormsCreateOutcome::Failed -> {
+                            |db|::release::<u32>(move sources);
+                            |facts|::release_quad::<IntegerAffineBound, IntegerAffineBound, TranslatedOrderFact, u32>(move q1);
+                            OrderScratchCreateOutcome::Failed
+                        },
+                        |affine|::NormalFormsCreateOutcome::Ok { forms } ->
+                            match |paths|::try_create_order_graph() {
+                                |paths|::OrderGraphCreateOutcome::Failed -> {
+                                    |affine|::release_normal_forms(move forms);
+                                    |db|::release::<u32>(move sources);
+                                    |facts|::release_quad::<IntegerAffineBound, IntegerAffineBound, TranslatedOrderFact, u32>(move q1);
+                                    OrderScratchCreateOutcome::Failed
+                                },
+                                |paths|::OrderGraphCreateOutcome::Ok { graph } -> {
+                                    let { first as scalar_bounds, second as math_bounds, third as orders, fourth as inputs } = move q1;
+                                    OrderScratchCreateOutcome::Ok {
+                                        scratch: OrderScratch {
+                                            scalar_bounds: move scalar_bounds,
+                                            math_bounds: move math_bounds,
+                                            orders: move orders,
+                                            inputs: move inputs,
+                                            sources: move sources,
+                                            forms: move forms,
+                                            graph: move graph,
+                                            prepared: false
+                                        }
+                                    }
+                                }
+                            }
+                    }
+            }
+    };
+    outcome
 }

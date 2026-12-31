@@ -3523,3 +3523,197 @@ public machine cut_contains(
         _ -> cut_contains(cuts, proposition, origin, remaining - 1u64)
     }
 }
+
+public data DirtyHashTableCreateOutcome {
+    case Ok(table: DirtyHashTable);
+    case Failed;
+}
+
+public machine try_create_dirty_table(
+) -> DirtyHashTableCreateOutcome
+    reaches |vm|::OsPageMemory
+{
+    let outcome: DirtyHashTableCreateOutcome = match |db|::allocate::<u32>(0u64) {
+        |db|::CreateOutcome::<u32>::Failed -> DirtyHashTableCreateOutcome::Failed,
+        |db|::CreateOutcome::<u32>::Ok { buffer as slots } ->
+            match |db|::allocate::<HashEntry>(0u64) {
+                |db|::CreateOutcome::<HashEntry>::Failed -> {
+                    |db|::release::<u32>(move slots);
+                    DirtyHashTableCreateOutcome::Failed
+                },
+                |db|::CreateOutcome::<HashEntry>::Ok { buffer as dirty } ->
+                    DirtyHashTableCreateOutcome::Ok {
+                        table: DirtyHashTable { slots: move slots, dirty: move dirty }
+                    }
+            }
+    };
+    outcome
+}
+
+data FloatScratchCreateOutcome {
+    case Ok(scratch: FloatScratch);
+    case Failed;
+}
+
+machine try_create_float_scratch(
+) -> FloatScratchCreateOutcome
+    reaches |vm|::OsPageMemory
+{
+    let outcome: FloatScratchCreateOutcome = match try_create_dirty_table() {
+        DirtyHashTableCreateOutcome::Failed -> FloatScratchCreateOutcome::Failed,
+        DirtyHashTableCreateOutcome::Ok { table as indices } ->
+            match |facts|::try_alloc_quad_empty::<|conversion|::FloatIntKeyRow, |conversion|::FloatIntKeyRow, u64, |ieee|::OrderEdge>() {
+                |facts|::BufferQuadOutcome::<|conversion|::FloatIntKeyRow, |conversion|::FloatIntKeyRow, u64, |ieee|::OrderEdge>::Failed -> {
+                    release_dirty_table(move indices);
+                    FloatScratchCreateOutcome::Failed
+                },
+                |facts|::BufferQuadOutcome::<|conversion|::FloatIntKeyRow, |conversion|::FloatIntKeyRow, u64, |ieee|::OrderEdge>::Ok { quad as q1 } ->
+                    match |facts|::try_alloc_quad_empty::<|ieee|::OrderEdge, u64, u64, bool8>() {
+                        |facts|::BufferQuadOutcome::<|ieee|::OrderEdge, u64, u64, bool8>::Failed -> {
+                            |facts|::release_quad::<|conversion|::FloatIntKeyRow, |conversion|::FloatIntKeyRow, u64, |ieee|::OrderEdge>(move q1);
+                            release_dirty_table(move indices);
+                            FloatScratchCreateOutcome::Failed
+                        },
+                        |facts|::BufferQuadOutcome::<|ieee|::OrderEdge, u64, u64, bool8>::Ok { quad as q2 } ->
+                            match |db|::allocate::<|ieee|::BfsNode>(0u64) {
+                                |db|::CreateOutcome::<|ieee|::BfsNode>::Failed -> {
+                                    |facts|::release_quad::<|ieee|::OrderEdge, u64, u64, bool8>(move q2);
+                                    |facts|::release_quad::<|conversion|::FloatIntKeyRow, |conversion|::FloatIntKeyRow, u64, |ieee|::OrderEdge>(move q1);
+                                    release_dirty_table(move indices);
+                                    FloatScratchCreateOutcome::Failed
+                                },
+                                |db|::CreateOutcome::<|ieee|::BfsNode>::Ok { buffer as reached } -> {
+                                    let { first as preconditions, second as subjects, third as literals, fourth as edges } = move q1;
+                                    let { first as outgoing, second as offsets, third as cursors, fourth as seen } = move q2;
+                                    FloatScratchCreateOutcome::Ok {
+                                        scratch: FloatScratch {
+                                            indices: move indices,
+                                            preconditions: move preconditions,
+                                            subjects: move subjects,
+                                            count: 0u64,
+                                            literals: move literals,
+                                            edges: move edges,
+                                            outgoing: move outgoing,
+                                            offsets: move offsets,
+                                            cursors: move cursors,
+                                            seen: move seen,
+                                            reached: move reached
+                                        }
+                                    }
+                                }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+public data WorkerBuffersCreateOutcome {
+    case Ok(buffers: WorkerBuffers);
+    case Failed;
+}
+
+public machine try_create_worker_buffers(
+) -> WorkerBuffersCreateOutcome
+    reaches |vm|::OsPageMemory
+{
+    let outcome: WorkerBuffersCreateOutcome = match try_create_float_scratch() {
+        FloatScratchCreateOutcome::Failed -> WorkerBuffersCreateOutcome::Failed,
+        FloatScratchCreateOutcome::Ok { scratch as floats } ->
+            match try_create_dirty_table() {
+                DirtyHashTableCreateOutcome::Failed -> {
+                    release_float_scratch(move floats);
+                    WorkerBuffersCreateOutcome::Failed
+                },
+                DirtyHashTableCreateOutcome::Ok { table as implications } ->
+                    match |facts|::try_create_scratch() {
+                        |facts|::KnownScratchCreateOutcome::Failed -> {
+                            release_dirty_table(move implications);
+                            release_float_scratch(move floats);
+                            WorkerBuffersCreateOutcome::Failed
+                        },
+                        |facts|::KnownScratchCreateOutcome::Ok { scratch as known } ->
+                            match |kernels|::try_create_interval_batch() {
+                                |kernels|::IntervalBatchCreateOutcome::Failed -> {
+                                    |facts|::release_scratch(move known);
+                                    release_dirty_table(move implications);
+                                    release_float_scratch(move floats);
+                                    WorkerBuffersCreateOutcome::Failed
+                                },
+                                |kernels|::IntervalBatchCreateOutcome::Ok { batch as intervals } ->
+                                    match |db|::allocate::<ActiveCut>(0u64) {
+                                        |db|::CreateOutcome::<ActiveCut>::Failed -> {
+                                            |kernels|::release_interval_batch(move intervals);
+                                            |facts|::release_scratch(move known);
+                                            release_dirty_table(move implications);
+                                            release_float_scratch(move floats);
+                                            WorkerBuffersCreateOutcome::Failed
+                                        },
+                                        |db|::CreateOutcome::<ActiveCut>::Ok { buffer as active_cuts } ->
+                                            match |db|::allocate::<|facts|::Landing>(0u64) {
+                                                |db|::CreateOutcome::<|facts|::Landing>::Failed -> {
+                                                    |db|::release::<ActiveCut>(move active_cuts);
+                                                    |kernels|::release_interval_batch(move intervals);
+                                                    |facts|::release_scratch(move known);
+                                                    release_dirty_table(move implications);
+                                                    release_float_scratch(move floats);
+                                                    WorkerBuffersCreateOutcome::Failed
+                                                },
+                                                |db|::CreateOutcome::<|facts|::Landing>::Ok { buffer as landings } ->
+                                                    match |db|::allocate::<u32>(0u64) {
+                                                        |db|::CreateOutcome::<u32>::Failed -> {
+                                                            |db|::release::<|facts|::Landing>(move landings);
+                                                            |db|::release::<ActiveCut>(move active_cuts);
+                                                            |kernels|::release_interval_batch(move intervals);
+                                                            |facts|::release_scratch(move known);
+                                                            release_dirty_table(move implications);
+                                                            release_float_scratch(move floats);
+                                                            WorkerBuffersCreateOutcome::Failed
+                                                        },
+                                                        |db|::CreateOutcome::<u32>::Ok { buffer as next_implication } ->
+                                                            WorkerBuffersCreateOutcome::Ok {
+                                                                buffers: WorkerBuffers {
+                                                                    floats: move floats,
+                                                                    active_cuts: move active_cuts,
+                                                                    landings: move landings,
+                                                                    next_implication: move next_implication,
+                                                                    implications: move implications,
+                                                                    known: move known,
+                                                                    intervals: move intervals
+                                                                }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+public data CheckingScratchCreateOutcome {
+    case Ok(scratch: CheckingScratch);
+    case Failed;
+}
+
+public machine try_create_checking_scratch(
+) -> CheckingScratchCreateOutcome
+    reaches |vm|::OsPageMemory
+{
+    let outcome: CheckingScratchCreateOutcome = match try_create_worker_buffers() {
+        WorkerBuffersCreateOutcome::Failed -> CheckingScratchCreateOutcome::Failed,
+        WorkerBuffersCreateOutcome::Ok { buffers as worker } ->
+            match |facts|::try_create_known() {
+                |facts|::KnownCreateOutcome::Failed -> {
+                    release_worker_buffers(move worker);
+                    CheckingScratchCreateOutcome::Failed
+                },
+                |facts|::KnownCreateOutcome::Ok { known as context } ->
+                    CheckingScratchCreateOutcome::Ok {
+                        scratch: CheckingScratch { worker: move worker, context: move context }
+                    }
+            }
+    };
+    outcome
+}

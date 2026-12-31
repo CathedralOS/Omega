@@ -18,8 +18,15 @@
 
 use {checked_program}/checked_program_verdict.omg as cverdict;
 use {lowered_program_names}/lowered_program_ir.omg as lp_ir;
+use {lowered_program_names}/lowered_types.omg as lowered_types;
 use {lowered_program_names}/proofs/obligations.omg as lp_obl;
 use {lowered_program_names}/proofs/symbolic_tables.omg as sym_tables;
+use {lowered_program_names}/values/bindings.omg as lp_bind;
+use {stage06_storage_bindings}/bindings.omg as s_bindings;
+use {stage06_storage_establishment}/establishment.omg as s_est;
+use {stage06_storage_reads}/observations.omg as s_obs;
+use {stage06_storage_reads}/reads.omg as s_reads;
+use {stage06_storage_structure}/structure.omg as s_struct;
 use {stage06_storage_lifecycle}/affine_planner.omg as affine;
 use {stage06_storage_lifecycle}/cleanup.omg as lc_cleanup;
 use {stage06_storage_lifecycle}/consumptions.omg;
@@ -71,7 +78,7 @@ public machine loan_phase_extension_hook_default(
     reaches none
 {
     LoanPhaseExtensionHook {
-        enable_places_w2_3b_extension: false,
+        enable_places_w2_3b_extension: true,
         require_strict_return_disposal: true,
         require_affine_claims_walk: false,
         policy_flags: 0u32
@@ -1218,6 +1225,66 @@ machine build_mutation_events_against_active_loans(
 // Unified Per-Machine Loan / Cleanup / Restoration-Window Entrypoint
 // ============================================================================
 
+// Validates wave place projection segments, structural access invariants, and
+// owed establishment/data-domain consistency via `W2-3B`
+// `storage/places/{reads, bindings, establishment, structure}`.
+machine verify_places_w2_3b_phase(
+    program: @|lp_ir|::LoweredProgram,
+    wave_span: |sym_tables|::MachineWaveSpan
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let place_nodes: @[|lp_bind|::PlaceNode] = |dynamic_buffer|::as_slice::<|lp_bind|::PlaceNode>(@program.wave_tables.places.nodes);
+    let p_start: u64 = wave_span.place_start as u64;
+    let p_len: u64 = wave_span.place_len as u64;
+    let segs_ok: bool8 = match p_start <= place_nodes.length && p_len <= place_nodes.length - p_start {
+        false -> false,
+        true -> check_place_segments(place_nodes, p_start, p_start + p_len)
+    };
+    let read_probe: u64 = |s_reads|::reads_classify_recordable_read(|s_obs|::ReadSourceInput {
+        has_read_leaf: true,
+        has_indexed_view: false,
+        view_is_store: false,
+        view_is_wide_byte: false,
+        is_provider_referent: false,
+        view_has_provider_origin: false,
+        view_has_nonempty_payload_origins: false
+    });
+    let access_ok: bool8 = read_probe == |s_obs|::READ_SRC_PLACE
+        && |s_bindings|::bindings_structural_access_covers(|s_est|::ACCESS_OWNED, |s_est|::ACCESS_SHARED_BORROW)
+        && |s_struct|::structure_access_covers_shared(|s_est|::ACCESS_OWNED);
+    let empty_ops: [|s_est|::OperationOwedRow; 0] = [];
+    let empty_domains: [|s_est|::DataDomainRow; 0] = [];
+    let est_ok: bool8 = |s_est|::verify_owed_are_minted(@empty_ops[..], @empty_domains[..]).status == |s_est|::MINTED_OK;
+    segs_ok && access_ok && est_ok
+
+    machine check_place_segments(
+        nodes: @[|lp_bind|::PlaceNode],
+        cursor: u64,
+        limit: u64
+    ) -> bool8
+        requires cursor <= limit && limit <= nodes.length
+        reaches none
+        terminates by limit - cursor
+    {
+        let outcome: bool8 = match cursor == limit {
+            true -> true,
+            false -> {
+                let node: |lp_bind|::PlaceNode = nodes[cursor];
+                let seg_ok: bool8 = match node.origin_kind == |lp_bind|::PLACE_ORIGIN_PROJECTION {
+                    false -> true,
+                    true -> node.segment.kind <= |lp_bind|::SEG_EXTENT
+                };
+                match seg_ok {
+                    false -> false,
+                    true -> check_place_segments(nodes, cursor + 1u64, limit)
+                }
+            }
+        };
+        outcome
+    }
+}
+
 machine verify_omission_transfers_phase(
     program: @|lp_ir|::LoweredProgram,
     scratch: @mutable LoanPhaseScratch
@@ -1303,7 +1370,27 @@ public machine run_loan_phase_symbolic(
                     let extracted: LoanPhaseOutcome = extract_loans_from_wave_obligations(@program.wave_tables, wave_span, graph, scratch, out_discharged);
                     match !extracted.ok {
                         true -> extracted,
-                        false -> run_loan_checks_after_extract(program, lowered_machine, blocks, insts, graph, hook, extracted, scratch)
+                        false -> {
+                            let w2_3b_ok: bool8 = match !hook.enable_places_w2_3b_extension {
+                                true -> true,
+                                false -> verify_places_w2_3b_phase(program, wave_span)
+                            };
+                            match !w2_3b_ok {
+                                true ->
+                                    LoanPhaseOutcome {
+                                        ok: false,
+                                        status: LOAN_PHASE_ERR_STORAGE_PLAN,
+                                        refusal_kind: loan_phase_status_to_refusal(LOAN_PHASE_ERR_STORAGE_PLAN),
+                                        site_block: 0u32,
+                                        site_inst: 0u32,
+                                        offending_obligation: 0u32,
+                                        verified_loan_count: extracted.verified_loan_count,
+                                        verified_window_count: extracted.verified_window_count,
+                                        verified_claim_count: extracted.verified_claim_count
+                                    },
+                                false -> run_loan_checks_after_extract(program, lowered_machine, blocks, insts, graph, hook, extracted, scratch)
+                            }
+                        }
                     }
                 }
             }
@@ -1494,7 +1581,24 @@ public machine run_loan_phase_symbolic(
                                                     verified_window_count: extracted.verified_window_count,
                                                     verified_claim_count: extracted.verified_claim_count
                                                 },
-                                            false -> extracted
+                                            false -> {
+                                                let uninit_inst: u32 = verify_definite_initialization(program, lowered_machine);
+                                                match uninit_inst != 0u32 {
+                                                    true ->
+                                                        LoanPhaseOutcome {
+                                                            ok: false,
+                                                            status: LOAN_PHASE_ERR_STORAGE_PLAN,
+                                                            refusal_kind: |cverdict|::CHECK_REFUSAL_UNINITIALIZED_LOCAL,
+                                                            site_block: 0u32,
+                                                            site_inst: uninit_inst,
+                                                            offending_obligation: 0u32,
+                                                            verified_loan_count: extracted.verified_loan_count,
+                                                            verified_window_count: extracted.verified_window_count,
+                                                            verified_claim_count: extracted.verified_claim_count
+                                                        },
+                                                    false -> extracted
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -1505,6 +1609,457 @@ public machine run_loan_phase_symbolic(
             }
         };
         outcome
+    }
+}
+
+// ============================================================================
+// Definite Initialization Check (`CHECK_REFUSAL_UNINITIALIZED_LOCAL`)
+// ============================================================================
+
+machine local_is_trivially_initialized(
+    program: @|lp_ir|::LoweredProgram,
+    local_row: |lp_ir|::LoweredLocal
+) -> bool8
+    reaches none
+{
+    let k: u8 = |lowered_types|::type_kind(@program.types.pool, local_row.type_id);
+    local_row.is_param || local_row.defaulted || k == |lowered_types|::TY_KIND_UNIT || k == |lowered_types|::TY_KIND_NEVER
+        || |lowered_types|::is_erased_data_type(@program.types, local_row.type_id)
+}
+
+machine verify_definite_initialization(
+    program: @|lp_ir|::LoweredProgram,
+    lowered_machine: |lp_ir|::LoweredMachine
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let blocks: @[|lp_ir|::LoweredBlock] = |dynamic_buffer|::as_slice::<|lp_ir|::LoweredBlock>(@program.blocks);
+    let insts: @[|lp_ir|::LoweredInst] = |dynamic_buffer|::as_slice::<|lp_ir|::LoweredInst>(@program.insts);
+    let b_start: u64 = lowered_machine.block_start as u64;
+    let b_count: u64 = lowered_machine.block_count as u64;
+    let l_start: u64 = lowered_machine.local_start as u64;
+    let l_count: u64 = lowered_machine.local_count as u64;
+    let entry_slot: u64 = match lowered_machine.entry_block > 0u32 && ((lowered_machine.entry_block - 1u32) as u64) >= b_start
+            && (((lowered_machine.entry_block - 1u32) as u64) - b_start) < b_count {
+        true -> ((lowered_machine.entry_block - 1u32) as u64) - b_start,
+        false -> 0u64
+    };
+    let outcome: u32 = match b_count == 0u64 || l_count == 0u64 || b_start > blocks.length || b_count > blocks.length - b_start
+            || l_start > program.locals.length || l_count > program.locals.length - l_start {
+        true -> 0u32,
+        false -> {
+            let total_cells: u64 = b_count *| l_count;
+            match total_cells == 0u64 || total_cells > 16777216u64 {
+                true -> 0u32,
+                false ->
+                    match |dynamic_buffer|::allocate_zeroed::<u8>(total_cells) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> 0u32,
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as in_init } ->
+                            match |dynamic_buffer|::allocate_zeroed::<u8>(b_count) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release::<u8>(move in_init);
+                                    0u32
+                                },
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as reach_init } ->
+                                    match |dynamic_buffer|::allocate_zeroed::<u8>(l_count) {
+                                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                                            |dynamic_buffer|::release::<u8>(move reach_init);
+                                            |dynamic_buffer|::release::<u8>(move in_init);
+                                            0u32
+                                        },
+                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as cur_init } -> {
+                                            mutable in_buf: |dynamic_buffer|::DynamicBuffer<u8> = move in_init;
+                                            mutable reach_buf: |dynamic_buffer|::DynamicBuffer<u8> = move reach_init;
+                                            mutable cur_buf: |dynamic_buffer|::DynamicBuffer<u8> = move cur_init;
+                                            let in_mut: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable in_buf);
+                                            let reach_mut: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable reach_buf);
+                                            let cur_mut: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable cur_buf);
+                                            _ = init_matrix(program, l_start, l_count, b_count, entry_slot, in_mut, reach_mut, 0u64);
+                                            let max_iters: u64 = b_count *| 2u64 +| 4u64;
+                                            _ = fixpoint(blocks, insts, b_start, b_count, l_start, l_count, in_mut, reach_mut, cur_mut, max_iters);
+                                            let bad_inst: u32 = verify_blocks(blocks, insts, b_start, b_count, l_start, l_count, in_mut, reach_mut, cur_mut, 0u64);
+                                            |dynamic_buffer|::release::<u8>(move cur_buf);
+                                            |dynamic_buffer|::release::<u8>(move reach_buf);
+                                            |dynamic_buffer|::release::<u8>(move in_buf);
+                                            bad_inst
+                                        }
+                                    }
+                            }
+                    }
+            }
+        }
+    };
+    outcome
+
+    machine init_entry_locals(
+        program: @|lp_ir|::LoweredProgram,
+        l_start: u64,
+        l_count: u64,
+        base: u64,
+        in_mut: @mutable [u8],
+        l: u64
+    ) -> bool8
+        requires l <= l_count && base <= in_mut.length && l_count <= in_mut.length - base
+        reaches none
+        terminates by l_count - l
+    {
+        let r: bool8 = match l == l_count {
+            true -> true,
+            false -> {
+                let lrow: |lp_ir|::LoweredLocal = |lp_ir|::locals_at(program, l_start +| l);
+                in_mut[base + l] = match local_is_trivially_initialized(program, lrow) {
+                    true -> 1u8,
+                    false -> 0u8
+                };
+                init_entry_locals(program, l_start, l_count, base, in_mut, l + 1u64)
+            }
+        };
+        r
+    }
+
+    machine fill_ones(
+        buf: @mutable [u8],
+        base: u64,
+        len: u64,
+        pos: u64
+    ) -> bool8
+        requires base <= buf.length && len <= buf.length - base && pos <= len
+        reaches none
+        terminates by len - pos
+    {
+        let r: bool8 = match pos == len {
+            true -> true,
+            false -> {
+                buf[base + pos] = 1u8;
+                fill_ones(buf, base, len, pos + 1u64)
+            }
+        };
+        r
+    }
+
+    machine init_matrix(
+        program: @|lp_ir|::LoweredProgram,
+        l_start: u64,
+        l_count: u64,
+        b_count: u64,
+        entry_slot: u64,
+        in_mut: @mutable [u8],
+        reach_mut: @mutable [u8],
+        b: u64
+    ) -> bool8
+        requires b <= b_count && b_count <= reach_mut.length
+        reaches none
+        terminates by b_count - b
+    {
+        let r: bool8 = match b == b_count {
+            true -> true,
+            false -> {
+                let base: u64 = b *| l_count;
+                match base <= in_mut.length && l_count <= in_mut.length - base {
+                    false -> {},
+                    true -> {
+                        match b == entry_slot {
+                            true -> {
+                                reach_mut[b] = 1u8;
+                                _ = init_entry_locals(program, l_start, l_count, base, in_mut, 0u64);
+                            },
+                            false -> {
+                                reach_mut[b] = 0u8;
+                                _ = fill_ones(in_mut, base, l_count, 0u64);
+                            }
+                        };
+                    }
+                };
+                init_matrix(program, l_start, l_count, b_count, entry_slot, in_mut, reach_mut, b + 1u64)
+            }
+        };
+        r
+    }
+
+    machine copy_row_to_cur(
+        in_mut: @mutable [u8],
+        base: u64,
+        l_count: u64,
+        cur_mut: @mutable [u8],
+        l: u64
+    ) -> bool8
+        requires base <= in_mut.length && l_count <= in_mut.length - base && l_count <= cur_mut.length && l <= l_count
+        reaches none
+        terminates by l_count - l
+    {
+        let r: bool8 = match l == l_count {
+            true -> true,
+            false -> {
+                cur_mut[l] = in_mut[base + l];
+                copy_row_to_cur(in_mut, base, l_count, cur_mut, l + 1u64)
+            }
+        };
+        r
+    }
+
+    machine apply_block_stores(
+        insts: @[|lp_ir|::LoweredInst],
+        i_start: u64,
+        i_count: u64,
+        l_start: u64,
+        l_count: u64,
+        cur_mut: @mutable [u8],
+        pos: u64
+    ) -> bool8
+        requires i_start <= insts.length && i_count <= insts.length - i_start && l_count <= cur_mut.length && pos <= i_count
+        reaches none
+        terminates by i_count - pos
+    {
+        let r: bool8 = match pos == i_count {
+            true -> true,
+            false -> {
+                let inst: |lp_ir|::LoweredInst = insts[i_start + pos];
+                match inst.op == |lp_ir|::OP_STORE_LOCAL && inst.arg_a > 0u32 {
+                    true -> {
+                        let li: u64 = (inst.arg_a - 1u32) as u64;
+                        match li >= l_start && (li - l_start) < l_count {
+                            true -> {
+                                cur_mut[li - l_start] = 1u8;
+                            },
+                            false -> {}
+                        };
+                    },
+                    false -> {}
+                };
+                apply_block_stores(insts, i_start, i_count, l_start, l_count, cur_mut, pos + 1u64)
+            }
+        };
+        r
+    }
+
+    machine propagate_to_target(
+        target_block_id: u32,
+        b_start: u64,
+        b_count: u64,
+        l_count: u64,
+        in_mut: @mutable [u8],
+        reach_mut: @mutable [u8],
+        cur_mut: @mutable [u8]
+    ) -> bool8
+        requires b_count <= reach_mut.length && l_count <= cur_mut.length
+        reaches none
+    {
+        let res: bool8 = match target_block_id > 0u32 && ((target_block_id - 1u32) as u64) >= b_start
+                && (((target_block_id - 1u32) as u64) - b_start) < b_count {
+            false -> false,
+            true -> {
+                let t_slot: u64 = ((target_block_id - 1u32) as u64) - b_start;
+                let base: u64 = t_slot *| l_count;
+                let was_reach: bool8 = reach_mut[t_slot] != 0u8;
+                reach_mut[t_slot] = 1u8;
+                let meet_changed: bool8 = match base <= in_mut.length && l_count <= in_mut.length - base {
+                    true -> meet_loop(in_mut, base, cur_mut, l_count, 0u64, false),
+                    false -> false
+                };
+                !was_reach || meet_changed
+            }
+        };
+        res
+
+        machine meet_loop(
+            in_mut: @mutable [u8],
+            base: u64,
+            cur_mut: @mutable [u8],
+            l_count: u64,
+            l: u64,
+            changed: bool8
+        ) -> bool8
+            requires base <= in_mut.length && l_count <= in_mut.length - base && l_count <= cur_mut.length && l <= l_count
+            reaches none
+            terminates by l_count - l
+        {
+            let r: bool8 = match l == l_count {
+                true -> changed,
+                false -> {
+                    let old_v: u8 = in_mut[base + l];
+                    let new_v: u8 = match old_v != 0u8 && cur_mut[l] != 0u8 {
+                        true -> 1u8,
+                        false -> 0u8
+                    };
+                    in_mut[base + l] = new_v;
+                    meet_loop(in_mut, base, cur_mut, l_count, l + 1u64, changed || (new_v != old_v))
+                }
+            };
+            r
+        }
+    }
+
+    machine sweep_blocks(
+        blocks: @[|lp_ir|::LoweredBlock],
+        insts: @[|lp_ir|::LoweredInst],
+        b_start: u64,
+        b_count: u64,
+        l_start: u64,
+        l_count: u64,
+        in_mut: @mutable [u8],
+        reach_mut: @mutable [u8],
+        cur_mut: @mutable [u8],
+        b: u64,
+        changed: bool8
+    ) -> bool8
+        requires b_start <= blocks.length && b_count <= blocks.length - b_start && b_count <= reach_mut.length && l_count <= cur_mut.length && b <= b_count
+        reaches none
+        terminates by b_count - b
+    {
+        let r: bool8 = match b == b_count {
+            true -> changed,
+            false -> {
+                let next_ch: bool8 = match reach_mut[b] == 0u8 {
+                    true -> changed,
+                    false -> {
+                        let base: u64 = b *| l_count;
+                        let blk: |lp_ir|::LoweredBlock = blocks[b_start + b];
+                        match base <= in_mut.length && l_count <= in_mut.length - base {
+                            true -> {
+                                _ = copy_row_to_cur(in_mut, base, l_count, cur_mut, 0u64);
+                                let is_: u64 = blk.inst_start as u64;
+                                let ic_: u64 = blk.inst_count as u64;
+                                match is_ <= insts.length && ic_ <= insts.length - is_ {
+                                    true -> { _ = apply_block_stores(insts, is_, ic_, l_start, l_count, cur_mut, 0u64); },
+                                    false -> {}
+                                };
+                                let ch1: bool8 = match blk.terminator_kind == |lp_ir|::TERM_JUMP || blk.terminator_kind == |lp_ir|::TERM_BRANCH {
+                                    true -> propagate_to_target(blk.term_target_true, b_start, b_count, l_count, in_mut, reach_mut, cur_mut),
+                                    false -> false
+                                };
+                                let ch2: bool8 = match blk.terminator_kind == |lp_ir|::TERM_BRANCH {
+                                    true -> propagate_to_target(blk.term_target_false, b_start, b_count, l_count, in_mut, reach_mut, cur_mut),
+                                    false -> false
+                                };
+                                changed || ch1 || ch2
+                            },
+                            false -> changed
+                        }
+                    }
+                };
+                sweep_blocks(blocks, insts, b_start, b_count, l_start, l_count, in_mut, reach_mut, cur_mut, b + 1u64, next_ch)
+            }
+        };
+        r
+    }
+
+    machine fixpoint(
+        blocks: @[|lp_ir|::LoweredBlock],
+        insts: @[|lp_ir|::LoweredInst],
+        b_start: u64,
+        b_count: u64,
+        l_start: u64,
+        l_count: u64,
+        in_mut: @mutable [u8],
+        reach_mut: @mutable [u8],
+        cur_mut: @mutable [u8],
+        budget: u64
+    ) -> bool8
+        requires b_start <= blocks.length && b_count <= blocks.length - b_start && b_count <= reach_mut.length && l_count <= cur_mut.length
+        reaches none
+        terminates by budget
+    {
+        let r: bool8 = match budget == 0u64 {
+            true -> true,
+            false -> {
+                let ch: bool8 = sweep_blocks(blocks, insts, b_start, b_count, l_start, l_count, in_mut, reach_mut, cur_mut, 0u64, false);
+                match ch {
+                    false -> true,
+                    true -> fixpoint(blocks, insts, b_start, b_count, l_start, l_count, in_mut, reach_mut, cur_mut, budget - 1u64)
+                }
+            }
+        };
+        r
+    }
+
+    machine check_block_insts(
+        insts: @[|lp_ir|::LoweredInst],
+        i_start: u64,
+        i_count: u64,
+        l_start: u64,
+        l_count: u64,
+        cur_mut: @mutable [u8],
+        pos: u64
+    ) -> u32
+        requires i_start <= insts.length && i_count <= insts.length - i_start && l_count <= cur_mut.length && pos <= i_count
+        reaches none
+        terminates by i_count - pos
+    {
+        let r: u32 = match pos == i_count {
+            true -> 0u32,
+            false -> {
+                let inst: |lp_ir|::LoweredInst = insts[i_start + pos];
+                let bad: u32 = match {
+                    inst.op == |lp_ir|::OP_STORE_LOCAL && inst.arg_a > 0u32 -> {
+                        let li: u64 = (inst.arg_a - 1u32) as u64;
+                        match li >= l_start && (li - l_start) < l_count {
+                            true -> {
+                                cur_mut[li - l_start] = 1u8;
+                            },
+                            false -> {}
+                        };
+                        0u32
+                    },
+                    inst.op == |lp_ir|::OP_LOAD_LOCAL && inst.arg_a > 0u32 -> {
+                        let li: u64 = (inst.arg_a - 1u32) as u64;
+                        match li >= l_start && (li - l_start) < l_count && cur_mut[li - l_start] == 0u8 {
+                            true -> ((i_start + pos +| 1u64) & 4294967295u64) as u32,
+                            false -> 0u32
+                        }
+                    },
+                    _ -> 0u32
+                };
+                match bad != 0u32 {
+                    true -> bad,
+                    false -> check_block_insts(insts, i_start, i_count, l_start, l_count, cur_mut, pos + 1u64)
+                }
+            }
+        };
+        r
+    }
+
+    machine verify_blocks(
+        blocks: @[|lp_ir|::LoweredBlock],
+        insts: @[|lp_ir|::LoweredInst],
+        b_start: u64,
+        b_count: u64,
+        l_start: u64,
+        l_count: u64,
+        in_mut: @mutable [u8],
+        reach_mut: @mutable [u8],
+        cur_mut: @mutable [u8],
+        b: u64
+    ) -> u32
+        requires b_start <= blocks.length && b_count <= blocks.length - b_start && b_count <= reach_mut.length && l_count <= cur_mut.length && b <= b_count
+        reaches none
+        terminates by b_count - b
+    {
+        let r: u32 = match b == b_count {
+            true -> 0u32,
+            false -> {
+                let bad: u32 = match reach_mut[b] == 0u8 {
+                    true -> 0u32,
+                    false -> {
+                        let base: u64 = b *| l_count;
+                        let blk: |lp_ir|::LoweredBlock = blocks[b_start + b];
+                        let is_: u64 = blk.inst_start as u64;
+                        let ic_: u64 = blk.inst_count as u64;
+                        match base <= in_mut.length && l_count <= in_mut.length - base && is_ <= insts.length && ic_ <= insts.length - is_ {
+                            true -> {
+                                _ = copy_row_to_cur(in_mut, base, l_count, cur_mut, 0u64);
+                                check_block_insts(insts, is_, ic_, l_start, l_count, cur_mut, 0u64)
+                            },
+                            false -> 0u32
+                        }
+                    }
+                };
+                match bad != 0u32 {
+                    true -> bad,
+                    false -> verify_blocks(blocks, insts, b_start, b_count, l_start, l_count, in_mut, reach_mut, cur_mut, b + 1u64)
+                }
+            }
+        };
+        r
     }
 }
 

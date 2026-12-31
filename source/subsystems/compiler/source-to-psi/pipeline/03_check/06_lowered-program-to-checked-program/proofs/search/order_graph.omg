@@ -371,3 +371,51 @@ public machine inconsistent_orders(
     };
     witness
 }
+
+public data OrderGraphCreateOutcome {
+    case Ok(graph: OrderGraph);
+    case Failed;
+}
+
+public machine try_create_order_graph(
+) -> OrderGraphCreateOutcome
+    reaches |vm|::OsPageMemory
+{
+    let outcome: OrderGraphCreateOutcome = match |tables|::try_create_dirty_table() {
+        |tables|::DirtyHashTableCreateOutcome::Failed -> OrderGraphCreateOutcome::Failed,
+        |tables|::DirtyHashTableCreateOutcome::Ok { table as buckets } ->
+            match |db|::allocate::<Vertex>(0u64) {
+                |db|::CreateOutcome::<Vertex>::Failed -> {
+                    |tables|::release_dirty_table(move buckets);
+                    OrderGraphCreateOutcome::Failed
+                },
+                |db|::CreateOutcome::<Vertex>::Ok { buffer as vertices } ->
+                    match |db|::allocate::<Arc>(0u64) {
+                        |db|::CreateOutcome::<Arc>::Failed -> {
+                            |db|::release::<Vertex>(move vertices);
+                            |tables|::release_dirty_table(move buckets);
+                            OrderGraphCreateOutcome::Failed
+                        },
+                        |db|::CreateOutcome::<Arc>::Ok { buffer as arcs } ->
+                            match |db|::allocate::<Path>(0u64) {
+                                |db|::CreateOutcome::<Path>::Failed -> {
+                                    |db|::release::<Arc>(move arcs);
+                                    |db|::release::<Vertex>(move vertices);
+                                    |tables|::release_dirty_table(move buckets);
+                                    OrderGraphCreateOutcome::Failed
+                                },
+                                |db|::CreateOutcome::<Path>::Ok { buffer as paths } ->
+                                    OrderGraphCreateOutcome::Ok {
+                                        graph: OrderGraph {
+                                            vertices: move vertices,
+                                            arcs: move arcs,
+                                            paths: move paths,
+                                            buckets: move buckets
+                                        }
+                                    }
+                            }
+                    }
+            }
+    };
+    outcome
+}

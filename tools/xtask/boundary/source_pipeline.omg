@@ -952,7 +952,7 @@ machine aligned_bucket_allowlist_text(
         "declarations, expressions, lowerer, patterns, statements, types",
         "passes",
         "body, callables, compilation, components, core, declare, elaboration, lower, publication, read, references",
-        "borrows, bounds, calls, control_flow, dataflow, discharge, effects, engine, invocations, obligations, proofs, publication, reports, results, storage, verdict",
+        "calls, control_flow, discharge, effects, obligations, proofs, publication, reports, storage, verdict",
         "build, production, provider_supply, source",
         "alpha_native_pipeline, canonical_native_pipeline, front_half_pipeline, lean_native_pipeline, psiart_to_admitted_input, saved_psi_to_native",
         "abstract_lowering, admit_pipeline, calling_policy_plans, execution-scope, native_bindings, native_execution, program_entry, providers, published_application, scalar-applications, target_supply",

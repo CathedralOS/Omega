@@ -578,9 +578,9 @@ machine test_concrete_and_hypotheses()
                                     let cpu_prop: u32 = |sa|::symbolic_arena_intern_cpu_supports(@mutable tables.body_props, 2u32);
 
                                     // Positive twin: concrete passes; rigid & foreign fail closed!
-                                    assert_sym_verify(|v_sym|::check_concrete_proposition_symbolic(@tables.body_props, @tables, concrete_prop, @mutable queue) == |v_sym|::VERIFY_OK);
-                                    assert_sym_verify(|v_sym|::check_concrete_proposition_symbolic(@tables.body_props, @tables, rigid_prop, @mutable queue) == |v_sym|::VERIFY_ERR_RIGID_VALUE);
-                                    assert_sym_verify(|v_sym|::check_concrete_proposition_symbolic(@tables.body_props, @tables, 9999u32, @mutable queue) == |v_sym|::VERIFY_ERR_FOREIGN_IDENTITY);
+                                    assert_sym_verify(|v_sym|::check_concrete_proposition_symbolic(@tables.body_props, |dynamic_buffer|::as_slice::<|lp_val|::ValueRow>(@tables.values), concrete_prop, @mutable queue) == |v_sym|::VERIFY_OK);
+                                    assert_sym_verify(|v_sym|::check_concrete_proposition_symbolic(@tables.body_props, |dynamic_buffer|::as_slice::<|lp_val|::ValueRow>(@tables.values), rigid_prop, @mutable queue) == |v_sym|::VERIFY_ERR_RIGID_VALUE);
+                                    assert_sym_verify(|v_sym|::check_concrete_proposition_symbolic(@tables.body_props, |dynamic_buffer|::as_slice::<|lp_val|::ValueRow>(@tables.values), 9999u32, @mutable queue) == |v_sym|::VERIFY_ERR_FOREIGN_IDENTITY);
 
                                     // Record concrete_prop and cpu_prop at op 1 (before vector control write at pos 1).
                                     let pt_op1: |lp_obl|::ProgramPoint = |lp_obl|::ProgramPoint {
@@ -605,7 +605,10 @@ machine test_concrete_and_hypotheses()
                                     // At op 3, vector-control write at pos 1 filters out cpu_prop, leaving only concrete_prop!
                                     let col_ok: u8 = |v_sym|::collect_dominating_hypotheses_symbolic(
                                         @graph,
-                                        @mutable tables,
+                                        @tables.knowledge,
+                                        |dynamic_buffer|::as_slice::<|lp_val|::ValueRow>(@tables.values),
+                                        @tables.invocations,
+                                        @mutable tables.body_props,
                                         pt_op3,
                                         concrete_prop,
                                         @mutable hyps,
@@ -621,7 +624,10 @@ machine test_concrete_and_hypotheses()
                                     ));
                                     let col_rigid: u8 = |v_sym|::collect_dominating_hypotheses_symbolic(
                                         @graph,
-                                        @mutable tables,
+                                        @tables.knowledge,
+                                        |dynamic_buffer|::as_slice::<|lp_val|::ValueRow>(@tables.values),
+                                        @tables.invocations,
+                                        @mutable tables.body_props,
                                         pt_op3,
                                         concrete_prop,
                                         @mutable hyps,

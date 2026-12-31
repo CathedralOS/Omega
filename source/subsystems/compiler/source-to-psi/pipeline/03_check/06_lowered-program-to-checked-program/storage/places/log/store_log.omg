@@ -2345,19 +2345,19 @@ public machine stored_by_into(
                 };
                 push_simple_store(log_buf, context, leaf_dest, skind, MUTATION_NONE, val, context.move_source)
             },
-            // 36: OP_INDEX_WRITE
+            // 36: OP_INDEX_WRITE (`lower_syntax.omg`: arg_a = collection, arg_b = index, imm_u64 = stored value)
             36u8 -> {
                 let base_dest: PlacePathSpan = match context.target_place.root_place != 0u64 {
                     true -> context.target_place,
                     false -> direct_place_path(inst.arg_a as u64)
                 };
-                let idx_seg: LoggedSegment = match inst.selection != 0u32 {
+                let idx_seg: LoggedSegment = match inst.arg_b != 0u32 {
                     true -> LoggedSegment {
                             kind: LOG_SEG_RUNTIME_INDEX,
-                            value: inst.selection as u64,
+                            value: inst.arg_b as u64,
                             extra: 0u64
                         },
-                    false -> LoggedSegment { kind: LOG_SEG_FIXED_INDEX, value: inst.imm_u64, extra: 0u64 }
+                    false -> LoggedSegment { kind: LOG_SEG_FIXED_INDEX, value: inst.selection as u64, extra: 0u64 }
                 };
                 let leaf_dest: PlacePathSpan = store_log_push_path_beneath_one(log_buf, base_dest, idx_seg);
                 let is_move_value: bool8 = context.move_source.root_place != 0u64;
@@ -2367,7 +2367,7 @@ public machine stored_by_into(
                 };
                 let val: u64 = match is_move_value {
                     true -> 0u64,
-                    false -> inst.arg_b as u64
+                    false -> inst.imm_u64
                 };
                 push_simple_store(log_buf, context, leaf_dest, skind, MUTATION_NONE, val, context.move_source)
             },

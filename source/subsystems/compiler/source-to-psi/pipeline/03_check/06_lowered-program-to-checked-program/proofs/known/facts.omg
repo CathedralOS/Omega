@@ -690,3 +690,231 @@ public machine disjunction_origin(
 ) -> u32 {
     original_cut(storage, context, handle, handle, false, context.facts.length)
 }
+
+public data BufferQuad<A [copy], B [copy], C [copy], D [copy]> [linear] {
+    first: |db|::DynamicBuffer<A>;
+    second: |db|::DynamicBuffer<B>;
+    third: |db|::DynamicBuffer<C>;
+    fourth: |db|::DynamicBuffer<D>;
+}
+
+public data BufferQuadOutcome<A [copy], B [copy], C [copy], D [copy]> {
+    case Ok(quad: BufferQuad<A, B, C, D>);
+    case Failed;
+}
+
+public machine release_quad<A [copy], B [copy], C [copy], D [copy]>(
+    quad: BufferQuad<A, B, C, D>
+)
+    reaches |vm|::OsPageMemory
+{
+    let { first, second, third, fourth } = move quad;
+    |db|::release::<D>(move fourth);
+    |db|::release::<C>(move third);
+    |db|::release::<B>(move second);
+    |db|::release::<A>(move first);
+}
+
+public machine try_alloc_quad_empty<A [copy], B [copy], C [copy], D [copy]>(
+) -> BufferQuadOutcome<A, B, C, D>
+    reaches |vm|::OsPageMemory
+{
+    let outcome: BufferQuadOutcome<A, B, C, D> = match |db|::allocate::<A>(0u64) {
+        |db|::CreateOutcome::<A>::Failed -> BufferQuadOutcome::<A, B, C, D>::Failed,
+        |db|::CreateOutcome::<A>::Ok { buffer as first } ->
+            match |db|::allocate::<B>(0u64) {
+                |db|::CreateOutcome::<B>::Failed -> {
+                    |db|::release::<A>(move first);
+                    BufferQuadOutcome::<A, B, C, D>::Failed
+                },
+                |db|::CreateOutcome::<B>::Ok { buffer as second } ->
+                    match |db|::allocate::<C>(0u64) {
+                        |db|::CreateOutcome::<C>::Failed -> {
+                            |db|::release::<B>(move second);
+                            |db|::release::<A>(move first);
+                            BufferQuadOutcome::<A, B, C, D>::Failed
+                        },
+                        |db|::CreateOutcome::<C>::Ok { buffer as third } ->
+                            match |db|::allocate::<D>(0u64) {
+                                |db|::CreateOutcome::<D>::Failed -> {
+                                    |db|::release::<C>(move third);
+                                    |db|::release::<B>(move second);
+                                    |db|::release::<A>(move first);
+                                    BufferQuadOutcome::<A, B, C, D>::Failed
+                                },
+                                |db|::CreateOutcome::<D>::Ok { buffer as fourth } ->
+                                    BufferQuadOutcome::<A, B, C, D>::Ok {
+                                        quad: BufferQuad::<A, B, C, D> {
+                                            first: move first,
+                                            second: move second,
+                                            third: move third,
+                                            fourth: move fourth
+                                        }
+                                    }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+public data KnownCreateOutcome {
+    case Ok(known: Known);
+    case Failed;
+}
+
+public machine try_create_known(
+) -> KnownCreateOutcome
+    reaches |vm|::OsPageMemory
+{
+    let outcome: KnownCreateOutcome = match try_alloc_quad_empty::<u32, u32, u32, Fact>() {
+        BufferQuadOutcome::<u32, u32, u32, Fact>::Failed -> KnownCreateOutcome::Failed,
+        BufferQuadOutcome::<u32, u32, u32, Fact>::Ok { quad as q1 } ->
+            match try_alloc_quad_empty::<u32, u32, u32, Definition>() {
+                BufferQuadOutcome::<u32, u32, u32, Definition>::Failed -> {
+                    release_quad::<u32, u32, u32, Fact>(move q1);
+                    KnownCreateOutcome::Failed
+                },
+                BufferQuadOutcome::<u32, u32, u32, Definition>::Ok { quad as q2 } ->
+                    match |db|::allocate::<u32>(0u64) {
+                        |db|::CreateOutcome::<u32>::Failed -> {
+                            release_quad::<u32, u32, u32, Definition>(move q2);
+                            release_quad::<u32, u32, u32, Fact>(move q1);
+                            KnownCreateOutcome::Failed
+                        },
+                        |db|::CreateOutcome::<u32>::Ok { buffer as dependencies } ->
+                            match |db|::allocate::<u64>(0u64) {
+                                |db|::CreateOutcome::<u64>::Failed -> {
+                                    |db|::release::<u32>(move dependencies);
+                                    release_quad::<u32, u32, u32, Definition>(move q2);
+                                    release_quad::<u32, u32, u32, Fact>(move q1);
+                                    KnownCreateOutcome::Failed
+                                },
+                                |db|::CreateOutcome::<u64>::Ok { buffer as members } ->
+                                    match |db|::allocate::<Normalization>(0u64) {
+                                        |db|::CreateOutcome::<Normalization>::Failed -> {
+                                            |db|::release::<u64>(move members);
+                                            |db|::release::<u32>(move dependencies);
+                                            release_quad::<u32, u32, u32, Definition>(move q2);
+                                            release_quad::<u32, u32, u32, Fact>(move q1);
+                                            KnownCreateOutcome::Failed
+                                        },
+                                        |db|::CreateOutcome::<Normalization>::Ok { buffer as normalizations } -> {
+                                            let { first as negations, second as disjunctions, third as float_propositions, fourth as facts } = move q1;
+                                            let { first as by_proposition, second as equations, third as arrivals, fourth as definitions } = move q2;
+                                            KnownCreateOutcome::Ok {
+                                                known: Known {
+                                                    negations: move negations,
+                                                    disjunctions: move disjunctions,
+                                                    float_propositions: move float_propositions,
+                                                    facts: move facts,
+                                                    by_proposition: move by_proposition,
+                                                    equations: move equations,
+                                                    arrivals: move arrivals,
+                                                    definitions: move definitions,
+                                                    dependencies: move dependencies,
+                                                    members: move members,
+                                                    normalizations: move normalizations,
+                                                    assumptions: 0u64,
+                                                    declarations: 0u64,
+                                                    ready: false
+                                                }
+                                            }
+                                        }
+                                    }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+public data KnownScratchCreateOutcome {
+    case Ok(scratch: KnownScratch);
+    case Failed;
+}
+
+public machine try_create_scratch(
+) -> KnownScratchCreateOutcome
+    reaches |vm|::OsPageMemory
+{
+    let outcome: KnownScratchCreateOutcome = match try_alloc_quad_empty::<u64, Guard, ConjunctFrame, u32>() {
+        BufferQuadOutcome::<u64, Guard, ConjunctFrame, u32>::Failed -> KnownScratchCreateOutcome::Failed,
+        BufferQuadOutcome::<u64, Guard, ConjunctFrame, u32>::Ok { quad as q1 } ->
+            match try_alloc_quad_empty::<bool8, UserLink, u32, Visit>() {
+                BufferQuadOutcome::<bool8, UserLink, u32, Visit>::Failed -> {
+                    release_quad::<u64, Guard, ConjunctFrame, u32>(move q1);
+                    KnownScratchCreateOutcome::Failed
+                },
+                BufferQuadOutcome::<bool8, UserLink, u32, Visit>::Ok { quad as q2 } ->
+                    match try_alloc_quad_empty::<Mapping, Mapping, Mapping, Mapping>() {
+                        BufferQuadOutcome::<Mapping, Mapping, Mapping, Mapping>::Failed -> {
+                            release_quad::<bool8, UserLink, u32, Visit>(move q2);
+                            release_quad::<u64, Guard, ConjunctFrame, u32>(move q1);
+                            KnownScratchCreateOutcome::Failed
+                        },
+                        BufferQuadOutcome::<Mapping, Mapping, Mapping, Mapping>::Ok { quad as q3 } ->
+                            match try_alloc_quad_empty::<Term, u32, u32, |arena|::ReadStepRow>() {
+                                BufferQuadOutcome::<Term, u32, u32, |arena|::ReadStepRow>::Failed -> {
+                                    release_quad::<Mapping, Mapping, Mapping, Mapping>(move q3);
+                                    release_quad::<bool8, UserLink, u32, Visit>(move q2);
+                                    release_quad::<u64, Guard, ConjunctFrame, u32>(move q1);
+                                    KnownScratchCreateOutcome::Failed
+                                },
+                                BufferQuadOutcome::<Term, u32, u32, |arena|::ReadStepRow>::Ok { quad as q4 } ->
+                                    match |db|::allocate::<u32>(0u64) {
+                                        |db|::CreateOutcome::<u32>::Failed -> {
+                                            release_quad::<Term, u32, u32, |arena|::ReadStepRow>(move q4);
+                                            release_quad::<Mapping, Mapping, Mapping, Mapping>(move q3);
+                                            release_quad::<bool8, UserLink, u32, Visit>(move q2);
+                                            release_quad::<u64, Guard, ConjunctFrame, u32>(move q1);
+                                            KnownScratchCreateOutcome::Failed
+                                        },
+                                        |db|::CreateOutcome::<u32>::Ok { buffer as marks } ->
+                                            match |db|::allocate::<u64>(0u64) {
+                                                |db|::CreateOutcome::<u64>::Failed -> {
+                                                    |db|::release::<u32>(move marks);
+                                                    release_quad::<Term, u32, u32, |arena|::ReadStepRow>(move q4);
+                                                    release_quad::<Mapping, Mapping, Mapping, Mapping>(move q3);
+                                                    release_quad::<bool8, UserLink, u32, Visit>(move q2);
+                                                    release_quad::<u64, Guard, ConjunctFrame, u32>(move q1);
+                                                    KnownScratchCreateOutcome::Failed
+                                                },
+                                                |db|::CreateOutcome::<u64>::Ok { buffer as values } -> {
+                                                    let { first as wide_words, second as guards, third as conjuncts, fourth as pending } = move q1;
+                                                    let { first as queued, second as users, third as heads, fourth as visits } = move q2;
+                                                    let { first as prop_map, second as scalar_map, third as math_map, fourth as operand_map } = move q3;
+                                                    let { first as changed, second as selected, third as operands, fourth as steps } = move q4;
+                                                    KnownScratchCreateOutcome::Ok {
+                                                        scratch: KnownScratch {
+                                                            wide_words: move wide_words,
+                                                            guards: move guards,
+                                                            conjuncts: move conjuncts,
+                                                            pending: move pending,
+                                                            queued: move queued,
+                                                            users: move users,
+                                                            heads: move heads,
+                                                            visits: move visits,
+                                                            prop_map: move prop_map,
+                                                            scalar_map: move scalar_map,
+                                                            math_map: move math_map,
+                                                            operand_map: move operand_map,
+                                                            changed: move changed,
+                                                            selected: move selected,
+                                                            operands: move operands,
+                                                            steps: move steps,
+                                                            marks: move marks,
+                                                            values: move values,
+                                                            epoch: 0u32,
+                                                            checks: 0u64
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    };
+    outcome
+}

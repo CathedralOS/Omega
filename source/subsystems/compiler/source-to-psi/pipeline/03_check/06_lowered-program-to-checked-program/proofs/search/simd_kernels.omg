@@ -523,3 +523,71 @@ public machine check_math_sub_u64_batch_simd(
 {
     run_batch(batch, SUBTRACT, 0u64)
 }
+
+public data IntervalBatchCreateOutcome {
+    case Ok(batch: IntervalBatch);
+    case Failed;
+}
+
+public machine try_create_interval_batch(
+) -> IntervalBatchCreateOutcome
+    reaches |vm|::OsPageMemory
+{
+    let outcome: IntervalBatchCreateOutcome = match |facts|::try_alloc_quad_empty::<u32, u32, u8, u64>() {
+        |facts|::BufferQuadOutcome::<u32, u32, u8, u64>::Failed -> IntervalBatchCreateOutcome::Failed,
+        |facts|::BufferQuadOutcome::<u32, u32, u8, u64>::Ok { quad as q1 } ->
+            match |facts|::try_alloc_quad_empty::<u64, u64, u64, u64>() {
+                |facts|::BufferQuadOutcome::<u64, u64, u64, u64>::Failed -> {
+                    |facts|::release_quad::<u32, u32, u8, u64>(move q1);
+                    IntervalBatchCreateOutcome::Failed
+                },
+                |facts|::BufferQuadOutcome::<u64, u64, u64, u64>::Ok { quad as q2 } ->
+                    match |db|::allocate::<u32>(0u64) {
+                        |db|::CreateOutcome::<u32>::Failed -> {
+                            |facts|::release_quad::<u64, u64, u64, u64>(move q2);
+                            |facts|::release_quad::<u32, u32, u8, u64>(move q1);
+                            IntervalBatchCreateOutcome::Failed
+                        },
+                        |db|::CreateOutcome::<u32>::Ok { buffer as high_edges } ->
+                            match |db|::allocate::<u32>(0u64) {
+                                |db|::CreateOutcome::<u32>::Failed -> {
+                                    |db|::release::<u32>(move high_edges);
+                                    |facts|::release_quad::<u64, u64, u64, u64>(move q2);
+                                    |facts|::release_quad::<u32, u32, u8, u64>(move q1);
+                                    IntervalBatchCreateOutcome::Failed
+                                },
+                                |db|::CreateOutcome::<u32>::Ok { buffer as low_edges } ->
+                                    match |db|::allocate::<u8>(0u64) {
+                                        |db|::CreateOutcome::<u8>::Failed -> {
+                                            |db|::release::<u32>(move low_edges);
+                                            |db|::release::<u32>(move high_edges);
+                                            |facts|::release_quad::<u64, u64, u64, u64>(move q2);
+                                            |facts|::release_quad::<u32, u32, u8, u64>(move q1);
+                                            IntervalBatchCreateOutcome::Failed
+                                        },
+                                        |db|::CreateOutcome::<u8>::Ok { buffer as proved } -> {
+                                            let { first as left_slots, second as right_slots, third as strict, fourth as lower } = move q1;
+                                            let { first as upper, second as first, third as second, fourth as limits } = move q2;
+                                            IntervalBatchCreateOutcome::Ok {
+                                                batch: IntervalBatch {
+                                                    left_slots: move left_slots,
+                                                    right_slots: move right_slots,
+                                                    strict: move strict,
+                                                    lower: move lower,
+                                                    upper: move upper,
+                                                    first: move first,
+                                                    second: move second,
+                                                    limits: move limits,
+                                                    high_edges: move high_edges,
+                                                    low_edges: move low_edges,
+                                                    proved: move proved
+                                                }
+                                            }
+                                        }
+                                    }
+                            }
+                    }
+            }
+    };
+    outcome
+}

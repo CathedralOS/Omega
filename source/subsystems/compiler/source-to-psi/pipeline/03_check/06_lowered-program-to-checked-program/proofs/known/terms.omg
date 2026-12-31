@@ -245,7 +245,13 @@ machine cold_carrier(
         !cold.found || cold.row.kind != kind -> Carrier { .. },
         kind == |kinds|::SCALAR_KIND_DECL_APP || kind == |kinds|::SCALAR_KIND_APPLICATION || kind == |kinds|::SCALAR_KIND_STRUCTURAL_READ ->
             from_scalar_type(storage, cold.row.secondary_id),
-        kind == |kinds|::SCALAR_KIND_INTEGER_FIELD || kind == |kinds|::SCALAR_KIND_VIEW_EXTENT || kind == |kinds|::SCALAR_KIND_WIDE_INTEGER ->
+        kind == |kinds|::SCALAR_KIND_VIEW_EXTENT && cold.row.secondary_id == 0u32 -> Carrier {
+                valid: true,
+                kind: INTEGER,
+                integer: |arena|::IntTypeRow { carrier: FIXED, sign: UNSIGNED, bits: 64u16 },
+                ..
+            },
+        kind == |kinds|::SCALAR_KIND_VIEW_EXTENT || kind == |kinds|::SCALAR_KIND_INTEGER_FIELD || kind == |kinds|::SCALAR_KIND_WIDE_INTEGER ->
             from_int_type(storage, cold.row.secondary_id),
         kind == |kinds|::SCALAR_KIND_BOOLEAN_FIELD || kind == |kinds|::SCALAR_KIND_BYTE_SEQUENCE_PREDICATE -> boolean_truth(),
         kind == |kinds|::SCALAR_KIND_IEEE_FLOAT_FIELD -> Carrier {

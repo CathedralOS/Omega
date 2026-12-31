@@ -7,10 +7,11 @@
 
 use {compiler_foundation}/semantic-records/scalars/scalar_terms.omg as st;
 use {compiler_foundation}/semantic-records/scalars/scalars.omg;
+use {lowered_program_names}/control_flow/edges.omg as lp_edges;
+use {lowered_program_names}/proofs/knowledge.omg as lp_know;
 use {lowered_program_names}/proofs/obligations.omg as lp_obl;
 use {lowered_program_names}/proofs/propositions_arena.omg as pa;
 use {lowered_program_names}/proofs/symbolic_arena.omg as sa;
-use {lowered_program_names}/proofs/symbolic_tables.omg as sym_tables;
 use {lowered_program_names}/values/values.omg as lp_val;
 use {stage06_proof_prove}/prover.omg;
 use {stage06_proof_prove}/trail_batch.omg as tb;
@@ -199,12 +200,11 @@ const CONCRETE_ITEM_SCALAR: u8 = 1u8;
 const CONCRETE_ITEM_MATH: u8 = 2u8;
 
 machine value_is_rigid_in_wave(
-    tables: @|sym_tables|::WaveCheckTables,
+    values: @[|lp_val|::ValueRow],
     value_id: u32
 ) -> bool8
     reaches none
 {
-    let values: @[|lp_val|::ValueRow] = |dynamic_buffer|::as_slice::<|lp_val|::ValueRow>(@tables.values);
     let outcome: bool8 = match value_id == 0u32 {
         true -> false,
         false -> {
@@ -220,7 +220,7 @@ machine value_is_rigid_in_wave(
 
 public machine check_concrete_proposition_symbolic(
     arena: @|sa|::SymbolicPropArena,
-    tables: @|sym_tables|::WaveCheckTables,
+    values: @[|lp_val|::ValueRow],
     prop_id: u32,
     worklist: @mutable |dynamic_buffer|::DynamicBuffer<u64>
 ) -> u8
@@ -232,7 +232,7 @@ public machine check_concrete_proposition_symbolic(
         false ->
             match |dynamic_buffer|::push_in_place::<u64>(worklist, ((CONCRETE_ITEM_PROP as u64) << 32u64) | (prop_id as u64)) {
                 false -> VERIFY_ERR_ALLOC_FAILED,
-                true -> walk_concrete_loop(arena, tables, worklist, VERIFY_WALK_BUDGET)
+                true -> walk_concrete_loop(arena, values, worklist, VERIFY_WALK_BUDGET)
             }
     };
     outcome
@@ -311,7 +311,7 @@ public machine check_concrete_proposition_symbolic(
 
     machine walk_concrete_loop(
         prop_arena: @|sa|::SymbolicPropArena,
-        wave_tables: @|sym_tables|::WaveCheckTables,
+        wave_values: @[|lp_val|::ValueRow],
         queue: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
         budget: u64
     ) -> u8
@@ -482,7 +482,7 @@ public machine check_concrete_proposition_symbolic(
                                                 let node: |sa|::ScalarTermNode = lookup.node;
                                                 match node.kind == |st|::SCALAR_KIND_VALUE {
                                                     true ->
-                                                        match value_is_rigid_in_wave(wave_tables, node.a) {
+                                                        match value_is_rigid_in_wave(wave_values, node.a) {
                                                             true -> VERIFY_ERR_RIGID_VALUE,
                                                             false -> VERIFY_OK
                                                         },
@@ -581,7 +581,7 @@ public machine check_concrete_proposition_symbolic(
                                                 let node: |sa|::MathTermNode = lookup.node;
                                                 match node.kind == |st|::MATH_KIND_VALUE {
                                                     true ->
-                                                        match value_is_rigid_in_wave(wave_tables, node.b) {
+                                                        match value_is_rigid_in_wave(wave_values, node.b) {
                                                             true -> VERIFY_ERR_RIGID_VALUE,
                                                             false -> VERIFY_OK
                                                         },
@@ -613,7 +613,7 @@ public machine check_concrete_proposition_symbolic(
                                 }
                         };
                         match step_status == VERIFY_OK {
-                            true -> walk_concrete_loop(prop_arena, wave_tables, queue, budget - 1u64),
+                            true -> walk_concrete_loop(prop_arena, wave_values, queue, budget - 1u64),
                             false -> step_status
                         }
                     }
@@ -628,7 +628,10 @@ public machine check_concrete_proposition_symbolic(
 // filtering vector-control-invalidated `CpuSupports` facts.
 public machine collect_dominating_hypotheses_symbolic(
     graph: @|kis|::SymbolicGraphDom,
-    tables: @mutable |sym_tables|::WaveCheckTables,
+    knowledge: @|lp_know|::KnowledgeTable,
+    values: @[|lp_val|::ValueRow],
+    invocations: @|lp_edges|::InvocationTable,
+    arena: @mutable |sa|::SymbolicPropArena,
     point: |lp_obl|::ProgramPoint,
     goal_prop_id: u32,
     out_hypotheses: @mutable SymbolicHypotheses,
@@ -638,16 +641,16 @@ public machine collect_dominating_hypotheses_symbolic(
 {
     symbolic_hypotheses_clear(out_hypotheses);
     let located: |kis|::LocatedPoint = |kis|::graph_locate_point(graph, point);
-    let row_count: u64 = tables.knowledge.rows.length;
+    let row_count: u64 = knowledge.rows.length;
     let empty_vals: [u32; 0] = [];
-    let collected_status: u8 = collect_rows_loop(graph, tables, point, located, @empty_vals[..], out_hypotheses, worklist, 0u64, row_count);
+    let collected_status: u8 = collect_rows_loop(graph, knowledge, values, invocations, @$arena, point, located, @empty_vals[..], out_hypotheses, worklist, 0u64, row_count);
     let outcome: u8 = match collected_status == VERIFY_OK {
         false -> collected_status,
         true ->
             match goal_prop_id == |sa|::SYMBOLIC_NONE {
                 true -> VERIFY_OK,
                 false ->
-                    match |kid|::extra_observation_axioms(@mutable tables.body_props, goal_prop_id, @mutable out_hypotheses.extra_axioms) {
+                    match |kid|::extra_observation_axioms(arena, goal_prop_id, @mutable out_hypotheses.extra_axioms) {
                         true -> VERIFY_OK,
                         false -> VERIFY_ERR_ALLOC_FAILED
                     }
@@ -657,7 +660,10 @@ public machine collect_dominating_hypotheses_symbolic(
 
     machine collect_rows_loop(
         dom_graph: @|kis|::SymbolicGraphDom,
-        wave_tables: @|sym_tables|::WaveCheckTables,
+        know_table: @|lp_know|::KnowledgeTable,
+        wave_values: @[|lp_val|::ValueRow],
+        wave_invocations: @|lp_edges|::InvocationTable,
+        prop_arena: @|sa|::SymbolicPropArena,
         target_point: |lp_obl|::ProgramPoint,
         target_located: |kis|::LocatedPoint,
         empty_value_ids: @[u32],
@@ -673,7 +679,7 @@ public machine collect_dominating_hypotheses_symbolic(
         let status: u8 = match entry_index < total_rows {
             false -> VERIFY_OK,
             true -> {
-                let rows: @[|lp_val|::KnowledgeRow] = |dynamic_buffer|::as_slice::<|lp_val|::KnowledgeRow>(@wave_tables.knowledge.rows);
+                let rows: @[|lp_val|::KnowledgeRow] = |dynamic_buffer|::as_slice::<|lp_val|::KnowledgeRow>(@know_table.rows);
                 match entry_index < rows.length && entry_index < VERIFY_HANDLE_LIMIT {
                     false -> VERIFY_ERR_FOREIGN_IDENTITY,
                     true -> {
@@ -682,7 +688,7 @@ public machine collect_dominating_hypotheses_symbolic(
                         let step_status: u8 = match |kis|::graph_dominates_point(dom_graph, row.available_from, target_point) {
                             false -> VERIFY_OK,
                             true -> {
-                                let prop_lookup: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(@wave_tables.body_props, row.proposition);
+                                let prop_lookup: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(prop_arena, row.proposition);
                                 match prop_lookup.found {
                                     false -> VERIFY_ERR_FOREIGN_IDENTITY,
                                     true -> {
@@ -700,16 +706,18 @@ public machine collect_dominating_hypotheses_symbolic(
                                             true -> VERIFY_OK,
                                             false -> {
                                                 let concrete_status: u8 = check_concrete_proposition_symbolic(
-                                                    @wave_tables.body_props,
-                                                    wave_tables,
+                                                    prop_arena,
+                                                    wave_values,
                                                     row.proposition,
                                                     queue
                                                 );
                                                 match concrete_status == VERIFY_OK {
                                                     false -> concrete_status,
                                                     true -> {
-                                                        let classification: |kis|::DefinitionClassification = |kis|::definition_of_symbolic_row(
-                                                            wave_tables,
+                                                        let classification: |kis|::DefinitionClassification = |kis|::definition_of_symbolic_row_in_arena(
+                                                            prop_arena,
+                                                            wave_values,
+                                                            wave_invocations,
                                                             row,
                                                             empty_value_ids
                                                         );
@@ -739,10 +747,14 @@ public machine collect_dominating_hypotheses_symbolic(
                             }
                         };
                         match step_status == VERIFY_OK {
+                            false -> step_status,
                             true ->
                                 collect_rows_loop(
                                     dom_graph,
-                                    wave_tables,
+                                    know_table,
+                                    wave_values,
+                                    wave_invocations,
+                                    prop_arena,
                                     target_point,
                                     target_located,
                                     empty_value_ids,
@@ -750,8 +762,7 @@ public machine collect_dominating_hypotheses_symbolic(
                                     queue,
                                     entry_index + 1u64,
                                     total_rows
-                                ),
-                            false -> step_status
+                                )
                         }
                     }
                 }
@@ -2074,7 +2085,10 @@ public machine batch_verify_push_pending(
 
 public machine verify_pending_batch_symbolic(
     graph: @|kis|::SymbolicGraphDom,
-    tables: @mutable |sym_tables|::WaveCheckTables,
+    knowledge: @|lp_know|::KnowledgeTable,
+    values: @[|lp_val|::ValueRow],
+    invocations: @|lp_edges|::InvocationTable,
+    arena: @mutable |sa|::SymbolicPropArena,
     trail_batch: @mutable |tb|::TrailBatch,
     ledger_batch: @mutable |ledger|::SymbolicLedgerBatch,
     scratch: @mutable BatchVerifyScratch
@@ -2082,7 +2096,7 @@ public machine verify_pending_batch_symbolic(
     reaches |virtual_memory|::OsPageMemory
 {
     let trail_status: VerifyOutcome = match trail_batch.items.length > 0u64 {
-        true -> verify_trail_batch_online(@tables.body_props, trail_batch),
+        true -> verify_trail_batch_online(@$arena, trail_batch),
         false -> VerifyOutcome { status: VERIFY_OK, detail_id: 0u32, proof_root_id: 0u32 }
     };
     let outcome: BatchVerifySummary = match trail_status.status == VERIFY_OK {
@@ -2094,14 +2108,17 @@ public machine verify_pending_batch_symbolic(
             },
         true -> {
             let total_items: u64 = scratch.pending_items.length;
-            verify_batch_items_loop(graph, tables, ledger_batch, scratch, 0u64, total_items, 0u64)
+            verify_batch_items_loop(graph, knowledge, values, invocations, arena, ledger_batch, scratch, 0u64, total_items, 0u64)
         }
     };
     outcome
 
     machine verify_batch_items_loop(
         dom_graph: @|kis|::SymbolicGraphDom,
-        wave_tables: @mutable |sym_tables|::WaveCheckTables,
+        know_table: @|lp_know|::KnowledgeTable,
+        wave_values: @[|lp_val|::ValueRow],
+        wave_invocations: @|lp_edges|::InvocationTable,
+        prop_arena: @mutable |sa|::SymbolicPropArena,
         out_ledger: @mutable |ledger|::SymbolicLedgerBatch,
         work: @mutable BatchVerifyScratch,
         entry_index: u64,
@@ -2134,7 +2151,10 @@ public machine verify_pending_batch_symbolic(
                         let item: BatchVerifyItem = items[entry_index];
                         let hyp_status: u8 = collect_dominating_hypotheses_symbolic(
                             dom_graph,
-                            wave_tables,
+                            know_table,
+                            wave_values,
+                            wave_invocations,
+                            prop_arena,
                             item.point,
                             item.goal_prop_id,
                             @mutable work.hypotheses,
@@ -2146,7 +2166,7 @@ public machine verify_pending_batch_symbolic(
                                 match item.source_kind == BATCH_SOURCE_DIRECT {
                                     true -> {
                                         let check: VerifyOutcome = verify_direct_proof_kernel(
-                                            @wave_tables.body_props,
+                                            @$prop_arena,
                                             @work.proof_arena,
                                             item.goal_prop_id,
                                             |dynamic_buffer|::as_slice::<u32>(@work.hypotheses.assumptions),
@@ -2173,7 +2193,7 @@ public machine verify_pending_batch_symbolic(
                             true -> {
                                 |dynamic_buffer|::clear::<u32>(@mutable work.seal_premises);
                                 let built: |ledger|::SymbolicSealBuildOutcome = |ledger|::make_symbolic_obligation_seal(
-                                    @wave_tables.body_props,
+                                    @$prop_arena,
                                     item.machine_id,
                                     item.obligation_id,
                                     item.evidence_identity,
@@ -2190,7 +2210,7 @@ public machine verify_pending_batch_symbolic(
                                         built.seal,
                                         |dynamic_buffer|::as_slice::<u32>(@work.seal_premises)
                                     ) {
-                                    true -> verify_batch_items_loop(dom_graph, wave_tables, out_ledger, work, entry_index + 1u64, total_items, sealed + 1u64),
+                                    true -> verify_batch_items_loop(dom_graph, know_table, wave_values, wave_invocations, prop_arena, out_ledger, work, entry_index + 1u64, total_items, sealed + 1u64),
                                     false ->
                                         BatchVerifySummary {
                                             status: VERIFY_ERR_ALLOC_FAILED,

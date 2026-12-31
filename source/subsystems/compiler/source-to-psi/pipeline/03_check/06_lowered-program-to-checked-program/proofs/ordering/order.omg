@@ -379,6 +379,25 @@ public machine scalar_int_type_row(
                             }
                     }
                 },
+                node.kind == |st|::SCALAR_KIND_INTEGER_FIELD || node.kind == |st|::SCALAR_KIND_VIEW_EXTENT || node.kind == |st|::SCALAR_KIND_WIDE_INTEGER -> {
+                    let cold: |sa|::ScalarColdLookup = |sa|::symbolic_arena_get_scalar_cold(arena, node.a);
+                    match {
+                        cold.found && cold.row.secondary_id != 0u32 -> |sa|::symbolic_arena_get_int_type(arena, cold.row.secondary_id),
+                        node.kind == |st|::SCALAR_KIND_VIEW_EXTENT ->
+                            |sa|::IntTypeLookup {
+                                found: true,
+                                row: |sa|::IntTypeRow {
+                                    carrier: |lp_val|::INT_CARRIER_FIXED,
+                                    sign: |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED,
+                                    bits: 64u16
+                                }
+                            },
+                        _ -> |sa|::IntTypeLookup {
+                                found: false,
+                                row: |sa|::IntTypeRow { carrier: 0u8, sign: 0u8, bits: 0u16 }
+                            }
+                    }
+                },
                 _ -> |sa|::IntTypeLookup {
                         found: false,
                         row: |sa|::IntTypeRow { carrier: 0u8, sign: 0u8, bits: 0u16 }

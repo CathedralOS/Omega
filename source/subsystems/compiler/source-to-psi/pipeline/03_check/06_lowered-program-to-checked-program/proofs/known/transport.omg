@@ -87,7 +87,12 @@ machine enter(
         false -> false,
         true -> {
             let entry: |arena|::ScalarNodeLookup = |arena|::symbolic_arena_get_scalar(storage, term.handle);
-            entry.found && (entry.node.kind == |kinds|::SCALAR_KIND_VALUE || entry.node.kind == |kinds|::SCALAR_KIND_APPLICATION)
+            entry.found && (entry.node.kind == |kinds|::SCALAR_KIND_VALUE
+                || entry.node.kind == |kinds|::SCALAR_KIND_APPLICATION
+                || entry.node.kind == |kinds|::SCALAR_KIND_DECL_APP
+                || entry.node.kind == |kinds|::SCALAR_KIND_STRUCTURAL_READ
+                || entry.node.kind == |kinds|::SCALAR_KIND_INTEGER_FIELD
+                || entry.node.kind == |kinds|::SCALAR_KIND_BOOLEAN_FIELD)
         }
     };
     let equation: u32 = match subject {
