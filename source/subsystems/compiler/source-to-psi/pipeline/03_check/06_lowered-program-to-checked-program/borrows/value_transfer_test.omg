@@ -1221,8 +1221,9 @@ public machine test_wc_s06_hub_linear_and_decompose_twins()
 // - mode 0 (POS): `[u64; 4]` copy-scalar array field, linear field moved out -> admitted.
 // - mode 1 (POS): `[[CopyRecord; 2]; 2]` nested copy-record array field, linear field moved out -> admitted.
 // - mode 2 (NEG): `[LinearHandle; 2]` linear-element array field left unmoved -> CHECK_REFUSAL_UNUSED_RESULT.
-// - mode 3 (NEG): `[AffineRecord; 2]` affine-element array field left unmoved -> CHECK_REFUSAL_UNUSED_RESULT.
+// - mode 3 (POS): `[AffineRecord; 2]` plain affine-element array field (no linear debt) discarded -> admitted.
 // - mode 4 (NEG): `[u64; 4]` copy array field, but `[linear]` field 0 NOT moved out -> CHECK_REFUSAL_UNUSED_RESULT.
+// - mode 5 (NEG): `[AffineWrapperOfLinear; 2]` affine wrapper owning a `[linear]` field left unmoved -> CHECK_REFUSAL_UNUSED_RESULT.
 machine build_linear_decompose_array_field_program(
     program: @mutable |lpir|::LoweredProgram,
     mode: u8
@@ -1236,6 +1237,7 @@ machine build_linear_decompose_array_field_program(
     let affine_record_type: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, 2u32, 0u32, 0u32);
     let copy_record_type: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, 3u32, 0u32, 0u32);
     let container_type: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, 4u32, 0u32, 0u32);
+    let affine_linear_wrapper_type: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, 5u32, 0u32, 0u32);
 
     let copy_u64_array: u32 = |fixture_types|::intern_array(
         @mutable program.types.pool,
@@ -1262,10 +1264,16 @@ machine build_linear_decompose_array_field_program(
         affine_record_type,
         |lowered_types|::FixedArrayLength::Literal { value: 2u64 }
     );
+    let transitive_linear_array: u32 = |fixture_types|::intern_array(
+        @mutable program.types.pool,
+        affine_linear_wrapper_type,
+        |lowered_types|::FixedArrayLength::Literal { value: 2u64 }
+    );
     let array_field_type: u32 = match mode {
         1u8 -> nested_copy_array,
         2u8 -> linear_element_array,
         3u8 -> affine_element_array,
+        5u8 -> transitive_linear_array,
         _ -> copy_u64_array
     };
 
@@ -1273,18 +1281,21 @@ machine build_linear_decompose_array_field_program(
     |lpir|::set_affine_record(program, 1u64, true);
     |lpir|::set_affine_record(program, 2u64, false);
     |lpir|::set_affine_record(program, 3u64, true);
+    |lpir|::set_affine_record(program, 4u64, true);
 
     |lpir|::set_record_at(program, 0u64, |lpir|::SourceRecord::Fields { first: 0u32, count: 1u32 });
     |lpir|::set_record_at(program, 1u64, |lpir|::SourceRecord::Fields { first: 1u32, count: 1u32 });
     |lpir|::set_record_at(program, 2u64, |lpir|::SourceRecord::Fields { first: 2u32, count: 1u32 });
     |lpir|::set_record_at(program, 3u64, |lpir|::SourceRecord::Fields { first: 3u32, count: 2u32 });
+    |lpir|::set_record_at(program, 4u64, |lpir|::SourceRecord::Fields { first: 5u32, count: 1u32 });
 
     _ = |lpir|::set_fields_at(program, 0u64, |lpir|::SourceField { symbol: 10u32, type_id: |lowered_types|::TYPE_U64,.. });
     _ = |lpir|::set_fields_at(program, 1u64, |lpir|::SourceField { symbol: 11u32, type_id: |lowered_types|::TYPE_U64,.. });
     _ = |lpir|::set_fields_at(program, 2u64, |lpir|::SourceField { symbol: 12u32, type_id: |lowered_types|::TYPE_U64,.. });
     _ = |lpir|::set_fields_at(program, 3u64, |lpir|::SourceField { symbol: 13u32, type_id: linear_handle_type,.. });
     _ = |lpir|::set_fields_at(program, 4u64, |lpir|::SourceField { symbol: 14u32, type_id: array_field_type,.. });
-    program.field_count = 5u64;
+    _ = |lpir|::set_fields_at(program, 5u64, |lpir|::SourceField { symbol: 15u32, type_id: linear_handle_type,.. });
+    program.field_count = 6u64;
 
     require_ok(|lowered_types|::ensure_sym_types_capacity(@mutable program.types, 24u64));
     require_ok(|publication|::ensure_publication_symbol_capacity(@mutable program.types.publication, 24u64));
@@ -1294,19 +1305,22 @@ machine build_linear_decompose_array_field_program(
     _ = |lowered_types|::set_sym_type_at(@mutable program.types, 1u64, affine_record_type);
     _ = |lowered_types|::set_sym_type_at(@mutable program.types, 2u64, copy_record_type);
     _ = |lowered_types|::set_sym_type_at(@mutable program.types, 3u64, container_type);
+    _ = |lowered_types|::set_sym_type_at(@mutable program.types, 4u64, affine_linear_wrapper_type);
     _ = |lowered_types|::set_sym_type_at(@mutable program.types, 9u64, |lowered_types|::TYPE_U64);
     _ = |lowered_types|::set_sym_type_at(@mutable program.types, 10u64, |lowered_types|::TYPE_U64);
     _ = |lowered_types|::set_sym_type_at(@mutable program.types, 11u64, |lowered_types|::TYPE_U64);
     _ = |lowered_types|::set_sym_type_at(@mutable program.types, 12u64, linear_handle_type);
     _ = |lowered_types|::set_sym_type_at(@mutable program.types, 13u64, array_field_type);
+    _ = |lowered_types|::set_sym_type_at(@mutable program.types, 14u64, linear_handle_type);
 
     let multiplicity: @mutable [u8] = |publication|::multiplicity_mut_slice(@mutable program.types.publication);
-    match multiplicity.length >= 4u64 {
+    match multiplicity.length >= 5u64 {
         true -> {
             multiplicity[0u64] = |semantics|::MULTIPLICITY_LINEAR;
             multiplicity[1u64] = |semantics|::MULTIPLICITY_AFFINE;
             multiplicity[2u64] = |semantics|::MULTIPLICITY_UNRESTRICTED;
             multiplicity[3u64] = |semantics|::MULTIPLICITY_LINEAR;
+            multiplicity[4u64] = |semantics|::MULTIPLICITY_AFFINE;
         },
         false -> {
             crash Trap;
@@ -1373,13 +1387,18 @@ public machine test_s06_linear_decompose_array_field_twins()
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_UNUSED_RESULT);
 
-    // Negative 2: [AffineRecord; 2] unmoved array of affine elements -> CHECK_REFUSAL_UNUSED_RESULT.
+    // Positive 3: [AffineRecord; 2] plain affine array (no linear debt) discarded -> admitted.
     build_linear_decompose_array_field_program(@mutable program, 3u8);
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict));
+
+    // Negative 2: [u64; 4] copy array present, but [linear] sibling left unmoved -> CHECK_REFUSAL_UNUSED_RESULT.
+    build_linear_decompose_array_field_program(@mutable program, 4u8);
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_UNUSED_RESULT);
 
-    // Negative 3: [u64; 4] copy array present, but [linear] sibling left unmoved -> CHECK_REFUSAL_UNUSED_RESULT.
-    build_linear_decompose_array_field_program(@mutable program, 4u8);
+    // Negative 3: [AffineWrapperOfLinear; 2] affine wrapper transitively owning [linear] -> CHECK_REFUSAL_UNUSED_RESULT.
+    build_linear_decompose_array_field_program(@mutable program, 5u8);
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_UNUSED_RESULT);
 

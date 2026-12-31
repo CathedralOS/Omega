@@ -3971,6 +3971,7 @@ machine direct_nonzero_guard(
     facts: @|lowered_types|::LoweredTypes,
     history: @|projection_bounds|::History,
     verdict: @|cverdict|::CheckedProgramVerdict,
+    workspace: @|check_workspace|::MachineCheckWorkspace,
     machine_idx: u32,
     block_idx: u32,
     divisor_val: u32,
@@ -3994,8 +3995,31 @@ machine direct_nonzero_guard(
         |lowered_program|::EntryRange::Bounded { minimum, maximum } -> minimum >= 1i128 || (eff_signed && maximum < 0i128),
         |lowered_program|::EntryRange::Unrestricted -> false
     };
-    let by_branch: bool8 = !by_entry_range && (scan_nz_branches(program, facts, history, verdict, divisor_val, is_signed, branches, dominators, 0u64)
-        || (eff_divisor != divisor_val && scan_nz_branches(program, facts, history, verdict, eff_divisor, eff_signed, branches, dominators, 0u64)));
+    let by_branch: bool8 = !by_entry_range && (scan_nz_branches(
+        program,
+        facts,
+        history,
+        verdict,
+        workspace,
+        machine_idx,
+        divisor_val,
+        is_signed,
+        branches,
+        dominators,
+        0u64
+    ) || (eff_divisor != divisor_val && scan_nz_branches(
+        program,
+        facts,
+        history,
+        verdict,
+        workspace,
+        machine_idx,
+        eff_divisor,
+        eff_signed,
+        branches,
+        dominators,
+        0u64
+    )));
     let by_guard: bool8 = !by_entry_range && !by_branch && machine_idx != 0u32 && div_local != 0u32 && scan_nz_guards(
         program,
         machine_idx,
@@ -4209,6 +4233,7 @@ machine direct_nonzero_guard(
                 let r_div: bool8 = nz_matches_base(program, facts, history, verdict, divisor_val, rhs);
                 let left_operand_interval: |cverdict|::Interval = const_iv_of(program, verdict, lhs);
                 let right_operand_interval: |cverdict|::Interval = const_iv_of(program, verdict, rhs);
+                let div_eq: bool8 = (yes && op == |lowered_program|::OP_EQ) || (no && op == |lowered_program|::OP_NE);
                 let div_ne: bool8 = (yes && op == |lowered_program|::OP_NE) || (no && op == |lowered_program|::OP_EQ);
                 let div_gt: bool8 = (yes && op == |lowered_program|::OP_GT) || (no && op == |lowered_program|::OP_LE);
                 let div_ge: bool8 = (yes && op == |lowered_program|::OP_GE) || (no && op == |lowered_program|::OP_LT);
@@ -4216,16 +4241,601 @@ machine direct_nonzero_guard(
                 let div_le: bool8 = (yes && op == |lowered_program|::OP_LE) || (no && op == |lowered_program|::OP_GT);
                 let left_operand_valid: bool8 = l_div && right_operand_interval.known && ((right_operand_interval.minimum == 0i128 && right_operand_interval.maximum == 0i128
                     && (div_ne || div_gt || (is_signed && div_lt))) || (right_operand_interval.minimum >= 0i128 && div_gt) || (right_operand_interval.minimum >= 1i128
-                    && div_ge) || (is_signed && right_operand_interval.maximum <= 0i128 && div_lt) || (is_signed && right_operand_interval.maximum <= -1i128
-                    && div_le));
+                    && (div_ge || div_eq)) || (is_signed && right_operand_interval.maximum <= 0i128 && div_lt) || (is_signed && right_operand_interval.maximum <= -1i128
+                    && (div_le || div_eq)));
                 let right_operand_valid: bool8 = r_div && left_operand_interval.known && ((left_operand_interval.minimum == 0i128 && left_operand_interval.maximum == 0i128
                     && (div_ne || div_lt || (is_signed && div_gt))) || (left_operand_interval.minimum >= 0i128 && div_lt) || (left_operand_interval.minimum >= 1i128
-                    && div_le) || (is_signed && left_operand_interval.maximum <= 0i128 && div_gt) || (is_signed && left_operand_interval.maximum <= -1i128
-                    && div_ge));
+                    && (div_le || div_eq)) || (is_signed && left_operand_interval.maximum <= 0i128 && div_gt) || (is_signed && left_operand_interval.maximum <= -1i128
+                    && (div_ge || div_eq)));
                 left_operand_valid || right_operand_valid
             }
         };
         outcome
+    }
+
+    // Prove `divisor != 0` from a dominating boolean value (direct `OP_LOG_OR` /
+    // `OP_LOG_AND` / `OP_LOG_NOT`, or a short-circuit boolean `OP_BLOCK_PARAM`
+    // produced by `expand_boolean_value` such as `x == 4 || x == 8 || x == 16`)
+    // when every surviving acyclic path that supplies `want_true` crosses a
+    // branch edge proving `divisor != 0`. Fails closed on any entry-reaching,
+    // cyclic, or unproven path.
+    machine bool_guard_proves_nz(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        history: @|projection_bounds|::History,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        machine_idx: u32,
+        divisor_val: u32,
+        is_signed: bool8,
+        bool_val: u32,
+        want_true: bool8,
+        fuel: u32
+    ) -> bool8 {
+        mutable pending_vals: [u32; 16];
+        mutable pending_want: [bool8; 16];
+        pending_vals[0] = bool_val;
+        pending_want[0] = want_true;
+        drain_bool_guard_nz(
+            program,
+            facts,
+            history,
+            verdict,
+            workspace,
+            machine_idx,
+            divisor_val,
+            is_signed,
+            @mutable pending_vals,
+            @mutable pending_want,
+            1u64,
+            (fuel as u64) *| 4u64
+        )
+
+        // All items on `pending_vals`/`pending_want` must prove `divisor != 0`
+        // (100% tail-recursive worklist over `OP_LOG_NOT`, positive `OP_LOG_OR`,
+        // negated `OP_LOG_AND`, comparisons, and short-circuit `OP_BLOCK_PARAM`).
+        machine drain_bool_guard_nz(
+            program: @|lowered_program|::LoweredProgram,
+            facts: @|lowered_types|::LoweredTypes,
+            history: @|projection_bounds|::History,
+            verdict: @|cverdict|::CheckedProgramVerdict,
+            workspace: @|check_workspace|::MachineCheckWorkspace,
+            machine_idx: u32,
+            divisor_val: u32,
+            is_signed: bool8,
+            pending_vals: @mutable [u32; 16],
+            pending_want: @mutable [bool8; 16],
+            pending_count: u64,
+            steps: u64
+        ) -> bool8
+            requires pending_count <= 16u64
+            terminates by steps
+        {
+            let outcome: bool8 = match {
+                pending_count == 0u64 -> true,
+                steps == 0u64 -> false,
+                _ -> {
+                    let cur_val: u32 = pending_vals[pending_count - 1u64];
+                    let cur_want: bool8 = pending_want[pending_count - 1u64];
+                    let popped: u64 = pending_count - 1u64;
+                    let unwrapped: u32 = |branch_bounds|::unique_immutable_init(program, cur_val);
+                    let unwrapped_id: u64 = unwrapped as u64;
+                    match unwrapped_id == 0u64 || unwrapped_id > program.insts.length {
+                        true -> false,
+                        false -> {
+                            let row: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, unwrapped_id - 1u64);
+                            let must_prove_both: bool8 = (row.op == |lowered_program|::OP_LOG_OR && cur_want) || (row.op == |lowered_program|::OP_LOG_AND
+                                && !cur_want);
+                            match {
+                                row.op == |lowered_program|::OP_LOG_NOT -> {
+                                    pending_vals[popped] = row.arg_a;
+                                    pending_want[popped] = !cur_want;
+                                    drain_bool_guard_nz(
+                                        program,
+                                        facts,
+                                        history,
+                                        verdict,
+                                        workspace,
+                                        machine_idx,
+                                        divisor_val,
+                                        is_signed,
+                                        pending_vals,
+                                        pending_want,
+                                        popped + 1u64,
+                                        steps - 1u64
+                                    )
+                                },
+                                must_prove_both && popped <= 14u64 -> {
+                                    pending_vals[popped] = row.arg_a;
+                                    pending_want[popped] = cur_want;
+                                    pending_vals[popped + 1u64] = row.arg_b;
+                                    pending_want[popped + 1u64] = cur_want;
+                                    drain_bool_guard_nz(
+                                        program,
+                                        facts,
+                                        history,
+                                        verdict,
+                                        workspace,
+                                        machine_idx,
+                                        divisor_val,
+                                        is_signed,
+                                        pending_vals,
+                                        pending_want,
+                                        popped + 2u64,
+                                        steps - 1u64
+                                    )
+                                },
+                                row.op == |lowered_program|::OP_EQ || row.op == |lowered_program|::OP_NE || row.op == |lowered_program|::OP_LT || row.op == |lowered_program|::OP_LE || row.op == |lowered_program|::OP_GT || row.op == |lowered_program|::OP_GE ->
+                                    match cmp_proves_nz(
+                                            program,
+                                            facts,
+                                            history,
+                                            verdict,
+                                            divisor_val,
+                                            is_signed,
+                                            row.op,
+                                            row.arg_a,
+                                            row.arg_b,
+                                            cur_want,
+                                            !cur_want
+                                        ) {
+                                        true ->
+                                            drain_bool_guard_nz(
+                                                program,
+                                                facts,
+                                                history,
+                                                verdict,
+                                                workspace,
+                                                machine_idx,
+                                                divisor_val,
+                                                is_signed,
+                                                pending_vals,
+                                                pending_want,
+                                                popped,
+                                                steps - 1u64
+                                            ),
+                                        false -> false
+                                    },
+                                row.op == |lowered_program|::OP_BLOCK_PARAM && |lowered_types|::is_boolean_type(@facts.pool, row.type_id as u32) ->
+                                    match bool_phi_proves_nz(
+                                            program,
+                                            facts,
+                                            history,
+                                            verdict,
+                                            workspace,
+                                            machine_idx,
+                                            divisor_val,
+                                            is_signed,
+                                            unwrapped_id - 1u64,
+                                            cur_want
+                                        ) {
+                                        true ->
+                                            drain_bool_guard_nz(
+                                                program,
+                                                facts,
+                                                history,
+                                                verdict,
+                                                workspace,
+                                                machine_idx,
+                                                divisor_val,
+                                                is_signed,
+                                                pending_vals,
+                                                pending_want,
+                                                popped,
+                                                steps - 1u64
+                                            ),
+                                        false -> false
+                                    },
+                                _ -> false
+                            }
+                        }
+                    }
+                }
+            };
+            outcome
+        }
+
+        machine block_in_set(
+            items: @[u64; 16],
+            count: u64,
+            offset: u64,
+            needle: u64
+        ) -> bool8
+            requires offset <= count && count <= 16u64
+            terminates by count - offset
+        {
+            let found: bool8 = match offset == count {
+                true -> false,
+                false ->
+                    match items[offset] == needle {
+                        true -> true,
+                        false -> block_in_set(items, count, offset + 1u64, needle)
+                    }
+            };
+            found
+        }
+
+        machine bool_phi_proves_nz(
+            program: @|lowered_program|::LoweredProgram,
+            facts: @|lowered_types|::LoweredTypes,
+            history: @|projection_bounds|::History,
+            verdict: @|cverdict|::CheckedProgramVerdict,
+            workspace: @|check_workspace|::MachineCheckWorkspace,
+            machine_idx: u32,
+            divisor_val: u32,
+            is_signed: bool8,
+            phi_inst_slot: u64,
+            want_true: bool8
+        ) -> bool8 {
+            let machine_slot: u64 = (machine_idx as u64) -| 1u64;
+            let outcome: bool8 = match machine_idx == 0u32 || machine_slot >= program.machines.length || phi_inst_slot >= |cverdict|::CHECKED_VALUE_HANDLE_LIMIT {
+                true -> false,
+                false -> {
+                    let owner_row: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, machine_slot);
+                    let def_blk_one: u64 = |check_workspace|::val_def_block_at(workspace, phi_inst_slot) as u64;
+                    match def_blk_one == 0u64 || def_blk_one >(owner_row.block_count as u64) || def_blk_one >= workspace.pred_offsets.length {
+                        true -> false,
+                        false -> {
+                            let phi_blk_local: u64 = def_blk_one - 1u64;
+                            let start_edge: u64 = |check_workspace|::pred_offsets_at(workspace, phi_blk_local);
+                            let end_edge: u64 = |check_workspace|::pred_offsets_at(workspace, def_blk_one);
+                            match start_edge >= end_edge || end_edge > workspace.pred_sources.length {
+                                true -> false,
+                                false -> {
+                                    mutable worklist: [u64; 16];
+                                    mutable visited: [u64; 16];
+                                    seed_phi_preds(
+                                        program,
+                                        facts,
+                                        history,
+                                        verdict,
+                                        workspace,
+                                        owner_row,
+                                        divisor_val,
+                                        is_signed,
+                                        phi_blk_local,
+                                        start_edge,
+                                        end_edge,
+                                        want_true,
+                                        @mutable worklist,
+                                        0u64,
+                                        @mutable visited,
+                                        0u64,
+                                        false
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            };
+            outcome
+
+            machine seed_phi_preds(
+                program: @|lowered_program|::LoweredProgram,
+                facts: @|lowered_types|::LoweredTypes,
+                history: @|projection_bounds|::History,
+                verdict: @|cverdict|::CheckedProgramVerdict,
+                workspace: @|check_workspace|::MachineCheckWorkspace,
+                owner_row: |lowered_program|::LoweredMachine,
+                divisor_val: u32,
+                is_signed: bool8,
+                phi_blk_local: u64,
+                edge: u64,
+                end_edge: u64,
+                want_true: bool8,
+                worklist: @mutable [u64; 16],
+                work_count: u64,
+                visited: @mutable [u64; 16],
+                visited_count: u64,
+                saw_matching: bool8
+            ) -> bool8
+                requires edge <= end_edge && end_edge <= workspace.pred_sources.length && work_count <= 16u64 && visited_count <= 16u64
+                terminates by end_edge - edge
+            {
+                let outcome: bool8 = match edge == end_edge {
+                    true ->
+                        saw_matching && drain_nz_worklist(
+                            program,
+                            facts,
+                            history,
+                            verdict,
+                            workspace,
+                            owner_row,
+                            divisor_val,
+                            is_signed,
+                            worklist,
+                            work_count,
+                            visited,
+                            visited_count,
+                            32u64
+                        ),
+                    false -> {
+                        let pred_local: u64 = |check_workspace|::pred_sources_at(workspace, edge);
+                        let pred_global: u64 = (owner_row.block_start as u64) +| pred_local;
+                        let phi_block_id: u64 = (owner_row.block_start as u64) +| phi_blk_local +| 1u64;
+                        match pred_local >= phi_blk_local || pred_global >= program.blocks.length {
+                            true -> false,
+                            false -> {
+                                let pred_block: |lowered_program|::LoweredBlock = |lowered_program|::blocks_at(program, pred_global);
+                                match pred_block.terminator_kind == |lowered_program|::TERM_JUMP && (pred_block.term_target_true as u64) == phi_block_id {
+                                    false -> false,
+                                    true -> {
+                                        let arg_unwrapped: u32 = |branch_bounds|::unique_immutable_init(program, pred_block.term_val_a);
+                                        let arg_id: u64 = arg_unwrapped as u64;
+                                        let has_arg_inst: bool8 = arg_id > 0u64 && arg_id <= program.insts.length;
+                                        let arg_row: |lowered_program|::LoweredInst = match has_arg_inst {
+                                            true -> |lowered_program|::insts_at(program, arg_id - 1u64),
+                                            false -> |lowered_program|::LoweredInst { .. }
+                                        };
+                                        let is_const_bool: bool8 = has_arg_inst && arg_row.op == |lowered_program|::OP_CONST_BOOL;
+                                        let const_val: bool8 = is_const_bool && arg_row.imm_u64 != 0u64;
+                                        let direct_cmp_ok: bool8 = has_arg_inst && !is_const_bool && cmp_proves_nz(
+                                            program,
+                                            facts,
+                                            history,
+                                            verdict,
+                                            divisor_val,
+                                            is_signed,
+                                            arg_row.op,
+                                            arg_row.arg_a,
+                                            arg_row.arg_b,
+                                            want_true,
+                                            !want_true
+                                        );
+                                        match {
+                                            is_const_bool && const_val != want_true ->
+                                                seed_phi_preds(
+                                                    program,
+                                                    facts,
+                                                    history,
+                                                    verdict,
+                                                    workspace,
+                                                    owner_row,
+                                                    divisor_val,
+                                                    is_signed,
+                                                    phi_blk_local,
+                                                    edge + 1u64,
+                                                    end_edge,
+                                                    want_true,
+                                                    worklist,
+                                                    work_count,
+                                                    visited,
+                                                    visited_count,
+                                                    saw_matching
+                                                ),
+                                            direct_cmp_ok || block_in_set(visited, visited_count, 0u64, pred_local) ->
+                                                seed_phi_preds(
+                                                    program,
+                                                    facts,
+                                                    history,
+                                                    verdict,
+                                                    workspace,
+                                                    owner_row,
+                                                    divisor_val,
+                                                    is_signed,
+                                                    phi_blk_local,
+                                                    edge + 1u64,
+                                                    end_edge,
+                                                    want_true,
+                                                    worklist,
+                                                    work_count,
+                                                    visited,
+                                                    visited_count,
+                                                    true
+                                                ),
+                                            work_count >= 16u64 || visited_count >= 16u64 -> false,
+                                            _ -> {
+                                                worklist[work_count] = pred_local;
+                                                visited[visited_count] = pred_local;
+                                                seed_phi_preds(
+                                                    program,
+                                                    facts,
+                                                    history,
+                                                    verdict,
+                                                    workspace,
+                                                    owner_row,
+                                                    divisor_val,
+                                                    is_signed,
+                                                    phi_blk_local,
+                                                    edge + 1u64,
+                                                    end_edge,
+                                                    want_true,
+                                                    worklist,
+                                                    work_count + 1u64,
+                                                    visited,
+                                                    visited_count + 1u64,
+                                                    true
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                };
+                outcome
+            }
+
+            machine drain_nz_worklist(
+                program: @|lowered_program|::LoweredProgram,
+                facts: @|lowered_types|::LoweredTypes,
+                history: @|projection_bounds|::History,
+                verdict: @|cverdict|::CheckedProgramVerdict,
+                workspace: @|check_workspace|::MachineCheckWorkspace,
+                owner_row: |lowered_program|::LoweredMachine,
+                divisor_val: u32,
+                is_signed: bool8,
+                worklist: @mutable [u64; 16],
+                work_count: u64,
+                visited: @mutable [u64; 16],
+                visited_count: u64,
+                steps: u64
+            ) -> bool8
+                requires work_count <= 16u64 && visited_count <= 16u64
+                terminates by (steps, 0u64, 0u64)
+            {
+                let outcome: bool8 = match {
+                    work_count == 0u64 -> true,
+                    steps == 0u64 -> false,
+                    _ -> {
+                        let cur_local: u64 = worklist[work_count - 1u64];
+                        let next_offset_slot: u64 = cur_local +| 1u64;
+                        match next_offset_slot >= workspace.pred_offsets.length {
+                            true -> false,
+                            false -> {
+                                let start_edge: u64 = |check_workspace|::pred_offsets_at(workspace, cur_local);
+                                let end_edge: u64 = |check_workspace|::pred_offsets_at(workspace, next_offset_slot);
+                                match start_edge >= end_edge || end_edge > workspace.pred_sources.length {
+                                    true -> false,
+                                    false ->
+                                        expand_block_preds(
+                                            program,
+                                            facts,
+                                            history,
+                                            verdict,
+                                            workspace,
+                                            owner_row,
+                                            divisor_val,
+                                            is_signed,
+                                            cur_local,
+                                            start_edge,
+                                            end_edge,
+                                            worklist,
+                                            work_count - 1u64,
+                                            visited,
+                                            visited_count,
+                                            steps - 1u64
+                                        )
+                                }
+                            }
+                        }
+                    }
+                };
+                outcome
+            }
+
+            machine expand_block_preds(
+                program: @|lowered_program|::LoweredProgram,
+                facts: @|lowered_types|::LoweredTypes,
+                history: @|projection_bounds|::History,
+                verdict: @|cverdict|::CheckedProgramVerdict,
+                workspace: @|check_workspace|::MachineCheckWorkspace,
+                owner_row: |lowered_program|::LoweredMachine,
+                divisor_val: u32,
+                is_signed: bool8,
+                cur_local: u64,
+                edge: u64,
+                end_edge: u64,
+                worklist: @mutable [u64; 16],
+                work_count: u64,
+                visited: @mutable [u64; 16],
+                visited_count: u64,
+                steps: u64
+            ) -> bool8
+                requires edge <= end_edge && end_edge <= workspace.pred_sources.length && work_count <= 16u64 && visited_count <= 16u64
+                terminates by (steps, 1u64, end_edge - edge)
+            {
+                let outcome: bool8 = match edge == end_edge {
+                    true ->
+                        drain_nz_worklist(
+                            program,
+                            facts,
+                            history,
+                            verdict,
+                            workspace,
+                            owner_row,
+                            divisor_val,
+                            is_signed,
+                            worklist,
+                            work_count,
+                            visited,
+                            visited_count,
+                            steps
+                        ),
+                    false -> {
+                        let pred_local: u64 = |check_workspace|::pred_sources_at(workspace, edge);
+                        let pred_global: u64 = (owner_row.block_start as u64) +| pred_local;
+                        let cur_block_id: u64 = (owner_row.block_start as u64) +| cur_local +| 1u64;
+                        match pred_local >= cur_local || pred_global >= program.blocks.length {
+                            true -> false,
+                            false -> {
+                                let pred_block: |lowered_program|::LoweredBlock = |lowered_program|::blocks_at(program, pred_global);
+                                let edge_proved: bool8 = match pred_block.terminator_kind == |lowered_program|::TERM_BRANCH && pred_local < workspace.branches.length {
+                                    false -> false,
+                                    true -> {
+                                        let edge_yes: bool8 = (pred_block.term_target_true as u64) == cur_block_id;
+                                        let edge_no: bool8 = (pred_block.term_target_false as u64) == cur_block_id;
+                                        let edge_branch: |branch_bounds|::Branch = |check_workspace|::branches_at(workspace, pred_local);
+                                        edge_yes != edge_no && cmp_proves_nz(
+                                            program,
+                                            facts,
+                                            history,
+                                            verdict,
+                                            divisor_val,
+                                            is_signed,
+                                            edge_branch.op,
+                                            edge_branch.left_value,
+                                            edge_branch.right_value,
+                                            edge_yes,
+                                            edge_no
+                                        )
+                                    }
+                                };
+                                let edge_valid_kind: bool8 = pred_block.terminator_kind == |lowered_program|::TERM_BRANCH || pred_block.terminator_kind == |lowered_program|::TERM_JUMP;
+                                match {
+                                    !edge_valid_kind -> false,
+                                    edge_proved || block_in_set(visited, visited_count, 0u64, pred_local) ->
+                                        expand_block_preds(
+                                            program,
+                                            facts,
+                                            history,
+                                            verdict,
+                                            workspace,
+                                            owner_row,
+                                            divisor_val,
+                                            is_signed,
+                                            cur_local,
+                                            edge + 1u64,
+                                            end_edge,
+                                            worklist,
+                                            work_count,
+                                            visited,
+                                            visited_count,
+                                            steps
+                                        ),
+                                    work_count >= 16u64 || visited_count >= 16u64 -> false,
+                                    _ -> {
+                                        worklist[work_count] = pred_local;
+                                        visited[visited_count] = pred_local;
+                                        expand_block_preds(
+                                            program,
+                                            facts,
+                                            history,
+                                            verdict,
+                                            workspace,
+                                            owner_row,
+                                            divisor_val,
+                                            is_signed,
+                                            cur_local,
+                                            edge + 1u64,
+                                            end_edge,
+                                            worklist,
+                                            work_count + 1u64,
+                                            visited,
+                                            visited_count + 1u64,
+                                            steps
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                };
+                outcome
+            }
+        }
     }
 
     machine nz_from_guards(
@@ -4259,6 +4869,8 @@ machine direct_nonzero_guard(
         facts: @|lowered_types|::LoweredTypes,
         history: @|projection_bounds|::History,
         verdict: @|cverdict|::CheckedProgramVerdict,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        machine_idx: u32,
         divisor_val: u32,
         is_signed: bool8,
         branches: @[|branch_bounds|::Branch],
@@ -4303,9 +4915,67 @@ machine direct_nonzero_guard(
                     },
                     false -> false
                 };
-                match direct || unpacked {
+                let by_bool_guard: bool8 = !direct && !unpacked && positive_dominates != negative_dominates && match {
+                    first_branch.op == |lowered_program|::OP_EQ && first_branch.left_value != 0u32 && first_branch.right_value == 0u32 && first_branch.right.range.known && first_branch.right.range.minimum == 1i128 && first_branch.right.range.maximum == 1i128 ->
+                        bool_guard_proves_nz(
+                            program,
+                            facts,
+                            history,
+                            verdict,
+                            workspace,
+                            machine_idx,
+                            divisor_val,
+                            is_signed,
+                            first_branch.left_value,
+                            positive_dominates,
+                            8u32
+                        ),
+                    first_branch.op == |lowered_program|::OP_EQ && first_branch.left_value != 0u32 && first_branch.right_value == 0u32 && first_branch.right.range.known && first_branch.right.range.minimum == 0i128 && first_branch.right.range.maximum == 0i128 ->
+                        bool_guard_proves_nz(
+                            program,
+                            facts,
+                            history,
+                            verdict,
+                            workspace,
+                            machine_idx,
+                            divisor_val,
+                            is_signed,
+                            first_branch.left_value,
+                            negative_dominates,
+                            8u32
+                        ),
+                    first_branch.op == |lowered_program|::OP_LOG_OR && positive_dominates ->
+                        bool_guard_proves_nz(
+                            program,
+                            facts,
+                            history,
+                            verdict,
+                            workspace,
+                            machine_idx,
+                            divisor_val,
+                            is_signed,
+                            first_branch.left_value,
+                            true,
+                            8u32
+                        ) && bool_guard_proves_nz(
+                            program,
+                            facts,
+                            history,
+                            verdict,
+                            workspace,
+                            machine_idx,
+                            divisor_val,
+                            is_signed,
+                            first_branch.right_value,
+                            true,
+                            8u32
+                        ),
+                    _ -> false
+                };
+                match direct || unpacked || by_bool_guard {
                     true -> true,
-                    false -> scan_nz_branches(program, facts, history, verdict, divisor_val, is_signed, branches, dominators, slot + 1u64)
+                    false ->
+                        scan_nz_branches(program, facts, history, verdict, workspace, machine_idx, divisor_val, is_signed, branches, dominators, slot + 1u64)
                 }
             }
         };
@@ -6364,6 +7034,7 @@ machine check_instruction(
                         facts,
                         @workspace.history,
                         verdict,
+                        workspace,
                         machine_idx,
                         block_idx,
                         instruction.arg_b,
@@ -6966,7 +7637,7 @@ machine check_instruction(
                                                 instruction_id,
                                                 instruction.arg_b
                                             ),
-                                        (operation_code == |lowered_program|::OP_MUL && instruction.imm_u64 == 0u64 && is_signed && bit_width == 128u32 && i128_mul_fits(program, facts, verdict, instruction.arg_a, instruction.arg_b, |check_workspace|::branches_slice(workspace), current)) || (!is_signed && bit_width == 128u32 && instruction.imm_u64 == 0u64 && (u128_exact_fits(program, verdict, instruction, a, b) || (operation_code == |lowered_program|::OP_SUB && !relation.less))) || embed_or_disj_u64 -> {
+                                        (operation_code == |lowered_program|::OP_MUL && instruction.imm_u64 == 0u64 && is_signed && bit_width == 128u32 && i128_mul_fits(program, facts, verdict, instruction.arg_a, instruction.arg_b, |check_workspace|::branches_slice(workspace), current)) || ((operation_code == |lowered_program|::OP_ADD || operation_code == |lowered_program|::OP_SUB) && instruction.imm_u64 == 0u64 && is_signed && bit_width == 128u32 && i128_add_sub_fits_by_paths(program, facts, verdict, workspace, machine_idx, block_local_slot, operation_code, instruction.arg_a, instruction.arg_b)) || (!is_signed && bit_width == 128u32 && instruction.imm_u64 == 0u64 && (u128_exact_fits(program, verdict, instruction, a, b) || (operation_code == |lowered_program|::OP_SUB && !relation.less))) || embed_or_disj_u64 -> {
                                             match embed_or_disj_u64 {
                                                 true ->
                                                     |cverdict|::set_value_range(
@@ -13211,6 +13882,716 @@ machine branch_excludes_signed_div_overflow(
                 match direct || unpacked {
                     true -> true,
                     false -> scan_exc(program, facts, verdict, dividend, divisor, carrier_min, branches, dominators, slot + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+}
+
+data I128PathState [copy] {
+    block_local: u64;
+    lhs_lo: i128;
+    lhs_hi: i128;
+    rhs_lo: i128;
+    rhs_hi: i128;
+    guard_a_local: u32;
+    guard_a_lo: i128;
+    guard_a_hi: i128;
+    guard_a_ne_has: bool8;
+    guard_a_ne_val: i128;
+    guard_b_local: u32;
+    guard_b_lo: i128;
+    guard_b_hi: i128;
+    guard_b_ne_has: bool8;
+    guard_b_ne_val: i128;
+}
+
+data NarrowedScalar [copy] {
+    lo: i128;
+    hi: i128;
+    ne_has: bool8;
+    ne_val: i128;
+}
+
+// Prove exact `i128` addition or subtraction cannot overflow by walking all
+// acyclic incoming CFG paths backwards with correlated operand and guard
+// intervals (handling negated short-circuit conjunctions such as
+// `!(right > 0 && left > 0)` and correlated `OP_BLOCK_PARAM` selectors such as
+// `delta = match relation == LESS { true -> 1, false -> 0 }`). Fails closed on
+// any entry-reaching, cyclic, mutable, or unproven path, and enforces the
+// strict `lhs_hi <= -1` upper bound for `OP_SUB` (`0 - I128_MIN` overflows).
+machine i128_add_sub_fits_by_paths(
+    program: @|lowered_program|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    verdict: @|cverdict|::CheckedProgramVerdict,
+    workspace: @|check_workspace|::MachineCheckWorkspace,
+    machine_idx: u32,
+    block_local_slot: u64,
+    operation_code: u8,
+    lhs: u32,
+    rhs: u32
+) -> bool8 {
+    let i128_maximum: i128 = 170141183460469231731687303715884105727i128;
+    let i128_minimum: i128 = -170141183460469231731687303715884105727i128 -% 1i128;
+    let machine_slot: u64 = (machine_idx as u64) -| 1u64;
+    let lhs_unwrapped: u32 = |branch_bounds|::unique_immutable_init(program, lhs);
+    let rhs_unwrapped: u32 = |branch_bounds|::unique_immutable_init(program, rhs);
+    let lhs_local: u32 = immutable_scalar_local(program, lhs);
+    let rhs_local: u32 = immutable_scalar_local(program, rhs);
+    let lhs_phi_block_one: u64 = phi_def_block_one(program, workspace, lhs_unwrapped);
+    let rhs_phi_block_one: u64 = phi_def_block_one(program, workspace, rhs_unwrapped);
+    let lhs_seed: |cverdict|::Interval = |branch_bounds|::operand(program, facts, verdict, lhs).range;
+    let rhs_seed: |cverdict|::Interval = |branch_bounds|::operand(program, facts, verdict, rhs).range;
+    let lhs_lo: i128 = match lhs_seed.known && lhs_seed.minimum <= lhs_seed.maximum {
+        true -> lhs_seed.minimum,
+        false -> i128_minimum
+    };
+    let lhs_hi: i128 = match lhs_seed.known && lhs_seed.minimum <= lhs_seed.maximum {
+        true -> lhs_seed.maximum,
+        false -> i128_maximum
+    };
+    let rhs_lo: i128 = match rhs_seed.known && rhs_seed.minimum <= rhs_seed.maximum {
+        true -> rhs_seed.minimum,
+        false -> i128_minimum
+    };
+    let rhs_hi: i128 = match rhs_seed.known && rhs_seed.minimum <= rhs_seed.maximum {
+        true -> rhs_seed.maximum,
+        false -> i128_maximum
+    };
+    let lhs_trackable: bool8 = lhs_local != 0u32 || lhs_phi_block_one != 0u64 || lhs_seed.known;
+    let rhs_trackable: bool8 = rhs_local != 0u32 || rhs_phi_block_one != 0u64 || rhs_seed.known;
+    let outcome: bool8 = match {
+        (operation_code != |lowered_program|::OP_ADD && operation_code != |lowered_program|::OP_SUB) || machine_idx == 0u32 || machine_slot >= program.machines.length || !lhs_trackable || !rhs_trackable ->
+            false,
+        i128_add_sub_intervals_fit(operation_code, lhs_lo, lhs_hi, rhs_lo, rhs_hi) -> true,
+        _ -> {
+            let owner_row: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, machine_slot);
+            mutable stack: [I128PathState; 16];
+            stack[0] = I128PathState {
+                block_local: block_local_slot,
+                lhs_lo: lhs_lo,
+                lhs_hi: lhs_hi,
+                rhs_lo: rhs_lo,
+                rhs_hi: rhs_hi,
+                guard_a_local: 0u32,
+                guard_a_lo: i128_minimum,
+                guard_a_hi: i128_maximum,
+                guard_a_ne_has: false,
+                guard_a_ne_val: 0i128,
+                guard_b_local: 0u32,
+                guard_b_lo: i128_minimum,
+                guard_b_hi: i128_maximum,
+                guard_b_ne_has: false,
+                guard_b_ne_val: 0i128
+            };
+            drain_i128_paths(
+                program,
+                facts,
+                verdict,
+                workspace,
+                owner_row,
+                operation_code,
+                lhs_local,
+                rhs_local,
+                lhs_phi_block_one,
+                rhs_phi_block_one,
+                @mutable stack,
+                1u64,
+                64u64
+            )
+        }
+    };
+    outcome
+
+    machine immutable_scalar_local(
+        program: @|lowered_program|::LoweredProgram,
+        value_id: u32
+    ) -> u32 {
+        let local_id: u32 = |branch_bounds|::stable_local(program, value_id);
+        let slot: u64 = (local_id as u64) -| 1u64;
+        let outcome: u32 = match local_id != 0u32 && slot < program.locals.length && !|lowered_program|::locals_at(program, slot).is_mutable {
+            true -> local_id,
+            false -> 0u32
+        };
+        outcome
+    }
+
+    machine phi_def_block_one(
+        program: @|lowered_program|::LoweredProgram,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        unwrapped_id: u32
+    ) -> u64 {
+        let index: u64 = unwrapped_id as u64;
+        let outcome: u64 = match index > 0u64 && index <= program.insts.length && index <= |cverdict|::CHECKED_VALUE_HANDLE_LIMIT && |lowered_program|::insts_at(
+                program,
+                index - 1u64
+            ).op == |lowered_program|::OP_BLOCK_PARAM {
+            true -> |check_workspace|::val_def_block_at(workspace, index - 1u64) as u64,
+            false -> 0u64
+        };
+        outcome
+    }
+
+    machine i128_add_sub_intervals_fit(
+        operation_code: u8,
+        lhs_lo: i128,
+        lhs_hi: i128,
+        rhs_lo: i128,
+        rhs_hi: i128
+    ) -> bool8 {
+        let i128_maximum: i128 = 170141183460469231731687303715884105727i128;
+        let i128_minimum: i128 = -170141183460469231731687303715884105727i128 -% 1i128;
+        let outcome: bool8 = match {
+            lhs_lo > lhs_hi || rhs_lo > rhs_hi -> false,
+            operation_code == |lowered_program|::OP_ADD -> {
+                let upper_ok: bool8 = lhs_hi <= 0i128 || rhs_hi <= 0i128 || lhs_hi <= (i128_maximum -% rhs_hi);
+                let lower_ok: bool8 = lhs_lo >= 0i128 || rhs_lo >= 0i128 || lhs_lo >= (i128_minimum -% rhs_lo);
+                upper_ok && lower_ok
+            },
+            operation_code == |lowered_program|::OP_SUB -> {
+                let upper_ok: bool8 = rhs_lo >= 0i128 || lhs_hi <= -1i128 || lhs_hi <= (i128_maximum +% rhs_lo);
+                let lower_ok: bool8 = rhs_hi <= 0i128 || lhs_lo >= 0i128 || lhs_lo >= (i128_minimum +% rhs_hi);
+                upper_ok && lower_ok
+            },
+            _ -> false
+        };
+        outcome
+    }
+
+    machine state_is_contradicted(
+        state: I128PathState
+    ) -> bool8 {
+        let lhs_bad: bool8 = state.lhs_lo > state.lhs_hi;
+        let rhs_bad: bool8 = state.rhs_lo > state.rhs_hi;
+        let guard_a_bad: bool8 = state.guard_a_local != 0u32 && (state.guard_a_lo > state.guard_a_hi || (state.guard_a_ne_has && state.guard_a_lo == state.guard_a_hi
+            && state.guard_a_lo == state.guard_a_ne_val));
+        let guard_b_bad: bool8 = state.guard_b_local != 0u32 && (state.guard_b_lo > state.guard_b_hi || (state.guard_b_ne_has && state.guard_b_lo == state.guard_b_hi
+            && state.guard_b_lo == state.guard_b_ne_val));
+        lhs_bad || rhs_bad || guard_a_bad || guard_b_bad
+    }
+
+    machine narrow_scalar_by_order(
+        order: |branch_bounds|::Order,
+        cur_lo: i128,
+        cur_hi: i128,
+        ne_has: bool8,
+        ne_val: i128,
+        other_lo: i128,
+        other_hi: i128
+    ) -> NarrowedScalar {
+        let i128_maximum: i128 = 170141183460469231731687303715884105727i128;
+        let i128_minimum: i128 = -170141183460469231731687303715884105727i128 -% 1i128;
+        let empty: NarrowedScalar = NarrowedScalar { lo: 1i128, hi: 0i128, ne_has: ne_has, ne_val: ne_val };
+        let outcome: NarrowedScalar = match {
+            cur_lo > cur_hi || other_lo > other_hi -> empty,
+            !order.less && !order.equal && !order.greater -> empty,
+            !order.equal && order.less && order.greater ->
+                match other_lo == other_hi {
+                    false -> NarrowedScalar { lo: cur_lo, hi: cur_hi, ne_has: ne_has, ne_val: ne_val },
+                    true ->
+                        match {
+                            cur_lo == cur_hi && cur_lo == other_lo -> empty,
+                            cur_lo == other_lo && cur_lo < i128_maximum -> NarrowedScalar {
+                                    lo: cur_lo +% 1i128,
+                                    hi: cur_hi,
+                                    ne_has: true,
+                                    ne_val: other_lo
+                                },
+                            cur_hi == other_lo && cur_hi > i128_minimum -> NarrowedScalar {
+                                    lo: cur_lo,
+                                    hi: cur_hi -% 1i128,
+                                    ne_has: true,
+                                    ne_val: other_lo
+                                },
+                            _ -> NarrowedScalar { lo: cur_lo, hi: cur_hi, ne_has: true, ne_val: other_lo }
+                        }
+                },
+            _ -> {
+                let lower_contradicts: bool8 = !order.less && !order.equal && other_lo == i128_maximum;
+                let upper_contradicts: bool8 = !order.greater && !order.equal && other_hi == i128_minimum;
+                match lower_contradicts || upper_contradicts {
+                    true -> empty,
+                    false -> {
+                        let need_lo: i128 = match {
+                            order.less -> cur_lo,
+                            order.equal -> other_lo,
+                            _ -> other_lo +% 1i128
+                        };
+                        let need_hi: i128 = match {
+                            order.greater -> cur_hi,
+                            order.equal -> other_hi,
+                            _ -> other_hi -% 1i128
+                        };
+                        let next_lo: i128 = match need_lo > cur_lo {
+                            true -> need_lo,
+                            false -> cur_lo
+                        };
+                        let next_hi: i128 = match need_hi < cur_hi {
+                            true -> need_hi,
+                            false -> cur_hi
+                        };
+                        match ne_has && next_lo == next_hi && next_lo == ne_val {
+                            true -> empty,
+                            false -> NarrowedScalar { lo: next_lo, hi: next_hi, ne_has: ne_has, ne_val: ne_val }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine refine_state_with_branch(
+        program: @|lowered_program|::LoweredProgram,
+        edge_branch: |branch_bounds|::Branch,
+        edge_yes: bool8,
+        lhs_local: u32,
+        rhs_local: u32,
+        state: I128PathState
+    ) -> I128PathState {
+        let i128_maximum: i128 = 170141183460469231731687303715884105727i128;
+        let i128_minimum: i128 = -170141183460469231731687303715884105727i128 -% 1i128;
+        let clean_shape: bool8 = edge_branch.left.delta == 0i128 && edge_branch.right.delta == 0i128 && edge_branch.left.float_kind == 0u8 && edge_branch.right.float_kind == 0u8
+            && edge_branch.left_collection == 0u32 && edge_branch.right_collection == 0u32;
+        let outcome: I128PathState = match clean_shape {
+            false -> state,
+            true -> {
+                let ord_fwd: |branch_bounds|::Order = |branch_bounds|::order(edge_branch.op, edge_yes, true);
+                let ord_rev: |branch_bounds|::Order = |branch_bounds|::order(edge_branch.op, edge_yes, false);
+                let left_id: u32 = edge_branch.left.local;
+                let right_id: u32 = edge_branch.right.local;
+                let left_const: bool8 = left_id == 0u32 && edge_branch.left.range.known && edge_branch.left.range.minimum <= edge_branch.left.range.maximum;
+                let right_const: bool8 = right_id == 0u32 && edge_branch.right.range.known && edge_branch.right.range.minimum <= edge_branch.right.range.maximum;
+                let target_local: u32 = match {
+                    left_id != 0u32 && right_const -> left_id,
+                    right_id != 0u32 && left_const -> right_id,
+                    _ -> 0u32
+                };
+                let target_order: |branch_bounds|::Order = match left_id != 0u32 && right_const {
+                    true -> ord_fwd,
+                    false -> ord_rev
+                };
+                let other_lo: i128 = match left_id != 0u32 && right_const {
+                    true -> edge_branch.right.range.minimum,
+                    false -> edge_branch.left.range.minimum
+                };
+                let other_hi: i128 = match left_id != 0u32 && right_const {
+                    true -> edge_branch.right.range.maximum,
+                    false -> edge_branch.left.range.maximum
+                };
+                let target_slot: u64 = (target_local as u64) -| 1u64;
+                let target_immutable: bool8 = target_local != 0u32 && target_slot < program.locals.length && !|lowered_program|::locals_at(program, target_slot).is_mutable;
+                match {
+                    !target_immutable -> state,
+                    target_local == lhs_local -> {
+                        let narrowed: NarrowedScalar = narrow_scalar_by_order(target_order, state.lhs_lo, state.lhs_hi, false, 0i128, other_lo, other_hi);
+                        I128PathState {
+                            block_local: state.block_local,
+                            lhs_lo: narrowed.lo,
+                            lhs_hi: narrowed.hi,
+                            rhs_lo: state.rhs_lo,
+                            rhs_hi: state.rhs_hi,
+                            guard_a_local: state.guard_a_local,
+                            guard_a_lo: state.guard_a_lo,
+                            guard_a_hi: state.guard_a_hi,
+                            guard_a_ne_has: state.guard_a_ne_has,
+                            guard_a_ne_val: state.guard_a_ne_val,
+                            guard_b_local: state.guard_b_local,
+                            guard_b_lo: state.guard_b_lo,
+                            guard_b_hi: state.guard_b_hi,
+                            guard_b_ne_has: state.guard_b_ne_has,
+                            guard_b_ne_val: state.guard_b_ne_val
+                        }
+                    },
+                    target_local == rhs_local -> {
+                        let narrowed: NarrowedScalar = narrow_scalar_by_order(target_order, state.rhs_lo, state.rhs_hi, false, 0i128, other_lo, other_hi);
+                        I128PathState {
+                            block_local: state.block_local,
+                            lhs_lo: state.lhs_lo,
+                            lhs_hi: state.lhs_hi,
+                            rhs_lo: narrowed.lo,
+                            rhs_hi: narrowed.hi,
+                            guard_a_local: state.guard_a_local,
+                            guard_a_lo: state.guard_a_lo,
+                            guard_a_hi: state.guard_a_hi,
+                            guard_a_ne_has: state.guard_a_ne_has,
+                            guard_a_ne_val: state.guard_a_ne_val,
+                            guard_b_local: state.guard_b_local,
+                            guard_b_lo: state.guard_b_lo,
+                            guard_b_hi: state.guard_b_hi,
+                            guard_b_ne_has: state.guard_b_ne_has,
+                            guard_b_ne_val: state.guard_b_ne_val
+                        }
+                    },
+                    state.guard_a_local == 0u32 || state.guard_a_local == target_local -> {
+                        let base_lo: i128 = match state.guard_a_local == target_local {
+                            true -> state.guard_a_lo,
+                            false -> i128_minimum
+                        };
+                        let base_hi: i128 = match state.guard_a_local == target_local {
+                            true -> state.guard_a_hi,
+                            false -> i128_maximum
+                        };
+                        let base_ne_has: bool8 = state.guard_a_local == target_local && state.guard_a_ne_has;
+                        let narrowed: NarrowedScalar = narrow_scalar_by_order(
+                            target_order,
+                            base_lo,
+                            base_hi,
+                            base_ne_has,
+                            state.guard_a_ne_val,
+                            other_lo,
+                            other_hi
+                        );
+                        I128PathState {
+                            block_local: state.block_local,
+                            lhs_lo: state.lhs_lo,
+                            lhs_hi: state.lhs_hi,
+                            rhs_lo: state.rhs_lo,
+                            rhs_hi: state.rhs_hi,
+                            guard_a_local: target_local,
+                            guard_a_lo: narrowed.lo,
+                            guard_a_hi: narrowed.hi,
+                            guard_a_ne_has: narrowed.ne_has,
+                            guard_a_ne_val: narrowed.ne_val,
+                            guard_b_local: state.guard_b_local,
+                            guard_b_lo: state.guard_b_lo,
+                            guard_b_hi: state.guard_b_hi,
+                            guard_b_ne_has: state.guard_b_ne_has,
+                            guard_b_ne_val: state.guard_b_ne_val
+                        }
+                    },
+                    state.guard_b_local == 0u32 || state.guard_b_local == target_local -> {
+                        let base_lo: i128 = match state.guard_b_local == target_local {
+                            true -> state.guard_b_lo,
+                            false -> i128_minimum
+                        };
+                        let base_hi: i128 = match state.guard_b_local == target_local {
+                            true -> state.guard_b_hi,
+                            false -> i128_maximum
+                        };
+                        let base_ne_has: bool8 = state.guard_b_local == target_local && state.guard_b_ne_has;
+                        let narrowed: NarrowedScalar = narrow_scalar_by_order(
+                            target_order,
+                            base_lo,
+                            base_hi,
+                            base_ne_has,
+                            state.guard_b_ne_val,
+                            other_lo,
+                            other_hi
+                        );
+                        I128PathState {
+                            block_local: state.block_local,
+                            lhs_lo: state.lhs_lo,
+                            lhs_hi: state.lhs_hi,
+                            rhs_lo: state.rhs_lo,
+                            rhs_hi: state.rhs_hi,
+                            guard_a_local: state.guard_a_local,
+                            guard_a_lo: state.guard_a_lo,
+                            guard_a_hi: state.guard_a_hi,
+                            guard_a_ne_has: state.guard_a_ne_has,
+                            guard_a_ne_val: state.guard_a_ne_val,
+                            guard_b_local: target_local,
+                            guard_b_lo: narrowed.lo,
+                            guard_b_hi: narrowed.hi,
+                            guard_b_ne_has: narrowed.ne_has,
+                            guard_b_ne_val: narrowed.ne_val
+                        }
+                    },
+                    _ -> state
+                }
+            }
+        };
+        outcome
+    }
+
+    machine refine_state_with_phi_edge(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        cur_block_one: u64,
+        lhs_phi_block_one: u64,
+        rhs_phi_block_one: u64,
+        pred_block: |lowered_program|::LoweredBlock,
+        state: I128PathState
+    ) -> I128PathState {
+        let is_jump: bool8 = pred_block.terminator_kind == |lowered_program|::TERM_JUMP;
+        let arm_range: |cverdict|::Interval = match is_jump && (cur_block_one == lhs_phi_block_one || cur_block_one == rhs_phi_block_one) {
+            true -> |branch_bounds|::operand(program, facts, verdict, pred_block.term_val_a).range,
+            false -> |cverdict|::Interval { .. }
+        };
+        let next_lhs_lo: i128 = match cur_block_one == lhs_phi_block_one && arm_range.known && arm_range.minimum > state.lhs_lo {
+            true -> arm_range.minimum,
+            false -> state.lhs_lo
+        };
+        let next_lhs_hi: i128 = match cur_block_one == lhs_phi_block_one && arm_range.known && arm_range.maximum < state.lhs_hi {
+            true -> arm_range.maximum,
+            false -> state.lhs_hi
+        };
+        let next_rhs_lo: i128 = match cur_block_one == rhs_phi_block_one && arm_range.known && arm_range.minimum > state.rhs_lo {
+            true -> arm_range.minimum,
+            false -> state.rhs_lo
+        };
+        let next_rhs_hi: i128 = match cur_block_one == rhs_phi_block_one && arm_range.known && arm_range.maximum < state.rhs_hi {
+            true -> arm_range.maximum,
+            false -> state.rhs_hi
+        };
+        I128PathState {
+            block_local: state.block_local,
+            lhs_lo: next_lhs_lo,
+            lhs_hi: next_lhs_hi,
+            rhs_lo: next_rhs_lo,
+            rhs_hi: next_rhs_hi,
+            guard_a_local: state.guard_a_local,
+            guard_a_lo: state.guard_a_lo,
+            guard_a_hi: state.guard_a_hi,
+            guard_a_ne_has: state.guard_a_ne_has,
+            guard_a_ne_val: state.guard_a_ne_val,
+            guard_b_local: state.guard_b_local,
+            guard_b_lo: state.guard_b_lo,
+            guard_b_hi: state.guard_b_hi,
+            guard_b_ne_has: state.guard_b_ne_has,
+            guard_b_ne_val: state.guard_b_ne_val
+        }
+    }
+
+    machine drain_i128_paths(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        owner_row: |lowered_program|::LoweredMachine,
+        operation_code: u8,
+        lhs_local: u32,
+        rhs_local: u32,
+        lhs_phi_block_one: u64,
+        rhs_phi_block_one: u64,
+        stack: @mutable [I128PathState; 16],
+        depth: u64,
+        steps: u64
+    ) -> bool8
+        requires depth <= 16u64
+        terminates by (steps, 0u64, 0u64)
+    {
+        let outcome: bool8 = match {
+            depth == 0u64 -> true,
+            steps == 0u64 -> false,
+            _ -> {
+                let current_state: I128PathState = stack[depth - 1u64];
+                match {
+                    state_is_contradicted(current_state) ->
+                        drain_i128_paths(
+                            program,
+                            facts,
+                            verdict,
+                            workspace,
+                            owner_row,
+                            operation_code,
+                            lhs_local,
+                            rhs_local,
+                            lhs_phi_block_one,
+                            rhs_phi_block_one,
+                            stack,
+                            depth - 1u64,
+                            steps - 1u64
+                        ),
+                    i128_add_sub_intervals_fit(operation_code, current_state.lhs_lo, current_state.lhs_hi, current_state.rhs_lo, current_state.rhs_hi) ->
+                        drain_i128_paths(
+                            program,
+                            facts,
+                            verdict,
+                            workspace,
+                            owner_row,
+                            operation_code,
+                            lhs_local,
+                            rhs_local,
+                            lhs_phi_block_one,
+                            rhs_phi_block_one,
+                            stack,
+                            depth - 1u64,
+                            steps - 1u64
+                        ),
+                    _ -> {
+                        let next_offset_slot: u64 = current_state.block_local +| 1u64;
+                        match next_offset_slot >= workspace.pred_offsets.length {
+                            true -> false,
+                            false -> {
+                                let start_edge: u64 = |check_workspace|::pred_offsets_at(workspace, current_state.block_local);
+                                let end_edge: u64 = |check_workspace|::pred_offsets_at(workspace, next_offset_slot);
+                                match start_edge >= end_edge || end_edge > workspace.pred_sources.length {
+                                    true -> false,
+                                    false ->
+                                        push_i128_preds(
+                                            program,
+                                            facts,
+                                            verdict,
+                                            workspace,
+                                            owner_row,
+                                            operation_code,
+                                            lhs_local,
+                                            rhs_local,
+                                            lhs_phi_block_one,
+                                            rhs_phi_block_one,
+                                            current_state,
+                                            start_edge,
+                                            end_edge,
+                                            stack,
+                                            depth - 1u64,
+                                            steps - 1u64
+                                        )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine push_i128_preds(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        owner_row: |lowered_program|::LoweredMachine,
+        operation_code: u8,
+        lhs_local: u32,
+        rhs_local: u32,
+        lhs_phi_block_one: u64,
+        rhs_phi_block_one: u64,
+        current_state: I128PathState,
+        edge: u64,
+        end_edge: u64,
+        stack: @mutable [I128PathState; 16],
+        depth: u64,
+        steps: u64
+    ) -> bool8
+        requires edge <= end_edge && end_edge <= workspace.pred_sources.length && depth <= 16u64
+        terminates by (steps, 1u64, end_edge - edge)
+    {
+        let outcome: bool8 = match edge == end_edge {
+            true ->
+                drain_i128_paths(
+                    program,
+                    facts,
+                    verdict,
+                    workspace,
+                    owner_row,
+                    operation_code,
+                    lhs_local,
+                    rhs_local,
+                    lhs_phi_block_one,
+                    rhs_phi_block_one,
+                    stack,
+                    depth,
+                    steps
+                ),
+            false -> {
+                let pred_local: u64 = |check_workspace|::pred_sources_at(workspace, edge);
+                let pred_global: u64 = (owner_row.block_start as u64) +| pred_local;
+                let cur_block_id: u64 = (owner_row.block_start as u64) +| current_state.block_local +| 1u64;
+                let cur_block_one: u64 = current_state.block_local +| 1u64;
+                match pred_local >= current_state.block_local || pred_global >= program.blocks.length {
+                    true -> false,
+                    false -> {
+                        let pred_block: |lowered_program|::LoweredBlock = |lowered_program|::blocks_at(program, pred_global);
+                        let valid_pred: bool8 = pred_block.terminator_kind == |lowered_program|::TERM_BRANCH || pred_block.terminator_kind == |lowered_program|::TERM_JUMP;
+                        match valid_pred {
+                            false -> false,
+                            true -> {
+                                let after_phi: I128PathState = refine_state_with_phi_edge(
+                                    program,
+                                    facts,
+                                    verdict,
+                                    cur_block_one,
+                                    lhs_phi_block_one,
+                                    rhs_phi_block_one,
+                                    pred_block,
+                                    current_state
+                                );
+                                let after_branch: I128PathState = match pred_block.terminator_kind == |lowered_program|::TERM_BRANCH && pred_local < workspace.branches.length {
+                                    false -> after_phi,
+                                    true -> {
+                                        let edge_yes: bool8 = (pred_block.term_target_true as u64) == cur_block_id;
+                                        let edge_no: bool8 = (pred_block.term_target_false as u64) == cur_block_id;
+                                        match edge_yes != edge_no {
+                                            true ->
+                                                refine_state_with_branch(
+                                                    program,
+                                                    |check_workspace|::branches_at(workspace, pred_local),
+                                                    edge_yes,
+                                                    lhs_local,
+                                                    rhs_local,
+                                                    after_phi
+                                                ),
+                                            false -> after_phi
+                                        }
+                                    }
+                                };
+                                let stepped_state: I128PathState = I128PathState {
+                                    block_local: pred_local,
+                                    lhs_lo: after_branch.lhs_lo,
+                                    lhs_hi: after_branch.lhs_hi,
+                                    rhs_lo: after_branch.rhs_lo,
+                                    rhs_hi: after_branch.rhs_hi,
+                                    guard_a_local: after_branch.guard_a_local,
+                                    guard_a_lo: after_branch.guard_a_lo,
+                                    guard_a_hi: after_branch.guard_a_hi,
+                                    guard_a_ne_has: after_branch.guard_a_ne_has,
+                                    guard_a_ne_val: after_branch.guard_a_ne_val,
+                                    guard_b_local: after_branch.guard_b_local,
+                                    guard_b_lo: after_branch.guard_b_lo,
+                                    guard_b_hi: after_branch.guard_b_hi,
+                                    guard_b_ne_has: after_branch.guard_b_ne_has,
+                                    guard_b_ne_val: after_branch.guard_b_ne_val
+                                };
+                                match {
+                                    state_is_contradicted(stepped_state) || i128_add_sub_intervals_fit(operation_code, stepped_state.lhs_lo, stepped_state.lhs_hi, stepped_state.rhs_lo, stepped_state.rhs_hi) ->
+                                        push_i128_preds(
+                                            program,
+                                            facts,
+                                            verdict,
+                                            workspace,
+                                            owner_row,
+                                            operation_code,
+                                            lhs_local,
+                                            rhs_local,
+                                            lhs_phi_block_one,
+                                            rhs_phi_block_one,
+                                            current_state,
+                                            edge + 1u64,
+                                            end_edge,
+                                            stack,
+                                            depth,
+                                            steps
+                                        ),
+                                    depth >= 16u64 -> false,
+                                    _ -> {
+                                        stack[depth] = stepped_state;
+                                        push_i128_preds(
+                                            program,
+                                            facts,
+                                            verdict,
+                                            workspace,
+                                            owner_row,
+                                            operation_code,
+                                            lhs_local,
+                                            rhs_local,
+                                            lhs_phi_block_one,
+                                            rhs_phi_block_one,
+                                            current_state,
+                                            edge + 1u64,
+                                            end_edge,
+                                            stack,
+                                            depth + 1u64,
+                                            steps
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         };

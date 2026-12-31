@@ -5107,6 +5107,57 @@ machine return_param_push_masked_call_args(
     res
 }
 
+// Sound conservative fallback for wave-external callees whose body is absent
+// (`block_count == 0`) and that carry no explicit lifetime binder: any
+// reference-free parameter is passed by value and can never back a returned
+// reference, whereas every reference-bearing parameter is conservatively
+// marked as potentially escaping. Fails closed when parameter metadata is
+// incomplete or exceeds the 64-parameter mask width.
+machine conservative_reference_param_mask(
+    program: @|lowered_program|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    callee: |lowered_program|::LoweredMachine
+) -> ReturnParamMask {
+    let param_start: u64 = callee.param_start as u64;
+    let param_count: u64 = callee.param_count as u64;
+    let outcome: ReturnParamMask = match param_count > 64u64 || param_start >(program.local_count as u64) || param_start > program.locals.length
+            || param_count >(program.local_count as u64) - param_start || param_count > program.locals.length - param_start {
+        true -> ReturnParamMask { .. },
+        false -> scan_reference_params(program, facts, param_start, 0u64, param_count, 0u64)
+    };
+    outcome
+
+    machine scan_reference_params(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        param_start: u64,
+        offset: u64,
+        param_count: u64,
+        mask: u64
+    ) -> ReturnParamMask
+        requires offset <= param_count && param_count <= 64u64 && param_start <= program.locals.length && param_count <= program.locals.length - param_start
+        terminates by param_count - offset
+    {
+        let result: ReturnParamMask = match offset == param_count {
+            true -> ReturnParamMask { ok: true, mask: mask },
+            false -> {
+                let param_local: |lowered_program|::LoweredLocal = |lowered_program|::locals_at(program, param_start + offset);
+                match param_local.is_param {
+                    false -> ReturnParamMask { .. },
+                    true -> {
+                        let next_mask: u64 = match |value_storage|::reference_free(program, facts, param_local.type_id as u32) {
+                            true -> mask,
+                            false -> mask | (1u64 << offset)
+                        };
+                        scan_reference_params(program, facts, param_start, offset + 1u64, param_count, next_mask)
+                    }
+                }
+            }
+        };
+        result
+    }
+}
+
 machine trace_machine_return_params_leaf(
     program: @|lowered_program|::LoweredProgram,
     facts: @|lowered_types|::LoweredTypes,
@@ -5122,7 +5173,7 @@ machine trace_machine_return_params_leaf(
         _ -> {
             let callee: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, callee_slot);
             match callee.block_count == 0u32 {
-                true -> ReturnParamMask { .. },
+                true -> conservative_reference_param_mask(program, facts, callee),
                 false -> {
                     mutable queue: [u32; 64];
                     let seed_tail: u64 = return_param_seed_returns(program, callee.block_start as u64, 0u64, callee.block_count as u64, @mutable queue, 0u64);
@@ -5231,10 +5282,19 @@ machine trace_machine_return_params_leaf(
                             row.op == |lowered_program|::OP_CALL && row.arg_a != 0u32 -> {
                                 let sub_id: u32 = |lowered_program|::find_machine_by_spec(program, row.arg_a);
                                 let sub_slot: u64 = (sub_id as u64) -| 1u64;
-                                match sub_id != 0u32 && sub_slot < program.machine_meta.length && |lowered_program|::machine_result_lifetime_binder_at(
-                                        program,
-                                        sub_slot
-                                    ) {
+                                let sub_mask: ReturnParamMask = match {
+                                    sub_id == 0u32 || sub_slot >= program.machines.length || sub_slot >= (program.machine_count as u64) ->
+                                        ReturnParamMask { .. },
+                                    sub_slot < program.machine_meta.length && |lowered_program|::machine_result_lifetime_binder_at(program, sub_slot) ->
+                                        ReturnParamMask {
+                                            ok: true,
+                                            mask: |lowered_program|::machine_result_lifetime_params_at(program, sub_slot)
+                                        },
+                                    |lowered_program|::machines_at(program, sub_slot).block_count == 0u32 ->
+                                        conservative_reference_param_mask(program, facts, |lowered_program|::machines_at(program, sub_slot)),
+                                    _ -> ReturnParamMask { .. }
+                                };
+                                match sub_mask.ok {
                                     false -> ReturnParamMask { .. },
                                     true -> {
                                         let next_tail: u64 = return_param_push_masked_call_args(
@@ -5242,7 +5302,7 @@ machine trace_machine_return_params_leaf(
                                             row.arg_b as u64,
                                             0u64,
                                             row.imm_u64,
-                                            |lowered_program|::machine_result_lifetime_params_at(program, sub_slot),
+                                            sub_mask.mask,
                                             queue,
                                             tail
                                         );
@@ -5278,7 +5338,7 @@ machine trace_machine_return_params(
         _ -> {
             let callee: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, callee_slot);
             match callee.block_count == 0u32 {
-                true -> ReturnParamMask { .. },
+                true -> conservative_reference_param_mask(program, facts, callee),
                 false -> {
                     mutable queue: [u32; 64];
                     let seed_tail: u64 = return_param_seed_returns(program, callee.block_start as u64, 0u64, callee.block_count as u64, @mutable queue, 0u64);
