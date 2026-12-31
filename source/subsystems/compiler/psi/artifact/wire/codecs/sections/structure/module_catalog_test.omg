@@ -1,3 +1,5 @@
+use {omega}/language/core/collections/slice.omg;
+use {psi_packed_tables}/package_owners.omg as owners;
 use {psi_packed_tables}/columns.omg;
 use codecs/sections/structure/machine_columns.omg as rows;
 use codecs/sections/structure/expanded_module.omg as expanded;
@@ -807,6 +809,35 @@ public machine test_portable_entry_links()
             }
         };
     }
+}
+
+public machine test_package_coordinate_handles()
+    satisfies ModuleCatalogTests::run
+    crashes? Trap
+{
+    let names: @[u8] = "side_table::nominal(package-owner(32:abababababababababababababababababababababababababababababababab),path(X))nominal(package-owner(32:0101010101010101010101010101010101010101010101010101010101010101),path(X))machine side_table::nominal(package-owner(32:abababababababababababababababababababababababababababababababab),path(Y))unqualified";
+    mutable slots: [|prefix|::IdentitySlot; 4];
+    slots[0] = |prefix|::IdentitySlot { start: 0, end: 111 };
+    slots[1] = |prefix|::IdentitySlot { start: 111, end: 210 };
+    slots[2] = |prefix|::IdentitySlot { start: 210, end: 329 };
+    slots[3] = |prefix|::IdentitySlot { start: 329, end: 340 };
+    mutable bytes: [u8; 512];
+    let written: |codec_bytes|::WriteResult = |prefix|::write_identity_table(@mutable bytes[..], names, @slots[..]);
+    |support|::require_true(written.ok && written.next_pos == 120);
+    |support|::require_true(|slice|::bytes_equal(
+        @bytes[..120],
+        "\x05\x00\x00\x00\x02\x00\x00\x00\x03\x00\x00\x80\x01\x00\x00\x00X))\x03\x00\x00\x40\x00\x00\x00\x00X))\x03\x00\x00\xc0\x01\x00\x00\x00Y))\x0b\x00\x00\x00unqualified\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\xab\xab\xab\xab\xab\xab\xab\xab\xab\xab\xab\xab\xab\xab\xab\xab\xab\xab\xab\xab\xab\xab\xab\xab\xab\xab\xab\xab\xab\xab\xab\xab"
+    ));
+    bytes[12] = 2;
+    |support|::require_true(|owners|::restore(@mutable bytes[..], 120) == 0);
+    let ready: |codec_bytes|::WriteResult = |prefix|::write_identity_table(@mutable bytes[..], names, @slots[..]);
+    |support|::require_true(ready.ok);
+    let size: u64 = |owners|::restore(@mutable bytes[..], ready.next_pos);
+    |support|::require_true(size == 364);
+    |support|::require_true(|slice|::bytes_equal(
+        @bytes[..364],
+        "\x05\x00\x00\x00\x00\x00\x00\x00\x6f\x00\x00\x00side_table::nominal(package-owner(32:abababababababababababababababababababababababababababababababab),path(X))\x63\x00\x00\x00nominal(package-owner(32:0101010101010101010101010101010101010101010101010101010101010101),path(X))\x77\x00\x00\x00machine side_table::nominal(package-owner(32:abababababababababababababababababababababababababababababababab),path(Y))\x0b\x00\x00\x00unqualified"
+    ));
 }
 
 public machine test_empty_full_semantic_module()

@@ -4,7 +4,7 @@
 use crate::CodecError;
 use arena::NumericId;
 
-const MAX_CONTENT_IDENTITY_BYTES: usize = 1 << 20;
+pub const MAX_CONTENT_IDENTITY_BYTES: usize = 1 << 20;
 
 #[derive(Clone, Copy, Default)]
 enum EncodingRole {

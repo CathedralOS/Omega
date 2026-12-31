@@ -549,7 +549,7 @@ public machine test_varint_operations_and_columns(
 
     // Columns framing roundtrip + trailing-byte rejection.
     let col_len: u64 = |columns|::write(
-        "ABCDEFGH",
+        "\x01\0\0\0\0\0\0\0",
         "X",
         "1234",
         "WXYZ",
@@ -569,14 +569,14 @@ public machine test_varint_operations_and_columns(
         @mutable bufs.stream[..]
     );
     require_ok(cols.ok && cols.declarations == 8 && cols.proofs == 9 && cols.machines == 13 && cols.blocks == 17 && cols.operations == 17 && cols.end == 17);
-    require_ok(bytes_same("ABCDEFGHX1234WXYZ", @bufs.out[..17], 17));
+    require_ok(bytes_same("\x01\0\0\0\0\0\0\0X1234WXYZ", @bufs.out[..17], 17));
     // Zero-copy Format 332 table/columns inspection + 4-byte prefix decode.
     let inspected: |columns|::EncodedTables = |columns|::inspect(@bufs.wire[..col_len]);
     require_ok(inspected.ok && inspected.total_uncompressed == 17 && inspected.identities.inline && inspected.identities.uncompressed_len == 8
         && inspected.declarations.uncompressed_len == 1 && inspected.proofs.uncompressed_len == 4 && inspected.machines.uncompressed_len == 4
         && inspected.blocks.uncompressed_len == 0 && inspected.operations.uncompressed_len == 0);
     let inline_u32: |packed|::PrefixU32 = |packed|::read_u32_prefix(@bufs.wire[|columns|::HEADER..col_len], @mutable bufs.model[..]);
-    require_ok(inline_u32.ok && inline_u32.uncompressed_len == 8 && inline_u32.value == 1145258561u32);
+    require_ok(inline_u32.ok && inline_u32.uncompressed_len == 8 && inline_u32.value == 1u32);
     require_ok(!|columns|::inspect(@bufs.wire[..col_len - 1]).ok);
 
     // Compressed (> 128 bytes) table inspection + 4-byte prefix decode without full expansion.
@@ -597,7 +597,7 @@ public machine test_varint_operations_and_columns(
 
     // Re-write inline columns framing for trailing-byte check below.
     let col_len2: u64 = |columns|::write(
-        "ABCDEFGH",
+        "\x01\0\0\0\0\0\0\0",
         "X",
         "1234",
         "WXYZ",

@@ -7,6 +7,7 @@
 
 pub(crate) mod calls;
 pub(crate) mod layouts;
+mod package_owners;
 pub(crate) mod proofs;
 pub(crate) mod scalars;
 pub(crate) mod storage;
@@ -117,6 +118,25 @@ macro_rules! proof_field {
     };
 }
 
+// Identity columns alone restore package coordinates under the load account.
+// Keep the column list authoritative for both machine representations.
+macro_rules! write_column_field {
+    (IDENTITIES, $writer:expr, $value:ident, $codec:ty) => {
+        package_owners::write($writer, $value.entries())
+    };
+    ($table:ident, $writer:expr, $value:ident, $codec:ty) => {
+        <$codec as Field<_>>::write($writer, $value)
+    };
+}
+macro_rules! read_column_field {
+    (IDENTITIES, $reader:expr, $account:ident, $codec:ty) => {
+        read_identities($reader, $account)
+    };
+    ($table:ident, $reader:expr, $account:ident, $codec:ty) => {
+        <$codec as Field<_>>::read($reader)
+    };
+}
+
 macro_rules! module_wire_record {
     ($model:ident $layout:tt; $vocabulary:ident, $machines:ident, $wave_bodies:ident; $($table:ident $field:ident: $codec:ty,)*) => {
         struct Module;
@@ -130,7 +150,7 @@ macro_rules! module_wire_record {
                 let mut writer = Writer::default();
                 $(
                     if columns::$table == target_column {
-                        <$codec as Field<_>>::write(&mut writer, $field)?;
+                        write_column_field!($table, &mut writer, $field, $codec)?;
                     }
                 )*
                 Ok(writer.finish_with_integer_types())
@@ -166,7 +186,7 @@ macro_rules! module_wire_record {
                 let $model $layout = module;
                 let _ = ($vocabulary, $wave_bodies);
                 $(
-                    <$codec as Field<_>>::write(&mut tables[columns::$table], $field)?;
+                    write_column_field!($table, &mut tables[columns::$table], $field, $codec)?;
                     tables[columns::$table].clear();
                 )*
                 tables[MACHINES].len("machines", $machines.len())?;
@@ -186,8 +206,9 @@ macro_rules! module_wire_record {
             fn read(
                 tables: &mut Tables<Reader<'_>>,
                 $vocabulary: VocabularyMarker,
+                account: &mut crate::LoadAccount,
             ) -> Result<$model, CodecError> {
-                $(let $field = <$codec as Field<_>>::read(&mut tables[columns::$table])?;)*
+                $(let $field = read_column_field!($table, &mut tables[columns::$table], account, $codec)?;)*
                 let count = tables[MACHINES].count()? as usize;
                 let $machines = columns::rows(
                     tables, MACHINES, count, crate::machine_wire::read_machine_row,
@@ -199,8 +220,9 @@ macro_rules! module_wire_record {
             fn read_into_wave_bodies(
                 tables: &mut Tables<Reader<'_>>,
                 $vocabulary: VocabularyMarker,
+                account: &mut crate::LoadAccount,
             ) -> Result<$model, CodecError> {
-                $(let $field = <$codec as Field<_>>::read(&mut tables[columns::$table])?;)*
+                $(let $field = read_column_field!($table, &mut tables[columns::$table], account, $codec)?;)*
                 let count = tables[MACHINES].count()? as usize;
                 if count > tables[MACHINES].remaining() {
                     return Err(CodecError::UnexpectedEnd);
@@ -410,37 +432,34 @@ impl Field<VocabularyMarker> for Vocabulary {
     }
 }
 
-struct Identities;
-impl Field<TerminalIdentityTable> for Identities {
-    fn write(writer: &mut Writer, value: &TerminalIdentityTable) -> Result<(), CodecError> {
-        writer.strings("identity", value.entries())
+fn read_identities(
+    reader: &mut Reader<'_>,
+    account: &mut crate::LoadAccount,
+) -> Result<TerminalIdentityTable, CodecError> {
+    let entries = package_owners::read(reader, account)?;
+    if entries.first().map(String::as_str) != Some("") {
+        return Err(CodecError::MalformedStructuralFoundation(
+            "identity table must begin with the empty identity",
+        ));
     }
-    fn read(reader: &mut Reader<'_>) -> Result<TerminalIdentityTable, CodecError> {
-        let entries = reader.strings("identity")?;
-        if entries.first().map(String::as_str) != Some("") {
-            return Err(CodecError::MalformedStructuralFoundation(
-                "identity table must begin with the empty identity",
-            ));
-        }
-        let tail = &entries[1..];
-        if tail.iter().any(String::is_empty) {
+    let tail = &entries[1..];
+    if tail.iter().any(String::is_empty) {
+        return Err(CodecError::MalformedStructuralFoundation(
+            "identity table entries must be non-empty and unique",
+        ));
+    }
+    // Skip allocating and sorting a duplicate-check vector when the tail is
+    // trivially unique (len <= 1) or already strictly sorted.
+    if tail.len() >= 2 && !tail.windows(2).all(|pair| pair[0] < pair[1]) {
+        let mut seen: Vec<&str> = tail.iter().map(String::as_str).collect();
+        seen.sort_unstable();
+        if seen.windows(2).any(|pair| pair[0] == pair[1]) {
             return Err(CodecError::MalformedStructuralFoundation(
                 "identity table entries must be non-empty and unique",
             ));
         }
-        // Skip allocating and sorting a duplicate-check vector when the tail is
-        // trivially unique (len <= 1) or already strictly sorted.
-        if tail.len() >= 2 && !tail.windows(2).all(|pair| pair[0] < pair[1]) {
-            let mut seen: Vec<&str> = tail.iter().map(String::as_str).collect();
-            seen.sort_unstable();
-            if seen.windows(2).any(|pair| pair[0] == pair[1]) {
-                return Err(CodecError::MalformedStructuralFoundation(
-                    "identity table entries must be non-empty and unique",
-                ));
-            }
-        }
-        Ok(TerminalIdentityTable::from(entries))
     }
+    Ok(TerminalIdentityTable::from(entries))
 }
 
 struct IndexedTheorem;
@@ -1125,7 +1144,8 @@ impl<'input> EncodedPsiTables<'input> {
             ranges.operations.expand()?,
         ];
         let mut tables = storage.each_ref().map(|table| Reader::new(table));
-        let mut module = Module::read_into_wave_bodies(&mut tables, VocabularyMarker::CURRENT)?;
+        let mut module =
+            Module::read_into_wave_bodies(&mut tables, VocabularyMarker::CURRENT, account)?;
         let mut integers = psi_declaration_encoding::EncodedIntegerTypes::default();
         for table in tables {
             if table.remaining() != 0 {
@@ -1156,7 +1176,7 @@ pub(crate) fn decode_module_body(
         ranges.operations.expand()?,
     ];
     let mut tables = storage.each_ref().map(|table| Reader::new(table));
-    let mut module = Module::read(&mut tables, VocabularyMarker::CURRENT)?;
+    let mut module = Module::read(&mut tables, VocabularyMarker::CURRENT, account)?;
     let mut integers = psi_declaration_encoding::EncodedIntegerTypes::default();
     for table in tables {
         if table.remaining() != 0 {

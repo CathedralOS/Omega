@@ -2,6 +2,7 @@ use {psi_packed_tables}/packed.omg;
 // The identity table and the entry in the declarations table have independent cursors.
 // Identity slots always address the expanded identity bytes, starting at zero.
 use {psi_packed_tables}/columns.omg;
+use {psi_packed_tables}/package_owners.omg as owners;
 use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 use {psi_declaration_encoding}/wire.omg as records;
 use {psi_declaration_encoding}/error.omg as err;
@@ -61,12 +62,16 @@ public machine write_identity_table(
     live_identities: @[IdentitySlot]
 ) -> |bytes|::WriteResult {
     mutable writer: |records|::WireWriter = |records|::writer_new();
+    let first: u64 = collect_owners(out, identity_text, live_identities, 0, out.length);
+    let count: u64 = (out.length -| first) / 32;
     let outcome: |bytes|::WriteResult = match {
+        first < 8 || first > out.length -> |bytes|::WriteResult { ok: false, next_pos: 0 },
         live_identities.length >= |records|::U32_MAX_U64 -> |bytes|::WriteResult { ok: false, next_pos: 0 },
         |records|::write_len(@mutable writer, out, live_identities.length + 1) != |err|::CODEC_OK -> |bytes|::WriteResult { ok: false, next_pos: 0 },
-        |records|::write_u32(@mutable writer, out, 0) != |err|::CODEC_OK -> |bytes|::WriteResult { ok: false, next_pos: 0 },
-        !write_identities(out, @mutable writer, identity_text, live_identities, 0) -> |bytes|::WriteResult { ok: false, next_pos: 0 },
-        _ -> |bytes|::WriteResult { ok: true, next_pos: writer.offset }
+        |records|::write_len(@mutable writer, out, count) != |err|::CODEC_OK -> |bytes|::WriteResult { ok: false, next_pos: 0 },
+        !write_identities(out, @mutable writer, identity_text, live_identities, 0, first) -> |bytes|::WriteResult { ok: false, next_pos: 0 },
+        writer.offset > first || !|owners|::slide(out, first, writer.offset, out.length - first) -> |bytes|::WriteResult { ok: false, next_pos: 0 },
+        _ -> |bytes|::WriteResult { ok: true, next_pos: writer.offset +| (out.length - first) }
     };
     outcome
 }
@@ -94,13 +99,72 @@ machine write_callable(
         && |records|::write_id(writer, output_bytes, id) == |err|::CODEC_OK
 }
 
+machine collect_owners(
+    out: @mutable [u8],
+    text: @[u8],
+    slots: @[IdentitySlot],
+    index: u64,
+    first: u64
+) -> u64
+    requires index <= slots.length
+    terminates by slots.length - index
+{
+    let result_position: u64 = match {
+        first < 8 || first > out.length -> 0,
+        index == slots.length -> first,
+        _ -> {
+            let row: IdentitySlot = slots[index];
+            match row.start >= row.end || row.end > text.length {
+                true -> 0,
+                false -> {
+                    let item: |owners|::Coordinate = |owners|::coordinate(@text[row.start..row.end]);
+                    let next: u64 = match item.tag == 0 {
+                        true -> first,
+                        false -> |owners|::insert(out, first, @item.key[..])
+                    };
+                    collect_owners(out, text, slots, index + 1, next)
+                }
+            }
+        }
+    };
+    result_position
+}
+
+machine write_coordinate(
+    out: @mutable [u8],
+    writer: @mutable |records|::WireWriter,
+    name: @[u8],
+    first: u64
+) -> bool8
+    requires first <= out.length
+{
+    let item: |owners|::Coordinate = |owners|::coordinate(name);
+    let count: u64 = (out.length - first) / 32;
+    let outcome: bool8 = match {
+        item.tag == 0 -> |records|::write_string(writer, @mutable out[..first], name) == |err|::CODEC_OK,
+        item.tag > 3 || item.prefix > name.length || name.length > |records|::CONTENT_IDENTITY_BYTE_LIMIT || !|records|::is_valid_utf8_slice(name) -> false,
+        _ -> {
+            let owner: u64 = |owners|::lookup(@out[first..], @item.key[..], 0, count);
+            let header: u32 = (item.tag << 30u32) | ((name.length - item.prefix) as u32);
+            owner < count && |records|::write_u32(writer, @mutable out[..first], header) == |err|::CODEC_OK && |records|::write_len(
+                writer,
+                @mutable out[..first],
+                owner
+            ) == |err|::CODEC_OK && |records|::write_bytes(writer, @mutable out[..first], @name[item.prefix..]) == |err|::CODEC_OK
+        }
+    };
+    outcome
+}
+
 machine write_identities(
     output_bytes: @mutable [u8],
     writer: @mutable |records|::WireWriter,
     identity_text: @[u8],
     live_identities: @[IdentitySlot],
-    identity_index: u64
+    identity_index: u64,
+    first: u64
 ) -> bool8
+    requires first <= output_bytes.length
     requires identity_index <= live_identities.length
     terminates by live_identities.length - identity_index
 {
@@ -109,8 +173,8 @@ machine write_identities(
             let row: IdentitySlot = live_identities[identity_index];
             match {
                 row.start >= row.end || row.end > identity_text.length -> false,
-                |records|::write_string(writer, output_bytes, @identity_text[row.start..row.end]) != |err|::CODEC_OK -> false,
-                _ -> write_identities(output_bytes, writer, identity_text, live_identities, identity_index + 1)
+                !write_coordinate(output_bytes, writer, @identity_text[row.start..row.end], first) -> false,
+                _ -> write_identities(output_bytes, writer, identity_text, live_identities, identity_index + 1, first)
             }
         },
         false -> true

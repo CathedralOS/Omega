@@ -498,7 +498,7 @@ fn public_specialization_compiles_and_secret_execution_fails_closed() {
     compile(stage, None).expect("public specialization compiles cleanly through checked Psi");
 
     // Live secret execution lowers and checks through Stage 06 (#30771), and
-    // fails closed cleanly at Stage 07 wire encoding until #30773 adds Format 338.
+    // fails closed at Stage 07 until #30773 defines a classified wire form.
     let live_secret = r#"
         machine mix<const S: |secret|::Secrecy>(
             left: |secret|::Classified<u32, S>,

@@ -1,8 +1,9 @@
-// Physical Format 338 framing, in module_wire table order. The caller owns
+// Physical Format 339 framing, in module_wire table order. The caller owns
 // the expanded storage. All returned offsets are relative to that arena.
 use packed.omg;
+use package_owners.omg as owners;
 
-public const MARKER: u16 = 338u16;
+public const MARKER: u16 = 339u16;
 public const VOCABULARY: u16 = 143u16;
 public const HEADER: u64 = 12u64;
 
@@ -161,7 +162,12 @@ public machine read(
         false -> Columns { .. },
         true -> {
             mutable epoch: |packed|::DictEpoch;
-            let names: Cursor = take(bytes, arena, Cursor { position: HEADER, expanded: 0 }, dictionary, model, stream, @mutable epoch);
+            let compact: Cursor = take(bytes, arena, Cursor { position: HEADER, expanded: 0 }, dictionary, model, stream, @mutable epoch);
+            let size: u64 = |owners|::restore(arena, compact.expanded);
+            let names: Cursor = match size == 0 {
+                true -> Cursor { .. },
+                false -> Cursor { position: compact.position, expanded: size }
+            };
             let declared: Cursor = take(bytes, arena, names, dictionary, model, stream, @mutable epoch);
             let proved: Cursor = take(bytes, arena, declared, dictionary, model, stream, @mutable epoch);
             let bodies: Cursor = take(bytes, arena, proved, dictionary, model, stream, @mutable epoch);
