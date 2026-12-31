@@ -1,0 +1,23 @@
+data Block [copy] { block_id: u64; start: u64; length: u64; }
+data Func [copy] { start: u64; blocks_len: u64; entry: u64; indirect: bool8; count: u64; }
+machine scan(functions: @[Func], blocks: @[Block], instructions: @[u8], total: u64, limited: bool8) -> u16
+    requires blocks.length >= 1u64 && functions.length >= 1u64
+{
+    let block: @Block = @blocks[0u64];
+    let function: @Func = @functions[0u64];
+    let start: u64 = block.start;
+    let length: u64 = block.length;
+    let count: u64 = function.count;
+    let span_ok: bool8 = !function.indirect && count <= 8u64 && limited && start <= total && length <= total - start && start <= instructions.length && length <= instructions.length - start && length <= 65534u64;
+    let result_value: u16 = match !span_ok || count > 8u64 {
+        true -> 0u16,
+        false -> (length + 1u64) as u16
+    };
+    result_value
+}
+machine main() {
+    let functions: [Func; 1];
+    let blocks: [Block; 1];
+    let input: [u8; 8];
+    _ = scan(@functions[..], @blocks[..], @input[..], 8, true);
+}

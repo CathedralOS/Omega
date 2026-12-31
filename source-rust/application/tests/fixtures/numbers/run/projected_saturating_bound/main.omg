@@ -1,0 +1,15 @@
+data ArrayHome [copy] { extent: u32; }
+machine location(arrays: @[ArrayHome], place: u64, projection: u64, stride: u64) -> u64
+    requires place > 0 && place <= arrays.length
+{
+    let array: ArrayHome = arrays[place - 1];
+    let offset: u64 = match projection <= (array.extent as u64) && stride > 0 && stride <= 8 {
+        true -> (projection -| 1) * stride,
+        false -> 0
+    };
+    offset
+}
+machine main() {
+    let arrays: [ArrayHome; 1] = [ArrayHome { extent: 8 }];
+    _ = location(@arrays[..], 1, 3, 4);
+}
