@@ -209,6 +209,317 @@ fn project_function_borrowed(
     Ok((columns.finish(legalized), eliminated, numeric_rows))
 }
 
+fn project_pending_function(
+    target_meta: &TargetOperationPlan,
+    evidence: crate::preparation::PreparationEvidence<'_>,
+    types: &crate::preparation::native_geometry::ModuleTypes,
+    geometry: &crate::preparation::native_geometry::NativeGeometry<'_>,
+    function: &mut crate::target_lowering::control_flow::LoweredPendingFunction,
+    optimized: &optimization_unit::PsiOptimizationFunction,
+    eliminate_invariant_block_parameters: bool,
+    validation: Option<RosterValidation<'_>>,
+    uses: &mut super::OperationUseSummary,
+    dominance: &mut invariant_block_parameters::CfgDominance,
+) -> Result<ProjectedFunctionWithScalarSubstitutions, LegalizationError> {
+    let obligation_facts = crate::preparation::legalization::obligations::ObligationFacts::new(
+        evidence.accepted_obligation_facts,
+        target_meta.inlined_origins_for(function.machine),
+    );
+    let rewrite_parameters = eliminate_invariant_block_parameters
+        && function.blocks.len() > 1
+        && function.blocks.iter().any(|block| {
+            let source_block = &optimized.blocks[block.source_block_index];
+            block.block != function.entry
+                && (!source_block.parameters.is_empty()
+                    || !source_block.structural_parameters.is_empty())
+        });
+    let total_ordinary: usize = function
+        .blocks
+        .iter()
+        .map(|block| block.ordinary_count)
+        .sum();
+    let mut columns =
+        legalized_operations::LegalizedSlab::with_capacity(function.blocks.len(), total_ordinary);
+    let mut numeric_rows = Vec::new();
+    let mut blocks = Vec::with_capacity(function.blocks.len());
+    thread_local! {
+        static EMPTY_WORK: std::sync::Arc<[optimization_unit::WorkSettlement]> =
+            std::sync::Arc::from([]);
+        static EMPTY_OWNERSHIP: std::sync::Arc<[optimization_unit::OwnershipEvent]> =
+            std::sync::Arc::from([]);
+        static EMPTY_STRUCTURAL_PARAMS: std::sync::Arc<
+            [terminal_psi::StructuralParameterDeclaration],
+        > = std::sync::Arc::from([]);
+    }
+    let empty_work = EMPTY_WORK.with(std::sync::Arc::clone);
+    let empty_ownership = EMPTY_OWNERSHIP.with(std::sync::Arc::clone);
+    let empty_structural_params = EMPTY_STRUCTURAL_PARAMS.with(std::sync::Arc::clone);
+    let structural_parameters = function
+        .structural_contract
+        .as_ref()
+        .map(|contract| contract.parameters.as_ref())
+        .unwrap_or(&[]);
+    for block in &mut function.blocks {
+        if let Some(checks) = validation
+            && matches!(
+                block.terminator,
+                target_operations::TargetControlTerminator::ExternalCompletion {
+                    binding: target_operations::ExternalCompletionBinding::Checked { .. },
+                    ..
+                }
+            )
+        {
+            // Temporarily move the ExternalCompletion terminator into a zero-alloc
+            // wrapper block for exact `check_block_terminator` validation, then swap back.
+            let dummy = target_operations::TargetControlTerminator::Return {
+                psi_edge: semantic_vocabulary::EdgeId::new(1).expect("non-zero dummy edge"),
+                cleanup_actions: std::sync::Arc::from([]),
+            };
+            let checked_block = target_operations::TargetControlBlock {
+                block: block.block,
+                parameters: std::sync::Arc::from([]),
+                structural_parameters: std::sync::Arc::from([]),
+                operations: Box::new([]),
+                terminator: std::mem::replace(&mut block.terminator, dummy),
+                terminator_metadata: target_operations::TargetOperationMetadata {
+                    work: std::sync::Arc::clone(&empty_work),
+                    effect: optimization_unit::EffectLink {
+                        input: 0,
+                        output: 0,
+                    },
+                    ownership: std::sync::Arc::clone(&empty_ownership),
+                },
+            };
+            let check_result = checks
+                .boundary_origins
+                .check_block_terminator(function.machine, &checked_block);
+            block.terminator = checked_block.terminator;
+            check_result?;
+        }
+        let source_block = &optimized.blocks[block.source_block_index];
+        let mut source_nodes = source_block.nodes();
+        let source_terminal = source_block
+            .metadata
+            .last()
+            .ok_or_else(LegalizationError::custody)?;
+        let _ = source_nodes
+            .next_back()
+            .ok_or_else(LegalizationError::custody)?;
+        let ordinary_count = block.ordinary_count;
+        for row in &mut block.operations.rows[..ordinary_count] {
+            uses.record_operation(function.machine, &row.kind);
+            if let Some(checks) = validation {
+                checks
+                    .interrupts
+                    .check_operation(function.machine, &row.kind)?;
+                if let Some(numeric) = checks
+                    .boundary_origins
+                    .check_operation(function.machine, &row.kind)?
+                {
+                    numeric_rows.push(numeric);
+                }
+            }
+            let node = source_nodes.next().ok_or_else(LegalizationError::custody)?;
+            let operation = node
+                .operation
+                .psi_operation()
+                .ok_or_else(LegalizationError::custody)?;
+            let declared_result = match node.definitions.as_slice() {
+                [] => None,
+                [result] => Some(*result),
+                _ => return Err(LegalizationError::custody()),
+            };
+            let stolen_result = result_transfer::steal_result_vectors(&mut row.kind);
+            let mut kind = crate::preparation::legalization::instruction::project_kind(
+                function.machine,
+                obligation_facts,
+                types,
+                target_meta,
+                geometry,
+                operation,
+                declared_result.as_ref(),
+                &row.kind,
+            )
+            .map_err(|error| error.attributed(function.machine, Some(operation)))?;
+            if let Some(stolen) = stolen_result {
+                result_transfer::restore_result_vectors(&mut kind, stolen);
+            }
+            let result = declared_result
+                .map(|result| {
+                    Ok::<_, LegalizationError>(legalized_operations::LegalizedValueDefinition {
+                        value: result.value,
+                        scalar_type: types
+                            .scalar(result.scalar_type)
+                            .ok_or_else(LegalizationError::custody)?,
+                        definition_site: result.site,
+                    })
+                })
+                .transpose()
+                .map_err(|error| error.attributed(function.machine, Some(operation)))?;
+            let work = if node.metadata.work.is_empty() {
+                std::sync::Arc::clone(&empty_work)
+            } else {
+                std::sync::Arc::from(node.metadata.work.as_slice())
+            };
+            let ownership = if node.metadata.ownership.is_empty() {
+                std::sync::Arc::clone(&empty_ownership)
+            } else {
+                std::sync::Arc::from(node.metadata.ownership.as_slice())
+            };
+            columns.push_owned(legalized_operations::LegalizedScalarInstruction {
+                operation,
+                result,
+                kind,
+                work,
+                effect: node.metadata.effect,
+                ownership,
+            });
+        }
+        for row in &block.operations.rows[ordinary_count..] {
+            uses.record_operation(function.machine, &row.kind);
+            if let Some(checks) = validation {
+                checks
+                    .interrupts
+                    .check_operation(function.machine, &row.kind)?;
+                if let Some(numeric) = checks
+                    .boundary_origins
+                    .check_operation(function.machine, &row.kind)?
+                {
+                    numeric_rows.push(numeric);
+                }
+            }
+        }
+        columns.finish_block();
+        let parameters = if source_block.parameters.is_empty() {
+            Vec::new()
+        } else {
+            source_block
+                .parameters
+                .iter()
+                .enumerate()
+                .map(|(position, parameter)| {
+                    Ok(legalized_operations::LegalizedValueDefinition {
+                        value: parameter.value,
+                        scalar_type: types
+                            .scalar(parameter.scalar_type)
+                            .ok_or_else(LegalizationError::custody)?,
+                        definition_site: optimization_unit::ValueDefinitionSite::BlockParameter {
+                            block: block.block,
+                            position: u32::try_from(position)
+                                .map_err(LegalizationError::custody_with_cause)?,
+                        },
+                    })
+                })
+                .collect::<Result<_, LegalizationError>>()?
+        };
+        let terminator_metadata = target_operations::TargetOperationMetadata {
+            work: if source_terminal.work.is_empty() {
+                std::sync::Arc::clone(&empty_work)
+            } else {
+                std::sync::Arc::from(source_terminal.work.as_slice())
+            },
+            effect: source_terminal.effect,
+            ownership: if source_terminal.ownership.is_empty() {
+                std::sync::Arc::clone(&empty_ownership)
+            } else {
+                std::sync::Arc::from(source_terminal.ownership.as_slice())
+            },
+        };
+        let stolen_terminator = result_transfer::steal_terminator_vectors(&mut block.terminator);
+        let mut terminator = crate::preparation::legalization::control::project_parts(
+            function.machine,
+            block.block,
+            &block.terminator,
+            &terminator_metadata,
+            &block.operations.rows[ordinary_count..],
+            structural_parameters,
+            obligation_facts,
+            types,
+        )?;
+        if let Some(stolen) = stolen_terminator {
+            result_transfer::restore_terminator_vectors(&mut terminator, stolen);
+        }
+        blocks.push(legalized_operations::LegalizedScalarBlock {
+            id: block.block,
+            parameters,
+            structural_parameters: if source_block.structural_parameters.is_empty() {
+                std::sync::Arc::clone(&empty_structural_params)
+            } else {
+                std::sync::Arc::from(source_block.structural_parameters.as_slice())
+            },
+            terminator,
+        });
+    }
+    let scalar_params = function
+        .scalar_parameters
+        .iter()
+        .enumerate()
+        .map(|(position, parameter)| {
+            Ok(legalized_operations::LegalizedScalarParameter {
+                value: parameter.value,
+                scalar_type: types
+                    .scalar(parameter.scalar_type)
+                    .ok_or_else(LegalizationError::custody)?,
+                definition_site: optimization_unit::ValueDefinitionSite::FunctionParameter(
+                    u32::try_from(position).map_err(LegalizationError::custody_with_cause)?,
+                ),
+                placement: parameter.placement.clone(),
+            })
+        })
+        .collect::<Result<Vec<_>, LegalizationError>>()?;
+    let structural = match function.structural_contract.take() {
+        None => None,
+        Some(contract) => {
+            let params: &[target_operations::TargetStructuralParameter] =
+                if let Some(abi) = &function.mixed_structural_scalar_abi {
+                    &abi.structural_parameters
+                } else {
+                    &function.parameters
+                };
+            if params.len() != contract.parameters.len() {
+                return Err(LegalizationError::custody());
+            }
+            Some(legalized_operations::LegalizedStructuralContract {
+                structural_types: function.structural_types.clone(),
+                parameters: contract
+                    .parameters
+                    .iter()
+                    .zip(params)
+                    .map(
+                        |(semantic, target)| legalized_operations::LegalizedCallUnitParameter {
+                            semantic: semantic.clone(),
+                            target: target.clone(),
+                        },
+                    )
+                    .collect(),
+                structural_places: contract.places,
+                entry_claims: contract.entry_claims,
+                block_entry_claims: contract.block_entry_claims,
+                published_service_ceiling: contract.published_service_ceiling,
+                result: contract.result,
+            })
+        }
+    };
+    let mut legalized = legalized_operations::LegalizedScalarFunction {
+        machine: function.machine,
+        attachment: function.attachment,
+        provenance: std::mem::take(&mut function.provenance),
+        call_plan: function.call_plan.clone(),
+        parameters: scalar_params,
+        structural,
+        entry_block: function.entry,
+        blocks,
+    };
+    let eliminated = if rewrite_parameters {
+        dominance.eliminate_on_slab(&mut columns, &mut legalized, Some(geometry.indexed()))
+    } else {
+        Vec::new()
+    };
+    Ok((columns.finish(legalized), eliminated, numeric_rows))
+}
+
+#[cfg(test)]
+#[allow(dead_code)]
 fn project_function_taking(
     target_meta: &TargetOperationPlan,
     evidence: crate::preparation::PreparationEvidence<'_>,
@@ -520,13 +831,80 @@ impl<'a> Projection<'a> {
 }
 
 impl RangeProjector<'_> {
-    /// Borrow the worker graph so it can reclaim consumed storage or
-    /// archive the original rows for independent validation.
+    /// Stream a freshly lowered pending function directly into `LegalizedSlab`
+    /// and its closed `LegalizedFunctionAbi` without materializing an
+    /// intermediate `TargetFunction` / `TargetControlBlock` graph.
+    pub(crate) fn push_pending(
+        &mut self,
+        geometry: &crate::preparation::native_geometry::NativeGeometry<'_>,
+        function: &mut crate::target_lowering::control_flow::LoweredPendingFunction,
+        optimized: &optimization_unit::PsiOptimizationFunction,
+        verified_input: Option<&verified_optimization_input::AdmittedLoweringFacts>,
+    ) -> Result<(), LegalizationError> {
+        let shared = self.projection;
+        let checks = Some(RosterValidation {
+            interrupts: &shared.interrupts,
+            boundary_origins: &shared.boundary_origins,
+        });
+        let projected = project_pending_function(
+            shared.target,
+            shared.evidence,
+            shared.inputs.types,
+            geometry,
+            function,
+            optimized,
+            shared.inputs.eliminate_invariants,
+            checks,
+            &mut self.output.uses,
+            &mut self.dominance,
+        )?;
+        self.output.abis.push(super::close_pending_function_abi(
+            function,
+            verified_input,
+            shared.inputs.types,
+        )?);
+        self.output.functions.push(projected);
+        Ok(())
+    }
+
+    #[cfg(test)]
     pub(crate) fn push(
         &mut self,
         geometry: &crate::preparation::native_geometry::NativeGeometry<'_>,
         function: &mut target_operations::TargetFunction,
         retain_original: bool,
+    ) -> Result<(), LegalizationError> {
+        if retain_original {
+            return self.push_retained(geometry, function);
+        }
+        self.output.uses.record(function);
+        let shared = self.projection;
+        let checks = Some(RosterValidation {
+            interrupts: &shared.interrupts,
+            boundary_origins: &shared.boundary_origins,
+        });
+        let projected = project_function_taking(
+            shared.target,
+            shared.evidence,
+            shared.inputs.types,
+            geometry,
+            function,
+            shared.inputs.eliminate_invariants,
+            checks,
+            &mut self.dominance,
+        )?;
+        self.output
+            .abis
+            .push(super::close_function_abi(function, shared.inputs.types)?);
+        self.output.functions.push(projected);
+        Ok(())
+    }
+
+    /// Archive the retained target function for independent correspondence validation.
+    pub(crate) fn push_retained(
+        &mut self,
+        geometry: &crate::preparation::native_geometry::NativeGeometry<'_>,
+        function: &target_operations::TargetFunction,
     ) -> Result<(), LegalizationError> {
         self.output.uses.record(function);
         let shared = self.projection;
@@ -534,29 +912,16 @@ impl RangeProjector<'_> {
             interrupts: &shared.interrupts,
             boundary_origins: &shared.boundary_origins,
         });
-        let projected = if retain_original {
-            project_function_borrowed(
-                shared.target,
-                shared.evidence,
-                shared.inputs.types,
-                geometry,
-                function,
-                shared.inputs.eliminate_invariants,
-                checks,
-                &mut self.dominance,
-            )?
-        } else {
-            project_function_taking(
-                shared.target,
-                shared.evidence,
-                shared.inputs.types,
-                geometry,
-                function,
-                shared.inputs.eliminate_invariants,
-                checks,
-                &mut self.dominance,
-            )?
-        };
+        let projected = project_function_borrowed(
+            shared.target,
+            shared.evidence,
+            shared.inputs.types,
+            geometry,
+            function,
+            shared.inputs.eliminate_invariants,
+            checks,
+            &mut self.dominance,
+        )?;
         self.output
             .abis
             .push(super::close_function_abi(function, shared.inputs.types)?);

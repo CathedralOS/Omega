@@ -9,14 +9,14 @@ use target_operations::{TargetOperationMetadata, TargetStructuralContract};
 
 /// Per-function evidence shared by the block terminators and ordinary
 /// instructions. Each function owns one empty event slice.
-pub(super) struct InstructionContracts {
+pub(crate) struct InstructionContracts {
     machine: semantic_vocabulary::MachineId,
     empty_work: Arc<[optimization_unit::WorkSettlement]>,
     empty_ownership: Arc<[optimization_unit::OwnershipEvent]>,
 }
 
 impl InstructionContracts {
-    pub(super) fn new(machine: semantic_vocabulary::MachineId) -> Self {
+    pub(crate) fn new(machine: semantic_vocabulary::MachineId) -> Self {
         Self {
             machine,
             empty_work: Arc::from([]),
@@ -24,11 +24,11 @@ impl InstructionContracts {
         }
     }
 
-    pub(super) fn empty_work(&self) -> Arc<[optimization_unit::WorkSettlement]> {
+    pub(crate) fn empty_work(&self) -> Arc<[optimization_unit::WorkSettlement]> {
         Arc::clone(&self.empty_work)
     }
 
-    pub(super) fn metadata(
+    pub(crate) fn metadata(
         &self,
         node: &optimization_unit::OptimizationNodeMetadata,
     ) -> TargetOperationMetadata {
@@ -103,26 +103,24 @@ impl InstructionContracts {
     }
 }
 
-pub(super) fn retain_storage(
+pub(crate) fn build_structural_contract(
     source: &abstract_operations::AbstractFunction,
     optimized: &optimization_unit::PsiOptimizationFunction,
-    target: &mut target_operations::TargetFunction,
+    has_target_parameters: bool,
     mixed_abi: bool,
-) {
+) -> Option<TargetStructuralContract> {
     let has_storage = mixed_abi
-        || !target.graph.parameters.is_empty()
+        || has_target_parameters
         || !optimized.declared_places.is_empty()
         || !source.block_entry_claims.is_empty();
-    if has_storage {
-        target.structural_contract = Some(TargetStructuralContract {
-            parameters: std::sync::Arc::clone(&source.structural_parameters),
-            places: std::sync::Arc::clone(&optimized.structural_places),
-            entry_claims: std::sync::Arc::clone(&source.entry_claims),
-            block_entry_claims: std::sync::Arc::clone(&source.block_entry_claims),
-            published_service_ceiling: std::sync::Arc::clone(&source.published_service_ceiling),
-            result: source.result.structural().cloned(),
-        });
-    }
+    has_storage.then(|| TargetStructuralContract {
+        parameters: std::sync::Arc::clone(&source.structural_parameters),
+        places: std::sync::Arc::clone(&optimized.structural_places),
+        entry_claims: std::sync::Arc::clone(&source.entry_claims),
+        block_entry_claims: std::sync::Arc::clone(&source.block_entry_claims),
+        published_service_ceiling: std::sync::Arc::clone(&source.published_service_ceiling),
+        result: source.result.structural().cloned(),
+    })
 }
 
 #[cfg(test)]

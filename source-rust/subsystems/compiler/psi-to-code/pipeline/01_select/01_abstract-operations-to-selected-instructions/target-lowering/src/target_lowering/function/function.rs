@@ -16,7 +16,7 @@ use crate::target_lowering::structural_type_lookup::StructuralTypeLookup;
 use abstract_operations::AbstractFunction;
 use semantic_vocabulary::{BoundaryMachineId, MachineId, OperationId};
 use target::NativeTarget;
-use target_operations::{BoundarySettlementBinding, ScalarFunctionAbi, TargetFunction};
+use target_operations::{BoundarySettlementBinding, ScalarFunctionAbi};
 
 mod native_boundaries;
 
@@ -38,7 +38,7 @@ pub(super) fn lower_function(
     native_callbacks: &crate::target_lowering::coordination::native_callbacks::NativeCallbacksByOperation,
     installed_interrupts: Option<&provider_admission::AdmittedInstalledInterruptCohort>,
     allow_scalar_cleanup: bool,
-) -> Result<TargetFunction, LoweringError> {
+) -> Result<super::control_flow::LoweredPendingFunction, LoweringError> {
     if let Some((operation, boundary)) =
         native_boundaries::unsupported_scalar_call(optimized, settlements, selected_calls)
     {
@@ -50,7 +50,7 @@ pub(super) fn lower_function(
             },
         );
     }
-    super::control_flow::lower(
+    super::control_flow::lower_pending(
         function,
         optimized,
         scratch,

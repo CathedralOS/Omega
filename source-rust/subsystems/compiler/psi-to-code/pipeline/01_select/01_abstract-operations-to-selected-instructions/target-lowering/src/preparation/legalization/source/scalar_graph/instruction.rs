@@ -60,9 +60,19 @@ pub(crate) fn project_reference<'a>(
         .operation_result()
         .filter(|(defining, _)| *defining == operation)
         .ok_or(Error::custody())?;
-    let indices = crate::preparation::legalization::runtime_indices::retained_operands(
-        facts, machine, operation, indices,
-    )?;
+    let indices: std::sync::Arc<[legalized_operations::LegalizedRuntimeIndexOperand]> =
+        if indices.is_empty() {
+            thread_local! {
+                static EMPTY: std::sync::Arc<[legalized_operations::LegalizedRuntimeIndexOperand]> =
+                    std::sync::Arc::from([]);
+            }
+            EMPTY.with(std::sync::Arc::clone)
+        } else {
+            crate::preparation::legalization::runtime_indices::retained_operands(
+                facts, machine, operation, indices,
+            )?
+            .into()
+        };
     let shape = home.layout.shape();
     // Formation already owns its result contract and selector geometry.
     #[allow(
@@ -84,7 +94,7 @@ pub(crate) fn project_reference<'a>(
             LegalizedScalarInstructionKind::UpgradeMutability {
                 result: result.clone(),
                 source: source.clone(),
-                indices: indices.into(),
+                indices,
                 shape,
             }
         }
@@ -94,7 +104,7 @@ pub(crate) fn project_reference<'a>(
             result: result.clone(),
             source: source.clone(),
             storage: *storage,
-            indices: indices.into(),
+            indices,
             shape,
         },
         Target::EstablishAccessReference {
@@ -105,7 +115,7 @@ pub(crate) fn project_reference<'a>(
             result: result.clone(),
             source: source.clone(),
             correspondence: correspondence.clone(),
-            indices: indices.into(),
+            indices,
             shape,
         },
         _ => return Err(Error::custody()),
@@ -136,13 +146,21 @@ pub(crate) fn project_fixed_array<'a>(
         .operation_result()
         .filter(|(defining, _)| *defining == *psi_operation)
         .ok_or(Error::custody())?;
-    let indices = crate::preparation::legalization::runtime_indices::retained_operands(
-        facts,
-        machine,
-        *psi_operation,
-        indices,
-    )?
-    .into();
+    let indices = if indices.is_empty() {
+        thread_local! {
+            static EMPTY: std::sync::Arc<[legalized_operations::LegalizedRuntimeIndexOperand]> =
+                std::sync::Arc::from([]);
+        }
+        EMPTY.with(std::sync::Arc::clone)
+    } else {
+        crate::preparation::legalization::runtime_indices::retained_operands(
+            facts,
+            machine,
+            *psi_operation,
+            indices,
+        )?
+        .into()
+    };
     let accepted_fact = crate::preparation::legalization::obligations::retained_fact(
         facts,
         machine,
