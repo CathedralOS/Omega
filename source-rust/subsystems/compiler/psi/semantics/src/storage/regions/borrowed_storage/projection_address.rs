@@ -735,7 +735,8 @@ impl Projection {
     /// An exported element selector has lost its runtime coordinate, while its
     /// captured origin remains bounded by the enclosing array or view and any
     /// trailing inline field or case selection stays exact.
-    pub(crate) fn captured_element_bound_path(
+    /// The result bounds all possible elements, not their individual addresses.
+    pub fn captured_element_bound_path(
         &self,
         position_exists: impl FnMut(Position) -> bool,
     ) -> Option<Vec<terminal_psi::ReferenceOriginProjection>> {

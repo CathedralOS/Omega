@@ -244,6 +244,25 @@ pub struct AccessRamCorrespondence {
     pub fields: Vec<AccessRamFieldCorrespondence>,
 }
 
+impl AccessRamCorrespondence {
+    /// A checked representation view can present a scalar as an ordinary
+    /// record. Only an identity codec covering the entire cell preserves
+    /// the scalar's access width and encoding.
+    pub fn whole_scalar(&self) -> Option<semantic_vocabulary::ScalarType> {
+        let [field] = self.fields.as_slice() else {
+            return None;
+        };
+        let AccessRamFieldCodec::Scalar { logical, stored } = field.codec else {
+            return None;
+        };
+        (field.byte_offset == 0
+            && logical == stored
+            && self.source_byte_length != 0
+            && self.source_byte_length.checked_mul(8)? == u64::from(field.transfer_width_bits))
+        .then_some(stored)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AccessorValue {
     Scalar(semantic_vocabulary::ScalarType),

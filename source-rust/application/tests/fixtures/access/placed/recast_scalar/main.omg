@@ -1,0 +1,134 @@
+use {omega}/language/core/memory/access.omg;
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg;
+
+data ByteCell {
+    value: u8;
+}
+domain ByteCell::Observable access WipeAccess;
+data WipeStorage = |layout|::LayoutStorage<ByteCell, ByteLayout>;
+
+ByteLayout satisfies |layout|::Layout<ByteCell> {
+    machine plan(
+        schema: |layout|::Schema,
+        target: |layout|::LayoutTarget
+    ) -> |layout|::LayoutPlan
+        reaches none
+    {
+        mutable entries: [|layout|::FieldEntry; 64];
+        entries[0] = |layout|::FieldEntry {
+            key: schema.fields[0].key,
+            representation: |layout|::FieldPlan::At { offset: 0 }
+        };
+        |layout|::LayoutPlan {
+            entries: entries,
+            entry_count: 1,
+            size_fixed: 1,
+            size_is_dynamic: false,
+            align: 1
+        }
+    }
+}
+
+WipeAccess satisfies |layout|::AccessPolicy {
+    machine plan(
+        schema: |reflect|::TypeSchema
+    ) -> |layout|::AccessPlan
+        reaches none
+    {
+        mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
+        |access|::observe(
+            @mutable plan,
+            |reflect|::field(ByteCell::value),
+            |layout|::FieldAccess::External {
+                read: |layout|::ExternalRead::None,
+                write: true,
+                exposure: |layout|::Exposure::Exported
+            }
+        );
+        plan
+    }
+}
+
+machine erase_byte(
+    target: @mutable u8
+)
+    reaches none
+{
+    write_cell(target as @mutable ByteCell);
+}
+
+machine write_cell(
+    cell: @mutable ByteCell
+)
+    reaches none
+{
+    let view: @mutable WipeStorage in ByteCell::Observable = |access|::view_mut::<ByteCell, WipeStorage in ByteCell::Observable>(cell);
+    |layout|::write::<|layout|::Accessor<u8>, u8>(@mutable view.value, 0u8);
+}
+
+machine erase_inline(
+    target: @mutable u8
+)
+    reaches none
+{
+    let cell: @mutable ByteCell = target as @mutable ByteCell;
+    let view: @mutable WipeStorage in ByteCell::Observable = |access|::view_mut::<ByteCell, WipeStorage in ByteCell::Observable>(cell);
+    |layout|::write::<|layout|::Accessor<u8>, u8>(@mutable view.value, 0u8);
+}
+
+machine wipe(
+    bytes: @mutable [u8]
+)
+    reaches none
+{
+    let length: u64 = bytes.length;
+    wipe_remaining(bytes, length)
+}
+
+machine wipe_remaining(
+    bytes: @mutable [u8],
+    remaining: u64
+)
+    requires remaining <= bytes.length
+    reaches none
+    terminates by remaining
+{
+    transition remaining > 0u64 {
+        false -> {},
+        true -> wipe_last(bytes, remaining)
+    }
+
+    machine wipe_last(
+        bytes: @mutable [u8],
+        remaining: u64
+    )
+        requires remaining > 0u64
+        requires remaining <= bytes.length
+        reaches none
+        terminates by remaining
+    {
+        let index: u64 = remaining - 1u64;
+        erase_byte(@mutable bytes[index]);
+        wipe_remaining(bytes, index)
+    }
+}
+
+machine main()
+    reaches none
+    crashes? Trap
+{
+    mutable buffer: [u8; 5] = [71u8, 1u8, 2u8, 255u8, 85u8];
+    mutable single: u8 = 123u8;
+    mutable direct: u8 = 45u8;
+    erase_inline(@mutable direct);
+    erase_byte(@mutable single);
+    wipe(@mutable buffer[2u64..2u64]);
+    wipe(@mutable buffer[1u64..4u64]);
+    transition direct == 0u8 && single == 0u8 && buffer[0] == 71u8 && buffer[1] == 0u8 && buffer[2] == 0u8 && buffer[3] == 0u8 && buffer[4] == 85u8 {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}

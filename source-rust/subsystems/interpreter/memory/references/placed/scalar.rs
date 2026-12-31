@@ -111,7 +111,14 @@ impl TerminalExecution<'_> {
                     .iter()
                     .find(|field| field.id == source.source_field)
                     .ok_or(malformed())?;
-                let storage = if !ram.projection.is_empty() {
+                let storage = if let AccessRamHome::Scalar(home) = home {
+                    if !ram.projection.is_empty()
+                        || home.scalar != selected_projection.logical_scalar
+                    {
+                        return Err(malformed());
+                    }
+                    home.storage.clone()
+                } else if !ram.projection.is_empty() {
                     let AccessRamHome::Frame {
                         depth,
                         machine,

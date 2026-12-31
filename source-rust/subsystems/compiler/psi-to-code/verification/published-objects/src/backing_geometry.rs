@@ -1740,9 +1740,16 @@ impl<'a> BackingGeometry<'a> {
             .get(&source.place)
             .ok_or("formation source has no retained declaration")?;
         let types = self.abstracted.structural_types.as_slice();
-        let locations = fixed_runtime_index_alternatives(types, source.place, root, &source.path)
+        // A final dereference selects the storage described by this
+        // reference. Query the descriptor itself, not a descriptor nested
+        // inside the presented record.
+        let path = source
+            .path
+            .strip_suffix(&[terminal_psi::StructuralPathSegment::Referent])
+            .unwrap_or(&source.path);
+        let locations = fixed_runtime_index_alternatives(types, source.place, root, path)
             .or_else(|| {
-                descriptor_location(types, source.place, root, &source.path, None)
+                descriptor_location(types, source.place, root, path, None)
                     .map(|location| vec![location])
             })
             .ok_or("formation source has no exact storage locations")?;
@@ -1852,24 +1859,65 @@ impl<'a> BackingGeometry<'a> {
         else {
             return Err("incoming contents did not resolve to an actual backing");
         };
-        if !projection.exact
-            || projection.indirect
-            || projection.window.is_some()
-            || projection.captured_at.is_some()
-        {
-            return Err("backing projection has no exact physical address");
-        }
         let root = *current
             .place_types
             .get(&source)
             .ok_or("allocation origin has no retained root declaration")?;
         let types = self.abstracted.structural_types.as_slice();
-        let (_, tip) =
-            terminal_semantics::canonical_static_projection(types.iter(), root, &projection.path)
-                .ok_or("allocation projection has no exact schema endpoint")?;
-        let region =
-            terminal_semantics::reference_storage_region(types.iter(), root, &projection.path)
-                .ok_or("allocation projection has no complete byte region")?;
+        let steps = projection
+            .captured_element_bound_path(|position| current.flow.get(&position).is_some())
+            .ok_or("backing projection has no bounded physical address")?;
+        // The checked selector lies in the supplying array. Bound the first and
+        // last possible locations and check the stride at each variable index.
+        // All positions have the same schema, including a final checked recast.
+        let mut path = Vec::with_capacity(steps.len());
+        let mut last = Vec::with_capacity(steps.len());
+        let modulus = required.required_base.modulus();
+        for step in steps {
+            use terminal_psi::{ReferenceOriginProjection, StructuralPathSegment};
+            match step {
+                ReferenceOriginProjection::Exact(segment) => {
+                    path.push(segment.clone());
+                    last.push(segment);
+                }
+                ReferenceOriginProjection::Element => {
+                    let array =
+                        terminal_semantics::runtime_structural_path_tip(types.iter(), root, &path)
+                            .ok_or("indexed backing has no array declaration")?;
+                    let terminal_psi::StructuralTypeShape::FixedArray { length, .. } = &array.shape
+                    else {
+                        return Err("indexed backing is not a fixed allocation");
+                    };
+                    let end = length
+                        .literal()
+                        .and_then(|length| length.checked_sub(1))
+                        .ok_or("indexed backing has no possible elements")?;
+                    path.push(StructuralPathSegment::FixedIndex(0));
+                    last.push(StructuralPathSegment::FixedIndex(end));
+                    if end > 0 && modulus > 1 {
+                        let offset = |path: &[_]| {
+                            terminal_semantics::reference_storage_region(types.iter(), root, path)
+                                .map(|region| region.byte_offset)
+                                .ok_or("indexed backing lacks a stride")
+                        };
+                        let first = offset(&path)?;
+                        path.pop();
+                        path.push(StructuralPathSegment::FixedIndex(1));
+                        if offset(&path)? % modulus != first % modulus {
+                            return Err("element stride violates placed base congruence");
+                        }
+                        path.pop();
+                        path.push(StructuralPathSegment::FixedIndex(0));
+                    }
+                }
+            }
+        }
+        let tip = terminal_semantics::runtime_structural_path_tip(types.iter(), root, &path)
+            .ok_or("allocation projection has no exact schema endpoint")?;
+        let region = terminal_semantics::reference_storage_region(types.iter(), root, &path)
+            .ok_or("allocation projection has no complete byte region")?;
+        let final_region = terminal_semantics::reference_storage_region(types.iter(), root, &last)
+            .ok_or("allocation projection has no complete final byte region")?;
         let mut allocations = self
             .selected
             .function(machine)
@@ -1883,14 +1931,25 @@ impl<'a> BackingGeometry<'a> {
         // Base congruence holds across arbitrary stack frame placements only when
         // the slot's alignment is a multiple of `modulus` and the field offset hits
         // the required residue modulo `modulus`.
-        let modulus = required.required_base.modulus();
-        if tip.id == required.schema
+        // Descriptor substitution retains storage coordinates, while the
+        // formation has already checked the presented record schema. A recast
+        // scalar must also be an exact match for the physical transfer.
+        let compatible = tip.id == required.schema
+            || matches!(
+                tip.shape,
+                terminal_psi::StructuralTypeShape::PrimitiveScalar(scalar)
+                    if required.whole_scalar() == Some(scalar)
+                        && !region.scalar.is_some_and(|field| field.stored_scalar != scalar || field.logical_scalar != scalar)
+            );
+        if compatible
             && region.byte_length == required.source_byte_length
             && u64::from(allocation.alignment) % modulus == 0
             && region.byte_offset % modulus == required.required_base.residue()
-            && region
+            && final_region.byte_length == region.byte_length
+            && final_region.byte_offset >= region.byte_offset
+            && final_region
                 .byte_offset
-                .checked_add(region.byte_length)
+                .checked_add(final_region.byte_length)
                 .is_some_and(|end| end <= u64::from(allocation.byte_size))
         {
             Ok(())
