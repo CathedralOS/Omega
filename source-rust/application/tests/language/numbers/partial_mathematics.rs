@@ -1174,3 +1174,48 @@ public machine bad(value: u64) -> u64 {
     let (output, report) = invoke(BAD_EXECUTABLE_CALL, &["--check"]);
     assert_eq!(output.status.code(), Some(1), "{report}");
 }
+
+#[test]
+fn mathematical_higher_order_alias_application_checks_and_rejects_non_functions() {
+    const POSITIVE_SOURCE: &str = r#"use {omega}/language/core/proof/foundation.omg as proof;
+
+public let Universal<Carrier: |proof|::Type<0>>(
+    Claim: Carrier -> |proof|::Strict<0>
+): |proof|::Strict<0> =
+    (value: Carrier) -> Claim(value);
+
+public let identity_prop<Claim: |proof|::Strict<0>>(evidence: Claim): Claim = evidence;
+
+public let apply_eliminated_universal<Carrier: |proof|::Type<0>>(
+    Claim: Carrier -> |proof|::Strict<0>,
+    evidence: Universal<Carrier>(Claim),
+    value: Carrier
+): Claim(value) =
+    identity_prop::<Universal::<Carrier>(Claim)>(evidence)(value);
+"#;
+
+    for flags in [&["--check"][..], &["--check", "--verify"]] {
+        let (output, report) = invoke(POSITIVE_SOURCE, flags);
+        assert!(output.status.success(), "{report}");
+    }
+
+    // Negative: Applying a non-function returned from a polymorphic mathematical
+    // definition must still fail closed in the Stage 06 proof kernel.
+    const NEGATIVE_SOURCE: &str = r#"use {omega}/language/core/proof/foundation.omg as proof;
+
+public let identity_value<Carrier: |proof|::Type<0>>(value: Carrier): Carrier = value;
+
+public let bad_apply<Carrier: |proof|::Type<0>>(
+    first: Carrier,
+    second: Carrier
+): Carrier =
+    identity_value::<Carrier>(first)(second);
+"#;
+
+    let (output, report) = invoke(NEGATIVE_SOURCE, &["--check", "--verify"]);
+    assert_eq!(output.status.code(), Some(1), "{report}");
+    assert!(
+        report.contains("NotAFunction"),
+        "expected Stage 06 proof kernel NotAFunction refusal, got:\n{report}"
+    );
+}

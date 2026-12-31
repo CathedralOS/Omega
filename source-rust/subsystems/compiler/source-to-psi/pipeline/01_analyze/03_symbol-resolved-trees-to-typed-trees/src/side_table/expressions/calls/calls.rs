@@ -1861,6 +1861,18 @@ impl<'input> SideTableTyper<'input> {
             return None;
         };
         if signature_row.kind != TypeKind::Machine {
+            if self.in_mathematical_definition
+                && receiver.is_none()
+                && matches!(
+                    signature_row.kind,
+                    TypeKind::Unit | TypeKind::Bool | TypeKind::GenericParam
+                )
+            {
+                for &argument_handle in argument_handles {
+                    let _ = self.type_expression(argument_handle, None);
+                }
+                return Some(TypeId::UNIT);
+            }
             self.record_refusal(
                 TypeRefusalKind::NotCallable,
                 span,
@@ -1886,7 +1898,21 @@ impl<'input> SideTableTyper<'input> {
         let partial_mathematical_arrow = self.in_mathematical_definition
             && receiver.is_none()
             && total_supplied < parameter_count;
-        if total_supplied != parameter_count && !partial_mathematical_arrow {
+        let overapplied_mathematical_arrow = self.in_mathematical_definition
+            && receiver.is_none()
+            && total_supplied > parameter_count
+            && TypeId::new(signature_row.data_third).is_some_and(|ret| {
+                matches!(
+                    self.typed
+                        .type_pool
+                        .kind(self.typed.type_pool.peel_references(ret)),
+                    Some(TypeKind::Unit | TypeKind::Bool | TypeKind::GenericParam)
+                )
+            });
+        if total_supplied != parameter_count
+            && !partial_mathematical_arrow
+            && !overapplied_mathematical_arrow
+        {
             self.record_refusal(
                 TypeRefusalKind::ArityMismatch,
                 span,
@@ -2061,6 +2087,9 @@ impl<'input> SideTableTyper<'input> {
                     .type_pool
                     .intern_machine(&remaining, substituted_return),
             );
+        }
+        if overapplied_mathematical_arrow {
+            return Some(TypeId::UNIT);
         }
         Some(substituted_return)
     }

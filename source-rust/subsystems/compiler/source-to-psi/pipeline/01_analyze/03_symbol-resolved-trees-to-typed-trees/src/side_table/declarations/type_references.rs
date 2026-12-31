@@ -8,8 +8,14 @@ impl<'input> SideTableTyper<'input> {
     pub(super) fn is_type_witness_type(&self, type_id: TypeId) -> bool {
         self.typed.type_pool.row(type_id).is_some_and(|row| {
             matches!(row.kind, TypeKind::Data | TypeKind::GenericInstance)
-                && self.resolved.intrinsic(row.data_first)
-                    == Some(IntrinsicDeclaration::TypeWitness)
+                && matches!(
+                    self.resolved.intrinsic(row.data_first),
+                    Some(
+                        IntrinsicDeclaration::TypeWitness
+                            | IntrinsicDeclaration::Strict
+                            | IntrinsicDeclaration::Proposition
+                    )
+                )
         })
     }
 
@@ -1368,6 +1374,8 @@ impl<'input> SideTableTyper<'input> {
                         format!("the static argument crashes with {cause:?}"),
                     );
                     None
+                } else if self.in_mathematical_definition {
+                    expression_type.or(Some(TypeId::UNIT))
                 } else {
                     Some(TypeId::U64)
                 }

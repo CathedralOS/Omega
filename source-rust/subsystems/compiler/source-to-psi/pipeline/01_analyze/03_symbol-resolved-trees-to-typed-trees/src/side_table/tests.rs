@@ -6474,3 +6474,24 @@ fn parallel_body_determinism_twins() {
         );
     }
 }
+
+#[test]
+fn math_higher_order_alias_call_typing() {
+    let source = "
+        let Universal<Carrier>(Claim: Carrier -> bool8): bool8 = (value: Carrier) -> Claim(value);
+        let identity_prop<Claim>(evidence: Claim): Claim = evidence;
+        let apply_eliminated_universal<Carrier>(
+            Claim: Carrier -> bool8,
+            evidence: Universal<Carrier>(Claim),
+            value: Carrier
+        ): Claim(value) =
+            identity_prop::<Universal::<Carrier>(Claim)>(evidence)(value);
+    ";
+    let program = parse_resolve_and_type(source);
+    assert!(
+        program.typed.is_ok(),
+        "refusals: {:?}\nmessages: {:?}",
+        program.typed.type_refusals,
+        program.typing_diagnostics()
+    );
+}
