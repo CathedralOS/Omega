@@ -190,6 +190,7 @@ impl<Name> FieldDeclaration<Name> {
             field_type: self.field_type,
             field_type_ref: self.field_type_ref,
             is_mathematical_evidence: self.is_mathematical_evidence,
+            is_erased: self.is_erased,
         }
     }
 }
@@ -210,6 +211,7 @@ impl<Name> VariantDeclaration<Name> {
                     field_type_ref: field.field_type_ref,
                     field_index: field.field_index,
                     field_type: field.field_type,
+                    is_erased: field.is_erased,
                 })
                 .collect(),
         }

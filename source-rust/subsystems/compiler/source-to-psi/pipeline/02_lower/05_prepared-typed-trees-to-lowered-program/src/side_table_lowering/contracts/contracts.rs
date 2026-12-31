@@ -1559,6 +1559,12 @@ pub(super) fn collect_contract_layout_queries(
                             }
                         }
                     }
+                    Some(ValueType::Scalar(ScalarType::UnsizedBoolean, _)) => {
+                        return Err(Unserved::Type(
+                            "unsized `bool` has no storage size or alignment; use an explicit sized Boolean such as `bool8` or `bool1`",
+                        )
+                        .at_machine(machine_id));
+                    }
                     Some(ValueType::Scalar(scalar_type, _)) => {
                         let subject = mutable_context.intern_scalar_element_record(
                             scalar_type,

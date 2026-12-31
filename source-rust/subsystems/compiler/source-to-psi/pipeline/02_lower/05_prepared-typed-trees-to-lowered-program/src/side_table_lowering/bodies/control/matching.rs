@@ -1626,6 +1626,10 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     ))
                 } else {
                     let right_operand = self.lower_expression(pattern_expr)?;
+                    let condition_scalar = match subject_expression.result {
+                        Some(ValueType::Scalar(scalar, _)) if scalar.is_boolean() => scalar,
+                        _ => ScalarType::UnsizedBoolean,
+                    };
                     Ok((
                         Vec::new(),
                         Some(Expression::new(
@@ -1635,9 +1639,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                 left: std::sync::Arc::new(subject_expression.clone()),
                                 right: std::sync::Arc::new(right_operand),
                             },
-                            Some(ValueType::plain(ScalarType::BooleanBits(
-                                semantic_vocabulary::BooleanWidth::BYTE,
-                            ))),
+                            Some(ValueType::plain(condition_scalar)),
                             arm_origin,
                         )),
                     ))

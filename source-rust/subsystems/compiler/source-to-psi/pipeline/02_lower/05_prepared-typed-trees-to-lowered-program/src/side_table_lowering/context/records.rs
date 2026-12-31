@@ -1773,8 +1773,7 @@ impl<'a> SideTableContext<'a> {
         if !matches!(
             value_type,
             ValueType::Scalar(
-                ScalarType::Integer(_)
-                    | ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+                ScalarType::Integer(_) | ScalarType::UnsizedBoolean | ScalarType::BooleanBits(_),
                 Qualification::NONE
             )
         ) {
@@ -2167,6 +2166,12 @@ impl<'a> SideTableContext<'a> {
         field_type: TypeId,
         lowered: ValueType,
     ) -> Checked<ValueType> {
+        if matches!(lowered, ValueType::Scalar(ScalarType::UnsizedBoolean, _)) {
+            return Err(Unserved::Type(
+                "stored field cannot use unsized `bool` (no observable storage layout); use an explicit sized Boolean such as `bool8` or `bool1`",
+            )
+            .at_machine(machine));
+        }
         // A projected field needs its own persistent byte contract. A
         // standalone cast instead carries its predicate on the arrival edge.
         if let ValueType::Record(carrier, mut qualification, regions) = lowered

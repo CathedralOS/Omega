@@ -1021,6 +1021,8 @@ public machine test_fixed_array_literals_use_their_declared_extent()
     let name: u32 = |resolved_table|::intern_name(@mutable resolved.names, "Flags");
     let symbol: u32 = insert_root_symbol(@mutable resolved, |resolved_table|::KIND_CONSTANT, name, true, 0, 0, 5);
     let boolean_name: u32 = |resolved_table|::lookup_name_id(@resolved.names, "bool");
+    let bool8_name: u32 = |resolved_table|::intern_name(@mutable resolved.names, "bool8");
+    let bool8_symbol: u32 = insert_root_symbol(@mutable resolved, |resolved_table|::KIND_BUILTIN_TYPE, bool8_name, true, 0, 0, 0);
     |resolved_table|::type_syms_set(
         @mutable resolved,
         0,
@@ -1055,8 +1057,15 @@ public machine test_fixed_array_literals_use_their_declared_extent()
     reset_typed_page(@resolved, @mutable typed);
     |fixtures|::prepare(@mutable tables.spellings, "Flags");
     |typer|::type_const_declaration(@tables, @resolved, declaration, symbol, @mutable typed);
+    require_ok(!|typed_table|::is_ok(@typed));
+
+    |resolved_table|::type_syms_set(@mutable resolved, 0, bool8_symbol);
+    reset_typed_page(@resolved, @mutable typed);
+    |fixtures|::prepare(@mutable tables.spellings, "Flags");
+    |typer|::type_const_declaration(@tables, @resolved, declaration, symbol, @mutable typed);
+    let bool8_type: u32 = |typed_table|::type_ref_types_get(@typed, 0);
     require_ok(|typed_table|::is_ok(@typed) && |typed_table|::expr_types_get(@typed, 2) == |typed_table|::type_ref_types_get(@typed, 1));
-    require_ok(|typed_table|::type_data_a(@typed.pool, |typed_table|::expr_types_get(@typed, 2)) == |typed_table|::TYPE_BOOL);
+    require_ok(|typed_table|::type_data_a(@typed.pool, |typed_table|::expr_types_get(@typed, 2)) == bool8_type);
 
     |types|::tref_nodes_set(
         @mutable tables.type_references,
@@ -1107,9 +1116,10 @@ public machine test_fixed_array_literals_use_their_declared_extent()
     _ = |typed_table|::ensure_type_args(@mutable typed.pool, 64u64);
     |fixtures|::prepare(@mutable tables.spellings, "Flags");
     |typer|::type_const_declaration(@tables, @resolved, wide, symbol, @mutable typed);
+    let wide_bool8_type: u32 = |typed_table|::type_ref_types_get(@typed, 0);
     require_ok(|typed_table|::is_ok(@typed) && |typed_table|::expr_types_get(@typed, 1024) == |typed_table|::type_ref_types_get(@typed, 1));
     require_ok(typed.metrics.typed_expressions == 1025);
-    require_ok(|typed_table|::expr_types_get(@typed, 0) == |typed_table|::TYPE_BOOL && |typed_table|::expr_types_get(@typed, 1023) == |typed_table|::TYPE_BOOL);
+    require_ok(|typed_table|::expr_types_get(@typed, 0) == wide_bool8_type && |typed_table|::expr_types_get(@typed, 1023) == wide_bool8_type);
     tables.expressions.handle_count = 1023;
     |type_declarations|::init_typed_side_table(@resolved, @mutable typed);
     |typed_table|::begin_page(@mutable typed, 1040u64, |resolved_table|::syntax_extent(64u64, 256u64, 256u64, 64u64));
@@ -12492,12 +12502,38 @@ public machine test_view_recast_write_mutable_and_bool8_twins()
     require_ok(|compatibility|::view_recast_admitted(@typed.pool, cast_mut, ref_mut_u8, bool8_type));
     require_ok(|compatibility|::view_recast_admitted(@typed.pool, cast_write, ref_write_u8, bool8_type));
 
-    // Negative scalar & bool8 recasts fail closed.
+    // Negative scalar, unsized bool, & bool8 recasts fail closed.
+    let ref_shared_bool: u32 = |typed_table|::intern_type(
+        @mutable typed.pool,
+        |typed_table|::TY_KIND_REFERENCE,
+        |typed_table|::TYPE_BOOL,
+        |typed_table|::REF_ACCESS_SHARED,
+        0u32
+    );
+    let slice_u8: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_SLICE, |typed_table|::TYPE_U8, 0u32, 0u32);
+    let ref_shared_slice_u8: u32 = |typed_table|::intern_type(
+        @mutable typed.pool,
+        |typed_table|::TY_KIND_REFERENCE,
+        slice_u8,
+        |typed_table|::REF_ACCESS_SHARED,
+        0u32
+    );
+    let slice_bool: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_SLICE, |typed_table|::TYPE_BOOL, 0u32, 0u32);
+    let array_bool: u32 = |typed_table|::intern_array(@mutable typed.pool, |typed_table|::TYPE_BOOL, |typed_table|::FixedArrayLength::Literal { value: 2u64 });
     require_ok(!|compatibility|::view_recast_admitted(@typed.pool, cast_mut, ref_shared_i32, |typed_table|::TYPE_U32));
     require_ok(!|compatibility|::view_recast_admitted(@typed.pool, cast_shared, ref_shared_u16, bool8_type));
     require_ok(!|compatibility|::view_recast_admitted(@typed.pool, cast_shared, ref_shared_u8, |typed_table|::TYPE_BOOL));
+    require_ok(!|compatibility|::view_recast_admitted(@typed.pool, cast_shared, ref_shared_bool, |typed_table|::TYPE_U8));
+    require_ok(!|compatibility|::view_recast_admitted(@typed.pool, cast_shared, ref_shared_bool, slice_u8));
+    require_ok(!|compatibility|::view_recast_admitted(@typed.pool, cast_shared, ref_shared_slice_u8, slice_bool));
+    require_ok(!|compatibility|::view_recast_admitted(@typed.pool, cast_shared, ref_shared_slice_u8, array_bool));
     require_ok(!|compatibility|::view_recast_admitted(@typed.pool, cast_domain_qualified, ref_shared_u8, bool8_type));
     require_ok(!|compatibility|::view_recast_admitted(@typed.pool, cast_shared, ref_write_u8, bool8_type));
+    require_ok(|type_declarations|::stored_type_is_unsized_bool(@typed.pool, |typed_table|::TYPE_BOOL, 16u64));
+    require_ok(|type_declarations|::stored_type_is_unsized_bool(@typed.pool, slice_bool, 16u64));
+    require_ok(|type_declarations|::stored_type_is_unsized_bool(@typed.pool, array_bool, 16u64));
+    require_ok(!|type_declarations|::stored_type_is_unsized_bool(@typed.pool, bool8_type, 16u64));
+    require_ok(!|type_declarations|::stored_type_is_unsized_bool(@typed.pool, slice_u8, 16u64));
 
     |typed_table|::typed_syntax_side_table_release(move typed);
     |trees|::syntax_tree_tables_release(move tables);

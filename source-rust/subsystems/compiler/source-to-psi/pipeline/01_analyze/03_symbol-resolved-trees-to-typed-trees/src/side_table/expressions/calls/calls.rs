@@ -1316,6 +1316,24 @@ impl<'input> SideTableTyper<'input> {
                     route.map(|route| route.kind),
                     Some(CallRouteKind::DataLayout(_))
                 ) {
+                    for &arg in argument_handles {
+                        if let Some(arg_slot) = self.dense_index.expression_slot(arg)
+                            && let Some(arg_type) = self.typed.expression_type(arg_slot)
+                        {
+                            let referent = self.typed.type_pool.peel_references(arg_type);
+                            if let Some(detail) = self.stored_unsized_bool_detail(referent, 0) {
+                                self.record_diagnostic(
+                                    TypeRefusalKind::ContractMismatch,
+                                    span,
+                                    None,
+                                    Some(arg_type),
+                                    format!(
+                                        "{detail} has no storage size or alignment; use an explicit sized Boolean such as `bool8` or `bool1`"
+                                    ),
+                                );
+                            }
+                        }
+                    }
                     let arguments = if call.machine_arguments.is_empty()
                         && call.callee.is_valid()
                         && let ExpressionNode::Name {
@@ -1328,29 +1346,37 @@ impl<'input> SideTableTyper<'input> {
                         &call.machine_arguments[..]
                     };
                     for (ordinal, argument) in arguments.iter().enumerate() {
-                        if argument.type_reference.is_valid() {
-                            if let Some(ty) =
-                                self.lower_type_reference(argument.type_reference, span)
-                            {
-                                self.reject_unsized_boolean_storage(
-                                    ty,
-                                    "layout query (`size_of` / `align_of`)",
-                                    span,
-                                );
-                            }
+                        let lowered_operand = if argument.type_reference.is_valid() {
+                            self.lower_type_reference(argument.type_reference, span)
                         } else if let Some(ty) = self.lower_static_machine_argument(argument, span)
                         {
-                            self.reject_unsized_boolean_storage(
-                                ty,
-                                "layout query (`size_of` / `align_of`)",
-                                span,
-                            );
                             if let Some(slot) = call_slot {
                                 self.write_applied_call_argument(slot, ordinal as u32, ty);
                             }
                             if let Some(slot) = self.dense_index.expression_slot(call.callee) {
                                 self.write_expression_type(slot, ty);
                             }
+                            Some(ty)
+                        } else {
+                            None
+                        };
+                        if let Some(operand_type) = lowered_operand
+                            && !self.reject_unsized_boolean_storage(
+                                operand_type,
+                                "layout query (`size_of` / `align_of`)",
+                                span,
+                            )
+                            && let Some(detail) = self.stored_unsized_bool_detail(operand_type, 0)
+                        {
+                            self.record_diagnostic(
+                                TypeRefusalKind::ContractMismatch,
+                                span,
+                                None,
+                                Some(operand_type),
+                                format!(
+                                    "{detail} has no storage size or alignment; use an explicit sized Boolean such as `bool8` or `bool1`"
+                                ),
+                            );
                         }
                     }
                     return Some(TypeId::U64);

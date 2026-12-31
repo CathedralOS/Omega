@@ -1558,14 +1558,17 @@ impl Lowering<'_> {
                 }
                 (Selector::Value(pattern), Some((tested, subject_type))) => {
                     let expected = continuing!(self.scalar(pattern));
+                    let condition_type = if subject_type.is_boolean() {
+                        subject_type
+                    } else {
+                        ScalarType::UnsizedBoolean
+                    };
                     let Value::Scalar(condition) = self.strict(
                         Strict::Equal,
                         subject_type,
                         tested,
                         expected,
-                        Some(ScalarType::BooleanBits(
-                            semantic_vocabulary::BooleanWidth::BYTE,
-                        )),
+                        Some(condition_type),
                         pattern.source,
                     )?
                     else {
@@ -2202,37 +2205,15 @@ impl Lowering<'_> {
     }
 
     /// Lowers a fresh plain Boolean expression (`Boolean`, `Not`, `ShortCircuit`,
-    /// or scalar comparison) directly at `carrier` so short-circuit joins preserve
-    /// exact operand identities without inserting double-negation wrappers.
+    /// scalar comparison, or `Block`/`Match` returning fresh plain Booleans)
+    /// directly at `carrier` so short-circuit joins preserve exact operand
+    /// identities without inserting double-negation wrappers.
     pub(super) fn scalar_fresh_boolean_as(
         &mut self,
         expression: &Expression,
         carrier: ScalarType,
     ) -> Evaluation<ValueId> {
-        let is_plain_boolean = expression.result.is_some_and(|ty| {
-            ty.scalar()
-                .is_some_and(|scalar| scalar.is_boolean() && ty == ValueType::plain(scalar))
-        });
-        let is_fresh_boolean = match &expression.kind {
-            ExpressionKind::Boolean(_)
-            | ExpressionKind::Not(_)
-            | ExpressionKind::ShortCircuit { .. }
-            | ExpressionKind::IsCase { .. }
-            | ExpressionKind::ByteSequencePredicate { .. }
-            | ExpressionKind::CpuSupports(_) => true,
-            ExpressionKind::Strict {
-                operation,
-                policy: None,
-                ..
-            } => operation.is_comparison(),
-            _ => false,
-        };
-        if is_plain_boolean
-            && expression.result != Some(ValueType::plain(carrier))
-            && is_fresh_boolean
-        {
-            let mut relabeled = expression.clone();
-            relabeled.result = Some(ValueType::plain(carrier));
+        if let Some(relabeled) = relabel_fresh_boolean(expression, carrier) {
             return self.scalar(&relabeled);
         }
         self.scalar(expression)
@@ -2461,4 +2442,88 @@ struct Arrivals {
     temporaries: Vec<(PlaceId, SourceOrigin)>, // Computed match-subject roots retired innermost-first before jumping.
     values: Vec<(BlockId, ProgramPoint, Value)>,
     ended: Option<SourceOrigin>, // Source of the last non-returning arm, used if no arm continues.
+}
+
+fn relabel_fresh_boolean(expression: &Expression, carrier: ScalarType) -> Option<Expression> {
+    let target = ValueType::plain(carrier);
+    let is_plain_boolean = expression.result.is_some_and(|ty| {
+        ty.scalar()
+            .is_some_and(|scalar| scalar.is_boolean() && ty == ValueType::plain(scalar))
+    });
+    if !is_plain_boolean {
+        return None;
+    }
+    if expression.result == Some(target) {
+        return Some(expression.clone());
+    }
+    match &expression.kind {
+        ExpressionKind::Boolean(_)
+        | ExpressionKind::Not(_)
+        | ExpressionKind::ShortCircuit { .. }
+        | ExpressionKind::IsCase { .. }
+        | ExpressionKind::ByteSequencePredicate { .. }
+        | ExpressionKind::CpuSupports(_) => {
+            let mut relabeled = expression.clone();
+            relabeled.result = Some(target);
+            Some(relabeled)
+        }
+        ExpressionKind::Strict {
+            operation,
+            policy: None,
+            ..
+        } if operation.is_comparison() => {
+            let mut relabeled = expression.clone();
+            relabeled.result = Some(target);
+            Some(relabeled)
+        }
+        ExpressionKind::Block {
+            statements,
+            value: Some(tail),
+        } => {
+            let new_tail = relabel_fresh_boolean(tail, carrier)?;
+            Some(Expression::new(
+                ExpressionKind::Block {
+                    statements: statements.clone(),
+                    value: Some(std::sync::Arc::new(new_tail)),
+                },
+                Some(target),
+                expression.source,
+            ))
+        }
+        ExpressionKind::Match {
+            subjects,
+            arms,
+            default,
+        } => {
+            let mut relabeled_arms = Vec::with_capacity(arms.len());
+            for (selector, arm_value) in arms.iter() {
+                if arm_value.result.is_none() {
+                    relabeled_arms.push((selector.clone(), arm_value.clone()));
+                } else {
+                    relabeled_arms
+                        .push((selector.clone(), relabel_fresh_boolean(arm_value, carrier)?));
+                }
+            }
+            let relabeled_default = match default {
+                None => None,
+                Some(default_value) if default_value.result.is_none() => {
+                    Some(default_value.clone())
+                }
+                Some(default_value) => Some(std::sync::Arc::new(relabel_fresh_boolean(
+                    default_value,
+                    carrier,
+                )?)),
+            };
+            Some(Expression::new(
+                ExpressionKind::Match {
+                    subjects: subjects.clone(),
+                    arms: std::sync::Arc::from(relabeled_arms),
+                    default: relabeled_default,
+                },
+                Some(target),
+                expression.source,
+            ))
+        }
+        _ => None,
+    }
 }

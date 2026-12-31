@@ -297,6 +297,10 @@ impl<'input> SideTableTyper<'input> {
                 self.check_data_implementation(required, supplied, span);
             }
         }
+        let pending_unsized = std::mem::take(&mut self.pending_unsized_bool_checks);
+        for (application, span) in pending_unsized {
+            self.validate_instantiation_for_unsized_bool(application, span);
+        }
         let pending = std::mem::take(&mut self.pending_operational_refinement_checks);
         for (supplied, required, span) in pending {
             self.check_operational_refinements(supplied, required, span);

@@ -620,6 +620,25 @@ impl<'input> SideTableTyper<'input> {
                         value_type,
                         message,
                     );
+                } else if cast.form.recast_access().is_some()
+                    && let (Some(source_type), Some(destination_type)) = (value_type, target_type)
+                {
+                    let source_referent = self.typed.type_pool.peel_references(source_type);
+                    let target_referent = self.typed.type_pool.peel_references(destination_type);
+                    if let Some(detail) = self
+                        .stored_unsized_bool_detail(source_referent, 0)
+                        .or_else(|| self.stored_unsized_bool_detail(target_referent, 0))
+                    {
+                        self.record_diagnostic(
+                            TypeRefusalKind::InvalidCast,
+                            span,
+                            Some(destination_type),
+                            Some(source_type),
+                            format!(
+                                "representation recast cannot use {detail} (no observable storage layout); use an explicit sized Boolean such as `bool8` or `bool1`"
+                            ),
+                        );
+                    }
                 } else if cast.form == language_core::cast_form::CastForm::Value
                     && cast.target_type.is_valid()
                     && let (Some(source_type), Some(destination_type)) = (value_type, target_type)

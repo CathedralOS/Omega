@@ -334,11 +334,23 @@ impl<'input> SideTableTyper<'input> {
             }
             TypeReferenceNode::Slice { element_type } => {
                 let lowered_element = self.lower_type_reference(*element_type, fallback_span)?;
-                if !self.in_contract && !self.in_mathematical_definition {
-                    self.reject_unsized_boolean_storage(
+                if !self.in_contract
+                    && !self.in_mathematical_definition
+                    && !self.reject_unsized_boolean_storage(
                         lowered_element,
                         "slice element storage",
                         fallback_span,
+                    )
+                    && let Some(detail) = self.stored_unsized_bool_detail(lowered_element, 0)
+                {
+                    self.record_diagnostic(
+                        TypeRefusalKind::ContractMismatch,
+                        fallback_span,
+                        None,
+                        Some(lowered_element),
+                        format!(
+                            "slice element cannot use {detail} (no observable storage width or stride); use an explicit sized Boolean such as `bool8` or `bool1`"
+                        ),
                     );
                 }
                 Some(self.typed.type_pool.intern_slice(lowered_element))
@@ -348,11 +360,23 @@ impl<'input> SideTableTyper<'input> {
                 length,
             } => {
                 let lowered_element = self.lower_type_reference(*element_type, fallback_span)?;
-                if !self.in_contract && !self.in_mathematical_definition {
-                    self.reject_unsized_boolean_storage(
+                if !self.in_contract
+                    && !self.in_mathematical_definition
+                    && !self.reject_unsized_boolean_storage(
                         lowered_element,
                         "array element storage",
                         fallback_span,
+                    )
+                    && let Some(detail) = self.stored_unsized_bool_detail(lowered_element, 0)
+                {
+                    self.record_diagnostic(
+                        TypeRefusalKind::ContractMismatch,
+                        fallback_span,
+                        None,
+                        Some(lowered_element),
+                        format!(
+                            "array element cannot use {detail} (no observable storage width or stride); use an explicit sized Boolean such as `bool8` or `bool1`"
+                        ),
                     );
                 }
                 let extent = match length {
@@ -627,8 +651,19 @@ impl<'input> SideTableTyper<'input> {
             {
                 let index = *expr;
                 self.type_at_destination(index, Some(TypeId::U64), Destination::Argument)?;
-                if let Some(width) = self.eval_const_u64(index, 0).filter(|&width| width != 0) {
+                let evaluated_width = self.eval_const_u64(index, 0);
+                if let Some(width) = evaluated_width.filter(|&width| width != 0) {
                     self.typed.type_pool.intern_boolean(width)
+                } else if evaluated_width == Some(0) {
+                    self.record_diagnostic(
+                        TypeRefusalKind::TypeMismatch,
+                        base_name.source_span(),
+                        Some(TypeId::U64),
+                        None,
+                        "`bool<0>` has a zero width: a Boolean width must be positive (TypeMismatch)"
+                            .to_owned(),
+                    );
+                    None
                 } else {
                     self.record_refusal(
                         TypeRefusalKind::TypeMismatch,
@@ -1248,7 +1283,7 @@ impl<'input> SideTableTyper<'input> {
                         self.lower_classified_application(carrier, carrier_ref, modality_ty, span)
                     }
                 } else {
-                    if matches!(
+                    let already_diagnosed_unsized_bool = if matches!(
                         self.resolved.intrinsic(owner_symbol_id),
                         Some(
                             IntrinsicDeclaration::Atomic
@@ -1258,8 +1293,10 @@ impl<'input> SideTableTyper<'input> {
                     ) && let Some(first_arg) =
                         lowered_arguments.first().copied().and_then(TypeId::new)
                     {
-                        self.reject_unsized_boolean_storage(first_arg, "storage container", span);
-                    }
+                        self.reject_unsized_boolean_storage(first_arg, "storage container", span)
+                    } else {
+                        false
+                    };
                     let application = if matches!(base_spelling, "u" | "i")
                         && lowered_arguments.len() == 1
                     {
@@ -1281,6 +1318,13 @@ impl<'input> SideTableTyper<'input> {
                     };
                     if !applies_alias {
                         self.validate_data_const_trait_bounds(application, span);
+                    }
+                    if !already_diagnosed_unsized_bool {
+                        if self.pending_data_implementations.is_some() {
+                            self.pending_unsized_bool_checks.push((application, span));
+                        } else {
+                            self.validate_instantiation_for_unsized_bool(application, span);
+                        }
                     }
                     Some(application)
                 }

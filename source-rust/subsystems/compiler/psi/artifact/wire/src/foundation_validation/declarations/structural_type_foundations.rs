@@ -356,6 +356,11 @@ fn validate_field_decl(
         StructuralFieldType::Scalar(semantic_vocabulary::ScalarType::UnsizedBoolean) => {
             malformed("unsized Boolean cannot occupy a stored field")
         }
+        StructuralFieldType::RefinedScalar(refined)
+            if refined.carrier() == semantic_vocabulary::ScalarType::UnsizedBoolean =>
+        {
+            malformed("unsized Boolean cannot occupy a stored field")
+        }
         StructuralFieldType::Scalar(_)
         | StructuralFieldType::Atomic(_)
         | StructuralFieldType::AtomicBoundedInteger(_)

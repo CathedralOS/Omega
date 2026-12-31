@@ -417,10 +417,11 @@ impl BodyLowerer<'_, '_> {
         let subject = match value_type {
             ValueType::Record(record_id, _, _) => record_id,
             ValueType::Scalar(ScalarType::UnsizedBoolean, _) => {
-                return Err(Unserved::Type(
-                    "unsized `bool` has no storage size or alignment; use an explicit storage width such as `bool8` or `bool1`",
-                )
-                .at_machine(self.machine_id));
+                return Err(crate::reject(
+                    self.machine_id,
+                    source,
+                    "unsized `bool` has no storage size or alignment; use an explicit sized Boolean such as `bool8` or `bool1`",
+                ));
             }
             ValueType::Scalar(scalar_type, _) => self
                 .context

@@ -52,6 +52,9 @@ pub(crate) fn validate(module: &TerminalModule) -> Result<(), CodecError> {
                             .ok_or(CodecError::MalformedStructuralFoundation(
                                 "calling signature lost a scalar formal",
                             ))?;
+                    if *scalar == semantic_vocabulary::ScalarType::UnsizedBoolean {
+                        return malformed("calling signature requires an explicit Boolean width");
+                    }
                     if formal.access != StructuralAccess::Owned
                         || !matches!(module.structural_type(formal.structural_type).map(|row| &row.shape), Some(StructuralTypeShape::PrimitiveScalar(actual)) if actual == scalar)
                     {
@@ -77,6 +80,11 @@ pub(crate) fn validate(module: &TerminalModule) -> Result<(), CodecError> {
         }
         match (&boundary.result, storage.result) {
             (BoundaryMachineResult::Unit, None) => {}
+            (BoundaryMachineResult::Scalar(result), _)
+                if result.scalar_type == semantic_vocabulary::ScalarType::UnsizedBoolean =>
+            {
+                return malformed("calling signature requires an explicit Boolean width");
+            }
             (BoundaryMachineResult::Scalar(result), Some(identity)) if matches!(module.structural_type(identity).map(|row| &row.shape), Some(StructuralTypeShape::PrimitiveScalar(actual)) if *actual == result.scalar_type) =>
                 {}
             (BoundaryMachineResult::Structural(result), Some(identity))

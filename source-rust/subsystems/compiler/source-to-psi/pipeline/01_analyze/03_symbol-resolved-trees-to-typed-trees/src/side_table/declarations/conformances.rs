@@ -46,6 +46,24 @@ impl<'input> SideTableTyper<'input> {
         let selected_trait = symbol.and_then(|symbol| self.resolved.conformance_trait(symbol));
         let trait_schema =
             selected_trait.and_then(|selected| self.find_trait_schema(selected.raw()).cloned());
+        let is_layout_trait = trait_schema
+            .as_ref()
+            .is_some_and(|schema| schema.name.as_ref() == "Layout")
+            || conformance.trait_name.as_str(self.ast) == "Layout";
+        if is_layout_trait
+            && let Some(&subject_type) = lowered_trait_arguments.first()
+            && let Some(detail) = self.stored_unsized_bool_detail(subject_type, 0)
+        {
+            self.record_diagnostic(
+                TypeRefusalKind::ContractMismatch,
+                conformance.trait_name.source_span(),
+                None,
+                Some(subject_type),
+                format!(
+                    "layout conformance `Layout<...>` requires a sized Boolean carrier ({detail}); use an explicit width such as `bool8` or `bool1`"
+                ),
+            );
+        }
         let alias_name = conformance
             .alias
             .as_ref()

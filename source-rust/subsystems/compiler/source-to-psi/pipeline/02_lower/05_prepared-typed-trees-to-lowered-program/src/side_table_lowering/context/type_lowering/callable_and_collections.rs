@@ -609,6 +609,12 @@ impl<'a> SideTableContext<'a> {
         };
         let subject = match lowered_value_type {
             ValueType::Record(record_id, _, _) => record_id,
+            ValueType::Scalar(ScalarType::UnsizedBoolean, _) => {
+                return Err(Unserved::Type(
+                    "unsized `bool` has no storage size or alignment; use an explicit sized Boolean such as `bool8` or `bool1`",
+                )
+                .at_machine(machine_id));
+            }
             ValueType::Scalar(scalar_type, _) => {
                 self.intern_scalar_element_record(scalar_type, Qualification::NONE)
             }
@@ -797,6 +803,12 @@ impl<'a> SideTableContext<'a> {
             element_value
         };
         let (element_record_id, qualification, array_multiplicity) = match element_value {
+            ValueType::Scalar(ScalarType::UnsizedBoolean, _) => {
+                return Err(Unserved::Type(
+                    "array element cannot use unsized `bool` (no observable storage width or stride); use an explicit sized Boolean such as `bool8` or `bool1`",
+                )
+                .at_machine(machine_id));
+            }
             ValueType::Scalar(scalar_type, qual) => (
                 self.intern_scalar_element_record(
                     scalar_type,
@@ -908,6 +920,15 @@ impl<'a> SideTableContext<'a> {
         let element_value = self
             .lower_type(machine_id, element_type_id, spec_type_arguments)?
             .ok_or_else(|| Unserved::Type("unit element type in slice").at_machine(machine_id))?;
+        if matches!(
+            element_value,
+            ValueType::Scalar(ScalarType::UnsizedBoolean, _)
+        ) {
+            return Err(Unserved::Type(
+                "slice element cannot use unsized `bool` (no observable storage width or stride); use an explicit sized Boolean such as `bool8` or `bool1`",
+            )
+            .at_machine(machine_id));
+        }
         let is_plain_u8 = matches!(
             element_value,
             ValueType::Scalar(ScalarType::Integer(int_type), qual)

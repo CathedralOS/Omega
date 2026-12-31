@@ -81,16 +81,6 @@ impl<'input> SideTableTyper<'input> {
                         self.lower_type_reference(field.type_reference, field.name.source_span())
                     };
                     if let Some(field_type) = lowered_field {
-                        if !data.properties.erased
-                            && field.relevance != language_core::BindingRelevance::Erased
-                            && field.mathematical_type.is_none()
-                        {
-                            self.reject_unsized_boolean_storage(
-                                field_type,
-                                "record field storage",
-                                field.name.source_span(),
-                            );
-                        }
                         if data.properties.erased
                             && field.relevance != language_core::BindingRelevance::Erased
                             && field.mathematical_type.is_none()
@@ -105,7 +95,28 @@ impl<'input> SideTableTyper<'input> {
                                     .to_owned(),
                             );
                         }
+                        let is_erased = data.properties.erased
+                            || field.relevance == language_core::BindingRelevance::Erased
+                            || field.mathematical_type.is_some();
                         let field_name = field.name.as_str(self.ast);
+                        if !is_erased
+                            && !self.reject_unsized_boolean_storage(
+                                field_type,
+                                "record field storage",
+                                field.name.source_span(),
+                            )
+                            && let Some(detail) = self.stored_unsized_bool_detail(field_type, 0)
+                        {
+                            self.record_diagnostic(
+                                TypeRefusalKind::ContractMismatch,
+                                field.name.source_span(),
+                                None,
+                                Some(field_type),
+                                format!(
+                                    "stored field `{field_name}` cannot use {detail} (no observable storage layout); use an explicit sized Boolean such as `bool8` or `bool1`"
+                                ),
+                            );
+                        }
                         // Witness fields (`State: |proof|::Type<0>`) need a parameter slot that never collides
                         // with declared type parameters, so we offset them by 1000 and expose `State` to sibling fields.
                         if self.typed.type_pool.row(field_type).is_some_and(|row| {
@@ -161,6 +172,7 @@ impl<'input> SideTableTyper<'input> {
                             field_type,
                             field_type_ref: field.type_reference,
                             is_mathematical_evidence: field.mathematical_type.is_some(),
+                            is_erased,
                         });
                     }
                     field_index = field_index.saturating_add(1);
@@ -181,15 +193,6 @@ impl<'input> SideTableTyper<'input> {
                                 payload_field.name.source_span(),
                             )
                             .unwrap_or(TypeId::UNIT);
-                        if !data.properties.erased
-                            && payload_field.relevance != language_core::BindingRelevance::Erased
-                        {
-                            self.reject_unsized_boolean_storage(
-                                field_type,
-                                "variant payload storage",
-                                payload_field.name.source_span(),
-                            );
-                        }
                         if data.properties.erased
                             && payload_field.relevance != language_core::BindingRelevance::Erased
                             && !self.is_erased_data_type(field_type)
@@ -203,11 +206,33 @@ impl<'input> SideTableTyper<'input> {
                                     .to_owned(),
                             );
                         }
+                        let payload_is_erased = data.properties.erased
+                            || payload_field.relevance == language_core::BindingRelevance::Erased;
+                        let payload_name = payload_field.name.as_str(self.ast);
+                        if !payload_is_erased
+                            && !self.reject_unsized_boolean_storage(
+                                field_type,
+                                "variant payload storage",
+                                payload_field.name.source_span(),
+                            )
+                            && let Some(detail) = self.stored_unsized_bool_detail(field_type, 0)
+                        {
+                            self.record_diagnostic(
+                                TypeRefusalKind::ContractMismatch,
+                                payload_field.name.source_span(),
+                                None,
+                                Some(field_type),
+                                format!(
+                                    "stored variant field `{variant_name}::{payload_name}` cannot use {detail} (no observable storage layout); use an explicit sized Boolean such as `bool8` or `bool1`"
+                                ),
+                            );
+                        }
                         payload_fields.push(VariantPayloadField {
                             field_type_ref: payload_field.type_reference,
                             field_index: payload_index as u32,
-                            field_name: payload_field.name.as_str(self.ast),
+                            field_name: payload_name,
                             field_type,
+                            is_erased: payload_is_erased,
                         });
                     }
                     let variant_index = self.data_variants.len();
@@ -246,6 +271,231 @@ impl<'input> SideTableTyper<'input> {
         }
         self.active_generic_params.truncate(saved_generics);
         self.active_lifetimes.truncate(saved_lifetimes);
+    }
+
+    fn is_calling_trait_symbol(&self, trait_symbol: u32) -> bool {
+        if self
+            .find_trait_schema(trait_symbol)
+            .is_some_and(|schema| schema.name.as_ref() == "Calling")
+        {
+            return true;
+        }
+        SymbolId::new(trait_symbol)
+            .and_then(|symbol| self.root_declaration(symbol))
+            .is_some_and(|item| {
+                matches!(item, Item::Trait(trait_item) if trait_item.name.as_str(self.ast) == "Calling")
+            })
+    }
+
+    pub(super) fn stored_unsized_bool_detail(
+        &mut self,
+        ty: TypeId,
+        depth: usize,
+    ) -> Option<String> {
+        if depth >= 16 {
+            return None;
+        }
+        if ty == TypeId::BOOL {
+            return Some("unsized `bool`".to_owned());
+        }
+        let row = self.typed.type_pool.row(ty)?;
+        match row.kind {
+            TypeKind::Array | TypeKind::Slice => {
+                let element = TypeId::new(row.data_first)?;
+                self.stored_unsized_bool_detail(element, depth + 1)
+            }
+            TypeKind::Data => {
+                let owner_symbol = row.data_first;
+                let mut position: u32 = 0;
+                while let Some(&field_index) =
+                    self.data_field_by_position.get((owner_symbol, position))
+                {
+                    position = position.saturating_add(1);
+                    let Some(entry) = self.data_fields.get(field_index) else {
+                        break;
+                    };
+                    if entry.is_erased || entry.is_mathematical_evidence {
+                        continue;
+                    }
+                    let field_type = entry.field_type;
+                    let field_name = entry.field_name;
+                    if let Some(detail) = self.stored_unsized_bool_detail(field_type, depth + 1) {
+                        return Some(format!("field `{field_name}` storing {detail}"));
+                    }
+                }
+                let variant_count = self
+                    .data_variant_counts
+                    .get(owner_symbol)
+                    .copied()
+                    .unwrap_or(0);
+                for ordinal in 0..variant_count {
+                    let Some(&variant_index) =
+                        self.data_variant_by_ordinal.get((owner_symbol, ordinal))
+                    else {
+                        continue;
+                    };
+                    let Some(variant) = self.data_variants.get(variant_index).cloned() else {
+                        continue;
+                    };
+                    for payload in variant.fields.iter() {
+                        if payload.is_erased {
+                            continue;
+                        }
+                        if let Some(detail) =
+                            self.stored_unsized_bool_detail(payload.field_type, depth + 1)
+                        {
+                            return Some(format!(
+                                "variant `{}` field `{}` storing {detail}",
+                                variant.variant_name, payload.field_name
+                            ));
+                        }
+                    }
+                }
+                None
+            }
+            TypeKind::GenericInstance => {
+                let owner_symbol = row.data_first;
+                let args: Vec<u32> = self
+                    .typed
+                    .type_pool
+                    .arguments_slice(row.data_second, row.data_third)
+                    .to_vec();
+                match self.resolved.intrinsic(owner_symbol) {
+                    Some(IntrinsicDeclaration::LayoutStorage | IntrinsicDeclaration::Atomic) => {
+                        let subject = TypeId::new(*args.first()?)?;
+                        return self.stored_unsized_bool_detail(subject, depth + 1);
+                    }
+                    Some(IntrinsicDeclaration::Resident) => {
+                        let subject = TypeId::new(*args.get(2)?)?;
+                        return self.stored_unsized_bool_detail(subject, depth + 1);
+                    }
+                    _ => {}
+                }
+                if self
+                    .find_trait_schema(owner_symbol)
+                    .is_some_and(|schema| schema.name.as_ref() == "Layout")
+                    && let Some(&subject_raw) = args.first()
+                    && let Some(subject) = TypeId::new(subject_raw)
+                {
+                    return self.stored_unsized_bool_detail(subject, depth + 1);
+                }
+                let bindings =
+                    generic_bindings_for_owner(&self.generic_params, owner_symbol, &args);
+                if bindings.is_empty() {
+                    return None;
+                }
+                let mut position: u32 = 0;
+                while let Some(&field_index) =
+                    self.data_field_by_position.get((owner_symbol, position))
+                {
+                    position = position.saturating_add(1);
+                    let Some(entry) = self.data_fields.get(field_index) else {
+                        break;
+                    };
+                    if entry.is_erased || entry.is_mathematical_evidence {
+                        continue;
+                    }
+                    let field_name = entry.field_name;
+                    let substituted =
+                        substitute_type(&mut self.typed.type_pool, entry.field_type, &bindings);
+                    if let Some(detail) = self.stored_unsized_bool_detail(substituted, depth + 1) {
+                        return Some(format!("field `{field_name}` storing {detail}"));
+                    }
+                }
+                let variant_count = self
+                    .data_variant_counts
+                    .get(owner_symbol)
+                    .copied()
+                    .unwrap_or(0);
+                for ordinal in 0..variant_count {
+                    let Some(&variant_index) =
+                        self.data_variant_by_ordinal.get((owner_symbol, ordinal))
+                    else {
+                        continue;
+                    };
+                    let Some(variant) = self.data_variants.get(variant_index).cloned() else {
+                        continue;
+                    };
+                    for payload in variant.fields.iter() {
+                        if payload.is_erased {
+                            continue;
+                        }
+                        let substituted = substitute_type(
+                            &mut self.typed.type_pool,
+                            payload.field_type,
+                            &bindings,
+                        );
+                        if let Some(detail) =
+                            self.stored_unsized_bool_detail(substituted, depth + 1)
+                        {
+                            return Some(format!(
+                                "variant `{}` field `{}` storing {detail}",
+                                variant.variant_name, payload.field_name
+                            ));
+                        }
+                    }
+                }
+                None
+            }
+            TypeKind::ClassifiedScalar => {
+                if self.typed.type_pool.is_truth_only_boolean_or_classified(ty) {
+                    Some(String::from("classified unsized `bool`"))
+                } else {
+                    None
+                }
+            }
+            TypeKind::Unit
+            | TypeKind::Bool
+            | TypeKind::Never
+            | TypeKind::Str
+            | TypeKind::Int
+            | TypeKind::Float
+            | TypeKind::UntypedInt
+            | TypeKind::UntypedFloat
+            | TypeKind::GenericParam
+            | TypeKind::Reference
+            | TypeKind::Tuple
+            | TypeKind::Machine
+            | TypeKind::MathematicalSort
+            | TypeKind::MathematicalInteger
+            | TypeKind::PolicyInteger
+            | TypeKind::ConstInteger => None,
+        }
+    }
+
+    pub(super) fn validate_instantiation_for_unsized_bool(
+        &mut self,
+        application: TypeId,
+        span: SourceSpan,
+    ) {
+        let Some(row) = self.typed.type_pool.row(application) else {
+            return;
+        };
+        if row.kind != TypeKind::GenericInstance {
+            return;
+        }
+        let owner_symbol = row.data_first;
+        let owner_name = self
+            .data_names
+            .get(owner_symbol)
+            .copied()
+            .or_else(|| {
+                self.find_trait_schema(owner_symbol)
+                    .map(|schema| schema.name.as_ref())
+            })
+            .unwrap_or("generic type")
+            .to_owned();
+        if let Some(detail) = self.stored_unsized_bool_detail(application, 0) {
+            self.record_diagnostic(
+                TypeRefusalKind::ContractMismatch,
+                span,
+                None,
+                Some(application),
+                format!(
+                    "type instantiation `{owner_name}` requires a sized Boolean carrier ({detail}); use an explicit width such as `bool8` or `bool1`"
+                ),
+            );
+        }
     }
 
     pub(super) fn type_trait_declaration(
@@ -302,9 +552,14 @@ impl<'input> SideTableTyper<'input> {
                     field_type,
                     field_type_ref: field.type_reference,
                     is_mathematical_evidence: field.mathematical_type.is_some(),
+                    is_erased: field.mathematical_type.is_some(),
                 });
             }
         }
+        let is_calling_boundary = trait_def.is_boundary
+            && parent_traits
+                .iter()
+                .any(|&parent_sym| self.is_calling_trait_symbol(parent_sym));
         let mut methods = Vec::new();
         for &sig_handle in self.ast.items.state_signatures(trait_def.machines) {
             let signature = self.ast.items.state_signature(sig_handle);
@@ -316,6 +571,51 @@ impl<'input> SideTableTyper<'input> {
                     Self::signature_generic_owner(signature.name.source_span()),
                 )
             };
+            if is_calling_boundary
+                && let Some(sig_row) = self.typed.type_pool.row(signature_type)
+                && sig_row.kind == TypeKind::Machine
+            {
+                let trait_name = trait_def.name.as_str(self.ast);
+                let method_name = signature.name.as_str(self.ast);
+                let param_types: Vec<u32> = self
+                    .typed
+                    .type_pool
+                    .arguments_slice(sig_row.data_first, sig_row.data_second)
+                    .to_vec();
+                let param_handles = self.ast.items.state_parameters(signature.parameters);
+                for (param_idx, &param_raw) in param_types.iter().enumerate() {
+                    if let Some(param_ty) = TypeId::new(param_raw)
+                        && let Some(detail) = self.stored_unsized_bool_detail(param_ty, 0)
+                    {
+                        let param_span = param_handles.get(param_idx).map_or_else(
+                            || signature.name.source_span(),
+                            |&h| self.ast.items.state_parameter(h).name.source_span(),
+                        );
+                        self.record_diagnostic(
+                            TypeRefusalKind::ContractMismatch,
+                            param_span,
+                            None,
+                            Some(param_ty),
+                            format!(
+                                "foreign ABI boundary `{trait_name}::{method_name}` parameter cannot use {detail}; use an explicit sized Boolean such as `bool8`"
+                            ),
+                        );
+                    }
+                }
+                if let Some(ret_ty) = TypeId::new(sig_row.data_third)
+                    && let Some(detail) = self.stored_unsized_bool_detail(ret_ty, 0)
+                {
+                    self.record_diagnostic(
+                        TypeRefusalKind::ContractMismatch,
+                        signature.name.source_span(),
+                        None,
+                        Some(ret_ty),
+                        format!(
+                            "foreign ABI boundary `{trait_name}::{method_name}` result cannot use {detail}; use an explicit sized Boolean such as `bool8`"
+                        ),
+                    );
+                }
+            }
             let parameter_domains = self
                 .ast
                 .items

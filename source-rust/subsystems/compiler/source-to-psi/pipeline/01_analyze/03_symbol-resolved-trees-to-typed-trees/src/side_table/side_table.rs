@@ -564,6 +564,7 @@ fn empty_typer<'input>(
         pending_operational_refinement_checks: Vec::new(),
         pending_selection_checks: Vec::new(),
         pending_data_implementations: None,
+        pending_unsized_bool_checks: Vec::new(),
         domain_carrier_types: DeclarationTable::default(),
         domain_index_param_symbols: DeclarationTable::default(),
         owner_lifetime_counts: DeclarationTable::default(),
@@ -646,6 +647,7 @@ struct FieldDeclaration<Name> {
     field_type: TypeId,
     field_type_ref: TypeReferenceHandle,
     is_mathematical_evidence: bool,
+    is_erased: bool,
 }
 
 /// Canonical affine linear form `constant + sum(coeff * var)` over active `const` generic parameters
@@ -802,6 +804,7 @@ struct PayloadDeclaration<Name> {
     field_index: u32,
     field_name: Name,
     field_type: TypeId,
+    is_erased: bool,
 }
 
 type DataVariantEntry<'input> = VariantDeclaration<&'input str>;
@@ -1155,6 +1158,7 @@ struct SideTableTyper<'input> {
     pending_selection_checks: Vec<(SymbolId, SymbolId, std::sync::Arc<[TypeId]>, SourceSpan)>,
     // Drain after registering all conformances, then check body references immediately.
     pending_data_implementations: Option<Vec<(TypeId, TypeId, SourceSpan)>>,
+    pending_unsized_bool_checks: Vec<(TypeId, SourceSpan)>,
     domain_carrier_types: DeclarationTable<'input, FlatFnvMap<u32, TypeId>>,
     domain_index_param_symbols:
         DeclarationTable<'input, FlatFnvMap<u32, std::sync::Arc<[Option<u32>]>>>,

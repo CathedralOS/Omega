@@ -2531,7 +2531,7 @@ machine resolve_or_lower_referee(
                             match |types|::tref_nodes_get(@tables.type_references, child_slot) {
                                 |types|::TypeReferenceNode::Slice { element_type } -> {
                                     let elem_ty: u32 = resolve_or_lower_atomic_child(tables, resolved, element_type, typed);
-                                    match elem_ty == |typed_syntax_side_table|::TYPE_NONE {
+                                    match elem_ty == |typed_syntax_side_table|::TYPE_NONE || elem_ty == |typed_syntax_side_table|::TYPE_BOOL {
                                         true -> |typed_syntax_side_table|::TYPE_NONE,
                                         false -> {
                                             let slice_type: u32 = |typed_syntax_side_table|::intern_type(
@@ -2589,7 +2589,7 @@ machine try_lower_leaf_type_ref(
         },
         |types|::TypeReferenceNode::Slice { element_type } -> {
             let elem_ty: u32 = resolve_or_lower_atomic_child(tables, resolved, element_type, typed);
-            match elem_ty == |typed_syntax_side_table|::TYPE_NONE {
+            match elem_ty == |typed_syntax_side_table|::TYPE_NONE || elem_ty == |typed_syntax_side_table|::TYPE_BOOL {
                 true -> |typed_syntax_side_table|::TYPE_NONE,
                 false -> |typed_syntax_side_table|::intern_type(@mutable typed.pool, |typed_syntax_side_table|::TY_KIND_SLICE, elem_ty, 0u32, 0u32)
             }
@@ -2890,51 +2890,87 @@ machine lower_type_worklist(
                                                     },
                                                     |types|::TypeReferenceNode::Slice { element_type } -> {
                                                         let elem_ty: u32 = get_type_ref_type(typed, element_type);
-                                                        let slice_type: u32 = |typed_syntax_side_table|::intern_type(
-                                                            @mutable typed.pool,
-                                                            |typed_syntax_side_table|::TY_KIND_SLICE,
-                                                            elem_ty,
-                                                            0u32,
-                                                            0u32
-                                                        );
-                                                        match slice_type == |typed_syntax_side_table|::TYPE_NONE {
+                                                        let unsized_bool: bool8 = stored_type_is_unsized_bool(@typed.pool, elem_ty, 16u64);
+                                                        match unsized_bool {
                                                             true -> {
                                                                 |typed_syntax_side_table|::record_refusal(
                                                                     typed,
-                                                                    |typed_syntax_side_table|::TYPE_REFUSAL_CAPACITY,
+                                                                    |typed_syntax_side_table|::TYPE_REFUSAL_CONTRACT_MISMATCH,
                                                                     0u64,
                                                                     0u64,
-                                                                    0u32,
-                                                                    0u32
+                                                                    |typed_syntax_side_table|::TYPE_NONE,
+                                                                    elem_ty
                                                                 );
                                                                 |typed_syntax_side_table|::TYPE_NONE
                                                             },
-                                                            false -> slice_type
+                                                            false -> {
+                                                                let slice_type: u32 = |typed_syntax_side_table|::intern_type(
+                                                                    @mutable typed.pool,
+                                                                    |typed_syntax_side_table|::TY_KIND_SLICE,
+                                                                    elem_ty,
+                                                                    0u32,
+                                                                    0u32
+                                                                );
+                                                                match slice_type == |typed_syntax_side_table|::TYPE_NONE {
+                                                                    true -> {
+                                                                        |typed_syntax_side_table|::record_refusal(
+                                                                            typed,
+                                                                            |typed_syntax_side_table|::TYPE_REFUSAL_CAPACITY,
+                                                                            0u64,
+                                                                            0u64,
+                                                                            0u32,
+                                                                            0u32
+                                                                        );
+                                                                        |typed_syntax_side_table|::TYPE_NONE
+                                                                    },
+                                                                    false -> slice_type
+                                                                }
+                                                            }
                                                         }
                                                     },
                                                     |types|::TypeReferenceNode::FixedArray { element_type, length } -> {
                                                         let elem_ty: u32 = get_type_ref_type(typed, element_type);
-                                                        let extent: |typed_syntax_side_table|::FixedArrayLength = lower_extent(
-                                                            tables,
-                                                            resolved,
-                                                            work.handle,
-                                                            length,
-                                                            typed
-                                                        );
-                                                        let array_type: u32 = |typed_syntax_side_table|::intern_array(@mutable typed.pool, elem_ty, extent);
-                                                        match array_type == |typed_syntax_side_table|::TYPE_NONE {
+                                                        let unsized_bool: bool8 = stored_type_is_unsized_bool(@typed.pool, elem_ty, 16u64);
+                                                        match unsized_bool {
                                                             true -> {
                                                                 |typed_syntax_side_table|::record_refusal(
                                                                     typed,
-                                                                    |typed_syntax_side_table|::TYPE_REFUSAL_CAPACITY,
+                                                                    |typed_syntax_side_table|::TYPE_REFUSAL_CONTRACT_MISMATCH,
                                                                     0u64,
                                                                     0u64,
-                                                                    0u32,
-                                                                    0u32
+                                                                    |typed_syntax_side_table|::TYPE_NONE,
+                                                                    elem_ty
                                                                 );
                                                                 |typed_syntax_side_table|::TYPE_NONE
                                                             },
-                                                            false -> array_type
+                                                            false -> {
+                                                                let extent: |typed_syntax_side_table|::FixedArrayLength = lower_extent(
+                                                                    tables,
+                                                                    resolved,
+                                                                    work.handle,
+                                                                    length,
+                                                                    typed
+                                                                );
+                                                                let array_type: u32 = |typed_syntax_side_table|::intern_array(
+                                                                    @mutable typed.pool,
+                                                                    elem_ty,
+                                                                    extent
+                                                                );
+                                                                match array_type == |typed_syntax_side_table|::TYPE_NONE {
+                                                                    true -> {
+                                                                        |typed_syntax_side_table|::record_refusal(
+                                                                            typed,
+                                                                            |typed_syntax_side_table|::TYPE_REFUSAL_CAPACITY,
+                                                                            0u64,
+                                                                            0u64,
+                                                                            0u32,
+                                                                            0u32
+                                                                        );
+                                                                        |typed_syntax_side_table|::TYPE_NONE
+                                                                    },
+                                                                    false -> array_type
+                                                                }
+                                                            }
                                                         }
                                                     },
                                                     |types|::TypeReferenceNode::Generic { base_name, arguments, lifetime_arguments } -> {
@@ -4288,6 +4324,24 @@ public machine register_empty_data(
     }
 }
 
+public machine stored_type_is_unsized_bool(
+    pool: @|typed_syntax_side_table|::TypePool,
+    type_id: u32,
+    fuel: u64
+) -> bool8
+    terminates by fuel
+{
+    let is_unsized_bool: bool8 = type_id == |typed_syntax_side_table|::TYPE_BOOL;
+    let kind: u8 = |typed_syntax_side_table|::type_kind(pool, type_id);
+    let inner: u32 = |typed_syntax_side_table|::type_data_a(pool, type_id);
+    let descend: bool8 = fuel > 0u64 && (kind == |typed_syntax_side_table|::TY_KIND_ARRAY || kind == |typed_syntax_side_table|::TY_KIND_SLICE);
+    transition {
+        is_unsized_bool -> true,
+        descend -> stored_type_is_unsized_bool(pool, inner, fuel - 1u64),
+        _ -> false
+    }
+}
+
 machine check_erased_data_field(
     is_erased_owner: bool8,
     is_field_erased: bool8,
@@ -4298,8 +4352,11 @@ machine check_erased_data_field(
 ) {
     let field_kind: u8 = |typed_syntax_side_table|::type_kind(@typed.pool, field_ty);
     let is_math_field: bool8 = allow_mathematical && (field_kind == |typed_syntax_side_table|::TY_KIND_MATHEMATICAL_SORT || field_kind == |typed_syntax_side_table|::TY_KIND_MATHEMATICAL_INTEGER);
-    match is_erased_owner && |typed_syntax_side_table|::is_ok(typed) && field_ty != |typed_syntax_side_table|::TYPE_NONE && !is_field_erased && !is_math_field
-            && !is_erased_data_type(typed, field_ty) {
+    let runtime_in_erased: bool8 = is_erased_owner && |typed_syntax_side_table|::is_ok(typed) && field_ty != |typed_syntax_side_table|::TYPE_NONE
+        && !is_field_erased && !is_math_field && !is_erased_data_type(typed, field_ty);
+    let unsized_bool_stored: bool8 = !is_erased_owner && |typed_syntax_side_table|::is_ok(typed) && field_ty != |typed_syntax_side_table|::TYPE_NONE
+        && !is_field_erased && !is_math_field && stored_type_is_unsized_bool(@typed.pool, field_ty, 16u64);
+    match runtime_in_erased || unsized_bool_stored {
         true ->
             |typed_syntax_side_table|::record_refusal(
                 typed,

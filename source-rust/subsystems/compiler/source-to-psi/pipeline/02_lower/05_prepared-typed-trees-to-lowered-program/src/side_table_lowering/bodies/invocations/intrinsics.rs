@@ -1989,6 +1989,13 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             );
         }
         let home = match place.result {
+            Some(ValueType::Scalar(ScalarType::UnsizedBoolean, _)) => {
+                return Err(crate::reject(
+                    self.machine_id,
+                    source,
+                    "unsized `bool` has no addressable storage or alignment; use an explicit sized Boolean such as `bool8` or `bool1`",
+                ));
+            }
             Some(ValueType::Scalar(scalar, qualification)) => {
                 Some(self.context.scalar_home_identity(scalar, qualification))
             }

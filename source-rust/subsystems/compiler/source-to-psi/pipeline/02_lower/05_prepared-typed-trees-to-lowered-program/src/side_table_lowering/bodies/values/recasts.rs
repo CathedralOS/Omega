@@ -195,6 +195,25 @@ impl BodyLowerer<'_, '_> {
             ),
             _ => (operand, None, None, None),
         };
+        if matches!(
+            place.result,
+            Some(ValueType::Scalar(
+                semantic_vocabulary::ScalarType::UnsizedBoolean,
+                _
+            ))
+        ) || matches!(
+            target,
+            Some(ValueType::Scalar(
+                semantic_vocabulary::ScalarType::UnsizedBoolean,
+                _
+            ))
+        ) {
+            return Err(crate::reject(
+                self.machine_id,
+                source,
+                "representation recast cannot use unsized `bool` (no observable storage layout); use an explicit sized Boolean such as `bool8` or `bool1`",
+            ));
+        }
         if let Some(selected) = self.storage_window(handle, &place, target, access, source)? {
             // Move the original place out of the checked window. Its projections
             // and any operations that locate it must be evaluated exactly once.
