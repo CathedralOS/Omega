@@ -132,6 +132,7 @@ pub(crate) fn install(
     }
     .map_err(no_graph)?
     .with_nominal_calls(nominal_calls);
+    analyses.seed_pure_scalar_tile_summaries();
     struct PendingMachineDefaults<'m> {
         obligations: Box<[(ObligationRow, terminal_check_tables::program::SourceOrigin)]>,
         extra_demands: Box<

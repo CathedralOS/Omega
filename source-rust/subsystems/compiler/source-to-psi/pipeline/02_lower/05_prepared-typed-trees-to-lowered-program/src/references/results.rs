@@ -186,6 +186,7 @@ pub(crate) fn publish(
         if !seeded_semantics.is_empty() {
             analyses.seed_borrowed_storage_semantics(seeded_semantics);
         }
+        analyses.seed_pure_scalar_tile_summaries();
         let scoped = terminal_check_tables::contracts::scoped_requirement_addresses(
             &module.machines,
             &elaboration.static_schemas,
@@ -1125,6 +1126,7 @@ fn publish_results(
     }
     .map_err(|error| graph_unavailable(module, error))?
     .with_nominal_calls(nominal_calls);
+    analyses.seed_pure_scalar_tile_summaries();
     let selected: Vec<_> = module
         .machines
         .iter()
