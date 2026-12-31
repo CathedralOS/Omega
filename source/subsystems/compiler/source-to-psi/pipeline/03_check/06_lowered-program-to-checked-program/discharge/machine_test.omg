@@ -18,11 +18,14 @@ use {lowered_program_names}/publication_facts.omg as publication;
 use {lowered_program_names}/values/bindings.omg as lp_bind;
 use {lowered_program_names}/values/values.omg as lp_val;
 use {stage06_obligations}/minted.omg;
+use {stage06_proof_prove}/dominator_trail.omg as trail;
+use {stage06_verdict_checks}/verdict_bridge.omg as bridge;
 use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 use discharge.omg as disc;
 use machine.omg as mach;
 use preparation.omg as prep;
+use semantic_facts.omg as sf;
 use verification_symbolic.omg as v_sym;
 
 public trait SymbolicMachineCoordinatorTests {
@@ -1940,6 +1943,179 @@ machine test_negative_unproved_join_and_unranked_call_cycle()
                             |disc|::symbolic_discharge_session_release(move session);
                             |cverdict|::verdict_release(move verdict);
                             |lp_ir|::lowered_program_release(move program);
+                        }
+                    }
+            }
+    };
+}
+
+// ============================================================================
+// Test 8: Positive & Fail-Closed Negative Twins — Trail Bounds Snapshot
+// Projection for `ORIGIN_STORAGE_CONTENT` (`OP_LOAD_LOCAL`) and
+// `ORIGIN_BLOCK_PARAMETER` (`OP_BLOCK_PARAM`) (`S3-S07-OP-MUL`).
+// ============================================================================
+
+machine test_snapshot_block_trail_bounds_hints_storage_and_block_param_twins()
+    satisfies SymbolicMachineCoordinatorTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |sa|::symbolic_arena_create() {
+        |sa|::SymbolicPropArenaCreateOutcome::Failed -> assert_coord(false),
+        |sa|::SymbolicPropArenaCreateOutcome::Ok { arena as arena_init } ->
+            match |trail|::trail_create() {
+                |trail|::DominatorTrailCreateOutcome::Failed -> {
+                    |sa|::symbolic_arena_release(move arena_init);
+                    assert_coord(false);
+                },
+                |trail|::DominatorTrailCreateOutcome::Ok { state as trail_init } ->
+                    match |dynamic_buffer|::allocate::<|bridge|::WaveSlotHintRow>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::<|bridge|::WaveSlotHintRow>::Failed -> {
+                            |trail|::trail_release(move trail_init);
+                            |sa|::symbolic_arena_release(move arena_init);
+                            assert_coord(false);
+                        },
+                        |dynamic_buffer|::CreateOutcome::<|bridge|::WaveSlotHintRow>::Ok { buffer as hints_init } -> {
+                            mutable arena: |sa|::SymbolicPropArena = move arena_init;
+                            mutable trail_state: |trail|::DominatorTrailState = move trail_init;
+                            mutable out_hints: |dynamic_buffer|::DynamicBuffer<|bridge|::WaveSlotHintRow> = move hints_init;
+
+                            let u64_sty: u32 = intern_u64_sty(@mutable arena);
+                            let u64_ity: u32 = intern_u64_ity(@mutable arena);
+                            assert_coord(u64_sty != 0u32 && u64_ity != 0u32);
+
+                            let t_load_ok: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 1u32, u64_sty);
+                            let t_bparam_ok: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 2u32, u64_sty);
+                            let t_bparam_other_blk: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 4u32, u64_sty);
+                            let t_c0: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable arena, u64_ity, 0u64, false);
+                            let t_c1: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable arena, u64_ity, 1u64, false);
+                            let t_c7: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable arena, u64_ity, 7u64, false);
+                            let t_c1024: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable arena, u64_ity, 1024u64, false);
+                            let t_c32768: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable arena, u64_ity, 32768u64, false);
+
+                            let p_load_ge0: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_OR_EQUAL, t_c0, t_load_ok);
+                            let p_load_le: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_OR_EQUAL, t_load_ok, t_c32768);
+                            let p_bp_ge1: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_OR_EQUAL, t_c1, t_bparam_ok);
+                            let p_bp_le1024: u32 = |sa|::symbolic_arena_intern_scalar_relation(
+                                @mutable arena,
+                                |sa|::PROP_NODE_LESS_OR_EQUAL,
+                                t_bparam_ok,
+                                t_c1024
+                            );
+                            let p_other_le7: u32 = |sa|::symbolic_arena_intern_scalar_relation(
+                                @mutable arena,
+                                |sa|::PROP_NODE_LESS_OR_EQUAL,
+                                t_bparam_other_blk,
+                                t_c7
+                            );
+
+                            assert_coord(|trail|::trail_begin(@mutable trail_state, 8u64, 16u64, 16u64));
+                            _ = |trail|::trail_register_term(@mutable trail_state, @arena, t_load_ok);
+                            _ = |trail|::trail_register_term(@mutable trail_state, @arena, t_bparam_ok);
+                            _ = |trail|::trail_register_term(@mutable trail_state, @arena, t_bparam_other_blk);
+                            |trail|::trail_assume_row(@mutable trail_state, @arena, 1u32, p_load_ge0, true);
+                            |trail|::trail_assume_row(@mutable trail_state, @arena, 2u32, p_load_le, true);
+                            |trail|::trail_assume_row(@mutable trail_state, @arena, 3u32, p_bp_ge1, true);
+                            |trail|::trail_assume_row(@mutable trail_state, @arena, 4u32, p_bp_le1024, true);
+                            |trail|::trail_assume_row(@mutable trail_state, @arena, 5u32, p_other_le7, true);
+                            |trail|::trail_relax(@mutable trail_state);
+
+                            let blocks: [|lp_ir|::LoweredBlock; 1] = [test_block(0u32, 3u32, |lp_ir|::TERM_RETURN, 0u32, 0u32, 0u32)];
+                            let insts: [|lp_ir|::LoweredInst; 3] = [
+                                test_inst(|lp_ir|::OP_LOAD_LOCAL, 1u32, 0u32, 0u64),
+                                test_inst(|lp_ir|::OP_BLOCK_PARAM, 0u32, 0u32, 0u64),
+                                test_inst(|lp_ir|::OP_LOAD_LOCAL, 2u32, 0u32, 0u64)
+                            ];
+                            let values: [|lp_val|::ValueRow; 4] = [
+                                |lp_val|::ValueRow {
+                                    scalar_type: |lp_val|::SCALAR_TYPE_INTEGER,
+                                    origin: |lp_val|::ValueOrigin {
+                                        kind: |lp_val|::ORIGIN_STORAGE_CONTENT,
+                                        primary_id: 1u64,
+                                        secondary_id: 1u64,
+                                        after_op: 0u64
+                                    },
+                                    is_rigid: false,
+                                    rigid_param: 0u32
+                                },
+                                |lp_val|::ValueRow {
+                                    scalar_type: |lp_val|::SCALAR_TYPE_INTEGER,
+                                    origin: |lp_val|::ValueOrigin {
+                                        kind: |lp_val|::ORIGIN_BLOCK_PARAMETER,
+                                        primary_id: 1u64,
+                                        secondary_id: 0u64,
+                                        after_op: 0u64
+                                    },
+                                    is_rigid: false,
+                                    rigid_param: 0u32
+                                },
+                                |lp_val|::ValueRow {
+                                    scalar_type: |lp_val|::SCALAR_TYPE_INTEGER,
+                                    origin: |lp_val|::ValueOrigin {
+                                        kind: |lp_val|::ORIGIN_STORAGE_CONTENT,
+                                        primary_id: 2u64,
+                                        secondary_id: 3u64,
+                                        after_op: 0u64
+                                    },
+                                    is_rigid: false,
+                                    rigid_param: 0u32
+                                },
+                                |lp_val|::ValueRow {
+                                    scalar_type: |lp_val|::SCALAR_TYPE_INTEGER,
+                                    origin: |lp_val|::ValueOrigin {
+                                        kind: |lp_val|::ORIGIN_BLOCK_PARAMETER,
+                                        primary_id: 2u64,
+                                        secondary_id: 0u64,
+                                        after_op: 0u64
+                                    },
+                                    is_rigid: false,
+                                    rigid_param: 0u32
+                                }
+                            ];
+                            let mach_decl: |lp_ir|::LoweredMachine = test_machine_decl(100u32, 0u32, 0u32, 1u32);
+                            let wave_span: |sym_tables|::MachineWaveSpan = |sym_tables|::MachineWaveSpan {
+                                machine_id: 1u32,
+                                value_start: 0u32,
+                                value_len: 4u32,
+                                knowledge_start: 0u32,
+                                knowledge_len: 0u32,
+                                place_start: 0u32,
+                                place_len: 0u32,
+                                obligation_start: 0u32,
+                                obligation_len: 0u32,
+                                edge_start: 0u32,
+                                edge_len: 0u32,
+                                invocation_start: 0u32,
+                                invocation_len: 0u32,
+                                collection_start: 0u32,
+                                collection_len: 0u32,
+                                aux_flags: 0u32
+                            };
+
+                            assert_coord(|sf|::snapshot_block_trail_bounds_hints(
+                                @blocks[..],
+                                @insts[..],
+                                @values[..],
+                                0u64,
+                                mach_decl,
+                                wave_span,
+                                0u32,
+                                @trail_state,
+                                @mutable out_hints
+                            ));
+
+                            let hints: @[|bridge|::WaveSlotHintRow] = |dynamic_buffer|::as_slice::<|bridge|::WaveSlotHintRow>(@out_hints);
+                            // Exactly 2 hints: slot 0 (OP_LOAD_LOCAL [0, 32768]) and slot 1 (OP_BLOCK_PARAM [1, 1024]).
+                            // Unbounded OP_LOAD_LOCAL (value 3) and cross-block OP_BLOCK_PARAM (value 4) emit no hint.
+                            assert_coord(hints.length == 2u64);
+                            assert_coord(hints[0u64].slot == 0u64 && hints[0u64].has_range && hints[0u64].range.known);
+                            assert_coord(hints[0u64].range.minimum == 0i128 && hints[0u64].range.maximum == 32768i128);
+                            assert_coord(hints[1u64].slot == 1u64 && hints[1u64].has_range && hints[1u64].range.known);
+                            assert_coord(hints[1u64].range.minimum == 1i128 && hints[1u64].range.maximum == 1024i128);
+
+                            |dynamic_buffer|::release::<|bridge|::WaveSlotHintRow>(move out_hints);
+                            |trail|::trail_release(move trail_state);
+                            |sa|::symbolic_arena_release(move arena);
                         }
                     }
             }
