@@ -4,10 +4,24 @@
 
 The [interpreted execution contract](../../../../../wiki/spec/language/assembly.md#interpreted-execution) requires real executable semantics, not just footprint metadata. Use ordinary value, place, and transition operations where exact, and explicit contracted environment effects otherwise. Scratch registers and flags are block-local; authorized memory and declared machine or device state persist. Unsupported execution profiles are rejected—an encoder or Unit-returning stub does not prove interpretation. Adding an instruction requires support across every consumer, with pause/resume, effect, and refusal tests for the claimed profile.
 
+## Where to add a form
+
+For [new instruction forms](../../../../../wiki/spec/language/assembly.md#adding-instruction-forms), start with the facts that survive lowering.
+
+| Family | What the producer owns | What still needs separate evidence |
+| --- | --- | --- |
+| Arithmetic on 32-bit registers | `Arithmetic32` binds an operation and operand layout. In-place updates read the old destination. Separate destinations read both sources first. Flags-only comparisons write neither source. | A wider spelling needs physical-register identity and a write policy. A carry consumer needs a defined input flag on every incoming edge. |
+| Packed operations | Typed places describe inputs, outputs, lanes and immediate constraints. Reuse a packed operation only when the entire result and all effects agree. | `ClmulStepU64x2` XORs two products. A single selected product needs distinct semantics. Test feature requirements and exact encodings independently of scalar GPR support. |
+| Machine effects | The contract describes authority, clobbers and ordering. A processor event preserves observable effects through Psi. | Check the environment model and native implementation for each profile. Catalog recognition of a cache or serialization operation alone proves neither. |
+
+In Omega, check both `lower/assembly/instructions.omg` (the checked graph) and `lower/authored_assembly_lower.omg` (direct emission). In Rust see `side_table_lowering/platform/authored_assembly.rs`. All three should consume the same roles. Keep a separate destination even when its register aliases a source. The semantic operation alone cannot prove verbatim encoding or secret timing.
+
+## Catalog families
+
 | Catalog family | Current structured operands and distinctions |
 | --- | --- |
 | x86 `sub`, `jz`, `jnz` | Modeled u32 GPR subtraction produces immutable arithmetic/ZF versions. Local `jz` and `jnz` edges consume opposite polarities of the latest ZF version, keep both successor requirements, and carry no clobbers or permissions. |
-| AArch64 `subs` | Three operands: writable W-register destination, W-register left input, and matching W-register or encodable immediate right input. Modular u32 subtraction writes the destination and sets the zero condition for `b.eq`/`b.ne`, clobbering NZCV and the destination's X-register view. The destination need not be initialized, but inputs must be. Other flags and wide/stack/link/zero aliases are excluded. |
+| AArch64 `adds`, `subs` | Three operands: writable W-register destination, W-register left input, and matching W-register or encodable immediate right input. Modular u32 addition or subtraction writes the destination and sets the zero condition for `b.eq`/`b.ne`, clobbering NZCV and the destination's X-register view. The destination need not be initialized, but inputs must be. Other flags and wide/stack/link/zero aliases are excluded. |
 | x86 / AArch64 `cmp` | Modeled u32 scratch-register comparison preserves both operands and creates a private subtraction result and zero-flag version. x86 branches with `jz`/`jnz` and AArch64 with `b.eq`/`b.ne`, using opposite polarities on the same checked version. AArch64 allows W0–W28 only; SP/FP/LR, zero, and wide aliases are rejected. |
 | `jmp`, `hlt` | State-target jump or halt with no local post-state. |
 | `mov` / `movq` | Structured move from a readable value to a writable Omega place. Lowers to a checked assignment, inheriting its origin, permission, and exact-type checks. Bracketed `[address]` operands stay rejected as unmodeled memory access; authorized memory uses a typed view index. |

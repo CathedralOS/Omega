@@ -132,9 +132,16 @@ public machine assembly_source_operand_mask(
                     match {
                         shape == |inline_asm|::ASM_SHAPE_PORT_OUT || shape == |inline_asm|::ASM_SHAPE_PORT_OUT16 || shape == |inline_asm|::ASM_SHAPE_PORT_OUT32 || shape == |inline_asm|::ASM_SHAPE_MSR_WRITE ->
                             3u8,
-                        shape == |inline_asm|::ASM_SHAPE_PORT_IN || shape == |inline_asm|::ASM_SHAPE_PORT_IN16 || shape == |inline_asm|::ASM_SHAPE_PORT_IN32 || shape == |inline_asm|::ASM_SHAPE_MSR_READ || shape == |inline_asm|::ASM_SHAPE_REGISTER_MOVE || shape == |inline_asm|::ASM_SHAPE_ADD || shape == |inline_asm|::ASM_SHAPE_SUBTRACT || shape == |inline_asm|::ASM_SHAPE_COMPARE || shape == |inline_asm|::ASM_SHAPE_TEST ->
+                        shape == |inline_asm|::ASM_SHAPE_PORT_IN || shape == |inline_asm|::ASM_SHAPE_PORT_IN16 || shape == |inline_asm|::ASM_SHAPE_PORT_IN32 || shape == |inline_asm|::ASM_SHAPE_MSR_READ || shape == |inline_asm|::ASM_SHAPE_REGISTER_MOVE ->
                             2u8,
-                        shape == |inline_asm|::ASM_SHAPE_SUBTRACT_THREE_OPERAND -> 4u8,
+                        shape == |inline_asm|::ASM_SHAPE_ARITHMETIC32 -> {
+                            let form: |inline_asm|::WordForm = |inline_asm|::word_form(catalog.contract);
+                            match {
+                                !form.valid -> INVALID_SOURCE_MASK,
+                                form.separate_destination -> 4u8,
+                                _ -> 2u8
+                            }
+                        },
                         shape == |inline_asm|::ASM_SHAPE_MEMORY_TRANSFER ->
                             match {
                                 payload == (|inline_asm|::ASM_MEMORY_TRANSFER_STORE as u16) -> 1u8,
@@ -378,8 +385,7 @@ public machine allocate_implicit_registers(
                                 match catalog.entry_kind == |inline_asm|::ASM_CATALOG_CONTRACT {
                                     true -> {
                                         let shape: u8 = catalog.contract.shape;
-                                        match shape == |inline_asm|::ASM_SHAPE_ADD || shape == |inline_asm|::ASM_SHAPE_SUBTRACT || shape == |inline_asm|::ASM_SHAPE_SUBTRACT_THREE_OPERAND
-                                                || shape == |inline_asm|::ASM_SHAPE_COMPARE || shape == |inline_asm|::ASM_SHAPE_TEST {
+                                        match shape == |inline_asm|::ASM_SHAPE_ARITHMETIC32 {
                                             true -> {
                                                 reg_state.has_flag_producer = true;
                                                 $needs_zf = true;
@@ -1290,8 +1296,8 @@ machine emit_contract_instruction(
             };
             fallthrough_exit()
         },
-        shape == |inline_asm|::ASM_SHAPE_ADD || shape == |inline_asm|::ASM_SHAPE_SUBTRACT || shape == |inline_asm|::ASM_SHAPE_SUBTRACT_THREE_OPERAND || shape == |inline_asm|::ASM_SHAPE_COMPARE || shape == |inline_asm|::ASM_SHAPE_TEST -> {
-            emit_arithmetic_instruction(tables, resolved, block_id, local_start, shape, operands, generation, pre1, pre2, span, reg_state, program);
+        shape == |inline_asm|::ASM_SHAPE_ARITHMETIC32 -> {
+            emit_arithmetic_instruction(tables, resolved, block_id, local_start, contract, operands, generation, pre1, pre2, span, reg_state, program);
             fallthrough_exit()
         },
         shape == |inline_asm|::ASM_SHAPE_PACKED_INTEGER -> {
@@ -1654,12 +1660,33 @@ machine emit_packed_integer_instruction(
     };
 }
 
+machine valid_word_source(
+    program: @|lowered_program|::LoweredProgram,
+    target: u8,
+    source: |scratch_regs|::ScratchRegisterResult,
+    value: u32
+) -> bool8 {
+    let index: u64 = (value as u64) -| 1u64;
+    let admitted: bool8 = match {
+        source.found -> source.target == target,
+        value == |lowered_program|::VALUE_NONE || index >= (program.inst_count as u64) || index >= program.insts.length -> false,
+        _ -> {
+            let literal: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, index);
+            (literal.op == |lowered_program|::OP_CONST_UINT || literal.op == |lowered_program|::OP_CONST_INT) && |inline_asm|::word_immediate(
+                target,
+                literal.imm_u64
+            )
+        }
+    };
+    admitted
+}
+
 machine emit_arithmetic_instruction(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|resolved_table|::ResolvedSyntaxSideTable,
     block_id: u32,
     local_start: u32,
-    shape: u8,
+    contract: |inline_asm|::AsmInstructionContract,
     operands: |relocation|::PageHandleSpan,
     generation: u32,
     pre1: u32,
@@ -1670,12 +1697,13 @@ machine emit_arithmetic_instruction(
 )
     reaches |virtual_memory|::OsPageMemory
 {
-    let three_op: bool8 = shape == |inline_asm|::ASM_SHAPE_SUBTRACT_THREE_OPERAND;
+    let form: |inline_asm|::WordForm = |inline_asm|::word_form(contract);
+    let three_op: bool8 = form.separate_destination;
     let expected_arity: u32 = match three_op {
         true -> 3u32,
         false -> 2u32
     };
-    match operands.count != expected_arity {
+    match !form.valid || operands.count != expected_arity {
         true ->
             |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR, span.start as u64, span.end as u64, operands.count),
         false -> {
@@ -1695,7 +1723,9 @@ machine emit_arithmetic_instruction(
             let dst_reg: |scratch_regs|::ScratchRegisterResult = |assembly_operands|::bare_scratch_slot_at(tables, dst_handle, generation);
             let left_reg: |scratch_regs|::ScratchRegisterResult = |assembly_operands|::bare_scratch_slot_at(tables, left_handle, generation);
             let dst_slot: u64 = dst_reg.slot;
-            match !|assembly_operands|::is_zf_identifier_at(tables, dst_handle, generation) && dst_reg.found && left_reg.found && dst_slot == left_reg.slot
+            match !|assembly_operands|::is_zf_identifier_at(tables, dst_handle, generation) && dst_reg.found && left_reg.found && dst_reg.target == left_reg.target
+                    && (contract.target == |inline_asm|::ASM_TARGET_ANY || contract.target == dst_reg.target) && left_reg.slot < |scratch_regs|::ASM_SCRATCH_SLOT_COUNT
+                    && reg_state.locals[left_reg.slot] != |lowered_program|::LOCAL_NONE && reg_state.types[left_reg.slot] == |typed_table|::TYPE_U32
                     && dst_slot < |scratch_regs|::ASM_SCRATCH_SLOT_COUNT && reg_state.locals[dst_slot] != |lowered_program|::LOCAL_NONE && reg_state.types[dst_slot] == |typed_table|::TYPE_U32 {
                 false ->
                     |lowered_program|::record_refusal(
@@ -1712,15 +1742,16 @@ machine emit_arithmetic_instruction(
                         block_id,
                         |lowered_program|::OP_LOAD_LOCAL,
                         |typed_table|::TYPE_U32,
-                        dst_local,
+                        reg_state.locals[left_reg.slot],
                         0u32,
                         0u64
                     );
                     let right_reg: |scratch_regs|::ScratchRegisterResult = |assembly_operands|::bare_scratch_slot_at(tables, right_handle, generation);
-                    let same_reg_test: bool8 = shape == |inline_asm|::ASM_SHAPE_TEST && right_reg.found && right_reg.slot == dst_slot;
-                    let right_val: u32 = match same_reg_test {
-                        true -> left_val,
-                        false ->
+                    let same_reg_test: bool8 = form.operation == |inline_asm|::ASM_WORD_BIT_AND && right_reg.found && right_reg.slot == left_reg.slot;
+                    let right_val: u32 = match {
+                        !valid_word_source(program, left_reg.target, right_reg, right_pre) -> |lowered_program|::VALUE_NONE,
+                        same_reg_test -> left_val,
+                        _ ->
                             resolve_source_value(
                                 tables,
                                 resolved,
@@ -1746,7 +1777,7 @@ machine emit_arithmetic_instruction(
                         false -> {
                             let result_val: u32 = match {
                                 same_reg_test -> left_val,
-                                shape == |inline_asm|::ASM_SHAPE_ADD ->
+                                form.operation == |inline_asm|::ASM_WORD_ADD ->
                                     |lowered_program|::append_inst(
                                         program,
                                         block_id,
@@ -1756,7 +1787,7 @@ machine emit_arithmetic_instruction(
                                         right_val,
                                         ARITH_POLICY_WRAPPING
                                     ),
-                                shape == |inline_asm|::ASM_SHAPE_TEST ->
+                                form.operation == |inline_asm|::ASM_WORD_BIT_AND ->
                                     |lowered_program|::append_inst(
                                         program,
                                         block_id,
@@ -1766,7 +1797,7 @@ machine emit_arithmetic_instruction(
                                         right_val,
                                         0u64
                                     ),
-                                _ ->
+                                form.operation == |inline_asm|::ASM_WORD_SUBTRACT ->
                                     |lowered_program|::append_inst(
                                         program,
                                         block_id,
@@ -1775,10 +1806,10 @@ machine emit_arithmetic_instruction(
                                         left_val,
                                         right_val,
                                         ARITH_POLICY_WRAPPING
-                                    )
+                                    ),
+                                _ -> |lowered_program|::VALUE_NONE
                             };
-                            let writes_dst: bool8 = shape != |inline_asm|::ASM_SHAPE_COMPARE && shape != |inline_asm|::ASM_SHAPE_TEST;
-                            match writes_dst && result_val != |lowered_program|::VALUE_NONE {
+                            match form.writes_destination && result_val != |lowered_program|::VALUE_NONE {
                                 true -> {
                                     _ = |lowered_program|::append_inst(
                                         program,

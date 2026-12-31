@@ -3743,9 +3743,15 @@ machine finish_authored_assembly(
                             };
                         }
                     };
-                    match !|lowered_program|::is_ok(program) {
-                        true -> block_id,
-                        false ->
+                    // Both routes erase the exact arithmetic encoding into
+                    // value operations. Neither can satisfy verbatim emission.
+                    match {
+                        !|lowered_program|::is_ok(program) -> block_id,
+                        graph.verbatim && reg_state.has_flag_producer -> {
+                            |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR, 0u64, 0u64, handle.arena_index);
+                            block_id
+                        },
+                        _ ->
                             match proof != 0 || |authored_assembly_lower|::graph_needs_cfg_blocks(tables, graph_blocks, tail_result, handle.generation) {
                                 false -> {
                                     _ = emit_block_instructions(

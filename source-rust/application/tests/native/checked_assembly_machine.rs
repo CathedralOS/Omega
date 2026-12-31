@@ -643,6 +643,68 @@ public asm machine acknowledge() reaches |assembly|::PortIo {
 }
 
 #[test]
+fn semantic_arithmetic_cannot_promise_an_exact_encoding() {
+    let source = r#"
+asm machine increment(seed: u32) -> u32 {
+    mov eax, seed;
+    add eax, 1;
+    ret;
+}
+machine main() {
+    _ = increment(2);
+}
+"#;
+    assert_x86_check_succeeds(source);
+    assert_x86_check_refused(
+        &source.replace("-> u32 {", "-> u32 verbatim {"),
+        &["verbatim", "arithmetic"],
+    );
+}
+
+#[test]
+fn arm_word_addition_reads_independent_sources_before_the_destination_write() {
+    let source = r#"
+asm machine sum(seed: u32) -> u32 {
+    mov w1, seed;
+    mov w0, 7;
+    adds w0, w1, w0;
+    adds w0, w0, 4096;
+    ret;
+}
+machine main() crashes? Trap {
+    let entry: address = address_of::<sum>();
+    let value: u32 = sum(5);
+    transition entry != 0 && value == 4108 { true -> ok(), false -> bad() }
+    machine ok() {}
+    machine bad() crashes Trap { crash Trap; }
+}
+"#;
+    let directory = stage_source(source);
+    let target = "linux_arm64";
+    project::assert_omega_succeeds(
+        directory.path(),
+        &["--check", "--target", target, "main.omg"],
+    );
+    project::assert_omega_succeeds(directory.path(), &["run", "--target", target, "main.omg"]);
+    let _artifact = emit_and_decode_psi(directory.path(), target, "main.omg", "sum.psi");
+    project::assert_omega_succeeds(directory.path(), &["run", "--target", target, "sum.psi"]);
+    project::assert_omega_succeeds(directory.path(), &["build", "--target", target, "main.omg"]);
+    for (replacement, reason) in [
+        ("adds w0, w0", "requires three operands"),
+        ("adds w0, w0, 4097", "immediate source"),
+        ("adds w0, eax, 1", "incompatible target architectures"),
+    ] {
+        let invalid = source.replace("adds w0, w0, 4096", replacement);
+        let (output, _) = observations::run(
+            &stage_source(&invalid),
+            &["--check", "--target", target],
+            &["main.omg"],
+        );
+        project::assert_output_refused(&output, &[reason], replacement);
+    }
+}
+
+#[test]
 fn assembly_machine_cfg_carries_working_registers_and_zero_flag_branches() {
     let positive = r#"
 asm machine countdown(seed: u32) -> u32 requires seed == 2 ensures result == 0 terminates? {

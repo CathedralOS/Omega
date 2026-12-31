@@ -3,16 +3,16 @@
 // mappings.
 
 use super::{
-    AsmAuthorityRequirement, AsmCacheOperationKind, AsmCatalogEntry, AsmControlRegister,
-    AsmFenceKind, AsmFlagsDataFlow, AsmFxStateOperation, AsmGlobalDescriptorTableOperation,
-    AsmInstructionAvailability, AsmInstructionContract, AsmInstructionRefusal,
-    AsmInstructionSerializationKind, AsmInstructionShape, AsmInterruptControlKind,
-    AsmInterruptFlagEffect, AsmMemoryOrdering, AsmMemoryTransferKind, AsmOperandAccess,
-    AsmPrivilegeExitKind, AsmSchedulingHintKind, AsmSystemRegister, AsmTargetApplicability,
-    X86FlagsEnvironment, asm_catalog_entry, asm_intrinsic_mnemonic,
-    is_canonical_fxsave_control_state, is_canonical_x86_address, is_canonical_x86_user_address,
-    is_safe_x86_trap_rflags, is_valid_x86_cr3_root, is_valid_x86_iret_selectors,
-    is_valid_x86_lstar_msr, is_valid_x86_star_msr, scratch_register,
+    ArithmeticForm, AsmAuthorityRequirement, AsmCacheOperationKind, AsmCatalogEntry,
+    AsmControlRegister, AsmFenceKind, AsmFlagsDataFlow, AsmFxStateOperation,
+    AsmGlobalDescriptorTableOperation, AsmInstructionAvailability, AsmInstructionContract,
+    AsmInstructionRefusal, AsmInstructionSerializationKind, AsmInstructionShape,
+    AsmInterruptControlKind, AsmInterruptFlagEffect, AsmMemoryOrdering, AsmMemoryTransferKind,
+    AsmOperandAccess, AsmPrivilegeExitKind, AsmSchedulingHintKind, AsmSystemRegister,
+    AsmTargetApplicability, WordOperands, WordOperation, X86FlagsEnvironment, asm_catalog_entry,
+    asm_intrinsic_mnemonic, is_canonical_fxsave_control_state, is_canonical_x86_address,
+    is_canonical_x86_user_address, is_safe_x86_trap_rflags, is_valid_x86_cr3_root,
+    is_valid_x86_iret_selectors, is_valid_x86_lstar_msr, is_valid_x86_star_msr, scratch_register,
 };
 
 #[test]
@@ -461,8 +461,18 @@ fn addition_establishes_the_same_arithmetic_flag_flow_as_subtraction() {
     let Some(AsmCatalogEntry::Contract(subtraction)) = asm_catalog_entry("sub") else {
         panic!("sub retains a checked arithmetic contract");
     };
-    assert_eq!(addition.shape, AsmInstructionShape::Add);
-    assert_eq!(subtraction.shape, AsmInstructionShape::Subtract);
+    for (contract, operation) in [
+        (addition, WordOperation::Add),
+        (subtraction, WordOperation::Subtract),
+    ] {
+        assert_eq!(
+            contract.shape,
+            AsmInstructionShape::Arithmetic32(ArithmeticForm {
+                operation,
+                operands: WordOperands::InPlace,
+            })
+        );
+    }
     assert_eq!(addition.flags_data_flow, AsmFlagsDataFlow::ArithmeticResult);
     assert_eq!(addition.flags_data_flow, subtraction.flags_data_flow);
     assert_eq!(addition.target, AsmTargetApplicability::X86_64);
@@ -1168,11 +1178,49 @@ fn arm_assembly_accepts_each_hosted_arm_target() {
 }
 
 #[test]
+fn word_forms_bind_inputs_independently_of_the_flag_operation() {
+    use AsmTargetApplicability::{Aarch64, Any, X86_64};
+    use WordOperation::{Add, BitwiseAnd, Subtract};
+    for (name, target, operation, destination, left) in [
+        ("add", X86_64, Add, Some(1), 1),
+        ("sub", X86_64, Subtract, Some(1), 1),
+        ("adds", Aarch64, Add, Some(1), 2),
+        ("subs", Aarch64, Subtract, Some(1), 2),
+        ("cmp", Any, Subtract, None, 1),
+        ("test", X86_64, BitwiseAnd, None, 1),
+    ] {
+        let Some(AsmCatalogEntry::Contract(contract)) = asm_catalog_entry(name) else {
+            panic!("missing {name}");
+        };
+        let AsmInstructionShape::Arithmetic32(form) = contract.shape else {
+            panic!("wrong shape for {name}");
+        };
+        assert_eq!(contract.target, target);
+        assert_eq!(form.operation, operation);
+        assert_eq!(contract.flags_data_flow, AsmFlagsDataFlow::ArithmeticResult);
+        let operands = [1, 2, 3, 4];
+        let arity = left + 1;
+        assert_eq!(
+            form.bind(&operands[..arity]),
+            Some((destination, left, arity))
+        );
+        assert_eq!(form.bind(&operands[..arity - 1]), None);
+        assert_eq!(form.bind(&operands[..=arity]), None);
+    }
+}
+
+#[test]
 fn comparison_and_arm_local_edges_retain_catalog_target_demands() {
     let Some(AsmCatalogEntry::Contract(compare)) = asm_catalog_entry("cmp") else {
         panic!("comparison has a structured register contract");
     };
-    assert_eq!(compare.shape, AsmInstructionShape::Compare);
+    assert_eq!(
+        compare.shape,
+        AsmInstructionShape::Arithmetic32(ArithmeticForm {
+            operation: WordOperation::Subtract,
+            operands: WordOperands::FlagsOnly,
+        })
+    );
     assert_eq!(compare.flags_data_flow, AsmFlagsDataFlow::ArithmeticResult);
     assert_eq!(compare.required_authority, AsmAuthorityRequirement::None);
     for (mnemonic, shape) in [

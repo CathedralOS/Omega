@@ -4,9 +4,9 @@
 
 use arena::Handle;
 use language_core::inline_assembly::{
-    AsmAuthorityRequirement, AsmCatalogEntry, AsmFenceKind, AsmInstructionShape,
+    AsmAuthorityRequirement, AsmCatalogEntry, AsmFenceKind, AsmFlagsDataFlow, AsmInstructionShape,
     AsmMemoryTransferKind, AsmRegisterOperation, AsmRegisterView, AsmSchedulingHintKind,
-    AsmTargetApplicability, asm_catalog_entry, scratch_register,
+    AsmTargetApplicability, WordOperands, WordOperation, asm_catalog_entry, scratch_register,
 };
 use semantic_vocabulary::{
     CanonicalStructuralPathSegment, ContentPlaceVersion, IntegerSign, IntegerType, IntegerValue,
@@ -24,13 +24,6 @@ use crate::body::{
     ValueType,
 };
 use crate::{SourceOrigin, Unserved, reject};
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum FlagProducer {
-    Subtract,
-    Add,
-    BitwiseAnd,
-}
 
 struct FlagSlots {
     flags: usize, // Materialized x86_64 RFLAGS arithmetic bits (CF/PF/AF/ZF/SF/OF, mask `0x8d5`).
@@ -172,49 +165,28 @@ pub(super) fn lower_authored_assembly(
         for instruction in block.instructions.iter() {
             let spelling = instruction.mnemonic.as_str(lowerer.context.syntax);
             if let Some(AsmCatalogEntry::Contract(contract)) = asm_catalog_entry(spelling) {
-                match contract.shape {
-                    AsmInstructionShape::Add
-                    | AsmInstructionShape::Subtract
-                    | AsmInstructionShape::SubtractThreeOperand
-                    | AsmInstructionShape::Compare
-                    | AsmInstructionShape::Test => has_flag_producer = true,
-                    AsmInstructionShape::JumpZeroFlag { .. } => has_zero_branch = true,
-                    AsmInstructionShape::FlagsSnapshot => has_flags_snapshot = true,
-                    AsmInstructionShape::FlagsRestore => has_flags_restore = true,
-                    AsmInstructionShape::CheckedReturn
-                    | AsmInstructionShape::JumpState
-                    | AsmInstructionShape::Halt
-                    | AsmInstructionShape::SwapGsBase
-                    | AsmInstructionShape::SoftwareInterrupt
-                    | AsmInstructionShape::PortOut
-                    | AsmInstructionShape::PortIn
-                    | AsmInstructionShape::PortOut16
-                    | AsmInstructionShape::PortIn16
-                    | AsmInstructionShape::PortOut32
-                    | AsmInstructionShape::PortIn32
-                    | AsmInstructionShape::RegisterMove
-                    | AsmInstructionShape::MemoryTransfer(_)
-                    | AsmInstructionShape::MemoryFence(_)
-                    | AsmInstructionShape::InterruptControl(_)
-                    | AsmInstructionShape::MsrRead
-                    | AsmInstructionShape::MsrWrite
-                    | AsmInstructionShape::TimeStampCounterRead
-                    | AsmInstructionShape::ControlRegisterRead(_)
-                    | AsmInstructionShape::ControlRegisterWrite(_)
-                    | AsmInstructionShape::SystemRegisterRead(_)
-                    | AsmInstructionShape::SystemRegisterWrite(_)
-                    | AsmInstructionShape::InstructionSerialization(_)
-                    | AsmInstructionShape::SchedulingHint(_)
-                    | AsmInstructionShape::CacheOperation(_)
-                    | AsmInstructionShape::DescriptorTableLoad
-                    | AsmInstructionShape::GlobalDescriptorTable(_)
-                    | AsmInstructionShape::FxState(_)
-                    | AsmInstructionShape::PrivilegeExit(_)
-                    | AsmInstructionShape::PackedInteger(_)
-                    | AsmInstructionShape::DerivedExit => {}
+                match contract.flags_data_flow {
+                    AsmFlagsDataFlow::ArithmeticResult => has_flag_producer = true,
+                    AsmFlagsDataFlow::ZeroFlagBranch => has_zero_branch = true,
+                    AsmFlagsDataFlow::SnapshotToOperand => has_flags_snapshot = true,
+                    // Privilege exits also restore flags, but never resume this graph.
+                    AsmFlagsDataFlow::RestoreFromOperand => {
+                        has_flags_restore |= contract.shape == AsmInstructionShape::FlagsRestore
+                    }
+                    AsmFlagsDataFlow::None => {}
                 }
             }
         }
+    }
+
+    // Arithmetic becomes ordinary Psi operations. They carry the result but
+    // cannot certify the original encoding, register assignment or flag write.
+    if authored.verbatim && has_flag_producer {
+        return Err(reject(
+            lowerer.machine_id,
+            asm_source,
+            "verbatim assembly requires an exact encoding for arithmetic instructions",
+        ));
     }
 
     let zf_slot = if has_flag_producer || has_zero_branch {
@@ -731,56 +703,37 @@ fn lower_block_instructions(
                 }
                 emit_assignment(lowerer, destination_expression, src_expr, instr_source, out);
             }
-            AsmInstructionShape::Add
-            | AsmInstructionShape::Subtract
-            | AsmInstructionShape::SubtractThreeOperand
-            | AsmInstructionShape::Compare
-            | AsmInstructionShape::Test => {
-                let three_operand = contract.shape == AsmInstructionShape::SubtractThreeOperand;
-                let (destination_handle, left_handle, right_handle) = if three_operand {
-                    let [destination, left, right] = operand_handles.as_ref() else {
-                        return Err(reject(
-                            lowerer.machine_id,
-                            instr_source,
-                            format!("assembly `{mnemonic}` requires three operands"),
-                        ));
+            AsmInstructionShape::Arithmetic32(form) => {
+                let Some((destination, left_handle, right_handle)) =
+                    form.bind(operand_handles.as_ref())
+                else {
+                    let arity = match form.operands {
+                        WordOperands::SeparateDestination => "three",
+                        WordOperands::InPlace | WordOperands::FlagsOnly => "two",
                     };
-                    (*destination, *left, *right)
-                } else {
-                    let [destination, right] = operand_handles.as_ref() else {
-                        return Err(reject(
-                            lowerer.machine_id,
-                            instr_source,
-                            format!("assembly `{mnemonic}` requires two operands"),
-                        ));
-                    };
-                    (*destination, *destination, *right)
+                    return Err(reject(
+                        lowerer.machine_id,
+                        instr_source,
+                        format!("assembly `{mnemonic}` requires {arity} operands"),
+                    ));
                 };
-                check_no_zf_write(lowerer, destination_handle, instr_source)?;
-                let destination_register = validate_modeled_register(
-                    lowerer,
-                    destination_handle,
-                    &mnemonic,
-                    instr_source,
-                )?;
-                let left_register = if three_operand {
-                    let lr =
-                        validate_modeled_register(lowerer, left_handle, &mnemonic, instr_source)?;
-                    if lr != destination_register {
-                        return Err(reject(
-                            lowerer.machine_id,
+                let left_register =
+                    validate_modeled_register(lowerer, left_handle, &mnemonic, instr_source)?;
+                if let Some(destination_handle) = destination {
+                    check_no_zf_write(lowerer, destination_handle, instr_source)?;
+                    if destination_handle != left_handle {
+                        validate_modeled_register(
+                            lowerer,
+                            destination_handle,
+                            &mnemonic,
                             instr_source,
-                            format!("{mnemonic} requires a modeled 32-bit register left input"),
-                        ));
+                        )?;
                     }
-                    lr
-                } else {
-                    destination_register
-                };
+                }
                 check_operand_targets(
                     lowerer,
                     &mut contract.target,
-                    &[destination_handle, left_handle, right_handle],
+                    operand_handles.as_ref(),
                     instr_source,
                 )?;
                 validate_arithmetic_source(
@@ -797,14 +750,7 @@ fn lower_block_instructions(
                     lowerer.coerce_literal_expression(right_handle, &mut right_expr, u32_ty);
                 }
 
-                let producer = match contract.shape {
-                    AsmInstructionShape::Subtract
-                    | AsmInstructionShape::SubtractThreeOperand
-                    | AsmInstructionShape::Compare => FlagProducer::Subtract,
-                    AsmInstructionShape::Add => FlagProducer::Add,
-                    AsmInstructionShape::Test => FlagProducer::BitwiseAnd,
-                    _ => unreachable!(),
-                };
+                let producer = form.operation;
 
                 if let Some(fs) = flag_slots {
                     out.push(Statement::Bind {
@@ -818,7 +764,7 @@ fn lower_block_instructions(
                 }
 
                 let result_expression = match producer {
-                    FlagProducer::Subtract => strict_bin(
+                    WordOperation::Subtract => strict_bin(
                         Strict::Subtract,
                         Some(Policy::Wrapping),
                         left_expression,
@@ -826,7 +772,7 @@ fn lower_block_instructions(
                         u32_ty,
                         instr_source,
                     ),
-                    FlagProducer::Add => strict_bin(
+                    WordOperation::Add => strict_bin(
                         Strict::Add,
                         Some(Policy::Wrapping),
                         left_expression,
@@ -834,7 +780,7 @@ fn lower_block_instructions(
                         u32_ty,
                         instr_source,
                     ),
-                    FlagProducer::BitwiseAnd => match (&left_expression.kind, &right_expr.kind) {
+                    WordOperation::BitwiseAnd => match (&left_expression.kind, &right_expr.kind) {
                         (ExpressionKind::Slot(left_slot), ExpressionKind::Slot(right_slot))
                             if left_slot == right_slot =>
                         {
@@ -851,20 +797,7 @@ fn lower_block_instructions(
                     },
                 };
 
-                let result_slot = if matches!(
-                    contract.shape,
-                    AsmInstructionShape::Compare | AsmInstructionShape::Test
-                ) {
-                    let cmp_slot =
-                        lowerer
-                            .scope
-                            .push_local(u32_ty, None, format!("__asm_cmp_{}", out.len()));
-                    out.push(Statement::Bind {
-                        slot: cmp_slot,
-                        value: result_expression,
-                    });
-                    cmp_slot
-                } else {
+                let result_slot = if let Some(destination_handle) = destination {
                     let destination_expression = lowerer.lower_expression(destination_handle)?;
                     let ExpressionKind::Slot(dst_slot) = destination_expression.kind else {
                         return Err(reject(
@@ -878,6 +811,16 @@ fn lower_block_instructions(
                         value: result_expression,
                     });
                     dst_slot
+                } else {
+                    let comparison =
+                        lowerer
+                            .scope
+                            .push_local(u32_ty, None, format!("__asm_cmp_{}", out.len()));
+                    out.push(Statement::Bind {
+                        slot: comparison,
+                        value: result_expression,
+                    });
+                    comparison
                 };
 
                 if let Some(zf) = zf_slot {
@@ -1867,7 +1810,7 @@ fn assembly_array_matches(
 fn emit_arithmetic_flags(
     fs: &FlagSlots,
     result_slot: usize,
-    producer: FlagProducer,
+    producer: WordOperation,
     u32_ty: ValueType,
     u64_ty: ValueType,
     source: SourceOrigin,
@@ -1903,7 +1846,7 @@ fn emit_arithmetic_flags(
     };
 
     let cf = match producer {
-        FlagProducer::Subtract => {
+        WordOperation::Subtract => {
             let sum = strict_bin(
                 Strict::Add,
                 None,
@@ -1937,7 +1880,7 @@ fn emit_arithmetic_flags(
                 source,
             )
         }
-        FlagProducer::Add => {
+        WordOperation::Add => {
             let sum = strict_bin(
                 Strict::Add,
                 None,
@@ -1955,11 +1898,11 @@ fn emit_arithmetic_flags(
                 source,
             )
         }
-        FlagProducer::BitwiseAnd => u64_literal(0, source),
+        WordOperation::BitwiseAnd => u64_literal(0, source),
     };
 
     let of = match producer {
-        FlagProducer::Subtract => {
+        WordOperation::Subtract => {
             let diff = strict_bin(
                 Strict::BitwiseXor,
                 None,
@@ -1979,7 +1922,7 @@ fn emit_arithmetic_flags(
             let ovf = strict_bin(Strict::BitwiseAnd, None, ops, diff, u32_ty, source);
             masked_shift(ovf, 0x8000_0000, 20)
         }
-        FlagProducer::Add => {
+        WordOperation::Add => {
             let ldiff = strict_bin(
                 Strict::BitwiseXor,
                 None,
@@ -1999,7 +1942,7 @@ fn emit_arithmetic_flags(
             let ovf = strict_bin(Strict::BitwiseAnd, None, ldiff, rdiff, u32_ty, source);
             masked_shift(ovf, 0x8000_0000, 20)
         }
-        FlagProducer::BitwiseAnd => u32_literal(0, source),
+        WordOperation::BitwiseAnd => u32_literal(0, source),
     };
 
     let ops = strict_bin(
