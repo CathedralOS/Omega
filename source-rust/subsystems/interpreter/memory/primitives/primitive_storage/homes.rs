@@ -760,7 +760,7 @@ impl TerminalExecution<'_> {
         replaced: Option<&[StructuralPathSegment]>,
     ) -> Result<(StructuralTypeId, bool), TerminalInterpretError> {
         let machine_id = self.owned_array_home(&home)?;
-        let machine = self.program.machine(machine_id)?;
+        let (machine, body) = self.program.verified_machine_with_body(machine_id)?;
         let preserves =
             |root,
              whole: &[semantic_vocabulary::StructuralDomainId],
@@ -795,7 +795,7 @@ impl TerminalExecution<'_> {
                 .is_some()
             };
         let place = home.place;
-        let (structural_type, shared_view) = local_type(machine, place)
+        let (structural_type, shared_view) = local_type(machine, body, place)
             .map(|structural_type| (structural_type, false))
             .or_else(|| {
                 if writing {
@@ -811,8 +811,7 @@ impl TerminalExecution<'_> {
                 Some((structural_type, true))
             })
             .or_else(|| {
-                machine
-                    .structural_parameter(place)
+                body.structural_parameter(machine, place)
                     .filter(|parameter| {
                         ((!path.is_empty() && parameter.access == StructuralAccess::Owned)
                             || if writing {
@@ -849,22 +848,19 @@ impl TerminalExecution<'_> {
                 if writing && path.is_empty() {
                     return None;
                 }
-                machine
-                    .operations()
-                    .filter_map(|operation| operation.result.structural())
-                    .find(|result| {
-                        result.place == place
-                            && (!writing
-                                || ((result.claims.is_empty()
-                                    || path.contains(&StructuralPathSegment::Referent))
-                                    && preserves(
-                                        result.structural_type,
-                                        &result.qualifications,
-                                        &result.projected_qualifications,
-                                        &result.additional_input_qualifications,
-                                    )))
-                    })
-                    .map(|result| (result.structural_type, false))
+                body.find_structural_result(|result| {
+                    result.place == place
+                        && (!writing
+                            || ((result.claims.is_empty()
+                                || path.contains(&StructuralPathSegment::Referent))
+                                && preserves(
+                                    result.structural_type,
+                                    &result.qualifications,
+                                    &result.projected_qualifications,
+                                    &result.additional_input_qualifications,
+                                )))
+                })
+                .map(|result| (result.structural_type, false))
             })
             .ok_or(malformed())?;
         if structural_type != home.structural_type {

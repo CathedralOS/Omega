@@ -742,11 +742,11 @@ impl TerminalExecution<'_> {
         structural_arguments: &[StructuralArgument],
     ) -> Result<BlockBindings, TerminalInterpretError> {
         let machine = self.program.verified_machine(self.current_machine)?;
-        let block = machine
-            .block(&target)
-            .ok_or(TerminalInterpretError::VerifiedBlockMissing)?;
+        let block = self
+            .program
+            .verified_block_fields(self.current_machine, target)?;
         let scalars = bind_sparse_arguments(
-            &block.parameters,
+            block.parameters,
             scalar_arguments,
             self.local_account.as_ref(),
             std::mem::take(&mut self.scratch.arrivals),
@@ -1104,7 +1104,7 @@ impl TerminalExecution<'_> {
             let arrived = self.present_arrival_memberships(edge, parameter, argument, arrived)?;
             resolved_arguments.push(arrived);
         }
-        for parameter in &block.structural_parameters {
+        for parameter in block.structural_parameters {
             if crate::engine::custody::place_is_claimed(&self.live_claims, parameter.place)
                 && !owned_sources.contains(&parameter.place)
             {
@@ -1114,7 +1114,7 @@ impl TerminalExecution<'_> {
         let descriptor_parameters = if contains_payloads {
             descriptor_parameters.as_slice()
         } else {
-            &block.structural_parameters
+            block.structural_parameters
         };
         let descriptor_arguments = if contains_payloads {
             descriptor_arguments.as_slice()
@@ -1337,11 +1337,10 @@ impl TerminalExecution<'_> {
             }
             source.multiplicity
         } else {
-            let Some(machine) = self.program.machines().get(&self.current_machine) else {
+            let Some((machine, body)) = self.program.machine_with_body(self.current_machine) else {
                 return false;
             };
-            let Some(source) = terminal_semantics::structural_argument_source(machine, place, 0)
-            else {
+            let Some(source) = body.structural_argument_source(machine, place, 0) else {
                 return false;
             };
             if source.structural_type != value.structural_type
@@ -1397,8 +1396,8 @@ impl TerminalExecution<'_> {
         place: PlaceId,
         structural_type: StructuralTypeId,
     ) -> Option<StructuralMultiplicity> {
-        let machine = self.program.machines().get(&self.current_machine)?;
-        let source = terminal_semantics::structural_argument_source(machine, place, 0)?;
+        let (machine, body) = self.program.machine_with_body(self.current_machine)?;
+        let source = body.structural_argument_source(machine, place, 0)?;
         (source.structural_type == structural_type && source.access == StructuralAccess::Owned)
             .then_some(source.multiplicity)
     }
@@ -1434,7 +1433,7 @@ impl TerminalExecution<'_> {
         &self,
         place: PlaceId,
     ) -> Option<&StructuralParameterDeclaration> {
-        let machine = self.program.machines().get(&self.current_machine)?;
-        terminal_semantics::arrival_parameter(machine, place)
+        let (machine, body) = self.program.machine_with_body(self.current_machine)?;
+        body.arrival_parameter(machine, place)
     }
 }

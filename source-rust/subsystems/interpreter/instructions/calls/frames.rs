@@ -459,14 +459,15 @@ impl TerminalExecution<'_> {
             borrowed_ceiling.ok_or(malformed())?
         } else {
             if !is_direct_borrowed_rebinding(parameter, argument, resolved, &types) {
+                let (caller_machine, caller_body) = self
+                    .program
+                    .verified_machine_with_body(self.current_machine)?;
                 return Err(TerminalInterpretError::StructuralArgumentPreparation {
                     stage: "rebind borrowed element view",
                     detail: format!(
                         "formal={parameter:?}, source={resolved:?}, access={:?}, producer={:?}",
                         view.access(),
-                        self.program
-                            .verified_machine(self.current_machine)?
-                            .producing_operation(argument.place)
+                        caller_body.producing_operation(caller_machine, argument.place)
                     )
                     .into(),
                 });
@@ -618,10 +619,12 @@ impl TerminalExecution<'_> {
             None
         };
         let loan_completions = if result.resumes_after_operation() {
-            let caller = self.program.verified_machine(self.current_machine)?;
-            let operation = caller
-                .block(&self.current)
-                .and_then(|block| block.operations.get(self.next_operation))
+            let caller_body = self
+                .program
+                .machine_body(self.current_machine)
+                .ok_or(malformed())?;
+            let operation = caller_body
+                .operation_header_at_block_id(self.current, self.next_operation)
                 .ok_or(malformed())?
                 .id;
             self.loan_completions_for_operation(operation)
@@ -856,25 +859,29 @@ impl TerminalExecution<'_> {
                 .iter()
                 .any(|row| !callee_result.projected_qualifications.contains(row))
         {
-            let caller = program.verified_machine(self.current_machine)?;
-            let mut operations = caller
-                .blocks
-                .iter()
-                .flat_map(|block| &block.operations)
-                .filter(|operation| {
-                    operation
-                        .result
-                        .structural()
-                        .is_some_and(|value| value.place == result.place)
-                });
-            let operation = operations
-                .next()
-                .ok_or_else(|| invalid_result("result has no defining call operation"))?;
-            if operations.next().is_some() || operation.result.structural() != Some(&result) {
-                return Err(invalid_result(
-                    "result has multiple or inconsistent defining operations",
-                ));
+            let (caller, caller_body) = program.verified_machine_with_body(self.current_machine)?;
+            let mut matched_operation: Option<std::borrow::Cow<'_, terminal_psi::Operation>> = None;
+            for block_index in 0..caller_body.block_count() {
+                let op_count = caller_body.block_operation_count(block_index);
+                for operation_index in 0..op_count {
+                    let header = caller_body
+                        .operation_header_at(block_index, operation_index)
+                        .ok_or(malformed())?;
+                    if let terminal_psi::machines::body_slab::ResultFields::Structural(value) =
+                        header.result
+                        && value.place == result.place
+                    {
+                        if matched_operation.is_some() || value.as_ref() != &result {
+                            return Err(invalid_result(
+                                "result has multiple or inconsistent defining operations",
+                            ));
+                        }
+                        matched_operation = caller_body.operation_at(block_index, operation_index);
+                    }
+                }
             }
+            let operation = matched_operation
+                .ok_or_else(|| invalid_result("result has no defining call operation"))?;
             let performed_arguments = structural_arguments;
             let same_call = match &operation.kind {
                 terminal_psi::call_structural_pair_pattern!(callee, structural_arguments, ..) => {
@@ -1006,7 +1013,7 @@ impl TerminalExecution<'_> {
                 ));
             }
             let preserved = terminal_semantics::ReferenceResultMemberships::new(&program.catalogs)
-                .for_operation(caller, operation)
+                .for_operation(caller, &operation)
                 .map_err(TerminalInterpretError::UnsupportedSemanticVariant)?;
             for row in &result.projected_qualifications {
                 if !callee_result.projected_qualifications.contains(row) {

@@ -17,13 +17,11 @@ impl CheckedMachine {
         code: CompiledMachine,
     ) -> Option<Self> {
         let source = module.machines.get(idx)?;
+        let body = crate::embedding::program::body_view::machine_body_in_module(module, idx)?;
         if source.id != code.id
             || source.entry != code.entry_block_id
-            || source.blocks.len() != code.blocks.len()
-            || !source
-                .blocks
-                .get(code.entry_block_idx)
-                .is_some_and(|b| b.id == source.entry)
+            || body.block_count() != code.blocks.len()
+            || body.block_id_at(code.entry_block_idx) != Some(source.entry)
             || code.pools.ops.len() != code.pools.op_charge_sites.len()
         {
             return None;
@@ -42,39 +40,38 @@ impl CheckedMachine {
         if code.loan_completion_ops.as_ref() != expected_loan_completions.as_slice() {
             return None;
         }
-        for (block, lowered) in source.blocks.iter().zip(code.blocks.iter()) {
+        for (block_index, lowered) in code.blocks.iter().enumerate() {
             let lowered_ops = lowered.ops.slice(&code.pools.ops);
             let charge_sites = lowered.ops.slice(&code.pools.op_charge_sites);
+            let op_count = body.block_operation_count(block_index);
             let mut expected_straight_line_units = Some(0u64);
-            if block.operations.len() != lowered_ops.len()
-                || block.operations.len() != charge_sites.len()
-                || !block
-                    .operations
-                    .iter()
-                    .zip(lowered_ops)
-                    .zip(charge_sites)
-                    .all(|((op, fast), &(op_id, op_units))| {
-                        expected_straight_line_units =
-                            if fast.is_hot_straight_line() && op_units >= 1 {
-                                expected_straight_line_units
-                                    .and_then(|total| total.checked_add(op_units))
-                            } else {
-                                None
-                            };
-                        op.id == op_id
-                            && terminal_work::WorkSchedule::CURRENT.operation_units(&op.kind)
-                                == op_units
-                            && operation(
-                                module,
-                                source,
-                                &expected_loan_completions,
-                                &code.pools,
-                                op,
-                                fast,
-                            )
-                    })
+            if op_count != lowered_ops.len()
+                || op_count != charge_sites.len()
+                || !(0..op_count).all(|operation_index| {
+                    let Some(op) = body.operation_at(block_index, operation_index) else {
+                        return false;
+                    };
+                    let fast = &lowered_ops[operation_index];
+                    let (op_id, op_units) = charge_sites[operation_index];
+                    expected_straight_line_units = if fast.is_hot_straight_line() && op_units >= 1 {
+                        expected_straight_line_units.and_then(|total| total.checked_add(op_units))
+                    } else {
+                        None
+                    };
+                    op.id == op_id
+                        && terminal_work::WorkSchedule::CURRENT.operation_units(&op.kind)
+                            == op_units
+                        && operation(
+                            module,
+                            source,
+                            &expected_loan_completions,
+                            &code.pools,
+                            op.as_ref(),
+                            fast,
+                        )
+                })
                 || lowered.straight_line_op_units != expected_straight_line_units
-                || !terminator(source, &code.pools, block, &lowered.terminator)
+                || !terminator(source, body, &code.pools, block_index, &lowered.terminator)
             {
                 return None;
             }
@@ -566,14 +563,22 @@ fn operation(
 
 fn terminator(
     machine: &TerminalMachine,
+    body: crate::embedding::program::body_view::MachineBodyView<'_>,
     pools: &CompiledMachinePools,
-    block: &terminal_psi::Block,
+    block_index: usize,
     fast: &CompiledTerminator,
 ) -> bool {
     use CompiledTerminator as F;
-    if block.assembly_exit.is_some() {
+    let Some(block_fields) = body.block_fields(block_index) else {
+        return false;
+    };
+    if block_fields.assembly_exit.is_some() {
         return matches!(fast, F::Cold);
     }
+    let Some(block_terminator) = body.terminator_at(block_index) else {
+        return false;
+    };
+    let block_terminator = block_terminator.as_ref();
     let cleanups_ok = |source: &[terminal_psi::TerminalAffineCleanupAction],
                        lowered: VmPoolRange| {
         let lowered = lowered.slice(&pools.cleanups);
@@ -593,7 +598,7 @@ fn terminator(
                     _ => false,
                 })
     };
-    let expected_units = terminal_work::WorkSchedule::CURRENT.terminator_units(&block.terminator);
+    let expected_units = terminal_work::WorkSchedule::CURRENT.terminator_units(block_terminator);
     let edge_ok = |fast: &FastEdge,
                    id: EdgeId,
                    target: BlockId,
@@ -603,10 +608,7 @@ fn terminator(
             && fast.edge_units == expected_units
             && fast.target_id == target
             && machine.block_entry_claims.is_empty()
-            && machine
-                .blocks
-                .get(fast.target_block_idx)
-                .is_some_and(|b| b.id == target)
+            && body.block_id_at(fast.target_block_idx) == Some(target)
             && arguments(args, fast.arg_slots.slice(&pools.slot_indices))
             && fast.retire_dense_mask
                 == compute_retire_dense_mask(fast.retire_places.slice(&pools.places))
@@ -623,14 +625,14 @@ fn terminator(
     };
     match fast {
         F::Cold => true,
-        F::FastJump(f) => matches!(&block.terminator,
+        F::FastJump(f) => matches!(block_terminator,
             Terminator::Jump { edge, target, cleanup_actions, arguments, .. }
             if edge_ok(f, *edge, *target, arguments, cleanup_actions)),
         F::FastConditional {
             cond_slot,
             when_true: yes,
             when_false: no,
-        } => matches!(&block.terminator,
+        } => matches!(block_terminator,
             Terminator::Conditional { condition, when_true, when_false }
             if ScalarSlots::dense_index(*condition) == Some(*cond_slot)
                 && arm_ok(yes, when_true) && arm_ok(no, when_false)),
@@ -642,7 +644,7 @@ fn terminator(
             cleanup_actions: lowered_cleanups,
             ..
         } => matches!(
-            (&machine.result, &block.terminator),
+            (&machine.result, block_terminator),
             (
                 TerminalMachineResult::Scalar(expected),
                 Terminator::Return {
@@ -663,7 +665,7 @@ fn terminator(
             cleanup_actions: lowered_cleanups,
             ..
         } => matches!(
-            (&machine.result, &block.terminator),
+            (&machine.result, block_terminator),
             (
                 TerminalMachineResult::Unit,
                 Terminator::ReturnUnit {
@@ -685,7 +687,7 @@ fn terminator(
             cleanup_actions: lowered_cleanups,
             ..
         } => matches!(
-            (&machine.result, &block.terminator),
+            (&machine.result, block_terminator),
             (
                 TerminalMachineResult::Structural(signature),
                 Terminator::ReturnStructural {

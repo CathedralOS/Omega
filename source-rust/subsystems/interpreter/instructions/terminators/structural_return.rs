@@ -264,9 +264,8 @@ impl TerminalExecution<'_> {
                 )
                 && self
                     .program
-                    .machines()
-                    .get(&self.current_machine)
-                    .and_then(|machine| terminal_semantics::arrival_parameter(machine, *source))
+                    .machine_with_body(self.current_machine)
+                    .and_then(|(machine, body)| body.arrival_parameter(machine, *source))
                     .is_some_and(|parameter| {
                         parameter.access == StructuralAccess::MutableBorrow
                             && parameter.multiplicity == StructuralMultiplicity::Unrestricted
@@ -306,8 +305,11 @@ impl TerminalExecution<'_> {
                 // A freshly formed shared reference can transfer its
                 // affine loan into a copyable result. Authenticate the
                 // actual source's frontier before transferring it.
-                let machine = self.program.machine(self.current_machine)?;
-                let origin = terminal_semantics::structural_argument_source(machine, *source, 0)
+                let (machine, body) = self
+                    .program
+                    .verified_machine_with_body(self.current_machine)?;
+                let origin = body
+                    .structural_argument_source(machine, *source, 0)
                     .ok_or(malformed())?;
                 if origin.structural_type != declaration.id
                     || !structural_return_carrier_matches(

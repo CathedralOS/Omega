@@ -159,11 +159,13 @@ pub(crate) mod windows {
             path: &[StructuralPathSegment],
             hole: &StructuralRuntimePlace,
         ) -> Result<Option<StructuralArgument>, TerminalInterpretError> {
-            let machine = self.program.machine(self.current_machine)?;
+            let (machine, body) = self
+                .program
+                .verified_machine_with_body(self.current_machine)?;
             if path.contains(&StructuralPathSegment::Referent)
                 || self.element_view_values.contains_key(&root)
-                || machine
-                    .structural_parameter(root)
+                || body
+                    .structural_parameter(machine, root)
                     .is_some_and(|parameter| parameter.access == StructuralAccess::MutableBorrow)
             {
                 return Ok(None);
@@ -433,12 +435,14 @@ impl crate::engine::execution::TerminalExecution<'_> {
                 reason: "owned operand is an unestablished storage home",
             });
         }
-        let machine = self.program.machine(self.current_machine)?;
+        let (machine, body) = self
+            .program
+            .verified_machine_with_body(self.current_machine)?;
         let root_type = machine
             .structural_place_type(argument.place)
             .ok_or(malformed())?;
-        if machine
-            .structural_parameter(argument.place)
+        if body
+            .structural_parameter(machine, argument.place)
             .is_some_and(|parameter| parameter.access != StructuralAccess::Owned)
             || !terminal_semantics::projection_stays_in_inline_storage(
                 self.structural_types(),
@@ -625,6 +629,7 @@ pub(crate) fn commit_cleanup_action(
     >,
     structural_cases: &impl CaseSelections,
     current_machine: &TerminalMachine,
+    current_body: crate::embedding::program::body_view::MachineBodyView<'_>,
     structural_values: &mut crate::storage::runtime_rows::DensePlaceRows<TerminalStructuralValue>,
     linear_homes: &mut crate::storage::runtime_rows::DensePlaceRows<TerminalStructuralValue>,
     scalar_arrays: &mut crate::storage::scalar_array::ScalarArrayBindings,
@@ -662,6 +667,7 @@ pub(crate) fn commit_cleanup_action(
                 retired_homes,
                 *place,
                 current_machine,
+                current_body,
             )
             .is_none()
                 || !remove_affine_root(frontier, *place)

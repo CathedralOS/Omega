@@ -76,7 +76,7 @@ impl ScalarSpills {
         let mut live = Vec::new();
         for (index, frame) in stack.into_iter().enumerate() {
             let saved = execution.call_stack.get(frame).ok_or(malformed())?;
-            let machine = program.verified_machine(saved.current_machine)?;
+            let (machine, body) = program.verified_machine_with_body(saved.current_machine)?;
             live.clear();
             if before_entry {
                 live.extend(machine.parameters.iter().map(|parameter| parameter.id));
@@ -90,12 +90,12 @@ impl ScalarSpills {
                     position.checked_sub(1)
                 };
                 let operation =
-                    call.and_then(|at| machine.block(&saved.current)?.operations.get(at));
-                if let Some((operation, crossing)) = operation
-                    .and_then(|operation| Some((operation, operation.suspension_crossing?)))
+                    call.and_then(|at| body.operation_header_at_block_id(saved.current, at));
+                if let Some((operation_id, crossing)) = operation
+                    .and_then(|operation| Some((operation.id, operation.suspension_crossing?)))
                 {
                     let plans = &program.catalogs.execution.suspension_call_plans;
-                    let key = find_sorted_by_key(plans, &(operation.id, crossing), |plan| {
+                    let key = find_sorted_by_key(plans, &(operation_id, crossing), |plan| {
                         (plan.operation, plan.crossing)
                     })
                     .ok_or(malformed())?;

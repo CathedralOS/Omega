@@ -382,7 +382,12 @@ impl TerminalExecution<'_> {
         };
         let source = &backing_source;
         let root_type = self.live_structural_type(source.place)?;
-        let declared_source = match &machine.operation(operation.id).ok_or(malformed())?.kind {
+        let declared_operation = self
+            .program
+            .machine_body(self.current_machine)
+            .and_then(|body| body.operation_by_id(operation.id))
+            .ok_or(malformed())?;
+        let declared_source = match &declared_operation.kind {
             OperationKind::EstablishElementView { source, .. }
             | OperationKind::EstablishMutableElementView { source, .. } => source,
             OperationKind::CpuSupports { .. }

@@ -18,13 +18,16 @@ impl TerminalExecution<'_> {
         path: &[StructuralPathSegment],
         event: AtomicAccessEvent,
     ) -> Result<(), TerminalInterpretError> {
-        let machine = self.program.verified_machine(self.current_machine)?;
+        let (machine, body) = self
+            .program
+            .verified_machine_with_body(self.current_machine)?;
         let root = self.structural_value(place)?;
-        let access = terminal_semantics::arrival_parameter(machine, place)
+        let access = body
+            .arrival_parameter(machine, place)
             .filter(|parameter| parameter.structural_type == root.structural_type)
             .map(|parameter| parameter.access)
             .or_else(|| {
-                let (producer, structural_type) = machine.producing_operation(place)?;
+                let (producer, structural_type) = body.producing_operation(machine, place)?;
                 let result = producer.result.structural()?;
                 (result.place == place
                     && result.structural_type == structural_type

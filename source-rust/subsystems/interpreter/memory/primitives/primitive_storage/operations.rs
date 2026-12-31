@@ -9,8 +9,10 @@ impl TerminalExecution<'_> {
         value: ValueId,
     ) -> Result<(), TerminalInterpretError> {
         let result = operation.result.structural().ok_or(malformed())?;
-        let machine = self.program.machine(self.current_machine)?;
-        if local_type(machine, result.place) != Some(result.structural_type)
+        let (machine, body) = self
+            .program
+            .verified_machine_with_body(self.current_machine)?;
+        if local_type(machine, body, result.place) != Some(result.structural_type)
             || !machine.structural_places.iter().any(|place| {
                 place.id == result.place
                     && matches!(place.kind,
@@ -160,8 +162,8 @@ impl TerminalExecution<'_> {
         };
         if self
             .program
-            .machine(self.current_machine)?
-            .structural_parameter(source)
+            .machine_with_body(self.current_machine)
+            .and_then(|(machine, body)| body.structural_parameter(machine, source))
             .is_some_and(|parameter| parameter.access == StructuralAccess::WriteOnlyBorrow)
         {
             return Err(malformed());
@@ -329,9 +331,11 @@ impl TerminalExecution<'_> {
         let mut path = argument.path.clone();
         path.extend_from_slice(relative_path);
         if path.is_empty() {
-            let machine = self.program.machine(self.current_machine)?;
-            if let Some(parameter) = machine
-                .structural_parameter(argument.place)
+            let (machine, body) = self
+                .program
+                .verified_machine_with_body(self.current_machine)?;
+            if let Some(parameter) = body
+                .structural_parameter(machine, argument.place)
                 .filter(|parameter| parameter.access == StructuralAccess::Owned)
             {
                 let current = self.structural_value(argument.place)?;
@@ -719,11 +723,11 @@ impl TerminalExecution<'_> {
 
     pub(crate) fn retire_plain_locals(&mut self) {
         self.retire_unrestricted_views();
-        let Some(machine) = self.program.machines().get(&self.current_machine) else {
+        let Some((machine, body)) = self.program.machine_with_body(self.current_machine) else {
             return;
         };
         for place in &machine.structural_places {
-            if local_type(machine, place.id).is_some()
+            if local_type(machine, body, place.id).is_some()
                 && let Some(view) = self.structural_values.remove(&place.id)
             {
                 self.structural_primitive_storage
@@ -734,7 +738,7 @@ impl TerminalExecution<'_> {
                     .cloned();
                 crate::storage::reference::push_retired_structural_home(
                     &mut self.retired_structural_homes,
-                    Some(machine),
+                    Some((machine, body)),
                     place.id,
                     view,
                     origin,
@@ -756,8 +760,8 @@ impl TerminalExecution<'_> {
             .program
             .compiled()
             .and_then(|compiled| {
-                let machine = self.program.machines().get(&machine_id)?;
-                compiled.compiled_block_if_ready(machine_id, target, machine)
+                let body = self.program.machine_body(machine_id)?;
+                compiled.compiled_block_if_ready(machine_id, target, body)
             })
             .map(|(compiled_machine, compiled_block)| {
                 (
@@ -789,35 +793,29 @@ impl TerminalExecution<'_> {
                     false,
                 )
             } else {
-                let machine = self.program.verified_machine(machine_id)?;
-                machine
-                    .block(&target)
+                let (machine, body) = self.program.verified_machine_with_body(machine_id)?;
+                let target_slot = body
+                    .block_slot(target)
                     .ok_or(TerminalInterpretError::VerifiedBlockMissing)?;
-                let dominators = terminal_semantics::control_graph::dominators(machine);
+                let dominators = body.dominators(machine.entry);
                 let mut retired_places = Vec::new();
-                for block in &machine.blocks {
-                    if block.id == target {
-                        retired_places.extend(
-                            block
-                                .operations
-                                .iter()
-                                .filter_map(|operation| operation.result.structural())
-                                .map(|result| result.place),
-                        );
-                    } else if !dominators.dominates(block.id, target) {
-                        retired_places.extend(
-                            block
-                                .structural_parameters
-                                .iter()
-                                .map(|parameter| parameter.place),
-                        );
-                        retired_places.extend(
-                            block
-                                .operations
-                                .iter()
-                                .filter_map(|operation| operation.result.structural())
-                                .map(|result| result.place),
-                        );
+                for block_index in 0..body.block_count() {
+                    if block_index == target_slot {
+                        body.for_each_block_structural_result(block_index, |result| {
+                            retired_places.push(result.place);
+                        });
+                    } else if !dominators.dominates_slots(block_index, target_slot) {
+                        if let Some(fields) = body.block_fields(block_index) {
+                            retired_places.extend(
+                                fields
+                                    .structural_parameters
+                                    .iter()
+                                    .map(|parameter| parameter.place),
+                            );
+                        }
+                        body.for_each_block_structural_result(block_index, |result| {
+                            retired_places.push(result.place);
+                        });
                     }
                 }
                 let entry_places: std::sync::Arc<[PlaceId]> = retired_places.into();
@@ -909,11 +907,11 @@ impl TerminalExecution<'_> {
             }
             if has_structural {
                 if retire_has_primitive_locals {
-                    let machine = self.program.verified_machine(machine_id)?;
+                    let (machine, body) = self.program.verified_machine_with_body(machine_id)?;
                     for &place in places {
                         if let Some(previous) = self.structural_values.remove(&place) {
                             let root = StructuralRuntimePlace::from(&previous);
-                            if local_type(machine, place).is_some() {
+                            if local_type(machine, body, place).is_some() {
                                 self.structural_primitive_storage.remove(&root);
                             }
                         }
@@ -983,8 +981,8 @@ impl TerminalExecution<'_> {
             }
             return Ok(());
         }
-        let machine = if has_structural && retire_has_primitive_locals {
-            Some(self.program.verified_machine(machine_id)?)
+        let machine_with_body = if has_structural && retire_has_primitive_locals {
+            Some(self.program.verified_machine_with_body(machine_id)?)
         } else {
             None
         };
@@ -997,8 +995,8 @@ impl TerminalExecution<'_> {
             }
             if has_structural
                 && let Some(previous) = self.structural_values.remove(&place)
-                && let Some(machine) = machine
-                && local_type(machine, place).is_some()
+                && let Some((machine, body)) = machine_with_body
+                && local_type(machine, body, place).is_some()
             {
                 let root = StructuralRuntimePlace::from(&previous);
                 self.structural_primitive_storage.remove(&root);

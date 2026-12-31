@@ -382,7 +382,7 @@ impl TerminalExecution<'_> {
                 .values()
                 .map(|frame| (frame.current_machine, &frame.structural_values)),
         ) {
-            let machine = self.program.machine(machine_id)?;
+            let (machine, body) = self.program.verified_machine_with_body(machine_id)?;
             for (place, value) in values.iter().filter(|(_, value)| owns_target(value)) {
                 if !covered(
                     value,
@@ -394,7 +394,6 @@ impl TerminalExecution<'_> {
                 for parameter in machine
                     .structural_parameters
                     .iter()
-                    .chain(machine.block_structural_parameters())
                     .filter(|parameter| parameter.place == *place)
                 {
                     if !covered(
@@ -405,18 +404,47 @@ impl TerminalExecution<'_> {
                         return Err(unsupported());
                     }
                 }
-                for result in machine
-                    .operations()
-                    .filter_map(|operation| operation.result.structural())
-                    .filter(|result| result.place == *place)
-                {
-                    if !covered(
-                        value,
-                        &result.qualifications,
-                        &result.projected_qualifications,
-                    )? {
-                        return Err(unsupported());
+                let mut block_param_error = None;
+                body.for_each_block_structural_parameter(|parameter| {
+                    if block_param_error.is_none() && parameter.place == *place {
+                        match covered(
+                            value,
+                            &parameter.qualifications,
+                            &parameter.projected_qualifications,
+                        ) {
+                            Ok(true) => {}
+                            Ok(false) => block_param_error = Some(unsupported()),
+                            Err(error) => block_param_error = Some(error),
+                        }
                     }
+                });
+                if let Some(error) = block_param_error {
+                    return Err(error);
+                }
+                let mut result_error = None;
+                body.for_each_structural_result(|result| {
+                    if result.place == *place {
+                        match covered(
+                            value,
+                            &result.qualifications,
+                            &result.projected_qualifications,
+                        ) {
+                            Ok(true) => std::ops::ControlFlow::Continue(()),
+                            Ok(false) => {
+                                result_error = Some(unsupported());
+                                std::ops::ControlFlow::Break(())
+                            }
+                            Err(error) => {
+                                result_error = Some(error);
+                                std::ops::ControlFlow::Break(())
+                            }
+                        }
+                    } else {
+                        std::ops::ControlFlow::Continue(())
+                    }
+                });
+                if let Some(error) = result_error {
+                    return Err(error);
                 }
             }
         }

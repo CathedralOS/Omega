@@ -134,7 +134,7 @@ impl TerminalExecution<'_> {
                 "entry result observations name a different root activation",
             ));
         }
-        let machine = self.program.verified_machine(request.machine)?;
+        let _ = self.program.verified_machine(request.machine)?;
         let mut rows = RuntimeRows::new(self.account.as_ref());
         if !request.results.is_empty() {
             let mut expected_by_value: Vec<(ValueId, ScalarType, bool)> =
@@ -156,26 +156,26 @@ impl TerminalExecution<'_> {
                     return Err(failure("entry result observation request repeats a result"));
                 }
             }
+            let body = self
+                .program
+                .machine_body(request.machine)
+                .ok_or_else(|| failure("entry result observation lacks its exact machine body"))?;
             let mut remaining = expected_by_value.len();
-            'scan_blocks: for block in &machine.blocks {
-                for operation in &block.operations {
-                    let Some(declaration) = operation.result.scalar() else {
-                        continue;
-                    };
-                    if let Some(entry_index) =
-                        lookup_expected_entry_result(&expected_by_value, declaration.id)
-                    {
-                        let entry = &mut expected_by_value[entry_index];
-                        if !entry.2 && entry.1 == declaration.scalar_type {
-                            entry.2 = true;
-                            remaining -= 1;
-                            if remaining == 0 {
-                                break 'scan_blocks;
-                            }
+            body.for_each_scalar_result(|declaration| {
+                if let Some(entry_index) =
+                    lookup_expected_entry_result(&expected_by_value, declaration.id)
+                {
+                    let entry = &mut expected_by_value[entry_index];
+                    if !entry.2 && entry.1 == declaration.scalar_type {
+                        entry.2 = true;
+                        remaining -= 1;
+                        if remaining == 0 {
+                            return std::ops::ControlFlow::Break(());
                         }
                     }
                 }
-            }
+                std::ops::ControlFlow::Continue(())
+            });
             if remaining != 0 {
                 return Err(failure(
                     "entry result observation lacks its exact operation and carrier",

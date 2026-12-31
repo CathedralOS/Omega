@@ -96,7 +96,6 @@ use terminal_psi::{
     StructuralAffineDiscard, StructuralMultiplicity, StructuralOperationResult,
     StructuralPathSegment, StructuralTypeDeclaration, TerminalAccessViewInput, Terminator,
 };
-use terminal_semantics::validate_empty_erased_invocation_inputs;
 use terminal_work::ExecutionMeter;
 
 #[path = "runtime/state.rs"]
@@ -180,15 +179,13 @@ impl<'artifact> TerminalExecution<'artifact> {
             .map_err(|error| {
                 let operation = self
                     .program
-                    .machines()
-                    .get(&self.current_machine)
-                    .and_then(|machine| machine.block(&self.current))
-                    .and_then(|block| block.operations.get(self.next_operation));
+                    .machine_body(self.current_machine)
+                    .and_then(|body| body.operation_at_block_id(self.current, self.next_operation));
                 TerminalInterpretError::ExecutionSite {
                     machine: self.current_machine,
                     block: self.current,
-                    operation: operation.map(|operation| operation.id),
-                    operation_tag: operation.map(|operation| {
+                    operation: operation.as_ref().map(|operation| operation.id),
+                    operation_tag: operation.as_ref().map(|operation| {
                         terminal_semantics::OperationSemanticTag::for_operation(&operation.kind)
                     }),
                     cause: std::sync::Arc::new(error),
@@ -372,7 +369,7 @@ impl<'artifact> TerminalExecution<'artifact> {
             Ok(())
         }
 
-        let (mut cur_machine, mut machine_code, mut block_idx) =
+        let (_cur_machine, mut cur_body, mut machine_code, mut block_idx) =
             dispatch::resolve_compiled_block(program, self.current_machine, self.current)?;
         let mut pc = self.next_operation;
         let mut plain_env_clean = self.is_plain_fast_env();
@@ -396,7 +393,6 @@ impl<'artifact> TerminalExecution<'artifact> {
             let pools = &machine_code.pools;
             let compiled_ops = compiled_block.ops.slice(&pools.ops);
             let charge_sites = compiled_block.ops.slice(&pools.op_charge_sites);
-            let source_ops = cur_machine.blocks[block_idx].operations.as_slice();
             let op_count = compiled_ops.len();
 
             if pc > op_count {
@@ -430,10 +426,12 @@ impl<'artifact> TerminalExecution<'artifact> {
                 && block_idx < MAX_DEFERRED_BLOCKS
                 && deferred_blocks[block_idx] < u32::MAX
             {
-                for op_pc in 0..op_count {
+                for (op_pc, compiled_op) in compiled_ops.iter().enumerate() {
                     if let Err(error) = self.execute_hot_compiled_op(
-                        &compiled_ops[op_pc],
-                        &source_ops[op_pc],
+                        compiled_op,
+                        crate::embedding::program::body_view::LazyOperation::new(
+                            cur_body, block_idx, op_pc,
+                        ),
                         &mut plain_env_clean,
                         &mut verified_place,
                     ) {
@@ -480,7 +478,9 @@ impl<'artifact> TerminalExecution<'artifact> {
                         }
                         if let Err(error) = self.execute_hot_compiled_op(
                             compiled_op,
-                            &source_ops[pc],
+                            crate::embedding::program::body_view::LazyOperation::new(
+                                cur_body, block_idx, pc,
+                            ),
                             &mut plain_env_clean,
                             &mut verified_place,
                         ) {
@@ -493,10 +493,14 @@ impl<'artifact> TerminalExecution<'artifact> {
                     plain_env_clean = false;
                     transfers_clean = false;
                     verified_place = None;
+                    let source_op = cur_body.operation_at(block_idx, pc).ok_or(malformed())?;
                     match self.execute_cold_compiled_step(
                         compiled_block,
                         compiled_op,
-                        &source_ops[pc],
+                        crate::embedding::program::body_view::LazyOperation::new(
+                            cur_body, block_idx, pc,
+                        ),
+                        source_op.as_ref(),
                         pools,
                         pc,
                         op_count,
@@ -515,10 +519,8 @@ impl<'artifact> TerminalExecution<'artifact> {
                                 || self.scalar_entry_checks.is_some();
                         }
                         ColdStepOutcome::EnterMachine { callee_idx } => {
-                            cur_machine = program
-                                .catalogs
-                                .machines
-                                .get(callee_idx)
+                            cur_body = program
+                                .machine_body_by_slot(callee_idx)
                                 .ok_or(malformed())?;
                             machine_code = program.compiled_machine(callee_idx)?;
                             block_idx = machine_code.entry_block_idx;
@@ -534,13 +536,13 @@ impl<'artifact> TerminalExecution<'artifact> {
                             continue 'block_loop;
                         }
                         ColdStepOutcome::Redispatch => {
-                            let (next_machine, next_code, next_block_idx) =
+                            let (_next_machine, next_body, next_code, next_block_idx) =
                                 dispatch::resolve_compiled_block(
                                     program,
                                     self.current_machine,
                                     self.current,
                                 )?;
-                            cur_machine = next_machine;
+                            cur_body = next_body;
                             machine_code = next_code;
                             block_idx = next_block_idx;
                             pc = self.next_operation;
@@ -695,13 +697,13 @@ impl<'artifact> TerminalExecution<'artifact> {
                                     }
                                     self.draining_tail_returns = None;
                                 }
-                                let (next_machine, next_code, next_block_idx) =
+                                let (_next_machine, next_body, next_code, next_block_idx) =
                                     dispatch::resolve_compiled_block(
                                         program,
                                         self.current_machine,
                                         self.current,
                                     )?;
-                                cur_machine = next_machine;
+                                cur_body = next_body;
                                 machine_code = next_code;
                                 block_idx = next_block_idx;
                                 pc = self.next_operation;
@@ -736,7 +738,7 @@ impl<'artifact> TerminalExecution<'artifact> {
                 );
             }
             verified_place = None;
-            match self.execute_compiled_terminator(cur_machine, machine_code, block_idx, meter)? {
+            match self.execute_compiled_terminator(cur_body, machine_code, block_idx, meter)? {
                 CompiledTerminatorOutcome::SameMachineBlock(target_idx) => {
                     block_idx = target_idx;
                     pc = 0;
@@ -758,13 +760,13 @@ impl<'artifact> TerminalExecution<'artifact> {
                     if settle {
                         self.settle_storage_transfers();
                     }
-                    let (next_machine, next_code, next_block_idx) =
+                    let (_next_machine, next_body, next_code, next_block_idx) =
                         dispatch::resolve_compiled_block(
                             program,
                             self.current_machine,
                             self.current,
                         )?;
-                    cur_machine = next_machine;
+                    cur_body = next_body;
                     machine_code = next_code;
                     block_idx = next_block_idx;
                     pc = self.next_operation;
@@ -790,6 +792,7 @@ impl<'artifact> TerminalExecution<'artifact> {
         &mut self,
         compiled_block: &crate::instructions::vm::CompiledBlock,
         compiled_op: &crate::instructions::vm::CompiledOp,
+        lazy_op: crate::embedding::program::body_view::LazyOperation<'_>,
         original_op: &terminal_psi::Operation,
         pools: &crate::instructions::vm::CompiledMachinePools,
         pc: usize,
@@ -840,7 +843,7 @@ impl<'artifact> TerminalExecution<'artifact> {
                 let mut verified_place = None;
                 self.execute_hot_compiled_op(
                     compiled_op,
-                    original_op,
+                    lazy_op,
                     &mut plain_env_clean,
                     &mut verified_place,
                 )?;
@@ -969,7 +972,7 @@ impl<'artifact> TerminalExecution<'artifact> {
     #[inline(never)]
     fn execute_compiled_terminator(
         &mut self,
-        cur_machine: &terminal_psi::TerminalMachine,
+        cur_body: crate::embedding::program::body_view::MachineBodyView<'_>,
         machine_code: &crate::instructions::vm::CompiledMachine,
         block_idx: usize,
         meter: &mut (impl ExecutionMeter + ?Sized),
@@ -1066,8 +1069,8 @@ impl<'artifact> TerminalExecution<'artifact> {
                 }
             });
         }
-        let flow =
-            self.execute_general_terminator(&cur_machine.blocks[block_idx].terminator, meter)?;
+        let terminator = cur_body.terminator_at(block_idx).ok_or(malformed())?;
+        let flow = self.execute_general_terminator(terminator.as_ref(), meter)?;
         Ok(match flow {
             TerminatorFlow::Continue => CompiledTerminatorOutcome::Resolve { settle: true },
             TerminatorFlow::ContinueNoSettle => {
@@ -1131,6 +1134,7 @@ impl<'artifact> TerminalExecution<'artifact> {
             dispatch::DispatchBlock::resolve(program, self.current_machine, self.current)?;
         loop {
             while let Some(operation) = block.operation(self)? {
+                let operation = operation.as_ref();
                 if self.retired_storage_dirty {
                     self.end_binding_lifetimes(None);
                 }
@@ -1203,7 +1207,8 @@ impl<'artifact> TerminalExecution<'artifact> {
             if self.retired_storage_dirty {
                 self.end_binding_lifetimes(None);
             }
-            match self.execute_general_terminator(block.terminator(), meter)? {
+            let terminator = block.terminator()?;
+            match self.execute_general_terminator(terminator.as_ref(), meter)? {
                 TerminatorFlow::Continue => {
                     self.settle_storage_transfers();
                     block = dispatch::DispatchBlock::resolve(
@@ -1626,7 +1631,7 @@ impl<'artifact> TerminalExecution<'artifact> {
         value: TerminalStructuralValue,
         origin: Option<ReferenceReferent>,
     ) {
-        let machine = self.program.machines().get(&self.current_machine);
+        let machine = self.program.machine_with_body(self.current_machine);
         crate::storage::reference::push_retired_structural_home(
             &mut self.retired_structural_homes,
             machine,

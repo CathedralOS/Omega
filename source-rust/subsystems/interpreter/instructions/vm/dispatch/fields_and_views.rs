@@ -519,8 +519,10 @@ impl TerminalExecution<'_> {
     #[inline(never)]
     fn execute_hot_structural_op_cold(
         &mut self,
-        operation: &Operation,
+        operation: crate::embedding::program::body_view::LazyOperation<'_>,
     ) -> Result<(), TerminalInterpretError> {
+        let operation = operation.resolve().ok_or_else(malformed)?;
+        let operation = operation.as_ref();
         let selected = self.select_operation_projections(operation)?;
         crate::engine::execution::validate_projected_operation(operation, selected.as_ref())?;
         let operation = selected.as_ref();
@@ -558,7 +560,7 @@ impl TerminalExecution<'_> {
         expected_type: &StructuralTypeId,
         field: &StructuralFieldId,
         scalar_type: &ScalarType,
-        original_op: &Operation,
+        original_op: crate::embedding::program::body_view::LazyOperation<'_>,
         plain_env_clean: &mut bool,
         verified_place: &mut Option<(PlaceId, StructuralTypeId, u64)>,
     ) -> Result<(), TerminalInterpretError> {
@@ -620,7 +622,7 @@ impl TerminalExecution<'_> {
         expected_type: &StructuralTypeId,
         field: &StructuralFieldId,
         scalar_type: &ScalarType,
-        original_op: &Operation,
+        original_op: crate::embedding::program::body_view::LazyOperation<'_>,
     ) -> Result<(), TerminalInterpretError> {
         if !self.package_owner_storage.is_empty()
             || (!self.aggregate_argument_backings.is_empty()
@@ -719,7 +721,7 @@ impl TerminalExecution<'_> {
         field: &StructuralFieldId,
         value_slot: &usize,
         scalar_type: &ScalarType,
-        original_op: &Operation,
+        original_op: crate::embedding::program::body_view::LazyOperation<'_>,
         plain_env_clean: &mut bool,
         verified_place: &mut Option<(PlaceId, StructuralTypeId, u64)>,
     ) -> Result<(), TerminalInterpretError> {
@@ -800,7 +802,7 @@ impl TerminalExecution<'_> {
         field: &StructuralFieldId,
         value_slot: &usize,
         scalar_type: &ScalarType,
-        original_op: &Operation,
+        original_op: crate::embedding::program::body_view::LazyOperation<'_>,
     ) -> Result<(), TerminalInterpretError> {
         if !self.package_owner_storage.is_empty()
             || !self.provider_storage.completed_profiles.is_empty()
@@ -948,7 +950,7 @@ impl TerminalExecution<'_> {
     pub(super) fn exec_fast_fixed_array_read(
         &mut self,
         operation: FastFixedArrayReadOp<'_>,
-        original_op: &Operation,
+        original_op: crate::embedding::program::body_view::LazyOperation<'_>,
         plain_env_clean: &mut bool,
         verified_place: &mut Option<(PlaceId, StructuralTypeId, u64)>,
     ) -> Result<(), TerminalInterpretError> {
@@ -1024,7 +1026,7 @@ impl TerminalExecution<'_> {
     fn exec_fast_fixed_array_read_slow(
         &mut self,
         operation: FastFixedArrayReadOp<'_>,
-        original_op: &Operation,
+        original_op: crate::embedding::program::body_view::LazyOperation<'_>,
     ) -> Result<(), TerminalInterpretError> {
         let destination = &operation.dst;
         let source = &operation.source;
@@ -1142,7 +1144,7 @@ impl TerminalExecution<'_> {
     pub(super) fn exec_fast_fixed_array_store(
         &mut self,
         operation: FastFixedArrayStoreOp<'_>,
-        original_op: &Operation,
+        original_op: crate::embedding::program::body_view::LazyOperation<'_>,
         plain_env_clean: &mut bool,
         verified_place: &mut Option<(PlaceId, StructuralTypeId, u64)>,
     ) -> Result<(), TerminalInterpretError> {
@@ -1232,7 +1234,7 @@ impl TerminalExecution<'_> {
     fn exec_fast_fixed_array_store_slow(
         &mut self,
         operation: FastFixedArrayStoreOp<'_>,
-        original_op: &Operation,
+        original_op: crate::embedding::program::body_view::LazyOperation<'_>,
     ) -> Result<(), TerminalInterpretError> {
         let destination = &operation.destination;
         let expected_type = &operation.expected_type;

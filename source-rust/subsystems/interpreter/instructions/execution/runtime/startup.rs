@@ -2,6 +2,60 @@
 
 use super::*;
 
+/// Mirrors `terminal_semantics::validate_empty_erased_invocation_inputs` over
+/// [`crate::embedding::program::body_view::MachineBodyView`] so startup never
+/// reads `TerminalMachine::blocks` once `wave_bodies` is populated.
+fn validate_empty_erased_invocation_inputs_on_body(
+    module: &terminal_psi::TerminalModule,
+    target: MachineId,
+) -> Result<(), &'static str> {
+    let mut targets = module
+        .machines
+        .iter()
+        .enumerate()
+        .filter(|(_, machine)| machine.id == target);
+    let (slot, machine) = targets
+        .next()
+        .ok_or("empty erased invocation target is absent")?;
+    if targets.next().is_some() {
+        return Err("empty erased invocation target is ambiguous");
+    }
+    if !machine.contract.membership_requires.is_empty() {
+        return Err(
+            "external invocation supplied no evidence of the required input domain memberships",
+        );
+    }
+    if module.proofs.evidence_contract_lanes.iter().any(|lane| {
+        lane.owner == terminal_psi::EvidenceCallableOwner::Machine(target)
+            && lane.kind == terminal_psi::EvidenceContractLaneKind::Requires
+    }) {
+        return Err("empty erased actual lane cannot supply declared requires evidence");
+    }
+    if !machine.contract.erased_scalar_formals.is_empty()
+        || !machine.contract.erased_proof_formals.is_empty()
+    {
+        return Err("empty erased actual lane cannot supply declared proof formals");
+    }
+    let body = crate::embedding::program::body_view::machine_body_in_module(module, slot)
+        .ok_or("empty erased invocation has no exact entry block")?;
+    let mut entry_slot = None;
+    for block_index in 0..body.block_count() {
+        if body.block_id_at(block_index) == Some(machine.entry) {
+            if entry_slot.is_some() {
+                return Err("empty erased invocation entry block is ambiguous");
+            }
+            entry_slot = Some(block_index);
+        }
+    }
+    let entry = body
+        .block_fields(entry_slot.ok_or("empty erased invocation has no exact entry block")?)
+        .ok_or("empty erased invocation has no exact entry block")?;
+    if !entry.erased_scalar_formals.is_empty() || !entry.erased_proof_formals.is_empty() {
+        return Err("empty erased actual lane cannot supply entry proof formals");
+    }
+    Ok(())
+}
+
 impl<'artifact> TerminalExecution<'artifact> {
     #[inline]
     pub(crate) fn scalar_trace_enabled() -> bool {
@@ -81,12 +135,13 @@ impl<'artifact> TerminalExecution<'artifact> {
         // and bind all scalar/structural arguments before constructing the
         // live execution state so a startup refusal never leaks half-bound tables.
         let current_machine = program.resolve_entry(installation)?;
-        validate_empty_erased_invocation_inputs(&program.catalogs, current_machine).map_err(
-            |reason| TerminalInterpretError::UnsuppliedErasedEntryInputs {
-                machine: current_machine,
-                reason,
-            },
-        )?;
+        validate_empty_erased_invocation_inputs_on_body(&program.catalogs, current_machine)
+            .map_err(
+                |reason| TerminalInterpretError::UnsuppliedErasedEntryInputs {
+                    machine: current_machine,
+                    reason,
+                },
+            )?;
         let frame_storage = account
             .as_ref()
             .map(|account| account.reserve_storage(1, 0))

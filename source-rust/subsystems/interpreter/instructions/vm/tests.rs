@@ -359,14 +359,12 @@ fn compiled_entry_and_dispatch_share_sparse_block_slots() {
     let compiled = CompiledProgram::compile(&program);
     let translation = compiled.machine(&program, 0).unwrap();
     let source = &program.catalogs.machines[0];
+    let body = program.machine_body_by_slot(0).unwrap();
     assert_eq!(translation.entry_block_idx, 1);
-    assert_eq!(translation.block_index(source, sparse), Some(1));
+    assert_eq!(translation.block_index(body, sparse), Some(1));
+    assert_eq!(translation.block_index(body, source.blocks[0].id), Some(0));
     assert_eq!(
-        translation.block_index(source, source.blocks[0].id),
-        Some(0)
-    );
-    assert_eq!(
-        translation.block_index(source, BlockId::new(2).unwrap()),
+        translation.block_index(body, BlockId::new(2).unwrap()),
         None
     );
 }
@@ -1674,12 +1672,17 @@ fn run_record_store(disposition: terminal_psi::StructuralStoreDisposition) {
             None,
         )
         .unwrap();
-        let source_ops = &program.catalogs.machines[0].blocks[0].operations;
-        for (op, source_op) in main_ops[..5].iter().zip(&source_ops[..5]) {
+        let body = program.machine_body_by_slot(0).unwrap();
+        for (op_index, op) in main_ops[..5].iter().enumerate() {
             let mut plain_env_clean = false;
             let mut verified_place = None;
             if !probe
-                .execute_hot_compiled_op(op, source_op, &mut plain_env_clean, &mut verified_place)
+                .execute_hot_compiled_op(
+                    op,
+                    crate::embedding::program::body_view::LazyOperation::new(body, 0, op_index),
+                    &mut plain_env_clean,
+                    &mut verified_place,
+                )
                 .unwrap()
             {
                 assert!(matches!(

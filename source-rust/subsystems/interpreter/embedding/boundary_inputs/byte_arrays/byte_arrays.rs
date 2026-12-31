@@ -691,12 +691,16 @@ impl TerminalExecution<'_> {
             return Ok(Some((presented, borrowed)));
         }
 
-        let machine = self.program.verified_machine(self.current_machine)?;
+        let (machine, body) = self
+            .program
+            .verified_machine_with_body(self.current_machine)?;
         let source = machine
             .structural_parameters
             .iter()
-            .chain(machine.block_structural_parameters())
             .find(|source| source.place == argument.place)
+            .or_else(|| {
+                body.find_block_structural_parameter(|source| source.place == argument.place)
+            })
             .ok_or(malformed())?;
         let types = self.structural_types();
         if source.structural_type != value.structural_type || source.access != binding.access() {
@@ -773,8 +777,10 @@ impl TerminalExecution<'_> {
         let Some(length) = byte_array_length(&self.structural_types(), array_type) else {
             return Ok(None);
         };
-        let machine = self.program.machine(self.current_machine)?;
-        if let Some((operation, _)) = machine.producing_operation(argument.place)
+        let (machine, body) = self
+            .program
+            .verified_machine_with_body(self.current_machine)?;
+        if let Some((operation, _)) = body.producing_operation(machine, argument.place)
             && operation.result.structural().is_some_and(|result| {
                 !matches!(
                     result.multiplicity,
@@ -784,7 +790,8 @@ impl TerminalExecution<'_> {
         {
             return Err(malformed());
         }
-        let source = terminal_semantics::structural_argument_source(machine, argument.place, 0)
+        let source = body
+            .structural_argument_source(machine, argument.place, 0)
             .ok_or(malformed())?;
         if source.structural_type != root_type {
             return Err(malformed());

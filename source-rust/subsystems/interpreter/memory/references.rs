@@ -197,7 +197,10 @@ pub(crate) fn push_retired_structural_home(
         TerminalStructuralValue,
         Option<Box<ReferenceReferent>>,
     )>,
-    machine: Option<&terminal_psi::TerminalMachine>,
+    machine: Option<(
+        &terminal_psi::TerminalMachine,
+        crate::embedding::program::body_view::MachineBodyView<'_>,
+    )>,
     place: PlaceId,
     value: TerminalStructuralValue,
     origin: Option<ReferenceReferent>,
@@ -205,12 +208,12 @@ pub(crate) fn push_retired_structural_home(
     // Only machines whose structural return declares `reference_sources` ever
     // consult `retired_structural_homes` (`memory/references/returns.rs`), and
     // only for places produced by an operation.
-    if let Some(machine) = machine {
+    if let Some((machine, body)) = machine {
         let needs_record = machine
             .result
             .structural()
             .is_some_and(|signature| !signature.reference_sources.is_empty())
-            && machine.producing_operation(place).is_some();
+            && body.producing_operation(machine, place).is_some();
         if !needs_record {
             return;
         }
@@ -240,14 +243,15 @@ pub(crate) fn discard_structural_value(
     )>,
     place: PlaceId,
     machine: &terminal_psi::TerminalMachine,
+    body: crate::embedding::program::body_view::MachineBodyView<'_>,
 ) -> Option<TerminalStructuralValue> {
     let value = values.remove(&place)?;
     let origin = referents
         .get(&StructuralRuntimePlace::from(&value))
         .cloned();
-    push_retired_structural_home(retired, Some(machine), place, value.clone(), origin);
-    if machine
-        .structural_parameter(place)
+    push_retired_structural_home(retired, Some((machine, body)), place, value.clone(), origin);
+    if body
+        .structural_parameter(machine, place)
         .is_some_and(|parameter| parameter.access != StructuralAccess::Owned)
     {
         return Some(value);

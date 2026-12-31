@@ -159,13 +159,20 @@ impl TerminalExecution<'_> {
         for (index, home) in homes.into_iter().enumerate() {
             let saved = self.call_stack.get_mut(home).ok_or(malformed())?;
             let position = std::mem::take(&mut saved.next_operation);
-            let block = self
+            let body = self
                 .program
-                .verified_block(saved.current_machine, saved.current)?;
-            if position > block.operations.len() {
+                .machine_body(saved.current_machine)
+                .ok_or(TerminalInterpretError::VerifiedBlockMissing)?;
+            let block_slot = body
+                .block_slot(saved.current)
+                .ok_or(TerminalInterpretError::VerifiedBlockMissing)?;
+            if position > body.block_operation_count(block_slot) {
                 return Err(malformed());
             }
-            sites.push(block.operations.get(position).map(|operation| operation.id));
+            sites.push(
+                body.operation_header_at(block_slot, position)
+                    .map(|header| header.id),
+            );
             backing.put_position(self, index, position)?;
         }
         Ok((frames, sites))
@@ -182,11 +189,18 @@ impl TerminalExecution<'_> {
         for (index, (home, site)) in homes.into_iter().zip(&parked.resume_sites).enumerate() {
             let position = parked.backing.position(self, index)?;
             let saved = self.call_stack.get_mut(home).ok_or(malformed())?;
-            let block = self
+            let body = self
                 .program
-                .verified_block(saved.current_machine, saved.current)?;
-            if position > block.operations.len()
-                || block.operations.get(position).map(|operation| operation.id) != *site
+                .machine_body(saved.current_machine)
+                .ok_or(TerminalInterpretError::VerifiedBlockMissing)?;
+            let block_slot = body
+                .block_slot(saved.current)
+                .ok_or(TerminalInterpretError::VerifiedBlockMissing)?;
+            if position > body.block_operation_count(block_slot)
+                || body
+                    .operation_header_at(block_slot, position)
+                    .map(|header| header.id)
+                    != *site
             {
                 return Err(malformed());
             }
@@ -358,10 +372,10 @@ impl TerminalExecution<'_> {
             StepControl::Answered(answer)
                 if self
                     .program
-                    .verified_block(self.current_machine, self.current)?
-                    .operations
-                    .get(position)
-                    .is_some_and(|operation| operation.id == answer.0.site.operation) => {}
+                    .machine_body(self.current_machine)
+                    .ok_or(TerminalInterpretError::VerifiedBlockMissing)?
+                    .operation_header_at_block_id(self.current, position)
+                    .is_some_and(|header| header.id == answer.0.site.operation) => {}
             StepControl::Running
             | StepControl::Waiting(_)
             | StepControl::Leased(_)

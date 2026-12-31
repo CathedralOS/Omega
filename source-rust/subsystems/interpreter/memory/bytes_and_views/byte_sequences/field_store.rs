@@ -268,14 +268,18 @@ impl TerminalExecution<'_> {
         purpose: FieldAccess,
     ) -> Result<(StructuralByteSequenceRuntimeField, ByteSequenceCarrier), TerminalInterpretError>
     {
-        let machine = self.program.machine(self.current_machine)?;
+        let (machine, body) = self
+            .program
+            .verified_machine_with_body(self.current_machine)?;
         let requires_mutation = purpose == FieldAccess::Write;
         let length_metadata = purpose == FieldAccess::Length;
         let claimed = crate::engine::custody::place_is_claimed(&self.live_claims, root);
         if claimed && (purpose != FieldAccess::Release || !path.is_empty()) {
             return Err(malformed());
         }
-        let (access, parameter_root) = if let Some(parameter) = machine.structural_parameter(root) {
+        let (access, parameter_root) = if let Some(parameter) =
+            body.structural_parameter(machine, root)
+        {
             (parameter.access, true)
         } else {
             let declaration = machine.structural_place(root).ok_or(malformed())?;

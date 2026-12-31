@@ -150,14 +150,13 @@ impl TerminalExecution<'_> {
                             );
                         let op_ref = self
                             .program
-                            .verified_machine(self.current_machine)?
-                            .operations()
-                            .find(|candidate| candidate.id == operation)
+                            .machine_body(self.current_machine)
+                            .and_then(|body| body.operation_by_id(operation))
                             .ok_or_else(malformed)?;
                         if !checked.field_memberships(
                             &self.program.catalogs,
                             self.current_machine,
-                            op_ref,
+                            op_ref.as_ref(),
                             declaration.id,
                             &terminal_semantics::structural_qualifications::Memberships {
                                 whole: public_whole,

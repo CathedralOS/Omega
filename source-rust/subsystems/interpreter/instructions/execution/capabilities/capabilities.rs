@@ -639,23 +639,25 @@ fn check_reach(
                 "assembly catalog target requirement is not established by the target environment",
             ));
         }
+        let body = program
+            .machine_body(machine_id)
+            .ok_or(TerminalInterpretError::VerifiedBlockMissing)?;
+        let block_count = body.block_count();
         // `TerminalMachine::block` scans the machine's blocks, so this walk
         // over every reachable block finds each one through a sorted index.
         block_positions.clear();
-        block_positions.extend(
-            machine
-                .blocks
-                .iter()
-                .enumerate()
-                .map(|(position, block)| (block.id, position)),
-        );
+        for position in 0..block_count {
+            if let Some(id) = body.block_id_at(position) {
+                block_positions.push((id, position));
+            }
+        }
         if !block_positions.is_sorted() {
             block_positions.sort_unstable();
         }
         blocks.clear();
         blocks.push(machine.entry);
         visited_blocks.clear();
-        visited_blocks.resize(machine.blocks.len(), false);
+        visited_blocks.resize(block_count, false);
         while let Some(block_id) = blocks.pop() {
             // The first block with this id, as `TerminalMachine::block` finds it.
             let first = usize::try_from(block_id.get().saturating_sub(1))
@@ -674,21 +676,28 @@ fn check_reach(
             if std::mem::replace(&mut visited_blocks[position], true) {
                 continue;
             }
-            let block = &machine.blocks[position];
+            let block_fields = body
+                .block_fields(position)
+                .ok_or(TerminalInterpretError::VerifiedBlockMissing)?;
             if let Some(terminal_psi::AssemblyExitConstraint::ScalarReturn(view)) =
-                block.assembly_exit
+                block_fields.assembly_exit
             {
-                check_assembly_return(program, machine, view, target)?;
+                check_assembly_return(program, machine, *view, target)?;
             }
             if track_storage_extents {
                 storage_roots.extend(
-                    block
+                    block_fields
                         .structural_parameters
                         .iter()
                         .map(|parameter| parameter.structural_type),
                 );
             }
-            for (operation_index, operation) in block.operations.iter().enumerate() {
+            let op_count = body.block_operation_count(position);
+            for operation_index in 0..op_count {
+                let operation = body
+                    .operation_at(position, operation_index)
+                    .ok_or(TerminalInterpretError::VerifiedBlockMissing)?;
+                let operation = operation.as_ref();
                 if track_storage_extents {
                     storage_roots.extend(
                         operation
@@ -980,12 +989,12 @@ fn check_reach(
                             access_candidates.push((
                                 machine_id,
                                 (
-                                    block.id,
+                                    block_fields.id,
                                     u32::try_from(operation_index)
                                         .map_err(|_| crate::boundary::errors::malformed())?,
                                 ),
                                 *boundary,
-                                structural_arguments.as_slice(),
+                                structural_arguments.to_vec(),
                             ));
                         }
                         match supply {
@@ -1021,8 +1030,11 @@ fn check_reach(
                     pending.push(callee);
                 }
             }
+            let block_terminator = body
+                .terminator_at(position)
+                .ok_or(TerminalInterpretError::VerifiedBlockMissing)?;
             if track_storage_extents {
-                for storage in block.terminator.storage_uses() {
+                for storage in block_terminator.storage_uses() {
                     let declarations = declarations.get_or_insert_with(build_declarations);
                     terminal_semantics::storage_operand_dependencies(
                         machine,
@@ -1036,7 +1048,7 @@ fn check_reach(
                     })?;
                 }
             }
-            match &block.terminator {
+            match block_terminator.as_ref() {
                 Terminator::InvokeNoNormal { callee, .. } => pending.push(*callee),
                 Terminator::ExternalCompletion { boundary, kind, .. } => {
                     if let Some(callee) = resolve_completion(*boundary, *kind)? {
@@ -1068,8 +1080,7 @@ fn check_reach(
                 | Terminator::Crash { .. } => {}
             }
             pending.extend(
-                block
-                    .terminator
+                block_terminator
                     .cleanup_rosters()
                     .flat_map(|(_, actions)| actions)
                     .filter_map(|action| action.invoked_machine()),
@@ -1114,7 +1125,7 @@ fn check_reach(
             let mut unresolved = Vec::new();
             for (machine, position, boundary, arguments) in access_candidates {
                 let formations =
-                    origins.boundary_formations(machine, position, boundary, arguments);
+                    origins.boundary_formations(machine, position, boundary, &arguments);
                 if formations.is_some() {
                     internally_bound.push(boundary);
                 } else {
@@ -1154,11 +1165,21 @@ fn check_reach(
             .iter()
             .any(|declaration| matches!(declaration.completion, BoundaryCompletion::External(_)))
         {
-            for machine in &module.machines {
-                for block in &machine.blocks {
-                    if let Terminator::ExternalCompletion { boundary, kind, .. } = block.terminator
+            for machine_slot in 0..module.machines.len() {
+                let Some(body) = crate::embedding::program::body_view::machine_body_in_module(
+                    module,
+                    machine_slot,
+                ) else {
+                    continue;
+                };
+                for block_index in 0..body.block_count() {
+                    if body.terminator_tag_at(block_index)
+                        == Some(terminal_psi::machines::body_slab::TermTag::ExternalCompletion)
+                        && let Some(terminator) = body.terminator_at(block_index)
+                        && let Terminator::ExternalCompletion { boundary, kind, .. } =
+                            terminator.as_ref()
                     {
-                        resolve_completion(boundary, kind)?;
+                        resolve_completion(*boundary, *kind)?;
                     }
                 }
             }

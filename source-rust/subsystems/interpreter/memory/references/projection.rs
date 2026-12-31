@@ -139,9 +139,12 @@ impl TerminalExecution<'_> {
                 )
             })
             .unwrap_or(argument.path.len())];
-        let machine = self.program.verified_machine(self.current_machine)?;
+        let (machine, body) = self
+            .program
+            .verified_machine_with_body(self.current_machine)?;
         let caller_owned_borrow = argument.access != StructuralAccess::Owned
-            && terminal_semantics::arrival_parameter(machine, argument.place)
+            && body
+                .arrival_parameter(machine, argument.place)
                 .is_some_and(|parameter| parameter.access != StructuralAccess::Owned);
         if !caller_owned_borrow {
             self.validate_complete_owned_value_claims(
