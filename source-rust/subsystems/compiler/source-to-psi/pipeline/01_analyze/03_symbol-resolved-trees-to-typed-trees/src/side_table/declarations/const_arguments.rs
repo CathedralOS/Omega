@@ -872,7 +872,20 @@ impl<'input> SideTableTyper<'input> {
                     }
                     return true;
                 }
+                let expected_is_proof_sort = expected_type
+                    .and_then(|expected| self.typed.type_pool.row(expected))
+                    .is_some_and(|row| {
+                        matches!(row.kind, TypeKind::Data | TypeKind::GenericInstance)
+                            && matches!(
+                                self.resolved.intrinsic(row.data_first),
+                                Some(
+                                    IntrinsicDeclaration::TypeWitness
+                                        | IntrinsicDeclaration::Strict
+                                )
+                            )
+                    });
                 if is_value_parameter
+                    && !expected_is_proof_sort
                     && let (Some(expected), Some(sym)) = (expected_type, resolved_sym)
                     && let Some(actual) = self.symbol_type(sym)
                     && !self.types_compatible_with_generic_expected(expected, actual, 0)

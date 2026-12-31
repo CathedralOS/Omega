@@ -1194,6 +1194,61 @@ public machine init_side_table(
                     0,
                     0
                 );
+                let sound_name: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "sound");
+                _ = insert_symbol_raw(
+                    resolved,
+                    |resolved_syntax_side_table|::KIND_BUILTIN_FUNCTION,
+                    owner,
+                    sound_name,
+                    true,
+                    |resolved_syntax_side_table|::NO_ROOT_DECLARATION,
+                    0,
+                    0
+                );
+                let effective_name: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "effective");
+                _ = insert_symbol_raw(
+                    resolved,
+                    |resolved_syntax_side_table|::KIND_BUILTIN_FUNCTION,
+                    owner,
+                    effective_name,
+                    true,
+                    |resolved_syntax_side_table|::NO_ROOT_DECLARATION,
+                    0,
+                    0
+                );
+                let set_proof_name: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "set_proof");
+                _ = insert_symbol_raw(
+                    resolved,
+                    |resolved_syntax_side_table|::KIND_BUILTIN_FUNCTION,
+                    owner,
+                    set_proof_name,
+                    true,
+                    |resolved_syntax_side_table|::NO_ROOT_DECLARATION,
+                    0,
+                    0
+                );
+                let eliminate_name: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "eliminate");
+                _ = insert_symbol_raw(
+                    resolved,
+                    |resolved_syntax_side_table|::KIND_BUILTIN_FUNCTION,
+                    owner,
+                    eliminate_name,
+                    true,
+                    |resolved_syntax_side_table|::NO_ROOT_DECLARATION,
+                    0,
+                    0
+                );
+                let beta_name: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "beta");
+                _ = insert_symbol_raw(
+                    resolved,
+                    |resolved_syntax_side_table|::KIND_BUILTIN_FUNCTION,
+                    owner,
+                    beta_name,
+                    true,
+                    |resolved_syntax_side_table|::NO_ROOT_DECLARATION,
+                    0,
+                    0
+                );
             },
             false -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0, 0, owner, 0)
         };

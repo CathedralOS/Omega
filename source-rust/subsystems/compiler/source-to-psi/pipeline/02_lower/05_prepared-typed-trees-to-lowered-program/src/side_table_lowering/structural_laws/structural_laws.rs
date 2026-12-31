@@ -1106,14 +1106,7 @@ pub(super) fn append_quotient_scheme(
     context: &SideTableContext<'_>,
     signature: &mut MathematicalSignature,
 ) {
-    let has_quotient = context
-        .resolved
-        .quotient_carriers
-        .iter()
-        .any(|&(_, carrier)| {
-            is_recursive(context, carrier.raw())
-                || is_stored_integer_quotient_carrier(context, carrier.raw())
-        });
+    let has_quotient = !context.resolved.quotient_carriers.is_empty();
     if has_quotient && signature.declarations.is_empty() {
         for declaration in quotient_scheme(&mut signature.arena) {
             signature.entries.push(SignatureEntry {

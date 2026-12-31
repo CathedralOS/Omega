@@ -62,6 +62,7 @@ psi-target-layouts = { path = "../subsystems/compiler/psi/execution-inputs/targe
 build-time-evaluation = { path = "../subsystems/compiler/build/build-time" }
 calling-conventions = { path = "../subsystems/compiler/psi-to-code/targets/calling-conventions" }
 runtime-abi = { path = "../subsystems/compiler/psi-to-code/targets/runtime-abi" }
+mathematical-kernel = { path = "../subsystems/compiler/psi/semantics/proofs/mathematical" }
 
 # Preserve target names for test commands and nextest filters across these directories.
 

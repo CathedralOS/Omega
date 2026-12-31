@@ -14191,3 +14191,107 @@ public machine test_identity_applied_generic_carrier_twins()
         |typed_table|::typed_syntax_side_table_release(move typed_case);
     }
 }
+
+public machine test_quotient_evidence_call_typing_twins()
+    satisfies QuotientCarrierLiftTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "Quotient sound effective set_proof eliminate beta unknown";
+    mutable resolved: |resolved_table|::ResolvedSyntaxSideTable = create_resolved_page();
+    let quotient_symbol: u32 = add_root_symbol(@mutable resolved, |resolved_table|::KIND_BUILTIN_TYPE, "Quotient", true, 0u32, 0u64, 8u64);
+    let sound_symbol: u32 = add_symbol(@mutable resolved, |resolved_table|::KIND_BUILTIN_FUNCTION, quotient_symbol, "sound", true, 0u32, 9u64, 14u64);
+    let effective_symbol: u32 = add_symbol(@mutable resolved, |resolved_table|::KIND_BUILTIN_FUNCTION, quotient_symbol, "effective", true, 0u32, 15u64, 24u64);
+    let set_proof_symbol: u32 = add_symbol(@mutable resolved, |resolved_table|::KIND_BUILTIN_FUNCTION, quotient_symbol, "set_proof", true, 0u32, 25u64, 34u64);
+    let eliminate_symbol: u32 = add_symbol(@mutable resolved, |resolved_table|::KIND_BUILTIN_FUNCTION, quotient_symbol, "eliminate", true, 0u32, 35u64, 44u64);
+    let beta_symbol: u32 = add_symbol(@mutable resolved, |resolved_table|::KIND_BUILTIN_FUNCTION, quotient_symbol, "beta", true, 0u32, 45u64, 49u64);
+    let unknown_symbol: u32 = add_symbol(@mutable resolved, |resolved_table|::KIND_BUILTIN_FUNCTION, quotient_symbol, "unknown", true, 0u32, 50u64, 57u64);
+    let caller_symbol: u32 = add_root_symbol(@mutable resolved, |resolved_table|::KIND_MACHINE, "caller", true, 1u32, 0u64, 6u64);
+
+    mutable tables: |trees|::SyntaxTreeTables = create_test_tables();
+    // Node 0: static receiver `Quotient`.
+    |expressions|::expr_nodes_set(@mutable tables.expressions, 0, |expressions|::ExpressionNode::Name { members: make_span(0, 1), extra: 0u32 });
+    // Nodes 1..5: positive quotient evidence calls (`sound`, `effective`, `set_proof`, `eliminate`, `beta`).
+    |expressions|::expr_nodes_set(
+        @mutable tables.expressions,
+        1,
+        make_call_expr(@mutable tables.expressions, |expressions|::TableCallExpression { receiver: make_handle(0), target_is_static: true,.. })
+    );
+    |expressions|::expr_nodes_set(
+        @mutable tables.expressions,
+        2,
+        make_call_expr(@mutable tables.expressions, |expressions|::TableCallExpression { receiver: make_handle(0), target_is_static: true,.. })
+    );
+    |expressions|::expr_nodes_set(
+        @mutable tables.expressions,
+        3,
+        make_call_expr(@mutable tables.expressions, |expressions|::TableCallExpression { receiver: make_handle(0), target_is_static: true,.. })
+    );
+    |expressions|::expr_nodes_set(
+        @mutable tables.expressions,
+        4,
+        make_call_expr(@mutable tables.expressions, |expressions|::TableCallExpression { receiver: make_handle(0), target_is_static: true,.. })
+    );
+    |expressions|::expr_nodes_set(
+        @mutable tables.expressions,
+        5,
+        make_call_expr(@mutable tables.expressions, |expressions|::TableCallExpression { receiver: make_handle(0), target_is_static: true,.. })
+    );
+    // Node 6: negative twin `Quotient::unknown()`.
+    |expressions|::expr_nodes_set(
+        @mutable tables.expressions,
+        6,
+        make_call_expr(@mutable tables.expressions, |expressions|::TableCallExpression { receiver: make_handle(0), target_is_static: true,.. })
+    );
+    tables.expressions.count = 7u64;
+
+    |resolved_table|::expr_syms_set(@mutable resolved, 0, quotient_symbol);
+    |resolved_table|::expr_syms_set(@mutable resolved, 1, sound_symbol);
+    |resolved_table|::expr_syms_set(@mutable resolved, 2, effective_symbol);
+    |resolved_table|::expr_syms_set(@mutable resolved, 3, set_proof_symbol);
+    |resolved_table|::expr_syms_set(@mutable resolved, 4, eliminate_symbol);
+    |resolved_table|::expr_syms_set(@mutable resolved, 5, beta_symbol);
+    |resolved_table|::expr_syms_set(@mutable resolved, 6, unknown_symbol);
+
+    set_stmt_expr(@mutable tables.statements, 0, 1);
+    set_stmt_expr(@mutable tables.statements, 1, 2);
+    set_stmt_expr(@mutable tables.statements, 2, 3);
+    set_stmt_expr(@mutable tables.statements, 3, 4);
+    set_stmt_expr(@mutable tables.statements, 4, 5);
+    |control_flow|::stmt_handles_set(@mutable tables.statements, 0, make_handle(0));
+    |control_flow|::stmt_handles_set(@mutable tables.statements, 1, make_handle(1));
+    |control_flow|::stmt_handles_set(@mutable tables.statements, 2, make_handle(2));
+    |control_flow|::stmt_handles_set(@mutable tables.statements, 3, make_handle(3));
+    |control_flow|::stmt_handles_set(@mutable tables.statements, 4, make_handle(4));
+    tables.statements.count = 5u32;
+    tables.statements.handle_count = 5u32;
+
+    mutable typed: |typed_table|::TypedSyntaxSideTable = create_typed_page(@resolved);
+    let caller_signature_type: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_MACHINE, 0u32, 0u32, |typed_table|::TYPE_UNIT);
+    |type_declarations|::set_sym_type(@mutable typed, caller_symbol, caller_signature_type);
+
+    mutable parameters: |machines|::ParameterPage = create_test_parameters();
+    mutable clauses: |machines|::ClausePage = create_test_clauses();
+    let positive_declaration: |machines|::Machine = |machines|::Machine { statements: make_span(0, 5), .. };
+    |fixtures|::prepare(@mutable tables.spellings, source);
+    |typer|::type_machine_body(@tables, @resolved, @parameters, @clauses, positive_declaration, caller_symbol, @mutable typed);
+    // Positive: all 5 proof-only quotient evidence calls type as Unit (not default u64).
+    require_ok(|typed_table|::is_ok(@typed));
+    require_ok(|typed_table|::expr_types_get(@typed, 1) == |typed_table|::TYPE_UNIT);
+    require_ok(|typed_table|::expr_types_get(@typed, 2) == |typed_table|::TYPE_UNIT);
+    require_ok(|typed_table|::expr_types_get(@typed, 3) == |typed_table|::TYPE_UNIT);
+    require_ok(|typed_table|::expr_types_get(@typed, 4) == |typed_table|::TYPE_UNIT);
+    require_ok(|typed_table|::expr_types_get(@typed, 5) == |typed_table|::TYPE_UNIT);
+
+    // Negative twin: unknown Quotient member falls back to default u64 and mismatches Unit return.
+    set_stmt_expr(@mutable tables.statements, 0, 6);
+    let negative_declaration: |machines|::Machine = |machines|::Machine { statements: make_span(0, 1), .. };
+    |typer|::type_machine_body(@tables, @resolved, @parameters, @clauses, negative_declaration, caller_symbol, @mutable typed);
+    require_ok(|typed_table|::expr_types_get(@typed, 6) == |typed_table|::TYPE_U64);
+    require_ok(!|typed_table|::is_ok(@typed) && typed.refusal.kind == |typed_table|::TYPE_REFUSAL_TYPE_MISMATCH);
+
+    |typed_table|::typed_syntax_side_table_release(move typed);
+    |machines|::clause_page_release(move clauses);
+    |machines|::parameter_page_release(move parameters);
+    |trees|::syntax_tree_tables_release(move tables);
+    |resolved_table|::resolved_syntax_side_table_release(move resolved);
+}

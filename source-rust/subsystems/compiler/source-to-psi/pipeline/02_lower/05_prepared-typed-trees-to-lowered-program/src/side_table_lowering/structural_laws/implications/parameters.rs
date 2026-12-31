@@ -17,7 +17,7 @@ pub(super) struct Definition {
     pub(super) layout: std::ops::Range<usize>,
 }
 
-pub(super) fn has_sort_or_level_parameter(
+pub(in crate::side_table_lowering::structural_laws) fn has_sort_or_level_parameter(
     context: &SideTableContext<'_>,
     parameters: &[TypeParameter],
 ) -> bool {
@@ -463,10 +463,7 @@ impl<'syntax> Reader<'_, 'syntax> {
         symbol: SymbolId,
         arguments: &[TypeReferenceHandle],
     ) -> Option<TermHandle> {
-        let position = self
-            .definitions
-            .binary_search_by_key(&symbol, |row| row.0)
-            .ok()?;
+        let position = self.ensure_definition(symbol)?;
         let definition = self.definitions[position].1.as_ref()?;
         let declaration = definition.index;
         let layout_range = definition.layout.clone();
@@ -489,10 +486,7 @@ impl<'syntax> Reader<'_, 'syntax> {
         symbol: SymbolId,
         arguments: &[StaticMachineArgument],
     ) -> Option<TermHandle> {
-        let position = self
-            .definitions
-            .binary_search_by_key(&symbol, |row| row.0)
-            .ok()?;
+        let position = self.ensure_definition(symbol)?;
         let definition = self.definitions[position].1.as_ref()?;
         let declaration = definition.index;
         let layout_range = definition.layout.clone();

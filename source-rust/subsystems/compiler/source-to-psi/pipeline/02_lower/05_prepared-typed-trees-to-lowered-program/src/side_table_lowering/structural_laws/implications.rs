@@ -10,7 +10,8 @@ use syntax_trees::item::{
 use syntax_trees::types::TypeReferenceNode;
 use terminal_check_tables::mathematics::{ArgumentBinder, ArgumentSite};
 mod inductives;
-mod parameters;
+pub(super) mod parameters;
+mod quotients;
 mod records;
 use inductives::GenericFamily;
 use parameters::{Definition, Parameter};
@@ -160,6 +161,7 @@ fn type_reference_uses_proof_foundation(
     if let Some(symbol) = context.resolved.type_symbol(context.dense_index, reference)
         && (is_admitted_definition(definitions, symbol)
             || data_uses_proof_foundation(context, symbol)
+            || quotients::is_quotient_data(context, symbol)
             || matches!(
                 context.resolved.intrinsic(symbol.raw()),
                 Some(IntrinsicDeclaration::Identity | IntrinsicDeclaration::ProofEmpty)
@@ -224,6 +226,9 @@ fn expression_uses_proof_foundation(
     definitions: &[(SymbolId, Option<Definition>)],
     expression: ExpressionHandle,
 ) -> bool {
+    if quotients::expression_mentions_quotient_evidence(context, expression) {
+        return true;
+    }
     let expressions = &context.syntax.expressions;
     match expressions.expression(expression) {
         ExpressionNode::Name { application, .. } => {
@@ -280,6 +285,12 @@ fn expression_uses_proof_foundation(
                     .expression_handles(call.arguments)
                     .iter()
                     .any(|&arg| expression_uses_proof_foundation(context, definitions, arg))
+        }
+        ExpressionNode::Cast(cast_handle) => {
+            let cast = expressions.cast(*cast_handle);
+            expression_uses_proof_foundation(context, definitions, cast.value)
+                || (cast.target_type.is_valid()
+                    && type_reference_uses_proof_foundation(context, definitions, cast.target_type))
         }
         ExpressionNode::Binary(binary) => {
             expression_uses_proof_foundation(context, definitions, binary.left)
@@ -408,6 +419,13 @@ pub(in crate::side_table_lowering) fn append(
         })
         .collect();
     for (symbol, handle) in ordered_definitions {
+        if definitions
+            .binary_search_by_key(&symbol, |row| row.0)
+            .ok()
+            .is_some_and(|position| definitions[position].1.is_some())
+        {
+            continue;
+        }
         let definition = syntax.root_mathematical_definition(handle);
         let parameters = syntax.items.mathematical_parameters(definition.parameters);
         // A proposition can itself be a generic parameter. Its witnesses
@@ -511,47 +529,50 @@ pub(in crate::side_table_lowering) fn append(
         levels.clear();
         sort_binders.clear();
         let sites_start = signature.argument_sources.sites.len();
-        let mut reader = Reader {
-            entry,
-            current_definition: symbol,
-            current_layout: 0..0,
-            context,
-            definitions: &definitions,
-            levels: &mut levels,
-            sort_binders: &mut sort_binders,
-            layouts: &mut layouts,
-            generics: &mut generics,
-            records: &mut records,
-            signature,
-            scope: None,
-        };
-        let mut domains = Vec::new();
-        let layout = reader
-            .parameters(&mut binders, &mut domains, generics_params)
-            .ok_or_else(|| {
-                Unserved::Type("named implication static parameters").at_machine(entry)
+        let (layout, level_arity, mut result, mut proof, domains) = {
+            let mut reader = Reader {
+                entry,
+                current_definition: symbol,
+                current_layout: 0..0,
+                context,
+                definitions: &mut definitions,
+                levels: &mut levels,
+                sort_binders: &mut sort_binders,
+                layouts: &mut layouts,
+                generics: &mut generics,
+                records: &mut records,
+                signature,
+                scope: None,
+            };
+            let mut domains = Vec::new();
+            let layout = reader
+                .parameters(&mut binders, &mut domains, generics_params)
+                .ok_or_else(|| {
+                    Unserved::Type("named implication static parameters").at_machine(entry)
+                })?;
+            reader.current_layout = layout.clone();
+            let level_arity = u32::try_from(reader.levels.len())
+                .map_err(|_| Unserved::Type("named implication level arity").at_machine(entry))?;
+            domains.extend(reader.domains(&mut binders, parameters).ok_or_else(|| {
+                Unserved::Type("named implication parameter domain").at_machine(entry)
+            })?);
+            let result = reader
+                .ty(&mut binders, definition.result)
+                .ok_or_else(|| Unserved::Type("named implication result").at_machine(entry))?;
+            let inner_domains = reader.domains(&mut binders, inner).ok_or_else(|| {
+                Unserved::Type("named implication arrow domain").at_machine(entry)
             })?;
-        reader.current_layout = layout.clone();
-        let level_arity = u32::try_from(reader.levels.len())
-            .map_err(|_| Unserved::Type("named implication level arity").at_machine(entry))?;
-        domains.extend(reader.domains(&mut binders, parameters).ok_or_else(|| {
-            Unserved::Type("named implication parameter domain").at_machine(entry)
-        })?);
-        let mut result = reader
-            .ty(&mut binders, definition.result)
-            .ok_or_else(|| Unserved::Type("named implication result").at_machine(entry))?;
-        let inner_domains = reader
-            .domains(&mut binders, inner)
-            .ok_or_else(|| Unserved::Type("named implication arrow domain").at_machine(entry))?;
-        let recursive_definition = inner.is_empty().then_some(symbol);
-        let expected_body = inner.is_empty().then_some(result);
-        let mut proof = reader.term(&binders, body, expected_body, recursive_definition)?;
-        for domain in inner_domains.into_iter().rev() {
-            proof = signature.arena.insert(Term::Pi {
-                domain,
-                codomain: proof,
-            });
-        }
+            let recursive_definition = inner.is_empty().then_some(symbol);
+            let expected_body = inner.is_empty().then_some(result);
+            let mut proof = reader.term(&binders, body, expected_body, recursive_definition)?;
+            for domain in inner_domains.into_iter().rev() {
+                proof = reader.signature.arena.insert(Term::Pi {
+                    domain,
+                    codomain: proof,
+                });
+            }
+            (layout, level_arity, result, proof, domains)
+        };
         for domain in domains.into_iter().rev() {
             result = signature.arena.insert(Term::Pi {
                 domain,
@@ -590,7 +611,7 @@ struct Reader<'scope, 'syntax> {
     entry: MachineId,
     current_definition: SymbolId,
     current_layout: std::ops::Range<usize>,
-    definitions: &'scope [(SymbolId, Option<Definition>)],
+    definitions: &'scope mut [(SymbolId, Option<Definition>)],
     layouts: &'scope mut Vec<Parameter>,
     levels: &'scope mut Vec<SymbolId>,
     sort_binders: &'scope mut Vec<(SymbolId, Level)>,
@@ -602,6 +623,116 @@ struct Reader<'scope, 'syntax> {
 }
 
 impl<'syntax> Reader<'_, 'syntax> {
+    pub(super) fn ensure_definition(&mut self, symbol: SymbolId) -> Option<usize> {
+        let position = self
+            .definitions
+            .binary_search_by_key(&symbol, |row| row.0)
+            .ok()?;
+        if self.definitions[position].1.is_some() {
+            return Some(position);
+        }
+        if symbol == self.current_definition {
+            return None;
+        }
+        let (_, handle) = self
+            .context
+            .resolved
+            .mathematical_definitions
+            .iter()
+            .copied()
+            .find(|&(def_sym, _)| def_sym == symbol)?;
+        let syntax = self.context.syntax;
+        let definition = syntax.root_mathematical_definition(handle);
+        let (body, inner) = match definition.body {
+            MathematicalDefinitionBody::Definition(body) => (body, &[][..]),
+            MathematicalDefinitionBody::DependentArrow { binders, body } => {
+                (body, syntax.items.mathematical_parameters(binders))
+            }
+            MathematicalDefinitionBody::Assumption => return None,
+        };
+        let parameters = syntax.items.mathematical_parameters(definition.parameters);
+        let generics_params = syntax.items.type_parameters(definition.type_parameters);
+
+        let saved_definition = self.current_definition;
+        let saved_layout = self.current_layout.clone();
+        let saved_levels = std::mem::take(self.levels);
+        let saved_sort_binders = std::mem::take(self.sort_binders);
+        let saved_scope = self.scope.take();
+        let saved_layouts_len = self.layouts.len();
+        let saved_decls_len = self.signature.declarations.len();
+        let saved_entries_len = self.signature.entries.len();
+        let saved_sites_len = self.signature.argument_sources.sites.len();
+
+        self.current_definition = symbol;
+        let lowered = (|| -> Option<(std::ops::Range<usize>, u32, TermHandle, TermHandle)> {
+            let mut def_binders = Vec::with_capacity(parameters.len() + inner.len());
+            let mut domains = Vec::new();
+            let layout = self.parameters(&mut def_binders, &mut domains, generics_params)?;
+            self.current_layout = layout.clone();
+            let level_arity = u32::try_from(self.levels.len()).ok()?;
+            domains.extend(self.domains(&mut def_binders, parameters)?);
+            let mut result = self.ty(&mut def_binders, definition.result)?;
+            let inner_domains = self.domains(&mut def_binders, inner)?;
+            let recursive_definition = inner.is_empty().then_some(symbol);
+            let expected_body = inner.is_empty().then_some(result);
+            let mut proof = self
+                .term(&def_binders, body, expected_body, recursive_definition)
+                .ok()?;
+            for domain in inner_domains.into_iter().rev() {
+                proof = self.signature.arena.insert(Term::Pi {
+                    domain,
+                    codomain: proof,
+                });
+            }
+            for domain in domains.into_iter().rev() {
+                result = self.signature.arena.insert(Term::Pi {
+                    domain,
+                    codomain: result,
+                });
+                proof = self.signature.arena.insert(Term::Lambda {
+                    domain,
+                    body: proof,
+                });
+            }
+            Some((layout, level_arity, result, proof))
+        })();
+
+        self.current_definition = saved_definition;
+        self.current_layout = saved_layout;
+        *self.levels = saved_levels;
+        *self.sort_binders = saved_sort_binders;
+        self.scope = saved_scope;
+
+        let Some((layout, level_arity, result, proof)) = lowered else {
+            self.layouts.truncate(saved_layouts_len);
+            self.signature.declarations.truncate(saved_decls_len);
+            self.signature.entries.truncate(saved_entries_len);
+            self.signature
+                .argument_sources
+                .sites
+                .truncate(saved_sites_len);
+            return None;
+        };
+
+        let declaration_position = self.signature.declarations.len();
+        for site in &mut self.signature.argument_sources.sites[saved_sites_len..] {
+            site.declaration = declaration_position;
+        }
+        let index = u32::try_from(declaration_position).ok()?;
+        self.definitions[position].1 = Some(Definition { index, layout });
+        self.signature
+            .declarations
+            .push(Declaration::definition(level_arity, result, proof));
+        self.signature.entries.push(SignatureEntry {
+            name: definition.name.as_str(syntax).into(),
+            kind: SignatureEntryKind::Function {
+                machine: SymbolHandle::from_parts(symbol.raw(), 1),
+                cases: None,
+            },
+        });
+        Some(position)
+    }
+
     pub(super) fn bind_name(&mut self, domain: TermHandle, name: Option<&str>) {
         let parent = self.scope;
         self.scope = Some(self.signature.argument_sources.binders.len());
@@ -866,6 +997,8 @@ impl<'syntax> Reader<'_, 'syntax> {
         }
         self.named_data_type(binders, symbol, &[])
             .or_else(|| self.named_zero_arg_record(symbol))
+            .or_else(|| self.named_zero_arg_quotient(binders, symbol))
+            .or_else(|| self.instantiate_type_references(binders, symbol, &[]))
     }
 
     pub(super) fn apply_static_type(
@@ -915,6 +1048,9 @@ impl<'syntax> Reader<'_, 'syntax> {
         }
         if let Some(record_ty) = self.instantiate_record_static(binders, symbol, arguments) {
             return Some(record_ty);
+        }
+        if let Some(quotient_ty) = self.instantiate_quotient_static(binders, symbol, arguments) {
+            return Some(quotient_ty);
         }
         let mut lowered = Vec::with_capacity(arguments.len());
         for argument in arguments {
@@ -1004,6 +1140,11 @@ impl<'syntax> Reader<'_, 'syntax> {
                     self.instantiate_record_type_references(binders, symbol, arg_handles)
                 {
                     return Some(record_ty);
+                }
+                if let Some(quotient_ty) =
+                    self.instantiate_quotient_type_references(binders, symbol, arg_handles)
+                {
+                    return Some(quotient_ty);
                 }
                 let mut lowered_args = Vec::with_capacity(arg_handles.len());
                 for &arg_ref in arg_handles {
@@ -1179,6 +1320,10 @@ impl<'syntax> Reader<'_, 'syntax> {
                     Unserved::Expression("named implication type expression").at_machine(self.entry)
                 })
             }
+            ExpressionNode::Cast(cast_handle) => {
+                let cast = expressions.cast(*cast_handle);
+                self.quotient_projection(binders, cast)
+            }
             ExpressionNode::Boolean(value) => {
                 Ok(self
                     .signature
@@ -1241,6 +1386,7 @@ impl<'syntax> Reader<'_, 'syntax> {
                                 })
                                 .or_else(|| self.named_data_type(binders, symbol, &[]))
                                 .or_else(|| self.named_zero_arg_record(symbol))
+                                .or_else(|| self.named_zero_arg_quotient(binders, symbol))
                                 .ok_or_else(|| {
                                     Unserved::Expression("named implication proof term")
                                         .at_machine(self.entry)
@@ -1267,6 +1413,9 @@ impl<'syntax> Reader<'_, 'syntax> {
             }
             ExpressionNode::Call(_) => {
                 let call = expressions.call(handle);
+                if let Some(result) = self.quotient_evidence_call(binders, call) {
+                    return result;
+                }
                 // The parser marks even a single unqualified name as static.
                 // Reject receivers, then resolve names through the binder table.
                 if !call.callee.is_valid()

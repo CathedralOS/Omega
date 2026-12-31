@@ -42,6 +42,11 @@ public trait Antisymmetric<C, R: C -> C -> |proof|::Type> {
 
 public let IsMere<v: |proof|::Level>(P: |proof|::Type<v>): |proof|::Type<v> = (p: P) -> (q: P) -> |proof|::Identity::<P>(p, q);
 
+public let IsSet<v: |proof|::Level>(Carrier: |proof|::Type<v>): |proof|::Type<v> = (first: Carrier) -> (second: Carrier) -> IsMere::<v>(|proof|::Identity::<Carrier>(
+    first,
+    second
+));
+
 public trait MereRelation<C, R: C -> C -> |proof|::Type> {
     machine proofs_agree(
         a: C,

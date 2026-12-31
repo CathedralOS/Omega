@@ -2125,3 +2125,806 @@ public let subtype_intro<
         "expected Stage 06 TypeMismatch to be preserved, got:\n{report}"
     );
 }
+
+#[test]
+fn checked_quotient_evidence_in_mathematical_definitions_and_core_proof_quotient() {
+    // Full end-to-end mathematical quotient suite:
+    // - `a as Q`, `Quotient::sound::<Q>`, `Quotient::set_proof::<Q>()` matching `|relation|::IsSet`
+    // - `Quotient::effective::<Q>` with boxed squashed `MereEquivalence` relation
+    // - `core/proof/quotient.omg::{coverage, pointwise_uniqueness}` proving `roundtrip_is_identity`
+    // - genuinely dependent data-producing `Quotient::eliminate` (inferred & explicit) into a
+    //   quotient family `SetQuotient<0, 0, Pair, rel_at(anchor)>` with non-trivial transport coherence
+    // - `Quotient::beta::<Q>` point equation as checked evidence
+    // - independent representative theorem `rep_tag_refl` with zero quotient assumptions
+    const SHARED_PREAMBLE: &str = r#"use {omega}/language/core/proof/foundation.omg as proof;
+use {omega}/language/core/proof/equality.omg as eq;
+use {omega}/language/core/proof/relation.omg as relation;
+use {omega}/language/core/proof/quotient.omg as quotient;
+use {omega}/language/core/math/nat.omg as nat;
+
+public data Pair {
+    tag: |nat|::Nat;
+    payload: |nat|::Nat;
+}
+
+public let same_tag(left: Pair, right: Pair): |proof|::Type<0> =
+    |proof|::Box::<|proof|::Squash::<|proof|::Identity::<|nat|::Nat>(left.tag, right.tag)>>;
+
+public SameTag satisfies |relation|::MereEquivalence<Pair, same_tag> {
+    machine reflexive(value: Pair) {}
+    machine symmetric(left: Pair, right: Pair) {}
+    machine transitive(left: Pair, middle: Pair, right: Pair) {}
+    machine proofs_agree(left: Pair, right: Pair) {}
+}
+
+public data Tagged = Pair % same_tag
+    requires same_tag satisfies |relation|::MereEquivalence<Pair, same_tag> as SameTag;
+"#;
+
+    const FULL_SUITE: &str = r#"
+public let use_sound(left: Pair, right: Pair, rel: same_tag(left, right)):
+    |proof|::Identity::<Tagged>(left as Tagged, right as Tagged) =
+    Quotient::sound::<Tagged>(left, right, rel);
+
+public let use_set_proof(): |relation|::IsSet<0>(Tagged) =
+    Quotient::set_proof::<Tagged>();
+
+public let use_effective(
+    left: Pair,
+    right: Pair,
+    same: |proof|::Identity::<Tagged>(left as Tagged, right as Tagged)
+): same_tag(left, right) =
+    Quotient::effective::<Tagged>(left, right, same);
+
+public let use_coverage(value: |quotient|::SetQuotient<0, 0, Pair, same_tag>):
+    |proof|::Squash<|quotient|::RepresentativeWitness<0, 0, Pair, same_tag, value>> =
+    |quotient|::coverage::<0, 0, Pair>(same_tag, value);
+
+let id_motive(target: Tagged): |proof|::Type<0> = Tagged;
+let id_sets(target: Tagged): |relation|::IsSet<0>(Tagged) =
+    Quotient::set_proof::<Tagged>();
+let id_on_rep(rep: Pair): Tagged = rep as Tagged;
+
+let transport_const_motive(
+    left: Tagged,
+    carried: Tagged,
+    right: Tagged,
+    path: |proof|::Identity::<Tagged>(left, right)
+): |proof|::Type<0> =
+    |proof|::Identity::<Tagged>(
+        |eq|::transport::<0, 0, Tagged>(id_motive, left, right, path, carried),
+        carried
+    );
+
+let transport_const(
+    left: Tagged,
+    right: Tagged,
+    path: |proof|::Identity::<Tagged>(left, right),
+    carried: Tagged
+): |proof|::Identity::<Tagged>(
+    |eq|::transport::<0, 0, Tagged>(id_motive, left, right, path, carried),
+    carried
+) =
+    |proof|::eliminate_identity(
+        path,
+        transport_const_motive(left, carried),
+        |proof|::reflexivity::<Tagged>(carried)
+    );
+
+let id_coherence(
+    left: Pair,
+    right: Pair,
+    rel: same_tag(left, right)
+): |proof|::Identity::<Tagged>(
+    |eq|::transport::<0, 0, Tagged>(
+        id_motive,
+        left as Tagged,
+        right as Tagged,
+        Quotient::sound::<Tagged>(left, right, rel),
+        left as Tagged
+    ),
+    right as Tagged
+) =
+    |eq|::transitivity::<0, Tagged>(
+        |eq|::transport::<0, 0, Tagged>(
+            id_motive,
+            left as Tagged,
+            right as Tagged,
+            Quotient::sound::<Tagged>(left, right, rel),
+            left as Tagged
+        ),
+        left as Tagged,
+        right as Tagged,
+        transport_const(
+            left as Tagged,
+            right as Tagged,
+            Quotient::sound::<Tagged>(left, right, rel),
+            left as Tagged
+        ),
+        Quotient::sound::<Tagged>(left, right, rel)
+    );
+
+public let roundtrip_class(value: Tagged): Tagged =
+    Quotient::eliminate(value, id_motive, id_sets, id_on_rep, id_coherence);
+
+public let roundtrip_beta(rep: Pair):
+    |proof|::Identity::<Tagged>(roundtrip_class(rep as Tagged), rep as Tagged) =
+    Quotient::beta::<Tagged>(rep, id_motive, id_sets, id_on_rep, id_coherence);
+
+let tagged_identity(target: Tagged): Tagged = target;
+
+public let roundtrip_is_identity(
+    target: Tagged
+): |proof|::Identity::<Tagged>(roundtrip_class(target), target) =
+    |quotient|::pointwise_uniqueness::<0, 0, 0, Pair>(
+        same_tag,
+        id_motive,
+        id_sets,
+        roundtrip_class,
+        tagged_identity,
+        roundtrip_beta,
+        target
+    );
+
+public let rel_at(anchor: Tagged, left: Pair, right: Pair): |proof|::Type<0> =
+    (loop_path: |proof|::Identity::<Tagged>(anchor, anchor)) -> same_tag(left, right);
+
+let indexed_motive(anchor: Tagged): |proof|::Type<0> =
+    |quotient|::SetQuotient::<0, 0, Pair, rel_at(anchor)>;
+
+let sq_set_proof<
+    u: |proof|::Level,
+    v: |proof|::Level,
+    A: |proof|::Type<u>
+>(
+    R: A -> A -> |proof|::Type<v>
+): |relation|::IsSet<|proof|::maximum_level(u, v)>(|quotient|::SetQuotient::<u, v, A, R>) =
+    Quotient::set_proof::<|quotient|::SetQuotient<u, v, A, R>>();
+
+let indexed_sets(anchor: Tagged): |relation|::IsSet<0>(indexed_motive(anchor)) =
+    sq_set_proof::<0, 0, Pair>(rel_at(anchor));
+
+let sq_project<
+    u: |proof|::Level,
+    v: |proof|::Level,
+    A: |proof|::Type<u>
+>(
+    R: A -> A -> |proof|::Type<v>,
+    rep: A
+): |quotient|::SetQuotient<u, v, A, R> =
+    rep as |quotient|::SetQuotient<u, v, A, R>;
+
+let sq_sound<
+    u: |proof|::Level,
+    v: |proof|::Level,
+    A: |proof|::Type<u>
+>(
+    R: A -> A -> |proof|::Type<v>,
+    left: A,
+    right: A,
+    rel: R(left, right)
+): |proof|::Identity::<|quotient|::SetQuotient<u, v, A, R>>(
+    left as |quotient|::SetQuotient<u, v, A, R>,
+    right as |quotient|::SetQuotient<u, v, A, R>
+) =
+    Quotient::sound::<|quotient|::SetQuotient<u, v, A, R>>(left, right, rel);
+
+let indexed_on_rep(rep: Pair): indexed_motive(rep as Tagged) =
+    sq_project::<0, 0, Pair>(rel_at(rep as Tagged), rep);
+
+let transport_proj_motive(
+    rep: Pair,
+    start: Tagged,
+    end: Tagged,
+    path: |proof|::Identity::<Tagged>(start, end)
+): |proof|::Type<0> =
+    |proof|::Identity::<indexed_motive(end)>(
+        |eq|::transport::<0, 0, Tagged>(
+            indexed_motive,
+            start,
+            end,
+            path,
+            sq_project::<0, 0, Pair>(rel_at(start), rep)
+        ),
+        sq_project::<0, 0, Pair>(rel_at(end), rep)
+    );
+
+let transport_proj(
+    rep: Pair,
+    start: Tagged,
+    end: Tagged,
+    path: |proof|::Identity::<Tagged>(start, end)
+): |proof|::Identity::<indexed_motive(end)>(
+    |eq|::transport::<0, 0, Tagged>(
+        indexed_motive,
+        start,
+        end,
+        path,
+        sq_project::<0, 0, Pair>(rel_at(start), rep)
+    ),
+    sq_project::<0, 0, Pair>(rel_at(end), rep)
+) =
+    |proof|::eliminate_identity(
+        path,
+        transport_proj_motive(rep, start),
+        |proof|::reflexivity::<indexed_motive(start)>(sq_project::<0, 0, Pair>(rel_at(start), rep))
+    );
+
+let ignore_loop(
+    anchor: Tagged,
+    left: Pair,
+    right: Pair,
+    rel: same_tag(left, right),
+    loop_path: |proof|::Identity::<Tagged>(anchor, anchor)
+): same_tag(left, right) = rel;
+
+let indexed_coherence(
+    left: Pair,
+    right: Pair,
+    rel: same_tag(left, right)
+): |proof|::Identity::<indexed_motive(right as Tagged)>(
+    |eq|::transport::<0, 0, Tagged>(
+        indexed_motive,
+        left as Tagged,
+        right as Tagged,
+        Quotient::sound::<Tagged>(left, right, rel),
+        indexed_on_rep(left)
+    ),
+    indexed_on_rep(right)
+) =
+    |eq|::transitivity::<0, indexed_motive(right as Tagged)>(
+        |eq|::transport::<0, 0, Tagged>(
+            indexed_motive,
+            left as Tagged,
+            right as Tagged,
+            Quotient::sound::<Tagged>(left, right, rel),
+            indexed_on_rep(left)
+        ),
+        sq_project::<0, 0, Pair>(rel_at(right as Tagged), left),
+        indexed_on_rep(right),
+        transport_proj(
+            left,
+            left as Tagged,
+            right as Tagged,
+            Quotient::sound::<Tagged>(left, right, rel)
+        ),
+        sq_sound::<0, 0, Pair>(
+            rel_at(right as Tagged),
+            left,
+            right,
+            ignore_loop(right as Tagged, left, right, rel)
+        )
+    );
+
+public let indexed_section_inferred(value: Tagged): indexed_motive(value) =
+    Quotient::eliminate(value, indexed_motive, indexed_sets, indexed_on_rep, indexed_coherence);
+
+public let indexed_section_explicit(value: Tagged): indexed_motive(value) =
+    Quotient::eliminate::<Tagged>(
+        value,
+        indexed_motive,
+        indexed_sets,
+        indexed_on_rep,
+        indexed_coherence
+    );
+
+public let indexed_section_beta(rep: Pair):
+    |proof|::Identity::<indexed_motive(rep as Tagged)>(
+        indexed_section_inferred(rep as Tagged),
+        indexed_on_rep(rep)
+    ) =
+    Quotient::beta::<Tagged>(
+        rep,
+        indexed_motive,
+        indexed_sets,
+        indexed_on_rep,
+        indexed_coherence
+    );
+
+public let rep_tag_refl(rep: Pair): |proof|::Identity::<|nat|::Nat>(rep.tag, rep.tag) =
+    |proof|::reflexivity::<|nat|::Nat>(rep.tag);
+"#;
+
+    let full_program = format!("{SHARED_PREAMBLE}{FULL_SUITE}");
+    for flags in [&["--check"][..], &["--check", "--verify"]] {
+        let (output, report) = invoke(&full_program, flags);
+        assert!(output.status.success(), "{flags:?}: {report}");
+    }
+
+    // Verify saved Psi emission, independent kernel verification, zero runtime emission
+    // for proof-only quotient ops, and exact transitive assumption closure / receiver policies.
+    const ENVELOPE_TAIL: &str = r#"
+public data Envelope {
+    case Zero;
+    case Succ(pred: Envelope);
+}
+
+public machine envelope_refl(value: Envelope)
+ensures |proof|::Identity::<Envelope>(value, value)
+{
+}
+
+public machine main() {
+}
+"#;
+
+    let scratch = platform_custody::temporary_directory::TemporaryDirectory::create(
+        "quotient-evidence-saved-psi",
+        false,
+    )
+    .unwrap();
+
+    let emit_and_check_last_decl_assumptions = |name: &str, body: &str| -> (Vec<u32>, usize) {
+        let source = format!("{SHARED_PREAMBLE}{body}{ENVELOPE_TAIL}");
+        let psi_path = scratch.path().join(format!("{name}.psi"));
+        let psi_arg = psi_path.to_str().unwrap();
+        let (output, report) = invoke(&source, &["--emit-psi", psi_arg]);
+        assert!(output.status.success(), "{name}: {report}");
+        let bytes = std::fs::read(&psi_path).expect("emit-psi writes artifact");
+        let saved = terminal_codec::CanonicalTerminalArtifact::from_bytes(&bytes)
+            .expect("saved artifact decodes");
+        let module = saved.semantic_module();
+        let runtime_machine_names: Vec<String> = module
+            .machines
+            .iter()
+            .filter_map(|machine| {
+                machine
+                    .declaration
+                    .as_ref()
+                    .and_then(|declaration| module.identities.text(declaration.machine.identity()))
+                    .map(str::to_owned)
+            })
+            .collect();
+        for forbidden in [
+            "rep_tag_refl",
+            "use_sound",
+            "use_effective",
+            "roundtrip_class",
+            "roundtrip_beta",
+            "Quotient::",
+        ] {
+            assert!(
+                !runtime_machine_names
+                    .iter()
+                    .any(|name| name.contains(forbidden)),
+                "{name}: proof-only `{forbidden}` must not emit a runtime machine: {runtime_machine_names:?}"
+            );
+        }
+        let runtime_machine_count = module.machines.len();
+        let carrier = module
+            .types
+            .mathematical_carriers
+            .iter()
+            .find(|carrier| {
+                module
+                    .identities
+                    .text(carrier.type_identity)
+                    .is_some_and(|text| text.contains("Envelope"))
+            })
+            .expect("envelope mathematical carrier retained");
+        let mut decoded = terminal_codec::decode_mathematical_proof_evidence(&carrier.carrier_key)
+            .expect("saved mathematical evidence decodes");
+        let mut budget =
+            mathematical_kernel::Budget::new(mathematical_kernel::DEFAULT_CONVERSION_STEPS);
+        let signature = mathematical_kernel::check_signature(
+            &mut decoded.arena,
+            &decoded.proof_evidence.signature,
+            &mut budget,
+        )
+        .expect("saved mathematical signature re-checks cleanly in kernel");
+        let last_def_index = signature
+            .declarations()
+            .iter()
+            .enumerate()
+            .rev()
+            .find_map(|(index, decl)| decl.body.is_some().then_some(index as u32))
+            .expect("saved signature contains the target proof definition");
+        let assumptions =
+            mathematical_kernel::assumption_closure(&decoded.arena, &signature, &[last_def_index]);
+        (assumptions, runtime_machine_count)
+    };
+
+    // 1. An independent representative-level proof in a quotient-declaring module has
+    //    EMPTY assumption closure (accepted by a zero-quotient-assumption receiver policy).
+    let (rep_assumptions, rep_machines) = emit_and_check_last_decl_assumptions(
+        "rep_only",
+        r#"
+public let rep_tag_refl(rep: Pair): |proof|::Identity::<|nat|::Nat>(rep.tag, rep.tag) =
+    |proof|::reflexivity::<|nat|::Nat>(rep.tag);
+"#,
+    );
+    assert!(
+        rep_assumptions.is_empty(),
+        "independent proof must not inherit quotient assumptions: {rep_assumptions:?}"
+    );
+
+    // 2. `Quotient::sound` depends on quotient formation + projection + soundness, NOT effectiveness.
+    let (sound_assumptions, sound_machines) = emit_and_check_last_decl_assumptions(
+        "sound_only",
+        r#"
+public let use_sound(left: Pair, right: Pair, rel: same_tag(left, right)):
+    |proof|::Identity::<Tagged>(left as Tagged, right as Tagged) =
+    Quotient::sound::<Tagged>(left, right, rel);
+"#,
+    );
+    assert!(sound_assumptions.contains(&mathematical_kernel::QUOTIENT));
+    assert!(sound_assumptions.contains(&mathematical_kernel::QUOTIENT_PROJECT));
+    assert!(sound_assumptions.contains(&mathematical_kernel::QUOTIENT_SOUND));
+    assert!(
+        !sound_assumptions.contains(&mathematical_kernel::QUOTIENT_EFFECTIVE),
+        "sound must not pull in effectiveness: {sound_assumptions:?}"
+    );
+    assert!(!sound_assumptions.contains(&mathematical_kernel::QUOTIENT_ELIM));
+    assert!(!sound_assumptions.contains(&mathematical_kernel::QUOTIENT_BETA));
+    assert_eq!(
+        sound_machines, rep_machines,
+        "proof-only sound emits no runtime code"
+    );
+
+    // 3. `Quotient::effective` pulls in `QUOTIENT_EFFECTIVE` (so a receiver policy forbidding
+    //    effectiveness refuses it while accepting `use_sound`).
+    let (eff_assumptions, eff_machines) = emit_and_check_last_decl_assumptions(
+        "effective_only",
+        r#"
+public let use_effective(
+    left: Pair,
+    right: Pair,
+    same: |proof|::Identity::<Tagged>(left as Tagged, right as Tagged)
+): same_tag(left, right) =
+    Quotient::effective::<Tagged>(left, right, same);
+"#,
+    );
+    assert!(
+        eff_assumptions.contains(&mathematical_kernel::QUOTIENT_EFFECTIVE),
+        "effective must record QUOTIENT_EFFECTIVE in its assumption closure: {eff_assumptions:?}"
+    );
+    assert_eq!(
+        eff_machines, rep_machines,
+        "proof-only effective emits no runtime code"
+    );
+
+    // 4. `Quotient::eliminate` records `QUOTIENT_ELIM` (not `QUOTIENT_EFFECTIVE` or `QUOTIENT_BETA`),
+    //    and `Quotient::beta` additionally records `QUOTIENT_BETA` (still not `QUOTIENT_EFFECTIVE`).
+    let (elim_assumptions, elim_machines) = emit_and_check_last_decl_assumptions(
+        "elim_and_beta",
+        r#"
+let id_motive(target: Tagged): |proof|::Type<0> = Tagged;
+let id_sets(target: Tagged): |relation|::IsSet<0>(Tagged) =
+    Quotient::set_proof::<Tagged>();
+let id_on_rep(rep: Pair): Tagged = rep as Tagged;
+let transport_const_motive(
+    left: Tagged,
+    carried: Tagged,
+    right: Tagged,
+    path: |proof|::Identity::<Tagged>(left, right)
+): |proof|::Type<0> =
+    |proof|::Identity::<Tagged>(
+        |eq|::transport::<0, 0, Tagged>(id_motive, left, right, path, carried),
+        carried
+    );
+let transport_const(
+    left: Tagged,
+    right: Tagged,
+    path: |proof|::Identity::<Tagged>(left, right),
+    carried: Tagged
+): |proof|::Identity::<Tagged>(
+    |eq|::transport::<0, 0, Tagged>(id_motive, left, right, path, carried),
+    carried
+) =
+    |proof|::eliminate_identity(
+        path,
+        transport_const_motive(left, carried),
+        |proof|::reflexivity::<Tagged>(carried)
+    );
+let id_coherence(
+    left: Pair,
+    right: Pair,
+    rel: same_tag(left, right)
+): |proof|::Identity::<Tagged>(
+    |eq|::transport::<0, 0, Tagged>(
+        id_motive,
+        left as Tagged,
+        right as Tagged,
+        Quotient::sound::<Tagged>(left, right, rel),
+        left as Tagged
+    ),
+    right as Tagged
+) =
+    |eq|::transitivity::<0, Tagged>(
+        |eq|::transport::<0, 0, Tagged>(
+            id_motive,
+            left as Tagged,
+            right as Tagged,
+            Quotient::sound::<Tagged>(left, right, rel),
+            left as Tagged
+        ),
+        left as Tagged,
+        right as Tagged,
+        transport_const(
+            left as Tagged,
+            right as Tagged,
+            Quotient::sound::<Tagged>(left, right, rel),
+            left as Tagged
+        ),
+        Quotient::sound::<Tagged>(left, right, rel)
+    );
+public let roundtrip_class(value: Tagged): Tagged =
+    Quotient::eliminate(value, id_motive, id_sets, id_on_rep, id_coherence);
+public let roundtrip_beta(rep: Pair):
+    |proof|::Identity::<Tagged>(roundtrip_class(rep as Tagged), rep as Tagged) =
+    Quotient::beta::<Tagged>(rep, id_motive, id_sets, id_on_rep, id_coherence);
+"#,
+    );
+    assert!(elim_assumptions.contains(&mathematical_kernel::QUOTIENT_ELIM));
+    assert!(elim_assumptions.contains(&mathematical_kernel::QUOTIENT_BETA));
+    assert!(!elim_assumptions.contains(&mathematical_kernel::QUOTIENT_EFFECTIVE));
+    assert_eq!(
+        elim_machines, rep_machines,
+        "proof-only elim/beta emit no runtime code"
+    );
+}
+
+#[test]
+fn checked_quotient_evidence_negative_controls() {
+    const BASE: &str = r#"use {omega}/language/core/proof/foundation.omg as proof;
+use {omega}/language/core/proof/equality.omg as eq;
+use {omega}/language/core/proof/relation.omg as relation;
+use {omega}/language/core/proof/quotient.omg as quotient;
+use {omega}/language/core/math/nat.omg as nat;
+
+public data Pair {
+    tag: |nat|::Nat;
+    payload: |nat|::Nat;
+}
+
+public let same_tag(left: Pair, right: Pair): |proof|::Type<0> =
+    |proof|::Box::<|proof|::Squash::<|proof|::Identity::<|nat|::Nat>(left.tag, right.tag)>>;
+
+public SameTag satisfies |relation|::MereEquivalence<Pair, same_tag> {
+    machine reflexive(value: Pair) {}
+    machine symmetric(left: Pair, right: Pair) {}
+    machine transitive(left: Pair, middle: Pair, right: Pair) {}
+    machine proofs_agree(left: Pair, right: Pair) {}
+}
+
+public data Tagged = Pair % same_tag
+    requires same_tag satisfies |relation|::MereEquivalence<Pair, same_tag> as SameTag;
+"#;
+
+    // Neg 1: `reflexivity` alone cannot prove the `Quotient::beta` point equation
+    // (no new definitional conversion rule was added to the kernel).
+    let neg_beta_by_refl = format!(
+        r#"{BASE}
+let id_motive(target: Tagged): |proof|::Type<0> = Tagged;
+let id_sets(target: Tagged): |relation|::IsSet<0>(Tagged) = Quotient::set_proof::<Tagged>();
+let id_on_rep(rep: Pair): Tagged = rep as Tagged;
+let transport_const_motive(
+    left: Tagged, carried: Tagged, right: Tagged, path: |proof|::Identity::<Tagged>(left, right)
+): |proof|::Type<0> =
+    |proof|::Identity::<Tagged>(|eq|::transport::<0, 0, Tagged>(id_motive, left, right, path, carried), carried);
+let transport_const(
+    left: Tagged, right: Tagged, path: |proof|::Identity::<Tagged>(left, right), carried: Tagged
+): |proof|::Identity::<Tagged>(|eq|::transport::<0, 0, Tagged>(id_motive, left, right, path, carried), carried) =
+    |proof|::eliminate_identity(path, transport_const_motive(left, carried), |proof|::reflexivity::<Tagged>(carried));
+let id_coherence(left: Pair, right: Pair, rel: same_tag(left, right)):
+    |proof|::Identity::<Tagged>(
+        |eq|::transport::<0, 0, Tagged>(id_motive, left as Tagged, right as Tagged, Quotient::sound::<Tagged>(left, right, rel), left as Tagged),
+        right as Tagged
+    ) =
+    |eq|::transitivity::<0, Tagged>(
+        |eq|::transport::<0, 0, Tagged>(id_motive, left as Tagged, right as Tagged, Quotient::sound::<Tagged>(left, right, rel), left as Tagged),
+        left as Tagged,
+        right as Tagged,
+        transport_const(left as Tagged, right as Tagged, Quotient::sound::<Tagged>(left, right, rel), left as Tagged),
+        Quotient::sound::<Tagged>(left, right, rel)
+    );
+public let roundtrip_class(value: Tagged): Tagged =
+    Quotient::eliminate(value, id_motive, id_sets, id_on_rep, id_coherence);
+public let bad_beta_refl(rep: Pair):
+    |proof|::Identity::<Tagged>(roundtrip_class(rep as Tagged), rep as Tagged) =
+    |proof|::reflexivity::<Tagged>(rep as Tagged);
+"#
+    );
+    let (output, report) = invoke(&neg_beta_by_refl, &["--check", "--verify"]);
+    assert_eq!(output.status.code(), Some(1), "neg_beta_by_refl: {report}");
+
+    // Neg 2: `Quotient::effective` without any `MereEquivalence` conformance on the quotient.
+    let neg_no_equiv = r#"use {omega}/language/core/proof/foundation.omg as proof;
+use {omega}/language/core/math/nat.omg as nat;
+
+public data Pair {
+    tag: |nat|::Nat;
+    payload: |nat|::Nat;
+}
+
+public let same_tag(left: Pair, right: Pair): |proof|::Type<0> =
+    |proof|::Box::<|proof|::Squash::<|proof|::Identity::<|nat|::Nat>(left.tag, right.tag)>>;
+
+public data RawTagged = Pair % same_tag;
+
+public let bad_effective(
+    left: Pair,
+    right: Pair,
+    same: |proof|::Identity::<RawTagged>(left as RawTagged, right as RawTagged)
+): same_tag(left, right) =
+    Quotient::effective::<RawTagged>(left, right, same);
+"#;
+    let (output, report) = invoke(neg_no_equiv, &["--check", "--verify"]);
+    assert_eq!(output.status.code(), Some(1), "neg_no_equiv: {report}");
+
+    // Neg 3: `Quotient::effective` with only plain `Equivalence` (not `MereEquivalence`).
+    let neg_plain_equiv = r#"use {omega}/language/core/proof/foundation.omg as proof;
+use {omega}/language/core/proof/relation.omg as relation;
+use {omega}/language/core/math/nat.omg as nat;
+
+public data Pair {
+    tag: |nat|::Nat;
+    payload: |nat|::Nat;
+}
+
+public let same_tag(left: Pair, right: Pair): |proof|::Type<0> =
+    |proof|::Box::<|proof|::Squash::<|proof|::Identity::<|nat|::Nat>(left.tag, right.tag)>>;
+
+public PlainSameTag satisfies |relation|::Equivalence<Pair, same_tag> {
+    machine reflexive(value: Pair) {}
+    machine symmetric(left: Pair, right: Pair) {}
+    machine transitive(left: Pair, middle: Pair, right: Pair) {}
+}
+
+public data PlainTagged = Pair % same_tag
+    requires same_tag satisfies |relation|::Equivalence<Pair, same_tag> as PlainSameTag;
+
+public let bad_effective(
+    left: Pair,
+    right: Pair,
+    same: |proof|::Identity::<PlainTagged>(left as PlainTagged, right as PlainTagged)
+): same_tag(left, right) =
+    Quotient::effective::<PlainTagged>(left, right, same);
+"#;
+    let (output, report) = invoke(neg_plain_equiv, &["--check", "--verify"]);
+    assert_eq!(output.status.code(), Some(1), "neg_plain_equiv: {report}");
+
+    // Neg 4: Asymmetric non-equivalence relation even with a fake empty `MereEquivalence` block.
+    let neg_asymmetric = r#"use {omega}/language/core/proof/foundation.omg as proof;
+use {omega}/language/core/proof/relation.omg as relation;
+use {omega}/language/core/math/nat.omg as nat;
+
+public data Pair {
+    tag: |nat|::Nat;
+    payload: |nat|::Nat;
+}
+
+public let asym_rel(left: Pair, right: Pair): |proof|::Type<0> =
+    |proof|::Box::<|proof|::Squash::<|proof|::Identity::<|nat|::Nat>(left.tag, right.payload)>>;
+
+public FakeMere satisfies |relation|::MereEquivalence<Pair, asym_rel> {
+    machine reflexive(value: Pair) {}
+    machine symmetric(left: Pair, right: Pair) {}
+    machine transitive(left: Pair, middle: Pair, right: Pair) {}
+    machine proofs_agree(left: Pair, right: Pair) {}
+}
+
+public data BadQ = Pair % asym_rel
+    requires asym_rel satisfies |relation|::MereEquivalence<Pair, asym_rel> as FakeMere;
+
+public let bad_effective(
+    left: Pair,
+    right: Pair,
+    same: |proof|::Identity::<BadQ>(left as BadQ, right as BadQ)
+): asym_rel(left, right) =
+    Quotient::effective::<BadQ>(left, right, same);
+"#;
+    let (output, report) = invoke(neg_asymmetric, &["--check", "--verify"]);
+    assert_eq!(output.status.code(), Some(1), "neg_asymmetric: {report}");
+
+    // Neg 5: Wrong set proof supplied to `Quotient::eliminate`.
+    let neg_wrong_set_proof = format!(
+        r#"{BASE}
+let id_motive(target: Tagged): |proof|::Type<0> = Tagged;
+let bad_sets(target: Tagged): Tagged = target;
+let id_on_rep(rep: Pair): Tagged = rep as Tagged;
+let id_coherence(left: Pair, right: Pair, rel: same_tag(left, right)):
+    |proof|::Identity::<Tagged>(left as Tagged, right as Tagged) =
+    Quotient::sound::<Tagged>(left, right, rel);
+public let bad_elim(value: Tagged): Tagged =
+    Quotient::eliminate(value, id_motive, bad_sets, id_on_rep, id_coherence);
+"#
+    );
+    let (output, report) = invoke(&neg_wrong_set_proof, &["--check", "--verify"]);
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "neg_wrong_set_proof: {report}"
+    );
+
+    // Neg 6: Representative-sensitive function (`rep.payload`) fails coherence.
+    let neg_rep_sensitive = format!(
+        r#"{BASE}
+let nat_motive(target: Tagged): |proof|::Type<0> = |nat|::Nat;
+let bad_on_rep(rep: Pair): |nat|::Nat = rep.payload;
+let bad_coherence(left: Pair, right: Pair, rel: same_tag(left, right)):
+    |proof|::Identity::<|nat|::Nat>(
+        |eq|::transport::<0, 0, Tagged>(
+            nat_motive, left as Tagged, right as Tagged,
+            Quotient::sound::<Tagged>(left, right, rel),
+            left.payload
+        ),
+        right.payload
+    ) =
+    |proof|::reflexivity::<|nat|::Nat>(left.payload);
+public let bad_payload(value: Tagged, nat_is_set: (target: Tagged) -> |relation|::IsSet<0>(|nat|::Nat)): |nat|::Nat =
+    Quotient::eliminate(value, nat_motive, nat_is_set, bad_on_rep, bad_coherence);
+"#
+    );
+    let (output, report) = invoke(&neg_rep_sensitive, &["--check", "--verify"]);
+    assert_eq!(output.status.code(), Some(1), "neg_rep_sensitive: {report}");
+
+    // Neg 7: Explicit quotient mismatch `Quotient::eliminate::<OtherTagged>(value, ...)`.
+    let neg_explicit_mismatch = format!(
+        r#"{BASE}
+public data OtherTagged = Pair % same_tag
+    requires same_tag satisfies |relation|::MereEquivalence<Pair, same_tag> as SameTag;
+let id_motive(target: Tagged): |proof|::Type<0> = Tagged;
+let id_sets(target: Tagged): |relation|::IsSet<0>(Tagged) = Quotient::set_proof::<Tagged>();
+let id_on_rep(rep: Pair): Tagged = rep as Tagged;
+let id_coherence(left: Pair, right: Pair, rel: same_tag(left, right)):
+    |proof|::Identity::<Tagged>(left as Tagged, right as Tagged) =
+    Quotient::sound::<Tagged>(left, right, rel);
+public let bad_explicit(value: Tagged): Tagged =
+    Quotient::eliminate::<OtherTagged>(value, id_motive, id_sets, id_on_rep, id_coherence);
+"#
+    );
+    let (output, report) = invoke(&neg_explicit_mismatch, &["--check", "--verify"]);
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "neg_explicit_mismatch: {report}"
+    );
+
+    // Neg 8: Illicit squash extraction from `|quotient|::coverage`.
+    let neg_squash_extract = format!(
+        r#"{BASE}
+public let bad_extract(value: |quotient|::SetQuotient<0, 0, Pair, same_tag>):
+    |quotient|::RepresentativeWitness<0, 0, Pair, same_tag, value> =
+    |quotient|::coverage::<0, 0, Pair>(same_tag, value);
+"#
+    );
+    let (output, report) = invoke(&neg_squash_extract, &["--check", "--verify"]);
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "neg_squash_extract: {report}"
+    );
+
+    // Neg 9: Calling proof-only quotient evidence operations in an executable `machine`.
+    for (label, call) in [
+        (
+            "sound",
+            "let _ = Quotient::sound::<Tagged>(left, right, rel);",
+        ),
+        (
+            "effective",
+            "let _ = Quotient::effective::<Tagged>(left, right, same);",
+        ),
+        ("set_proof", "let _ = Quotient::set_proof::<Tagged>();"),
+    ] {
+        let neg_runtime = format!(
+            r#"{BASE}
+public machine bad_runtime(
+    left: Pair,
+    right: Pair,
+    rel: same_tag(left, right),
+    same: |proof|::Identity::<Tagged>(left as Tagged, right as Tagged)
+) {{
+    {call}
+}}
+"#
+        );
+        let (output, report) = invoke(&neg_runtime, &["--check", "--verify"]);
+        assert_eq!(
+            output.status.code(),
+            Some(1),
+            "neg_runtime({label}): {report}"
+        );
+    }
+}

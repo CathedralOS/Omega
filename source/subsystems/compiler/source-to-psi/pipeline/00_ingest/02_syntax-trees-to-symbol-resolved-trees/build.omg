@@ -28,5 +28,6 @@ machine build(
     _ = builder.tests.group::<|resolve_tests|::ResolveSyntaxTests::run>();
     _ = builder.tests.group::<|resolve_tests|::BlockTailShadowingTests::run>();
     _ = builder.tests.group::<|resolve_tests|::NestedGenericStateResolveTests::run>();
+    _ = builder.tests.group::<|resolve_tests|::QuotientEvidenceResolveTests::run>();
     _ = builder.tests.group::<|wc_s2p2_tests|::WcS2p2Stage02Tests::run>();
 }

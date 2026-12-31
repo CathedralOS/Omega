@@ -102,7 +102,7 @@ impl<'syntax> Reader<'_, 'syntax> {
             || data.quotient.is_some()
             || data.access_policy.is_some()
             || !data.lifetime_parameters.is_empty()
-            || data.properties != DataProperties::default()
+            || data.properties.erased
         {
             return None;
         }
