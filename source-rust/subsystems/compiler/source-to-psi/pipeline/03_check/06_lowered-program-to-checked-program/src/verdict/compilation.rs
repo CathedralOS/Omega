@@ -313,34 +313,7 @@ pub(crate) fn rejudge_optimized_closure(
             &optimized.tables,
             &structural_changes,
         );
-        // Calls through declared contracts are checked against the same header.
-        // An unfolded application also reads its callee's defining equation.
-        // These proof dependencies never invalidate a storage plan by themselves.
-        let mut prove: Vec<_> = changes
-            .iter()
-            .zip(&affected)
-            .map(|(&change, &dependent)| dependent || change != Recheck::None)
-            .collect();
-        let mut equations = Vec::new();
-        for (caller, tables) in optimized.tables.machines.iter() {
-            for callee in tables
-                .applied_operations
-                .iter()
-                .map(|row| row.callee)
-                .chain(tables.realized_guarantees.iter().map(|row| row.callee))
-            {
-                equations.push((
-                    u32::try_from(callee.get() - 1).unwrap_or(u32::MAX),
-                    u32::try_from(caller.get() - 1).unwrap_or(u32::MAX),
-                ));
-            }
-        }
-        if !equations.is_empty()
-            && terminal_semantics::dependents::mark_dependents(&equations, &mut prove).is_err()
-        {
-            // A partial dependency graph cannot justify proof reuse.
-            prove.fill(true);
-        }
+        let prove = pass_two_proof_recheck_targets(&optimized.tables, &changes, &affected);
         for ((slot, needs_proof), needs_plan) in
             snapshots.slots.iter_mut().zip(prove).zip(&affected)
         {
@@ -821,6 +794,48 @@ pub(crate) fn judge_compilation_judgment(
         reuse,
         reusable_analyses: outcome_reusable_analyses,
     }
+}
+
+/// Computes which machines must re-run proof discharge on Pass 2 after
+/// optimization.
+///
+/// Calls through declared contracts are checked against the same header, and
+/// `realized_guarantees` are extra `ensures` clauses on an implementation
+/// member's contract header (recorded in `abi_rev`, not `body_rev`, in
+/// `discharge/ledger.rs`). Optimization never alters contract headers without
+/// forcing `Recheck::Body`, while the callee itself still re-proves its own
+/// header against its edited body. Only unfolded `applied_operations` read the
+/// callee's defining body equation and therefore propagate proof rechecks to
+/// callers. These proof dependencies never invalidate a storage plan by
+/// themselves.
+fn pass_two_proof_recheck_targets(
+    tables: &terminal_check_tables::CheckTables,
+    changes: &[super::Recheck],
+    affected: &[bool],
+) -> Vec<bool> {
+    use super::Recheck;
+
+    let mut prove: Vec<bool> = changes
+        .iter()
+        .zip(affected)
+        .map(|(&change, &dependent)| dependent || change != Recheck::None)
+        .collect();
+    let mut equations = Vec::new();
+    for (caller, machine_tables) in tables.machines.iter() {
+        for row in &machine_tables.applied_operations {
+            equations.push((
+                u32::try_from(row.callee.get() - 1).unwrap_or(u32::MAX),
+                u32::try_from(caller.get() - 1).unwrap_or(u32::MAX),
+            ));
+        }
+    }
+    if !equations.is_empty()
+        && terminal_semantics::dependents::mark_dependents(&equations, &mut prove).is_err()
+    {
+        // A partial dependency graph cannot justify proof reuse.
+        prove.fill(true);
+    }
+    prove
 }
 
 fn check_root_callees(root: &Elaboration, witness: &Elaboration) -> Checked<()> {
@@ -1460,6 +1475,147 @@ mod tests {
             ),
             "Pass 2 rejudge failed: {:?}",
             rejudged.verdicts.first()
+        );
+    }
+
+    #[test]
+    fn pass_two_propagates_applied_operations_body_edits_but_not_realized_guarantees() {
+        let source = "            machine helper(value: u64) -> u64                 requires value < 100u64                 ensures result < 110u64                 { value + 1u64 }\n            machine entry(value: u64) -> u64                 requires value < 100u64                 ensures result < 110u64                 { helper(value) }";
+        let lowered = crate::test_pipeline::lower_entry_with_core(source);
+        let machine_count = lowered.module.machines.len();
+        assert!(machine_count >= 2);
+        let callee_id = lowered.module.machines[0].id;
+        let caller_id = lowered.module.machines[1].id;
+        let callee_slot = usize::try_from(callee_id.get() - 1).unwrap();
+        let caller_slot = usize::try_from(caller_id.get() - 1).unwrap();
+        let mut changes = vec![Recheck::None; machine_count];
+        changes[callee_slot] = Recheck::Proofs;
+        let affected = vec![false; machine_count];
+
+        // Positive twin: a header-level `RealizedGuarantee` does not force the
+        // caller to re-run proof discharge when only the callee body changes.
+        let mut realized_tables = lowered.tables.clone();
+        realized_tables
+            .machines
+            .get_mut(caller_id)
+            .unwrap()
+            .applied_operations
+            .clear();
+        realized_tables
+            .machines
+            .get_mut(caller_id)
+            .unwrap()
+            .realized_guarantees
+            .push(terminal_check_tables::RealizedGuarantee {
+                callee: callee_id,
+                clause: 0,
+                statement: semantic_vocabulary::Proposition::Truth,
+            });
+        let realized_prove = pass_two_proof_recheck_targets(&realized_tables, &changes, &affected);
+        assert!(realized_prove[callee_slot]);
+        assert!(
+            !realized_prove[caller_slot],
+            "header-only realized_guarantees must not trigger caller proof recheck"
+        );
+
+        // Negative soundness twin: an unfolded `AppliedOperation` reads the
+        // callee's defining equation and MUST propagate proof recheck to the caller.
+        let mut applied_tables = lowered.tables.clone();
+        applied_tables
+            .machines
+            .get_mut(caller_id)
+            .unwrap()
+            .applied_operations
+            .push(terminal_check_tables::AppliedOperation {
+                callee: callee_id,
+                site: None,
+                statement: semantic_vocabulary::Proposition::Truth,
+            });
+        let applied_prove = pass_two_proof_recheck_targets(&applied_tables, &changes, &affected);
+        assert!(applied_prove[callee_slot]);
+        assert!(
+            applied_prove[caller_slot],
+            "unfolded applied_operations must force caller proof recheck on callee edit"
+        );
+    }
+
+    #[test]
+    fn pass_two_pure_reuse_succeeds_and_fails_closed_into_active_discharge_on_mismatch() {
+        let source = "            machine helper(value: u64) -> u64                 requires value < 100u64                 ensures result < 110u64                 { value + 10u64 }\n            machine entry(value: u64) -> u64                 requires value < 100u64                 ensures result < 110u64                 { helper(value) }";
+        let policy = crate::ProofWorkPolicy::default();
+        let mut captured = None;
+        let (pass_one, _) = examine_for_pass_reuse(
+            crate::test_pipeline::lower_entry_with_core(source),
+            policy,
+            crate::PassOneDischargeReuse::Capture(&mut captured),
+        );
+        let snapshots = captured.expect("Pass 1 snapshots");
+        let count = snapshots.slots.len();
+        assert!(count >= 2);
+
+        // Positive twin: untouched Pass 2 machines settle via the flat pure-reuse
+        // pass with zero proof searches and identical verdicts.
+        let clean_reuse = crate::PassOneMachineReuse::build(
+            snapshots,
+            pass_one.discharged,
+            Vec::new(),
+            None,
+            &vec![false; count],
+            vec![false; count],
+        );
+        let (reused_examined, reused_searches) = examine_for_pass_reuse(
+            crate::test_pipeline::lower_entry_with_core(source),
+            policy,
+            crate::PassOneDischargeReuse::Reuse(&clean_reuse),
+        );
+        assert_eq!(
+            reused_searches, 0,
+            "pure-reuse Pass 2 must settle without running proof search"
+        );
+        assert!(
+            reused_examined
+                .discharged
+                .machines
+                .values()
+                .all(|machine| machine.verdicts.values().all(Result::is_ok))
+        );
+
+        // Negative fail-closed twin: corrupting `obligations_len` in a Pass 1
+        // snapshot must bounce that machine out of the pure-reuse pass back into
+        // active discharge, which catches a weakened body that breaks its contract.
+        let mut captured_mismatch = None;
+        let (pass_one_mismatch, _) = examine_for_pass_reuse(
+            crate::test_pipeline::lower_entry_with_core(source),
+            policy,
+            crate::PassOneDischargeReuse::Capture(&mut captured_mismatch),
+        );
+        let mut bad_snapshots = captured_mismatch.expect("Pass 1 snapshots");
+        for slot in &mut bad_snapshots.slots {
+            if let Some(snapshot) = slot.machine.as_mut() {
+                snapshot.obligations_len = snapshot.obligations_len.wrapping_add(1);
+            }
+        }
+        let mismatch_reuse = crate::PassOneMachineReuse::build(
+            bad_snapshots,
+            pass_one_mismatch.discharged,
+            Vec::new(),
+            None,
+            &vec![false; count],
+            vec![false; count],
+        );
+        let invalid_source = "            machine helper(value: u64) -> u64                 requires value < 100u64                 ensures result < 110u64                 { value + 100u64 }\n            machine entry(value: u64) -> u64                 requires value < 100u64                 ensures result < 110u64                 { helper(value) }";
+        let (rechecked_examined, _) = examine_for_pass_reuse(
+            crate::test_pipeline::lower_entry_with_core(invalid_source),
+            policy,
+            crate::PassOneDischargeReuse::Reuse(&mismatch_reuse),
+        );
+        assert!(
+            rechecked_examined
+                .discharged
+                .machines
+                .values()
+                .any(|machine| machine.verdicts.values().any(Result::is_err)),
+            "mismatched Pass 1 snapshot must fail closed into active discharge and reject invalid contract"
         );
     }
 }
