@@ -810,6 +810,7 @@ machine run_wasm_pipeline(
     admitted_blocks: @[|abstract_ir|::AdmittedBlockInput],
     admitted_operations: @[|abstract_ir|::AdmittedOpInput],
     selected_profile: u8,
+    selections: |selections|::OptimizationSelections,
     wasm_workspace: @mutable WasmCompileWorkspace,
     image_output: @mutable [u8]
 ) -> CanonicalNativeResult
@@ -821,7 +822,7 @@ machine run_wasm_pipeline(
     };
     let function_capacity: u64 = max_admitted_cap(16u64, input.function_count);
     let block_capacity: u64 = max_admitted_cap(16u64, input.block_count);
-    let operation_capacity: u64 = max_admitted_cap(64u64, input.operation_count);
+    let operation_capacity: u64 = max_admitted_cap(64u64, input.operation_count +| input.operation_count);
     let argument_capacity: u64 = max_admitted_cap(64u64, input.arguments.count);
     let binding_capacity: u64 = max_admitted_cap(64u64, input.bindings.count);
     let fact_capacity: u64 = max_admitted_cap(16u64, operation_capacity);
@@ -863,6 +864,7 @@ machine run_wasm_pipeline(
                 admitted_blocks,
                 admitted_operations,
                 selected_profile,
+                selections,
                 abstract_functions,
                 abstract_blocks,
                 abstract_terminators,
@@ -892,6 +894,7 @@ machine run_wasm_pipeline_with_ab(
     admitted_blocks: @[|abstract_ir|::AdmittedBlockInput],
     admitted_operations: @[|abstract_ir|::AdmittedOpInput],
     selected_profile: u8,
+    selections: |selections|::OptimizationSelections,
     abstract_functions: @mutable [|abstract_ir|::AbstractFunctionEntry],
     abstract_blocks: @mutable [|abstract_ir|::AbstractBlockEntry],
     abstract_terminators: @mutable [|abstract_ir|::AbstractTerminatorEntry],
@@ -932,6 +935,7 @@ machine run_wasm_pipeline_with_ab(
                 admitted_blocks,
                 admitted_operations,
                 selected_profile,
+                selections,
                 @mutable wasm_workspace.abstract_program,
                 abstract_functions,
                 abstract_blocks,

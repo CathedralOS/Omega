@@ -5,6 +5,7 @@ use {native_optimization_unit}/graph/proof_and_graph.omg as proof;
 use {native_machine_forms}/entry.omg as publication;
 use {admit_native_pipeline}/batch_storage.omg;
 use {native_front_half_pipeline}/front_half_pipeline.omg as front;
+use {compiler_foundation}/optimization-selections/selections.omg;
 use {native_abstract_operations}/abstract_operation_program.omg;
 use {psi_artifact_codec}/publication/closed_module.omg;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg;
@@ -56,6 +57,7 @@ machine compile_stack(
     admitted_blocks: @[|abstract_operation_program|::AdmittedBlockInput],
     admitted_operations: @[|abstract_operation_program|::AdmittedOpInput],
     profile: u8,
+    selections: |selections|::OptimizationSelections,
     program: @mutable |abstract_operation_program|::AbstractOperationProgram,
     abstract_functions: @mutable [|abstract_operation_program|::AbstractFunctionEntry],
     abstract_blocks: @mutable [|abstract_operation_program|::AbstractBlockEntry],
@@ -100,7 +102,17 @@ machine compile_stack(
                 refusal_site: program.refusal_site,
                 ..
             },
-        true ->
+        true -> {
+            _ = |front|::optimize_program(
+                program,
+                selections,
+                abstract_functions,
+                abstract_blocks,
+                abstract_terminators,
+                abstract_operations,
+                ab_arguments,
+                ab_bindings
+            );
             match output.length == 0u64 {
                 true -> failed(profile, |pipeline|::EMIT_REFUSAL_BUFFER_TOO_SMALL),
                 false ->
@@ -199,6 +211,7 @@ machine compile_stack(
                         }
                     }
             }
+        }
     };
     outcome
 }

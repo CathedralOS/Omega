@@ -16,6 +16,7 @@ use {rewrite_selected_pipeline}/rewrite_pipeline.omg as stage02_rewrite;
 use {select_native_pipeline}/select_pipeline.omg as stage01_select;
 use {select_native_pipeline}/hosted_storage.omg as select_storage;
 use {system}/virtual_memory/virtual_memory.omg;
+use abstract_midend/abstract_midend.omg as midend;
 
 public const FRONT_HALF_STAGE_NONE: u8 = 0u8;
 public const FRONT_HALF_STAGE_ADMIT: u8 = 1u8;
@@ -130,6 +131,21 @@ public machine admit(
     )
 }
 
+public data MidEndStats = |midend|::MidEndStats;
+
+public machine optimize_program(
+    program: @mutable |abstract_ir|::AbstractOperationProgram,
+    selections: |selections|::OptimizationSelections,
+    functions: @mutable [|abstract_ir|::AbstractFunctionEntry],
+    blocks: @mutable [|abstract_ir|::AbstractBlockEntry],
+    terminators: @mutable [|abstract_ir|::AbstractTerminatorEntry],
+    operations: @mutable [|abstract_ir|::AbstractOperationEntry],
+    arguments: @mutable [u32],
+    bindings: @mutable [|abstract_ir|::ScalarBinding]
+) -> |midend|::MidEndStats {
+    |midend|::optimize_program(program, selections, functions, blocks, terminators, operations, arguments, bindings)
+}
+
 public machine validate_input_for_batches(
     input: @|abstract_ir|::AdmittedNativeInputProgram,
     ad_types: @[u8],
@@ -227,6 +243,7 @@ public machine run_streamed_function_with_buffers(
             }
         },
         false -> {
+            _ = |midend|::optimize_batch(abstract_batch, selections, out_functions, out_blocks, out_terminators, out_operations, out_arguments, out_bindings);
             let callee_count: u64 = match input.function_count <= ad_fns.length {
                 true -> input.function_count,
                 false -> ad_fns.length
@@ -405,6 +422,7 @@ public machine run_batch_with_buffers(
             }
         },
         false -> {
+            _ = |midend|::optimize_batch(abstract_batch, selections, out_functions, out_blocks, out_terminators, out_operations, out_arguments, out_bindings);
             let callee_count: u64 = match input.function_count <= ad_fns.length {
                 true -> input.function_count,
                 false -> ad_fns.length

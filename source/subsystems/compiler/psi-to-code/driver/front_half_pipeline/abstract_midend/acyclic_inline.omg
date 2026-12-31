@@ -1,0 +1,958 @@
+// Bounded, fail-closed single-block acyclic leaf direct-call inliner over
+// `AbstractOperationProgram` (`abstract-operations`).
+//
+// Inlines eligible single-block leaf `ADMIT_OP_CALL_MACHINE` sites by
+// allocating a contiguous replacement operation slice at the tail of
+// `operations`, remapping callee parameter vregs `1..=param_count` to the
+// caller's call arguments and callee local results to fresh vreg IDs above
+// the caller's maximum vreg.
+
+use {native_abstract_operations}/abstract_operation_program.omg as abstract_ir;
+
+public const ACYCLIC_INLINE_OP_LIMIT: u64 = 16u64;
+public const ACYCLIC_INLINE_PARAM_LIMIT: u64 = 16u64;
+const U32_SPAN_MAX: u64 = 4294967295u64;
+
+// Any eligible leaf callee has at most `ACYCLIC_INLINE_PARAM_LIMIT` (16)
+// parameter vregs plus `ACYCLIC_INLINE_OP_LIMIT` (16) operation destination
+// vregs (32 distinct vregs total).
+data DefinedVregSet [copy] {
+    vregs: [u64; 32];
+    count: u64;
+}
+
+data VregMapEntry [copy] {
+    callee_vreg: u64;
+    caller_vreg: u64;
+}
+
+data VregMapTable [copy] {
+    entries: [VregMapEntry; 32];
+    count: u64;
+}
+
+data CalleeCheckResult [copy] {
+    eligible: bool8;
+    result_vreg_count: u64;
+}
+
+data InlineSiteResult [copy] {
+    inlined: bool8;
+    inserted_ops: u64;
+}
+
+machine defined_set_contains_slice(
+    vregs: @[u64],
+    count: u64,
+    vreg_id: u64,
+    index: u64
+) -> bool8
+    requires count <= vregs.length && index <= count
+    terminates by count - index
+{
+    let outcome: bool8 = match index >= count {
+        true -> false,
+        false ->
+            match vregs[index] == vreg_id {
+                true -> true,
+                false -> defined_set_contains_slice(vregs, count, vreg_id, index + 1u64)
+            }
+    };
+    outcome
+}
+
+machine defined_set_contains(
+    defined_set: @DefinedVregSet,
+    vreg_id: u64
+) -> bool8 {
+    let outcome: bool8 = match defined_set.count > defined_set.vregs.length {
+        true -> false,
+        false -> defined_set_contains_slice(@defined_set.vregs[..], defined_set.count, vreg_id, 0u64)
+    };
+    outcome
+}
+
+machine defined_set_insert(
+    defined_set: @mutable DefinedVregSet,
+    vreg_id: u64
+) -> bool8 {
+    let current_count: u64 = defined_set.count;
+    let outcome: bool8 = match current_count > defined_set.vregs.length {
+        true -> false,
+        false ->
+            match defined_set_contains_slice(@defined_set.vregs[..], current_count, vreg_id, 0u64) {
+                true -> true,
+                false ->
+                    match current_count < defined_set.vregs.length {
+                        true -> {
+                            defined_set.vregs[current_count] = vreg_id;
+                            defined_set.count = current_count + 1u64;
+                            true
+                        },
+                        false -> false
+                    }
+            }
+    };
+    outcome
+}
+
+machine seed_defined_parameters(
+    defined_set: @mutable DefinedVregSet,
+    parameter_count: u64,
+    index: u64
+)
+    requires index <= parameter_count && parameter_count <= ACYCLIC_INLINE_PARAM_LIMIT
+    terminates by parameter_count - index
+{
+    match index >= parameter_count {
+        true -> {},
+        false -> {
+            _ = defined_set_insert(defined_set, index + 1u64);
+            seed_defined_parameters(defined_set, parameter_count, index + 1u64)
+        }
+    };
+}
+
+machine vreg_map_lookup_slice(
+    entries: @[VregMapEntry],
+    count: u64,
+    callee_vreg: u64,
+    index: u64
+) -> u64
+    requires count <= entries.length && index <= count
+    terminates by count - index
+{
+    let outcome: u64 = match index >= count {
+        true -> |abstract_ir|::VALUE_ID_END,
+        false ->
+            match entries[index].callee_vreg == callee_vreg {
+                true -> entries[index].caller_vreg,
+                false -> vreg_map_lookup_slice(entries, count, callee_vreg, index + 1u64)
+            }
+    };
+    outcome
+}
+
+machine vreg_map_lookup(
+    vreg_map: @VregMapTable,
+    callee_vreg: u64
+) -> u64 {
+    let outcome: u64 = match vreg_map.count > vreg_map.entries.length {
+        true -> |abstract_ir|::VALUE_ID_END,
+        false -> vreg_map_lookup_slice(@vreg_map.entries[..], vreg_map.count, callee_vreg, 0u64)
+    };
+    outcome
+}
+
+machine vreg_map_update_existing(
+    entries: @mutable [VregMapEntry],
+    count: u64,
+    callee_vreg: u64,
+    caller_vreg: u64,
+    index: u64
+) -> bool8
+    requires count <= entries.length && index <= count
+    terminates by count - index
+{
+    let outcome: bool8 = match index >= count {
+        true -> false,
+        false ->
+            match entries[index].callee_vreg == callee_vreg {
+                true -> {
+                    entries[index].caller_vreg = caller_vreg;
+                    true
+                },
+                false -> vreg_map_update_existing(entries, count, callee_vreg, caller_vreg, index + 1u64)
+            }
+    };
+    outcome
+}
+
+machine vreg_map_set(
+    vreg_map: @mutable VregMapTable,
+    callee_vreg: u64,
+    caller_vreg: u64
+) -> bool8 {
+    let current_count: u64 = vreg_map.count;
+    let outcome: bool8 = match current_count > vreg_map.entries.length {
+        true -> false,
+        false ->
+            match vreg_map_update_existing(@mutable vreg_map.entries[..], current_count, callee_vreg, caller_vreg, 0u64) {
+                true -> true,
+                false ->
+                    match current_count < vreg_map.entries.length {
+                        true -> {
+                            vreg_map.entries[current_count] = VregMapEntry { callee_vreg: callee_vreg, caller_vreg: caller_vreg };
+                            vreg_map.count = current_count + 1u64;
+                            true
+                        },
+                        false -> false
+                    }
+            }
+    };
+    outcome
+}
+
+machine seed_vreg_map_parameters(
+    vreg_map: @mutable VregMapTable,
+    arguments: @[u32],
+    argument_start: u64,
+    parameter_count: u64,
+    index: u64
+)
+    requires index <= parameter_count
+        && parameter_count <= ACYCLIC_INLINE_PARAM_LIMIT
+        && argument_start <= arguments.length
+        && parameter_count <= arguments.length - argument_start
+    terminates by parameter_count - index
+{
+    match index >= parameter_count {
+        true -> {},
+        false -> {
+            _ = vreg_map_set(vreg_map, index + 1u64, arguments[argument_start + index] as u64);
+            seed_vreg_map_parameters(vreg_map, arguments, argument_start, parameter_count, index + 1u64)
+        }
+    };
+}
+
+machine find_function_index(
+    functions: @[|abstract_ir|::AbstractFunctionEntry],
+    function_count: u64,
+    machine_id: u64
+) -> u64
+    requires function_count <= functions.length
+    ensures result <= function_count
+{
+    let outcome: u64 = match machine_id == 0u64 {
+        true -> function_count,
+        false -> {
+            let guess: u64 = machine_id - 1u64;
+            match guess < function_count && functions[guess].row.machine_id == machine_id {
+                true -> guess,
+                false -> scan_functions(functions, function_count, machine_id, 0u64)
+            }
+        }
+    };
+    outcome
+
+    machine scan_functions(
+        source_functions: @[|abstract_ir|::AbstractFunctionEntry],
+        limit: u64,
+        target_machine_id: u64,
+        function_index: u64
+    ) -> u64
+        requires function_index <= limit && limit <= source_functions.length
+        ensures result <= limit
+        terminates by limit - function_index
+    {
+        let outcome: u64 = match function_index >= limit {
+            true -> limit,
+            false ->
+                match source_functions[function_index].row.machine_id == target_machine_id {
+                    true -> function_index,
+                    false -> scan_functions(source_functions, limit, target_machine_id, function_index + 1u64)
+                }
+        };
+        outcome
+    }
+}
+
+machine max_u64(
+    first_value: u64,
+    second_value: u64
+) -> u64 {
+    transition first_value > second_value {
+        true -> first_value,
+        false -> second_value
+    }
+}
+
+machine max_vreg_in_argument_span(
+    arguments: @[u32],
+    argument_start: u64,
+    argument_count: u64,
+    index: u64,
+    current_max: u64
+) -> u64
+    requires argument_start <= arguments.length && argument_count <= arguments.length - argument_start && index <= argument_count
+    terminates by argument_count - index
+{
+    let outcome: u64 = match index >= argument_count {
+        true -> current_max,
+        false -> {
+            let candidate_vreg: u64 = arguments[argument_start + index] as u64;
+            max_vreg_in_argument_span(arguments, argument_start, argument_count, index + 1u64, max_u64(current_max, candidate_vreg))
+        }
+    };
+    outcome
+}
+
+machine max_vreg_in_operation_range(
+    operations: @[|abstract_ir|::AbstractOperationEntry],
+    arguments: @[u32],
+    argument_count: u64,
+    start: u64,
+    count: u64,
+    index: u64,
+    current_max: u64
+) -> u64
+    requires argument_count <= arguments.length && start <= operations.length && count <= operations.length - start && index <= count
+    terminates by count - index
+{
+    let outcome: u64 = match index >= count {
+        true -> current_max,
+        false -> {
+            let operation: @|abstract_ir|::AbstractOperationEntry = @operations[start + index];
+            let result_high: u64 = match operation.result_field_count > 1u32 {
+                true -> operation.result_value_id +| ((operation.result_field_count as u64) - 1u64),
+                false -> operation.result_value_id
+            };
+            let max_after_result: u64 = max_u64(current_max, result_high);
+            let max_after_left: u64 = max_u64(max_after_result, operation.left_value_id);
+            let max_after_right: u64 = max_u64(max_after_left, operation.right_value_id);
+            let max_after_third: u64 = max_u64(max_after_right, operation.third_value_id);
+            let op_arg_start: u64 = operation.arguments.start as u64;
+            let op_arg_count: u64 = operation.arguments.count as u64;
+            let max_after_args: u64 = match op_arg_count == 0u64 {
+                true -> max_after_third,
+                false ->
+                    match op_arg_start <= argument_count && op_arg_count <= argument_count - op_arg_start {
+                        true -> max_vreg_in_argument_span(arguments, op_arg_start, op_arg_count, 0u64, max_after_third),
+                        false -> |abstract_ir|::VALUE_ID_END
+                    }
+            };
+            max_vreg_in_operation_range(operations, arguments, argument_count, start, count, index + 1u64, max_after_args)
+        }
+    };
+    outcome
+}
+
+machine max_vreg_in_function_blocks(
+    blocks: @[|abstract_ir|::AbstractBlockEntry],
+    terminators: @[|abstract_ir|::AbstractTerminatorEntry],
+    operations: @[|abstract_ir|::AbstractOperationEntry],
+    active_operation_count: u64,
+    arguments: @[u32],
+    argument_count: u64,
+    block_start: u64,
+    block_count: u64,
+    index: u64,
+    current_max: u64
+) -> u64
+    requires active_operation_count <= operations.length && argument_count <= arguments.length && block_start <=
+    blocks.length && block_count <=
+    blocks.length - block_start && block_start <= terminators.length && block_count <= terminators.length - block_start && index <= block_count
+    terminates by block_count - index
+{
+    let outcome: u64 = match index >= block_count {
+        true -> current_max,
+        false -> {
+            let block_index: u64 = block_start + index;
+            let block: @|abstract_ir|::AbstractBlockEntry = @blocks[block_index];
+            let op_start: u64 = block.operations_start as u64;
+            let op_count: u64 = block.operations_len as u64;
+            let max_after_ops: u64 = match op_start <= active_operation_count && op_count <= active_operation_count - op_start {
+                true -> max_vreg_in_operation_range(operations, arguments, argument_count, op_start, op_count, 0u64, current_max),
+                false -> |abstract_ir|::VALUE_ID_END
+            };
+            let terminator: @|abstract_ir|::AbstractTerminatorEntry = @terminators[block_index];
+            let max_after_term_value: u64 = max_u64(max_after_ops, terminator.value_id as u64);
+            let ret_start: u64 = terminator.returned_fields.start as u64;
+            let ret_count: u64 = terminator.returned_fields.count as u64;
+            let max_after_term: u64 = match ret_count == 0u64 {
+                true -> max_after_term_value,
+                false ->
+                    match ret_start <= argument_count && ret_count <= argument_count - ret_start {
+                        true -> max_vreg_in_argument_span(arguments, ret_start, ret_count, 0u64, max_after_term_value),
+                        false -> |abstract_ir|::VALUE_ID_END
+                    }
+            };
+            max_vreg_in_function_blocks(
+                blocks,
+                terminators,
+                operations,
+                active_operation_count,
+                arguments,
+                argument_count,
+                block_start,
+                block_count,
+                index + 1u64,
+                max_after_term
+            )
+        }
+    };
+    outcome
+}
+
+machine check_callee_operations(
+    operations: @[|abstract_ir|::AbstractOperationEntry],
+    start: u64,
+    count: u64,
+    index: u64,
+    defined_set: @mutable DefinedVregSet,
+    result_vreg_count: u64
+) -> CalleeCheckResult
+    requires start <= operations.length && count <= operations.length - start && index <= count && result_vreg_count <= index
+    ensures result.result_vreg_count <= count
+    terminates by count - index
+{
+    let outcome: CalleeCheckResult = match index >= count {
+        true -> CalleeCheckResult { eligible: true, result_vreg_count: result_vreg_count },
+        false -> {
+            let operation: @|abstract_ir|::AbstractOperationEntry = @operations[start + index];
+            let kind: u8 = operation.operation_kind;
+            let pure_leaf: bool8 = kind != |abstract_ir|::ADMIT_OP_CALL_MACHINE && kind != |abstract_ir|::ADMIT_OP_CALL_EXTERNAL && kind != |abstract_ir|::ADMIT_OP_FRAME_ADDRESS
+                && operation.obligation == 0u64 && operation.arguments.count == 0u32 && operation.local_storage_bytes == 0u32 && operation.result_field_count <= 1u32;
+            let set_valid: bool8 = defined_set.count <= defined_set.vregs.length;
+            let left_ok: bool8 = operation.left_value_id == 0u64 || (set_valid && defined_set_contains_slice(
+                @defined_set.vregs[..],
+                defined_set.count,
+                operation.left_value_id,
+                0u64
+            ));
+            let right_ok: bool8 = operation.right_value_id == 0u64 || (set_valid && defined_set_contains_slice(
+                @defined_set.vregs[..],
+                defined_set.count,
+                operation.right_value_id,
+                0u64
+            ));
+            let third_ok: bool8 = operation.third_value_id == 0u64 || (set_valid && defined_set_contains_slice(
+                @defined_set.vregs[..],
+                defined_set.count,
+                operation.third_value_id,
+                0u64
+            ));
+            match !pure_leaf || !left_ok || !right_ok || !third_ok {
+                true -> CalleeCheckResult { eligible: false, result_vreg_count: 0u64 },
+                false -> {
+                    let result_vreg: u64 = operation.result_value_id;
+                    match result_vreg == 0u64 {
+                        true -> check_callee_operations(operations, start, count, index + 1u64, defined_set, result_vreg_count),
+                        false ->
+                            match result_vreg < |abstract_ir|::VALUE_ID_END && defined_set_insert(defined_set, result_vreg) {
+                                true -> check_callee_operations(operations, start, count, index + 1u64, defined_set, result_vreg_count + 1u64),
+                                false -> CalleeCheckResult { eligible: false, result_vreg_count: 0u64 }
+                            }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine copy_operation_slice(
+    operations: @mutable [|abstract_ir|::AbstractOperationEntry],
+    source_start: u64,
+    destination_start: u64,
+    count: u64,
+    index: u64
+)
+    requires index <= count
+        && source_start <= operations.length
+        && count <= operations.length - source_start
+        && destination_start <= operations.length
+        && count <= operations.length - destination_start
+    terminates by count - index
+{
+    match index >= count {
+        true -> {},
+        false -> {
+            operations[destination_start + index] = operations[source_start + index];
+            copy_operation_slice(operations, source_start, destination_start, count, index + 1u64)
+        }
+    };
+}
+
+machine emit_remapped_callee_operations(
+    operations: @mutable [|abstract_ir|::AbstractOperationEntry],
+    callee_start: u64,
+    callee_length: u64,
+    index: u64,
+    write_start: u64,
+    vreg_map: @mutable VregMapTable,
+    next_fresh_vreg: @mutable u64
+) -> bool8
+    requires index <= callee_length
+        && callee_start <= operations.length
+        && callee_length <= operations.length - callee_start
+        && write_start <= operations.length
+        && callee_length <= operations.length - write_start
+    terminates by callee_length - index
+{
+    let outcome: bool8 = match index >= callee_length {
+        true -> true,
+        false -> {
+            mutable remapped: |abstract_ir|::AbstractOperationEntry = operations[callee_start + index];
+            let old_left: u64 = remapped.left_value_id;
+            let old_right: u64 = remapped.right_value_id;
+            let old_third: u64 = remapped.third_value_id;
+            let old_result: u64 = remapped.result_value_id;
+            let map_valid: bool8 = vreg_map.count <= vreg_map.entries.length;
+            let mapped_left: u64 = match old_left == 0u64 {
+                true -> 0u64,
+                false ->
+                    match map_valid {
+                        true -> vreg_map_lookup_slice(@vreg_map.entries[..], vreg_map.count, old_left, 0u64),
+                        false -> |abstract_ir|::VALUE_ID_END
+                    }
+            };
+            let mapped_right: u64 = match old_right == 0u64 {
+                true -> 0u64,
+                false ->
+                    match map_valid {
+                        true -> vreg_map_lookup_slice(@vreg_map.entries[..], vreg_map.count, old_right, 0u64),
+                        false -> |abstract_ir|::VALUE_ID_END
+                    }
+            };
+            let mapped_third: u64 = match old_third == 0u64 {
+                true -> 0u64,
+                false ->
+                    match map_valid {
+                        true -> vreg_map_lookup_slice(@vreg_map.entries[..], vreg_map.count, old_third, 0u64),
+                        false -> |abstract_ir|::VALUE_ID_END
+                    }
+            };
+            let operands_ok: bool8 = (old_left == 0u64 || mapped_left < |abstract_ir|::VALUE_ID_END) && (old_right == 0u64 || mapped_right < |abstract_ir|::VALUE_ID_END)
+                && (old_third == 0u64 || mapped_third < |abstract_ir|::VALUE_ID_END);
+            match !operands_ok {
+                true -> false,
+                false -> {
+                    remapped.left_value_id = mapped_left;
+                    remapped.right_value_id = mapped_right;
+                    remapped.third_value_id = mapped_third;
+                    remapped.psi_result_value = 0u32;
+                    let result_ok: bool8 = match old_result == 0u64 {
+                        true -> true,
+                        false -> {
+                            let fresh_vreg: u64 = $next_fresh_vreg;
+                            match fresh_vreg < |abstract_ir|::VALUE_ID_END && vreg_map_set(vreg_map, old_result, fresh_vreg) {
+                                true -> {
+                                    $next_fresh_vreg = fresh_vreg + 1u64;
+                                    remapped.result_value_id = fresh_vreg;
+                                    true
+                                },
+                                false -> false
+                            }
+                        }
+                    };
+                    match !result_ok {
+                        true -> false,
+                        false -> {
+                            operations[write_start + index] = remapped;
+                            emit_remapped_callee_operations(operations, callee_start, callee_length, index + 1u64, write_start, vreg_map, next_fresh_vreg)
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine try_inline_call_site(
+    functions: @[|abstract_ir|::AbstractFunctionEntry],
+    function_count: u64,
+    blocks: @mutable [|abstract_ir|::AbstractBlockEntry],
+    terminators: @[|abstract_ir|::AbstractTerminatorEntry],
+    operations: @mutable [|abstract_ir|::AbstractOperationEntry],
+    operation_count: @mutable u64,
+    arguments: @[u32],
+    argument_count: u64,
+    caller_index: u64,
+    caller_block_index: u64,
+    call_offset: u64,
+    caller_max_vreg: @mutable u64
+) -> InlineSiteResult
+    requires function_count <= functions.length && caller_index < function_count && caller_block_index <
+    blocks.length && argument_count <= arguments.length
+{
+    let active_operation_count: u64 = $operation_count;
+    let caller_start: u64 = blocks[caller_block_index].operations_start as u64;
+    let caller_length: u64 = blocks[caller_block_index].operations_len as u64;
+    let caller_bounds_ok: bool8 = active_operation_count <= operations.length && caller_start <= active_operation_count && caller_length <= active_operation_count - caller_start
+        && call_offset < caller_length;
+    let outcome: InlineSiteResult = match !caller_bounds_ok {
+        true -> InlineSiteResult { inlined: false, inserted_ops: 0u64 },
+        false -> {
+            let call_operation: |abstract_ir|::AbstractOperationEntry = operations[caller_start + call_offset];
+            match call_operation.operation_kind != |abstract_ir|::ADMIT_OP_CALL_MACHINE {
+                true -> InlineSiteResult { inlined: false, inserted_ops: 0u64 },
+                false -> {
+                    let callee_index: u64 = find_function_index(functions, function_count, call_operation.call_target_id);
+                    let caller_machine_id: u64 = functions[caller_index].row.machine_id;
+                    let callee_found_non_recursive: bool8 = callee_index < function_count && callee_index != caller_index && functions[callee_index].row.machine_id != caller_machine_id;
+                    match !callee_found_non_recursive {
+                        true -> InlineSiteResult { inlined: false, inserted_ops: 0u64 },
+                        false -> {
+                            let callee: @|abstract_ir|::AbstractFunctionEntry = @functions[callee_index];
+                            let callee_param_count: u64 = callee.signature.scalar_params.count as u64;
+                            let callee_block_index: u64 = callee.row.blocks_start as u64;
+                            let callee_fn_eligible: bool8 = !callee.assembly_verbatim && callee.row.blocks_len == 1u32 && callee.signature.structural_params_len == 0u64
+                                && callee.row.struct_params_len == 0u32 && callee.signature.result_kind <= 1u8 && callee_param_count <= ACYCLIC_INLINE_PARAM_LIMIT
+                                && call_operation.arguments.count == callee.signature.scalar_params.count && callee_block_index < blocks.length
+                                && callee_block_index < terminators.length;
+                            match !callee_fn_eligible {
+                                true -> InlineSiteResult { inlined: false, inserted_ops: 0u64 },
+                                false -> {
+                                    let callee_start: u64 = blocks[callee_block_index].operations_start as u64;
+                                    let callee_length: u64 = blocks[callee_block_index].operations_len as u64;
+                                    let callee_scalar_params: u64 = blocks[callee_block_index].scalar_param_count;
+                                    let callee_structural_params: u64 = blocks[callee_block_index].structural_param_count;
+                                    let callee_terminator: @|abstract_ir|::AbstractTerminatorEntry = @terminators[callee_block_index];
+                                    let is_return_value: bool8 = callee_terminator.terminator_kind == |abstract_ir|::ADMIT_TERM_RETURN_VALUE;
+                                    let is_return_unit: bool8 = callee_terminator.terminator_kind == |abstract_ir|::ADMIT_TERM_RETURN_UNIT;
+                                    let terminator_eligible: bool8 = (is_return_value && callee_terminator.returned_fields.count == 0u32 && callee_terminator.value_id != 0u32)
+                                        || (is_return_unit && call_operation.result_value_id == 0u64);
+                                    let call_arg_start: u64 = call_operation.arguments.start as u64;
+                                    let call_args_in_bounds: bool8 = call_arg_start <= argument_count && callee_param_count <= argument_count - call_arg_start;
+                                    let callee_block_eligible: bool8 = callee_length <= ACYCLIC_INLINE_OP_LIMIT && callee_scalar_params == 0u64
+                                        && callee_structural_params == 0u64 && callee_start <= active_operation_count && callee_length <= active_operation_count - callee_start
+                                        && terminator_eligible && call_args_in_bounds;
+                                    match !callee_block_eligible {
+                                        true -> InlineSiteResult { inlined: false, inserted_ops: 0u64 },
+                                        false -> {
+                                            mutable defined_set: DefinedVregSet = DefinedVregSet { .. };
+                                            seed_defined_parameters(@mutable defined_set, callee_param_count, 0u64);
+                                            let callee_check: CalleeCheckResult = check_callee_operations(
+                                                @operations[..],
+                                                callee_start,
+                                                callee_length,
+                                                0u64,
+                                                @mutable defined_set,
+                                                0u64
+                                            );
+                                            let return_value_defined: bool8 = !is_return_value || defined_set_contains(
+                                                @defined_set,
+                                                callee_terminator.value_id as u64
+                                            );
+                                            let extra_copy: u64 = match is_return_value && call_operation.result_value_id != 0u64 {
+                                                true -> 1u64,
+                                                false -> 0u64
+                                            };
+                                            let inserted_ops: u64 = callee_length + extra_copy;
+                                            let new_block_length: u64 = (caller_length - 1u64) + inserted_ops;
+                                            let current_max_vreg: u64 = $caller_max_vreg;
+                                            let capacity_ok: bool8 = callee_check.eligible && return_value_defined && active_operation_count <= U32_SPAN_MAX
+                                                && new_block_length <= U32_SPAN_MAX && new_block_length <= operations.length - active_operation_count
+                                                && current_max_vreg < |abstract_ir|::VALUE_ID_END && callee_check.result_vreg_count < |abstract_ir|::VALUE_ID_END - current_max_vreg;
+                                            match !capacity_ok {
+                                                true -> InlineSiteResult { inlined: false, inserted_ops: 0u64 },
+                                                false -> {
+                                                    let new_start: u64 = active_operation_count;
+                                                    mutable vreg_map: VregMapTable = VregMapTable { .. };
+                                                    seed_vreg_map_parameters(@mutable vreg_map, arguments, call_arg_start, callee_param_count, 0u64);
+                                                    mutable next_fresh_vreg: u64 = current_max_vreg + 1u64;
+                                                    copy_operation_slice(operations, caller_start, new_start, call_offset, 0u64);
+                                                    let emit_ok: bool8 = emit_remapped_callee_operations(
+                                                        operations,
+                                                        callee_start,
+                                                        callee_length,
+                                                        0u64,
+                                                        new_start + call_offset,
+                                                        @mutable vreg_map,
+                                                        @mutable next_fresh_vreg
+                                                    );
+                                                    let copy_ok: bool8 = match !emit_ok {
+                                                        true -> false,
+                                                        false ->
+                                                            match extra_copy == 1u64 {
+                                                                false -> true,
+                                                                true -> {
+                                                                    let mapped_return: u64 = vreg_map_lookup(@vreg_map, callee_terminator.value_id as u64);
+                                                                    let copy_slot: u64 = new_start + call_offset + callee_length;
+                                                                    match mapped_return < |abstract_ir|::VALUE_ID_END && copy_slot < operations.length {
+                                                                        true -> {
+                                                                            operations[copy_slot] = |abstract_ir|::AbstractOperationEntry {
+                                                                                operation_kind: |abstract_ir|::ADMIT_OP_COPY_VALUE,
+                                                                                psi_machine: call_operation.psi_machine,
+                                                                                psi_operation: call_operation.psi_operation,
+                                                                                psi_result_value: 0u32,
+                                                                                result_value_id: call_operation.result_value_id,
+                                                                                left_value_id: mapped_return,
+                                                                                result_scalar_type: call_operation.result_scalar_type,
+                                                                                register_class: call_operation.register_class,
+                                                                                ..
+                                                                            };
+                                                                            true
+                                                                        },
+                                                                        false -> false
+                                                                    }
+                                                                }
+                                                            }
+                                                    };
+                                                    match !copy_ok {
+                                                        true -> InlineSiteResult { inlined: false, inserted_ops: 0u64 },
+                                                        false -> {
+                                                            let suffix_start: u64 = caller_start + call_offset + 1u64;
+                                                            let suffix_count: u64 = caller_length - call_offset - 1u64;
+                                                            let suffix_destination: u64 = new_start + call_offset + inserted_ops;
+                                                            copy_operation_slice(operations, suffix_start, suffix_destination, suffix_count, 0u64);
+                                                            blocks[caller_block_index].operations_start = new_start as u32;
+                                                            blocks[caller_block_index].operations_len = new_block_length as u32;
+                                                            blocks[caller_block_index].row.op_count = new_block_length as u32;
+                                                            $operation_count = new_start + new_block_length;
+                                                            $caller_max_vreg = next_fresh_vreg -| 1u64;
+                                                            InlineSiteResult { inlined: true, inserted_ops: inserted_ops }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine inline_block_calls(
+    functions: @[|abstract_ir|::AbstractFunctionEntry],
+    function_count: u64,
+    blocks: @mutable [|abstract_ir|::AbstractBlockEntry],
+    terminators: @[|abstract_ir|::AbstractTerminatorEntry],
+    operations: @mutable [|abstract_ir|::AbstractOperationEntry],
+    operation_count: @mutable u64,
+    arguments: @[u32],
+    argument_count: u64,
+    caller_index: u64,
+    caller_block_index: u64,
+    caller_max_vreg: @mutable u64,
+    operation_offset: u64,
+    remaining_original_ops: u64,
+    inlined_count: u64
+) -> u64
+    requires function_count <= functions.length && caller_index < function_count && caller_block_index <
+    blocks.length && argument_count <= arguments.length
+    terminates by remaining_original_ops
+{
+    let outcome: u64 = match remaining_original_ops == 0u64 {
+        true -> inlined_count,
+        false -> {
+            let site: InlineSiteResult = try_inline_call_site(
+                functions,
+                function_count,
+                blocks,
+                terminators,
+                operations,
+                operation_count,
+                arguments,
+                argument_count,
+                caller_index,
+                caller_block_index,
+                operation_offset,
+                caller_max_vreg
+            );
+            match site.inlined {
+                true ->
+                    inline_block_calls(
+                        functions,
+                        function_count,
+                        blocks,
+                        terminators,
+                        operations,
+                        operation_count,
+                        arguments,
+                        argument_count,
+                        caller_index,
+                        caller_block_index,
+                        caller_max_vreg,
+                        operation_offset +| site.inserted_ops,
+                        remaining_original_ops - 1u64,
+                        inlined_count +| 1u64
+                    ),
+                false ->
+                    inline_block_calls(
+                        functions,
+                        function_count,
+                        blocks,
+                        terminators,
+                        operations,
+                        operation_count,
+                        arguments,
+                        argument_count,
+                        caller_index,
+                        caller_block_index,
+                        caller_max_vreg,
+                        operation_offset +| 1u64,
+                        remaining_original_ops - 1u64,
+                        inlined_count
+                    )
+            }
+        }
+    };
+    outcome
+}
+
+machine inline_function_blocks(
+    functions: @[|abstract_ir|::AbstractFunctionEntry],
+    function_count: u64,
+    blocks: @mutable [|abstract_ir|::AbstractBlockEntry],
+    terminators: @[|abstract_ir|::AbstractTerminatorEntry],
+    operations: @mutable [|abstract_ir|::AbstractOperationEntry],
+    operation_count: @mutable u64,
+    arguments: @[u32],
+    argument_count: u64,
+    caller_index: u64,
+    block_start: u64,
+    block_count: u64,
+    block_offset: u64,
+    caller_max_vreg: @mutable u64,
+    inlined_count: u64
+) -> u64
+    requires function_count <= functions.length && caller_index < function_count && block_start <=
+    blocks.length && block_count <=
+    blocks.length - block_start && block_offset <= block_count && argument_count <= arguments.length
+    terminates by block_count - block_offset
+{
+    let outcome: u64 = match block_offset >= block_count {
+        true -> inlined_count,
+        false -> {
+            let caller_block_index: u64 = block_start + block_offset;
+            let initial_op_count: u64 = blocks[caller_block_index].operations_len as u64;
+            let next_inlined: u64 = inline_block_calls(
+                functions,
+                function_count,
+                blocks,
+                terminators,
+                operations,
+                operation_count,
+                arguments,
+                argument_count,
+                caller_index,
+                caller_block_index,
+                caller_max_vreg,
+                0u64,
+                initial_op_count,
+                inlined_count
+            );
+            inline_function_blocks(
+                functions,
+                function_count,
+                blocks,
+                terminators,
+                operations,
+                operation_count,
+                arguments,
+                argument_count,
+                caller_index,
+                block_start,
+                block_count,
+                block_offset + 1u64,
+                caller_max_vreg,
+                next_inlined
+            )
+        }
+    };
+    outcome
+}
+
+machine inline_all_functions(
+    functions: @[|abstract_ir|::AbstractFunctionEntry],
+    function_count: u64,
+    blocks: @mutable [|abstract_ir|::AbstractBlockEntry],
+    terminators: @[|abstract_ir|::AbstractTerminatorEntry],
+    operations: @mutable [|abstract_ir|::AbstractOperationEntry],
+    operation_count: @mutable u64,
+    arguments: @[u32],
+    argument_count: u64,
+    caller_index: u64,
+    inlined_count: u64
+) -> u64
+    requires function_count <= functions.length && caller_index <= function_count && argument_count <= arguments.length
+    terminates by function_count - caller_index
+{
+    let outcome: u64 = match caller_index >= function_count {
+        true -> inlined_count,
+        false -> {
+            let caller: @|abstract_ir|::AbstractFunctionEntry = @functions[caller_index];
+            let block_start: u64 = caller.row.blocks_start as u64;
+            let block_count: u64 = caller.row.blocks_len as u64;
+            let active_operation_count: u64 = $operation_count;
+            let caller_valid: bool8 = !caller.assembly_verbatim && active_operation_count <= operations.length && block_start <= blocks.length
+                && block_count <= blocks.length - block_start && block_start <= terminators.length && block_count <= terminators.length - block_start;
+            let next_inlined: u64 = match !caller_valid {
+                true -> inlined_count,
+                false -> {
+                    let initial_max: u64 = max_vreg_in_function_blocks(
+                        @blocks[..],
+                        terminators,
+                        @operations[..],
+                        active_operation_count,
+                        arguments,
+                        argument_count,
+                        block_start,
+                        block_count,
+                        0u64,
+                        caller.signature.scalar_params.count as u64
+                    );
+                    match initial_max >= |abstract_ir|::VALUE_ID_END {
+                        true -> inlined_count,
+                        false -> {
+                            mutable caller_max_vreg: u64 = initial_max;
+                            inline_function_blocks(
+                                functions,
+                                function_count,
+                                blocks,
+                                terminators,
+                                operations,
+                                operation_count,
+                                arguments,
+                                argument_count,
+                                caller_index,
+                                block_start,
+                                block_count,
+                                0u64,
+                                @mutable caller_max_vreg,
+                                inlined_count
+                            )
+                        }
+                    }
+                }
+            };
+            inline_all_functions(
+                functions,
+                function_count,
+                blocks,
+                terminators,
+                operations,
+                operation_count,
+                arguments,
+                argument_count,
+                caller_index + 1u64,
+                next_inlined
+            )
+        }
+    };
+    outcome
+}
+
+public machine inline_acyclic_leaf_calls(
+    functions: @[|abstract_ir|::AbstractFunctionEntry],
+    function_count: u64,
+    blocks: @mutable [|abstract_ir|::AbstractBlockEntry],
+    terminators: @[|abstract_ir|::AbstractTerminatorEntry],
+    operations: @mutable [|abstract_ir|::AbstractOperationEntry],
+    operation_count: @mutable u64,
+    arguments: @[u32],
+    argument_count: u64
+) -> u64 {
+    let bounded_functions: u64 = match function_count <= functions.length {
+        true -> function_count,
+        false -> functions.length
+    };
+    let bounded_arguments: u64 = match argument_count <= arguments.length {
+        true -> argument_count,
+        false -> arguments.length
+    };
+    let outcome: u64 = match $operation_count > operations.length {
+        true -> 0u64,
+        false -> inline_all_functions(functions, bounded_functions, blocks, terminators, operations, operation_count, arguments, bounded_arguments, 0u64, 0u64)
+    };
+    outcome
+}

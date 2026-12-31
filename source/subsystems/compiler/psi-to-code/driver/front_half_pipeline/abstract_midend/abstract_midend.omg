@@ -1,0 +1,137 @@
+// Shared pre-fork mid-end over `AbstractOperationProgram` and `AbstractBatchProgram`.
+// Runs target-neutral post-Terminal passes once after Stage 00 admission and before
+// the `Register` (`01_select`) / `Stack` (`targets/wasm`) fork, gated strictly on
+// Build-owned `OptimizationSelections` (`mask == 0` is a literal no-op).
+
+use {compiler_foundation}/optimization-selections/catalog.omg;
+use {compiler_foundation}/optimization-selections/selections.omg;
+use {native_abstract_operations}/abstract_operation_program.omg as abstract_ir;
+use abstract_midend/acyclic_inline.omg;
+use abstract_midend/cpu_probe_and_cfg.omg;
+use abstract_midend/scalar_cleanup.omg;
+
+public data MidEndStats [copy] {
+    cpu_probes_and_branches_folded: u64;
+    calls_inlined: u64;
+    blocks_normalized_or_pruned: u64;
+    scalar_rewrites_and_elisions: u64;
+}
+
+public machine optimize_abstract_slices(
+    target_arch: u8,
+    selections: |selections|::OptimizationSelections,
+    functions: @mutable [|abstract_ir|::AbstractFunctionEntry],
+    function_count: u64,
+    blocks: @mutable [|abstract_ir|::AbstractBlockEntry],
+    terminators: @mutable [|abstract_ir|::AbstractTerminatorEntry],
+    operations: @mutable [|abstract_ir|::AbstractOperationEntry],
+    operation_count: @mutable u64,
+    arguments: @mutable [u32],
+    argument_count: u64,
+    bindings: @mutable [|abstract_ir|::ScalarBinding]
+) -> MidEndStats {
+    let outcome: MidEndStats = match selections.mask == 0u128 {
+        true -> MidEndStats { .. },
+        false -> {
+            let run_scalar_and_cfg: bool8 = |selections|::opt_selections_contains(selections, |catalog|::OPT_TARGET_SCALAR_CLEANUP);
+            let run_inlining: bool8 = |selections|::opt_selections_contains(selections, |catalog|::OPT_SELECTED_ACYCLIC_CALL_INLINING);
+            let folded: u64 = match run_scalar_and_cfg {
+                true ->
+                    |cpu_probe_and_cfg|::fold_cpu_feature_probes_and_const_branches(
+                        target_arch,
+                        @functions[..],
+                        function_count,
+                        @blocks[..],
+                        terminators,
+                        operations
+                    ),
+                false -> 0u64
+            };
+            let inlined: u64 = match run_inlining {
+                true ->
+                    |acyclic_inline|::inline_acyclic_leaf_calls(
+                        @functions[..],
+                        function_count,
+                        blocks,
+                        @terminators[..],
+                        operations,
+                        operation_count,
+                        @arguments[..],
+                        argument_count
+                    ),
+                false -> 0u64
+            };
+            let cfg_changes: u64 = match run_scalar_and_cfg {
+                true -> |cpu_probe_and_cfg|::normalize_rpo_and_prune_blocks(functions, function_count, blocks, terminators),
+                false -> 0u64
+            };
+            let scalar_changes: u64 = match run_scalar_and_cfg {
+                true -> |scalar_cleanup|::run_target_scalar_cleanup(@functions[..], function_count, blocks, terminators, operations, bindings, arguments),
+                false -> 0u64
+            };
+            MidEndStats {
+                cpu_probes_and_branches_folded: folded,
+                calls_inlined: inlined,
+                blocks_normalized_or_pruned: cfg_changes,
+                scalar_rewrites_and_elisions: scalar_changes
+            }
+        }
+    };
+    outcome
+}
+
+public machine optimize_program(
+    program: @mutable |abstract_ir|::AbstractOperationProgram,
+    selections: |selections|::OptimizationSelections,
+    functions: @mutable [|abstract_ir|::AbstractFunctionEntry],
+    blocks: @mutable [|abstract_ir|::AbstractBlockEntry],
+    terminators: @mutable [|abstract_ir|::AbstractTerminatorEntry],
+    operations: @mutable [|abstract_ir|::AbstractOperationEntry],
+    arguments: @mutable [u32],
+    bindings: @mutable [|abstract_ir|::ScalarBinding]
+) -> MidEndStats {
+    mutable op_count: u64 = program.operation_count;
+    let stats: MidEndStats = optimize_abstract_slices(
+        program.target_arch,
+        selections,
+        functions,
+        program.function_count,
+        blocks,
+        terminators,
+        operations,
+        @mutable op_count,
+        arguments,
+        program.arguments.count,
+        bindings
+    );
+    program.operation_count = op_count;
+    stats
+}
+
+public machine optimize_batch(
+    batch: @mutable |abstract_ir|::AbstractBatchProgram,
+    selections: |selections|::OptimizationSelections,
+    functions: @mutable [|abstract_ir|::AbstractFunctionEntry],
+    blocks: @mutable [|abstract_ir|::AbstractBlockEntry],
+    terminators: @mutable [|abstract_ir|::AbstractTerminatorEntry],
+    operations: @mutable [|abstract_ir|::AbstractOperationEntry],
+    arguments: @mutable [u32],
+    bindings: @mutable [|abstract_ir|::ScalarBinding]
+) -> MidEndStats {
+    mutable op_count: u64 = batch.operation_count;
+    let stats: MidEndStats = optimize_abstract_slices(
+        batch.target_arch,
+        selections,
+        functions,
+        batch.function_count,
+        blocks,
+        terminators,
+        operations,
+        @mutable op_count,
+        arguments,
+        batch.argument_count,
+        bindings
+    );
+    batch.operation_count = op_count;
+    stats
+}

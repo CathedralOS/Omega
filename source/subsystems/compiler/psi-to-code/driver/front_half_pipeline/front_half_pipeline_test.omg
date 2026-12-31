@@ -1,12 +1,16 @@
 use {system}/virtual_memory/pages.omg as vm_pages;
 use {system}/virtual_memory/virtual_memory.omg;
+use {compiler_foundation}/language-core/machine/cpu_features.omg;
 use {compiler_foundation}/optimization-selections/catalog.omg;
 use {compiler_foundation}/optimization-selections/selections.omg;
 use {function_identity}/function_identity.omg;
 use {native_optimization_unit}/graph/proof_and_graph.omg as proof;
 use {native_machine_forms}/entry.omg as publication;
+use {native_machine_forms}/opcodes.omg as machine_forms;
 use {operation_operands}/integer_arithmetic.omg as integer;
 use {native_abstract_operations}/abstract_operation_program.omg as abstract_ir;
+use {native_abstract_operations}/operations/calls.omg as call_defs;
+use {native_abstract_operations}/operations/control_flow.omg as control_defs;
 use {native_selected_instructions}/selected_instruction_program.omg as selected_ir;
 use front_half_pipeline.omg as driver;
 
@@ -1242,4 +1246,312 @@ public machine test_alpha_cpu_pause_through_front_half_pipeline(
     bufs.ad_ops[0u64].result_value_id = 1u64;
     let bad: |driver|::FrontHalfPipelineResult = run_streamed_front_half(bufs, all_opt_selections());
     require_ok(!bad.admitted && bad.failed_stage == |driver|::FRONT_HALF_STAGE_ADMIT);
+}
+
+public machine test_shared_abstract_midend_positive_and_negative_twins(
+    bufs: @mutable FrontHalfTestBufs
+)
+    satisfies FrontHalfPipelineTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    bufs.abstract_program.admitted = true;
+    bufs.abstract_program.target_arch = |abstract_ir|::TARGET_ARCH_WASM;
+    bufs.abstract_program.entry_machine_id = 1u64;
+    bufs.abstract_program.function_count = 2u64;
+    bufs.abstract_program.block_count = 4u64;
+    bufs.abstract_program.operation_count = 8u64;
+    bufs.abstract_program.arguments.count = 1u64;
+
+    // Function 0 (caller, machine_id = 1): 3 blocks [0..3), entry block_id = 1.
+    bufs.ab_functions[0u64] = |abstract_ir|::AbstractFunctionEntry {
+        row: |control_defs|::AbstractFunctionRow {
+            machine_id: 1u64,
+            entry_block_id: 1u32,
+            struct_params_start: 0u32,
+            struct_params_len: 0u32,
+            blocks_start: 0u32,
+            blocks_len: 3u32
+        },
+        signature: |call_defs|::AbstractCallSignature {
+            kind: 0u8,
+            result_kind: 1u8,
+            result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+            ..
+        },
+        assembly_target_req: |abstract_ir|::TARGET_REQ_ANY,
+        assembly_verbatim: false
+    };
+    // Function 1 (pure leaf callee, machine_id = 2): 1 block [3..4), entry block_id = 4, 1 scalar param.
+    bufs.ab_functions[1u64] = |abstract_ir|::AbstractFunctionEntry {
+        row: |control_defs|::AbstractFunctionRow {
+            machine_id: 2u64,
+            entry_block_id: 4u32,
+            struct_params_start: 0u32,
+            struct_params_len: 0u32,
+            blocks_start: 3u32,
+            blocks_len: 1u32
+        },
+        signature: |call_defs|::AbstractCallSignature {
+            kind: 0u8,
+            result_kind: 1u8,
+            result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+            scalar_params: |abstract_ir|::scalar_type_span(0u32, 1u32),
+            ..
+        },
+        assembly_target_req: |abstract_ir|::TARGET_REQ_ANY,
+        assembly_verbatim: false
+    };
+
+    // Caller blocks: block 1 (ops 0..6), block 2 (unreachable after probe fold), block 3 (live return).
+    bufs.ab_blocks[0u64] = |abstract_ir|::AbstractBlockEntry {
+        row: |control_defs|::AbstractBlockRow { block_id: 1u32, op_count: 6u32, .. },
+        operations_start: 0u32,
+        operations_len: 6u32,
+        ..
+    };
+    bufs.ab_blocks[1u64] = |abstract_ir|::AbstractBlockEntry {
+        row: |control_defs|::AbstractBlockRow { block_id: 2u32, op_count: 0u32, .. },
+        operations_start: 6u32,
+        operations_len: 0u32,
+        ..
+    };
+    bufs.ab_blocks[2u64] = |abstract_ir|::AbstractBlockEntry {
+        row: |control_defs|::AbstractBlockRow { block_id: 3u32, op_count: 0u32, .. },
+        operations_start: 6u32,
+        operations_len: 0u32,
+        ..
+    };
+    // Callee block: block 4 (ops 6..8).
+    bufs.ab_blocks[3u64] = |abstract_ir|::AbstractBlockEntry {
+        row: |control_defs|::AbstractBlockRow { block_id: 4u32, op_count: 2u32, .. },
+        operations_start: 6u32,
+        operations_len: 2u32,
+        ..
+    };
+
+    // Caller terminators.
+    bufs.ab_terminators[0u64] = |abstract_ir|::AbstractTerminatorEntry {
+        value_id: 1u32,
+        true_target_block: 2u64,
+        false_target_block: 3u64,
+        terminator_kind: |abstract_ir|::ADMIT_TERM_BRANCH,
+        ..
+    };
+    bufs.ab_terminators[1u64] = |abstract_ir|::AbstractTerminatorEntry {
+        value_id: 2u32,
+        terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
+        return_kind: 1u8,
+        ..
+    };
+    bufs.ab_terminators[2u64] = |abstract_ir|::AbstractTerminatorEntry {
+        value_id: 4u32,
+        terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
+        return_kind: 1u8,
+        ..
+    };
+    // Callee terminator: returns v3.
+    bufs.ab_terminators[3u64] = |abstract_ir|::AbstractTerminatorEntry {
+        value_id: 3u32,
+        terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
+        return_kind: 1u8,
+        ..
+    };
+
+    // Call argument for CALL_MACHINE: passes v2.
+    bufs.ab_arguments[0u64] = 2u32;
+
+    // Caller ops:
+    // op 0: CPU_SUPPORTS (x86_64 SSE2 -> folds to false on TARGET_ARCH_WASM)
+    bufs.ab_operations[0u64] = |abstract_ir|::AbstractOperationEntry {
+        psi_machine: 1u64,
+        psi_operation: 10u64,
+        result_value_id: 1u64,
+        immediate_magnitude: ((|machine_forms|::CPU_FEATURE_ARCH_X86_64 as u64) << 8u64) | (|cpu_features|::X86_TAG_SSE2 as u64),
+        has_immediate: false,
+        operation_kind: |abstract_ir|::ADMIT_OP_CPU_SUPPORTS,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_BOOL,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        ..
+    };
+    // op 1: v2 = 42
+    bufs.ab_operations[1u64] = |abstract_ir|::AbstractOperationEntry {
+        psi_machine: 1u64,
+        psi_operation: 11u64,
+        result_value_id: 2u64,
+        immediate_magnitude: 42u64,
+        has_immediate: true,
+        operation_kind: |abstract_ir|::ADMIT_OP_CONST_INT,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        ..
+    };
+    // op 2: v3 = call machine 2 (v2)
+    bufs.ab_operations[2u64] = |abstract_ir|::AbstractOperationEntry {
+        psi_machine: 1u64,
+        psi_operation: 12u64,
+        result_value_id: 3u64,
+        call_target_id: 2u64,
+        arguments: |abstract_ir|::CallArgumentSpan { start: 0u32, count: 1u32 },
+        operation_kind: |abstract_ir|::ADMIT_OP_CALL_MACHINE,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        ..
+    };
+    // op 3: v4 = copy(v3)
+    bufs.ab_operations[3u64] = |abstract_ir|::AbstractOperationEntry {
+        psi_machine: 1u64,
+        psi_operation: 13u64,
+        result_value_id: 4u64,
+        left_value_id: 3u64,
+        operation_kind: |abstract_ir|::ADMIT_OP_COPY_VALUE,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        ..
+    };
+    // op 4: v5 = dead pure const (obligation == 0 -> must be compacted)
+    bufs.ab_operations[4u64] = |abstract_ir|::AbstractOperationEntry {
+        psi_machine: 1u64,
+        psi_operation: 14u64,
+        result_value_id: 5u64,
+        immediate_magnitude: 99u64,
+        has_immediate: true,
+        operation_kind: |abstract_ir|::ADMIT_OP_CONST_INT,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        ..
+    };
+    // op 5: v6 = unused const with obligation != 0 -> MUST NOT be deleted (zero fact loss!)
+    bufs.ab_operations[5u64] = |abstract_ir|::AbstractOperationEntry {
+        psi_machine: 1u64,
+        psi_operation: 15u64,
+        obligation: 55u64,
+        result_value_id: 6u64,
+        immediate_magnitude: 7u64,
+        has_immediate: true,
+        operation_kind: |abstract_ir|::ADMIT_OP_CONST_INT,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        ..
+    };
+    // Callee ops: v2 = 0; v3 = v1 | v2
+    bufs.ab_operations[6u64] = |abstract_ir|::AbstractOperationEntry {
+        psi_machine: 2u64,
+        psi_operation: 20u64,
+        result_value_id: 2u64,
+        immediate_magnitude: 0u64,
+        has_immediate: true,
+        operation_kind: |abstract_ir|::ADMIT_OP_CONST_INT,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        ..
+    };
+    bufs.ab_operations[7u64] = |abstract_ir|::AbstractOperationEntry {
+        psi_machine: 2u64,
+        psi_operation: 21u64,
+        result_value_id: 3u64,
+        left_value_id: 1u64,
+        right_value_id: 2u64,
+        operation_kind: |abstract_ir|::ADMIT_OP_BIT_OR,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        ..
+    };
+
+    // Negative twin 1: empty Build OptimizationSelections { mask: 0 } is a strict no-op.
+    let empty_stats: |driver|::MidEndStats = |driver|::optimize_program(
+        @mutable bufs.abstract_program,
+        |selections|::OptimizationSelections { mask: 0u128 },
+        @mutable bufs.ab_functions[..],
+        @mutable bufs.ab_blocks[..],
+        @mutable bufs.ab_terminators[..],
+        @mutable bufs.ab_operations[..],
+        @mutable bufs.ab_arguments[..],
+        @mutable bufs.ab_bindings[..]
+    );
+    require_ok(empty_stats.cpu_probes_and_branches_folded == 0u64 && empty_stats.calls_inlined == 0u64 && empty_stats.blocks_normalized_or_pruned == 0u64
+        && empty_stats.scalar_rewrites_and_elisions == 0u64 && bufs.ab_functions[0u64].row.blocks_len == 3u32 && bufs.ab_operations[0u64].operation_kind == |abstract_ir|::ADMIT_OP_CPU_SUPPORTS);
+
+    // Positive run: all 4 shared mid-end passes fire cleanly on TARGET_ARCH_WASM.
+    let opt_stats: |driver|::MidEndStats = |driver|::optimize_program(
+        @mutable bufs.abstract_program,
+        all_opt_selections(),
+        @mutable bufs.ab_functions[..],
+        @mutable bufs.ab_blocks[..],
+        @mutable bufs.ab_terminators[..],
+        @mutable bufs.ab_operations[..],
+        @mutable bufs.ab_arguments[..],
+        @mutable bufs.ab_bindings[..]
+    );
+    require_ok(opt_stats.cpu_probes_and_branches_folded >= 2u64 && opt_stats.calls_inlined == 1u64 && opt_stats.blocks_normalized_or_pruned >= 1u64
+        && opt_stats.scalar_rewrites_and_elisions >= 1u64 && bufs.ab_functions[0u64].row.blocks_len == 2u32 && bufs.ab_terminators[0u64].terminator_kind == |abstract_ir|::ADMIT_TERM_JUMP);
+
+    // Negative twin 2: obligation != 0 op (obligation == 55) survived dead-op compaction.
+    let live_start: u64 = bufs.ab_blocks[0u64].operations_start as u64;
+    let live_len: u64 = bufs.ab_blocks[0u64].operations_len as u64;
+    require_ok(has_obligation_op(@bufs.ab_operations[..], live_start, live_len, 55u64));
+
+    // Negative twin 3: self-recursive CALL_MACHINE is refused (never inlined).
+    bufs.ab_operations[0u64] = |abstract_ir|::AbstractOperationEntry {
+        psi_machine: 1u64,
+        psi_operation: 30u64,
+        result_value_id: 2u64,
+        call_target_id: 1u64,
+        arguments: |abstract_ir|::CallArgumentSpan { start: 0u32, count: 0u32 },
+        operation_kind: |abstract_ir|::ADMIT_OP_CALL_MACHINE,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        ..
+    };
+    bufs.ab_functions[0u64].row.blocks_len = 1u32;
+    bufs.ab_blocks[0u64].operations_start = 0u32;
+    bufs.ab_blocks[0u64].operations_len = 1u32;
+    bufs.ab_blocks[0u64].row.op_count = 1u32;
+    bufs.ab_terminators[0u64] = |abstract_ir|::AbstractTerminatorEntry {
+        value_id: 2u32,
+        terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
+        return_kind: 1u8,
+        ..
+    };
+    let rec_stats: |driver|::MidEndStats = |driver|::optimize_program(
+        @mutable bufs.abstract_program,
+        all_opt_selections(),
+        @mutable bufs.ab_functions[..],
+        @mutable bufs.ab_blocks[..],
+        @mutable bufs.ab_terminators[..],
+        @mutable bufs.ab_operations[..],
+        @mutable bufs.ab_arguments[..],
+        @mutable bufs.ab_bindings[..]
+    );
+    require_ok(rec_stats.calls_inlined == 0u64);
+
+    machine has_obligation_op(
+        ops: @[|abstract_ir|::AbstractOperationEntry],
+        start: u64,
+        length: u64,
+        wanted_obligation: u64
+    ) -> bool8 {
+        scan(ops, start, length, wanted_obligation, 0u64)
+
+        machine scan(
+            entries: @[|abstract_ir|::AbstractOperationEntry],
+            span_start: u64,
+            span_length: u64,
+            target_obligation: u64,
+            offset: u64
+        ) -> bool8
+            requires offset <= span_length
+            terminates by span_length - offset
+        {
+            let outcome: bool8 = match offset < span_length && span_start <= entries.length && offset < entries.length - span_start {
+                false -> false,
+                true ->
+                    match entries[span_start + offset].obligation == target_obligation {
+                        true -> true,
+                        false -> scan(entries, span_start, span_length, target_obligation, offset + 1u64)
+                    }
+            };
+            outcome
+        }
+    }
 }

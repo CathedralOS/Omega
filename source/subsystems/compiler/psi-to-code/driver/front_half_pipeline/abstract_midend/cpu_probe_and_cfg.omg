@@ -1,0 +1,997 @@
+// Abstract-operation mid-end passes for static CPU feature probe folding,
+// intra-block constant-condition branch folding, and per-function RPO block
+// normalization with unreachable block pruning.
+//
+// Operates in place on the flat `AbstractOperationProgram` / `AbstractBatchProgram`
+// tables produced by Stage 00 (`00_admit`) before Stage 01 (`01_select`).
+
+use {compiler_foundation}/language-core/machine/cpu_features.omg;
+use {native_abstract_operations}/abstract_operation_program.omg as abstract_ir;
+use {native_machine_forms}/opcodes.omg as machine_forms;
+
+const RPO_FUNCTION_BLOCK_LIMIT: u64 = 256u64;
+const RPO_DFS_STEP_LIMIT: u64 = 1024u64;
+const U32_LIMIT: u64 = 4294967295u64;
+
+const CPU_PROBE_FOLD_UNKNOWN: u8 = 0u8;
+const CPU_PROBE_FOLD_FALSE: u8 = 1u8;
+const CPU_PROBE_FOLD_TRUE: u8 = 2u8;
+
+const DFS_PHASE_FIRST_SUCCESSOR: u8 = 0u8;
+const DFS_PHASE_SECOND_SUCCESSOR: u8 = 1u8;
+const DFS_PHASE_FINISH: u8 = 2u8;
+
+data ConstBoolLookup [copy] {
+    found: bool8;
+    truth_value: bool8;
+}
+
+data BlockOffsetLookup [copy] {
+    found: bool8;
+    local_offset: u64;
+}
+
+data DfsPostorderOutcome [copy] {
+    valid: bool8;
+    reachable_count: u64;
+}
+
+// Evaluates whether a validated `ADMIT_OP_CPU_SUPPORTS` encoded feature
+// `(feature_arch << 8) | feature_tag` is statically known for `target_arch`.
+// Fails closed (`CPU_PROBE_FOLD_UNKNOWN`) on any unknown architecture,
+// invalid encoding, or optional runtime-probed hardware feature.
+machine evaluate_static_cpu_probe(
+    target_arch: u8,
+    encoded_feature: u64
+) -> u8 {
+    let outcome: u8 = match |machine_forms|::valid_cpu_supports_encoded(encoded_feature) {
+        false -> CPU_PROBE_FOLD_UNKNOWN,
+        true -> {
+            let feature_arch: u8 = ((encoded_feature >> 8u64) & 0xffu64) as u8;
+            let feature_tag: u8 = (encoded_feature & 0xffu64) as u8;
+            match {
+                target_arch == |abstract_ir|::TARGET_ARCH_X86_64 ->
+                    match {
+                        feature_arch == |machine_forms|::CPU_FEATURE_ARCH_AARCH64 -> CPU_PROBE_FOLD_FALSE,
+                        feature_arch == |machine_forms|::CPU_FEATURE_ARCH_X86_64 && feature_tag == |cpu_features|::X86_TAG_SSE2 -> CPU_PROBE_FOLD_TRUE,
+                        _ -> CPU_PROBE_FOLD_UNKNOWN
+                    },
+                target_arch == |abstract_ir|::TARGET_ARCH_AARCH64 ->
+                    match {
+                        feature_arch == |machine_forms|::CPU_FEATURE_ARCH_X86_64 -> CPU_PROBE_FOLD_FALSE,
+                        feature_arch == |machine_forms|::CPU_FEATURE_ARCH_AARCH64 && feature_tag == |cpu_features|::AARCH64_TAG_NEON -> CPU_PROBE_FOLD_TRUE,
+                        _ -> CPU_PROBE_FOLD_UNKNOWN
+                    },
+                target_arch == |abstract_ir|::TARGET_ARCH_WASM || target_arch == |abstract_ir|::TARGET_ARCH_ALPHA ->
+                    match feature_arch == |machine_forms|::CPU_FEATURE_ARCH_X86_64 || feature_arch == |machine_forms|::CPU_FEATURE_ARCH_AARCH64 {
+                        true -> CPU_PROBE_FOLD_FALSE,
+                        false -> CPU_PROBE_FOLD_UNKNOWN
+                    },
+                _ -> CPU_PROBE_FOLD_UNKNOWN
+            }
+        }
+    };
+    outcome
+}
+
+machine fold_block_cpu_probes(
+    target_arch: u8,
+    operations: @mutable [|abstract_ir|::AbstractOperationEntry],
+    operation_cursor: u64,
+    operation_end: u64,
+    folded_count: u64
+) -> u64
+    requires operation_cursor <= operation_end && operation_end <= operations.length
+    terminates by operation_end - operation_cursor
+{
+    let outcome: u64 = match operation_cursor < operation_end {
+        false -> folded_count,
+        true -> {
+            let operation: |abstract_ir|::AbstractOperationEntry = operations[operation_cursor];
+            let next_folded: u64 = match operation.operation_kind == |abstract_ir|::ADMIT_OP_CPU_SUPPORTS && operation.obligation == 0u64 && !operation.has_immediate
+                    && !operation.immediate_negative && |abstract_ir|::valid_cpu_supports_op(
+                    operation.register_class,
+                    operation.result_scalar_type,
+                    operation.result_value_id,
+                    operation.left_value_id,
+                    operation.right_value_id,
+                    operation.third_value_id,
+                    operation.immediate_magnitude
+                ) {
+                false -> folded_count,
+                true -> {
+                    let probe_verdict: u8 = evaluate_static_cpu_probe(target_arch, operation.immediate_magnitude);
+                    match {
+                        probe_verdict == CPU_PROBE_FOLD_FALSE -> {
+                            operations[operation_cursor].operation_kind = |abstract_ir|::ADMIT_OP_CONST_BOOL;
+                            operations[operation_cursor].has_immediate = true;
+                            operations[operation_cursor].immediate_negative = false;
+                            operations[operation_cursor].immediate_magnitude = 0u64;
+                            operations[operation_cursor].auxiliary_kind = 0u8;
+                            operations[operation_cursor].result_scalar_type = |abstract_ir|::SCALAR_TYPE_BOOL;
+                            operations[operation_cursor].register_class = |abstract_ir|::REG_CLASS_GPR64;
+                            folded_count +| 1u64
+                        },
+                        probe_verdict == CPU_PROBE_FOLD_TRUE -> {
+                            operations[operation_cursor].operation_kind = |abstract_ir|::ADMIT_OP_CONST_BOOL;
+                            operations[operation_cursor].has_immediate = true;
+                            operations[operation_cursor].immediate_negative = false;
+                            operations[operation_cursor].immediate_magnitude = 1u64;
+                            operations[operation_cursor].auxiliary_kind = 0u8;
+                            operations[operation_cursor].result_scalar_type = |abstract_ir|::SCALAR_TYPE_BOOL;
+                            operations[operation_cursor].register_class = |abstract_ir|::REG_CLASS_GPR64;
+                            folded_count +| 1u64
+                        },
+                        _ -> folded_count
+                    }
+                }
+            };
+            fold_block_cpu_probes(target_arch, operations, operation_cursor + 1u64, operation_end, next_folded)
+        }
+    };
+    outcome
+}
+
+machine find_block_const_bool_definition(
+    operations: @[|abstract_ir|::AbstractOperationEntry],
+    operation_cursor: u64,
+    operation_end: u64,
+    condition_value_id: u64
+) -> ConstBoolLookup
+    requires operation_cursor <= operation_end && operation_end <= operations.length
+    terminates by operation_end - operation_cursor
+{
+    let outcome: ConstBoolLookup = match operation_cursor < operation_end {
+        false -> ConstBoolLookup { found: false, truth_value: false },
+        true -> {
+            let operation: |abstract_ir|::AbstractOperationEntry = operations[operation_cursor];
+            match operation.result_value_id == condition_value_id {
+                false -> find_block_const_bool_definition(operations, operation_cursor + 1u64, operation_end, condition_value_id),
+                true ->
+                    match operation.operation_kind == |abstract_ir|::ADMIT_OP_CONST_BOOL && operation.obligation == 0u64 && operation.has_immediate
+                            && !operation.immediate_negative {
+                        true -> ConstBoolLookup {
+                                found: true,
+                                truth_value: operation.immediate_magnitude != 0u64
+                            },
+                        false -> ConstBoolLookup { found: false, truth_value: false }
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+machine fold_block_const_branch(
+    terminators: @mutable [|abstract_ir|::AbstractTerminatorEntry],
+    block_index: u64,
+    operations: @[|abstract_ir|::AbstractOperationEntry],
+    operations_start: u64,
+    operations_end: u64
+) -> u64
+    requires block_index < terminators.length && operations_start <= operations_end && operations_end <= operations.length
+{
+    let terminator: |abstract_ir|::AbstractTerminatorEntry = terminators[block_index];
+    let outcome: u64 = match terminator.terminator_kind == |abstract_ir|::ADMIT_TERM_BRANCH && terminator.value_id != 0u32 {
+        false -> 0u64,
+        true -> {
+            let condition_value_id: u64 = terminator.value_id as u64;
+            let lookup: ConstBoolLookup = find_block_const_bool_definition(operations, operations_start, operations_end, condition_value_id);
+            match lookup.found {
+                false -> 0u64,
+                true -> {
+                    let chosen_target_block: u64 = match lookup.truth_value {
+                        true -> terminator.true_target_block,
+                        false -> terminator.false_target_block
+                    };
+                    let chosen_edge: |abstract_ir|::ScalarEdge = match lookup.truth_value {
+                        true -> terminator.scalar_edges.taken,
+                        false -> terminator.scalar_edges.other
+                    };
+                    match chosen_target_block != 0u64 {
+                        false -> 0u64,
+                        true -> {
+                            terminators[block_index].terminator_kind = |abstract_ir|::ADMIT_TERM_JUMP;
+                            terminators[block_index].value_id = 0u32;
+                            terminators[block_index].true_target_block = chosen_target_block;
+                            terminators[block_index].false_target_block = 0u64;
+                            terminators[block_index].scalar_edges = |abstract_ir|::ScalarSuccessors {
+                                taken: chosen_edge,
+                                other: |abstract_ir|::ScalarEdge { start: 0u32, count: 0u32 }
+                            };
+                            1u64
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine fold_function_blocks(
+    target_arch: u8,
+    blocks: @[|abstract_ir|::AbstractBlockEntry],
+    terminators: @mutable [|abstract_ir|::AbstractTerminatorEntry],
+    operations: @mutable [|abstract_ir|::AbstractOperationEntry],
+    block_cursor: u64,
+    block_end: u64,
+    folded_count: u64
+) -> u64
+    requires block_cursor <= block_end && block_end <=
+    blocks.length && block_end <= terminators.length
+    terminates by block_end - block_cursor
+{
+    let outcome: u64 = match block_cursor < block_end {
+        false -> folded_count,
+        true -> {
+            let operations_start: u64 = blocks[block_cursor].operations_start as u64;
+            let operations_length: u64 = blocks[block_cursor].operations_len as u64;
+            let block_folds: u64 = match operations_start <= operations.length && operations_length <= operations.length - operations_start {
+                false -> 0u64,
+                true -> {
+                    let operations_end: u64 = operations_start + operations_length;
+                    let probe_folds: u64 = fold_block_cpu_probes(target_arch, operations, operations_start, operations_end, 0u64);
+                    let branch_folds: u64 = fold_block_const_branch(terminators, block_cursor, @operations[..], operations_start, operations_end);
+                    probe_folds +| branch_folds
+                }
+            };
+            fold_function_blocks(target_arch, blocks, terminators, operations, block_cursor + 1u64, block_end, folded_count +| block_folds)
+        }
+    };
+    outcome
+}
+
+machine fold_all_functions(
+    target_arch: u8,
+    functions: @[|abstract_ir|::AbstractFunctionEntry],
+    function_cursor: u64,
+    function_limit: u64,
+    blocks: @[|abstract_ir|::AbstractBlockEntry],
+    terminators: @mutable [|abstract_ir|::AbstractTerminatorEntry],
+    operations: @mutable [|abstract_ir|::AbstractOperationEntry],
+    folded_count: u64
+) -> u64
+    requires function_cursor <= function_limit && function_limit <= functions.length
+    terminates by function_limit - function_cursor
+{
+    let outcome: u64 = match function_cursor < function_limit {
+        false -> folded_count,
+        true -> {
+            let blocks_start: u64 = functions[function_cursor].row.blocks_start as u64;
+            let blocks_length: u64 = functions[function_cursor].row.blocks_len as u64;
+            let function_folds: u64 = match blocks_start <= blocks.length && blocks_length <= blocks.length - blocks_start && blocks_start <= terminators.length
+                    && blocks_length <= terminators.length - blocks_start {
+                false -> 0u64,
+                true -> fold_function_blocks(target_arch, blocks, terminators, operations, blocks_start, blocks_start + blocks_length, 0u64)
+            };
+            fold_all_functions(target_arch, functions, function_cursor + 1u64, function_limit, blocks, terminators, operations, folded_count +| function_folds)
+        }
+    };
+    outcome
+}
+
+// Folds statically-determined `ADMIT_OP_CPU_SUPPORTS` probes into
+// `ADMIT_OP_CONST_BOOL` and folds intra-block `ADMIT_TERM_BRANCH` terminators
+// driven by `ADMIT_OP_CONST_BOOL` into `ADMIT_TERM_JUMP`.
+// Returns the total count of folded probes plus folded branches.
+public machine fold_cpu_feature_probes_and_const_branches(
+    target_arch: u8,
+    functions: @[|abstract_ir|::AbstractFunctionEntry],
+    function_count: u64,
+    blocks: @[|abstract_ir|::AbstractBlockEntry],
+    terminators: @mutable [|abstract_ir|::AbstractTerminatorEntry],
+    operations: @mutable [|abstract_ir|::AbstractOperationEntry]
+) -> u64 {
+    let bounded_functions: u64 = match function_count <= functions.length {
+        true -> function_count,
+        false -> functions.length
+    };
+    fold_all_functions(target_arch, functions, 0u64, bounded_functions, blocks, terminators, operations, 0u64)
+}
+
+// Resolves a function-scoped `block_id` into its 0-based local offset inside
+// `blocks[blocks_start .. blocks_start + blocks_length]`.
+// Uses an O(1) direct probe for canonical dense IDs (`blocks_start + offset + 1`)
+// and falls back to a linear scan over the function's blocks.
+machine find_local_block_offset(
+    blocks: @[|abstract_ir|::AbstractBlockEntry],
+    blocks_start: u64,
+    blocks_length: u64,
+    target_block_id: u64
+) -> BlockOffsetLookup
+    requires blocks_start <=
+    blocks.length && blocks_length <=
+    blocks.length - blocks_start
+    ensures !result.found || result.local_offset < blocks_length
+{
+    let outcome: BlockOffsetLookup = match target_block_id == 0u64 {
+        true -> BlockOffsetLookup { found: false, local_offset: 0u64 },
+        false -> {
+            let direct_hit: bool8 = target_block_id > blocks_start && target_block_id - blocks_start <= blocks_length;
+            match direct_hit {
+                true -> {
+                    let candidate_offset: u64 = target_block_id - blocks_start - 1u64;
+                    let candidate_index: u64 = blocks_start + candidate_offset;
+                    match candidate_offset < blocks_length && candidate_index < blocks.length && (blocks[candidate_index].row.block_id as u64) == target_block_id {
+                        true -> BlockOffsetLookup { found: true, local_offset: candidate_offset },
+                        false -> scan_local_blocks(blocks, blocks_start, blocks_length, target_block_id, 0u64)
+                    }
+                },
+                false -> scan_local_blocks(blocks, blocks_start, blocks_length, target_block_id, 0u64)
+            }
+        }
+    };
+    outcome
+
+    machine scan_local_blocks(
+        source_blocks: @[|abstract_ir|::AbstractBlockEntry],
+        span_start: u64,
+        span_length: u64,
+        wanted_block_id: u64,
+        probe_offset: u64
+    ) -> BlockOffsetLookup
+        requires span_start <= source_blocks.length && span_length <= source_blocks.length - span_start && probe_offset <= span_length
+        ensures !result.found || result.local_offset < span_length
+        terminates by span_length - probe_offset
+    {
+        let scan_outcome: BlockOffsetLookup = match probe_offset < span_length {
+            false -> BlockOffsetLookup { found: false, local_offset: 0u64 },
+            true ->
+                match (source_blocks[span_start + probe_offset].row.block_id as u64) == wanted_block_id {
+                    true -> BlockOffsetLookup { found: true, local_offset: probe_offset },
+                    false -> scan_local_blocks(source_blocks, span_start, span_length, wanted_block_id, probe_offset + 1u64)
+                }
+        };
+        scan_outcome
+    }
+}
+
+machine dfs_collect_postorder(
+    blocks: @[|abstract_ir|::AbstractBlockEntry],
+    terminators: @[|abstract_ir|::AbstractTerminatorEntry],
+    blocks_start: u64,
+    blocks_length: u64,
+    visited: @mutable [bool8],
+    dfs_stack_node: @mutable [u32],
+    dfs_stack_phase: @mutable [u8],
+    postorder: @mutable [u32],
+    stack_depth: u64,
+    postorder_length: u64,
+    remaining_steps: u64
+) -> DfsPostorderOutcome
+    requires blocks_start <=
+    blocks.length && blocks_length <=
+    blocks.length - blocks_start
+    requires blocks_start <= terminators.length && blocks_length <= terminators.length - blocks_start
+    requires blocks_length <= RPO_FUNCTION_BLOCK_LIMIT
+    requires visited.length >= RPO_FUNCTION_BLOCK_LIMIT
+        && dfs_stack_node.length >= RPO_FUNCTION_BLOCK_LIMIT
+        && dfs_stack_phase.length >= RPO_FUNCTION_BLOCK_LIMIT
+        && postorder.length >= RPO_FUNCTION_BLOCK_LIMIT
+    requires stack_depth <= RPO_FUNCTION_BLOCK_LIMIT && postorder_length <= blocks_length
+    ensures !result.valid || result.reachable_count <= blocks_length
+    terminates by remaining_steps
+{
+    let outcome: DfsPostorderOutcome = match stack_depth == 0u64 {
+        true -> DfsPostorderOutcome { valid: true, reachable_count: postorder_length },
+        false ->
+            match remaining_steps == 0u64 {
+                true -> DfsPostorderOutcome { valid: false, reachable_count: 0u64 },
+                false -> {
+                    let top_index: u64 = stack_depth - 1u64;
+                    let current_offset: u64 = dfs_stack_node[top_index] as u64;
+                    let current_phase: u8 = dfs_stack_phase[top_index];
+                    match current_offset >= blocks_length {
+                        true -> DfsPostorderOutcome { valid: false, reachable_count: 0u64 },
+                        false -> {
+                            let terminator: |abstract_ir|::AbstractTerminatorEntry = terminators[blocks_start + current_offset];
+                            match {
+                                current_phase == DFS_PHASE_FIRST_SUCCESSOR ->
+                                    match {
+                                        terminator.terminator_kind == |abstract_ir|::ADMIT_TERM_JUMP -> {
+                                            let taken_lookup: BlockOffsetLookup = find_local_block_offset(
+                                                blocks,
+                                                blocks_start,
+                                                blocks_length,
+                                                terminator.true_target_block
+                                            );
+                                            match !taken_lookup.found {
+                                                true -> DfsPostorderOutcome { valid: false, reachable_count: 0u64 },
+                                                false -> {
+                                                    dfs_stack_phase[top_index] = DFS_PHASE_FINISH;
+                                                    let target_offset: u64 = taken_lookup.local_offset;
+                                                    match !visited[target_offset] {
+                                                        true ->
+                                                            match stack_depth < RPO_FUNCTION_BLOCK_LIMIT {
+                                                                false -> DfsPostorderOutcome { valid: false, reachable_count: 0u64 },
+                                                                true -> {
+                                                                    visited[target_offset] = true;
+                                                                    dfs_stack_node[stack_depth] = target_offset as u32;
+                                                                    dfs_stack_phase[stack_depth] = DFS_PHASE_FIRST_SUCCESSOR;
+                                                                    dfs_collect_postorder(
+                                                                        blocks,
+                                                                        terminators,
+                                                                        blocks_start,
+                                                                        blocks_length,
+                                                                        visited,
+                                                                        dfs_stack_node,
+                                                                        dfs_stack_phase,
+                                                                        postorder,
+                                                                        stack_depth + 1u64,
+                                                                        postorder_length,
+                                                                        remaining_steps - 1u64
+                                                                    )
+                                                                }
+                                                            },
+                                                        false ->
+                                                            dfs_collect_postorder(
+                                                                blocks,
+                                                                terminators,
+                                                                blocks_start,
+                                                                blocks_length,
+                                                                visited,
+                                                                dfs_stack_node,
+                                                                dfs_stack_phase,
+                                                                postorder,
+                                                                stack_depth,
+                                                                postorder_length,
+                                                                remaining_steps - 1u64
+                                                            )
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        terminator.terminator_kind == |abstract_ir|::ADMIT_TERM_BRANCH -> {
+                                            // Visit false successor before true successor so true appears first in RPO.
+                                            let false_lookup: BlockOffsetLookup = find_local_block_offset(
+                                                blocks,
+                                                blocks_start,
+                                                blocks_length,
+                                                terminator.false_target_block
+                                            );
+                                            match !false_lookup.found {
+                                                true -> DfsPostorderOutcome { valid: false, reachable_count: 0u64 },
+                                                false -> {
+                                                    dfs_stack_phase[top_index] = DFS_PHASE_SECOND_SUCCESSOR;
+                                                    let target_offset: u64 = false_lookup.local_offset;
+                                                    match !visited[target_offset] {
+                                                        true ->
+                                                            match stack_depth < RPO_FUNCTION_BLOCK_LIMIT {
+                                                                false -> DfsPostorderOutcome { valid: false, reachable_count: 0u64 },
+                                                                true -> {
+                                                                    visited[target_offset] = true;
+                                                                    dfs_stack_node[stack_depth] = target_offset as u32;
+                                                                    dfs_stack_phase[stack_depth] = DFS_PHASE_FIRST_SUCCESSOR;
+                                                                    dfs_collect_postorder(
+                                                                        blocks,
+                                                                        terminators,
+                                                                        blocks_start,
+                                                                        blocks_length,
+                                                                        visited,
+                                                                        dfs_stack_node,
+                                                                        dfs_stack_phase,
+                                                                        postorder,
+                                                                        stack_depth + 1u64,
+                                                                        postorder_length,
+                                                                        remaining_steps - 1u64
+                                                                    )
+                                                                }
+                                                            },
+                                                        false ->
+                                                            dfs_collect_postorder(
+                                                                blocks,
+                                                                terminators,
+                                                                blocks_start,
+                                                                blocks_length,
+                                                                visited,
+                                                                dfs_stack_node,
+                                                                dfs_stack_phase,
+                                                                postorder,
+                                                                stack_depth,
+                                                                postorder_length,
+                                                                remaining_steps - 1u64
+                                                            )
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        terminator.terminator_kind == |abstract_ir|::ADMIT_TERM_RETURN_VALUE || terminator.terminator_kind == |abstract_ir|::ADMIT_TERM_RETURN_UNIT || terminator.terminator_kind == |abstract_ir|::ADMIT_TERM_CRASH -> {
+                                            dfs_stack_phase[top_index] = DFS_PHASE_FINISH;
+                                            dfs_collect_postorder(
+                                                blocks,
+                                                terminators,
+                                                blocks_start,
+                                                blocks_length,
+                                                visited,
+                                                dfs_stack_node,
+                                                dfs_stack_phase,
+                                                postorder,
+                                                stack_depth,
+                                                postorder_length,
+                                                remaining_steps - 1u64
+                                            )
+                                        },
+                                        _ -> DfsPostorderOutcome { valid: false, reachable_count: 0u64 }
+                                    },
+                                current_phase == DFS_PHASE_SECOND_SUCCESSOR -> {
+                                    let true_lookup: BlockOffsetLookup = find_local_block_offset(
+                                        blocks,
+                                        blocks_start,
+                                        blocks_length,
+                                        terminator.true_target_block
+                                    );
+                                    match !true_lookup.found {
+                                        true -> DfsPostorderOutcome { valid: false, reachable_count: 0u64 },
+                                        false -> {
+                                            dfs_stack_phase[top_index] = DFS_PHASE_FINISH;
+                                            let target_offset: u64 = true_lookup.local_offset;
+                                            match !visited[target_offset] {
+                                                true ->
+                                                    match stack_depth < RPO_FUNCTION_BLOCK_LIMIT {
+                                                        false -> DfsPostorderOutcome { valid: false, reachable_count: 0u64 },
+                                                        true -> {
+                                                            visited[target_offset] = true;
+                                                            dfs_stack_node[stack_depth] = target_offset as u32;
+                                                            dfs_stack_phase[stack_depth] = DFS_PHASE_FIRST_SUCCESSOR;
+                                                            dfs_collect_postorder(
+                                                                blocks,
+                                                                terminators,
+                                                                blocks_start,
+                                                                blocks_length,
+                                                                visited,
+                                                                dfs_stack_node,
+                                                                dfs_stack_phase,
+                                                                postorder,
+                                                                stack_depth + 1u64,
+                                                                postorder_length,
+                                                                remaining_steps - 1u64
+                                                            )
+                                                        }
+                                                    },
+                                                false ->
+                                                    dfs_collect_postorder(
+                                                        blocks,
+                                                        terminators,
+                                                        blocks_start,
+                                                        blocks_length,
+                                                        visited,
+                                                        dfs_stack_node,
+                                                        dfs_stack_phase,
+                                                        postorder,
+                                                        stack_depth,
+                                                        postorder_length,
+                                                        remaining_steps - 1u64
+                                                    )
+                                            }
+                                        }
+                                    }
+                                },
+                                current_phase == DFS_PHASE_FINISH ->
+                                    match postorder_length < blocks_length {
+                                        false -> DfsPostorderOutcome { valid: false, reachable_count: 0u64 },
+                                        true -> {
+                                            postorder[postorder_length] = current_offset as u32;
+                                            dfs_collect_postorder(
+                                                blocks,
+                                                terminators,
+                                                blocks_start,
+                                                blocks_length,
+                                                visited,
+                                                dfs_stack_node,
+                                                dfs_stack_phase,
+                                                postorder,
+                                                stack_depth - 1u64,
+                                                postorder_length + 1u64,
+                                                remaining_steps - 1u64
+                                            )
+                                        }
+                                    },
+                                _ -> DfsPostorderOutcome { valid: false, reachable_count: 0u64 }
+                            }
+                        }
+                    }
+                }
+            }
+    };
+    outcome
+}
+
+machine build_rpo_and_id_map(
+    postorder: @[u32],
+    blocks_start: u64,
+    blocks_length: u64,
+    reachable_count: u64,
+    rpo_order: @mutable [u32],
+    old_to_new_block_id: @mutable [u32],
+    new_offset: u64
+)
+    requires reachable_count <= blocks_length && blocks_length <= RPO_FUNCTION_BLOCK_LIMIT
+    requires blocks_start <= U32_LIMIT - blocks_length
+    requires postorder.length >= RPO_FUNCTION_BLOCK_LIMIT
+        && rpo_order.length >= RPO_FUNCTION_BLOCK_LIMIT
+        && old_to_new_block_id.length >= RPO_FUNCTION_BLOCK_LIMIT
+    requires new_offset <= reachable_count
+    terminates by reachable_count - new_offset
+{
+    match new_offset < reachable_count {
+        false -> {},
+        true -> {
+            let reverse_index: u64 = reachable_count - 1u64 - new_offset;
+            let old_offset: u64 = postorder[reverse_index] as u64;
+            let new_block_id: u64 = blocks_start + new_offset + 1u64;
+            match old_offset < blocks_length && new_block_id <= U32_LIMIT {
+                true -> {
+                    rpo_order[new_offset] = old_offset as u32;
+                    old_to_new_block_id[old_offset] = new_block_id as u32;
+                },
+                false -> {}
+            };
+            build_rpo_and_id_map(postorder, blocks_start, blocks_length, reachable_count, rpo_order, old_to_new_block_id, new_offset + 1u64)
+        }
+    };
+}
+
+machine has_rpo_order_changed(
+    rpo_order: @[u32],
+    reachable_count: u64,
+    offset_cursor: u64
+) -> bool8
+    requires reachable_count <= rpo_order.length && offset_cursor <= reachable_count
+    terminates by reachable_count - offset_cursor
+{
+    let outcome: bool8 = match offset_cursor < reachable_count {
+        false -> false,
+        true ->
+            match (rpo_order[offset_cursor] as u64) != offset_cursor {
+                true -> true,
+                false -> has_rpo_order_changed(rpo_order, reachable_count, offset_cursor + 1u64)
+            }
+    };
+    outcome
+}
+
+machine block_ids_are_canonical(
+    blocks: @[|abstract_ir|::AbstractBlockEntry],
+    blocks_start: u64,
+    reachable_count: u64,
+    offset_cursor: u64
+) -> bool8
+    requires blocks_start <=
+    blocks.length && reachable_count <=
+    blocks.length - blocks_start && offset_cursor <= reachable_count
+    terminates by reachable_count - offset_cursor
+{
+    let outcome: bool8 = match offset_cursor < reachable_count {
+        false -> true,
+        true ->
+            match (blocks[blocks_start + offset_cursor].row.block_id as u64) != blocks_start + offset_cursor + 1u64 {
+                true -> false,
+                false -> block_ids_are_canonical(blocks, blocks_start, reachable_count, offset_cursor + 1u64)
+            }
+    };
+    outcome
+}
+
+machine copy_function_blocks_to_scratch(
+    blocks: @[|abstract_ir|::AbstractBlockEntry],
+    terminators: @[|abstract_ir|::AbstractTerminatorEntry],
+    blocks_start: u64,
+    blocks_length: u64,
+    scratch_blocks: @mutable [|abstract_ir|::AbstractBlockEntry],
+    scratch_terminators: @mutable [|abstract_ir|::AbstractTerminatorEntry],
+    offset_cursor: u64
+)
+    requires blocks_start <=
+    blocks.length && blocks_length <=
+    blocks.length - blocks_start
+    requires blocks_start <= terminators.length && blocks_length <= terminators.length - blocks_start
+    requires blocks_length <= scratch_blocks.length && blocks_length <= scratch_terminators.length
+    requires offset_cursor <= blocks_length
+    terminates by blocks_length - offset_cursor
+{
+    match offset_cursor < blocks_length {
+        false -> {},
+        true -> {
+            scratch_blocks[offset_cursor] = blocks[blocks_start + offset_cursor];
+            scratch_terminators[offset_cursor] = terminators[blocks_start + offset_cursor];
+            copy_function_blocks_to_scratch(blocks, terminators, blocks_start, blocks_length, scratch_blocks, scratch_terminators, offset_cursor + 1u64)
+        }
+    };
+}
+
+machine remap_target_block_id(
+    scratch_blocks: @[|abstract_ir|::AbstractBlockEntry],
+    blocks_start: u64,
+    blocks_length: u64,
+    old_to_new_block_id: @[u32],
+    old_target_block_id: u64
+) -> u64
+    requires blocks_length <= scratch_blocks.length && blocks_length <= old_to_new_block_id.length
+{
+    let lookup: BlockOffsetLookup = find_scratch_block_offset(scratch_blocks, blocks_start, blocks_length, old_target_block_id);
+    let outcome: u64 = match lookup.found {
+        true -> old_to_new_block_id[lookup.local_offset] as u64,
+        false -> old_target_block_id
+    };
+    outcome
+
+    machine find_scratch_block_offset(
+        source_scratch: @[|abstract_ir|::AbstractBlockEntry],
+        span_start: u64,
+        span_length: u64,
+        wanted_block_id: u64
+    ) -> BlockOffsetLookup
+        requires span_length <= source_scratch.length
+        ensures !result.found || result.local_offset < span_length
+    {
+        let direct_hit: bool8 = wanted_block_id > span_start && wanted_block_id - span_start <= span_length;
+        let resolved: BlockOffsetLookup = match direct_hit {
+            true -> {
+                let candidate_offset: u64 = wanted_block_id - span_start - 1u64;
+                match candidate_offset < span_length && (source_scratch[candidate_offset].row.block_id as u64) == wanted_block_id {
+                    true -> BlockOffsetLookup { found: true, local_offset: candidate_offset },
+                    false -> scan_scratch(source_scratch, span_length, wanted_block_id, 0u64)
+                }
+            },
+            false -> scan_scratch(source_scratch, span_length, wanted_block_id, 0u64)
+        };
+        resolved
+
+        machine scan_scratch(
+            entries: @[|abstract_ir|::AbstractBlockEntry],
+            entry_length: u64,
+            target_id: u64,
+            probe_offset: u64
+        ) -> BlockOffsetLookup
+            requires entry_length <= entries.length && probe_offset <= entry_length
+            ensures !result.found || result.local_offset < entry_length
+            terminates by entry_length - probe_offset
+        {
+            let scan_result: BlockOffsetLookup = match probe_offset < entry_length {
+                false -> BlockOffsetLookup { found: false, local_offset: 0u64 },
+                true ->
+                    match (entries[probe_offset].row.block_id as u64) == target_id {
+                        true -> BlockOffsetLookup { found: true, local_offset: probe_offset },
+                        false -> scan_scratch(entries, entry_length, target_id, probe_offset + 1u64)
+                    }
+            };
+            scan_result
+        }
+    }
+}
+
+machine write_reordered_function_blocks(
+    scratch_blocks: @[|abstract_ir|::AbstractBlockEntry],
+    scratch_terminators: @[|abstract_ir|::AbstractTerminatorEntry],
+    rpo_order: @[u32],
+    old_to_new_block_id: @[u32],
+    blocks_start: u64,
+    blocks_length: u64,
+    reachable_count: u64,
+    blocks: @mutable [|abstract_ir|::AbstractBlockEntry],
+    terminators: @mutable [|abstract_ir|::AbstractTerminatorEntry],
+    new_offset: u64
+)
+    requires reachable_count <= blocks_length && blocks_length <= RPO_FUNCTION_BLOCK_LIMIT
+    requires blocks_start <= U32_LIMIT - blocks_length
+    requires blocks_length <= scratch_blocks.length && blocks_length <= scratch_terminators.length
+    requires reachable_count <= rpo_order.length && blocks_length <= old_to_new_block_id.length
+    requires blocks_start <=
+    blocks.length && reachable_count <=
+    blocks.length - blocks_start
+    requires blocks_start <= terminators.length && reachable_count <= terminators.length - blocks_start
+    requires new_offset <= reachable_count
+    terminates by reachable_count - new_offset
+{
+    match new_offset < reachable_count {
+        false -> {},
+        true -> {
+            let old_offset: u64 = rpo_order[new_offset] as u64;
+            let destination_index: u64 = blocks_start + new_offset;
+            let new_block_id: u64 = destination_index + 1u64;
+            match old_offset < blocks_length && new_block_id <= U32_LIMIT {
+                false -> {},
+                true -> {
+                    mutable block_entry: |abstract_ir|::AbstractBlockEntry = scratch_blocks[old_offset];
+                    block_entry.row.block_id = new_block_id as u32;
+                    blocks[destination_index] = block_entry;
+
+                    mutable terminator_entry: |abstract_ir|::AbstractTerminatorEntry = scratch_terminators[old_offset];
+                    match {
+                        terminator_entry.terminator_kind == |abstract_ir|::ADMIT_TERM_JUMP -> {
+                            terminator_entry.true_target_block = remap_target_block_id(
+                                scratch_blocks,
+                                blocks_start,
+                                blocks_length,
+                                old_to_new_block_id,
+                                terminator_entry.true_target_block
+                            );
+                        },
+                        terminator_entry.terminator_kind == |abstract_ir|::ADMIT_TERM_BRANCH -> {
+                            terminator_entry.true_target_block = remap_target_block_id(
+                                scratch_blocks,
+                                blocks_start,
+                                blocks_length,
+                                old_to_new_block_id,
+                                terminator_entry.true_target_block
+                            );
+                            terminator_entry.false_target_block = remap_target_block_id(
+                                scratch_blocks,
+                                blocks_start,
+                                blocks_length,
+                                old_to_new_block_id,
+                                terminator_entry.false_target_block
+                            );
+                        },
+                        terminator_entry.terminator_kind == |abstract_ir|::ADMIT_TERM_RETURN_VALUE || terminator_entry.terminator_kind == |abstract_ir|::ADMIT_TERM_RETURN_UNIT || terminator_entry.terminator_kind == |abstract_ir|::ADMIT_TERM_CRASH -> {},
+                        _ -> {
+                            terminator_entry.true_target_block = 0u64;
+                            terminator_entry.false_target_block = 0u64;
+                        }
+                    };
+                    terminators[destination_index] = terminator_entry;
+                }
+            };
+            write_reordered_function_blocks(
+                scratch_blocks,
+                scratch_terminators,
+                rpo_order,
+                old_to_new_block_id,
+                blocks_start,
+                blocks_length,
+                reachable_count,
+                blocks,
+                terminators,
+                new_offset + 1u64
+            )
+        }
+    };
+}
+
+machine normalize_single_function(
+    functions: @mutable [|abstract_ir|::AbstractFunctionEntry],
+    function_index: u64,
+    blocks: @mutable [|abstract_ir|::AbstractBlockEntry],
+    terminators: @mutable [|abstract_ir|::AbstractTerminatorEntry]
+) -> u64
+    requires function_index < functions.length
+{
+    let blocks_start: u64 = functions[function_index].row.blocks_start as u64;
+    let blocks_length: u64 = functions[function_index].row.blocks_len as u64;
+    let entry_block_id: u64 = functions[function_index].row.entry_block_id as u64;
+    let eligible: bool8 = blocks_length > 1u64 && blocks_length <= RPO_FUNCTION_BLOCK_LIMIT && entry_block_id != 0u64 && blocks_start <= blocks.length
+        && blocks_length <= blocks.length - blocks_start && blocks_start <= terminators.length && blocks_length <= terminators.length - blocks_start
+        && blocks_start <= U32_LIMIT - blocks_length;
+    let outcome: u64 = match !eligible {
+        true -> 0u64,
+        false -> {
+            let entry_lookup: BlockOffsetLookup = find_local_block_offset(@blocks[..], blocks_start, blocks_length, entry_block_id);
+            match !entry_lookup.found {
+                true -> 0u64,
+                false -> {
+                    mutable visited: [bool8; 256];
+                    mutable dfs_stack_node: [u32; 256];
+                    mutable dfs_stack_phase: [u8; 256];
+                    mutable postorder: [u32; 256];
+                    visited[entry_lookup.local_offset] = true;
+                    dfs_stack_node[0u64] = entry_lookup.local_offset as u32;
+                    dfs_stack_phase[0u64] = DFS_PHASE_FIRST_SUCCESSOR;
+                    let dfs_result: DfsPostorderOutcome = dfs_collect_postorder(
+                        @blocks[..],
+                        @terminators[..],
+                        blocks_start,
+                        blocks_length,
+                        @mutable visited[..],
+                        @mutable dfs_stack_node[..],
+                        @mutable dfs_stack_phase[..],
+                        @mutable postorder[..],
+                        1u64,
+                        0u64,
+                        RPO_DFS_STEP_LIMIT
+                    );
+                    match !dfs_result.valid || dfs_result.reachable_count == 0u64 || dfs_result.reachable_count > blocks_length {
+                        true -> 0u64,
+                        false -> {
+                            let reachable_count: u64 = dfs_result.reachable_count;
+                            mutable rpo_order: [u32; 256];
+                            mutable old_to_new_block_id: [u32; 256];
+                            build_rpo_and_id_map(
+                                @postorder[..],
+                                blocks_start,
+                                blocks_length,
+                                reachable_count,
+                                @mutable rpo_order[..],
+                                @mutable old_to_new_block_id[..],
+                                0u64
+                            );
+                            let pruned_count: u64 = blocks_length - reachable_count;
+                            let order_changed: bool8 = has_rpo_order_changed(@rpo_order[..], reachable_count, 0u64);
+                            let ids_canonical: bool8 = block_ids_are_canonical(@blocks[..], blocks_start, reachable_count, 0u64) && entry_block_id == blocks_start + 1u64;
+                            match pruned_count == 0u64 && !order_changed && ids_canonical {
+                                true -> 0u64,
+                                false -> {
+                                    mutable scratch_blocks: [|abstract_ir|::AbstractBlockEntry; 256];
+                                    mutable scratch_terminators: [|abstract_ir|::AbstractTerminatorEntry; 256];
+                                    copy_function_blocks_to_scratch(
+                                        @blocks[..],
+                                        @terminators[..],
+                                        blocks_start,
+                                        blocks_length,
+                                        @mutable scratch_blocks[..],
+                                        @mutable scratch_terminators[..],
+                                        0u64
+                                    );
+                                    write_reordered_function_blocks(
+                                        @scratch_blocks[..],
+                                        @scratch_terminators[..],
+                                        @rpo_order[..],
+                                        @old_to_new_block_id[..],
+                                        blocks_start,
+                                        blocks_length,
+                                        reachable_count,
+                                        blocks,
+                                        terminators,
+                                        0u64
+                                    );
+                                    let next_entry_id: u64 = blocks_start + 1u64;
+                                    match next_entry_id <= U32_LIMIT {
+                                        true -> {
+                                            functions[function_index].row.entry_block_id = next_entry_id as u32;
+                                        },
+                                        false -> {}
+                                    };
+                                    functions[function_index].row.blocks_len = reachable_count as u32;
+                                    let reorder_increment: u64 = match order_changed {
+                                        true -> 1u64,
+                                        false -> 0u64
+                                    };
+                                    pruned_count +| reorder_increment
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine normalize_all_functions(
+    functions: @mutable [|abstract_ir|::AbstractFunctionEntry],
+    function_cursor: u64,
+    function_limit: u64,
+    blocks: @mutable [|abstract_ir|::AbstractBlockEntry],
+    terminators: @mutable [|abstract_ir|::AbstractTerminatorEntry],
+    total_changes: u64
+) -> u64
+    requires function_cursor <= function_limit && function_limit <= functions.length
+    terminates by function_limit - function_cursor
+{
+    let outcome: u64 = match function_cursor < function_limit {
+        false -> total_changes,
+        true -> {
+            let function_changes: u64 = normalize_single_function(functions, function_cursor, blocks, terminators);
+            normalize_all_functions(functions, function_cursor + 1u64, function_limit, blocks, terminators, total_changes +| function_changes)
+        }
+    };
+    outcome
+}
+
+// Normalizes each eligible function's CFG into reverse postorder (dominator order)
+// starting from `entry_block_id` and compacts out unreachable blocks in place.
+// Functions with `blocks_len <= 1` or `blocks_len > 256` are skipped fail-closed.
+// Returns total unreachable blocks pruned plus functions whose block order changed.
+public machine normalize_rpo_and_prune_blocks(
+    functions: @mutable [|abstract_ir|::AbstractFunctionEntry],
+    function_count: u64,
+    blocks: @mutable [|abstract_ir|::AbstractBlockEntry],
+    terminators: @mutable [|abstract_ir|::AbstractTerminatorEntry]
+) -> u64 {
+    let bounded_functions: u64 = match function_count <= functions.length {
+        true -> function_count,
+        false -> functions.length
+    };
+    normalize_all_functions(functions, 0u64, bounded_functions, blocks, terminators, 0u64)
+}
