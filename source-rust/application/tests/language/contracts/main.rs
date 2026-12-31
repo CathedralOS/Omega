@@ -61,6 +61,8 @@ mod retained_cast_membership;
 mod proof_goal_form_coverage;
 #[path = "proofs/proof_only_contract_identity.rs"]
 mod proof_only_contract_identity;
+#[path = "proofs/recursive_contracts_and_math_defs.rs"]
+mod recursive_contracts_and_math_defs;
 
 #[path = "storage/captured_array_cells.rs"]
 mod captured_array_cells;

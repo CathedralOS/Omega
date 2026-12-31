@@ -90,6 +90,8 @@ mod conformances;
 mod const_arguments;
 #[path = "expressions/const_eval.rs"]
 mod const_eval;
+#[path = "declarations/contract_cycles.rs"]
+mod contract_cycles;
 #[path = "declarations/declarations.rs"]
 mod declarations;
 #[path = "expressions/destinations.rs"]
@@ -160,6 +162,7 @@ impl TypedSyntaxProgram {
         typer.type_declarations();
         observe(&typer);
         typer.type_bodies();
+        typer.check_cyclic_contracts();
         let refusal_messages = typer.refusal_messages;
         let typed = typer.typed.finish();
         Self {

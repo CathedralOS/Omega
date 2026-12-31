@@ -1516,7 +1516,7 @@ impl<'input> SideTableTyper<'input> {
                                     .unwrap_or(TypeId::UNIT),
                                 syntax_trees::item::MathematicalTypeNode::Application {
                                     ..
-                                } => TypeId::UNIT,
+                                } => TypeId::BOOL,
                                 syntax_trees::item::MathematicalTypeNode::Ordinary(_) => {
                                     TypeId::BOOL
                                 }
