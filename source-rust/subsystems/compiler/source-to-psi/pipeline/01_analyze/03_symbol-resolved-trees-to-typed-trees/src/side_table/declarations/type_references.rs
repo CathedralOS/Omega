@@ -758,7 +758,10 @@ impl<'input> SideTableTyper<'input> {
                 let mut parameter_indices: Vec<usize> = self
                     .generic_params
                     .owner_indices(owner_symbol_id)
-                    .filter(|&index| self.generic_params[index].public_index.is_some())
+                    .filter(|&index| {
+                        let entry = &self.generic_params[index];
+                        entry.public_index.is_some() && entry.param_index < 1000
+                    })
                     .collect();
                 parameter_indices
                     .sort_unstable_by_key(|&index| self.generic_params[index].param_index);
