@@ -7156,12 +7156,14 @@ public machine check_machine_symbolic(
                         let arrival_discharged: u32 = record_structural_discharged_obligations(@program.wave_tables, wave_span, true, false, discharged_rows);
                         // Step 4: ONE dominator-DFS loop (inline `DominatorTrail` -> true misses escalated ONCE!).
                         |dynamic_buffer|::clear::<|bridge|::WaveSlotHintRow>(@mutable semantic_facts.slot_hints);
+                        // `program.insts`, `program.blocks`, and `verdict.value_rows` are all 0-based wave-local
+                        // after `clear_wave`; `verdict.wave_instruction_base` is the cumulative global offset.
                         let dfs_res: BlockDischargeStats = run_dominator_dfs_discharge(
                             program,
                             machine_id,
                             lowered_machine,
                             wave_span,
-                            verdict.wave_instruction_base,
+                            0u64,
                             asm_res,
                             asm_scratch,
                             work_arena,
@@ -7177,13 +7179,8 @@ public machine check_machine_symbolic(
                         match !dfs_res.ok {
                             true -> {
                                 // RC-S4-12 (`#2`): preserve the failing argument's interval on `verdict` before reporting refusal.
-                                match dfs_res.has_failed_arg_range && dfs_res.failed_arg_inst_slot >= verdict.wave_instruction_base && (dfs_res.failed_arg_inst_slot - verdict.wave_instruction_base) < |cverdict|::CHECKED_VALUE_HANDLE_LIMIT {
-                                    true ->
-                                        |cverdict|::set_value_range_slot(
-                                            verdict,
-                                            dfs_res.failed_arg_inst_slot - verdict.wave_instruction_base,
-                                            dfs_res.failed_arg_range
-                                        ),
+                                match dfs_res.has_failed_arg_range && dfs_res.failed_arg_inst_slot < |cverdict|::CHECKED_VALUE_HANDLE_LIMIT {
+                                    true -> |cverdict|::set_value_range_slot(verdict, dfs_res.failed_arg_inst_slot, dfs_res.failed_arg_range),
                                     false -> {}
                                 };
                                 let final_evidence: |cverdict|::RefusalEvidence = match dfs_res.failed_evidence in |cverdict|::RefusalEvidence::Unknown {
@@ -7634,7 +7631,7 @@ public machine check_machine_symbolic(
                                                     machine_slot,
                                                     machine_id,
                                                     may_diverge,
-                                                    verdict.wave_instruction_base,
+                                                    0u64,
                                                     |dynamic_buffer|::as_slice::<|sem_facts|::DischargedObligationRecord>(discharged_rows),
                                                     0u64,
                                                     symbolic_scratch,
@@ -7677,7 +7674,7 @@ public machine check_machine_symbolic(
                                                     lowered_machine,
                                                     |dynamic_buffer|::as_slice::<|lp_ir|::LoweredBlock>(@program.blocks),
                                                     |dynamic_buffer|::as_slice::<|lp_ir|::LoweredInst>(@program.insts),
-                                                    verdict.wave_instruction_base,
+                                                    0u64,
                                                     wave_span,
                                                     @prover_pool.trail_state,
                                                     |dynamic_buffer|::as_slice::<|sem_facts|::DischargedObligationRecord>(discharged_rows),

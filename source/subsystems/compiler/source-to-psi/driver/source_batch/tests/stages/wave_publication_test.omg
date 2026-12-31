@@ -62,6 +62,60 @@ public machine test_forward_calls_and_late_refusal(
     |frontend|::stage06_workspace_release(move workspace);
 }
 
+// Second-wave (`machine >= 256`, `wave_instruction_base > 0`) exact arithmetic
+// must project wave-local `exact_arithmetic_proved` hints cleanly for Stage 07,
+// while unguarded second-wave division must remain rejected fail-closed.
+public machine test_second_wave_exact_arithmetic_and_div_twins(
+    publication: @mutable |frontend|::CanonicalPsiartWorkspace
+)
+    satisfies WavePublicationTests::run
+    crashes? Trap
+{
+    mutable source: [u8; 16384];
+    mutable output: [u8; 1048576];
+    mutable workspace: |frontend|::Stage06Workspace = |fixtures|::open_stage06_workspace();
+    let prefix: u64 = callers(@mutable source[..], 0, 0);
+    let positive: u64 = append(
+        @mutable source[..],
+        prefix,
+        "machine m256(divisor: u64) -> u64 requires divisor > 0u64 && divisor <= 100u64 { (divisor + 1u64) / divisor }",
+        0
+    );
+    match positive > 0 && positive <= source.length {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            let result: |frontend|::CanonicalPsiartResult = |frontend|::compile_source_to_canonical_psiart_v4(
+                @source[..positive],
+                @mutable workspace,
+                publication,
+                @mutable output[..]
+            );
+            |checks|::require_true(result.ok && result.written > 0 && result.machine_count == 257);
+            |checks|::require_true(|frontend|::admitted(@workspace));
+            |checks|::require_true(workspace.lowered.wave_start == 256 && workspace.lowered.wave_end == 257);
+            |checks|::require_true(workspace.verdict.wave_instruction_base >= 256);
+        }
+    };
+    let negative: u64 = append(@mutable source[..], prefix, "machine m256(divisor: u64) -> u64 { (divisor + 1u64) / divisor }", 0);
+    match negative > 0 && negative <= source.length {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            let refused: |frontend|::CanonicalPsiartResult = |frontend|::compile_source_to_canonical_psiart_v4(
+                @source[..negative],
+                @mutable workspace,
+                publication,
+                @mutable output[..]
+            );
+            |checks|::require_true(!refused.ok && refused.written == 0 && !|frontend|::admitted(@workspace));
+        }
+    };
+    |frontend|::stage06_workspace_release(move workspace);
+}
+
 machine callers(
     source: @mutable [u8],
     offset: u64,
