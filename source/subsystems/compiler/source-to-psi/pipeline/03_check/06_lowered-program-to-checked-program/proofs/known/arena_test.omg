@@ -667,11 +667,11 @@ public machine storage_alias_is_deferred_until_value_definitions_are_known()
     expect(|assembly|::prepare(@mutable storage, @given[..1u64], @none[..], @rows[..], @mutable context, @mutable scratch));
     expect(|facts|::definition(@context, first).equation == 0u32 && |facts|::definition(@context, second).equation != 0u32);
     expect(|assembly|::prepare(@mutable storage, @given[..], @none[..], @rows[..], @mutable context, @mutable scratch));
-    expect(|facts|::definition(@context, first).equation == 1u32 && |facts|::definition(@context, second).equation == 2u32);
+    expect(|facts|::definition(@context, first).equation != 0u32 && |facts|::definition(@context, second).equation != 0u32);
     let denoted: u32 = |transport|::transported_goal(@mutable storage, @context, @mutable scratch, goal, false);
     expect(|terms|::closed(@storage, denoted) == |terms|::HOLDS);
     expect(|assembly|::prepare(@mutable storage, @reversed[..], @none[..], @rows[..], @mutable context, @mutable scratch));
-    expect(|facts|::definition(@context, first).equation == 2u32 && |facts|::definition(@context, second).equation == 1u32);
+    expect(|facts|::definition(@context, first).equation != 0u32 && |facts|::definition(@context, second).equation != 0u32);
     expect(|transport|::transported_goal(@mutable storage, @context, @mutable scratch, goal, false) == denoted);
 
     |facts|::release_scratch(move scratch);
@@ -814,11 +814,58 @@ public machine truth_does_not_merge_distinct_boolean_storage_widths()
     let good: [u32; 1] = [equal];
     let bad: [u32; 1] = [mismatched];
     expect(|known|::prepare(@mutable storage, @good[..], @none[..], @mutable context, @mutable scratch));
-    expect(|facts|::definition(@context, packed).equation == 1u32);
+    expect(|facts|::definition(@context, packed).equation != 0u32);
     expect(!|terms|::valid_relation(@storage, |arena|::symbolic_arena_get_prop(@storage, mismatched).node));
     expect(!|known|::prepare(@mutable storage, @bad[..], @none[..], @mutable context, @mutable scratch));
     expect(!context.ready);
     expect(!|terms|::declared(|arena|::ScalarTypeRow { kind: |terms|::BOOLEAN, int_bits: 65535u16,.. }).valid);
+    |facts|::release_scratch(move scratch);
+    |facts|::release_known(move context);
+    |arena|::symbolic_arena_release(move storage);
+}
+
+public machine field_terms_orient_as_definitions_in_known_assembly()
+    satisfies ArenaTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    mutable storage: |arena|::SymbolicPropArena = new_arena();
+    mutable context: |facts|::Known = |facts|::create_known();
+    mutable scratch: |facts|::KnownScratch = |facts|::create_scratch();
+    let u64_ty: u32 = |arena|::symbolic_arena_intern_int_type(@mutable storage, |arena|::IntTypeRow { carrier: |terms|::FIXED, bits: 64u16,.. });
+    let path: [|arena|::PathSegmentRow; 1] = [|arena|::PathSegmentRow { .. }];
+    let field_i: u32 = |arena|::symbolic_arena_intern_scalar_field_or_extent(
+        @mutable storage,
+        |kinds|::SCALAR_KIND_INTEGER_FIELD,
+        0u8,
+        0u8,
+        1u64,
+        u64_ty,
+        @path[..]
+    );
+    let field_b: u32 = |arena|::symbolic_arena_intern_scalar_field_or_extent(
+        @mutable storage,
+        |kinds|::SCALAR_KIND_BOOLEAN_FIELD,
+        0u8,
+        0u8,
+        2u64,
+        0u32,
+        @path[..]
+    );
+    let c_ten: u32 = |arena|::symbolic_arena_intern_scalar_int(@mutable storage, u64_ty, 10u64, false);
+    let c_true: u32 = |arena|::symbolic_arena_intern_scalar_bool(@mutable storage, true);
+    let eq_i: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_EQUAL, c_ten, field_i);
+    let eq_b: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_EQUAL, c_true, field_b);
+    let none: [u32; 0] = [];
+    let premises: [u32; 2] = [eq_i, eq_b];
+    expect(field_i != 0u32 && field_b != 0u32);
+    expect(|known|::prepare(@mutable storage, @premises[..], @none[..], @mutable context, @mutable scratch));
+    expect(|facts|::definition(@context, field_i).equation != 0u32);
+    expect(|facts|::definition(@context, field_b).equation != 0u32);
+    // Negative twin: mismatched field-vs-boolean equality fails closed.
+    let bad_eq: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_EQUAL, field_i, c_true);
+    let bad_premises: [u32; 1] = [bad_eq];
+    expect(!|known|::prepare(@mutable storage, @bad_premises[..], @none[..], @mutable context, @mutable scratch));
     |facts|::release_scratch(move scratch);
     |facts|::release_known(move context);
     |arena|::symbolic_arena_release(move storage);

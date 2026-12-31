@@ -124,9 +124,8 @@ machine phase_for(
     let literal: bool8 = |terms|::literal_kind(right.node.kind);
     transition {
         !compatible || equation.a == equation.b -> NO_DEFINITION,
-        left.node.kind == |kinds|::SCALAR_KIND_APPLICATION || left.node.kind == |kinds|::SCALAR_KIND_DECL_APP
-            || left.node.kind == |kinds|::SCALAR_KIND_STRUCTURAL_READ || left.node.kind == |kinds|::SCALAR_KIND_INTEGER_FIELD
-            || left.node.kind == |kinds|::SCALAR_KIND_BOOLEAN_FIELD -> APPLICATIONS,
+        left.node.kind == |kinds|::SCALAR_KIND_APPLICATION || left.node.kind == |kinds|::SCALAR_KIND_DECL_APP || left.node.kind == |kinds|::SCALAR_KIND_STRUCTURAL_READ || left.node.kind == |kinds|::SCALAR_KIND_INTEGER_FIELD || left.node.kind == |kinds|::SCALAR_KIND_BOOLEAN_FIELD ->
+            APPLICATIONS,
         left.node.kind != |kinds|::SCALAR_KIND_VALUE -> NO_DEFINITION,
         axiom && (carrier.kind == |terms|::INTEGER || carrier.kind == |terms|::BOOLEAN || literal || right.node.kind == |kinds|::SCALAR_KIND_VALUE) ->
             OPERATIONS,
@@ -165,12 +164,10 @@ machine orient(
 {
     let left: |arena|::ScalarNodeLookup = |arena|::symbolic_arena_get_scalar(@$storage, node.a);
     let right: |arena|::ScalarNodeLookup = |arena|::symbolic_arena_get_scalar(@$storage, node.b);
-    let right_app: bool8 = right.node.kind == |kinds|::SCALAR_KIND_APPLICATION
-        || right.node.kind == |kinds|::SCALAR_KIND_DECL_APP
-        || right.node.kind == |kinds|::SCALAR_KIND_STRUCTURAL_READ;
-    let left_app: bool8 = left.node.kind == |kinds|::SCALAR_KIND_APPLICATION
-        || left.node.kind == |kinds|::SCALAR_KIND_DECL_APP
-        || left.node.kind == |kinds|::SCALAR_KIND_STRUCTURAL_READ;
+    let right_app: bool8 = right.node.kind == |kinds|::SCALAR_KIND_APPLICATION || right.node.kind == |kinds|::SCALAR_KIND_DECL_APP || right.node.kind == |kinds|::SCALAR_KIND_STRUCTURAL_READ
+        || right.node.kind == |kinds|::SCALAR_KIND_INTEGER_FIELD || right.node.kind == |kinds|::SCALAR_KIND_BOOLEAN_FIELD;
+    let left_app: bool8 = left.node.kind == |kinds|::SCALAR_KIND_APPLICATION || left.node.kind == |kinds|::SCALAR_KIND_DECL_APP || left.node.kind == |kinds|::SCALAR_KIND_STRUCTURAL_READ
+        || left.node.kind == |kinds|::SCALAR_KIND_INTEGER_FIELD || left.node.kind == |kinds|::SCALAR_KIND_BOOLEAN_FIELD;
     let application: bool8 = right_app && !left_app;
     let fixed_subject: bool8 = (right.node.kind == |kinds|::SCALAR_KIND_VALUE || application) && |terms|::literal_kind(left.node.kind);
     let keep_storage: bool8 = deferred && |facts|::definition(@$context, node.b).equation == 0u32;
