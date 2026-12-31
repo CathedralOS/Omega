@@ -508,7 +508,7 @@ public machine test_imported_empty_cases_take_only_their_own_destination()
         "use a.omg as src; machine read() -> |src|::Optional<u64> { mutable x: |src|::Optional<u64> = |src|::Optional::None; x = |src|::Optional::None; x }public data Optional<T> { case Some(value: T); case None; }",
         "use a.omg as src; machine read(flag: bool8) -> |src|::Optional<u64> { let selected_output: |src|::Optional<u64> = match flag { true -> |src|::Optional::None, false -> |src|::Optional::Some { value: 1 } }; selected_output }public data Optional<T> { case Some(value: T); case None; }"
     ];
-    let case_splits_0: [u64; 5] = [82, 115, 85, 146, 161];
+    let case_splits_0: [u64; 5] = [82, 115, 85, 146, 222];
     expect_constructor_cases(@case_sources_0[..], @case_splits_0[..], ConstructorResult::CaseValue { byte_boolean: false });
     let case_source_1: @[u8] = "use a.omg as src; machine read() -> |src|::Optional<bool8> { |src|::Optional::None }public data Optional<T> { case Some(value: T); case None; }";
     constructor_fixture(case_source_1, 84, ConstructorResult::CaseValue { byte_boolean: true });
@@ -676,6 +676,8 @@ public machine test_policy_cast_retains_the_selected_domain()
     let add: |values|::ExpressionNode = |values|::expr_nodes_get(@tables.expressions, 1);
     let remove: |values|::ExpressionNode = |values|::expr_nodes_get(@tables.expressions, 2);
     // Exercise the accounting boundary with a domain selected on both occurrences.
+    |test_helpers|::require_true(|types|::ensure_expr_len(@mutable typed, 3));
+    |test_helpers|::require_true(|types|::ensure_type_ref_len(@mutable typed, tables.type_references.count));
     |types|::membership_domains_set(@mutable typed, 1, 7);
     |types|::membership_domains_set(@mutable typed, 2, 7);
     let qualified: u32 = account_cast_node(add, tables, text.length, @mutable typed);
@@ -724,18 +726,46 @@ public machine test_binary_expression_demands_its_deferred_candidates()
     mutable pages: |packed|::Block = |test_helpers|::open_packed_block();
     mutable pages_entry: |syntax|::ParsedText = |test_helpers|::open_parsed_text();
     |test_helpers|::parse_selected_entry(@files[..], text, 1, @mutable pages, @mutable pages_entry);
+    mutable symbols: |resolved_table|::ResolvedSyntaxSideTable = |test_helpers|::open_resolved_side_table();
+    run_binary_deferred_demands(text, @pages_entry, @mutable symbols, 0u64);
+    |resolved_table|::resolved_syntax_side_table_release(move symbols);
+    |syntax|::parsed_text_release(move pages_entry);
+    |packed|::block_release(move pages);
+}
+
+machine run_binary_deferred_demands(
+    text: @[u8],
+    pages_entry: @|syntax|::ParsedText,
+    symbols: @mutable |resolved_table|::ResolvedSyntaxSideTable,
+    remaining_steps: u64
+)
+    terminates by remaining_steps
+    crashes? Trap
+{
+    transition remaining_steps > 0 {
+        true -> run_binary_deferred_demands(text, pages_entry, symbols, remaining_steps - 1),
+        false -> check_binary_deferred_demands(text, pages_entry, symbols)
+    }
+}
+
+machine check_binary_deferred_demands(
+    text: @[u8],
+    pages_entry: @|syntax|::ParsedText,
+    symbols: @mutable |resolved_table|::ResolvedSyntaxSideTable
+)
+    crashes? Trap
+{
     let tables: @|trees|::SyntaxTreeTables = @pages_entry.roots.tables;
     |test_helpers|::require_true(tables.expressions.count == 5);
-    mutable symbols: |resolved_table|::ResolvedSyntaxSideTable = |test_helpers|::open_resolved_side_table();
-    |resolved_table|::init_side_table(@mutable symbols);
+    |resolved_table|::init_side_table(symbols);
     symbols.deferred_bodies = |sources|::DeferredBodies::Installed;
     symbols.symbol_count = 4;
-    |resolved_table|::machine_bodies_set(@mutable symbols, 1, |resolved_table|::MachineBody::Deferred);
-    |resolved_table|::machine_bodies_set(@mutable symbols, 2, |resolved_table|::MachineBody::Deferred);
-    |resolved_table|::machine_bodies_set(@mutable symbols, 3, |resolved_table|::MachineBody::Deferred);
-    |resolver|::index_operator(@mutable symbols, |semantics|::OP_ADD, 2);
-    |resolver|::index_operator(@mutable symbols, |semantics|::OP_ADD, 3);
-    |resolver|::index_operator(@mutable symbols, |semantics|::OP_MULTIPLY, 4);
+    |resolved_table|::machine_bodies_set(symbols, 1, |resolved_table|::MachineBody::Deferred);
+    |resolved_table|::machine_bodies_set(symbols, 2, |resolved_table|::MachineBody::Deferred);
+    |resolved_table|::machine_bodies_set(symbols, 3, |resolved_table|::MachineBody::Deferred);
+    |resolver|::index_operator(symbols, |semantics|::OP_ADD, 2);
+    |resolver|::index_operator(symbols, |semantics|::OP_ADD, 3);
+    |resolver|::index_operator(symbols, |semantics|::OP_MULTIPLY, 4);
     let inner: |relocation|::PageHandle = |relocation|::PageHandle { arena_index: 3, generation: 1 };
     let outer: |relocation|::PageHandle = |relocation|::PageHandle { arena_index: 5, generation: 1 };
     _ = |resolver|::resolve_expression(
@@ -745,9 +775,9 @@ public machine test_binary_expression_demands_its_deferred_candidates()
         @pages_entry.roots.parameters,
         inner,
         |resolved_table|::ROOT_SYMBOL,
-        @mutable symbols
+        symbols
     );
-    |test_helpers|::require_true(|resolved_table|::is_ok(@symbols));
+    |test_helpers|::require_true(|resolved_table|::is_ok(symbols));
     |test_helpers|::require_true(symbols.outstanding_bodies == 0);
     _ = |resolver|::resolve_expression(
         text,
@@ -756,18 +786,13 @@ public machine test_binary_expression_demands_its_deferred_candidates()
         @pages_entry.roots.parameters,
         outer,
         |resolved_table|::ROOT_SYMBOL,
-        @mutable symbols
+        symbols
     );
-    |test_helpers|::require_true(|resolved_table|::is_ok(@symbols));
+    |test_helpers|::require_true(|resolved_table|::is_ok(symbols));
     |test_helpers|::require_true(symbols.outstanding_bodies == 2);
-    |test_helpers|::require_true(|resolved_table|::machine_bodies_get(@symbols, 1) in |resolved_table|::MachineBody::Requested);
-    |test_helpers|::require_true(|resolved_table|::machine_bodies_get(@symbols, 2) in |resolved_table|::MachineBody::Requested);
-    |test_helpers|::require_true(|resolved_table|::machine_bodies_get(@symbols, 3) in |resolved_table|::MachineBody::Deferred);
-    |resolved_table|::resolved_syntax_side_table_release(move symbols);
-
-    |syntax|::parsed_text_release(move pages_entry);
-
-    |packed|::block_release(move pages);
+    |test_helpers|::require_true(|resolved_table|::machine_bodies_get(symbols, 1) in |resolved_table|::MachineBody::Requested);
+    |test_helpers|::require_true(|resolved_table|::machine_bodies_get(symbols, 2) in |resolved_table|::MachineBody::Requested);
+    |test_helpers|::require_true(|resolved_table|::machine_bodies_get(symbols, 3) in |resolved_table|::MachineBody::Deferred);
 }
 
 public machine test_shift_expression_demands_its_deferred_candidates()
@@ -779,16 +804,44 @@ public machine test_shift_expression_demands_its_deferred_candidates()
     mutable pages: |packed|::Block = |test_helpers|::open_packed_block();
     mutable pages_entry: |syntax|::ParsedText = |test_helpers|::open_parsed_text();
     |test_helpers|::parse_selected_entry(@files[..], text, 1, @mutable pages, @mutable pages_entry);
+    mutable symbols: |resolved_table|::ResolvedSyntaxSideTable = |test_helpers|::open_resolved_side_table();
+    run_shift_deferred_demands(text, @pages_entry, @mutable symbols, 0u64);
+    |resolved_table|::resolved_syntax_side_table_release(move symbols);
+    |syntax|::parsed_text_release(move pages_entry);
+    |packed|::block_release(move pages);
+}
+
+machine run_shift_deferred_demands(
+    text: @[u8],
+    pages_entry: @|syntax|::ParsedText,
+    symbols: @mutable |resolved_table|::ResolvedSyntaxSideTable,
+    remaining_steps: u64
+)
+    terminates by remaining_steps
+    crashes? Trap
+{
+    transition remaining_steps > 0 {
+        true -> run_shift_deferred_demands(text, pages_entry, symbols, remaining_steps - 1),
+        false -> check_shift_deferred_demands(text, pages_entry, symbols)
+    }
+}
+
+machine check_shift_deferred_demands(
+    text: @[u8],
+    pages_entry: @|syntax|::ParsedText,
+    symbols: @mutable |resolved_table|::ResolvedSyntaxSideTable
+)
+    crashes? Trap
+{
     let tables: @|trees|::SyntaxTreeTables = @pages_entry.roots.tables;
     |test_helpers|::require_true(tables.expressions.count == 3);
-    mutable symbols: |resolved_table|::ResolvedSyntaxSideTable = |test_helpers|::open_resolved_side_table();
-    |resolved_table|::init_side_table(@mutable symbols);
+    |resolved_table|::init_side_table(symbols);
     symbols.deferred_bodies = |sources|::DeferredBodies::Installed;
     symbols.symbol_count = 3;
-    |resolved_table|::machine_bodies_set(@mutable symbols, 1, |resolved_table|::MachineBody::Deferred);
-    |resolved_table|::machine_bodies_set(@mutable symbols, 2, |resolved_table|::MachineBody::Deferred);
-    |resolver|::index_operator(@mutable symbols, |semantics|::OP_SHIFT_RIGHT, 2);
-    |resolver|::index_operator(@mutable symbols, |semantics|::OP_SHIFT_LEFT, 3);
+    |resolved_table|::machine_bodies_set(symbols, 1, |resolved_table|::MachineBody::Deferred);
+    |resolved_table|::machine_bodies_set(symbols, 2, |resolved_table|::MachineBody::Deferred);
+    |resolver|::index_operator(symbols, |semantics|::OP_SHIFT_RIGHT, 2);
+    |resolver|::index_operator(symbols, |semantics|::OP_SHIFT_LEFT, 3);
     let shift: |relocation|::PageHandle = |relocation|::PageHandle { arena_index: 3, generation: 1 };
     _ = |resolver|::resolve_expression(
         text,
@@ -797,17 +850,12 @@ public machine test_shift_expression_demands_its_deferred_candidates()
         @pages_entry.roots.parameters,
         shift,
         |resolved_table|::ROOT_SYMBOL,
-        @mutable symbols
+        symbols
     );
-    |test_helpers|::require_true(|resolved_table|::is_ok(@symbols));
+    |test_helpers|::require_true(|resolved_table|::is_ok(symbols));
     |test_helpers|::require_true(symbols.outstanding_bodies == 1);
-    |test_helpers|::require_true(|resolved_table|::machine_bodies_get(@symbols, 1) in |resolved_table|::MachineBody::Requested);
-    |test_helpers|::require_true(|resolved_table|::machine_bodies_get(@symbols, 2) in |resolved_table|::MachineBody::Deferred);
-    |resolved_table|::resolved_syntax_side_table_release(move symbols);
-
-    |syntax|::parsed_text_release(move pages_entry);
-
-    |packed|::block_release(move pages);
+    |test_helpers|::require_true(|resolved_table|::machine_bodies_get(symbols, 1) in |resolved_table|::MachineBody::Requested);
+    |test_helpers|::require_true(|resolved_table|::machine_bodies_get(symbols, 2) in |resolved_table|::MachineBody::Deferred);
 }
 
 public machine test_policy_operators_select_a_unique_declared_signature()
@@ -833,6 +881,8 @@ public machine test_policy_operators_select_a_unique_declared_signature()
         policy: |arithmetic|::ARITH_WRAPPING,
         ..
     };
+    |test_helpers|::require_true(|types|::ensure_symbol_len(@mutable typed, 13));
+    |test_helpers|::require_true(|types|::ensure_expr_len(@mutable typed, 3));
     |test_helpers|::require_true(|policy_operators|::select(multiply, tagged, |types|::TYPE_U64, 0, @mutable typed) == 0);
     |types|::policy_operators_set(@mutable typed, 10, |types|::PolicyOperator { owner: 7, spelling: |semantics|::OP_MULTIPLY, left: true, right: false,.. });
     |types|::policy_operators_set(@mutable typed, 11, |types|::PolicyOperator { owner: 7, spelling: |semantics|::OP_ADD, left: true, right: true,.. });

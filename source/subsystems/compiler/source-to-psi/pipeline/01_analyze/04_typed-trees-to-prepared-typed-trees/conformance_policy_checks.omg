@@ -3037,6 +3037,20 @@ public machine check_reflection_visitor_call(
             }
     };
     let vocab_kind: u8 = |ps_body|::reflection_visitation_kind(resolved, callee_sym);
+    let name_kind: u8 = match vocab_kind != |ps_body|::REFL_KIND_NONE || callee_sym == |resolved_syntax_side_table|::SYMBOL_NONE || ((callee_sym - 1u32) as u64) >= resolved.symbol_name.length {
+        true -> 0u8,
+        false -> {
+            let cname: u32 = |resolved_syntax_side_table|::symbol_name_get(resolved, (callee_sym - 1u32) as u64);
+            match {
+                cname == |resolved_syntax_side_table|::lookup_name_id(@resolved.names, "inspect_record_fields") -> 1u8,
+                cname == |resolved_syntax_side_table|::lookup_name_id(@resolved.names, "visit_runtime_fields") || cname == |resolved_syntax_side_table|::lookup_name_id(@resolved.names, "visit_runtime_fields_mut") ->
+                    2u8,
+                cname == |resolved_syntax_side_table|::lookup_name_id(@resolved.names, "visit_active_fields") || cname == |resolved_syntax_side_table|::lookup_name_id(@resolved.names, "visit_active_fields_mut") ->
+                    3u8,
+                _ -> 0u8
+            }
+        }
+    };
     let refl_kind: u8 = match vocab_kind == |ps_body|::REFL_KIND_INSPECT_RECORD {
         true -> 1u8,
         false ->
@@ -3045,7 +3059,7 @@ public machine check_reflection_visitor_call(
                 false ->
                     match vocab_kind == |ps_body|::REFL_KIND_VISIT_ACTIVE || vocab_kind == |ps_body|::REFL_KIND_VISIT_ACTIVE_MUT {
                         true -> 3u8,
-                        false -> 0u8
+                        false -> name_kind
                     }
             }
     };

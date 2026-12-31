@@ -153,6 +153,66 @@ machine add_collision(
     saved
 }
 
+public machine lookup_vertex(
+    graph: @OrderGraph,
+    forms: @|affine|::NormalForms,
+    form: |affine|::Form
+) -> u32 {
+    let outcome: u32 = match !form.valid {
+        true -> 0u32,
+        false -> {
+            let hash: u64 = hash_span(forms, form, 14695981039346656037u64, form.length);
+            let head: u32 = |tables|::dirty_find(@graph.buckets, hash, 1u32);
+            find_vertex(|db|::as_slice::<Vertex>(@graph.vertices), forms, form, head, graph.vertices.length)
+        }
+    };
+    outcome
+}
+
+// Read-only lookup for a unit single-atom vertex `+1 * atom` without allocating
+// coefficients in `forms` or mutating `graph`.
+public machine lookup_atom_vertex(
+    graph: @OrderGraph,
+    forms: @|affine|::NormalForms,
+    atom: u64
+) -> u32 {
+    let outcome: u32 = match atom == 0u64 {
+        true -> 0u32,
+        false -> {
+            let hash: u64 = (14695981039346656037u64 ^ atom) *% 1099511628211u64;
+            let head: u32 = |tables|::dirty_find(@graph.buckets, hash, 1u32);
+            find_atom_vertex(|db|::as_slice::<Vertex>(@graph.vertices), forms, atom, head, graph.vertices.length)
+        }
+    };
+    outcome
+
+    machine find_atom_vertex(
+        vertices: @[Vertex],
+        forms: @|affine|::NormalForms,
+        atom: u64,
+        handle: u32,
+        remaining: u64
+    ) -> u32
+        terminates by remaining
+    {
+        let index: u64 = handle as u64;
+        let candidate: Vertex = match index > 0u64 && index <= vertices.length {
+            true -> vertices[index - 1u64],
+            false -> Vertex { .. }
+        };
+        let col: |affine|::Coefficient = match candidate.form.valid && candidate.form.length == 1u64 {
+            true -> |affine|::item(forms, candidate.form, 0u64),
+            false -> |affine|::Coefficient { .. }
+        };
+        let same: bool8 = candidate.form.valid && candidate.form.length == 1u64 && col.atom == atom && col.amount == 1i64;
+        transition {
+            remaining == 0u64 || handle == 0u32 -> 0u32,
+            same -> handle,
+            _ -> find_atom_vertex(vertices, forms, atom, candidate.collision, remaining - 1u64)
+        }
+    }
+}
+
 public machine vertex(
     graph: @mutable OrderGraph,
     forms: @|affine|::NormalForms,
@@ -344,11 +404,29 @@ public machine proves(
 ) -> bool8
     reaches |vm|::OsPageMemory
 {
-    let source: u32 = vertex(graph, forms, left);
-    let target: u32 = vertex(graph, forms, right);
-    let threshold: |linear|::OptionalI64 = minimum_offset(left.constant, right.constant, strict);
-    let result_path: Result = distance(graph, source, target);
-    threshold.present && result_path.known && result_path.distance >= threshold.value
+    let same_linear: bool8 = left.valid && right.valid && |affine|::parallel(forms, left, right, false);
+    let direct_parallel: bool8 = same_linear && match strict {
+        true -> left.constant < right.constant,
+        false -> left.constant <= right.constant
+    };
+    let outcome: bool8 = match {
+        direct_parallel -> true,
+        !left.valid || !right.valid -> false,
+        _ -> {
+            // Read-only vertex lookup: `proves` must never mutate `graph.vertices`
+            // or `graph.buckets` with ephemeral query forms whose coefficients may
+            // be truncated after the query returns.
+            let source: u32 = lookup_vertex(@$graph, forms, left);
+            let target: u32 = lookup_vertex(@$graph, forms, right);
+            let threshold: |linear|::OptionalI64 = minimum_offset(left.constant, right.constant, strict);
+            let result_path: Result = match source != 0u32 && target != 0u32 && threshold.present {
+                true -> distance(graph, source, target),
+                false -> Result { .. }
+            };
+            threshold.present && result_path.known && result_path.distance >= threshold.value
+        }
+    };
+    outcome
 }
 
 // Connect an implicit zero source to every vertex. A strict cycle can
@@ -370,4 +448,52 @@ public machine inconsistent_orders(
         false -> 0u32
     };
     witness
+}
+
+public data OrderGraphCreateOutcome {
+    case Ok(graph: OrderGraph);
+    case Failed;
+}
+
+public machine try_create_order_graph(
+) -> OrderGraphCreateOutcome
+    reaches |vm|::OsPageMemory
+{
+    let outcome: OrderGraphCreateOutcome = match |tables|::try_create_dirty_table() {
+        |tables|::DirtyHashTableCreateOutcome::Failed -> OrderGraphCreateOutcome::Failed,
+        |tables|::DirtyHashTableCreateOutcome::Ok { table as buckets } ->
+            match |db|::allocate::<Vertex>(0u64) {
+                |db|::CreateOutcome::<Vertex>::Failed -> {
+                    |tables|::release_dirty_table(move buckets);
+                    OrderGraphCreateOutcome::Failed
+                },
+                |db|::CreateOutcome::<Vertex>::Ok { buffer as vertices } ->
+                    match |db|::allocate::<Arc>(0u64) {
+                        |db|::CreateOutcome::<Arc>::Failed -> {
+                            |db|::release::<Vertex>(move vertices);
+                            |tables|::release_dirty_table(move buckets);
+                            OrderGraphCreateOutcome::Failed
+                        },
+                        |db|::CreateOutcome::<Arc>::Ok { buffer as arcs } ->
+                            match |db|::allocate::<Path>(0u64) {
+                                |db|::CreateOutcome::<Path>::Failed -> {
+                                    |db|::release::<Arc>(move arcs);
+                                    |db|::release::<Vertex>(move vertices);
+                                    |tables|::release_dirty_table(move buckets);
+                                    OrderGraphCreateOutcome::Failed
+                                },
+                                |db|::CreateOutcome::<Path>::Ok { buffer as paths } ->
+                                    OrderGraphCreateOutcome::Ok {
+                                        graph: OrderGraph {
+                                            vertices: move vertices,
+                                            arcs: move arcs,
+                                            paths: move paths,
+                                            buckets: move buckets
+                                        }
+                                    }
+                            }
+                    }
+            }
+    };
+    outcome
 }

@@ -902,3 +902,50 @@ public machine structural_read_integer_alias_transports_symmetrically_and_reject
     |facts|::release_known(move context);
     |arena|::symbolic_arena_release(move storage);
 }
+
+public machine field_terms_orient_as_definitions_in_known_assembly()
+    satisfies ArenaTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    mutable storage: |arena|::SymbolicPropArena = new_arena();
+    mutable context: |facts|::Known = |facts|::create_known();
+    mutable scratch: |facts|::KnownScratch = |facts|::create_scratch();
+    let u64_ty: u32 = |arena|::symbolic_arena_intern_int_type(@mutable storage, |arena|::IntTypeRow { carrier: |terms|::FIXED, bits: 64u16,.. });
+    let path: [|arena|::PathSegmentRow; 1] = [|arena|::PathSegmentRow { .. }];
+    let field_i: u32 = |arena|::symbolic_arena_intern_scalar_field_or_extent(
+        @mutable storage,
+        |kinds|::SCALAR_KIND_INTEGER_FIELD,
+        0u8,
+        0u8,
+        1u64,
+        u64_ty,
+        @path[..]
+    );
+    let field_b: u32 = |arena|::symbolic_arena_intern_scalar_field_or_extent(
+        @mutable storage,
+        |kinds|::SCALAR_KIND_BOOLEAN_FIELD,
+        0u8,
+        0u8,
+        2u64,
+        0u32,
+        @path[..]
+    );
+    let c_ten: u32 = |arena|::symbolic_arena_intern_scalar_int(@mutable storage, u64_ty, 10u64, false);
+    let c_true: u32 = |arena|::symbolic_arena_intern_scalar_bool(@mutable storage, true);
+    let eq_i: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_EQUAL, c_ten, field_i);
+    let eq_b: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_EQUAL, c_true, field_b);
+    let none: [u32; 0] = [];
+    let premises: [u32; 2] = [eq_i, eq_b];
+    expect(field_i != 0u32 && field_b != 0u32);
+    expect(|known|::prepare(@mutable storage, @premises[..], @none[..], @mutable context, @mutable scratch));
+    expect(|facts|::definition(@context, field_i).equation != 0u32);
+    expect(|facts|::definition(@context, field_b).equation != 0u32);
+    // Negative twin: mismatched field-vs-boolean equality fails closed.
+    let bad_eq: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_EQUAL, field_i, c_true);
+    let bad_premises: [u32; 1] = [bad_eq];
+    expect(!|known|::prepare(@mutable storage, @bad_premises[..], @none[..], @mutable context, @mutable scratch));
+    |facts|::release_scratch(move scratch);
+    |facts|::release_known(move context);
+    |arena|::symbolic_arena_release(move storage);
+}

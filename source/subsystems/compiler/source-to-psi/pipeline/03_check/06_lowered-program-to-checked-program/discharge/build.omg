@@ -21,6 +21,8 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../psi" }));
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../../../representations/lowered-program" }), @vm_services[..]);
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../../../representations/checked-program" }), @vm_services[..]);
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "assembly" }), @vm_services[..]);
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../proofs/known" }), @vm_services[..]);
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../proofs/search" }), @vm_services[..]);
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../proofs/ordering" }), @vm_services[..]);
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../proofs/prove" }), @vm_services[..]);
@@ -35,10 +37,14 @@ machine build(
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../control_flow/joins" }), @vm_services[..]);
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../effects/effects_check" }), @vm_services[..]);
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../storage/places" }), @vm_services[..]);
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../storage/places/bindings" }), @vm_services[..]);
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../storage/places/establishment" }), @vm_services[..]);
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../storage/places/loans" }), @vm_services[..]);
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../storage/places/lifecycle" }), @vm_services[..]);
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../storage/places/omission" }), @vm_services[..]);
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../storage/places/reaching" }), @vm_services[..]);
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../storage/places/reads" }), @vm_services[..]);
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../storage/places/structure" }), @vm_services[..]);
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../storage/places/views" }), @vm_services[..]);
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../verdict" }), @vm_services[..]);
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../verdict/verdict_checks" }), @vm_services[..]);

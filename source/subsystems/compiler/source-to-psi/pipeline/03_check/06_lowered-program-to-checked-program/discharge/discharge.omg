@@ -22,6 +22,7 @@
 
 use {checked_program}/checked_program_verdict.omg as cverdict;
 use {lowered_program_names}/lowered_program_ir.omg as lp_ir;
+use {lowered_program_names}/proofs/symbolic_arena.omg as sa;
 use {stage06_effects_check}/fx_control.omg as fx_ctrl;
 use {stage06_effects_check}/gs_regime.omg as gs_reg;
 use {stage06_proof_prove}/prover.omg;
@@ -30,12 +31,14 @@ use {stage06_verdict_checks}/verdict.omg as s6_verdict;
 use {stage06_verdict_checks}/verdict_bridge.omg as bridge;
 use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/virtual_memory.omg;
+use assembly_checks.omg as asm_checks;
 use goals_symbolic.omg as goals;
 use ledger.omg;
 use loan_phase.omg;
 use machine.omg as mach;
 use preparation.omg as prep;
 use semantic_facts.omg as sem_facts;
+use symbolic_arena_work.omg as arena_work;
 use verification_symbolic.omg as verify;
 
 public const WAVE_CHECK_OK: u8 = 0u8;
@@ -51,6 +54,7 @@ public const FINISH_ERR_UNRANKED_CALL_CYCLE: u8 = 3u8;
 public const FINISH_ERR_UNCOVERED_CALL_CRASH: u8 = 4u8;
 public const FINISH_ERR_PRIOR_REFUSAL: u8 = 5u8;
 public const FINISH_ERR_ALLOC: u8 = 6u8;
+public const FINISH_ERR_TERMINATION_CEILING: u8 = 7u8;
 
 // ============================================================================
 // `SymbolicDischargeSession [linear]` & Outcomes
@@ -77,6 +81,8 @@ public data FinishWavesOutcome [copy] {
 }
 
 public data SymbolicDischargeSession [linear] {
+    work_arena: |sa|::SymbolicPropArena;
+    asm_scratch: |asm_checks|::AssemblyCheckScratch;
     symbolic_scratch: |sym_scratch|::SymbolicCheckScratch;
     prepared: |prep|::MachinePreparedScratch;
     loan_scratch: |loan_phase|::LoanPhaseScratch;
@@ -371,38 +377,93 @@ public machine symbolic_discharge_session_create(
                                                                                                 call_graph_stack_node,
                                                                                                 call_graph_stack_edge
                                                                                             } = move global_bufs;
-                                                                                            SymbolicDischargeSessionCreateOutcome::Ok {
-                                                                                                session: SymbolicDischargeSession {
-                                                                                                    symbolic_scratch: move symbolic_scratch,
-                                                                                                    prepared: move prepared,
-                                                                                                    loan_scratch: move loan_scratch,
-                                                                                                    prover_pool: move prover_pool,
-                                                                                                    verify_scratch: move verify_scratch,
-                                                                                                    discharge_scratch: move discharge_scratch,
-                                                                                                    ledger_batch: move ledger_batch,
-                                                                                                    semantic_facts: move semantic_facts,
-                                                                                                    discharged_rows: move discharged_rows,
-                                                                                                    dfs_stack: move dfs_stack,
-                                                                                                    fx_pool: move fx_pool,
-                                                                                                    gs_scratch: move gs_scratch,
-                                                                                                    call_graph_color: move call_graph_color,
-                                                                                                    call_graph_offsets: move call_graph_offsets,
-                                                                                                    call_graph_targets: move call_graph_targets,
-                                                                                                    call_graph_cursor: move call_graph_cursor,
-                                                                                                    call_graph_stack_node: move call_graph_stack_node,
-                                                                                                    call_graph_stack_edge: move call_graph_stack_edge,
-                                                                                                    had_failure: false,
-                                                                                                    primary_failure_machine: 0u64,
-                                                                                                    primary_failure_reason: |s6_verdict|::REASON_VIOLATION,
-                                                                                                    total_formations: 0u64,
-                                                                                                    total_violations: 0u64,
-                                                                                                    total_unproved: 0u64,
-                                                                                                    total_unestablished: 0u64,
-                                                                                                    total_conflicts: 0u64,
-                                                                                                    total_exceeded: 0u64,
-                                                                                                    total_trail_proved: 0u64,
-                                                                                                    total_escalated_proved: 0u64
-                                                                                                }
+                                                                                            match |sa|::symbolic_arena_create() {
+                                                                                                |sa|::SymbolicPropArenaCreateOutcome::Failed -> {
+                                                                                                    release_global_scratch(SessionGlobalScratch {
+                                                                                                        discharged_rows: move discharged_rows,
+                                                                                                        dfs_stack: move dfs_stack,
+                                                                                                        call_graph_color: move call_graph_color,
+                                                                                                        call_graph_offsets: move call_graph_offsets,
+                                                                                                        call_graph_targets: move call_graph_targets,
+                                                                                                        call_graph_cursor: move call_graph_cursor,
+                                                                                                        call_graph_stack_node: move call_graph_stack_node,
+                                                                                                        call_graph_stack_edge: move call_graph_stack_edge
+                                                                                                    });
+                                                                                                    |gs_reg|::gs_dynamic_scratch_release(move gs_scratch);
+                                                                                                    |fx_ctrl|::fx_dyn_state_pool_release(move fx_pool);
+                                                                                                    |sem_facts|::semantic_facts_buffer_release(move semantic_facts);
+                                                                                                    |ledger|::symbolic_ledger_batch_release(move ledger_batch);
+                                                                                                    |goals|::discharge_scratch_release(move discharge_scratch);
+                                                                                                    |verify|::batch_verify_scratch_release(move verify_scratch);
+                                                                                                    |prover|::prover_pool_release(move prover_pool);
+                                                                                                    |loan_phase|::loan_phase_scratch_release(move loan_scratch);
+                                                                                                    |prep|::machine_prepared_scratch_release(move prepared);
+                                                                                                    |sym_scratch|::symbolic_check_scratch_release(move symbolic_scratch);
+                                                                                                    SymbolicDischargeSessionCreateOutcome::Failed
+                                                                                                },
+                                                                                                |sa|::SymbolicPropArenaCreateOutcome::Ok { arena as work_arena } ->
+                                                                                                    match |asm_checks|::assembly_check_scratch_create() {
+                                                                                                        |asm_checks|::AssemblyCheckScratchCreateOutcome::Failed -> {
+                                                                                                            |sa|::symbolic_arena_release(move work_arena);
+                                                                                                            release_global_scratch(SessionGlobalScratch {
+                                                                                                                discharged_rows: move discharged_rows,
+                                                                                                                dfs_stack: move dfs_stack,
+                                                                                                                call_graph_color: move call_graph_color,
+                                                                                                                call_graph_offsets: move call_graph_offsets,
+                                                                                                                call_graph_targets: move call_graph_targets,
+                                                                                                                call_graph_cursor: move call_graph_cursor,
+                                                                                                                call_graph_stack_node: move call_graph_stack_node,
+                                                                                                                call_graph_stack_edge: move call_graph_stack_edge
+                                                                                                            });
+                                                                                                            |gs_reg|::gs_dynamic_scratch_release(move gs_scratch);
+                                                                                                            |fx_ctrl|::fx_dyn_state_pool_release(move fx_pool);
+                                                                                                            |sem_facts|::semantic_facts_buffer_release(move semantic_facts);
+                                                                                                            |ledger|::symbolic_ledger_batch_release(move ledger_batch);
+                                                                                                            |goals|::discharge_scratch_release(move discharge_scratch);
+                                                                                                            |verify|::batch_verify_scratch_release(move verify_scratch);
+                                                                                                            |prover|::prover_pool_release(move prover_pool);
+                                                                                                            |loan_phase|::loan_phase_scratch_release(move loan_scratch);
+                                                                                                            |prep|::machine_prepared_scratch_release(move prepared);
+                                                                                                            |sym_scratch|::symbolic_check_scratch_release(move symbolic_scratch);
+                                                                                                            SymbolicDischargeSessionCreateOutcome::Failed
+                                                                                                        },
+                                                                                                        |asm_checks|::AssemblyCheckScratchCreateOutcome::Ok { scratch as asm_scratch } ->
+                                                                                                            SymbolicDischargeSessionCreateOutcome::Ok {
+                                                                                                                session: SymbolicDischargeSession {
+                                                                                                                    work_arena: move work_arena,
+                                                                                                                    asm_scratch: move asm_scratch,
+                                                                                                                    symbolic_scratch: move symbolic_scratch,
+                                                                                                                    prepared: move prepared,
+                                                                                                                    loan_scratch: move loan_scratch,
+                                                                                                                    prover_pool: move prover_pool,
+                                                                                                                    verify_scratch: move verify_scratch,
+                                                                                                                    discharge_scratch: move discharge_scratch,
+                                                                                                                    ledger_batch: move ledger_batch,
+                                                                                                                    semantic_facts: move semantic_facts,
+                                                                                                                    discharged_rows: move discharged_rows,
+                                                                                                                    dfs_stack: move dfs_stack,
+                                                                                                                    fx_pool: move fx_pool,
+                                                                                                                    gs_scratch: move gs_scratch,
+                                                                                                                    call_graph_color: move call_graph_color,
+                                                                                                                    call_graph_offsets: move call_graph_offsets,
+                                                                                                                    call_graph_targets: move call_graph_targets,
+                                                                                                                    call_graph_cursor: move call_graph_cursor,
+                                                                                                                    call_graph_stack_node: move call_graph_stack_node,
+                                                                                                                    call_graph_stack_edge: move call_graph_stack_edge,
+                                                                                                                    had_failure: false,
+                                                                                                                    primary_failure_machine: 0u64,
+                                                                                                                    primary_failure_reason: |s6_verdict|::REASON_VIOLATION,
+                                                                                                                    total_formations: 0u64,
+                                                                                                                    total_violations: 0u64,
+                                                                                                                    total_unproved: 0u64,
+                                                                                                                    total_unestablished: 0u64,
+                                                                                                                    total_conflicts: 0u64,
+                                                                                                                    total_exceeded: 0u64,
+                                                                                                                    total_trail_proved: 0u64,
+                                                                                                                    total_escalated_proved: 0u64
+                                                                                                                }
+                                                                                                            }
+                                                                                                    }
                                                                                             }
                                                                                         }
                                                                                     }
@@ -425,6 +486,8 @@ public machine symbolic_discharge_session_release(
     reaches |virtual_memory|::OsPageMemory
 {
     let {
+        work_arena,
+        asm_scratch,
         symbolic_scratch,
         prepared,
         loan_scratch,
@@ -475,6 +538,8 @@ public machine symbolic_discharge_session_release(
     |loan_phase|::loan_phase_scratch_release(move loan_scratch);
     |prep|::machine_prepared_scratch_release(move prepared);
     |sym_scratch|::symbolic_check_scratch_release(move symbolic_scratch);
+    |asm_checks|::assembly_check_scratch_release(move asm_scratch);
+    |sa|::symbolic_arena_release(move work_arena);
 }
 
 // ============================================================================
@@ -575,7 +640,7 @@ machine count_wave_instructions(
 }
 
 public machine check_wave_symbolic(
-    program: @mutable |lp_ir|::LoweredProgram,
+    program: @|lp_ir|::LoweredProgram,
     session: @mutable SymbolicDischargeSession,
     index_expansion_terms: u64,
     wave_start: u64,
@@ -603,7 +668,8 @@ public machine check_wave_symbolic(
     let framing_valid: bool8 = init_ok && session.symbolic_scratch.cross_wave.active && total_machines == session.symbolic_scratch.cross_wave.wave_count
         && total_machines <= |dynamic_buffer|::len::<|lp_ir|::LoweredMachine>(@program.machines) && wave_start == session.symbolic_scratch.cross_wave.next_machine
         && wave_start == (verdict.checked_machine_count as u64) && wave_start <= wave_limit && wave_limit <= total_machines && (wave_start < wave_limit
-        || total_machines == 0u64) && wave_start == (program.wave_start as u64) && wave_limit == (program.wave_end as u64);
+        || total_machines == 0u64) && wave_start == (program.wave_start as u64) && (wave_limit == (program.wave_end as u64) || (wave_start == 0u64
+        && program.wave_start == 0u32 && program.wave_end == 0u32 && wave_limit == total_machines));
 
     let outcome: WaveCheckOutcome = match {
         !policy_valid -> {
@@ -646,7 +712,7 @@ public machine check_wave_symbolic(
                 escalated_proved_total: 0u64
             }
         },
-        !|bridge|::bridge_begin_wave(verdict, session.symbolic_scratch.cross_wave.next_instruction, count_wave_instructions(program, wave_start, wave_limit)) -> {
+        !|arena_work|::copy_symbolic_arena(@mutable session.work_arena, @program.wave_tables.body_props) || !|bridge|::bridge_begin_wave(verdict, session.symbolic_scratch.cross_wave.next_instruction, count_wave_instructions(program, wave_start, wave_limit)) -> {
             session.had_failure = true;
             session.total_violations = session.total_violations +| 1u64;
             WaveCheckOutcome {
@@ -666,7 +732,7 @@ public machine check_wave_symbolic(
     outcome
 
     machine check_wave_loop(
-        program: @mutable |lp_ir|::LoweredProgram,
+        program: @|lp_ir|::LoweredProgram,
         session: @mutable SymbolicDischargeSession,
         policy: |mach|::MachineCheckPolicy,
         verdict: @mutable |cverdict|::CheckedProgramVerdict,
@@ -730,6 +796,8 @@ public machine check_wave_symbolic(
                     program,
                     cursor,
                     policy,
+                    @mutable session.work_arena,
+                    @mutable session.asm_scratch,
                     @mutable session.prepared,
                     @mutable session.loan_scratch,
                     @mutable session.prover_pool,
@@ -809,7 +877,11 @@ machine propagate_and_verify_cross_wave_unsafe_atoms(
 {
     let machine_count: u64 = summaries.length;
     propagate_passes(summaries, calls, machine_count +| 1u64);
-    verify_and_write_all(summaries, verdict, 0u64)
+    let body_res: GlobalUnsafeCheckResult = verify_and_write_all(summaries, verdict, 0u64);
+    transition !body_res.ok {
+        true -> body_res,
+        false -> verify_declared_unsafe_call_ceilings(summaries, calls, 0u64)
+    }
 
     machine one_edge_pass(
         summaries: @mutable [|sym_scratch|::MachineCrossWaveSummary],
@@ -900,6 +972,38 @@ machine propagate_and_verify_cross_wave_unsafe_atoms(
         };
         outcome
     }
+
+    machine verify_declared_unsafe_call_ceilings(
+        summaries: @[|sym_scratch|::MachineCrossWaveSummary],
+        calls: @[|cverdict|::CheckedCall],
+        cursor: u64
+    ) -> GlobalUnsafeCheckResult
+        requires cursor <= calls.length
+        reaches none
+        terminates by calls.length - cursor
+    {
+        let outcome: GlobalUnsafeCheckResult = match cursor == calls.length {
+            true -> GlobalUnsafeCheckResult { ok: true, failed_slot: 0u32 },
+            false -> {
+                let edge: |cverdict|::CheckedCall = calls[cursor];
+                let caller_idx: u64 = edge.caller_slot as u64;
+                let callee_idx: u64 = edge.callee_slot as u64;
+                let violated: bool8 = match caller_idx < summaries.length && callee_idx < summaries.length {
+                    false -> false,
+                    true -> {
+                        let caller_decl: u8 = (summaries[caller_idx].reaches_ceiling_id & 255u32) as u8;
+                        let callee_decl: u8 = (summaries[callee_idx].reaches_ceiling_id & 255u32) as u8;
+                        (callee_decl & (caller_decl ^ 255u8)) != 0u8
+                    }
+                };
+                match violated {
+                    true -> GlobalUnsafeCheckResult { ok: false, failed_slot: edge.caller_slot },
+                    false -> verify_declared_unsafe_call_ceilings(summaries, calls, cursor + 1u64)
+                }
+            }
+        };
+        outcome
+    }
 }
 
 // Verifies that no unranked recursive call cycle exists among terminating machines
@@ -922,6 +1026,10 @@ machine check_cross_wave_call_cycles(
         true -> GlobalUnsafeCheckResult { ok: true, failed_slot: 0u32 },
         false -> {
             let cap_edges: u64 = calls.length;
+            |dynamic_buffer|::clear::<u8>(color_buf);
+            |dynamic_buffer|::clear::<u32>(offsets_buf);
+            |dynamic_buffer|::clear::<u32>(targets_buf);
+            |dynamic_buffer|::clear::<u32>(cursor_buf);
             let alloc_ok: bool8 = |dynamic_buffer|::resize_fill_in_place::<u8>(color_buf, n_machines, 0u8) && |dynamic_buffer|::resize_fill_in_place::<u32>(
                 offsets_buf,
                 n_machines +| 1u64,
@@ -1239,6 +1347,690 @@ machine check_cross_wave_crash_ceilings(
     outcome
 }
 
+// Cross-wave termination ceiling check (`RC-S2-04`): a terminating caller
+// (`TERM_SUMMARY_MUST_TERMINATE`) may never call a `may_diverge` callee.
+machine check_cross_wave_termination_ceilings(
+    summaries: @[|sym_scratch|::MachineCrossWaveSummary],
+    calls: @[|cverdict|::CheckedCall],
+    cursor: u64
+) -> GlobalUnsafeCheckResult
+    requires cursor <= calls.length
+    reaches none
+    terminates by calls.length - cursor
+{
+    let outcome: GlobalUnsafeCheckResult = match cursor == calls.length {
+        true -> GlobalUnsafeCheckResult { ok: true, failed_slot: 0u32 },
+        false -> {
+            let edge: |cverdict|::CheckedCall = calls[cursor];
+            let caller_idx: u64 = edge.caller_slot as u64;
+            let callee_idx: u64 = edge.callee_slot as u64;
+            let violates: bool8 = caller_idx < summaries.length && callee_idx < summaries.length && summaries[caller_idx].termination_kind == |mach|::TERM_SUMMARY_MUST_TERMINATE
+                && summaries[callee_idx].termination_kind == |mach|::TERM_SUMMARY_MAY_DIVERGE;
+            match violates {
+                true -> GlobalUnsafeCheckResult { ok: false, failed_slot: edge.caller_slot },
+                false -> check_cross_wave_termination_ceilings(summaries, calls, cursor + 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+// Computes Tarjan SCC components over the full cross-wave call graph and stamps
+// `ProgressCall.component` on `verdict.progress_calls` (`RC-S2-03`):
+// - Edges inside a non-trivial SCC (size > 1 or self-loop) whose caller/callee
+//   are both terminating receive that SCC's 1-based `component_id`.
+// - Non-cyclic or `may_diverge` opt-out sites have `component` cleared to `0`.
+data TarjanState [copy] {
+    ok: bool8;
+    timer: u32;
+    comp_seq: u32;
+}
+
+machine stamp_progress_call_components(
+    summaries: @[|sym_scratch|::MachineCrossWaveSummary],
+    calls: @[|cverdict|::CheckedCall],
+    offsets_buf: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+    targets_buf: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+    cursor_buf: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+    verdict: @mutable |cverdict|::CheckedProgramVerdict
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let p_count: u64 = verdict.progress_calls.count;
+    let n_machines: u64 = summaries.length;
+    let outcome: bool8 = match p_count == 0u64 || n_machines == 0u64 {
+        true -> true,
+        false -> {
+            let cap_edges: u64 = calls.length;
+            |dynamic_buffer|::clear::<u32>(offsets_buf);
+            |dynamic_buffer|::clear::<u32>(targets_buf);
+            |dynamic_buffer|::clear::<u32>(cursor_buf);
+            let csr_ok: bool8 = |dynamic_buffer|::resize_fill_in_place::<u32>(offsets_buf, n_machines +| 1u64, 0u32) && |dynamic_buffer|::resize_fill_in_place::<u32>(
+                targets_buf,
+                cap_edges,
+                0u32
+            ) && |dynamic_buffer|::resize_fill_in_place::<u32>(cursor_buf, n_machines, 0u32);
+            match !csr_ok {
+                true -> false,
+                false -> {
+                    let off_mut: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(offsets_buf);
+                    let cur_mut: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(cursor_buf);
+                    let tgt_mut: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(targets_buf);
+                    match n_machines < off_mut.length && n_machines <= cur_mut.length && cap_edges <= tgt_mut.length {
+                        false -> false,
+                        true -> {
+                            _ = count_all_edges(calls, n_machines, off_mut, 0u64);
+                            _ = prefix_sum_scc(n_machines, off_mut, cur_mut, 0u64, 0u32);
+                            _ = scatter_all_edges(calls, n_machines, cur_mut, tgt_mut, 0u64);
+                            run_tarjan_and_stamp(
+                                summaries,
+                                calls,
+                                |dynamic_buffer|::as_slice::<u32>(offsets_buf),
+                                |dynamic_buffer|::as_slice::<u32>(targets_buf),
+                                n_machines,
+                                verdict
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine count_all_edges(
+        calls: @[|cverdict|::CheckedCall],
+        n_machines: u64,
+        offsets: @mutable [u32],
+        idx: u64
+    ) -> bool8
+        requires n_machines < offsets.length && idx <= calls.length
+        reaches none
+        terminates by calls.length - idx
+    {
+        let done: bool8 = match idx == calls.length {
+            true -> true,
+            false -> {
+                let c: |cverdict|::CheckedCall = calls[idx];
+                let u: u64 = c.caller_slot as u64;
+                let v: u64 = c.callee_slot as u64;
+                match u < n_machines && v < n_machines {
+                    true -> {
+                        offsets[u + 1u64] = offsets[u + 1u64] +| 1u32;
+                    },
+                    false -> {}
+                };
+                count_all_edges(calls, n_machines, offsets, idx + 1u64)
+            }
+        };
+        done
+    }
+
+    machine prefix_sum_scc(
+        n_machines: u64,
+        offsets: @mutable [u32],
+        cursors: @mutable [u32],
+        idx: u64,
+        running: u32
+    ) -> bool8
+        requires n_machines < offsets.length && n_machines <= cursors.length && idx <= n_machines
+        reaches none
+        terminates by n_machines - idx
+    {
+        let done: bool8 = match idx == n_machines {
+            true -> {
+                offsets[n_machines] = running;
+                true
+            },
+            false -> {
+                let deg: u32 = offsets[idx + 1u64];
+                offsets[idx] = running;
+                cursors[idx] = running;
+                prefix_sum_scc(n_machines, offsets, cursors, idx + 1u64, running +| deg)
+            }
+        };
+        done
+    }
+
+    machine scatter_all_edges(
+        calls: @[|cverdict|::CheckedCall],
+        n_machines: u64,
+        cursors: @mutable [u32],
+        targets: @mutable [u32],
+        idx: u64
+    ) -> bool8
+        requires n_machines <= cursors.length && idx <= calls.length
+        reaches none
+        terminates by calls.length - idx
+    {
+        let done: bool8 = match idx == calls.length {
+            true -> true,
+            false -> {
+                let c: |cverdict|::CheckedCall = calls[idx];
+                let u: u64 = c.caller_slot as u64;
+                let v: u64 = c.callee_slot as u64;
+                match u < n_machines && v < n_machines {
+                    true -> {
+                        let dst: u64 = cursors[u] as u64;
+                        match dst < targets.length {
+                            true -> {
+                                targets[dst] = c.callee_slot;
+                                cursors[u] = cursors[u] +| 1u32;
+                            },
+                            false -> {}
+                        };
+                    },
+                    false -> {}
+                };
+                scatter_all_edges(calls, n_machines, cursors, targets, idx + 1u64)
+            }
+        };
+        done
+    }
+
+    machine run_tarjan_and_stamp(
+        summaries: @[|sym_scratch|::MachineCrossWaveSummary],
+        calls: @[|cverdict|::CheckedCall],
+        offsets: @[u32],
+        targets: @[u32],
+        n_machines: u64,
+        verdict: @mutable |cverdict|::CheckedProgramVerdict
+    ) -> bool8
+        requires n_machines < offsets.length
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let r: bool8 = match |dynamic_buffer|::allocate_zeroed::<u32>(n_machines) {
+            |dynamic_buffer|::CreateOutcome::Failed -> false,
+            |dynamic_buffer|::CreateOutcome::Ok { buffer as disc_init } ->
+                match |dynamic_buffer|::allocate_zeroed::<u32>(n_machines) {
+                    |dynamic_buffer|::CreateOutcome::Failed -> {
+                        |dynamic_buffer|::release::<u32>(move disc_init);
+                        false
+                    },
+                    |dynamic_buffer|::CreateOutcome::Ok { buffer as low_init } ->
+                        match |dynamic_buffer|::allocate_zeroed::<u32>(n_machines) {
+                            |dynamic_buffer|::CreateOutcome::Failed -> {
+                                |dynamic_buffer|::release::<u32>(move low_init);
+                                |dynamic_buffer|::release::<u32>(move disc_init);
+                                false
+                            },
+                            |dynamic_buffer|::CreateOutcome::Ok { buffer as comp_init } ->
+                                match |dynamic_buffer|::allocate_zeroed::<u8>(n_machines) {
+                                    |dynamic_buffer|::CreateOutcome::Failed -> {
+                                        |dynamic_buffer|::release::<u32>(move comp_init);
+                                        |dynamic_buffer|::release::<u32>(move low_init);
+                                        |dynamic_buffer|::release::<u32>(move disc_init);
+                                        false
+                                    },
+                                    |dynamic_buffer|::CreateOutcome::Ok { buffer as on_st_init } ->
+                                        match |dynamic_buffer|::allocate::<u32>(n_machines) {
+                                            |dynamic_buffer|::CreateOutcome::Failed -> {
+                                                |dynamic_buffer|::release::<u8>(move on_st_init);
+                                                |dynamic_buffer|::release::<u32>(move comp_init);
+                                                |dynamic_buffer|::release::<u32>(move low_init);
+                                                |dynamic_buffer|::release::<u32>(move disc_init);
+                                                false
+                                            },
+                                            |dynamic_buffer|::CreateOutcome::Ok { buffer as tarjan_st_init } ->
+                                                match |dynamic_buffer|::allocate::<u32>(n_machines) {
+                                                    |dynamic_buffer|::CreateOutcome::Failed -> {
+                                                        |dynamic_buffer|::release::<u32>(move tarjan_st_init);
+                                                        |dynamic_buffer|::release::<u8>(move on_st_init);
+                                                        |dynamic_buffer|::release::<u32>(move comp_init);
+                                                        |dynamic_buffer|::release::<u32>(move low_init);
+                                                        |dynamic_buffer|::release::<u32>(move disc_init);
+                                                        false
+                                                    },
+                                                    |dynamic_buffer|::CreateOutcome::Ok { buffer as dfs_n_init } ->
+                                                        match |dynamic_buffer|::allocate::<u32>(n_machines) {
+                                                            |dynamic_buffer|::CreateOutcome::Failed -> {
+                                                                |dynamic_buffer|::release::<u32>(move dfs_n_init);
+                                                                |dynamic_buffer|::release::<u32>(move tarjan_st_init);
+                                                                |dynamic_buffer|::release::<u8>(move on_st_init);
+                                                                |dynamic_buffer|::release::<u32>(move comp_init);
+                                                                |dynamic_buffer|::release::<u32>(move low_init);
+                                                                |dynamic_buffer|::release::<u32>(move disc_init);
+                                                                false
+                                                            },
+                                                            |dynamic_buffer|::CreateOutcome::Ok { buffer as dfs_e_init } -> {
+                                                                mutable disc_buf: |dynamic_buffer|::DynamicBuffer<u32> = move disc_init;
+                                                                mutable low_buf: |dynamic_buffer|::DynamicBuffer<u32> = move low_init;
+                                                                mutable comp_buf: |dynamic_buffer|::DynamicBuffer<u32> = move comp_init;
+                                                                mutable on_st_buf: |dynamic_buffer|::DynamicBuffer<u8> = move on_st_init;
+                                                                mutable tarjan_st: |dynamic_buffer|::DynamicBuffer<u32> = move tarjan_st_init;
+                                                                mutable dfs_n: |dynamic_buffer|::DynamicBuffer<u32> = move dfs_n_init;
+                                                                mutable dfs_e: |dynamic_buffer|::DynamicBuffer<u32> = move dfs_e_init;
+                                                                let scc_ok: bool8 = tarjan_all(
+                                                                    n_machines,
+                                                                    offsets,
+                                                                    targets,
+                                                                    |dynamic_buffer|::as_mut_slice::<u32>(@mutable disc_buf),
+                                                                    |dynamic_buffer|::as_mut_slice::<u32>(@mutable low_buf),
+                                                                    |dynamic_buffer|::as_mut_slice::<u32>(@mutable comp_buf),
+                                                                    |dynamic_buffer|::as_mut_slice::<u8>(@mutable on_st_buf),
+                                                                    @mutable tarjan_st,
+                                                                    @mutable dfs_n,
+                                                                    @mutable dfs_e,
+                                                                    0u64,
+                                                                    0u32,
+                                                                    0u32
+                                                                );
+                                                                let stamped: bool8 = match scc_ok {
+                                                                    false -> false,
+                                                                    true -> {
+                                                                        let comp_ro: @[u32] = |dynamic_buffer|::as_slice::<u32>(@comp_buf);
+                                                                        _ = stamp_entries(
+                                                                            summaries,
+                                                                            calls,
+                                                                            comp_ro,
+                                                                            @mutable verdict.progress_calls,
+                                                                            0u64,
+                                                                            verdict.progress_calls.count
+                                                                        );
+                                                                        true
+                                                                    }
+                                                                };
+                                                                |dynamic_buffer|::release::<u32>(move dfs_e);
+                                                                |dynamic_buffer|::release::<u32>(move dfs_n);
+                                                                |dynamic_buffer|::release::<u32>(move tarjan_st);
+                                                                |dynamic_buffer|::release::<u8>(move on_st_buf);
+                                                                |dynamic_buffer|::release::<u32>(move comp_buf);
+                                                                |dynamic_buffer|::release::<u32>(move low_buf);
+                                                                |dynamic_buffer|::release::<u32>(move disc_buf);
+                                                                stamped
+                                                            }
+                                                        }
+                                                }
+                                        }
+                                }
+                        }
+                }
+        };
+        r
+    }
+
+    machine tarjan_all(
+        n_machines: u64,
+        offsets: @[u32],
+        targets: @[u32],
+        disc: @mutable [u32],
+        low: @mutable [u32],
+        comp: @mutable [u32],
+        on_st: @mutable [u8],
+        tarjan_st: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        dfs_n: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        dfs_e: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        slot: u64,
+        timer: u32,
+        comp_seq: u32
+    ) -> bool8
+        requires n_machines < offsets.length
+            && n_machines <= disc.length
+            && n_machines <= low.length
+            && n_machines <= comp.length
+            && n_machines <= on_st.length
+            && slot <= n_machines
+        reaches |virtual_memory|::OsPageMemory
+        terminates by n_machines - slot
+    {
+        let r: bool8 = match slot == n_machines {
+            true -> true,
+            false ->
+                match disc[slot] != 0u32 {
+                    true -> tarjan_all(n_machines, offsets, targets, disc, low, comp, on_st, tarjan_st, dfs_n, dfs_e, slot + 1u64, timer, comp_seq),
+                    false -> {
+                        let next_t: u32 = timer +| 1u32;
+                        disc[slot] = next_t;
+                        low[slot] = next_t;
+                        on_st[slot] = 1u8;
+                        |dynamic_buffer|::clear::<u32>(dfs_n);
+                        |dynamic_buffer|::clear::<u32>(dfs_e);
+                        let su32: u32 = |prep|::u64_to_u32_clamped(slot);
+                        let pushed: bool8 = |dynamic_buffer|::push_in_place::<u32>(tarjan_st, su32) && |dynamic_buffer|::push_in_place::<u32>(dfs_n, su32)
+                            && |dynamic_buffer|::push_in_place::<u32>(dfs_e, offsets[slot]);
+                        match !pushed {
+                            true -> false,
+                            false -> {
+                                let budget: u64 = (n_machines +| targets.length) *| 4u64 +| 8u64;
+                                let st: TarjanState = tarjan_step(
+                                    n_machines,
+                                    offsets,
+                                    targets,
+                                    disc,
+                                    low,
+                                    comp,
+                                    on_st,
+                                    tarjan_st,
+                                    dfs_n,
+                                    dfs_e,
+                                    next_t,
+                                    comp_seq,
+                                    budget
+                                );
+                                match !st.ok {
+                                    true -> false,
+                                    false ->
+                                        tarjan_all(
+                                            n_machines,
+                                            offsets,
+                                            targets,
+                                            disc,
+                                            low,
+                                            comp,
+                                            on_st,
+                                            tarjan_st,
+                                            dfs_n,
+                                            dfs_e,
+                                            slot + 1u64,
+                                            st.timer,
+                                            st.comp_seq
+                                        )
+                                }
+                            }
+                        }
+                    }
+                }
+        };
+        r
+    }
+
+    machine pop_scc_members(
+        n_machines: u64,
+        root: u32,
+        cid: u32,
+        comp: @mutable [u32],
+        on_st: @mutable [u8],
+        tarjan_st: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        count: u64,
+        remaining: u64
+    ) -> u64
+        requires n_machines <= comp.length && n_machines <= on_st.length
+        reaches none
+        terminates by remaining
+    {
+        let sz: u64 = match remaining == 0u64 {
+            true -> count,
+            false -> {
+                let slen: u64 = |dynamic_buffer|::len::<u32>(tarjan_st);
+                match slen == 0u64 {
+                    true -> count,
+                    false -> {
+                        let top_idx: u64 = slen - 1u64;
+                        let member: u32 = |dynamic_buffer|::as_slice::<u32>(tarjan_st)[top_idx];
+                        |dynamic_buffer|::truncate::<u32>(tarjan_st, top_idx);
+                        match (member as u64) < n_machines {
+                            true -> {
+                                on_st[member as u64] = 0u8;
+                                comp[member as u64] = cid;
+                            },
+                            false -> {}
+                        };
+                        match member == root {
+                            true -> count +| 1u64,
+                            false -> pop_scc_members(n_machines, root, cid, comp, on_st, tarjan_st, count +| 1u64, remaining - 1u64)
+                        }
+                    }
+                }
+            }
+        };
+        sz
+    }
+
+    machine tarjan_step(
+        n_machines: u64,
+        offsets: @[u32],
+        targets: @[u32],
+        disc: @mutable [u32],
+        low: @mutable [u32],
+        comp: @mutable [u32],
+        on_st: @mutable [u8],
+        tarjan_st: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        dfs_n: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        dfs_e: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        timer: u32,
+        comp_seq: u32,
+        remaining: u64
+    ) -> TarjanState
+        requires n_machines < offsets.length && n_machines <= disc.length && n_machines <= low.length && n_machines <= comp.length && n_machines <= on_st.length
+        reaches |virtual_memory|::OsPageMemory
+        terminates by remaining
+    {
+        let depth: u64 = |dynamic_buffer|::len::<u32>(dfs_n);
+        let outcome: TarjanState = match depth == 0u64 || remaining == 0u64 {
+            true -> TarjanState { ok: depth == 0u64, timer: timer, comp_seq: comp_seq },
+            false -> {
+                let top: u64 = depth - 1u64;
+                let dn_ro: @[u32] = |dynamic_buffer|::as_slice::<u32>(dfs_n);
+                let de_ro: @[u32] = |dynamic_buffer|::as_slice::<u32>(dfs_e);
+                match top >= dn_ro.length || top >= de_ro.length {
+                    true -> TarjanState { ok: false, timer: timer, comp_seq: comp_seq },
+                    false -> {
+                        let u: u32 = dn_ro[top];
+                        let e_idx: u32 = de_ro[top];
+                        match (u as u64) >= n_machines {
+                            true -> TarjanState { ok: false, timer: timer, comp_seq: comp_seq },
+                            false -> {
+                                let e_end: u32 = offsets[(u as u64) + 1u64];
+                                match e_idx < e_end && (e_idx as u64) < targets.length {
+                                    true -> {
+                                        let de_mut: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(dfs_e);
+                                        de_mut[top] = e_idx +| 1u32;
+                                        let v: u32 = targets[e_idx as u64];
+                                        match (v as u64) >= n_machines {
+                                            true ->
+                                                tarjan_step(
+                                                    n_machines,
+                                                    offsets,
+                                                    targets,
+                                                    disc,
+                                                    low,
+                                                    comp,
+                                                    on_st,
+                                                    tarjan_st,
+                                                    dfs_n,
+                                                    dfs_e,
+                                                    timer,
+                                                    comp_seq,
+                                                    remaining - 1u64
+                                                ),
+                                            false ->
+                                                match disc[v as u64] == 0u32 {
+                                                    true -> {
+                                                        let nt: u32 = timer +| 1u32;
+                                                        disc[v as u64] = nt;
+                                                        low[v as u64] = nt;
+                                                        on_st[v as u64] = 1u8;
+                                                        let pushed: bool8 = |dynamic_buffer|::push_in_place::<u32>(tarjan_st, v) && |dynamic_buffer|::push_in_place::<u32>(
+                                                            dfs_n,
+                                                            v
+                                                        ) && |dynamic_buffer|::push_in_place::<u32>(dfs_e, offsets[v as u64]);
+                                                        match !pushed {
+                                                            true -> TarjanState { ok: false, timer: nt, comp_seq: comp_seq },
+                                                            false ->
+                                                                tarjan_step(
+                                                                    n_machines,
+                                                                    offsets,
+                                                                    targets,
+                                                                    disc,
+                                                                    low,
+                                                                    comp,
+                                                                    on_st,
+                                                                    tarjan_st,
+                                                                    dfs_n,
+                                                                    dfs_e,
+                                                                    nt,
+                                                                    comp_seq,
+                                                                    remaining - 1u64
+                                                                )
+                                                        }
+                                                    },
+                                                    false -> {
+                                                        match on_st[v as u64] != 0u8 && disc[v as u64] < low[u as u64] {
+                                                            true -> {
+                                                                low[u as u64] = disc[v as u64];
+                                                            },
+                                                            false -> {}
+                                                        };
+                                                        tarjan_step(
+                                                            n_machines,
+                                                            offsets,
+                                                            targets,
+                                                            disc,
+                                                            low,
+                                                            comp,
+                                                            on_st,
+                                                            tarjan_st,
+                                                            dfs_n,
+                                                            dfs_e,
+                                                            timer,
+                                                            comp_seq,
+                                                            remaining - 1u64
+                                                        )
+                                                    }
+                                                }
+                                        }
+                                    },
+                                    false -> {
+                                        let next_cseq: u32 = match low[u as u64] == disc[u as u64] {
+                                            true -> {
+                                                let cid: u32 = comp_seq +| 1u32;
+                                                let tlen: u64 = |dynamic_buffer|::len::<u32>(tarjan_st);
+                                                _ = pop_scc_members(n_machines, u, cid, comp, on_st, tarjan_st, 0u64, tlen);
+                                                cid
+                                            },
+                                            false -> comp_seq
+                                        };
+                                        |dynamic_buffer|::truncate::<u32>(dfs_n, top);
+                                        |dynamic_buffer|::truncate::<u32>(dfs_e, top);
+                                        match top > 0u64 {
+                                            true -> {
+                                                let parent_ro: @[u32] = |dynamic_buffer|::as_slice::<u32>(dfs_n);
+                                                let p_idx: u64 = top - 1u64;
+                                                match p_idx < parent_ro.length {
+                                                    true -> {
+                                                        let parent: u32 = parent_ro[p_idx];
+                                                        match (parent as u64) < n_machines && low[u as u64] < low[parent as u64] {
+                                                            true -> {
+                                                                low[parent as u64] = low[u as u64];
+                                                            },
+                                                            false -> {}
+                                                        };
+                                                    },
+                                                    false -> {}
+                                                };
+                                            },
+                                            false -> {}
+                                        };
+                                        tarjan_step(
+                                            n_machines,
+                                            offsets,
+                                            targets,
+                                            disc,
+                                            low,
+                                            comp,
+                                            on_st,
+                                            tarjan_st,
+                                            dfs_n,
+                                            dfs_e,
+                                            timer,
+                                            next_cseq,
+                                            remaining - 1u64
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine has_self_loop(
+        calls: @[|cverdict|::CheckedCall],
+        slot: u32,
+        idx: u64
+    ) -> bool8
+        requires idx <= calls.length
+        reaches none
+        terminates by calls.length - idx
+    {
+        transition {
+            idx == calls.length -> false,
+            calls[idx].caller_slot == slot && calls[idx].callee_slot == slot -> true,
+            _ -> has_self_loop(calls, slot, idx + 1u64)
+        }
+    }
+
+    machine count_in_comp(
+        comp: @[u32],
+        cid: u32,
+        idx: u64,
+        acc: u64
+    ) -> u64
+        requires idx <= comp.length
+        reaches none
+        terminates by comp.length - idx
+    {
+        transition {
+            idx == comp.length -> acc,
+            comp[idx] == cid -> count_in_comp(comp, cid, idx + 1u64, acc +| 1u64),
+            _ -> count_in_comp(comp, cid, idx + 1u64, acc)
+        }
+    }
+
+    machine stamp_entries(
+        summaries: @[|sym_scratch|::MachineCrossWaveSummary],
+        calls: @[|cverdict|::CheckedCall],
+        comp: @[u32],
+        table: @mutable |cverdict|::SparseProgressCallTable,
+        slot: u64,
+        limit: u64
+    ) -> bool8
+        requires slot <= limit
+        reaches none
+        terminates by limit - slot
+    {
+        let done: bool8 = match slot == limit {
+            true -> true,
+            false -> {
+                let row: |cverdict|::ProgressCall = |cverdict|::progress_call_entry_at_table(@$table, slot);
+                let c_slot: u64 = (row.caller as u64) -| 1u64;
+                let t_slot: u64 = (row.callee as u64) -| 1u64;
+                let valid_pair: bool8 = row.caller > 0u32 && row.callee > 0u32 && c_slot < summaries.length && t_slot < summaries.length && c_slot < comp.length
+                    && t_slot < comp.length;
+                let next_comp: u32 = match valid_pair {
+                    false -> 0u32,
+                    true -> {
+                        let cid_c: u32 = comp[c_slot];
+                        let cid_t: u32 = comp[t_slot];
+                        let caller_opt_out: bool8 = summaries[c_slot].termination_kind == |mach|::TERM_SUMMARY_MAY_DIVERGE;
+                        let callee_opt_out: bool8 = summaries[t_slot].termination_kind == |mach|::TERM_SUMMARY_MAY_DIVERGE;
+                        match cid_c != 0u32 && cid_c == cid_t && !caller_opt_out && !callee_opt_out {
+                            false -> 0u32,
+                            true -> {
+                                let cyclic: bool8 = count_in_comp(comp, cid_c, 0u64, 0u64) > 1u64 || has_self_loop(calls, (c_slot & 4294967295u64) as u32, 0u64);
+                                match cyclic {
+                                    true -> cid_c,
+                                    false -> 0u32
+                                }
+                            }
+                        }
+                    }
+                };
+                _ = |cverdict|::set_progress_call_entry_table(
+                    table,
+                    slot,
+                    |cverdict|::ProgressCall { caller: row.caller, callee: row.callee, component: next_comp }
+                );
+                stamp_entries(summaries, calls, comp, table, slot + 1u64, limit)
+            }
+        };
+        done
+    }
+}
+
 public machine finish_waves_symbolic(
     program: @|lp_ir|::LoweredProgram,
     session: @mutable SymbolicDischargeSession,
@@ -1405,28 +2197,77 @@ public machine finish_waves_symbolic(
                                     }
                                 },
                                 false -> {
-                                    // 5. All waves + global Tier-1 checks clean -> seal `VERDICT_ACCEPTED`!
-                                    let accepted: |s6_verdict|::VerdictSummary = |s6_verdict|::VerdictSummary {
-                                        outcome: |s6_verdict|::VERDICT_ACCEPTED,
-                                        primary_reason: |s6_verdict|::REASON_UNSUPPORTED,
-                                        primary_machine: 0u64,
-                                        formations_count: 0u64,
-                                        violations_count: 0u64,
-                                        unproved_count: 0u64,
-                                        unestablished_count: 0u64,
-                                        conflicts_count: 0u64,
-                                        exceeded_count: 0u64
-                                    };
-                                    let sealed: bool8 = |bridge|::bridge_finish_waves(verdict, total_machines as u32, accepted);
-                                    FinishWavesOutcome {
-                                        admitted: sealed,
-                                        status: match sealed {
-                                            true -> FINISH_OK,
-                                            false -> FINISH_ERR_INCOMPLETE_WAVES
+                                    // 4b. Cross-wave termination ceiling check (`RC-S2-04`).
+                                    let term_res: GlobalUnsafeCheckResult = check_cross_wave_termination_ceilings(
+                                        |dynamic_buffer|::as_slice::<|sym_scratch|::MachineCrossWaveSummary>(@session.symbolic_scratch.cross_wave.machine_summaries),
+                                        |dynamic_buffer|::as_slice::<|cverdict|::CheckedCall>(@session.symbolic_scratch.cross_wave.calls),
+                                        0u64
+                                    );
+                                    match !term_res.ok {
+                                        true -> {
+                                            |bridge|::bridge_record_symbolic_refusal(
+                                                verdict,
+                                                |cverdict|::CHECK_REFUSAL_TERMINATION_CEILING,
+                                                term_res.failed_slot +| 1u32,
+                                                0u32,
+                                                0u32,
+                                                0u32,
+                                                |cverdict|::RefusalEvidence::Unknown
+                                            );
+                                            let summary: |s6_verdict|::VerdictSummary = |s6_verdict|::VerdictSummary {
+                                                outcome: |s6_verdict|::VERDICT_REJECTED,
+                                                primary_reason: |s6_verdict|::REASON_VIOLATION,
+                                                primary_machine: term_res.failed_slot as u64,
+                                                formations_count: 0u64,
+                                                violations_count: 1u64,
+                                                unproved_count: 0u64,
+                                                unestablished_count: 0u64,
+                                                conflicts_count: 0u64,
+                                                exceeded_count: 1u64
+                                            };
+                                            let sealed: bool8 = |bridge|::bridge_finish_waves(verdict, total_machines as u32, summary);
+                                            FinishWavesOutcome {
+                                                admitted: sealed,
+                                                status: FINISH_ERR_TERMINATION_CEILING,
+                                                refusal_kind: verdict.refusal.kind,
+                                                summary: summary,
+                                                failed_machine_slot: term_res.failed_slot
+                                            }
                                         },
-                                        refusal_kind: verdict.refusal.kind,
-                                        summary: accepted,
-                                        failed_machine_slot: 0u32
+                                        false -> {
+                                            // 4c. Stamp Tarjan SCC component IDs on `verdict.progress_calls` (`RC-S2-03`).
+                                            _ = stamp_progress_call_components(
+                                                |dynamic_buffer|::as_slice::<|sym_scratch|::MachineCrossWaveSummary>(@session.symbolic_scratch.cross_wave.machine_summaries),
+                                                |dynamic_buffer|::as_slice::<|cverdict|::CheckedCall>(@session.symbolic_scratch.cross_wave.calls),
+                                                @mutable session.call_graph_offsets,
+                                                @mutable session.call_graph_targets,
+                                                @mutable session.call_graph_cursor,
+                                                verdict
+                                            );
+                                            // 5. All waves + global Tier-1 checks clean -> seal `VERDICT_ACCEPTED`!
+                                            let accepted: |s6_verdict|::VerdictSummary = |s6_verdict|::VerdictSummary {
+                                                outcome: |s6_verdict|::VERDICT_ACCEPTED,
+                                                primary_reason: |s6_verdict|::REASON_UNSUPPORTED,
+                                                primary_machine: 0u64,
+                                                formations_count: 0u64,
+                                                violations_count: 0u64,
+                                                unproved_count: 0u64,
+                                                unestablished_count: 0u64,
+                                                conflicts_count: 0u64,
+                                                exceeded_count: 0u64
+                                            };
+                                            let sealed: bool8 = |bridge|::bridge_finish_waves(verdict, total_machines as u32, accepted);
+                                            FinishWavesOutcome {
+                                                admitted: sealed,
+                                                status: match sealed {
+                                                    true -> FINISH_OK,
+                                                    false -> FINISH_ERR_INCOMPLETE_WAVES
+                                                },
+                                                refusal_kind: verdict.refusal.kind,
+                                                summary: accepted,
+                                                failed_machine_slot: 0u32
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -1441,7 +2282,7 @@ public machine finish_waves_symbolic(
 
 // Single-wave convenience coordinator running `check_wave_symbolic` + `finish_waves_symbolic`.
 public machine check_program_symbolic(
-    program: @mutable |lp_ir|::LoweredProgram,
+    program: @|lp_ir|::LoweredProgram,
     session: @mutable SymbolicDischargeSession,
     index_expansion_terms: u64,
     policy: |mach|::MachineCheckPolicy,
@@ -1452,4 +2293,100 @@ public machine check_program_symbolic(
     let total_machines: u64 = program.machine_count as u64;
     _ = check_wave_symbolic(program, session, index_expansion_terms, 0u64, total_machines, policy, verdict);
     finish_waves_symbolic(program, session, verdict)
+}
+
+// Per-body diagnostic scanner mirroring `check_lowered::diagnose_bodies`.
+// Evaluates each currently materialized body independently in a private verdict
+// and records its `CheckRefusal` into `rows[slot]`.
+public machine diagnose_bodies_symbolic(
+    program: @|lp_ir|::LoweredProgram,
+    session: @mutable SymbolicDischargeSession,
+    index_expansion_terms: u64,
+    policy: |mach|::MachineCheckPolicy,
+    rows: @mutable [|cverdict|::CheckRefusal]
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let count: u64 = program.machine_count as u64;
+    let first: u64 = program.wave_start as u64;
+    let limit: u64 = match program.wave_end == 0u32 {
+        true -> count,
+        false -> program.wave_end as u64
+    };
+    let complete: bool8 = match index_expansion_terms == 0u64 || rows.length != count || count > program.machines.length || first > limit || limit > count {
+        true -> false,
+        false ->
+            match !|arena_work|::copy_symbolic_arena(@mutable session.work_arena, @program.wave_tables.body_props) {
+                true -> false,
+                false ->
+                    match |cverdict|::verdict_create() {
+                        |cverdict|::VerdictCreateOutcome::Failed -> false,
+                        |cverdict|::VerdictCreateOutcome::Ok { verdict as created } -> {
+                            mutable private_verdict: |cverdict|::CheckedProgramVerdict = move created;
+                            |cverdict|::init_checked_verdict(@mutable private_verdict);
+                            let prep_ok: bool8 = |bridge|::bridge_prepare_machine_unsafe_atoms(@mutable private_verdict, count) && |sym_scratch|::symbolic_check_scratch_begin_session(
+                                @mutable session.symbolic_scratch,
+                                count,
+                                index_expansion_terms
+                            ) && |bridge|::bridge_begin_wave(@mutable private_verdict, 0u64, count_wave_instructions(program, first, limit));
+                            let scanned: bool8 = match prep_ok {
+                                false -> false,
+                                true -> scan_slot(program, session, policy, rows, first, limit, @mutable private_verdict)
+                            };
+                            |cverdict|::verdict_release(move private_verdict);
+                            scanned && limit == count && (first == 0u64 || program.summarized)
+                        }
+                    }
+            }
+    };
+    complete
+
+    machine scan_slot(
+        program: @|lp_ir|::LoweredProgram,
+        session: @mutable SymbolicDischargeSession,
+        policy: |mach|::MachineCheckPolicy,
+        rows: @mutable [|cverdict|::CheckRefusal],
+        slot: u64,
+        limit: u64,
+        verdict: @mutable |cverdict|::CheckedProgramVerdict
+    ) -> bool8
+        requires slot <= limit && limit <= rows.length
+        reaches |virtual_memory|::OsPageMemory
+        terminates by limit - slot
+    {
+        let outcome: bool8 = match slot == limit {
+            true -> true,
+            false -> {
+                _ = |mach|::check_machine_symbolic(
+                    program,
+                    slot,
+                    policy,
+                    @mutable session.work_arena,
+                    @mutable session.asm_scratch,
+                    @mutable session.prepared,
+                    @mutable session.loan_scratch,
+                    @mutable session.prover_pool,
+                    @mutable session.verify_scratch,
+                    @mutable session.discharge_scratch,
+                    @mutable session.ledger_batch,
+                    @mutable session.symbolic_scratch,
+                    @mutable session.semantic_facts,
+                    @mutable session.discharged_rows,
+                    @mutable session.dfs_stack,
+                    @mutable session.fx_pool,
+                    @mutable session.gs_scratch,
+                    verdict
+                );
+                rows[slot] = verdict.refusal;
+                match verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_CAPACITY || |cverdict|::has_sparse_overflow(@$verdict) {
+                    true -> false,
+                    false -> {
+                        verdict.refusal = |cverdict|::CheckRefusal { .. };
+                        scan_slot(program, session, policy, rows, slot + 1u64, limit, verdict)
+                    }
+                }
+            }
+        };
+        outcome
+    }
 }

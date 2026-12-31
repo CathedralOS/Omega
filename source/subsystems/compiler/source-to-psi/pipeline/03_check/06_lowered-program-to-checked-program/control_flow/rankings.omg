@@ -1455,8 +1455,428 @@ public machine match_rank_values(
     outcome
 }
 
-// Normalizes one scalar term from `SymbolicPropArena` into `RankArena`, rejecting
-// non-finite carriers (floats, unknown scalar kinds) fail-closed.
+// Normalizes any finite-integer scalar term from `SymbolicPropArena` into
+// `RankArena` via an iterative post-order `DynamicBuffer` worklist, rejecting
+// non-finite carriers (floats, booleans, unbounded integers, unknown kinds)
+// fail-closed.
+machine rank_int_type_is_finite(
+    sym_arena: @|sa|::SymbolicPropArena,
+    int_type_id: u32
+) -> bool8
+    reaches none
+{
+    let lookup: |sa|::IntTypeLookup = |sa|::symbolic_arena_get_int_type(sym_arena, int_type_id);
+    lookup.found && (lookup.row.carrier == |lp_val|::INT_CARRIER_FIXED || lookup.row.carrier == |lp_val|::INT_CARRIER_ADDRESS) && lookup.row.bits > 0u16
+        && lookup.row.bits <= 128u16
+}
+
+machine rank_int_type_is_unsigned(
+    sym_arena: @|sa|::SymbolicPropArena,
+    int_type_id: u32
+) -> bool8
+    reaches none
+{
+    let lookup: |sa|::IntTypeLookup = |sa|::symbolic_arena_get_int_type(sym_arena, int_type_id);
+    lookup.found && lookup.row.sign == |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED
+}
+
+machine rank_scalar_type_is_finite_int(
+    sym_arena: @|sa|::SymbolicPropArena,
+    scalar_type_id: u32
+) -> bool8
+    reaches none
+{
+    let lookup: |sa|::ScalarTypeLookup = |sa|::symbolic_arena_get_scalar_type(sym_arena, scalar_type_id);
+    lookup.found && lookup.row.kind == |lp_val|::SCALAR_TYPE_INTEGER && (lookup.row.int_carrier == |lp_val|::INT_CARRIER_FIXED || lookup.row.int_carrier == |lp_val|::INT_CARRIER_ADDRESS)
+        && lookup.row.int_bits > 0u16 && lookup.row.int_bits <= 128u16
+}
+
+machine rank_is_single_type_int_binary(
+    kind: u8
+) -> bool8
+    reaches none
+{
+    kind == |st|::SCALAR_KIND_EXACT_ADD || kind == |st|::SCALAR_KIND_EXACT_SUBTRACT || kind == |st|::SCALAR_KIND_EXACT_MULTIPLY || kind == |st|::SCALAR_KIND_EXACT_DIVIDE
+        || kind == |st|::SCALAR_KIND_EXACT_REMAINDER || kind == |st|::SCALAR_KIND_SATURATING_ADD || kind == |st|::SCALAR_KIND_SATURATING_SUBTRACT
+        || kind == |st|::SCALAR_KIND_SATURATING_MULTIPLY || kind == |st|::SCALAR_KIND_SATURATING_DIVIDE || kind == |st|::SCALAR_KIND_SATURATING_REMAINDER
+        || kind == |st|::SCALAR_KIND_WRAPPING_ADD || kind == |st|::SCALAR_KIND_WRAPPING_SUBTRACT || kind == |st|::SCALAR_KIND_WRAPPING_MULTIPLY
+        || kind == |st|::SCALAR_KIND_WRAPPING_DIVIDE || kind == |st|::SCALAR_KIND_WRAPPING_REMAINDER || kind == |st|::SCALAR_KIND_INTEGER_BITWISE_AND
+        || kind == |st|::SCALAR_KIND_INTEGER_BITWISE_OR || kind == |st|::SCALAR_KIND_INTEGER_BITWISE_XOR
+}
+
+machine rank_is_shift_int_binary(
+    kind: u8
+) -> bool8
+    reaches none
+{
+    kind == |st|::SCALAR_KIND_WRAPPING_SHIFT_LEFT || kind == |st|::SCALAR_KIND_WRAPPING_SHIFT_RIGHT || kind == |st|::SCALAR_KIND_EXACT_SHIFT_LEFT
+        || kind == |st|::SCALAR_KIND_EXACT_SHIFT_RIGHT
+}
+
+const RANK_NORM_OP_EXPAND: u8 = 0u8;
+const RANK_NORM_OP_BUILD_UNARY: u8 = 1u8;
+const RANK_NORM_OP_BUILD_BINARY: u8 = 2u8;
+
+data RankNormFrame [copy] {
+    op_kind: u8;
+    term_id: u32;
+    rank_kind: u8;
+    binary_op: u8;
+    aux: u32;
+}
+
+machine normalize_rank_worklist_loop(
+    sym_arena: @|sa|::SymbolicPropArena,
+    rank_arena: @mutable RankArena,
+    work: @mutable |dynamic_buffer|::DynamicBuffer<RankNormFrame>,
+    results: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+    remaining: u64
+) -> bool8
+    terminates by remaining
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match work.length == 0u64 {
+        true -> true,
+        false ->
+            match remaining == 0u64 {
+                true -> false,
+                false -> {
+                    let top_idx: u64 = work.length - 1u64;
+                    let frame: RankNormFrame = |dynamic_buffer|::as_slice::<RankNormFrame>(@$work)[top_idx];
+                    |dynamic_buffer|::truncate::<RankNormFrame>(work, top_idx);
+                    let step_ok: bool8 = match {
+                        frame.op_kind == RANK_NORM_OP_EXPAND -> {
+                            let sl: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(sym_arena, frame.term_id);
+                            match sl.found {
+                                false -> false,
+                                true -> {
+                                    let n: |sa|::ScalarTermNode = sl.node;
+                                    match {
+                                        n.kind == |st|::SCALAR_KIND_INTEGER -> {
+                                            match !rank_int_type_is_finite(sym_arena, n.a) {
+                                                true -> false,
+                                                false -> {
+                                                    let pushed_id: u32 = rank_arena_push(
+                                                        rank_arena,
+                                                        RankNode {
+                                                            kind: RANK_NODE_INTEGER,
+                                                            binary_op: 0u8,
+                                                            a: n.a,
+                                                            b: 0u32,
+                                                            place_id: 0u64,
+                                                            int_value: (n.b as u64) | ((n.aux as u64) << 32u64),
+                                                            has_interval: false,
+                                                            interval: empty_descriptor_interval()
+                                                        }
+                                                    );
+                                                    pushed_id != 0u32 && |dynamic_buffer|::push_in_place::<u32>(results, pushed_id)
+                                                }
+                                            }
+                                        },
+                                        n.kind == |st|::SCALAR_KIND_WIDE_INTEGER -> {
+                                            let cl: |sa|::ScalarColdLookup = |sa|::symbolic_arena_get_scalar_cold(sym_arena, n.a);
+                                            match !cl.found || !rank_int_type_is_finite(sym_arena, cl.row.secondary_id) {
+                                                true -> false,
+                                                false -> {
+                                                    let pushed_id: u32 = rank_arena_push(
+                                                        rank_arena,
+                                                        RankNode {
+                                                            kind: RANK_NODE_INTEGER,
+                                                            binary_op: 0u8,
+                                                            a: cl.row.secondary_id,
+                                                            b: n.a,
+                                                            place_id: cl.row.primary_id,
+                                                            int_value: 0u64,
+                                                            has_interval: false,
+                                                            interval: empty_descriptor_interval()
+                                                        }
+                                                    );
+                                                    pushed_id != 0u32 && |dynamic_buffer|::push_in_place::<u32>(results, pushed_id)
+                                                }
+                                            }
+                                        },
+                                        n.kind == |st|::SCALAR_KIND_VALUE -> {
+                                            match !rank_scalar_type_is_finite_int(sym_arena, n.b) {
+                                                true -> false,
+                                                false -> {
+                                                    let pushed_id: u32 = rank_arena_push(
+                                                        rank_arena,
+                                                        RankNode {
+                                                            kind: RANK_NODE_SCALAR,
+                                                            binary_op: 0u8,
+                                                            a: n.a,
+                                                            b: n.b,
+                                                            place_id: 0u64,
+                                                            int_value: 0u64,
+                                                            has_interval: false,
+                                                            interval: empty_descriptor_interval()
+                                                        }
+                                                    );
+                                                    pushed_id != 0u32 && |dynamic_buffer|::push_in_place::<u32>(results, pushed_id)
+                                                }
+                                            }
+                                        },
+                                        n.kind == |st|::SCALAR_KIND_INTEGER_WIDEN || n.kind == |st|::SCALAR_KIND_INTEGER_EXACT_CAST -> {
+                                            let rk_kind: u8 = match n.kind == |st|::SCALAR_KIND_INTEGER_WIDEN {
+                                                true -> RANK_NODE_CAST,
+                                                false -> RANK_NODE_TRAPPING_CONVERT
+                                            };
+                                            rank_int_type_is_finite(sym_arena, n.b) && rank_int_type_is_finite(sym_arena, n.aux) && |dynamic_buffer|::push_in_place::<RankNormFrame>(
+                                                work,
+                                                RankNormFrame {
+                                                    op_kind: RANK_NORM_OP_BUILD_UNARY,
+                                                    term_id: frame.term_id,
+                                                    rank_kind: rk_kind,
+                                                    binary_op: 0u8,
+                                                    aux: n.aux
+                                                }
+                                            ) && |dynamic_buffer|::push_in_place::<RankNormFrame>(
+                                                work,
+                                                RankNormFrame {
+                                                    op_kind: RANK_NORM_OP_EXPAND,
+                                                    term_id: n.a,
+                                                    rank_kind: 0u8,
+                                                    binary_op: 0u8,
+                                                    aux: 0u32
+                                                }
+                                            )
+                                        },
+                                        n.kind == |st|::SCALAR_KIND_INTEGER_BITWISE_NOT ->
+                                            rank_int_type_is_finite(sym_arena, n.aux) && |dynamic_buffer|::push_in_place::<RankNormFrame>(
+                                                work,
+                                                RankNormFrame {
+                                                    op_kind: RANK_NORM_OP_BUILD_UNARY,
+                                                    term_id: frame.term_id,
+                                                    rank_kind: RANK_NODE_BITWISE_NOT,
+                                                    binary_op: 0u8,
+                                                    aux: n.aux
+                                                }
+                                            ) && |dynamic_buffer|::push_in_place::<RankNormFrame>(
+                                                work,
+                                                RankNormFrame {
+                                                    op_kind: RANK_NORM_OP_EXPAND,
+                                                    term_id: n.a,
+                                                    rank_kind: 0u8,
+                                                    binary_op: 0u8,
+                                                    aux: 0u32
+                                                }
+                                            ),
+                                        rank_is_single_type_int_binary(n.kind) ->
+                                            rank_int_type_is_finite(sym_arena, n.aux) && |dynamic_buffer|::push_in_place::<RankNormFrame>(
+                                                work,
+                                                RankNormFrame {
+                                                    op_kind: RANK_NORM_OP_BUILD_BINARY,
+                                                    term_id: frame.term_id,
+                                                    rank_kind: RANK_NODE_BINARY,
+                                                    binary_op: n.kind,
+                                                    aux: n.aux
+                                                }
+                                            ) && |dynamic_buffer|::push_in_place::<RankNormFrame>(
+                                                work,
+                                                RankNormFrame {
+                                                    op_kind: RANK_NORM_OP_EXPAND,
+                                                    term_id: n.b,
+                                                    rank_kind: 0u8,
+                                                    binary_op: 0u8,
+                                                    aux: 0u32
+                                                }
+                                            ) && |dynamic_buffer|::push_in_place::<RankNormFrame>(
+                                                work,
+                                                RankNormFrame {
+                                                    op_kind: RANK_NORM_OP_EXPAND,
+                                                    term_id: n.a,
+                                                    rank_kind: 0u8,
+                                                    binary_op: 0u8,
+                                                    aux: 0u32
+                                                }
+                                            ),
+                                        rank_is_shift_int_binary(n.kind) -> {
+                                            let pair_l: |sa|::IntTypePairLookup = |sa|::symbolic_arena_get_int_type_pair(sym_arena, n.aux);
+                                            pair_l.found && rank_int_type_is_finite(sym_arena, pair_l.row.value_type_id) && rank_int_type_is_finite(
+                                                sym_arena,
+                                                pair_l.row.count_type_id
+                                            ) && |dynamic_buffer|::push_in_place::<RankNormFrame>(
+                                                work,
+                                                RankNormFrame {
+                                                    op_kind: RANK_NORM_OP_BUILD_BINARY,
+                                                    term_id: frame.term_id,
+                                                    rank_kind: RANK_NODE_BINARY,
+                                                    binary_op: n.kind,
+                                                    aux: n.aux
+                                                }
+                                            ) && |dynamic_buffer|::push_in_place::<RankNormFrame>(
+                                                work,
+                                                RankNormFrame {
+                                                    op_kind: RANK_NORM_OP_EXPAND,
+                                                    term_id: n.b,
+                                                    rank_kind: 0u8,
+                                                    binary_op: 0u8,
+                                                    aux: 0u32
+                                                }
+                                            ) && |dynamic_buffer|::push_in_place::<RankNormFrame>(
+                                                work,
+                                                RankNormFrame {
+                                                    op_kind: RANK_NORM_OP_EXPAND,
+                                                    term_id: n.a,
+                                                    rank_kind: 0u8,
+                                                    binary_op: 0u8,
+                                                    aux: 0u32
+                                                }
+                                            )
+                                        },
+                                        n.kind == |st|::SCALAR_KIND_VIEW_EXTENT -> {
+                                            let cl: |sa|::ScalarColdLookup = |sa|::symbolic_arena_get_scalar_cold(sym_arena, n.a);
+                                            match !cl.found || !rank_int_type_is_finite(sym_arena, cl.row.secondary_id) {
+                                                true -> false,
+                                                false -> {
+                                                    let pushed_id: u32 = rank_arena_push(
+                                                        rank_arena,
+                                                        RankNode {
+                                                            kind: RANK_NODE_LENGTH,
+                                                            binary_op: 0u8,
+                                                            a: n.a,
+                                                            b: cl.row.secondary_id,
+                                                            place_id: cl.row.primary_id,
+                                                            int_value: 0u64,
+                                                            has_interval: false,
+                                                            interval: empty_descriptor_interval()
+                                                        }
+                                                    );
+                                                    pushed_id != 0u32 && |dynamic_buffer|::push_in_place::<u32>(results, pushed_id)
+                                                }
+                                            }
+                                        },
+                                        n.kind == |st|::SCALAR_KIND_INTEGER_FIELD -> {
+                                            let cl: |sa|::ScalarColdLookup = |sa|::symbolic_arena_get_scalar_cold(sym_arena, n.a);
+                                            match !cl.found || !rank_int_type_is_finite(sym_arena, cl.row.secondary_id) {
+                                                true -> false,
+                                                false -> {
+                                                    let pushed_id: u32 = rank_arena_push(
+                                                        rank_arena,
+                                                        RankNode {
+                                                            kind: RANK_NODE_SCALAR_FIELD,
+                                                            binary_op: 0u8,
+                                                            a: n.a,
+                                                            b: cl.row.secondary_id,
+                                                            place_id: cl.row.primary_id,
+                                                            int_value: 0u64,
+                                                            has_interval: false,
+                                                            interval: empty_descriptor_interval()
+                                                        }
+                                                    );
+                                                    pushed_id != 0u32 && |dynamic_buffer|::push_in_place::<u32>(results, pushed_id)
+                                                }
+                                            }
+                                        },
+                                        n.kind == |st|::SCALAR_KIND_STRUCTURAL_READ -> {
+                                            let cl: |sa|::ScalarColdLookup = |sa|::symbolic_arena_get_scalar_cold(sym_arena, n.a);
+                                            match !cl.found || !rank_scalar_type_is_finite_int(sym_arena, cl.row.secondary_id) {
+                                                true -> false,
+                                                false -> {
+                                                    let pushed_id: u32 = rank_arena_push(
+                                                        rank_arena,
+                                                        RankNode {
+                                                            kind: RANK_NODE_SCALAR_FIELD,
+                                                            binary_op: 0u8,
+                                                            a: n.a,
+                                                            b: cl.row.secondary_id,
+                                                            place_id: cl.row.primary_id,
+                                                            int_value: 0u64,
+                                                            has_interval: false,
+                                                            interval: empty_descriptor_interval()
+                                                        }
+                                                    );
+                                                    pushed_id != 0u32 && |dynamic_buffer|::push_in_place::<u32>(results, pushed_id)
+                                                }
+                                            }
+                                        },
+                                        n.kind == |st|::SCALAR_KIND_DECL_APP || n.kind == |st|::SCALAR_KIND_APPLICATION -> {
+                                            let cl: |sa|::ScalarColdLookup = |sa|::symbolic_arena_get_scalar_cold(sym_arena, n.a);
+                                            match !cl.found || !rank_scalar_type_is_finite_int(sym_arena, cl.row.secondary_id) {
+                                                true -> false,
+                                                false -> {
+                                                    let pushed_id: u32 = rank_arena_push(
+                                                        rank_arena,
+                                                        RankNode {
+                                                            kind: RANK_NODE_CALL,
+                                                            binary_op: 0u8,
+                                                            a: n.a,
+                                                            b: cl.row.secondary_id,
+                                                            place_id: cl.row.primary_id,
+                                                            int_value: 0u64,
+                                                            has_interval: false,
+                                                            interval: empty_descriptor_interval()
+                                                        }
+                                                    );
+                                                    pushed_id != 0u32 && |dynamic_buffer|::push_in_place::<u32>(results, pushed_id)
+                                                }
+                                            }
+                                        },
+                                        _ -> false
+                                    }
+                                }
+                            }
+                        },
+                        frame.op_kind == RANK_NORM_OP_BUILD_UNARY ->
+                            match results.length < 1u64 {
+                                true -> false,
+                                false -> {
+                                    let r_len: u64 = results.length;
+                                    let child_id: u32 = |dynamic_buffer|::as_slice::<u32>(@$results)[r_len - 1u64];
+                                    |dynamic_buffer|::truncate::<u32>(results, r_len - 1u64);
+                                    let pushed_id: u32 = rank_arena_push(
+                                        rank_arena,
+                                        RankNode {
+                                            kind: frame.rank_kind,
+                                            binary_op: 0u8,
+                                            a: child_id,
+                                            b: frame.aux,
+                                            place_id: 0u64,
+                                            int_value: 0u64,
+                                            has_interval: false,
+                                            interval: empty_descriptor_interval()
+                                        }
+                                    );
+                                    pushed_id != 0u32 && |dynamic_buffer|::push_in_place::<u32>(results, pushed_id)
+                                }
+                            },
+                        frame.op_kind == RANK_NORM_OP_BUILD_BINARY ->
+                            match results.length < 2u64 {
+                                true -> false,
+                                false -> {
+                                    let r_len: u64 = results.length;
+                                    let rslice: @[u32] = |dynamic_buffer|::as_slice::<u32>(@$results);
+                                    let left_id: u32 = rslice[r_len - 2u64];
+                                    let right_id: u32 = rslice[r_len - 1u64];
+                                    |dynamic_buffer|::truncate::<u32>(results, r_len - 2u64);
+                                    let pushed_id: u32 = rank_arena_push(
+                                        rank_arena,
+                                        RankNode {
+                                            kind: RANK_NODE_BINARY,
+                                            binary_op: frame.binary_op,
+                                            a: left_id,
+                                            b: right_id,
+                                            place_id: 0u64,
+                                            int_value: 0u64,
+                                            has_interval: false,
+                                            interval: empty_descriptor_interval()
+                                        }
+                                    );
+                                    pushed_id != 0u32 && |dynamic_buffer|::push_in_place::<u32>(results, pushed_id)
+                                }
+                            },
+                        _ -> false
+                    };
+                    match !step_ok {
+                        true -> false,
+                        false -> normalize_rank_worklist_loop(sym_arena, rank_arena, work, results, remaining - 1u64)
+                    }
+                }
+            }
+    };
+    outcome
+}
+
 public machine normalize_symbolic_rank_term(
     sym_arena: @|sa|::SymbolicPropArena,
     rank_arena: @mutable RankArena,
@@ -1464,52 +1884,41 @@ public machine normalize_symbolic_rank_term(
 ) -> u32
     reaches |virtual_memory|::OsPageMemory
 {
-    let sl: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(sym_arena, scalar_term_id);
-    let outcome: u32 = match sl.found {
-        false -> 0u32,
-        true -> {
-            let n: |sa|::ScalarTermNode = sl.node;
-            match {
-                n.kind == |st|::SCALAR_KIND_INTEGER ->
-                    rank_arena_push(
-                        rank_arena,
-                        RankNode {
-                            kind: RANK_NODE_INTEGER,
-                            binary_op: 0u8,
-                            a: n.a,
-                            b: 0u32,
-                            place_id: 0u64,
-                            int_value: (n.b as u64) | ((n.aux as u64) << 32u64),
-                            has_interval: false,
-                            interval: empty_descriptor_interval()
-                        }
-                    ),
-                n.kind == |st|::SCALAR_KIND_VALUE -> {
-                    // Reject non-finite (float / non-integer) carriers fail closed!
-                    let st_lookup: |sa|::ScalarTypeLookup = |sa|::symbolic_arena_get_scalar_type(sym_arena, n.b);
-                    let is_finite_int: bool8 = st_lookup.found && st_lookup.row.kind == |lp_val|::SCALAR_TYPE_INTEGER && (st_lookup.row.int_carrier == |lp_val|::INT_CARRIER_FIXED
-                        || st_lookup.row.int_carrier == |lp_val|::INT_CARRIER_ADDRESS) && st_lookup.row.int_bits > 0u16 && st_lookup.row.int_bits <= 128u16;
-                    match is_finite_int {
-                        false -> 0u32,
-                        true ->
-                            rank_arena_push(
-                                rank_arena,
-                                RankNode {
-                                    kind: RANK_NODE_SCALAR,
+    let outcome: u32 = match scalar_term_id == |sa|::SYMBOLIC_NONE {
+        true -> 0u32,
+        false ->
+            match |dynamic_buffer|::allocate::<RankNormFrame>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> 0u32,
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as work_init } ->
+                    match |dynamic_buffer|::allocate::<u32>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<RankNormFrame>(move work_init);
+                            0u32
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as res_init } -> {
+                            mutable work: |dynamic_buffer|::DynamicBuffer<RankNormFrame> = move work_init;
+                            mutable results: |dynamic_buffer|::DynamicBuffer<u32> = move res_init;
+                            let budget: u64 = (|sa|::symbolic_arena_scalar_len(sym_arena) *| 2u64) +| 32u64;
+                            let ok: bool8 = |dynamic_buffer|::push_in_place::<RankNormFrame>(
+                                @mutable work,
+                                RankNormFrame {
+                                    op_kind: RANK_NORM_OP_EXPAND,
+                                    term_id: scalar_term_id,
+                                    rank_kind: 0u8,
                                     binary_op: 0u8,
-                                    a: n.a,
-                                    b: n.b,
-                                    place_id: 0u64,
-                                    int_value: 0u64,
-                                    has_interval: false,
-                                    interval: empty_descriptor_interval()
+                                    aux: 0u32
                                 }
-                            )
+                            ) && normalize_rank_worklist_loop(sym_arena, rank_arena, @mutable work, @mutable results, budget);
+                            let final_id: u32 = match ok && results.length == 1u64 {
+                                true -> |dynamic_buffer|::as_slice::<u32>(@results)[0u64],
+                                false -> 0u32
+                            };
+                            |dynamic_buffer|::release::<u32>(move results);
+                            |dynamic_buffer|::release::<RankNormFrame>(move work);
+                            final_id
+                        }
                     }
-                },
-                _ -> 0u32
             }
-        }
     };
     outcome
 }
@@ -1849,32 +2258,628 @@ public machine well_founded_check(
     outcome
 }
 
-// Checks whether a rank comparison goal `target < source` (strict) or
-// `target <= source` (preserving) is proved by `edge_facts` in `tables.body_props`.
-machine rank_fact_proves_goal(
+// ---------------------------------------------------------------------------
+// Symbolic rank-descent proof engine (direct, transitive, saturating-sub
+// `(end -| next) < (end -| prev)`, positive-quotient `(n / k) < n`,
+// exact-difference `(end - next) < (end - prev)`, and unsigned shift-right).
+// Fails closed on every missing/weaker guard!
+// ---------------------------------------------------------------------------
+
+const RANK_REL_EQ: u8 = 0u8;
+const RANK_REL_LT: u8 = 1u8;
+const RANK_REL_LE: u8 = 2u8;
+const RANK_REL_NE: u8 = 3u8;
+
+const RANK_CMP_LT: u8 = 0u8;
+const RANK_CMP_EQ: u8 = 1u8;
+const RANK_CMP_GT: u8 = 2u8;
+
+data RankIntLit [copy] {
+    found: bool8;
+    is_neg: bool8;
+    mag: u64;
+}
+
+data RankBoolLit [copy] {
+    found: bool8;
+    value: bool8;
+}
+
+data RankBoolBind [copy] {
+    term_id: u32;
+    holds: bool8;
+}
+
+data RankRelRow [copy] {
+    kind: u8;
+    left_term: u32;
+    right_term: u32;
+}
+
+data RankOrderState [linear] {
+    atoms: |dynamic_buffer|::DynamicBuffer<u32>;
+    bools: |dynamic_buffer|::DynamicBuffer<RankBoolBind>;
+    rels: |dynamic_buffer|::DynamicBuffer<RankRelRow>;
+    nodes: |dynamic_buffer|::DynamicBuffer<u32>;
+    has_contradiction: bool8;
+}
+
+data RankOrderStateOutcome {
+    case Ok(state: RankOrderState);
+    case Failed;
+}
+
+machine rank_order_state_create(
+) -> RankOrderStateOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: RankOrderStateOutcome = match |dynamic_buffer|::allocate::<u32>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> RankOrderStateOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as atoms } ->
+            match |dynamic_buffer|::allocate::<RankBoolBind>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<u32>(move atoms);
+                    RankOrderStateOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as bools } ->
+                    match |dynamic_buffer|::allocate::<RankRelRow>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<RankBoolBind>(move bools);
+                            |dynamic_buffer|::release::<u32>(move atoms);
+                            RankOrderStateOutcome::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as rels } ->
+                            match |dynamic_buffer|::allocate::<u32>(0u64) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release::<RankRelRow>(move rels);
+                                    |dynamic_buffer|::release::<RankBoolBind>(move bools);
+                                    |dynamic_buffer|::release::<u32>(move atoms);
+                                    RankOrderStateOutcome::Failed
+                                },
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as nodes } ->
+                                    RankOrderStateOutcome::Ok {
+                                        state: RankOrderState {
+                                            atoms: move atoms,
+                                            bools: move bools,
+                                            rels: move rels,
+                                            nodes: move nodes,
+                                            has_contradiction: false
+                                        }
+                                    }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+machine rank_order_state_release(
+    state: RankOrderState
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let { atoms, bools, rels, nodes, has_contradiction as _ } = move state;
+    |dynamic_buffer|::release::<u32>(move nodes);
+    |dynamic_buffer|::release::<RankRelRow>(move rels);
+    |dynamic_buffer|::release::<RankBoolBind>(move bools);
+    |dynamic_buffer|::release::<u32>(move atoms);
+}
+
+machine rank_cmp_signed(
+    left_neg: bool8,
+    left_mag: u64,
+    right_neg: bool8,
+    right_mag: u64
+) -> u8
+    reaches none
+{
+    let ln: bool8 = left_neg && left_mag != 0u64;
+    let rn: bool8 = right_neg && right_mag != 0u64;
+    let outcome: u8 = match {
+        ln && !rn -> RANK_CMP_LT,
+        !ln && rn -> RANK_CMP_GT,
+        ln && rn ->
+            match {
+                left_mag > right_mag -> RANK_CMP_LT,
+                left_mag == right_mag -> RANK_CMP_EQ,
+                _ -> RANK_CMP_GT
+            },
+        _ ->
+            match {
+                left_mag < right_mag -> RANK_CMP_LT,
+                left_mag == right_mag -> RANK_CMP_EQ,
+                _ -> RANK_CMP_GT
+            }
+    };
+    outcome
+}
+
+machine rank_get_int_lit(
     arena: @|sa|::SymbolicPropArena,
-    fact_id: u32,
-    goal_id: u32,
-    target_term: u32,
-    source_term: u32,
-    strict: bool8
+    term_id: u32
+) -> RankIntLit
+    reaches none
+{
+    let sl: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, term_id);
+    let outcome: RankIntLit = match sl.found && sl.node.kind == |st|::SCALAR_KIND_INTEGER {
+        false -> RankIntLit { found: false, is_neg: false, mag: 0u64 },
+        true -> {
+            let mag: u64 = (sl.node.b as u64) | ((sl.node.aux as u64) << 32u64);
+            RankIntLit {
+                found: true,
+                is_neg: sl.node.flags != 0u16 && mag != 0u64,
+                mag: mag
+            }
+        }
+    };
+    outcome
+}
+
+machine rank_get_bool_lit(
+    arena: @|sa|::SymbolicPropArena,
+    term_id: u32
+) -> RankBoolLit
+    reaches none
+{
+    let sl: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, term_id);
+    let outcome: RankBoolLit = match sl.found && sl.node.kind == |st|::SCALAR_KIND_BOOLEAN {
+        false -> RankBoolLit { found: false, value: false },
+        true -> RankBoolLit { found: true, value: sl.node.flags != 0u16 }
+    };
+    outcome
+}
+
+machine rank_scalar_is_unsigned(
+    arena: @|sa|::SymbolicPropArena,
+    term_id: u32
 ) -> bool8
     reaches none
 {
-    let outcome: bool8 = match fact_id == goal_id {
+    let sl: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, term_id);
+    let outcome: bool8 = match sl.found {
+        false -> false,
+        true -> {
+            let n: |sa|::ScalarTermNode = sl.node;
+            match {
+                n.kind == |st|::SCALAR_KIND_VALUE -> {
+                    let tl: |sa|::ScalarTypeLookup = |sa|::symbolic_arena_get_scalar_type(arena, n.b);
+                    tl.found && tl.row.kind == |lp_val|::SCALAR_TYPE_INTEGER && tl.row.int_sign == |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED
+                },
+                n.kind == |st|::SCALAR_KIND_INTEGER -> rank_int_type_is_unsigned(arena, n.a),
+                n.kind == |st|::SCALAR_KIND_VIEW_EXTENT || n.kind == |st|::SCALAR_KIND_INTEGER_FIELD -> {
+                    let cl: |sa|::ScalarColdLookup = |sa|::symbolic_arena_get_scalar_cold(arena, n.a);
+                    cl.found && rank_int_type_is_unsigned(arena, cl.row.secondary_id)
+                },
+                n.kind == |st|::SCALAR_KIND_STRUCTURAL_READ || n.kind == |st|::SCALAR_KIND_DECL_APP || n.kind == |st|::SCALAR_KIND_APPLICATION -> {
+                    let cl: |sa|::ScalarColdLookup = |sa|::symbolic_arena_get_scalar_cold(arena, n.a);
+                    let tl: |sa|::ScalarTypeLookup = match cl.found {
+                        true -> |sa|::symbolic_arena_get_scalar_type(arena, cl.row.secondary_id),
+                        false ->
+                            |sa|::ScalarTypeLookup {
+                                found: false,
+                                row: |sa|::ScalarTypeRow {
+                                    kind: 0u8,
+                                    int_carrier: 0u8,
+                                    int_sign: 0u8,
+                                    float_format: 0u8,
+                                    int_bits: 0u16,
+                                    callable_contract_id: 0u64
+                                }
+                            }
+                    };
+                    tl.found && tl.row.kind == |lp_val|::SCALAR_TYPE_INTEGER && tl.row.int_sign == |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED
+                },
+                n.kind == |st|::SCALAR_KIND_INTEGER_WIDEN || n.kind == |st|::SCALAR_KIND_INTEGER_EXACT_CAST || n.kind == |st|::SCALAR_KIND_INTEGER_BITWISE_NOT ->
+                    rank_int_type_is_unsigned(arena, n.aux),
+                rank_is_shift_int_binary(n.kind) -> {
+                    let pl: |sa|::IntTypePairLookup = |sa|::symbolic_arena_get_int_type_pair(arena, n.aux);
+                    pl.found && rank_int_type_is_unsigned(arena, pl.row.value_type_id)
+                },
+                rank_is_single_type_int_binary(n.kind) -> rank_int_type_is_unsigned(arena, n.aux),
+                _ -> false
+            }
+        }
+    };
+    outcome
+}
+
+machine rank_u32_find(
+    items: @[u32],
+    target: u32,
+    cursor: u64
+) -> u64
+    requires cursor <= items.length
+    terminates by items.length - cursor
+    reaches none
+{
+    let outcome: u64 = match cursor >= items.length {
+        true -> items.length,
+        false ->
+            match items[cursor] == target {
+                true -> cursor,
+                false -> rank_u32_find(items, target, cursor + 1u64)
+            }
+    };
+    outcome
+}
+
+machine rank_push_unique_u32(
+    buf: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+    item: u32
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let slice: @[u32] = |dynamic_buffer|::as_slice::<u32>(@$buf);
+    let outcome: bool8 = match item == |sa|::SYMBOLIC_NONE || rank_u32_find(slice, item, 0u64) < slice.length {
+        true -> true,
+        false -> |dynamic_buffer|::push_in_place::<u32>(buf, item)
+    };
+    outcome
+}
+
+machine rank_push_rel(
+    rels: @mutable |dynamic_buffer|::DynamicBuffer<RankRelRow>,
+    nodes: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+    kind: u8,
+    left_term: u32,
+    right_term: u32
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match left_term == |sa|::SYMBOLIC_NONE || right_term == |sa|::SYMBOLIC_NONE {
         true -> true,
         false -> {
-            let fl: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, fact_id);
-            match fl.found {
+            let l_ok: bool8 = rank_push_unique_u32(nodes, left_term);
+            let r_ok: bool8 = match l_ok {
                 false -> false,
-                true ->
-                    match {
-                        fl.node.kind == |sa|::PROP_NODE_FALSEHOOD -> true,
-                        fl.node.kind == |sa|::PROP_NODE_LESS_THAN -> fl.node.a == target_term && fl.node.b == source_term,
-                        fl.node.kind == |sa|::PROP_NODE_LESS_OR_EQUAL -> !strict && fl.node.a == target_term && fl.node.b == source_term,
-                        fl.node.kind == |sa|::PROP_NODE_EQUAL ->
-                            !strict && ((fl.node.a == target_term && fl.node.b == source_term) || (fl.node.a == source_term && fl.node.b == target_term)),
-                        _ -> false
+                true -> rank_push_unique_u32(nodes, right_term)
+            };
+            match r_ok {
+                false -> false,
+                true -> |dynamic_buffer|::push_in_place::<RankRelRow>(rels, RankRelRow { kind: kind, left_term: left_term, right_term: right_term })
+            }
+        }
+    };
+    outcome
+}
+
+machine rank_bool_contains(
+    bools: @[RankBoolBind],
+    term_id: u32,
+    holds: bool8,
+    cursor: u64
+) -> bool8
+    requires cursor <= bools.length
+    terminates by bools.length - cursor
+    reaches none
+{
+    let outcome: bool8 = match cursor >= bools.length {
+        true -> false,
+        false ->
+            match bools[cursor].term_id == term_id && bools[cursor].holds == holds {
+                true -> true,
+                false -> rank_bool_contains(bools, term_id, holds, cursor + 1u64)
+            }
+    };
+    outcome
+}
+
+machine rank_push_bool_bind(
+    bools: @mutable |dynamic_buffer|::DynamicBuffer<RankBoolBind>,
+    term_id: u32,
+    holds: bool8
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let slice: @[RankBoolBind] = |dynamic_buffer|::as_slice::<RankBoolBind>(@$bools);
+    let outcome: bool8 = match term_id == |sa|::SYMBOLIC_NONE || rank_bool_contains(slice, term_id, holds, 0u64) {
+        true -> true,
+        false -> |dynamic_buffer|::push_in_place::<RankBoolBind>(bools, RankBoolBind { term_id: term_id, holds: holds })
+    };
+    outcome
+}
+
+machine rank_push_conj_members(
+    arena: @|sa|::SymbolicPropArena,
+    node: |sa|::PropositionNode,
+    stack: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+    cursor: u32
+) -> bool8
+    requires cursor <= node.b
+    terminates by node.b - cursor
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match cursor >= node.b {
+        true -> true,
+        false -> {
+            let m: |sa|::U32HandleLookup = |sa|::symbolic_arena_member_at(arena, node, cursor);
+            match m.found && |dynamic_buffer|::push_in_place::<u32>(stack, m.handle) {
+                false -> false,
+                true -> rank_push_conj_members(arena, node, stack, cursor + 1u32)
+            }
+        }
+    };
+    outcome
+}
+
+machine rank_flatten_props_loop(
+    arena: @|sa|::SymbolicPropArena,
+    stack: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+    out_atoms: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+    remaining: u64
+) -> bool8
+    terminates by remaining
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match stack.length == 0u64 {
+        true -> true,
+        false ->
+            match remaining == 0u64 {
+                true -> false,
+                false -> {
+                    let top_idx: u64 = stack.length - 1u64;
+                    let pid: u32 = |dynamic_buffer|::as_slice::<u32>(@$stack)[top_idx];
+                    |dynamic_buffer|::truncate::<u32>(stack, top_idx);
+                    let pl: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, pid);
+                    let step_ok: bool8 = match pl.found {
+                        false -> true,
+                        true ->
+                            match pl.node.kind == |sa|::PROP_NODE_CONJUNCTION {
+                                true -> rank_push_conj_members(arena, pl.node, stack, 0u32),
+                                false ->
+                                    match pl.node.kind == |sa|::PROP_NODE_TRUTH {
+                                        true -> true,
+                                        false -> rank_push_unique_u32(out_atoms, pid)
+                                    }
+                            }
+                    };
+                    match !step_ok {
+                        true -> false,
+                        false -> rank_flatten_props_loop(arena, stack, out_atoms, remaining - 1u64)
+                    }
+                }
+            }
+    };
+    outcome
+}
+
+machine rank_unwrap_math_embed(
+    arena: @|sa|::SymbolicPropArena,
+    math_id: u32
+) -> u32
+    reaches none
+{
+    let ml: |sa|::MathNodeLookup = |sa|::symbolic_arena_get_math(arena, math_id);
+    let outcome: u32 = match ml.found && ml.node.kind == |st|::MATH_KIND_EMBED {
+        true -> ml.node.a,
+        false -> |sa|::SYMBOLIC_NONE
+    };
+    outcome
+}
+
+machine rank_ingest_atoms(
+    arena: @|sa|::SymbolicPropArena,
+    cursor: u64,
+    limit: u64,
+    state: @mutable RankOrderState
+) -> bool8
+    requires cursor <= limit
+    terminates by limit - cursor
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match cursor >= limit {
+        true -> true,
+        false -> {
+            let atoms_ro: @[u32] = |dynamic_buffer|::as_slice::<u32>(@state.atoms);
+            match cursor >= atoms_ro.length {
+                true -> true,
+                false -> {
+                    let pl: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, atoms_ro[cursor]);
+                    let ok: bool8 = match pl.found {
+                        false -> true,
+                        true -> {
+                            let n: |sa|::PropositionNode = pl.node;
+                            match n.kind == |sa|::PROP_NODE_FALSEHOOD {
+                                true -> {
+                                    state.has_contradiction = true;
+                                    true
+                                },
+                                false ->
+                                    match n.kind == |sa|::PROP_NODE_EQUAL {
+                                        true -> {
+                                            let lb: RankBoolLit = rank_get_bool_lit(arena, n.a);
+                                            let rb: RankBoolLit = rank_get_bool_lit(arena, n.b);
+                                            let b_ok: bool8 = match rb.found && !lb.found {
+                                                true -> rank_push_bool_bind(@mutable state.bools, n.a, rb.value),
+                                                false ->
+                                                    match lb.found && !rb.found {
+                                                        true -> rank_push_bool_bind(@mutable state.bools, n.b, lb.value),
+                                                        false -> true
+                                                    }
+                                            };
+                                            match b_ok {
+                                                false -> false,
+                                                true -> rank_push_rel(@mutable state.rels, @mutable state.nodes, RANK_REL_EQ, n.a, n.b)
+                                            }
+                                        },
+                                        false ->
+                                            match n.kind == |sa|::PROP_NODE_LESS_THAN {
+                                                true -> {
+                                                    let rlt_ok: bool8 = rank_push_rel(@mutable state.rels, @mutable state.nodes, RANK_REL_LT, n.a, n.b);
+                                                    match rlt_ok {
+                                                        false -> false,
+                                                        true -> rank_push_rel(@mutable state.rels, @mutable state.nodes, RANK_REL_NE, n.a, n.b)
+                                                    }
+                                                },
+                                                false ->
+                                                    match n.kind == |sa|::PROP_NODE_LESS_OR_EQUAL {
+                                                        true -> rank_push_rel(@mutable state.rels, @mutable state.nodes, RANK_REL_LE, n.a, n.b),
+                                                        false ->
+                                                            match n.kind == |sa|::PROP_NODE_MATH_EQUAL {
+                                                                true -> {
+                                                                    let sa_id: u32 = rank_unwrap_math_embed(arena, n.a);
+                                                                    let sb_id: u32 = rank_unwrap_math_embed(arena, n.b);
+                                                                    match sa_id != |sa|::SYMBOLIC_NONE && sb_id != |sa|::SYMBOLIC_NONE {
+                                                                        true ->
+                                                                            rank_push_rel(@mutable state.rels, @mutable state.nodes, RANK_REL_EQ, sa_id, sb_id),
+                                                                        false -> true
+                                                                    }
+                                                                },
+                                                                false ->
+                                                                    match n.kind == |sa|::PROP_NODE_MATH_LESS_THAN {
+                                                                        true -> {
+                                                                            let sa_id: u32 = rank_unwrap_math_embed(arena, n.a);
+                                                                            let sb_id: u32 = rank_unwrap_math_embed(arena, n.b);
+                                                                            match sa_id != |sa|::SYMBOLIC_NONE && sb_id != |sa|::SYMBOLIC_NONE {
+                                                                                true -> {
+                                                                                    let mlt_ok: bool8 = rank_push_rel(
+                                                                                        @mutable state.rels,
+                                                                                        @mutable state.nodes,
+                                                                                        RANK_REL_LT,
+                                                                                        sa_id,
+                                                                                        sb_id
+                                                                                    );
+                                                                                    match mlt_ok {
+                                                                                        false -> false,
+                                                                                        true ->
+                                                                                            rank_push_rel(
+                                                                                                @mutable state.rels,
+                                                                                                @mutable state.nodes,
+                                                                                                RANK_REL_NE,
+                                                                                                sa_id,
+                                                                                                sb_id
+                                                                                            )
+                                                                                    }
+                                                                                },
+                                                                                false -> true
+                                                                            }
+                                                                        },
+                                                                        false ->
+                                                                            match n.kind == |sa|::PROP_NODE_MATH_LESS_OR_EQUAL {
+                                                                                true -> {
+                                                                                    let sa_id: u32 = rank_unwrap_math_embed(arena, n.a);
+                                                                                    let sb_id: u32 = rank_unwrap_math_embed(arena, n.b);
+                                                                                    match sa_id != |sa|::SYMBOLIC_NONE && sb_id != |sa|::SYMBOLIC_NONE {
+                                                                                        true ->
+                                                                                            rank_push_rel(
+                                                                                                @mutable state.rels,
+                                                                                                @mutable state.nodes,
+                                                                                                RANK_REL_LE,
+                                                                                                sa_id,
+                                                                                                sb_id
+                                                                                            ),
+                                                                                        false -> true
+                                                                                    }
+                                                                                },
+                                                                                false -> true
+                                                                            }
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                        }
+                    };
+                    match !ok {
+                        true -> false,
+                        false -> rank_ingest_atoms(arena, cursor + 1u64, limit, state)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine rank_close_bools_via_eq_step(
+    rels: @[RankRelRow],
+    term_id: u32,
+    holds: bool8,
+    cursor: u64,
+    bools: @mutable |dynamic_buffer|::DynamicBuffer<RankBoolBind>
+) -> bool8
+    requires cursor <= rels.length
+    terminates by rels.length - cursor
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match cursor >= rels.length {
+        true -> true,
+        false -> {
+            let row: RankRelRow = rels[cursor];
+            let ok: bool8 = match row.kind == RANK_REL_EQ && row.left_term == term_id {
+                true -> rank_push_bool_bind(bools, row.right_term, holds),
+                false ->
+                    match row.kind == RANK_REL_EQ && row.right_term == term_id {
+                        true -> rank_push_bool_bind(bools, row.left_term, holds),
+                        false -> true
+                    }
+            };
+            match !ok {
+                true -> false,
+                false -> rank_close_bools_via_eq_step(rels, term_id, holds, cursor + 1u64, bools)
+            }
+        }
+    };
+    outcome
+}
+
+machine rank_close_bools_pass(
+    arena: @|sa|::SymbolicPropArena,
+    rels: @[RankRelRow],
+    cursor: u64,
+    limit: u64,
+    bools: @mutable |dynamic_buffer|::DynamicBuffer<RankBoolBind>
+) -> bool8
+    requires cursor <= limit
+    terminates by limit - cursor
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match cursor >= limit {
+        true -> true,
+        false -> {
+            let b_slice: @[RankBoolBind] = |dynamic_buffer|::as_slice::<RankBoolBind>(@$bools);
+            match cursor >= b_slice.length {
+                true -> true,
+                false -> {
+                    let b: RankBoolBind = b_slice[cursor];
+                    let eq_ok: bool8 = rank_close_bools_via_eq_step(rels, b.term_id, b.holds, 0u64, bools);
+                    let sl: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, b.term_id);
+                    let not_ok: bool8 = match eq_ok && sl.found && sl.node.kind == |st|::SCALAR_KIND_BOOLEAN_NOT {
+                        true -> rank_push_bool_bind(bools, sl.node.a, !b.holds),
+                        false -> eq_ok
+                    };
+                    match !not_ok {
+                        true -> false,
+                        false -> rank_close_bools_pass(arena, rels, cursor + 1u64, limit, bools)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine rank_close_bools(
+    arena: @|sa|::SymbolicPropArena,
+    rels: @[RankRelRow],
+    bools: @mutable |dynamic_buffer|::DynamicBuffer<RankBoolBind>,
+    passes: u64
+) -> bool8
+    terminates by passes
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match passes == 0u64 {
+        true -> true,
+        false -> {
+            let before_len: u64 = bools.length;
+            let ok: bool8 = rank_close_bools_pass(arena, rels, 0u64, before_len, bools);
+            match !ok {
+                true -> false,
+                false ->
+                    match bools.length == before_len {
+                        true -> true,
+                        false -> rank_close_bools(arena, rels, bools, passes - 1u64)
                     }
             }
         }
@@ -1882,28 +2887,2049 @@ machine rank_fact_proves_goal(
     outcome
 }
 
-machine rank_facts_slice_proves(
+machine rank_ingest_bools_into_rels(
+    arena: @|sa|::SymbolicPropArena,
+    cursor: u64,
+    limit: u64,
+    state: @mutable RankOrderState
+) -> bool8
+    requires cursor <= limit
+    terminates by limit - cursor
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match cursor >= limit {
+        true -> true,
+        false -> {
+            let b_slice: @[RankBoolBind] = |dynamic_buffer|::as_slice::<RankBoolBind>(@state.bools);
+            match cursor >= b_slice.length {
+                true -> true,
+                false -> {
+                    let b: RankBoolBind = b_slice[cursor];
+                    let sl: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, b.term_id);
+                    let ok: bool8 = match sl.found {
+                        false -> true,
+                        true -> {
+                            let n: |sa|::ScalarTermNode = sl.node;
+                            match n.kind == |st|::SCALAR_KIND_INTEGER_EQUAL {
+                                true ->
+                                    match b.holds {
+                                        true -> rank_push_rel(@mutable state.rels, @mutable state.nodes, RANK_REL_EQ, n.a, n.b),
+                                        false -> {
+                                            let ne_ok: bool8 = rank_push_rel(@mutable state.rels, @mutable state.nodes, RANK_REL_NE, n.a, n.b);
+                                            let la: RankIntLit = rank_get_int_lit(arena, n.a);
+                                            let lb: RankIntLit = rank_get_int_lit(arena, n.b);
+                                            match !ne_ok {
+                                                true -> false,
+                                                false ->
+                                                    match lb.found && !lb.is_neg && lb.mag == 0u64 && rank_scalar_is_unsigned(arena, n.a) {
+                                                        true -> rank_push_rel(@mutable state.rels, @mutable state.nodes, RANK_REL_LT, n.b, n.a),
+                                                        false ->
+                                                            match la.found && !la.is_neg && la.mag == 0u64 && rank_scalar_is_unsigned(arena, n.b) {
+                                                                true -> rank_push_rel(@mutable state.rels, @mutable state.nodes, RANK_REL_LT, n.a, n.b),
+                                                                false -> true
+                                                            }
+                                                    }
+                                            }
+                                        }
+                                    },
+                                false ->
+                                    match n.kind == |st|::SCALAR_KIND_INTEGER_LESS_THAN {
+                                        true ->
+                                            match b.holds {
+                                                true -> {
+                                                    let blt_ok: bool8 = rank_push_rel(@mutable state.rels, @mutable state.nodes, RANK_REL_LT, n.a, n.b);
+                                                    match blt_ok {
+                                                        false -> false,
+                                                        true -> rank_push_rel(@mutable state.rels, @mutable state.nodes, RANK_REL_NE, n.a, n.b)
+                                                    }
+                                                },
+                                                false -> rank_push_rel(@mutable state.rels, @mutable state.nodes, RANK_REL_LE, n.b, n.a)
+                                            },
+                                        false ->
+                                            match n.kind == |st|::SCALAR_KIND_INTEGER_LESS_OR_EQUAL {
+                                                true ->
+                                                    match b.holds {
+                                                        true -> rank_push_rel(@mutable state.rels, @mutable state.nodes, RANK_REL_LE, n.a, n.b),
+                                                        false -> {
+                                                            let ngt_ok: bool8 = rank_push_rel(@mutable state.rels, @mutable state.nodes, RANK_REL_LT, n.b, n.a);
+                                                            match ngt_ok {
+                                                                false -> false,
+                                                                true -> rank_push_rel(@mutable state.rels, @mutable state.nodes, RANK_REL_NE, n.b, n.a)
+                                                            }
+                                                        }
+                                                    },
+                                                false -> true
+                                            }
+                                    }
+                            }
+                        }
+                    };
+                    match !ok {
+                        true -> false,
+                        false -> rank_ingest_bools_into_rels(arena, cursor + 1u64, limit, state)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine rank_ingest_structural_edges(
+    arena: @|sa|::SymbolicPropArena,
+    cursor: u64,
+    limit: u64,
+    state: @mutable RankOrderState
+) -> bool8
+    requires cursor <= limit
+    terminates by limit - cursor
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match cursor >= limit {
+        true -> true,
+        false -> {
+            let n_slice: @[u32] = |dynamic_buffer|::as_slice::<u32>(@state.nodes);
+            match cursor >= n_slice.length {
+                true -> true,
+                false -> {
+                    let term_id: u32 = n_slice[cursor];
+                    let sl: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, term_id);
+                    let ok: bool8 = match sl.found {
+                        false -> true,
+                        true -> {
+                            let n: |sa|::ScalarTermNode = sl.node;
+                            match n.kind == |st|::SCALAR_KIND_EXACT_ADD {
+                                true -> {
+                                    let lb: RankIntLit = rank_get_int_lit(arena, n.b);
+                                    let la: RankIntLit = rank_get_int_lit(arena, n.a);
+                                    match lb.found && !lb.is_neg && lb.mag > 0u64 {
+                                        true -> rank_push_rel(@mutable state.rels, @mutable state.nodes, RANK_REL_LT, n.a, term_id),
+                                        false ->
+                                            match lb.found && !lb.is_neg && lb.mag == 0u64 {
+                                                true -> rank_push_rel(@mutable state.rels, @mutable state.nodes, RANK_REL_EQ, n.a, term_id),
+                                                false ->
+                                                    match la.found && !la.is_neg && la.mag > 0u64 {
+                                                        true -> rank_push_rel(@mutable state.rels, @mutable state.nodes, RANK_REL_LT, n.b, term_id),
+                                                        false ->
+                                                            match la.found && !la.is_neg && la.mag == 0u64 {
+                                                                true -> rank_push_rel(@mutable state.rels, @mutable state.nodes, RANK_REL_EQ, n.b, term_id),
+                                                                false -> true
+                                                            }
+                                                    }
+                                            }
+                                    }
+                                },
+                                false ->
+                                    match n.kind == |st|::SCALAR_KIND_EXACT_SUBTRACT {
+                                        true -> {
+                                            let lb: RankIntLit = rank_get_int_lit(arena, n.b);
+                                            match lb.found && !lb.is_neg && lb.mag > 0u64 {
+                                                true -> rank_push_rel(@mutable state.rels, @mutable state.nodes, RANK_REL_LT, term_id, n.a),
+                                                false ->
+                                                    match lb.found && !lb.is_neg && lb.mag == 0u64 {
+                                                        true -> rank_push_rel(@mutable state.rels, @mutable state.nodes, RANK_REL_EQ, term_id, n.a),
+                                                        false -> true
+                                                    }
+                                            }
+                                        },
+                                        false -> true
+                                    }
+                            }
+                        }
+                    };
+                    match !ok {
+                        true -> false,
+                        false -> rank_ingest_structural_edges(arena, cursor + 1u64, limit, state)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine populate_rank_order_state(
     arena: @|sa|::SymbolicPropArena,
     facts: @[u32],
-    goal_id: u32,
     target_term: u32,
     source_term: u32,
-    strict: bool8,
-    cursor: u64
+    stk: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+    state: @mutable RankOrderState
 ) -> bool8
-    requires cursor <= facts.length
-    terminates by facts.length - cursor
-    reaches none
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: bool8 = match cursor >= facts.length {
-        true -> false,
-        false ->
-            match rank_fact_proves_goal(arena, facts[cursor], goal_id, target_term, source_term, strict) {
-                true -> true,
-                false -> rank_facts_slice_proves(arena, facts, goal_id, target_term, source_term, strict, cursor + 1u64)
+    let budget: u64 = (|sa|::symbolic_arena_prop_len(arena) *| 2u64) +| (facts.length *| 2u64) +| 32u64;
+    let ok_ext: bool8 = |dynamic_buffer|::extend_from_slice_in_place::<u32>(stk, facts);
+    let ok_flat: bool8 = match ok_ext {
+        false -> false,
+        true -> rank_flatten_props_loop(arena, stk, @mutable state.atoms, budget)
+    };
+    let ok_t: bool8 = match ok_flat {
+        false -> false,
+        true -> rank_push_unique_u32(@mutable state.nodes, target_term)
+    };
+    let ok_s: bool8 = match ok_t {
+        false -> false,
+        true -> rank_push_unique_u32(@mutable state.nodes, source_term)
+    };
+    let atoms_len: u64 = state.atoms.length;
+    let ok_atoms: bool8 = match ok_s {
+        false -> false,
+        true -> rank_ingest_atoms(arena, 0u64, atoms_len, state)
+    };
+    let ok_close: bool8 = match ok_atoms {
+        false -> false,
+        true -> rank_close_bools(arena, |dynamic_buffer|::as_slice::<RankRelRow>(@state.rels), @mutable state.bools, 8u64)
+    };
+    let bools_len: u64 = state.bools.length;
+    let ok_bools: bool8 = match ok_close {
+        false -> false,
+        true -> rank_ingest_bools_into_rels(arena, 0u64, bools_len, state)
+    };
+    let nodes_len: u64 = state.nodes.length;
+    let ok_ing: bool8 = match ok_bools {
+        false -> false,
+        true -> rank_ingest_structural_edges(arena, 0u64, nodes_len, state)
+    };
+    ok_ing
+}
+
+machine rank_build_order_state(
+    arena: @|sa|::SymbolicPropArena,
+    facts: @[u32],
+    target_term: u32,
+    source_term: u32
+) -> RankOrderStateOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: RankOrderStateOutcome = match rank_order_state_create() {
+        RankOrderStateOutcome::Failed -> RankOrderStateOutcome::Failed,
+        RankOrderStateOutcome::Ok { state as st_init } ->
+            match |dynamic_buffer|::allocate::<u32>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    rank_order_state_release(move st_init);
+                    RankOrderStateOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as stk_init } -> {
+                    mutable state: RankOrderState = move st_init;
+                    mutable stk: |dynamic_buffer|::DynamicBuffer<u32> = move stk_init;
+                    let ok_ing: bool8 = populate_rank_order_state(arena, facts, target_term, source_term, @mutable stk, @mutable state);
+                    |dynamic_buffer|::release::<u32>(move stk);
+                    match !ok_ing {
+                        true -> {
+                            rank_order_state_release(move state);
+                            RankOrderStateOutcome::Failed
+                        },
+                        false -> RankOrderStateOutcome::Ok { state: move state }
+                    }
+                }
             }
     };
     outcome
+}
+
+machine rank_relax_eq_step(
+    nodes: @[u32],
+    rels: @[RankRelRow],
+    cursor: u64,
+    vis: @mutable [u8],
+    changed: bool8
+) -> bool8
+    requires cursor <= rels.length && nodes.length <= vis.length
+    terminates by rels.length - cursor
+    reaches none
+{
+    let outcome: bool8 = match cursor >= rels.length {
+        true -> changed,
+        false -> {
+            let r: RankRelRow = rels[cursor];
+            let next_changed: bool8 = match r.kind == RANK_REL_EQ {
+                false -> changed,
+                true -> {
+                    let li: u64 = rank_u32_find(nodes, r.left_term, 0u64);
+                    let ri: u64 = rank_u32_find(nodes, r.right_term, 0u64);
+                    match li < nodes.length && ri < nodes.length {
+                        false -> changed,
+                        true ->
+                            match vis[li] != 0u8 && vis[ri] == 0u8 {
+                                true -> {
+                                    vis[ri] = 1u8;
+                                    true
+                                },
+                                false ->
+                                    match vis[ri] != 0u8 && vis[li] == 0u8 {
+                                        true -> {
+                                            vis[li] = 1u8;
+                                            true
+                                        },
+                                        false -> changed
+                                    }
+                            }
+                    }
+                }
+            };
+            rank_relax_eq_step(nodes, rels, cursor + 1u64, vis, next_changed)
+        }
+    };
+    outcome
+}
+
+machine rank_relax_eq_loop(
+    nodes: @[u32],
+    rels: @[RankRelRow],
+    vis: @mutable [u8],
+    remaining: u64
+) -> bool8
+    requires nodes.length <= vis.length
+    terminates by remaining
+    reaches none
+{
+    let outcome: bool8 = match remaining == 0u64 {
+        true -> true,
+        false ->
+            match rank_relax_eq_step(nodes, rels, 0u64, vis, false) {
+                false -> true,
+                true -> rank_relax_eq_loop(nodes, rels, vis, remaining - 1u64)
+            }
+    };
+    outcome
+}
+
+machine rank_terms_equiv(
+    arena: @|sa|::SymbolicPropArena,
+    state: @RankOrderState,
+    left_term: u32,
+    right_term: u32
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let li: RankIntLit = rank_get_int_lit(arena, left_term);
+    let ri: RankIntLit = rank_get_int_lit(arena, right_term);
+    let outcome: bool8 = match left_term == right_term {
+        true -> true,
+        false ->
+            match li.found && ri.found {
+                true -> rank_cmp_signed(li.is_neg, li.mag, ri.is_neg, ri.mag) == RANK_CMP_EQ,
+                false -> {
+                    let nodes: @[u32] = |dynamic_buffer|::as_slice::<u32>(@state.nodes);
+                    let rels: @[RankRelRow] = |dynamic_buffer|::as_slice::<RankRelRow>(@state.rels);
+                    let l_idx: u64 = rank_u32_find(nodes, left_term, 0u64);
+                    let r_idx: u64 = rank_u32_find(nodes, right_term, 0u64);
+                    match l_idx >= nodes.length || r_idx >= nodes.length {
+                        true -> false,
+                        false ->
+                            match |dynamic_buffer|::allocate_zeroed::<u8>(nodes.length) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> false,
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as vis_init } -> {
+                                    mutable vis: |dynamic_buffer|::DynamicBuffer<u8> = move vis_init;
+                                    let vis_mut: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable vis);
+                                    vis_mut[l_idx] = 1u8;
+                                    _ = rank_relax_eq_loop(nodes, rels, vis_mut, nodes.length +| 2u64);
+                                    let eq_ok: bool8 = vis_mut[r_idx] != 0u8;
+                                    |dynamic_buffer|::release::<u8>(move vis);
+                                    eq_ok
+                                }
+                            }
+                    }
+                }
+            }
+    };
+    outcome
+}
+
+machine rank_collect_equiv_class(
+    state: @RankOrderState,
+    seed_term: u32,
+    out_terms: @mutable |dynamic_buffer|::DynamicBuffer<u32>
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let nodes: @[u32] = |dynamic_buffer|::as_slice::<u32>(@state.nodes);
+    let rels: @[RankRelRow] = |dynamic_buffer|::as_slice::<RankRelRow>(@state.rels);
+    let seed_idx: u64 = rank_u32_find(nodes, seed_term, 0u64);
+    let outcome: bool8 = match seed_idx >= nodes.length {
+        true -> rank_push_unique_u32(out_terms, seed_term),
+        false ->
+            match |dynamic_buffer|::allocate_zeroed::<u8>(nodes.length) {
+                |dynamic_buffer|::CreateOutcome::Failed -> false,
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as vis_init } -> {
+                    mutable vis: |dynamic_buffer|::DynamicBuffer<u8> = move vis_init;
+                    let vis_mut: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable vis);
+                    vis_mut[seed_idx] = 1u8;
+                    _ = rank_relax_eq_loop(nodes, rels, vis_mut, nodes.length +| 2u64);
+                    let collected: bool8 = collect_marked(nodes, |dynamic_buffer|::as_slice::<u8>(@vis), 0u64, out_terms);
+                    |dynamic_buffer|::release::<u8>(move vis);
+                    collected
+                }
+            }
+    };
+    outcome
+
+    machine collect_marked(
+        nodes: @[u32],
+        vis: @[u8],
+        cursor: u64,
+        out_terms: @mutable |dynamic_buffer|::DynamicBuffer<u32>
+    ) -> bool8
+        requires cursor <= nodes.length
+        terminates by nodes.length - cursor
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let ok: bool8 = match cursor >= nodes.length {
+            true -> true,
+            false -> {
+                let keep: bool8 = cursor < vis.length && vis[cursor] != 0u8;
+                let pushed: bool8 = match keep {
+                    false -> true,
+                    true -> rank_push_unique_u32(out_terms, nodes[cursor])
+                };
+                match !pushed {
+                    true -> false,
+                    false -> collect_marked(nodes, vis, cursor + 1u64, out_terms)
+                }
+            }
+        };
+        ok
+    }
+}
+
+machine rank_relax_order_step(
+    nodes: @[u32],
+    rels: @[RankRelRow],
+    cursor: u64,
+    reach: @mutable [u8],
+    changed: bool8
+) -> bool8
+    requires cursor <= rels.length && nodes.length <= reach.length
+    terminates by rels.length - cursor
+    reaches none
+{
+    let outcome: bool8 = match cursor >= rels.length {
+        true -> changed,
+        false -> {
+            let r: RankRelRow = rels[cursor];
+            let li: u64 = rank_u32_find(nodes, r.left_term, 0u64);
+            let ri: u64 = rank_u32_find(nodes, r.right_term, 0u64);
+            let next_changed: bool8 = match li < nodes.length && ri < nodes.length {
+                false -> changed,
+                true -> {
+                    let lr: u8 = reach[li];
+                    let rr: u8 = reach[ri];
+                    match r.kind == RANK_REL_EQ {
+                        true -> {
+                            let c1: bool8 = match lr > rr {
+                                true -> {
+                                    reach[ri] = lr;
+                                    true
+                                },
+                                false -> changed
+                            };
+                            match rr > lr {
+                                true -> {
+                                    reach[li] = rr;
+                                    true
+                                },
+                                false -> c1
+                            }
+                        },
+                        false ->
+                            match r.kind == RANK_REL_LE {
+                                true ->
+                                    match lr > rr {
+                                        true -> {
+                                            reach[ri] = lr;
+                                            true
+                                        },
+                                        false -> changed
+                                    },
+                                false ->
+                                    match r.kind == RANK_REL_LT && lr > 0u8 && rr < 2u8 {
+                                        true -> {
+                                            reach[ri] = 2u8;
+                                            true
+                                        },
+                                        false -> changed
+                                    }
+                            }
+                    }
+                }
+            };
+            rank_relax_order_step(nodes, rels, cursor + 1u64, reach, next_changed)
+        }
+    };
+    outcome
+}
+
+machine rank_relax_const_inner(
+    arena: @|sa|::SymbolicPropArena,
+    nodes: @[u32],
+    src_lit: RankIntLit,
+    src_reach: u8,
+    dst_cursor: u64,
+    reach: @mutable [u8],
+    changed: bool8
+) -> bool8
+    requires dst_cursor <= nodes.length && nodes.length <= reach.length
+    terminates by nodes.length - dst_cursor
+    reaches none
+{
+    let outcome: bool8 = match dst_cursor >= nodes.length {
+        true -> changed,
+        false -> {
+            let dst_term: u32 = nodes[dst_cursor];
+            let dst_lit: RankIntLit = rank_get_int_lit(arena, dst_term);
+            let next_changed: bool8 = match dst_lit.found {
+                true -> {
+                    let cmp: u8 = rank_cmp_signed(src_lit.is_neg, src_lit.mag, dst_lit.is_neg, dst_lit.mag);
+                    let lvl: u8 = match cmp == RANK_CMP_LT {
+                        true -> 2u8,
+                        false ->
+                            match cmp == RANK_CMP_EQ {
+                                true -> src_reach,
+                                false -> 0u8
+                            }
+                    };
+                    match lvl > reach[dst_cursor] {
+                        true -> {
+                            reach[dst_cursor] = lvl;
+                            true
+                        },
+                        false -> changed
+                    }
+                },
+                false ->
+                    match !src_lit.is_neg && src_lit.mag == 0u64 && rank_scalar_is_unsigned(arena, dst_term) && src_reach > reach[dst_cursor] {
+                        true -> {
+                            reach[dst_cursor] = src_reach;
+                            true
+                        },
+                        false -> changed
+                    }
+            };
+            rank_relax_const_inner(arena, nodes, src_lit, src_reach, dst_cursor + 1u64, reach, next_changed)
+        }
+    };
+    outcome
+}
+
+machine rank_relax_const_step(
+    arena: @|sa|::SymbolicPropArena,
+    nodes: @[u32],
+    src_cursor: u64,
+    reach: @mutable [u8],
+    changed: bool8
+) -> bool8
+    requires src_cursor <= nodes.length && nodes.length <= reach.length
+    terminates by nodes.length - src_cursor
+    reaches none
+{
+    let outcome: bool8 = match src_cursor >= nodes.length {
+        true -> changed,
+        false -> {
+            let sr: u8 = reach[src_cursor];
+            let next_changed: bool8 = match sr == 0u8 {
+                true -> changed,
+                false -> {
+                    let slit: RankIntLit = rank_get_int_lit(arena, nodes[src_cursor]);
+                    match !slit.found {
+                        true -> changed,
+                        false -> rank_relax_const_inner(arena, nodes, slit, sr, 0u64, reach, changed)
+                    }
+                }
+            };
+            rank_relax_const_step(arena, nodes, src_cursor + 1u64, reach, next_changed)
+        }
+    };
+    outcome
+}
+
+machine rank_relax_order_loop(
+    arena: @|sa|::SymbolicPropArena,
+    nodes: @[u32],
+    rels: @[RankRelRow],
+    reach: @mutable [u8],
+    remaining: u64
+) -> bool8
+    requires nodes.length <= reach.length
+    terminates by remaining
+    reaches none
+{
+    let outcome: bool8 = match remaining == 0u64 {
+        true -> true,
+        false -> {
+            let c1: bool8 = rank_relax_order_step(nodes, rels, 0u64, reach, false);
+            let c2: bool8 = rank_relax_const_step(arena, nodes, 0u64, reach, c1);
+            match c2 {
+                false -> true,
+                true -> rank_relax_order_loop(arena, nodes, rels, reach, remaining - 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+machine rank_state_has_ne(
+    arena: @|sa|::SymbolicPropArena,
+    state: @RankOrderState,
+    left_term: u32,
+    right_term: u32,
+    cursor: u64
+) -> bool8
+    requires cursor <= state.rels.length
+    terminates by state.rels.length - cursor
+    reaches |virtual_memory|::OsPageMemory
+{
+    let rels: @[RankRelRow] = |dynamic_buffer|::as_slice::<RankRelRow>(@state.rels);
+    let outcome: bool8 = match cursor >= rels.length {
+        true -> false,
+        false -> {
+            let r: RankRelRow = rels[cursor];
+            let hit: bool8 = r.kind == RANK_REL_NE && ((rank_terms_equiv(arena, state, r.left_term, left_term) && rank_terms_equiv(
+                arena,
+                state,
+                r.right_term,
+                right_term
+            )) || (rank_terms_equiv(arena, state, r.left_term, right_term) && rank_terms_equiv(arena, state, r.right_term, left_term)));
+            match hit {
+                true -> true,
+                false -> rank_state_has_ne(arena, state, left_term, right_term, cursor + 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+machine rank_prove_order(
+    arena: @|sa|::SymbolicPropArena,
+    state: @RankOrderState,
+    left_term: u32,
+    right_term: u32,
+    strict: bool8
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let li: RankIntLit = rank_get_int_lit(arena, left_term);
+    let ri: RankIntLit = rank_get_int_lit(arena, right_term);
+    let direct: u8 = match left_term == right_term {
+        true -> 1u8,
+        false ->
+            match li.found && ri.found {
+                true -> {
+                    let cmp: u8 = rank_cmp_signed(li.is_neg, li.mag, ri.is_neg, ri.mag);
+                    match cmp == RANK_CMP_LT {
+                        true -> 2u8,
+                        false ->
+                            match cmp == RANK_CMP_EQ {
+                                true -> 1u8,
+                                false -> 0u8
+                            }
+                    }
+                },
+                false -> 0u8
+            }
+    };
+    let lvl: u8 = match direct == 2u8 || (!strict && direct >= 1u8) {
+        true -> direct,
+        false ->
+            match |dynamic_buffer|::allocate::<u32>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> direct,
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as nodes_init } -> {
+                    mutable ext_nodes: |dynamic_buffer|::DynamicBuffer<u32> = move nodes_init;
+                    let c0: bool8 = |dynamic_buffer|::extend_from_slice_in_place::<u32>(@mutable ext_nodes, |dynamic_buffer|::as_slice::<u32>(@state.nodes));
+                    let c1: bool8 = match c0 {
+                        false -> false,
+                        true -> rank_push_unique_u32(@mutable ext_nodes, left_term)
+                    };
+                    let ok_copy: bool8 = match c1 {
+                        false -> false,
+                        true -> rank_push_unique_u32(@mutable ext_nodes, right_term)
+                    };
+                    let computed: u8 = match !ok_copy {
+                        true -> direct,
+                        false ->
+                            match |dynamic_buffer|::allocate_zeroed::<u8>(ext_nodes.length) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> direct,
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as reach_init } -> {
+                                    mutable reach_buf: |dynamic_buffer|::DynamicBuffer<u8> = move reach_init;
+                                    let nodes_ro: @[u32] = |dynamic_buffer|::as_slice::<u32>(@ext_nodes);
+                                    let rels_ro: @[RankRelRow] = |dynamic_buffer|::as_slice::<RankRelRow>(@state.rels);
+                                    let reach_mut: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable reach_buf);
+                                    let l_idx: u64 = rank_u32_find(nodes_ro, left_term, 0u64);
+                                    let r_idx: u64 = rank_u32_find(nodes_ro, right_term, 0u64);
+                                    let got: u8 = match l_idx < nodes_ro.length && r_idx < nodes_ro.length {
+                                        false -> direct,
+                                        true -> {
+                                            reach_mut[l_idx] = 1u8;
+                                            _ = rank_relax_order_loop(arena, nodes_ro, rels_ro, reach_mut, nodes_ro.length +| 2u64);
+                                            match reach_mut[r_idx] > direct {
+                                                true -> reach_mut[r_idx],
+                                                false -> direct
+                                            }
+                                        }
+                                    };
+                                    |dynamic_buffer|::release::<u8>(move reach_buf);
+                                    got
+                                }
+                            }
+                    };
+                    |dynamic_buffer|::release::<u32>(move ext_nodes);
+                    computed
+                }
+            }
+    };
+    let outcome: bool8 = match strict {
+        false -> lvl >= 1u8,
+        true -> lvl == 2u8 || (lvl == 1u8 && rank_state_has_ne(arena, state, left_term, right_term, 0u64))
+    };
+    outcome
+}
+
+// Proves `term >= min_const` (non-negative constant) from `state`, handling literals,
+// `K <= term` with `K >= min_const`, `K < term` with `K + 1 >= min_const`, and
+// unsigned `term != 0` when `min_const <= 1`.
+machine rank_prove_at_least_const(
+    arena: @|sa|::SymbolicPropArena,
+    state: @RankOrderState,
+    term_id: u32,
+    min_const: u64
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let self_lit: RankIntLit = rank_get_int_lit(arena, term_id);
+    let outcome: bool8 = match {
+        min_const == 0u64 && rank_scalar_is_unsigned(arena, term_id) -> true,
+        self_lit.found && !self_lit.is_neg && self_lit.mag >= min_const -> true,
+        _ -> scan_const_lower_bound(arena, state, term_id, min_const, 0u64)
+    };
+    outcome
+
+    machine scan_const_lower_bound(
+        arena: @|sa|::SymbolicPropArena,
+        state: @RankOrderState,
+        term_id: u32,
+        min_const: u64,
+        cursor: u64
+    ) -> bool8
+        requires cursor <= state.nodes.length
+        terminates by state.nodes.length - cursor
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let nodes: @[u32] = |dynamic_buffer|::as_slice::<u32>(@state.nodes);
+        let found: bool8 = match cursor >= nodes.length {
+            true -> false,
+            false -> {
+                let c_term: u32 = nodes[cursor];
+                let clit: RankIntLit = rank_get_int_lit(arena, c_term);
+                let hit: bool8 = match !clit.found || clit.is_neg {
+                    true -> false,
+                    false ->
+                        (clit.mag >= min_const && rank_prove_order(arena, state, c_term, term_id, false)) || (min_const > 0u64 && clit.mag >= min_const - 1u64
+                            && rank_prove_order(arena, state, c_term, term_id, true)) || (min_const == 1u64 && clit.mag == 0u64 && rank_scalar_is_unsigned(
+                            arena,
+                            term_id
+                        ) && rank_state_has_ne(arena, state, term_id, c_term, 0u64))
+                };
+                match hit {
+                    true -> true,
+                    false -> scan_const_lower_bound(arena, state, term_id, min_const, cursor + 1u64)
+                }
+            }
+        };
+        found
+    }
+}
+
+// Checks algebraic finite-integer descent rules on a single `(t_term, s_term)` pair
+// from the equivalence classes of `(target_term, source_term)`:
+// 1. Saturating-subtraction descent (`#32`): `(end -| next) < (end -| prev)` given
+//    unsigned type, `equiv(t_end, s_end)`, `prev < end`, and `prev < next`
+//    (preserving `<=` given `prev <= next`).
+// 2. Positive-quotient descent (`#33`): `(n / k) < n` given `equiv(n, s_term)`,
+//    `n >= 1` (`0 < n` or unsigned `n != 0`), and `k >= 2` (preserving `<=` given
+//    `n >= 0` and `k >= 1`).
+// 3. Exact-subtraction / bounded-distance descent (`#26/#27/#31`):
+//    `(end - next) < (end - prev)` given same int type, `equiv(t_end, s_end)`, `prev < next`.
+// 4. Unsigned right-shift descent: `(n >> k) < n` given `equiv(n, s_term)`, `n >= 1`, `k >= 1`.
+machine rank_algebraic_pair_proves(
+    arena: @|sa|::SymbolicPropArena,
+    state: @RankOrderState,
+    t_term: u32,
+    s_term: u32,
+    strict: bool8
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let tl: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, t_term);
+    let sl: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, s_term);
+    let outcome: bool8 = match !tl.found {
+        true -> false,
+        false -> {
+            let tn: |sa|::ScalarTermNode = tl.node;
+            match {
+                // Rule 1: Unsigned saturating-subtraction descent `(end -| next) < (end -| prev)`.
+                tn.kind == |st|::SCALAR_KIND_SATURATING_SUBTRACT && sl.found && sl.node.kind == |st|::SCALAR_KIND_SATURATING_SUBTRACT && tn.aux == sl.node.aux && rank_int_type_is_unsigned(arena, tn.aux) -> {
+                    let same_end: bool8 = rank_terms_equiv(arena, state, tn.a, sl.node.a);
+                    match !same_end {
+                        true -> false,
+                        false ->
+                            match strict {
+                                true -> rank_prove_order(arena, state, sl.node.b, sl.node.a, true) && rank_prove_order(arena, state, sl.node.b, tn.b, true),
+                                false -> rank_prove_order(arena, state, sl.node.b, tn.b, false)
+                            }
+                    }
+                },
+                // Rule 2: Positive-quotient descent `(n / k) < n`.
+                tn.kind == |st|::SCALAR_KIND_EXACT_DIVIDE || tn.kind == |st|::SCALAR_KIND_SATURATING_DIVIDE || tn.kind == |st|::SCALAR_KIND_WRAPPING_DIVIDE -> {
+                    let same_dividend: bool8 = rank_terms_equiv(arena, state, tn.a, s_term);
+                    match !same_dividend {
+                        true -> false,
+                        false ->
+                            match strict {
+                                true -> rank_prove_at_least_const(arena, state, tn.a, 1u64) && rank_prove_at_least_const(arena, state, tn.b, 2u64),
+                                false -> rank_prove_at_least_const(arena, state, tn.a, 0u64) && rank_prove_at_least_const(arena, state, tn.b, 1u64)
+                            }
+                    }
+                },
+                // Rule 3: Exact-subtraction / bounded-distance descent `(end - next) < (end - prev)`.
+                tn.kind == |st|::SCALAR_KIND_EXACT_SUBTRACT && sl.found && sl.node.kind == |st|::SCALAR_KIND_EXACT_SUBTRACT && tn.aux == sl.node.aux ->
+                    rank_terms_equiv(arena, state, tn.a, sl.node.a) && rank_prove_order(arena, state, sl.node.b, tn.b, strict),
+                // Rule 4: Unsigned right-shift descent `(n >> k) < n`.
+                (tn.kind == |st|::SCALAR_KIND_EXACT_SHIFT_RIGHT || tn.kind == |st|::SCALAR_KIND_WRAPPING_SHIFT_RIGHT) && rank_scalar_is_unsigned(arena, t_term) -> {
+                    let same_lhs: bool8 = rank_terms_equiv(arena, state, tn.a, s_term);
+                    match !same_lhs {
+                        true -> false,
+                        false ->
+                            match strict {
+                                true -> rank_prove_at_least_const(arena, state, tn.a, 1u64) && rank_prove_at_least_const(arena, state, tn.b, 1u64),
+                                false -> true
+                            }
+                    }
+                },
+                _ -> false
+            }
+        }
+    };
+    outcome
+}
+
+machine rank_equiv_pairs_prove_inner(
+    arena: @|sa|::SymbolicPropArena,
+    state: @RankOrderState,
+    t_term: u32,
+    s_equivs: @[u32],
+    strict: bool8,
+    cursor: u64
+) -> bool8
+    requires cursor <= s_equivs.length
+    terminates by s_equivs.length - cursor
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match cursor >= s_equivs.length {
+        true -> false,
+        false ->
+            match rank_algebraic_pair_proves(arena, state, t_term, s_equivs[cursor], strict) {
+                true -> true,
+                false -> rank_equiv_pairs_prove_inner(arena, state, t_term, s_equivs, strict, cursor + 1u64)
+            }
+    };
+    outcome
+}
+
+machine rank_equiv_pairs_prove_outer(
+    arena: @|sa|::SymbolicPropArena,
+    state: @RankOrderState,
+    t_equivs: @[u32],
+    s_equivs: @[u32],
+    strict: bool8,
+    cursor: u64
+) -> bool8
+    requires cursor <= t_equivs.length
+    terminates by t_equivs.length - cursor
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match cursor >= t_equivs.length {
+        true -> false,
+        false ->
+            match rank_equiv_pairs_prove_inner(arena, state, t_equivs[cursor], s_equivs, strict, 0u64) {
+                true -> true,
+                false -> rank_equiv_pairs_prove_outer(arena, state, t_equivs, s_equivs, strict, cursor + 1u64)
+            }
+    };
+    outcome
+}
+
+// Public symbolic rank-descent prover (`target_term < source_term` when `strict`,
+// `target_term <= source_term` otherwise) over `SymbolicPropArena` facts.
+public machine prove_rank_descent_symbolic(
+    arena: @|sa|::SymbolicPropArena,
+    facts: @[u32],
+    target_term: u32,
+    source_term: u32,
+    strict: bool8
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match target_term == |sa|::SYMBOLIC_NONE || source_term == |sa|::SYMBOLIC_NONE {
+        true -> false,
+        false ->
+            match !strict && target_term == source_term {
+                true -> true,
+                false ->
+                    match rank_build_order_state(arena, facts, target_term, source_term) {
+                        RankOrderStateOutcome::Failed -> false,
+                        RankOrderStateOutcome::Ok { state as st_init } -> {
+                            let direct_ok: bool8 = match st_init.has_contradiction {
+                                true -> true,
+                                false -> rank_prove_order(arena, @st_init, target_term, source_term, strict)
+                            };
+                            let proved: bool8 = match direct_ok {
+                                true -> true,
+                                false ->
+                                    match |dynamic_buffer|::allocate::<u32>(0u64) {
+                                        |dynamic_buffer|::CreateOutcome::Failed -> false,
+                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as te_init } ->
+                                            match |dynamic_buffer|::allocate::<u32>(0u64) {
+                                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                                    |dynamic_buffer|::release::<u32>(move te_init);
+                                                    false
+                                                },
+                                                |dynamic_buffer|::CreateOutcome::Ok { buffer as se_init } -> {
+                                                    mutable t_equivs: |dynamic_buffer|::DynamicBuffer<u32> = move te_init;
+                                                    mutable s_equivs: |dynamic_buffer|::DynamicBuffer<u32> = move se_init;
+                                                    let tc_ok: bool8 = rank_collect_equiv_class(@st_init, target_term, @mutable t_equivs);
+                                                    let sc_ok: bool8 = match tc_ok {
+                                                        false -> false,
+                                                        true -> rank_collect_equiv_class(@st_init, source_term, @mutable s_equivs)
+                                                    };
+                                                    let alg_ok: bool8 = match sc_ok {
+                                                        false -> false,
+                                                        true ->
+                                                            rank_equiv_pairs_prove_outer(
+                                                                arena,
+                                                                @st_init,
+                                                                |dynamic_buffer|::as_slice::<u32>(@t_equivs),
+                                                                |dynamic_buffer|::as_slice::<u32>(@s_equivs),
+                                                                strict,
+                                                                0u64
+                                                            )
+                                                    };
+                                                    |dynamic_buffer|::release::<u32>(move s_equivs);
+                                                    |dynamic_buffer|::release::<u32>(move t_equivs);
+                                                    alg_ok
+                                                }
+                                            }
+                                    }
+                            };
+                            rank_order_state_release(move st_init);
+                            proved
+                        }
+                    }
+            }
+    };
+    outcome
+}
+
+// ---------------------------------------------------------------------------
+// Iterative CSR Tarjan SCC + call-graph ranking verification (`csr_scc.rs` 1:1):
+// O(V + E), zero non-tail recursion, zero fixed capacity caps.
+// ---------------------------------------------------------------------------
+
+const CG_NODE_ABSENT: u32 = 4294967295u32;
+
+public data CallGraphEdge [copy] {
+    caller_slot: u32;
+    callee_slot: u32;
+    claimed_strict: bool8;
+}
+
+public data CallGraphMemberSpec [copy] {
+    is_ranked: bool8;
+    may_diverge: bool8;
+}
+
+public data CallGraphSccOutcome [copy] {
+    ok: bool8;
+    status: u8;
+    component_count: u32;
+    cyclic_component_count: u32;
+    failed_member_slot: u32;
+}
+
+data CgTarjanFrame [copy] {
+    node: u32;
+    edge_cursor: u32;
+    edge_end: u32;
+}
+
+data CgTarjanWork [linear] {
+    csr_offsets: |dynamic_buffer|::DynamicBuffer<u32>;
+    csr_cursors: |dynamic_buffer|::DynamicBuffer<u32>;
+    csr_targets: |dynamic_buffer|::DynamicBuffer<u32>;
+    csr_strict: |dynamic_buffer|::DynamicBuffer<bool8>;
+    disc: |dynamic_buffer|::DynamicBuffer<u32>;
+    low: |dynamic_buffer|::DynamicBuffer<u32>;
+    on_stack: |dynamic_buffer|::DynamicBuffer<bool8>;
+    tarjan_stack: |dynamic_buffer|::DynamicBuffer<u32>;
+    call_stack: |dynamic_buffer|::DynamicBuffer<CgTarjanFrame>;
+    comp_nodes: |dynamic_buffer|::DynamicBuffer<u32>;
+    comp_pos: |dynamic_buffer|::DynamicBuffer<u32>;
+    comp_edges: |dynamic_buffer|::DynamicBuffer<RankEdgeSpec>;
+}
+
+data CgTarjanWorkOutcome {
+    case Ok(work: CgTarjanWork);
+    case Failed;
+}
+
+machine cg_tarjan_work_create(
+    member_count: u64,
+    edge_count: u64
+) -> CgTarjanWorkOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: CgTarjanWorkOutcome = match |dynamic_buffer|::allocate_zeroed::<u32>(member_count +| 1u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> CgTarjanWorkOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as csr_offsets } ->
+            match |dynamic_buffer|::allocate_zeroed::<u32>(member_count) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<u32>(move csr_offsets);
+                    CgTarjanWorkOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as csr_cursors } ->
+                    match |dynamic_buffer|::allocate_zeroed::<u32>(edge_count) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<u32>(move csr_cursors);
+                            |dynamic_buffer|::release::<u32>(move csr_offsets);
+                            CgTarjanWorkOutcome::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as csr_targets } ->
+                            match |dynamic_buffer|::allocate_zeroed::<bool8>(edge_count) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release::<u32>(move csr_targets);
+                                    |dynamic_buffer|::release::<u32>(move csr_cursors);
+                                    |dynamic_buffer|::release::<u32>(move csr_offsets);
+                                    CgTarjanWorkOutcome::Failed
+                                },
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as csr_strict } ->
+                                    cg_tarjan_work_create_p2(member_count, move csr_offsets, move csr_cursors, move csr_targets, move csr_strict)
+                            }
+                    }
+            }
+    };
+    outcome
+
+    machine cg_tarjan_work_create_p2(
+        member_count: u64,
+        csr_offsets: |dynamic_buffer|::DynamicBuffer<u32>,
+        csr_cursors: |dynamic_buffer|::DynamicBuffer<u32>,
+        csr_targets: |dynamic_buffer|::DynamicBuffer<u32>,
+        csr_strict: |dynamic_buffer|::DynamicBuffer<bool8>
+    ) -> CgTarjanWorkOutcome
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: CgTarjanWorkOutcome = match |dynamic_buffer|::allocate::<u32>(0u64) {
+            |dynamic_buffer|::CreateOutcome::Failed -> {
+                |dynamic_buffer|::release::<bool8>(move csr_strict);
+                |dynamic_buffer|::release::<u32>(move csr_targets);
+                |dynamic_buffer|::release::<u32>(move csr_cursors);
+                |dynamic_buffer|::release::<u32>(move csr_offsets);
+                CgTarjanWorkOutcome::Failed
+            },
+            |dynamic_buffer|::CreateOutcome::Ok { buffer as disc_init } ->
+                match |dynamic_buffer|::allocate_zeroed::<u32>(member_count) {
+                    |dynamic_buffer|::CreateOutcome::Failed -> {
+                        |dynamic_buffer|::release::<u32>(move disc_init);
+                        |dynamic_buffer|::release::<bool8>(move csr_strict);
+                        |dynamic_buffer|::release::<u32>(move csr_targets);
+                        |dynamic_buffer|::release::<u32>(move csr_cursors);
+                        |dynamic_buffer|::release::<u32>(move csr_offsets);
+                        CgTarjanWorkOutcome::Failed
+                    },
+                    |dynamic_buffer|::CreateOutcome::Ok { buffer as low } ->
+                        match |dynamic_buffer|::allocate_zeroed::<bool8>(member_count) {
+                            |dynamic_buffer|::CreateOutcome::Failed -> {
+                                |dynamic_buffer|::release::<u32>(move low);
+                                |dynamic_buffer|::release::<u32>(move disc_init);
+                                |dynamic_buffer|::release::<bool8>(move csr_strict);
+                                |dynamic_buffer|::release::<u32>(move csr_targets);
+                                |dynamic_buffer|::release::<u32>(move csr_cursors);
+                                |dynamic_buffer|::release::<u32>(move csr_offsets);
+                                CgTarjanWorkOutcome::Failed
+                            },
+                            |dynamic_buffer|::CreateOutcome::Ok { buffer as on_stack } ->
+                                match |dynamic_buffer|::allocate::<u32>(0u64) {
+                                    |dynamic_buffer|::CreateOutcome::Failed -> {
+                                        |dynamic_buffer|::release::<bool8>(move on_stack);
+                                        |dynamic_buffer|::release::<u32>(move low);
+                                        |dynamic_buffer|::release::<u32>(move disc_init);
+                                        |dynamic_buffer|::release::<bool8>(move csr_strict);
+                                        |dynamic_buffer|::release::<u32>(move csr_targets);
+                                        |dynamic_buffer|::release::<u32>(move csr_cursors);
+                                        |dynamic_buffer|::release::<u32>(move csr_offsets);
+                                        CgTarjanWorkOutcome::Failed
+                                    },
+                                    |dynamic_buffer|::CreateOutcome::Ok { buffer as tarjan_stack } ->
+                                        cg_tarjan_work_create_p3(
+                                            member_count,
+                                            move csr_offsets,
+                                            move csr_cursors,
+                                            move csr_targets,
+                                            move csr_strict,
+                                            move disc_init,
+                                            move low,
+                                            move on_stack,
+                                            move tarjan_stack
+                                        )
+                                }
+                        }
+                }
+        };
+        outcome
+    }
+
+    machine cg_tarjan_work_create_p3(
+        member_count: u64,
+        csr_offsets: |dynamic_buffer|::DynamicBuffer<u32>,
+        csr_cursors: |dynamic_buffer|::DynamicBuffer<u32>,
+        csr_targets: |dynamic_buffer|::DynamicBuffer<u32>,
+        csr_strict: |dynamic_buffer|::DynamicBuffer<bool8>,
+        disc_in: |dynamic_buffer|::DynamicBuffer<u32>,
+        low: |dynamic_buffer|::DynamicBuffer<u32>,
+        on_stack: |dynamic_buffer|::DynamicBuffer<bool8>,
+        tarjan_stack: |dynamic_buffer|::DynamicBuffer<u32>
+    ) -> CgTarjanWorkOutcome
+        reaches |virtual_memory|::OsPageMemory
+    {
+        mutable disc: |dynamic_buffer|::DynamicBuffer<u32> = move disc_in;
+        let disc_ok: bool8 = |dynamic_buffer|::resize_fill_in_place::<u32>(@mutable disc, member_count, CG_NODE_ABSENT);
+        let outcome: CgTarjanWorkOutcome = match !disc_ok {
+            true -> {
+                |dynamic_buffer|::release::<u32>(move tarjan_stack);
+                |dynamic_buffer|::release::<bool8>(move on_stack);
+                |dynamic_buffer|::release::<u32>(move low);
+                |dynamic_buffer|::release::<u32>(move disc);
+                |dynamic_buffer|::release::<bool8>(move csr_strict);
+                |dynamic_buffer|::release::<u32>(move csr_targets);
+                |dynamic_buffer|::release::<u32>(move csr_cursors);
+                |dynamic_buffer|::release::<u32>(move csr_offsets);
+                CgTarjanWorkOutcome::Failed
+            },
+            false ->
+                match |dynamic_buffer|::allocate::<CgTarjanFrame>(0u64) {
+                    |dynamic_buffer|::CreateOutcome::Failed -> {
+                        |dynamic_buffer|::release::<u32>(move tarjan_stack);
+                        |dynamic_buffer|::release::<bool8>(move on_stack);
+                        |dynamic_buffer|::release::<u32>(move low);
+                        |dynamic_buffer|::release::<u32>(move disc);
+                        |dynamic_buffer|::release::<bool8>(move csr_strict);
+                        |dynamic_buffer|::release::<u32>(move csr_targets);
+                        |dynamic_buffer|::release::<u32>(move csr_cursors);
+                        |dynamic_buffer|::release::<u32>(move csr_offsets);
+                        CgTarjanWorkOutcome::Failed
+                    },
+                    |dynamic_buffer|::CreateOutcome::Ok { buffer as call_stack } ->
+                        match |dynamic_buffer|::allocate::<u32>(0u64) {
+                            |dynamic_buffer|::CreateOutcome::Failed -> {
+                                |dynamic_buffer|::release::<CgTarjanFrame>(move call_stack);
+                                |dynamic_buffer|::release::<u32>(move tarjan_stack);
+                                |dynamic_buffer|::release::<bool8>(move on_stack);
+                                |dynamic_buffer|::release::<u32>(move low);
+                                |dynamic_buffer|::release::<u32>(move disc);
+                                |dynamic_buffer|::release::<bool8>(move csr_strict);
+                                |dynamic_buffer|::release::<u32>(move csr_targets);
+                                |dynamic_buffer|::release::<u32>(move csr_cursors);
+                                |dynamic_buffer|::release::<u32>(move csr_offsets);
+                                CgTarjanWorkOutcome::Failed
+                            },
+                            |dynamic_buffer|::CreateOutcome::Ok { buffer as comp_nodes } ->
+                                match |dynamic_buffer|::allocate::<u32>(0u64) {
+                                    |dynamic_buffer|::CreateOutcome::Failed -> {
+                                        |dynamic_buffer|::release::<u32>(move comp_nodes);
+                                        |dynamic_buffer|::release::<CgTarjanFrame>(move call_stack);
+                                        |dynamic_buffer|::release::<u32>(move tarjan_stack);
+                                        |dynamic_buffer|::release::<bool8>(move on_stack);
+                                        |dynamic_buffer|::release::<u32>(move low);
+                                        |dynamic_buffer|::release::<u32>(move disc);
+                                        |dynamic_buffer|::release::<bool8>(move csr_strict);
+                                        |dynamic_buffer|::release::<u32>(move csr_targets);
+                                        |dynamic_buffer|::release::<u32>(move csr_cursors);
+                                        |dynamic_buffer|::release::<u32>(move csr_offsets);
+                                        CgTarjanWorkOutcome::Failed
+                                    },
+                                    |dynamic_buffer|::CreateOutcome::Ok { buffer as comp_pos_in } -> {
+                                        mutable comp_pos: |dynamic_buffer|::DynamicBuffer<u32> = move comp_pos_in;
+                                        let pos_ok: bool8 = |dynamic_buffer|::resize_fill_in_place::<u32>(@mutable comp_pos, member_count, CG_NODE_ABSENT);
+                                        match !pos_ok {
+                                            true -> {
+                                                |dynamic_buffer|::release::<u32>(move comp_pos);
+                                                |dynamic_buffer|::release::<u32>(move comp_nodes);
+                                                |dynamic_buffer|::release::<CgTarjanFrame>(move call_stack);
+                                                |dynamic_buffer|::release::<u32>(move tarjan_stack);
+                                                |dynamic_buffer|::release::<bool8>(move on_stack);
+                                                |dynamic_buffer|::release::<u32>(move low);
+                                                |dynamic_buffer|::release::<u32>(move disc);
+                                                |dynamic_buffer|::release::<bool8>(move csr_strict);
+                                                |dynamic_buffer|::release::<u32>(move csr_targets);
+                                                |dynamic_buffer|::release::<u32>(move csr_cursors);
+                                                |dynamic_buffer|::release::<u32>(move csr_offsets);
+                                                CgTarjanWorkOutcome::Failed
+                                            },
+                                            false ->
+                                                match |dynamic_buffer|::allocate::<RankEdgeSpec>(0u64) {
+                                                    |dynamic_buffer|::CreateOutcome::Failed -> {
+                                                        |dynamic_buffer|::release::<u32>(move comp_pos);
+                                                        |dynamic_buffer|::release::<u32>(move comp_nodes);
+                                                        |dynamic_buffer|::release::<CgTarjanFrame>(move call_stack);
+                                                        |dynamic_buffer|::release::<u32>(move tarjan_stack);
+                                                        |dynamic_buffer|::release::<bool8>(move on_stack);
+                                                        |dynamic_buffer|::release::<u32>(move low);
+                                                        |dynamic_buffer|::release::<u32>(move disc);
+                                                        |dynamic_buffer|::release::<bool8>(move csr_strict);
+                                                        |dynamic_buffer|::release::<u32>(move csr_targets);
+                                                        |dynamic_buffer|::release::<u32>(move csr_cursors);
+                                                        |dynamic_buffer|::release::<u32>(move csr_offsets);
+                                                        CgTarjanWorkOutcome::Failed
+                                                    },
+                                                    |dynamic_buffer|::CreateOutcome::Ok { buffer as comp_edges } ->
+                                                        CgTarjanWorkOutcome::Ok {
+                                                            work: CgTarjanWork {
+                                                                csr_offsets: move csr_offsets,
+                                                                csr_cursors: move csr_cursors,
+                                                                csr_targets: move csr_targets,
+                                                                csr_strict: move csr_strict,
+                                                                disc: move disc,
+                                                                low: move low,
+                                                                on_stack: move on_stack,
+                                                                tarjan_stack: move tarjan_stack,
+                                                                call_stack: move call_stack,
+                                                                comp_nodes: move comp_nodes,
+                                                                comp_pos: move comp_pos,
+                                                                comp_edges: move comp_edges
+                                                            }
+                                                        }
+                                                }
+                                        }
+                                    }
+                                }
+                        }
+                }
+        };
+        outcome
+    }
+}
+
+machine cg_tarjan_work_release(
+    work: CgTarjanWork
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let {
+        csr_offsets,
+        csr_cursors,
+        csr_targets,
+        csr_strict,
+        disc,
+        low,
+        on_stack,
+        tarjan_stack,
+        call_stack,
+        comp_nodes,
+        comp_pos,
+        comp_edges
+    } = move work;
+    |dynamic_buffer|::release::<RankEdgeSpec>(move comp_edges);
+    |dynamic_buffer|::release::<u32>(move comp_pos);
+    |dynamic_buffer|::release::<u32>(move comp_nodes);
+    |dynamic_buffer|::release::<CgTarjanFrame>(move call_stack);
+    |dynamic_buffer|::release::<u32>(move tarjan_stack);
+    |dynamic_buffer|::release::<bool8>(move on_stack);
+    |dynamic_buffer|::release::<u32>(move low);
+    |dynamic_buffer|::release::<u32>(move disc);
+    |dynamic_buffer|::release::<bool8>(move csr_strict);
+    |dynamic_buffer|::release::<u32>(move csr_targets);
+    |dynamic_buffer|::release::<u32>(move csr_cursors);
+    |dynamic_buffer|::release::<u32>(move csr_offsets);
+}
+
+data CgRootStep [copy] {
+    res: CallGraphSccOutcome;
+    next_index: u32;
+}
+
+// Verifies all strongly connected components of a call graph via iterative CSR
+// Tarjan SCC:
+// - Acyclic SCCs pass unconditionally.
+// - Cyclic SCCs where ALL members opt out via `may_diverge` pass (`#191`).
+// - Every other cyclic SCC requires ALL members `is_ranked == true` (`#53`) AND
+//   an acyclic preserving-edge subgraph via `well_founded_check` (`#54/#190`).
+public machine verify_call_graph_ranking_sccs(
+    member_count: u64,
+    members: @[CallGraphMemberSpec],
+    edges: @[CallGraphEdge]
+) -> CallGraphSccOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: CallGraphSccOutcome = match member_count > members.length || member_count > 4294967294u64 {
+        true ->
+            CallGraphSccOutcome {
+                ok: false,
+                status: RANK_SYM_ERR_FOREIGN_IDENTITY,
+                component_count: 0u32,
+                cyclic_component_count: 0u32,
+                failed_member_slot: 0u32
+            },
+        false ->
+            match member_count == 0u64 {
+                true -> CallGraphSccOutcome {
+                        ok: true,
+                        status: RANK_SYM_OK,
+                        component_count: 0u32,
+                        cyclic_component_count: 0u32,
+                        failed_member_slot: 0u32
+                    },
+                false ->
+                    match cg_tarjan_work_create(member_count, edges.length) {
+                        CgTarjanWorkOutcome::Failed ->
+                            CallGraphSccOutcome {
+                                ok: false,
+                                status: RANK_SYM_ERR_ALLOC,
+                                component_count: 0u32,
+                                cyclic_component_count: 0u32,
+                                failed_member_slot: 0u32
+                            },
+                        CgTarjanWorkOutcome::Ok { work as work_init } -> {
+                            mutable work: CgTarjanWork = move work_init;
+                            let built_ok: bool8 = cg_count_degrees(edges, member_count, |dynamic_buffer|::as_mut_slice::<u32>(@mutable work.csr_offsets), 0u64);
+                            let res: CallGraphSccOutcome = match !built_ok {
+                                true ->
+                                    CallGraphSccOutcome {
+                                        ok: false,
+                                        status: RANK_SYM_ERR_FOREIGN_IDENTITY,
+                                        component_count: 0u32,
+                                        cyclic_component_count: 0u32,
+                                        failed_member_slot: 0u32
+                                    },
+                                false -> {
+                                    cg_prefix_sum(
+                                        |dynamic_buffer|::as_mut_slice::<u32>(@mutable work.csr_offsets),
+                                        |dynamic_buffer|::as_mut_slice::<u32>(@mutable work.csr_cursors),
+                                        member_count,
+                                        0u64,
+                                        0u32
+                                    );
+                                    cg_scatter_edges(
+                                        edges,
+                                        |dynamic_buffer|::as_mut_slice::<u32>(@mutable work.csr_cursors),
+                                        |dynamic_buffer|::as_mut_slice::<u32>(@mutable work.csr_targets),
+                                        |dynamic_buffer|::as_mut_slice::<bool8>(@mutable work.csr_strict),
+                                        0u64
+                                    );
+                                    cg_tarjan_roots(
+                                        members,
+                                        member_count,
+                                        @mutable work,
+                                        0u64,
+                                        0u32,
+                                        CallGraphSccOutcome {
+                                            ok: true,
+                                            status: RANK_SYM_OK,
+                                            component_count: 0u32,
+                                            cyclic_component_count: 0u32,
+                                            failed_member_slot: 0u32
+                                        }
+                                    )
+                                }
+                            };
+                            cg_tarjan_work_release(move work);
+                            res
+                        }
+                    }
+            }
+    };
+    outcome
+
+    machine cg_count_degrees(
+        edges: @[CallGraphEdge],
+        member_count: u64,
+        offsets: @mutable [u32],
+        cursor: u64
+    ) -> bool8
+        requires cursor <= edges.length
+        terminates by edges.length - cursor
+        reaches none
+    {
+        let ok: bool8 = match cursor >= edges.length {
+            true -> true,
+            false -> {
+                let e: CallGraphEdge = edges[cursor];
+                let src: u64 = e.caller_slot as u64;
+                let dst: u64 = e.callee_slot as u64;
+                match src >= member_count || dst >= member_count || src + 1u64 >= offsets.length {
+                    true -> false,
+                    false -> {
+                        offsets[src + 1u64] = offsets[src + 1u64] +| 1u32;
+                        cg_count_degrees(edges, member_count, offsets, cursor + 1u64)
+                    }
+                }
+            }
+        };
+        ok
+    }
+
+    machine cg_prefix_sum(
+        offsets: @mutable [u32],
+        cursors: @mutable [u32],
+        member_count: u64,
+        idx: u64,
+        running: u32
+    )
+        requires idx <= member_count
+        terminates by member_count - idx
+        reaches none
+    {
+        match idx >= member_count {
+            true -> {
+                match member_count < offsets.length {
+                    true -> {
+                        offsets[member_count] = running;
+                    },
+                    false -> {}
+                };
+            },
+            false -> {
+                let next_run: u32 = match idx + 1u64 < offsets.length {
+                    true -> running +| offsets[idx + 1u64],
+                    false -> running
+                };
+                match idx < offsets.length {
+                    true -> {
+                        offsets[idx] = running;
+                    },
+                    false -> {}
+                };
+                match idx < cursors.length {
+                    true -> {
+                        cursors[idx] = running;
+                    },
+                    false -> {}
+                };
+                cg_prefix_sum(offsets, cursors, member_count, idx + 1u64, next_run)
+            }
+        };
+    }
+
+    machine cg_scatter_edges(
+        edges: @[CallGraphEdge],
+        cursors: @mutable [u32],
+        targets: @mutable [u32],
+        stricts: @mutable [bool8],
+        idx: u64
+    )
+        requires idx <= edges.length
+        terminates by edges.length - idx
+        reaches none
+    {
+        match idx >= edges.length {
+            true -> {},
+            false -> {
+                let e: CallGraphEdge = edges[idx];
+                let src: u64 = e.caller_slot as u64;
+                match src < cursors.length {
+                    true -> {
+                        let pos: u64 = cursors[src] as u64;
+                        cursors[src] = cursors[src] +| 1u32;
+                        match pos < targets.length && pos < stricts.length {
+                            true -> {
+                                targets[pos] = e.callee_slot;
+                                stricts[pos] = e.claimed_strict;
+                            },
+                            false -> {}
+                        };
+                    },
+                    false -> {}
+                };
+                cg_scatter_edges(edges, cursors, targets, stricts, idx + 1u64)
+            }
+        };
+    }
+
+    machine cg_push_node(
+        work: @mutable CgTarjanWork,
+        node: u32,
+        index_val: u32
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let u: u64 = node as u64;
+        let offsets: @[u32] = |dynamic_buffer|::as_slice::<u32>(@work.csr_offsets);
+        let edge_start: u32 = match u < offsets.length {
+            true -> offsets[u],
+            false -> 0u32
+        };
+        let edge_end: u32 = match u + 1u64 < offsets.length {
+            true -> offsets[u + 1u64],
+            false -> edge_start
+        };
+        let disc_m: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable work.disc);
+        let low_m: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable work.low);
+        let on_m: @mutable [bool8] = |dynamic_buffer|::as_mut_slice::<bool8>(@mutable work.on_stack);
+        let ok: bool8 = match u < disc_m.length && u < low_m.length && u < on_m.length {
+            false -> false,
+            true -> {
+                disc_m[u] = index_val;
+                low_m[u] = index_val;
+                on_m[u] = true;
+                |dynamic_buffer|::push_in_place::<u32>(@mutable work.tarjan_stack, node) && |dynamic_buffer|::push_in_place::<CgTarjanFrame>(
+                    @mutable work.call_stack,
+                    CgTarjanFrame { node: node, edge_cursor: edge_start, edge_end: edge_end }
+                )
+            }
+        };
+        ok
+    }
+
+    machine cg_pop_scc_nodes(
+        work: @mutable CgTarjanWork,
+        root_node: u32,
+        remaining: u64
+    ) -> bool8
+        terminates by remaining
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let ok: bool8 = match work.tarjan_stack.length == 0u64 || remaining == 0u64 {
+            true -> false,
+            false -> {
+                let top_pos: u64 = work.tarjan_stack.length - 1u64;
+                let popped: u32 = |dynamic_buffer|::as_slice::<u32>(@work.tarjan_stack)[top_pos];
+                |dynamic_buffer|::truncate::<u32>(@mutable work.tarjan_stack, top_pos);
+                let p_u64: u64 = popped as u64;
+                let on_m: @mutable [bool8] = |dynamic_buffer|::as_mut_slice::<bool8>(@mutable work.on_stack);
+                match p_u64 < on_m.length {
+                    true -> {
+                        on_m[p_u64] = false;
+                    },
+                    false -> {}
+                };
+                match |dynamic_buffer|::push_in_place::<u32>(@mutable work.comp_nodes, popped) {
+                    false -> false,
+                    true ->
+                        match popped == root_node {
+                            true -> true,
+                            false -> cg_pop_scc_nodes(work, root_node, remaining - 1u64)
+                        }
+                }
+            }
+        };
+        ok
+    }
+
+    machine cg_has_self_loop(
+        work: @CgTarjanWork,
+        node: u32
+    ) -> bool8
+        reaches none
+    {
+        let offsets: @[u32] = |dynamic_buffer|::as_slice::<u32>(@work.csr_offsets);
+        let targets: @[u32] = |dynamic_buffer|::as_slice::<u32>(@work.csr_targets);
+        let u: u64 = node as u64;
+        let outcome: bool8 = match u + 1u64 < offsets.length {
+            false -> false,
+            true -> {
+                let s: u64 = offsets[u] as u64;
+                let e: u64 = offsets[u + 1u64] as u64;
+                match s <= e && e <= targets.length {
+                    true -> scan_self(targets, node, s, e),
+                    false -> false
+                }
+            }
+        };
+        outcome
+
+        machine scan_self(
+            targets: @[u32],
+            node: u32,
+            cursor: u64,
+            end: u64
+        ) -> bool8
+            requires cursor <= end && end <= targets.length
+            terminates by end - cursor
+            reaches none
+        {
+            let found: bool8 = match cursor >= end {
+                true -> false,
+                false ->
+                    match targets[cursor] == node {
+                        true -> true,
+                        false -> scan_self(targets, node, cursor + 1u64, end)
+                    }
+            };
+            found
+        }
+    }
+
+    machine cg_mark_comp_pos(
+        comp_nodes: @[u32],
+        comp_pos: @mutable [u32],
+        clear_mode: bool8,
+        cursor: u64
+    )
+        requires cursor <= comp_nodes.length
+        terminates by comp_nodes.length - cursor
+        reaches none
+    {
+        match cursor >= comp_nodes.length {
+            true -> {},
+            false -> {
+                let u: u64 = comp_nodes[cursor] as u64;
+                match u < comp_pos.length {
+                    true -> {
+                        comp_pos[u] = match clear_mode {
+                            true -> CG_NODE_ABSENT,
+                            false ->
+                                match cursor < 4294967294u64 {
+                                    true -> (cursor + 1u64) as u32,
+                                    false -> CG_NODE_ABSENT
+                                }
+                        };
+                    },
+                    false -> {}
+                };
+                cg_mark_comp_pos(comp_nodes, comp_pos, clear_mode, cursor + 1u64)
+            }
+        };
+    }
+
+    machine cg_all_may_diverge(
+        members: @[CallGraphMemberSpec],
+        comp_nodes: @[u32],
+        cursor: u64
+    ) -> bool8
+        requires cursor <= comp_nodes.length
+        terminates by comp_nodes.length - cursor
+        reaches none
+    {
+        let ok: bool8 = match cursor >= comp_nodes.length {
+            true -> true,
+            false -> {
+                let u: u64 = comp_nodes[cursor] as u64;
+                match u < members.length && members[u].may_diverge {
+                    false -> false,
+                    true -> cg_all_may_diverge(members, comp_nodes, cursor + 1u64)
+                }
+            }
+        };
+        ok
+    }
+
+    machine cg_find_unranked_member(
+        members: @[CallGraphMemberSpec],
+        comp_nodes: @[u32],
+        cursor: u64
+    ) -> u32
+        requires cursor <= comp_nodes.length
+        terminates by comp_nodes.length - cursor
+        reaches none
+    {
+        let found: u32 = match cursor >= comp_nodes.length {
+            true -> CG_NODE_ABSENT,
+            false -> {
+                let u: u64 = comp_nodes[cursor] as u64;
+                match u < members.length && members[u].is_ranked {
+                    true -> cg_find_unranked_member(members, comp_nodes, cursor + 1u64),
+                    false -> comp_nodes[cursor]
+                }
+            }
+        };
+        found
+    }
+
+    machine cg_collect_internal_edges_node(
+        work: @mutable CgTarjanWork,
+        src_local_blk: u32,
+        cursor: u64,
+        end: u64
+    ) -> bool8
+        requires cursor <= end
+        terminates by end - cursor
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let ok: bool8 = match cursor >= end {
+            true -> true,
+            false -> {
+                let targets: @[u32] = |dynamic_buffer|::as_slice::<u32>(@work.csr_targets);
+                let stricts: @[bool8] = |dynamic_buffer|::as_slice::<bool8>(@work.csr_strict);
+                let cpos: @[u32] = |dynamic_buffer|::as_slice::<u32>(@work.comp_pos);
+                match cursor >= targets.length || cursor >= stricts.length {
+                    true -> false,
+                    false -> {
+                        let dst_u64: u64 = targets[cursor] as u64;
+                        let dst_local_blk: u32 = match dst_u64 < cpos.length {
+                            true -> cpos[dst_u64],
+                            false -> CG_NODE_ABSENT
+                        };
+                        let pushed: bool8 = match dst_local_blk == CG_NODE_ABSENT {
+                            true -> true,
+                            false -> {
+                                let next_edge_id: u32 = match work.comp_edges.length < 4294967294u64 {
+                                    true -> (work.comp_edges.length + 1u64) as u32,
+                                    false -> 4294967295u32
+                                };
+                                |dynamic_buffer|::push_in_place::<RankEdgeSpec>(
+                                    @mutable work.comp_edges,
+                                    RankEdgeSpec {
+                                        edge_id: next_edge_id,
+                                        source_block: src_local_blk,
+                                        target_block: dst_local_blk,
+                                        claimed_strict: stricts[cursor],
+                                        source_rank_term: 0u32,
+                                        target_rank_term: 0u32
+                                    }
+                                )
+                            }
+                        };
+                        match !pushed {
+                            true -> false,
+                            false -> cg_collect_internal_edges_node(work, src_local_blk, cursor + 1u64, end)
+                        }
+                    }
+                }
+            }
+        };
+        ok
+    }
+
+    machine cg_collect_internal_edges(
+        work: @mutable CgTarjanWork,
+        comp_len: u64,
+        idx: u64
+    ) -> bool8
+        requires idx <= comp_len
+        terminates by comp_len - idx
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let ok: bool8 = match idx >= comp_len {
+            true -> true,
+            false -> {
+                let cnodes: @[u32] = |dynamic_buffer|::as_slice::<u32>(@work.comp_nodes);
+                let offsets: @[u32] = |dynamic_buffer|::as_slice::<u32>(@work.csr_offsets);
+                let u: u64 = match idx < cnodes.length {
+                    true -> cnodes[idx] as u64,
+                    false -> offsets.length
+                };
+                match u >= offsets.length || (offsets.length - u) <= 1u64 || idx >= 4294967294u64 {
+                    true -> false,
+                    false -> {
+                        let s: u64 = offsets[u] as u64;
+                        let e: u64 = offsets[u + 1u64] as u64;
+                        match s > e {
+                            true -> false,
+                            false ->
+                                match cg_collect_internal_edges_node(work, (idx + 1u64) as u32, s, e) {
+                                    false -> false,
+                                    true -> cg_collect_internal_edges(work, comp_len, idx + 1u64)
+                                }
+                        }
+                    }
+                }
+            }
+        };
+        ok
+    }
+
+    machine cg_verify_scc(
+        members: @[CallGraphMemberSpec],
+        work: @mutable CgTarjanWork,
+        root_node: u32,
+        acc: CallGraphSccOutcome
+    ) -> CallGraphSccOutcome
+        reaches |virtual_memory|::OsPageMemory
+    {
+        |dynamic_buffer|::clear::<u32>(@mutable work.comp_nodes);
+        |dynamic_buffer|::clear::<RankEdgeSpec>(@mutable work.comp_edges);
+        let popped: bool8 = cg_pop_scc_nodes(work, root_node, work.tarjan_stack.length);
+        let outcome: CallGraphSccOutcome = match !popped {
+            true ->
+                CallGraphSccOutcome {
+                    ok: false,
+                    status: RANK_SYM_ERR_ALLOC,
+                    component_count: acc.component_count,
+                    cyclic_component_count: acc.cyclic_component_count,
+                    failed_member_slot: root_node
+                },
+            false -> {
+                let comp_len: u64 = work.comp_nodes.length;
+                let next_comp_count: u32 = acc.component_count +| 1u32;
+                let is_cyclic: bool8 = comp_len > 1u64 || (comp_len == 1u64 && cg_has_self_loop(@$work, root_node));
+                match !is_cyclic {
+                    true ->
+                        CallGraphSccOutcome {
+                            ok: true,
+                            status: RANK_SYM_OK,
+                            component_count: next_comp_count,
+                            cyclic_component_count: acc.cyclic_component_count,
+                            failed_member_slot: 0u32
+                        },
+                    false -> {
+                        let next_cyc_count: u32 = acc.cyclic_component_count +| 1u32;
+                        let cnodes_ro: @[u32] = |dynamic_buffer|::as_slice::<u32>(@work.comp_nodes);
+                        match cg_all_may_diverge(members, cnodes_ro, 0u64) {
+                            true ->
+                                CallGraphSccOutcome {
+                                    ok: true,
+                                    status: RANK_SYM_OK,
+                                    component_count: next_comp_count,
+                                    cyclic_component_count: next_cyc_count,
+                                    failed_member_slot: 0u32
+                                },
+                            false -> {
+                                let unranked: u32 = cg_find_unranked_member(members, cnodes_ro, 0u64);
+                                match unranked != CG_NODE_ABSENT {
+                                    true ->
+                                        CallGraphSccOutcome {
+                                            ok: false,
+                                            status: RANK_SYM_ERR_UNRANKED_CYCLE,
+                                            component_count: next_comp_count,
+                                            cyclic_component_count: next_cyc_count,
+                                            failed_member_slot: unranked
+                                        },
+                                    false -> {
+                                        cg_mark_comp_pos(
+                                            |dynamic_buffer|::as_slice::<u32>(@work.comp_nodes),
+                                            |dynamic_buffer|::as_mut_slice::<u32>(@mutable work.comp_pos),
+                                            false,
+                                            0u64
+                                        );
+                                        let edges_ok: bool8 = cg_collect_internal_edges(work, comp_len, 0u64);
+                                        cg_mark_comp_pos(
+                                            |dynamic_buffer|::as_slice::<u32>(@work.comp_nodes),
+                                            |dynamic_buffer|::as_mut_slice::<u32>(@mutable work.comp_pos),
+                                            true,
+                                            0u64
+                                        );
+                                        match !edges_ok {
+                                            true ->
+                                                CallGraphSccOutcome {
+                                                    ok: false,
+                                                    status: RANK_SYM_ERR_ALLOC,
+                                                    component_count: next_comp_count,
+                                                    cyclic_component_count: next_cyc_count,
+                                                    failed_member_slot: root_node
+                                                },
+                                            false -> {
+                                                let wf: RankCheckOutcome = well_founded_check(
+                                                    next_cyc_count as u64,
+                                                    comp_len,
+                                                    |dynamic_buffer|::as_slice::<RankEdgeSpec>(@work.comp_edges)
+                                                );
+                                                match wf.ok {
+                                                    true ->
+                                                        CallGraphSccOutcome {
+                                                            ok: true,
+                                                            status: RANK_SYM_OK,
+                                                            component_count: next_comp_count,
+                                                            cyclic_component_count: next_cyc_count,
+                                                            failed_member_slot: 0u32
+                                                        },
+                                                    false ->
+                                                        CallGraphSccOutcome {
+                                                            ok: false,
+                                                            status: wf.status,
+                                                            component_count: next_comp_count,
+                                                            cyclic_component_count: next_cyc_count,
+                                                            failed_member_slot: root_node
+                                                        }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine cg_dfs_loop(
+        members: @[CallGraphMemberSpec],
+        work: @mutable CgTarjanWork,
+        next_index: u32,
+        acc: CallGraphSccOutcome,
+        fuel: u64
+    ) -> CgRootStep
+        terminates by fuel
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: CgRootStep = match work.call_stack.length == 0u64 || !acc.ok {
+            true -> CgRootStep { res: acc, next_index: next_index },
+            false ->
+                match fuel == 0u64 {
+                    true ->
+                        CgRootStep {
+                            res: CallGraphSccOutcome {
+                                ok: false,
+                                status: RANK_SYM_ERR_ALLOC,
+                                component_count: acc.component_count,
+                                cyclic_component_count: acc.cyclic_component_count,
+                                failed_member_slot: 0u32
+                            },
+                            next_index: next_index
+                        },
+                    false -> {
+                        let top_idx: u64 = work.call_stack.length - 1u64;
+                        let frame: CgTarjanFrame = |dynamic_buffer|::as_slice::<CgTarjanFrame>(@work.call_stack)[top_idx];
+                        match frame.edge_cursor < frame.edge_end {
+                            true -> {
+                                let edge_idx: u64 = frame.edge_cursor as u64;
+                                let cs_mut: @mutable [CgTarjanFrame] = |dynamic_buffer|::as_mut_slice::<CgTarjanFrame>(@mutable work.call_stack);
+                                cs_mut[top_idx].edge_cursor = frame.edge_cursor +| 1u32;
+                                let targets: @[u32] = |dynamic_buffer|::as_slice::<u32>(@work.csr_targets);
+                                let nbr: u32 = match edge_idx < targets.length {
+                                    true -> targets[edge_idx],
+                                    false -> CG_NODE_ABSENT
+                                };
+                                let nbr_u64: u64 = nbr as u64;
+                                let disc_ro: @[u32] = |dynamic_buffer|::as_slice::<u32>(@work.disc);
+                                let on_ro: @[bool8] = |dynamic_buffer|::as_slice::<bool8>(@work.on_stack);
+                                match nbr == CG_NODE_ABSENT || nbr_u64 >= disc_ro.length || nbr_u64 >= on_ro.length {
+                                    true ->
+                                        CgRootStep {
+                                            res: CallGraphSccOutcome {
+                                                ok: false,
+                                                status: RANK_SYM_ERR_FOREIGN_IDENTITY,
+                                                component_count: acc.component_count,
+                                                cyclic_component_count: acc.cyclic_component_count,
+                                                failed_member_slot: frame.node
+                                            },
+                                            next_index: next_index
+                                        },
+                                    false ->
+                                        match disc_ro[nbr_u64] == CG_NODE_ABSENT {
+                                            true ->
+                                                match cg_push_node(work, nbr, next_index) {
+                                                    false ->
+                                                        CgRootStep {
+                                                            res: CallGraphSccOutcome {
+                                                                ok: false,
+                                                                status: RANK_SYM_ERR_ALLOC,
+                                                                component_count: acc.component_count,
+                                                                cyclic_component_count: acc.cyclic_component_count,
+                                                                failed_member_slot: nbr
+                                                            },
+                                                            next_index: next_index
+                                                        },
+                                                    true -> cg_dfs_loop(members, work, next_index +| 1u32, acc, fuel - 1u64)
+                                                },
+                                            false -> {
+                                                match on_ro[nbr_u64] {
+                                                    true -> {
+                                                        let n_disc: u32 = disc_ro[nbr_u64];
+                                                        let low_m: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable work.low);
+                                                        let u: u64 = frame.node as u64;
+                                                        match u < low_m.length && n_disc < low_m[u] {
+                                                            true -> {
+                                                                low_m[u] = n_disc;
+                                                            },
+                                                            false -> {}
+                                                        };
+                                                    },
+                                                    false -> {}
+                                                };
+                                                cg_dfs_loop(members, work, next_index, acc, fuel - 1u64)
+                                            }
+                                        }
+                                }
+                            },
+                            false -> {
+                                |dynamic_buffer|::truncate::<CgTarjanFrame>(@mutable work.call_stack, top_idx);
+                                let u: u64 = frame.node as u64;
+                                let low_ro: @[u32] = |dynamic_buffer|::as_slice::<u32>(@work.low);
+                                let disc_ro: @[u32] = |dynamic_buffer|::as_slice::<u32>(@work.disc);
+                                match u >= low_ro.length || u >= disc_ro.length {
+                                    true ->
+                                        CgRootStep {
+                                            res: CallGraphSccOutcome {
+                                                ok: false,
+                                                status: RANK_SYM_ERR_FOREIGN_IDENTITY,
+                                                component_count: acc.component_count,
+                                                cyclic_component_count: acc.cyclic_component_count,
+                                                failed_member_slot: frame.node
+                                            },
+                                            next_index: next_index
+                                        },
+                                    false -> {
+                                        let node_low: u32 = low_ro[u];
+                                        let node_disc: u32 = disc_ro[u];
+                                        match work.call_stack.length > 0u64 {
+                                            true -> {
+                                                let parent_u: u64 = |dynamic_buffer|::as_slice::<CgTarjanFrame>(@work.call_stack)[work.call_stack.length - 1u64].node as u64;
+                                                let low_m: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable work.low);
+                                                match parent_u < low_m.length && node_low < low_m[parent_u] {
+                                                    true -> {
+                                                        low_m[parent_u] = node_low;
+                                                    },
+                                                    false -> {}
+                                                };
+                                            },
+                                            false -> {}
+                                        };
+                                        let next_acc: CallGraphSccOutcome = match node_low == node_disc {
+                                            false -> acc,
+                                            true -> cg_verify_scc(members, work, frame.node, acc)
+                                        };
+                                        cg_dfs_loop(members, work, next_index, next_acc, fuel - 1u64)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+        };
+        outcome
+    }
+
+    machine cg_tarjan_roots(
+        members: @[CallGraphMemberSpec],
+        member_count: u64,
+        work: @mutable CgTarjanWork,
+        root: u64,
+        next_index: u32,
+        acc: CallGraphSccOutcome
+    ) -> CallGraphSccOutcome
+        requires root <= member_count
+        terminates by member_count - root
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: CallGraphSccOutcome = match root >= member_count || !acc.ok {
+            true -> acc,
+            false -> {
+                let disc_ro: @[u32] = |dynamic_buffer|::as_slice::<u32>(@work.disc);
+                let visited: bool8 = root < disc_ro.length && disc_ro[root] != CG_NODE_ABSENT;
+                match visited || root > 4294967294u64 {
+                    true -> cg_tarjan_roots(members, member_count, work, root + 1u64, next_index, acc),
+                    false ->
+                        match !cg_push_node(work, root as u32, next_index) {
+                            true ->
+                                CallGraphSccOutcome {
+                                    ok: false,
+                                    status: RANK_SYM_ERR_ALLOC,
+                                    component_count: acc.component_count,
+                                    cyclic_component_count: acc.cyclic_component_count,
+                                    failed_member_slot: root as u32
+                                },
+                            false -> {
+                                let fuel: u64 = (member_count *| 4u64) +| (work.csr_targets.length *| 4u64) +| 16u64;
+                                let step: CgRootStep = cg_dfs_loop(members, work, next_index +| 1u32, acc, fuel);
+                                cg_tarjan_roots(members, member_count, work, root + 1u64, step.next_index, step.res)
+                            }
+                        }
+                }
+            }
+        };
+        outcome
+    }
 }
 
 machine publish_rank_edges_step(
@@ -1943,16 +4969,7 @@ machine publish_rank_edges_step(
                         published_comparisons: published_so_far
                     },
                 false -> {
-                    let refl_ok: bool8 = !e.claimed_strict && e.target_rank_term == e.source_rank_term;
-                    let proved: bool8 = refl_ok || rank_facts_slice_proves(
-                        @tables.body_props,
-                        edge_facts,
-                        goal_prop,
-                        e.target_rank_term,
-                        e.source_rank_term,
-                        e.claimed_strict,
-                        0u64
-                    );
+                    let proved: bool8 = prove_rank_descent_symbolic(@tables.body_props, edge_facts, e.target_rank_term, e.source_rank_term, e.claimed_strict);
                     match !proved {
                         true ->
                             RankCheckOutcome {

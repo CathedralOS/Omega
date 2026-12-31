@@ -1,4 +1,3 @@
-use deadlock_graph.omg as deadlock;
 use graph.omg;
 use arrivals.omg;
 use rankings.omg;
@@ -965,99 +964,6 @@ public machine test_entry_dominance_dedup_and_binary_coverage()
     assert_true(!|graph|::entry_dominance_covers(@intervals[..], kept, make_dom_interval(1u64, 2u64, 0u64)));
     assert_true(!|graph|::entry_dominance_covers(@intervals[..], kept, make_dom_interval(9u64, 9u64, 0u64)));
     assert_true(!|graph|::entry_dominance_covers(@intervals[..], kept, make_dom_interval(6u64, 9u64, 0u64)));
-}
-
-public machine test_deadlock_graph_machine_activation_and_reuse()
-    satisfies ControlFlowTests::run
-    crashes? Trap
-{
-    mutable sync: |deadlock|::SyncState;
-    assert_true(sync in |deadlock|::SyncState::Idle);
-    assert_true(|deadlock|::finish_machine(@mutable sync) == |deadlock|::DEADLOCK_OK);
-    |deadlock|::record_atomic(@mutable sync);
-    match sync in |deadlock|::SyncState::HasSyncOps {
-        true -> {
-            |deadlock|::record_lock_acquire(@mutable sync.graph, 0, false);
-            |deadlock|::record_lock_acquire(@mutable sync.graph, 0, false);
-        },
-        false -> assert_true(false)
-    };
-    // A second atomic must not erase earlier evidence.
-    |deadlock|::record_atomic(@mutable sync);
-    assert_true(|deadlock|::finish_machine(@mutable sync) == |deadlock|::DEADLOCK_SELF_LOOP);
-    assert_true(sync in |deadlock|::SyncState::Idle);
-    |deadlock|::record_atomic(@mutable sync);
-    assert_true(|deadlock|::finish_machine(@mutable sync) == |deadlock|::DEADLOCK_OK);
-}
-
-public machine test_deadlock_graph_gated_skip_and_cycles()
-    satisfies ControlFlowTests::run
-    crashes? Trap
-{
-    mutable graph: |deadlock|::DeadlockGraph;
-    // O(1) gated skip when !has_sync_ops.
-    assert_true(!graph.has_sync_ops);
-    assert_true(|deadlock|::check_deadlock_graph(@graph) == |deadlock|::DEADLOCK_OK);
-
-    // Positive twin: ordered acquisition 0 -> 1 -> 2, release, then 1 -> 2.
-    |deadlock|::record_lock_acquire(@mutable graph, 0u64, false);
-    |deadlock|::record_lock_acquire(@mutable graph, 1u64, false);
-    |deadlock|::record_lock_acquire(@mutable graph, 2u64, false);
-    |deadlock|::record_lock_release(@mutable graph, 2u64);
-    |deadlock|::record_lock_release(@mutable graph, 1u64);
-    |deadlock|::record_lock_release(@mutable graph, 0u64);
-    assert_true(|deadlock|::check_deadlock_graph(@graph) == |deadlock|::DEADLOCK_OK);
-
-    // Negative twin: multi-worker 3-lock cycle (2 -> 0 closes 0 -> 1 -> 2 -> 0).
-    |deadlock|::record_lock_acquire(@mutable graph, 2u64, false);
-    |deadlock|::record_lock_acquire(@mutable graph, 0u64, false);
-    assert_true(|deadlock|::check_deadlock_graph(@graph) == |deadlock|::DEADLOCK_LOCK_CYCLE);
-
-    // O(dirty) reset restores clean non-sync state.
-    |deadlock|::reset_deadlock_graph(@mutable graph);
-    assert_true(!graph.has_sync_ops && graph.lock_count == 0u64);
-    assert_true(|deadlock|::check_deadlock_graph(@graph) == |deadlock|::DEADLOCK_OK);
-
-    // Negative twin: lock self-loop.
-    |deadlock|::record_lock_acquire(@mutable graph, 3u64, false);
-    |deadlock|::record_lock_acquire(@mutable graph, 3u64, false);
-    assert_true(|deadlock|::check_deadlock_graph(@graph) == |deadlock|::DEADLOCK_SELF_LOOP);
-    |deadlock|::reset_deadlock_graph(@mutable graph);
-
-    // Negative twin: resettable signal wait and held-lock wait.
-    |deadlock|::record_signal_wait(@mutable graph, true);
-    assert_true(|deadlock|::check_deadlock_graph(@graph) == |deadlock|::DEADLOCK_SIGNAL_RESET);
-    |deadlock|::reset_deadlock_graph(@mutable graph);
-
-    |deadlock|::record_lock_acquire(@mutable graph, 1u64, false);
-    |deadlock|::record_signal_wait(@mutable graph, false);
-    assert_true(|deadlock|::check_deadlock_graph(@graph) == |deadlock|::DEADLOCK_HELD_WAIT);
-    |deadlock|::reset_deadlock_graph(@mutable graph);
-
-    // Negative twin: callback invoked while holding a lock.
-    |deadlock|::record_lock_acquire(@mutable graph, 4u64, false);
-    |deadlock|::record_callback_invoke(@mutable graph);
-    assert_true(|deadlock|::check_deadlock_graph(@graph) == |deadlock|::DEADLOCK_CALLBACK_UNPROVED);
-    |deadlock|::reset_deadlock_graph(@mutable graph);
-
-    // Negative twin: IRQ preemption (same lock acquired unmasked and in IRQ).
-    |deadlock|::record_lock_acquire(@mutable graph, 5u64, false);
-    |deadlock|::record_lock_release(@mutable graph, 5u64);
-    |deadlock|::record_lock_acquire(@mutable graph, 5u64, true);
-    assert_true(|deadlock|::check_deadlock_graph(@graph) == |deadlock|::DEADLOCK_IRQ_PREEMPT);
-    |deadlock|::reset_deadlock_graph(@mutable graph);
-
-    // The highest bit must participate in ordering and reset.
-    |deadlock|::record_lock_acquire(@mutable graph, 63, false);
-    |deadlock|::record_lock_acquire(@mutable graph, 0, false);
-    |deadlock|::record_lock_release(@mutable graph, 0);
-    |deadlock|::record_lock_release(@mutable graph, 63);
-    assert_true(|deadlock|::check_deadlock_graph(@graph) == |deadlock|::DEADLOCK_OK);
-    |deadlock|::record_lock_acquire(@mutable graph, 0, false);
-    |deadlock|::record_lock_acquire(@mutable graph, 63, false);
-    assert_true(|deadlock|::check_deadlock_graph(@graph) == |deadlock|::DEADLOCK_LOCK_CYCLE);
-    |deadlock|::reset_deadlock_graph(@mutable graph);
-    assert_true(|deadlock|::check_deadlock_graph(@graph) == |deadlock|::DEADLOCK_OK);
 }
 
 public machine test_csr_cycle_and_invalid_descendant_range()

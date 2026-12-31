@@ -2702,3 +2702,221 @@ public machine prove_wave(
     };
     answer
 }
+
+data InlineValueBitsCreateOutcome {
+    case Ok(bits: InlineValueBits);
+    case Failed;
+}
+
+machine try_create_value_bits(
+) -> InlineValueBitsCreateOutcome
+    reaches |vm|::OsPageMemory
+{
+    let outcome: InlineValueBitsCreateOutcome = match |db|::allocate::<u64>(0u64) {
+        |db|::CreateOutcome::<u64>::Failed -> InlineValueBitsCreateOutcome::Failed,
+        |db|::CreateOutcome::<u64>::Ok { buffer as spill } ->
+            match |db|::allocate::<u64>(0u64) {
+                |db|::CreateOutcome::<u64>::Failed -> {
+                    |db|::release::<u64>(move spill);
+                    InlineValueBitsCreateOutcome::Failed
+                },
+                |db|::CreateOutcome::<u64>::Ok { buffer as out_of_range } ->
+                    InlineValueBitsCreateOutcome::Ok {
+                        bits: InlineValueBits { spill: move spill, out_of_range: move out_of_range, .. }
+                    }
+            }
+    };
+    outcome
+}
+
+data SubjectBitsCreateOutcome {
+    case Ok(bits: SubjectBits);
+    case Failed;
+}
+
+machine try_create_subject_bits(
+) -> SubjectBitsCreateOutcome
+    reaches |vm|::OsPageMemory
+{
+    let outcome: SubjectBitsCreateOutcome = match try_create_value_bits() {
+        InlineValueBitsCreateOutcome::Failed -> SubjectBitsCreateOutcome::Failed,
+        InlineValueBitsCreateOutcome::Ok { bits } ->
+            match |db|::allocate::<u32>(0u64) {
+                |db|::CreateOutcome::<u32>::Failed -> {
+                    release_value_bits(move bits);
+                    SubjectBitsCreateOutcome::Failed
+                },
+                |db|::CreateOutcome::<u32>::Ok { buffer as terms } ->
+                    SubjectBitsCreateOutcome::Ok { bits: SubjectBits { bits: move bits, terms: move terms,.. } }
+            }
+    };
+    outcome
+}
+
+data SubjectScratchCreateOutcome {
+    case Ok(scratch: SubjectScratch);
+    case Failed;
+}
+
+machine try_create_subject_scratch(
+) -> SubjectScratchCreateOutcome
+    reaches |vm|::OsPageMemory
+{
+    let outcome: SubjectScratchCreateOutcome = match |db|::allocate::<u64>(0u64) {
+        |db|::CreateOutcome::<u64>::Failed -> SubjectScratchCreateOutcome::Failed,
+        |db|::CreateOutcome::<u64>::Ok { buffer as members } ->
+            match |db|::allocate::<u32>(0u64) {
+                |db|::CreateOutcome::<u32>::Failed -> {
+                    |db|::release::<u64>(move members);
+                    SubjectScratchCreateOutcome::Failed
+                },
+                |db|::CreateOutcome::<u32>::Ok { buffer as dependencies } ->
+                    match |db|::allocate::<|uses|::ValueUse>(0u64) {
+                        |db|::CreateOutcome::<|uses|::ValueUse>::Failed -> {
+                            |db|::release::<u32>(move dependencies);
+                            |db|::release::<u64>(move members);
+                            SubjectScratchCreateOutcome::Failed
+                        },
+                        |db|::CreateOutcome::<|uses|::ValueUse>::Ok { buffer as observed } ->
+                            match try_create_subject_bits() {
+                                SubjectBitsCreateOutcome::Failed -> {
+                                    |db|::release::<|uses|::ValueUse>(move observed);
+                                    |db|::release::<u32>(move dependencies);
+                                    |db|::release::<u64>(move members);
+                                    SubjectScratchCreateOutcome::Failed
+                                },
+                                SubjectBitsCreateOutcome::Ok { bits as relevant } ->
+                                    match try_create_subject_bits() {
+                                        SubjectBitsCreateOutcome::Failed -> {
+                                            release_subject_bits(move relevant);
+                                            |db|::release::<|uses|::ValueUse>(move observed);
+                                            |db|::release::<u32>(move dependencies);
+                                            |db|::release::<u64>(move members);
+                                            SubjectScratchCreateOutcome::Failed
+                                        },
+                                        SubjectBitsCreateOutcome::Ok { bits as candidate } ->
+                                            match try_create_subject_bits() {
+                                                SubjectBitsCreateOutcome::Failed -> {
+                                                    release_subject_bits(move candidate);
+                                                    release_subject_bits(move relevant);
+                                                    |db|::release::<|uses|::ValueUse>(move observed);
+                                                    |db|::release::<u32>(move dependencies);
+                                                    |db|::release::<u64>(move members);
+                                                    SubjectScratchCreateOutcome::Failed
+                                                },
+                                                SubjectBitsCreateOutcome::Ok { bits as direct } ->
+                                                    match try_create_subject_bits() {
+                                                        SubjectBitsCreateOutcome::Failed -> {
+                                                            release_subject_bits(move direct);
+                                                            release_subject_bits(move candidate);
+                                                            release_subject_bits(move relevant);
+                                                            |db|::release::<|uses|::ValueUse>(move observed);
+                                                            |db|::release::<u32>(move dependencies);
+                                                            |db|::release::<u64>(move members);
+                                                            SubjectScratchCreateOutcome::Failed
+                                                        },
+                                                        SubjectBitsCreateOutcome::Ok { bits as enclosing } ->
+                                                            SubjectScratchCreateOutcome::Ok {
+                                                                scratch: SubjectScratch {
+                                                                    domain_ready: false,
+                                                                    members: move members,
+                                                                    dependencies: move dependencies,
+                                                                    observed: move observed,
+                                                                    relevant: move relevant,
+                                                                    candidate: move candidate,
+                                                                    direct: move direct,
+                                                                    enclosing: move enclosing
+                                                                }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+public data SearchScratchCreateOutcome {
+    case Ok(scratch: SearchScratch);
+    case Failed;
+}
+
+public machine try_create_search_scratch(
+) -> SearchScratchCreateOutcome
+    reaches |vm|::OsPageMemory
+{
+    let outcome: SearchScratchCreateOutcome = match |facts|::try_alloc_quad_empty::<SplitFrame, u32, ProofStep, Arm>() {
+        |facts|::BufferQuadOutcome::<SplitFrame, u32, ProofStep, Arm>::Failed -> SearchScratchCreateOutcome::Failed,
+        |facts|::BufferQuadOutcome::<SplitFrame, u32, ProofStep, Arm>::Ok { quad as q1 } ->
+            match |facts|::try_alloc_quad_empty::<Arm,
+        u32, u32, u32>() {
+            |facts|::BufferQuadOutcome::<Arm, u32, u32, u32>::Failed -> {
+                |facts|::release_quad::<SplitFrame, u32, ProofStep, Arm>(move q1);
+                SearchScratchCreateOutcome::Failed
+            },
+            |facts|::BufferQuadOutcome::<Arm, u32, u32, u32>::Ok { quad as q2 } -> match |tables|::try_create_checking_scratch() {
+                |tables|::CheckingScratchCreateOutcome::Failed -> {
+                    |facts|::release_quad::<Arm, u32, u32, u32>(move q2);
+                    |facts|::release_quad::<SplitFrame, u32, ProofStep, Arm>(move q1);
+                    SearchScratchCreateOutcome::Failed
+                },
+                |tables|::CheckingScratchCreateOutcome::Ok { scratch as checking } ->
+                    match |graph|::try_create_order_scratch() {
+                        |graph|::OrderScratchCreateOutcome::Failed -> {
+                            |tables|::release_checking_scratch(move checking);
+                            |facts|::release_quad::<Arm, u32, u32, u32>(move q2);
+                            |facts|::release_quad::<SplitFrame, u32, ProofStep, Arm>(move q1);
+                            SearchScratchCreateOutcome::Failed
+                        },
+                        |graph|::OrderScratchCreateOutcome::Ok { scratch as orders } ->
+                            match try_create_subject_scratch() {
+                                SubjectScratchCreateOutcome::Failed -> {
+                                    |graph|::release_order_scratch(move orders);
+                                    |tables|::release_checking_scratch(move checking);
+                                    |facts|::release_quad::<Arm, u32, u32, u32>(move q2);
+                                    |facts|::release_quad::<SplitFrame, u32, ProofStep, Arm>(move q1);
+                                    SearchScratchCreateOutcome::Failed
+                                },
+                                SubjectScratchCreateOutcome::Ok { scratch as subjects } -> {
+                                    let {
+                                        first as stack,
+                                        second as active,
+                                        third as proofs,
+                                        fourth as arms
+                                    } = move q1;
+                                    let {
+                                        first as probe,
+                                        second as units,
+                                        third as non_units,
+                                        fourth as unit_changes
+                                    } = move q2;
+                                    SearchScratchCreateOutcome::Ok {
+                                        scratch: SearchScratch {
+                                            stack: move stack,
+                                            active: move active,
+                                            proofs: move proofs,
+                                            arms: move arms,
+                                            probe: move probe,
+                                            units: move units,
+                                            non_units: move non_units,
+                                            unit_changes: move unit_changes,
+                                            checking: move checking,
+                                            orders: move orders,
+                                            subjects: move subjects,
+                                            outcome: SearchResult { .. },
+                                            base: 0u64,
+                                            remaining_cases: 0u64,
+                                            falsehood: 0u32,
+                                            last_success: false
+                                        }
+                                    }
+                                }
+                            }
+                    }
+            }
+        }
+    };
+    outcome
+}

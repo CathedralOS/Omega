@@ -141,10 +141,14 @@ public machine cached(
     forms: @NormalForms,
     term: |facts|::Term
 ) -> Form {
-    transition term.domain {
+    let found: Form = match term.domain {
         |facts|::SCALAR -> cached_at(@forms.scalars, term.handle),
         |facts|::MATH -> cached_at(@forms.maths, term.handle),
         _ -> Form { .. }
+    };
+    transition found.valid && found.start <= forms.coefficients.length && found.length <= (forms.coefficients.length -| found.start) {
+        true -> found,
+        false -> Form { .. }
     }
 }
 
@@ -371,9 +375,10 @@ machine binary_expression(
     }
 }
 
-machine scalar_expression(
+machine scalar_expression_with_nowrap(
     storage: @|arena|::SymbolicPropArena,
-    handle: u32
+    handle: u32,
+    nowrap_scalars: @[u8]
 ) -> Expression {
     let lookup: |arena|::ScalarNodeLookup = |arena|::symbolic_arena_get_scalar(storage, handle);
     let node: |arena|::ScalarTermNode = lookup.node;
@@ -382,6 +387,8 @@ machine scalar_expression(
     let key: u64 = atom_key(|facts|::SCALAR, handle, |arena|::IntTypeRow { .. });
     let cast: bool8 = kind == |kinds|::SCALAR_KIND_INTEGER_WIDEN || kind == |kinds|::SCALAR_KIND_INTEGER_EXACT_CAST;
     let exact: bool8 = kind >= |kinds|::SCALAR_KIND_EXACT_ADD && kind <= |kinds|::SCALAR_KIND_EXACT_REMAINDER;
+    let nowrap_add: bool8 = kind == |kinds|::SCALAR_KIND_WRAPPING_ADD && (handle as u64) < nowrap_scalars.length && nowrap_scalars[handle as u64] != 0u8
+        && |terms|::same(carrier, |terms|::carrier(storage, node.a)) && |terms|::same(carrier, |terms|::carrier(storage, node.b));
     let outcome: Expression = match {
         !lookup.found || !carrier.valid || carrier.kind != |terms|::INTEGER || carrier.integer.carrier == |terms|::ADDRESS -> Expression { .. },
         kind == |kinds|::SCALAR_KIND_VALUE && node.a != 0u32 -> Expression {
@@ -403,7 +410,7 @@ machine scalar_expression(
             }
         },
         exact && (!|terms|::same(carrier, |terms|::carrier(storage, node.a)) || !|terms|::same(carrier, |terms|::carrier(storage, node.b))) -> Expression { .. },
-        kind == |kinds|::SCALAR_KIND_EXACT_ADD -> binary_expression(ADD, |facts|::SCALAR, node.a, node.b, key),
+        kind == |kinds|::SCALAR_KIND_EXACT_ADD || nowrap_add -> binary_expression(ADD, |facts|::SCALAR, node.a, node.b, key),
         kind == |kinds|::SCALAR_KIND_EXACT_SUBTRACT -> binary_expression(SUBTRACT, |facts|::SCALAR, node.a, node.b, key),
         kind == |kinds|::SCALAR_KIND_EXACT_MULTIPLY -> binary_expression(MULTIPLY, |facts|::SCALAR, node.a, node.b, key),
         kind == |kinds|::SCALAR_KIND_EXACT_DIVIDE -> binary_expression(DIVIDE, |facts|::SCALAR, node.a, node.b, key),
@@ -459,12 +466,13 @@ machine math_expression(
     outcome
 }
 
-machine expression(
+machine expression_with_nowrap(
     storage: @|arena|::SymbolicPropArena,
-    term: |facts|::Term
+    term: |facts|::Term,
+    nowrap_scalars: @[u8]
 ) -> Expression {
     transition term.domain {
-        |facts|::SCALAR -> scalar_expression(storage, term.handle),
+        |facts|::SCALAR -> scalar_expression_with_nowrap(storage, term.handle, nowrap_scalars),
         |facts|::MATH -> math_expression(storage, term.handle),
         _ -> Expression { .. }
     }
@@ -518,12 +526,13 @@ machine top(
 
 machine form_step(
     storage: @|arena|::SymbolicPropArena,
-    forms: @mutable NormalForms
+    forms: @mutable NormalForms,
+    nowrap_scalars: @[u8]
 ) -> bool8
     reaches |vm|::OsPageMemory
 {
     let root: |facts|::Term = top(@$forms);
-    let operation: Expression = expression(storage, root);
+    let operation: Expression = expression_with_nowrap(storage, root, nowrap_scalars);
     let left: Form = cached(@$forms, operation.left);
     let right: Form = cached(@$forms, operation.right);
     let count: u64 = forms.pending.length;
@@ -543,18 +552,48 @@ machine form_step(
 machine normalize_walk(
     storage: @|arena|::SymbolicPropArena,
     forms: @mutable NormalForms,
+    nowrap_scalars: @[u8],
     remaining: u64
 ) -> bool8
     reaches |vm|::OsPageMemory
     terminates by remaining
 {
     let complete: bool8 = forms.pending.length == 0u64;
-    let ok: bool8 = !complete && remaining != 0u64 && form_step(storage, forms);
+    let ok: bool8 = !complete && remaining != 0u64 && form_step(storage, forms, nowrap_scalars);
     transition {
         complete -> true,
         !ok || remaining == 0u64 -> false,
-        _ -> normalize_walk(storage, forms, remaining - 1u64)
+        _ -> normalize_walk(storage, forms, nowrap_scalars, remaining - 1u64)
     }
+}
+
+public machine normalize_with_nowrap(
+    storage: @|arena|::SymbolicPropArena,
+    forms: @mutable NormalForms,
+    term: |facts|::Term,
+    nowrap_scalars: @[u8]
+) -> Form
+    reaches |vm|::OsPageMemory
+{
+    let bypass_cache: bool8 = nowrap_scalars.length != 0u64 && term.domain == |facts|::SCALAR && (term.handle as u64) < nowrap_scalars.length
+        && nowrap_scalars[term.handle as u64] != 0u8;
+    let existing: Form = match bypass_cache {
+        true -> Form { .. },
+        false -> cached(@$forms, term)
+    };
+    let nodes: u64 = storage.scalars.scalar_nodes.length +| storage.maths.math_nodes.length;
+    |db|::clear::<|facts|::Term>(@mutable forms.pending);
+    let normalized: bool8 = existing.valid || (term.handle != 0u32 && |db|::push_in_place::<|facts|::Term>(@mutable forms.pending, term) && normalize_walk(
+        storage,
+        forms,
+        nowrap_scalars,
+        nodes *| 2u64
+    ));
+    let outcome: Form = match normalized {
+        true -> cached(@$forms, term),
+        false -> Form { .. }
+    };
+    outcome
 }
 
 public machine normalize(
@@ -564,17 +603,37 @@ public machine normalize(
 ) -> Form
     reaches |vm|::OsPageMemory
 {
-    let existing: Form = cached(@$forms, term);
-    let nodes: u64 = storage.scalars.scalar_nodes.length +| storage.maths.math_nodes.length;
-    |db|::clear::<|facts|::Term>(@mutable forms.pending);
-    let normalized: bool8 = existing.valid || (term.handle != 0u32 && |db|::push_in_place::<|facts|::Term>(@mutable forms.pending, term) && normalize_walk(
-        storage,
-        forms,
-        nodes *| 2u64
-    ));
-    let outcome: Form = match normalized {
-        true -> cached(@$forms, term),
-        false -> Form { .. }
+    let empty_nowrap: [u8; 0] = [];
+    normalize_with_nowrap(storage, forms, term, @empty_nowrap[..])
+}
+
+public data NormalFormsCreateOutcome {
+    case Ok(forms: NormalForms);
+    case Failed;
+}
+
+public machine try_create_normal_forms(
+) -> NormalFormsCreateOutcome
+    reaches |vm|::OsPageMemory
+{
+    let outcome: NormalFormsCreateOutcome = match |facts|::try_alloc_quad_empty::<Form, Form, Coefficient, |facts|::Term>() {
+        |facts|::BufferQuadOutcome::<Form, Form, Coefficient, |facts|::Term>::Failed -> NormalFormsCreateOutcome::Failed,
+        |facts|::BufferQuadOutcome::<Form, Form, Coefficient, |facts|::Term>::Ok { quad } -> {
+            let {
+                first as scalars,
+                second as maths,
+                third as coefficients,
+                fourth as pending
+            } = move quad;
+            NormalFormsCreateOutcome::Ok {
+                forms: NormalForms {
+                    scalars: move scalars,
+                    maths: move maths,
+                    coefficients: move coefficients,
+                    pending: move pending
+                }
+            }
+        }
     };
     outcome
 }

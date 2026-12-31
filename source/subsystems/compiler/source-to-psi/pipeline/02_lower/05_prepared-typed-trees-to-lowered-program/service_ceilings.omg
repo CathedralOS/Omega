@@ -32,15 +32,8 @@ public machine retain(
     match (!|lowered_program|::is_ok(program)) {
         true -> {},
         false ->
-            match (!retain_row(types, resolved, typed, 0, declaration.service_reaches, slot, @mutable program.reach) || !retain_row(
-                    types,
-                    resolved,
-                    typed,
-                    machine_symbol,
-                    declaration.invokes,
-                    slot,
-                    @mutable program.entries
-                )) {
+            match (!retain_row(types, resolved, typed, 0, declaration.service_reaches, declaration.service_reach_is_explicit, slot, @mutable program.reach)
+                    || !retain_row(types, resolved, typed, machine_symbol, declaration.invokes, false, slot, @mutable program.entries)) {
                 true -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0),
                 false -> {}
             }
@@ -53,6 +46,7 @@ machine retain_row(
     typed: @|types|::TypedSyntaxSideTable,
     invocation_owner: u32,
     span: |relocation|::PageHandleSpan,
+    explicit_empty: bool8,
     slot: u64,
     rows: @mutable |lowered_program|::ServiceRows
 ) -> bool8
@@ -62,7 +56,7 @@ machine retain_row(
     let first: u64 = span.start.arena_index as u64;
     let entry_count: u64 = span.count as u64;
     let outcome: bool8 = match {
-        entry_count == 0 -> true,
+        entry_count == 0 -> !explicit_empty || |lowered_program|::set_service_row_authored(rows, slot, true),
         first == 0 || types.argument_count > types.arguments.length -> false,
         _ -> {
             let base: u64 = |lowered_program|::reserve_service_row(rows, slot, entry_count);
@@ -158,7 +152,7 @@ public machine retain_requirements(
                 _ -> {
                     let declaration: |machines|::Machine = |machines|::mach_items_get(signatures, index);
                     let service_reaches: |relocation|::PageHandleSpan = declaration.service_reaches;
-                    match service_reaches.count != 0 || declaration.invokes.count != 0 {
+                    match declaration.service_reach_is_explicit || service_reaches.count != 0 || declaration.invokes.count != 0 {
                         true -> {
                             let member: u32 = |symbols|::find_child_by_decl_and_kind(resolved, owner, index as u32, |symbols|::KIND_STATE);
                             retain_one_requirement(
@@ -166,6 +160,7 @@ public machine retain_requirements(
                                 resolved,
                                 typed,
                                 service_reaches,
+                                declaration.service_reach_is_explicit,
                                 declaration.invokes,
                                 declaration.parameters,
                                 owner,
@@ -188,6 +183,7 @@ machine retain_one_requirement(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|types|::TypedSyntaxSideTable,
     service_reaches: |relocation|::PageHandleSpan,
+    service_reach_is_explicit: bool8,
     invokes: |relocation|::PageHandleSpan,
     parameters_span: |relocation|::PageHandleSpan,
     owner: u32,
@@ -212,15 +208,9 @@ machine retain_one_requirement(
                         true -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_CAPACITY, 0, 0, member),
                         false ->
                             // Retain boundary service entries and invoked formal callable parameters separately.
-                            match retain_row(types, resolved, typed, 0, service_reaches, row, @mutable program.requirement_reach) && retain_row(
-                                    types,
-                                    resolved,
-                                    typed,
-                                    member,
-                                    invokes,
-                                    row,
-                                    @mutable program.types.requirement_entries
-                                ) && retain_invoked_parameters(
+                            match retain_row(types, resolved, typed, 0, service_reaches, service_reach_is_explicit, row, @mutable program.requirement_reach)
+                                    && retain_row(types, resolved, typed, member, invokes, false, row, @mutable program.types.requirement_entries)
+                                    && retain_invoked_parameters(
                                     types,
                                     resolved,
                                     typed,
@@ -747,6 +737,7 @@ machine seed_hardware_op_reach(
             slot == n -> true,
             slot >= program.machines.length -> false,
             |lowered_program|::service_row_authored(@program.reach, slot) -> seed_hw_machines(program, slot + 1u64, n),
+            |frozen|::assembly_graph(@program.types, slot) != 0u32 -> seed_hw_machines(program, slot + 1u64, n),
             _ -> {
                 let row: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, slot);
                 match seed_hw_blocks(program, slot, row.block_start as u64, row.block_count as u64) {

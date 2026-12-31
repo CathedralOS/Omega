@@ -316,7 +316,13 @@ machine try_finish_leaf_type(
                     |typed_syntax_side_table|::TYPE_BOOL
                 },
                 |exprs|::ExpressionNode::Integer { slot as int_slot } -> {
-                    let type_id: u32 = |destinations|::integer_literal_type(|exprs|::integer_at(@tables.expressions, int_slot).value, typed);
+                    let span: |relocation|::SyntaxSpan = |exprs|::expr_spans_get(@tables.expressions, slot).span;
+                    let type_id: u32 = |destinations|::integer_literal_type_at(
+                        |exprs|::integer_at(@tables.expressions, int_slot).value,
+                        span.start as u64,
+                        span.end as u64,
+                        typed
+                    );
                     record_leaf_type(typed, slot, type_id, |local_ty|::SITE_FLAG_NONE as u8, |result_types|::ROUTE_NONE as u8);
                     type_id
                 },
@@ -486,7 +492,13 @@ machine expand_expression(
                             true
                         },
                         |exprs|::ExpressionNode::Integer { slot as int_slot } -> {
-                            let type_id: u32 = |destinations|::integer_literal_type(|exprs|::integer_at(@tables.expressions, int_slot).value, typed);
+                            let span: |relocation|::SyntaxSpan = |exprs|::expr_spans_get(@tables.expressions, slot).span;
+                            let type_id: u32 = |destinations|::integer_literal_type_at(
+                                |exprs|::integer_at(@tables.expressions, int_slot).value,
+                                span.start as u64,
+                                span.end as u64,
+                                typed
+                            );
                             record_leaf_type(typed, slot, type_id, |local_ty|::SITE_FLAG_NONE as u8, |result_types|::ROUTE_NONE as u8);
                             true
                         },

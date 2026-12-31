@@ -17,6 +17,8 @@ use {syntax_trees_text}/expressions/values.omg as expressions;
 use {syntax_trees_text}/storage/relocation.omg;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as typed_table;
 use {lowered_program_names}/lowered_program_ir.omg as lowered_ir;
+use {lowered_program_names}/proofs/symbolic_tables.omg;
+use {lowered_program_names}/proofs/symbolic_arena.omg;
 use {lowered_program_to_checked_program}/check_lowered.omg as lowered_checker;
 use {symbol_table}/resolved_syntax_side_table.omg as resolved_table;
 
@@ -372,6 +374,7 @@ public machine test_integer_predicates_require_the_installed_target_and_the_writ
             true -> |test_helpers|::require_true(|lowered_checker|::is_admitted(@workspace.verdict)),
             false -> |test_helpers|::require_true(workspace.verdict.refusal.kind == |checked_verdict|::CHECK_REFUSAL_PRECONDITION)
         };
+        |resolved_table|::core_vocabulary_set(@mutable workspace.resolved, symbol - 1, |core_vocabulary|::CoreVocabularyResult { found: false,.. });
     }
 }
 
@@ -752,6 +755,9 @@ machine identity(
         |expressions|::ExpressionNode::Name { .. }
     );
     let head: u64 = name.arena_index as u64;
+    _ = |typed_table|::ensure_static_len(@mutable workspace.typed, argument);
+    _ = |resolved_table|::ensure_expr_len(@mutable workspace.resolved, head);
+    _ = |expressions|::reserve_handles(@mutable workspace.parsed.roots.tables.expressions, 2u64);
     match {
         index == 0 || index > workspace.parsed.roots.tables.expressions.nodes.length || index > workspace.typed.call_targets.length || index > workspace.resolved.expr_syms.length || index > workspace.typed.expr_types.length -> {
             crash Trap;
@@ -1599,78 +1605,117 @@ public machine test_enclosing_record_predicates_at_handback()
     |envelope_test_helpers|::verify_stage06_ok_and_refused(@accepted_sources[..], |checked_verdict|::CHECK_REFUSAL_DOMAIN_RESTORATION, @domain_refused[..]);
 }
 
+machine count_machine_equal_requires(
+    arena: @|symbolic_arena|::SymbolicPropArena,
+    rows: @[|symbolic_tables|::ContractClauseRow],
+    machine_id: u32,
+    index: u64,
+    acc: u64
+) -> u64
+    requires index <= rows.length
+    reaches none
+    terminates by rows.length - index
+{
+    let outcome: u64 = match index == rows.length {
+        true -> acc,
+        false -> {
+            let row: |symbolic_tables|::ContractClauseRow = rows[index];
+            let next_acc: u64 = match row.machine_id == machine_id {
+                false -> acc,
+                true -> {
+                    let lk: |symbolic_arena|::PropNodeLookup = |symbolic_arena|::symbolic_arena_get_prop(arena, row.prop_id);
+                    match lk.found && lk.node.kind == |symbolic_arena|::PROP_NODE_EQUAL {
+                        true -> acc +| 1u64,
+                        false -> acc
+                    }
+                }
+            };
+            count_machine_equal_requires(arena, rows, machine_id, index + 1u64, next_acc)
+        }
+    };
+    outcome
+}
+
+machine has_machine_non_comparison_require(
+    arena: @|symbolic_arena|::SymbolicPropArena,
+    rows: @[|symbolic_tables|::ContractClauseRow],
+    machine_id: u32,
+    index: u64
+) -> bool8
+    requires index <= rows.length
+    reaches none
+    terminates by rows.length - index
+{
+    let outcome: bool8 = match index == rows.length {
+        true -> false,
+        false -> {
+            let row: |symbolic_tables|::ContractClauseRow = rows[index];
+            let hit: bool8 = match row.machine_id == machine_id {
+                false -> false,
+                true -> {
+                    let lk: |symbolic_arena|::PropNodeLookup = |symbolic_arena|::symbolic_arena_get_prop(arena, row.prop_id);
+                    !lk.found || (lk.node.kind != |symbolic_arena|::PROP_NODE_EQUAL && lk.node.kind != |symbolic_arena|::PROP_NODE_LESS_THAN && lk.node.kind != |symbolic_arena|::PROP_NODE_LESS_OR_EQUAL)
+                }
+            };
+            match hit {
+                true -> true,
+                false -> has_machine_non_comparison_require(arena, rows, machine_id, index + 1u64)
+            }
+        }
+    };
+    outcome
+}
+
 machine identity_case(
     source: @[u8],
     count: u64,
     residual: bool8,
-    admit: bool8,
-    workspace: @mutable |envelope|::Stage06Workspace
+    admit: bool8
 )
     crashes? Trap
 {
+    mutable workspace: |envelope|::Stage06Workspace = |envelope_test_helpers|::open_stage06_workspace();
     // The original comparison and the authenticated Identity call must
     // impose the same check. Only the replacement can lack authentication.
     let expected: u8 = match admit || count == 0 {
         true -> |checked_verdict|::CHECK_REFUSAL_NONE,
         false -> |checked_verdict|::CHECK_REFUSAL_PRECONDITION
     };
-    |envelope_test_helpers|::expect_stage06_case(workspace, source, expected);
-    identity(workspace, 0, count > 0);
+    |envelope_test_helpers|::expect_stage06_case(@mutable workspace, source, expected);
+    identity(@mutable workspace, 0, count > 0);
     match count == 2 {
-        true -> identity(workspace, 1, true),
+        true -> identity(@mutable workspace, 1, true),
         false -> {}
     };
     |lower_batch|::lower_prepared_file(source, @workspace.parsed, @workspace.resolved, @workspace.typed, @workspace.prepared, @mutable workspace.lowered);
     |test_helpers|::require_true(|lowered_ir|::is_ok(@workspace.lowered));
-    |test_helpers|::require_true(workspace.lowered.comparisons.length == count);
-    |test_helpers|::require_true(|lowered_ir|::residual_requires_at(@workspace.lowered, 0u64) == residual);
+    let req_rows: @[|symbolic_tables|::ContractClauseRow] = |dynamic_buffer|::as_slice::<|symbolic_tables|::ContractClauseRow>(@workspace.lowered.symbolic_catalog.machine_requires);
+    let eq_count: u64 = count_machine_equal_requires(@workspace.lowered.symbolic_catalog.contract_props, req_rows, 1u32, 0u64, 0u64);
+    let has_residual: bool8 = has_machine_non_comparison_require(@workspace.lowered.symbolic_catalog.contract_props, req_rows, 1u32, 0u64);
+    |test_helpers|::require_true(eq_count == count);
+    |test_helpers|::require_true(has_residual == residual);
     |lowered_checker|::check_lowered_program(@workspace.lowered, @mutable workspace.verdict);
     match admit {
         true -> |test_helpers|::require_true(|lowered_checker|::is_admitted(@workspace.verdict)),
         false -> |test_helpers|::require_true(workspace.verdict.refusal.kind == |checked_verdict|::CHECK_REFUSAL_PRECONDITION)
     };
+    |envelope|::stage06_workspace_release(move workspace);
 }
 
 public machine test_discharge_direct_parameter_identities()
     satisfies ParameterBoundsTests::run
     crashes? Trap
 {
-    mutable workspace: |envelope|::Stage06Workspace = |envelope_test_helpers|::open_stage06_workspace();
-    identity_case("machine f(z: u64, x: u64, y: u64) requires x == y { } machine g() { f(9u64, 3u64, 3u64); }", 1, false, true, @mutable workspace);
-    identity_case("machine f(x: u64, y: u64) requires x == y { } machine g() { f(3u64, 4u64); }", 1, false, false, @mutable workspace);
+    identity_case("machine f(z: u64, x: u64, y: u64) requires x == y { } machine g() { f(9u64, 3u64, 3u64); }", 1, false, true);
+    identity_case("machine f(x: u64, y: u64) requires x == y { } machine g() { f(3u64, 4u64); }", 1, false, false);
     // Loading one argument twice does not require a singleton interval.
-    identity_case(
-        "machine f(x: u64, y: u64) requires x == y { } machine g(a: u64, b: u64) requires a < 4u64 requires b < 4u64 { f(a, a); }",
-        1,
-        false,
-        true,
-        @mutable workspace
-    );
-    identity_case(
-        "machine f(x: u64, y: u64) requires x == y { } machine g(a: u64, b: u64) requires a < 4u64 requires b < 4u64 { f(a, b); }",
-        1,
-        false,
-        false,
-        @mutable workspace
-    );
-    identity_case("machine f(x: u64, y: u64) requires x == y { } machine g() { f(3u64, 3u64); }", 0, true, false, @mutable workspace);
-    identity_case("machine f(x: u64, y: u64) requires x == y requires x < 3u64 { } machine g() { f(2u64, 2u64); }", 1, false, true, @mutable workspace);
-    identity_case("machine f(x: u64, y: u64) requires x == y requires x < 3u64 { } machine g() { f(3u64, 3u64); }", 1, false, false, @mutable workspace);
-    identity_case(
-        "machine f(x: u64, y: u64) requires x == y requires x < 2u64 || y > 4u64 { } machine g() { f(3u64, 3u64); }",
-        1,
-        true,
-        false,
-        @mutable workspace
-    );
-    identity_case(
-        "machine f(x: u64, y: u64, z: u64) requires x == y requires y == z { } machine g() { f(2u64, 2u64, 1u64); }",
-        2,
-        false,
-        false,
-        @mutable workspace
-    );
-    |envelope|::stage06_workspace_release(move workspace);
+    identity_case("machine f(x: u64, y: u64) requires x == y { } machine g(a: u64, b: u64) requires a < 4u64 requires b < 4u64 { f(a, a); }", 1, false, true);
+    identity_case("machine f(x: u64, y: u64) requires x == y { } machine g(a: u64, b: u64) requires a < 4u64 requires b < 4u64 { f(a, b); }", 1, false, false);
+    identity_case("machine f(x: u64, y: u64) requires x == y { } machine g() { f(3u64, 3u64); }", 0, true, false);
+    identity_case("machine f(x: u64, y: u64) requires x == y requires x < 3u64 { } machine g() { f(2u64, 2u64); }", 1, false, true);
+    identity_case("machine f(x: u64, y: u64) requires x == y requires x < 3u64 { } machine g() { f(3u64, 3u64); }", 1, false, false);
+    identity_case("machine f(x: u64, y: u64) requires x == y requires x < 2u64 || y > 4u64 { } machine g() { f(3u64, 3u64); }", 1, true, false);
+    identity_case("machine f(x: u64, y: u64, z: u64) requires x == y requires y == z { } machine g() { f(2u64, 2u64, 1u64); }", 2, false, false);
 }
 
 public machine test_ordered_parameters_require_all_actual_values_to_fit()

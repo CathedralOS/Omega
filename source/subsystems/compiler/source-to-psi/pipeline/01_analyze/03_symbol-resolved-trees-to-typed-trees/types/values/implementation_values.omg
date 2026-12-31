@@ -52,7 +52,8 @@ machine requirement(
             let actual: |symbols|::ImplementationHead = |symbols|::implementation_heads_get(table, supplied - 1);
             let selected: u64 = bound.selected_trait as u64;
             match {
-                selected == 0 || selected > |symbols|::SYMBOL_HANDLE_LIMIT || bound.selected_trait != actual.selected_trait -> empty,
+                selected == 0 || selected > |symbols|::SYMBOL_HANDLE_LIMIT || (bound.selected_trait != actual.selected_trait && !|symbols|::trait_refines(table, bound.selected_trait, actual.selected_trait)) ->
+                    empty,
                 !has_kind(table, bound.selected_trait, |symbols|::KIND_TRAIT) -> empty,
                 |symbols|::generic_binders_get(table, selected - 1).lifetimes != 0 || !|symbols|::generic_binders_get(table, selected - 1).plain_types -> empty,
                 |symbols|::type_parameters_get(table, selected - 1).count == 0 && bound.subject_name == 0 && actual.subject_name == 0 ->
@@ -690,8 +691,12 @@ public machine prepare(
                                     true -> {
                                         let arg_symbol: u32 = named_symbol(tables, resolved, handle);
                                         let arg_id: u64 = arg_symbol as u64;
-                                        let forwarded_ok: bool8 = has_kind(resolved, arg_symbol, |symbols|::KIND_GENERIC_PARAM) && arg_id > 0
-                                            && arg_id <= resolved.implementation_heads.length && |symbols|::implementation_heads_get(resolved, arg_id - 1).selected_trait == required_trait;
+                                        let arg_trait: u32 = match arg_id > 0 && arg_id <= resolved.implementation_heads.length {
+                                            true -> |symbols|::implementation_heads_get(resolved, arg_id - 1).selected_trait,
+                                            false -> 0u32
+                                        };
+                                        let forwarded_ok: bool8 = has_kind(resolved, arg_symbol, |symbols|::KIND_GENERIC_PARAM) && (arg_trait == required_trait
+                                            || |symbols|::trait_refines(resolved, arg_trait, required_trait));
                                         match forwarded_ok {
                                             true -> {},
                                             false -> |types|::record_refusal(typed, |types|::TYPE_REFUSAL_CONTRACT_MISMATCH, 0, 0, owner, arg_symbol)

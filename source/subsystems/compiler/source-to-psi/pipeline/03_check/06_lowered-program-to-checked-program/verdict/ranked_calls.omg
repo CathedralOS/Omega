@@ -604,6 +604,107 @@ machine fill_u32_slice(
     };
 }
 
+// Clears recorded recursive components/members/calls from `scope` while
+// keeping plan machines and call summaries intact (used when an SCC opts out
+// via `may_diverge`).
+public machine ranked_call_scope_clear_recursive_evidence(
+    scope: @mutable RankedCallScope
+)
+    reaches none
+{
+    |dynamic_buffer|::clear::<ProofCheckedRecursiveComponent>(@mutable scope.recursive_components);
+    |dynamic_buffer|::clear::<u32>(@mutable scope.recursive_members);
+    |dynamic_buffer|::clear::<ProofCheckedRecursiveCall>(@mutable scope.recursive_calls);
+}
+
+// Records Tarjan-SCC recursive call evidence for `ranked_decls[..ranked_count]`
+// while explicitly excluding any `may_diverge` opt-out declarations listed in
+// `opt_out_decls[..opt_out_count]` so opt-out SCCs never emit ranked recursive
+// evidence (`#190` / `#191`).
+public machine record_ranked_calls_excluding_opt_out(
+    scope: @mutable RankedCallScope,
+    ranked_decls: @[u32],
+    ranked_count: u64,
+    opt_out_decls: @[u32],
+    opt_out_count: u64
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: u8 = match ranked_count > ranked_decls.length || opt_out_count > opt_out_decls.length {
+        true -> RANKED_CALLS_ERR_INVALID_DECL,
+        false ->
+            match opt_out_count == 0u64 {
+                true -> record_ranked_calls(scope, ranked_decls, ranked_count),
+                false ->
+                    match |dynamic_buffer|::allocate::<u32>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::<u32>::Failed -> RANKED_CALLS_ERR_CAPACITY,
+                        |dynamic_buffer|::CreateOutcome::<u32>::Ok { buffer as filtered_init } -> {
+                            mutable filtered: |dynamic_buffer|::DynamicBuffer<u32> = move filtered_init;
+                            let kept_ok: bool8 = collect_non_opt_out(ranked_decls, ranked_count, opt_out_decls, opt_out_count, 0u64, @mutable filtered);
+                            let status: u8 = match !kept_ok {
+                                true -> RANKED_CALLS_ERR_CAPACITY,
+                                false -> record_ranked_calls(scope, |dynamic_buffer|::as_slice::<u32>(@filtered), filtered.length)
+                            };
+                            |dynamic_buffer|::release::<u32>(move filtered);
+                            status
+                        }
+                    }
+            }
+    };
+    outcome
+
+    machine contains_decl(
+        decls: @[u32],
+        count: u64,
+        target: u32,
+        cursor: u64
+    ) -> bool8
+        requires count <= decls.length && cursor <= count
+        terminates by count - cursor
+        reaches none
+    {
+        let found: bool8 = match cursor >= count {
+            true -> false,
+            false ->
+                match decls[cursor] == target {
+                    true -> true,
+                    false -> contains_decl(decls, count, target, cursor + 1u64)
+                }
+        };
+        found
+    }
+
+    machine collect_non_opt_out(
+        ranked_decls: @[u32],
+        ranked_count: u64,
+        opt_out_decls: @[u32],
+        opt_out_count: u64,
+        cursor: u64,
+        out_decls: @mutable |dynamic_buffer|::DynamicBuffer<u32>
+    ) -> bool8
+        requires ranked_count <= ranked_decls.length && opt_out_count <= opt_out_decls.length && cursor <= ranked_count
+        terminates by ranked_count - cursor
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let ok: bool8 = match cursor >= ranked_count {
+            true -> true,
+            false -> {
+                let decl: u32 = ranked_decls[cursor];
+                let skipped: bool8 = contains_decl(opt_out_decls, opt_out_count, decl, 0u64);
+                let pushed: bool8 = match skipped {
+                    true -> true,
+                    false -> |dynamic_buffer|::push_in_place::<u32>(out_decls, decl)
+                };
+                match !pushed {
+                    true -> false,
+                    false -> collect_non_opt_out(ranked_decls, ranked_count, opt_out_decls, opt_out_count, cursor + 1u64, out_decls)
+                }
+            }
+        };
+        ok
+    }
+}
+
 // Records Tarjan-SCC recursive call evidence for `ranked_decls[..ranked_count]`
 // into `scope`. Existing components are preserved unchanged.
 public machine record_ranked_calls(

@@ -12,6 +12,7 @@
 
 use {lowered_program_names}/control_flow/edges.omg as lp_edges;
 use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
+use {lowered_program_names}/lowered_types.omg;
 use {lowered_program_names}/proofs/knowledge.omg as lp_know;
 use {lowered_program_names}/proofs/obligations.omg as lp_obl;
 use {lowered_program_names}/proofs/symbolic_arena.omg as sa;
@@ -243,8 +244,8 @@ public machine test_single_pass_ssa_to_wave_tables_comprehensive()
                     op: |lowered_program|::OP_BORROW,
                     type_id: |typed_side|::TYPE_U64,
                     arg_a: 2u32,
-                    arg_b: 0u32,
-                    imm_u64: 1u64,
+                    arg_b: |lowered_types|::REF_ACCESS_MUTABLE,
+                    imm_u64: 0u64,
                     selection: 0u32,
                     implicit_discard: false
                 }
@@ -346,7 +347,7 @@ public machine test_single_pass_ssa_to_wave_tables_comprehensive()
                 |lowered_program|::LoweredInst {
                     op: |lowered_program|::OP_REGISTER_ACCESS,
                     type_id: |typed_side|::TYPE_U64,
-                    arg_a: 0xC000_0082u32,
+                    arg_a: 2u32,
                     arg_b: 0u32,
                     imm_u64: 0u64,
                     selection: 0u32,
@@ -433,7 +434,7 @@ public machine test_single_pass_ssa_to_wave_tables_comprehensive()
             assert_true(program.wave_tables.machine_spans.length == 1u64);
             assert_true(|lp_edges|::edge_table_len(@program.wave_tables.edges) == 4u64);
             assert_true(|lp_edges|::invocation_table_len(@program.wave_tables.invocations) == 1u64);
-            assert_true(program.wave_tables.collection_contracts.length == 2u64);
+            assert_true(program.wave_tables.collection_contracts.length == 1u64);
             assert_true(program.wave_tables.auxiliary.cpu_obligations.length == 1u64);
             assert_true(program.wave_tables.auxiliary.applied_operations.length == 1u64);
 
@@ -601,8 +602,11 @@ public machine test_multi_wave_isolation_and_fail_closed_twins()
             assert_true(w2.ok && program.wave_tables.machine_spans.length == 1u64);
             let w2_vals: @[|lp_val|::ValueRow] = |dynamic_buffer|::as_slice::<|lp_val|::ValueRow>(@program.wave_tables.values);
             assert_true(w2_vals.length == 3u64 && w2_vals[1u64].scalar_type == |lp_val|::SCALAR_TYPE_INTEGER && w2_vals[2u64].scalar_type == |lp_val|::SCALAR_TYPE_IEEE_FLOAT);
-            let w2_st0: |sa|::ScalarTypeLookup = |sa|::symbolic_arena_get_scalar_type(@program.wave_tables.body_props, 1u32);
-            let w2_st1: |sa|::ScalarTypeLookup = |sa|::symbolic_arena_get_scalar_type(@program.wave_tables.body_props, 2u32);
+            let w2_st_ret: |sa|::ScalarTypeLookup = |sa|::symbolic_arena_get_scalar_type(@program.wave_tables.body_props, 1u32);
+            assert_true(w2_st_ret.found && w2_st_ret.row.kind == |lp_val|::SCALAR_TYPE_INTEGER && w2_st_ret.row.int_sign == |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED
+                && w2_st_ret.row.int_bits == 64u16);
+            let w2_st0: |sa|::ScalarTypeLookup = |sa|::symbolic_arena_get_scalar_type(@program.wave_tables.body_props, 2u32);
+            let w2_st1: |sa|::ScalarTypeLookup = |sa|::symbolic_arena_get_scalar_type(@program.wave_tables.body_props, 3u32);
             assert_true(w2_st0.found && w2_st0.row.kind == |lp_val|::SCALAR_TYPE_INTEGER && w2_st0.row.int_carrier == |lp_val|::INT_CARRIER_FIXED
                 && w2_st0.row.int_sign == |lp_val|::SYMBOLIC_INT_SIGN_SIGNED && w2_st0.row.int_bits == 64u16);
             assert_true(w2_st1.found && w2_st1.row.kind == |lp_val|::SCALAR_TYPE_IEEE_FLOAT && w2_st1.row.float_format == |lp_val|::IEEE_FMT_BINARY64);
@@ -641,4 +645,284 @@ public machine test_multi_wave_isolation_and_fail_closed_twins()
             |lowered_program|::lowered_program_release(move program);
         }
     };
+}
+
+// Test 3: Wave-3A builder contract & soundness unit tests:
+// - Two's-complement negative `OP_CONST_INT` (`i32` -1, `i64` INT64_MIN)
+// - `OP_BORROW` mutable restoration window driven by `arg_b` (`REF_ACCESS_MUTABLE`), NOT `imm_u64`
+// - `OP_CAST` `+Domain` emits `OBL_EXECUTABLE_MEMBERSHIP` and lossless widen vs exact cast
+// - `OP_CALL` resolves via `find_machine_by_spec` and emits `OBL_RANK_COMPARISON` on self-recursion
+// - `OP_BLOCK_PARAM` + `TERM_JUMP` emits deferred `PT_EDGE` equality.
+public machine test_wave3a_builder_contracts_and_soundness()
+    satisfies WaveObligationsTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |lowered_program|::lowered_program_create() {
+        |lowered_program|::LoweredProgramCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |lowered_program|::LoweredProgramCreateOutcome::Ok { program as program_init } -> {
+            mutable program: |lowered_program|::LoweredProgram = move program_init;
+            |lowered_program|::init_lowered_program(@mutable program);
+
+            // Seed a rank row for machine 1 so self-call emits OBL_RANK_COMPARISON.
+            let u64_ity: u32 = |sa|::symbolic_arena_intern_int_type(
+                @mutable program.symbolic_catalog.contract_props,
+                |sa|::IntTypeRow {
+                    carrier: |lp_val|::INT_CARRIER_FIXED,
+                    sign: |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED,
+                    bits: 64u16
+                }
+            );
+            let r_term: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable program.symbolic_catalog.contract_props, u64_ity, 5u64, false);
+            assert_true(|sym_tables|::symbolic_catalog_push_machine_rank(
+                @mutable program.symbolic_catalog,
+                |sym_tables|::MachineRankRow {
+                    machine_id: 1u32,
+                    component_index: 0u32,
+                    term_id: r_term,
+                    prop_id: 0u32,
+                    flags: 0u32
+                }
+            ) != 0u32);
+            assert_true(|dynamic_buffer|::push_in_place::<|sym_tables|::MachineContractSpan>(
+                @mutable program.symbolic_catalog.machine_spans,
+                |sym_tables|::MachineContractSpan {
+                    machine_id: 1u32,
+                    requires_start: 0u32,
+                    requires_len: 0u32,
+                    ensures_start: 0u32,
+                    ensures_len: 0u32,
+                    membership_start: 0u32,
+                    membership_len: 0u32,
+                    rank_start: 0u32,
+                    rank_len: 1u32,
+                    has_body_law_contract: false
+                }
+            ));
+
+            // Local 1: u8 parameter.
+            assert_true(|lowered_program|::set_locals_at(
+                @mutable program,
+                0u64,
+                |lowered_program|::LoweredLocal {
+                    sym_id: 10u32,
+                    type_id: |typed_side|::TYPE_U8,
+                    is_param: true,
+                    is_mutable: false,
+                    ..
+                }
+            ));
+            program.local_count = 1u32;
+
+            // Inst 1: OP_PARAM local 1 (u8)
+            assert_true(|lowered_program|::set_insts_at(
+                @mutable program,
+                0u64,
+                |lowered_program|::LoweredInst {
+                    op: |lowered_program|::OP_PARAM,
+                    type_id: |typed_side|::TYPE_U8,
+                    arg_a: 1u32,
+                    ..
+                }
+            ));
+            // Inst 2: OP_CONST_INT i32(-1) encoded as two's-complement 0xFFFFFFFF with arg_a=0
+            assert_true(|lowered_program|::set_insts_at(
+                @mutable program,
+                1u64,
+                |lowered_program|::LoweredInst {
+                    op: |lowered_program|::OP_CONST_INT,
+                    type_id: |typed_side|::TYPE_I32,
+                    arg_a: 0u32,
+                    imm_u64: 4294967295u64,
+                    ..
+                }
+            ));
+            // Inst 3: OP_CONST_INT i64(INT64_MIN) encoded as 0x8000000000000000 with arg_a=0
+            assert_true(|lowered_program|::set_insts_at(
+                @mutable program,
+                2u64,
+                |lowered_program|::LoweredInst {
+                    op: |lowered_program|::OP_CONST_INT,
+                    type_id: |typed_side|::TYPE_I64,
+                    arg_a: 0u32,
+                    imm_u64: 9223372036854775808u64,
+                    ..
+                }
+            ));
+            // Inst 4: OP_BORROW shared (arg_b = REF_ACCESS_SHARED, imm_u64 = 77) -> must NOT mint OBL_RESTORATION_WINDOW!
+            assert_true(|lowered_program|::set_insts_at(
+                @mutable program,
+                3u64,
+                |lowered_program|::LoweredInst {
+                    op: |lowered_program|::OP_BORROW,
+                    type_id: |typed_side|::TYPE_U8,
+                    arg_a: 1u32,
+                    arg_b: |lowered_types|::REF_ACCESS_SHARED,
+                    imm_u64: 77u64,
+                    ..
+                }
+            ));
+            // Inst 5: OP_BORROW mutable (arg_b = REF_ACCESS_MUTABLE, imm_u64 = 0) -> MUST mint OBL_RESTORATION_WINDOW!
+            assert_true(|lowered_program|::set_insts_at(
+                @mutable program,
+                4u64,
+                |lowered_program|::LoweredInst {
+                    op: |lowered_program|::OP_BORROW,
+                    type_id: |typed_side|::TYPE_U8,
+                    arg_a: 1u32,
+                    arg_b: |lowered_types|::REF_ACCESS_MUTABLE,
+                    imm_u64: 0u64,
+                    ..
+                }
+            ));
+            // Inst 6: OP_CAST u8 -> u64 widen (arg_b = 0, imm_u64 = 0)
+            assert_true(|lowered_program|::set_insts_at(
+                @mutable program,
+                5u64,
+                |lowered_program|::LoweredInst {
+                    op: |lowered_program|::OP_CAST,
+                    type_id: |typed_side|::TYPE_U64,
+                    arg_a: 1u32,
+                    arg_b: 0u32,
+                    imm_u64: 0u64,
+                    ..
+                }
+            ));
+            // Inst 7: OP_CAST +Domain (arg_b = 900u32 domain symbol) -> MUST mint OBL_EXECUTABLE_MEMBERSHIP!
+            assert_true(|lowered_program|::set_insts_at(
+                @mutable program,
+                6u64,
+                |lowered_program|::LoweredInst {
+                    op: |lowered_program|::OP_CAST,
+                    type_id: |typed_side|::TYPE_U64,
+                    arg_a: 6u32,
+                    arg_b: 900u32,
+                    imm_u64: 0u64,
+                    ..
+                }
+            ));
+            // Inst 8: OP_CALL to spec_id = 777u32 (self-recursive!) -> MUST resolve via find_machine_by_spec & mint OBL_RANK_COMPARISON!
+            assert_true(|lowered_program|::set_insts_at(
+                @mutable program,
+                7u64,
+                |lowered_program|::LoweredInst {
+                    op: |lowered_program|::OP_CALL,
+                    type_id: |typed_side|::TYPE_U64,
+                    arg_a: 777u32,
+                    arg_b: 0u32,
+                    imm_u64: 0u64,
+                    ..
+                }
+            ));
+            // Block 2 Inst 9: OP_BLOCK_PARAM u64
+            assert_true(|lowered_program|::set_insts_at(
+                @mutable program,
+                8u64,
+                |lowered_program|::LoweredInst {
+                    op: |lowered_program|::OP_BLOCK_PARAM,
+                    type_id: |typed_side|::TYPE_U64,
+                    ..
+                }
+            ));
+            program.inst_count = 9u32;
+
+            // Block 1 jumps to Block 2 passing inst 6 as block param arg.
+            assert_true(|lowered_program|::set_blocks_at(
+                @mutable program,
+                0u64,
+                |lowered_program|::LoweredBlock {
+                    inst_start: 0u32,
+                    inst_count: 8u32,
+                    terminator_kind: |lowered_program|::TERM_JUMP,
+                    term_val_a: 6u32,
+                    term_target_true: 2u32,
+                    ..
+                }
+            ));
+            assert_true(|lowered_program|::set_blocks_at(
+                @mutable program,
+                1u64,
+                |lowered_program|::LoweredBlock {
+                    inst_start: 8u32,
+                    inst_count: 1u32,
+                    terminator_kind: |lowered_program|::TERM_RETURN,
+                    term_val_a: 9u32,
+                    ..
+                }
+            ));
+            program.block_count = 2u32;
+
+            assert_true(|lowered_program|::set_machines_at(
+                @mutable program,
+                0u64,
+                |lowered_program|::LoweredMachine {
+                    sym_id: 500u32,
+                    spec_id: 777u32,
+                    param_start: 0u32,
+                    param_count: 1u32,
+                    return_type: |typed_side|::TYPE_U64,
+                    entry_block: 1u32,
+                    block_start: 0u32,
+                    block_count: 2u32,
+                    local_start: 0u32,
+                    local_count: 1u32,
+                    assembly_verbatim: false
+                }
+            ));
+            program.machine_count = 1u32;
+
+            let res: |wave_builder|::WaveBuildOutcome = |wave_builder|::build_wave_tables(@mutable program, 0u64, 1u64);
+            assert_true(res.ok && res.machines_built == 1u32);
+
+            // Count exact obligation kinds emitted:
+            // - exactly 1 OBL_RESTORATION_WINDOW (for inst 5, NOT inst 4!)
+            // - exactly 1 OBL_EXECUTABLE_MEMBERSHIP (for inst 7 +Domain)
+            // - exactly 1 OBL_RANK_COMPARISON (for self-call inst 8 via spec_id 777)
+            let obl_rows: @[|lp_obl|::ObligationRow] = |dynamic_buffer|::as_slice::<|lp_obl|::ObligationRow>(@program.wave_tables.obligations.rows);
+            assert_true(count_obl_kind(obl_rows, |lp_obl|::OBL_RESTORATION_WINDOW, 0u64, 0u64) == 1u64);
+            assert_true(count_obl_kind(obl_rows, |lp_obl|::OBL_EXECUTABLE_MEMBERSHIP, 0u64, 0u64) == 1u64);
+            assert_true(count_obl_kind(obl_rows, |lp_obl|::OBL_RANK_COMPARISON, 0u64, 0u64) == 1u64);
+
+            // Verify deferred PT_EDGE equality was emitted for Block 1 -> Block 2 jump arg.
+            let k_rows: @[|lp_val|::KnowledgeRow] = |dynamic_buffer|::as_slice::<|lp_val|::KnowledgeRow>(@program.wave_tables.knowledge.rows);
+            assert_true(has_edge_knowledge_for_op(k_rows, 9u64, 0u64));
+
+            |lowered_program|::lowered_program_release(move program);
+        }
+    };
+
+    machine count_obl_kind(
+        rows: @[|lp_obl|::ObligationRow],
+        kind: u8,
+        cursor: u64,
+        acc: u64
+    ) -> u64
+        requires cursor <= rows.length
+        reaches none
+        terminates by rows.length - cursor
+    {
+        transition {
+            cursor == rows.length -> acc,
+            rows[cursor].kind == kind -> count_obl_kind(rows, kind, cursor + 1u64, acc +| 1u64),
+            _ -> count_obl_kind(rows, kind, cursor + 1u64, acc)
+        }
+    }
+
+    machine has_edge_knowledge_for_op(
+        rows: @[|lp_val|::KnowledgeRow],
+        op_id: u64,
+        cursor: u64
+    ) -> bool8
+        requires cursor <= rows.length
+        reaches none
+        terminates by rows.length - cursor
+    {
+        transition {
+            cursor == rows.length -> false,
+            rows[cursor].available_from.kind == |lp_obl|::PT_EDGE && rows[cursor].justification.primary_id == op_id -> true,
+            _ -> has_edge_knowledge_for_op(rows, op_id, cursor + 1u64)
+        }
+    }
 }

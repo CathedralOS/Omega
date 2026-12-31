@@ -5087,6 +5087,44 @@ public machine from_pass_one_in_process_seals(
     }
 }
 
+// Ensures `machine_id` has an output-recording metadata slot in `batch.machine_metas`
+// so live escalated obligation discharge can record its output seals fail-closed.
+public machine symbolic_ledger_ensure_machine_registered(
+    batch: @mutable SymbolicLedgerBatch,
+    machine_id: u32
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match machine_id == 0u32 {
+        true -> false,
+        false -> {
+            let slot: u64 = find_machine_meta_slot(|dynamic_buffer|::as_slice::<SymbolicMachineMeta>(@batch.machine_metas), machine_id, 0u64);
+            match slot < batch.machine_metas.length {
+                true -> true,
+                false ->
+                    |dynamic_buffer|::push_in_place::<SymbolicMachineMeta>(
+                        @mutable batch.machine_metas,
+                        SymbolicMachineMeta {
+                            machine_id: machine_id,
+                            recheck_kind: RECHECK_BODY,
+                            record_output: true,
+                            prior_from_pass_one: false,
+                            inputs_decoded: false,
+                            active_readers: 0u32,
+                            hits: 0u64,
+                            dropped_collisions: 0u64,
+                            prior_seal_start: 0u32,
+                            prior_seal_len: 0u32,
+                            output_seal_start: 0u32,
+                            output_seal_len: 0u32
+                        }
+                    )
+            }
+        }
+    };
+    outcome
+}
+
 // Appends a sealed output certificate for `machine_id` into `batch.output_seals`.
 // Output seals remain intact across `release_decoded_inputs` (`#30331`).
 public machine symbolic_ledger_record_output_seal(

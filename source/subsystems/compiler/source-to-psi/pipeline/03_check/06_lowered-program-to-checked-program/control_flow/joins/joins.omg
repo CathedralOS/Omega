@@ -807,6 +807,95 @@ public machine join_intern_conjunction(
     outcome
 }
 
+machine push_disj_members_rev(
+    arena: @|sa|::SymbolicPropArena,
+    node: |sa|::PropositionNode,
+    remaining: u32,
+    stack: @mutable |dynamic_buffer|::DynamicBuffer<u32>
+) -> bool8
+    requires remaining <= node.b
+    terminates by remaining
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match remaining == 0u32 {
+        true -> true,
+        false -> {
+            let idx: u32 = remaining - 1u32;
+            let m: |sa|::U32HandleLookup = |sa|::symbolic_arena_member_at(arena, node, idx);
+            match m.found && |dynamic_buffer|::push_in_place::<u32>(stack, m.handle) {
+                false -> false,
+                true -> push_disj_members_rev(arena, node, idx, stack)
+            }
+        }
+    };
+    outcome
+}
+
+machine flatten_disjuncts_loop(
+    arena: @|sa|::SymbolicPropArena,
+    stack: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+    out: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+    remaining: u64
+) -> u8
+    terminates by remaining
+    reaches |virtual_memory|::OsPageMemory
+{
+    // Returns: 0 = ok, 1 = saw truth (whole disjunction is truth), 2 = error/alloc.
+    let outcome: u8 = match stack.length == 0u64 {
+        true -> 0u8,
+        false ->
+            match remaining == 0u64 {
+                true -> 2u8,
+                false -> {
+                    let top_idx: u64 = stack.length - 1u64;
+                    let s_slice: @[u32] = |dynamic_buffer|::as_slice::<u32>(@$stack);
+                    let cur_prop: u32 = s_slice[top_idx];
+                    |dynamic_buffer|::truncate::<u32>(stack, top_idx);
+                    let pl: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, cur_prop);
+                    match !pl.found {
+                        true -> 2u8,
+                        false ->
+                            match {
+                                pl.node.kind == |sa|::PROP_NODE_TRUTH -> 1u8,
+                                pl.node.kind == |sa|::PROP_NODE_FALSEHOOD -> flatten_disjuncts_loop(arena, stack, out, remaining - 1u64),
+                                pl.node.kind == |sa|::PROP_NODE_DISJUNCTION ->
+                                    match push_disj_members_rev(arena, pl.node, pl.node.b, stack) {
+                                        false -> 2u8,
+                                        true -> flatten_disjuncts_loop(arena, stack, out, remaining - 1u64)
+                                    },
+                                _ ->
+                                    match join_push_unique_u32(out, cur_prop) {
+                                        false -> 2u8,
+                                        true -> flatten_disjuncts_loop(arena, stack, out, remaining - 1u64)
+                                    }
+                            }
+                    }
+                }
+            }
+    };
+    outcome
+}
+
+machine push_slice_rev_u32(
+    items: @[u32],
+    remaining: u64,
+    stack: @mutable |dynamic_buffer|::DynamicBuffer<u32>
+) -> bool8
+    requires remaining <= items.length
+    terminates by remaining
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match remaining == 0u64 {
+        true -> true,
+        false ->
+            match |dynamic_buffer|::push_in_place::<u32>(stack, items[remaining - 1u64]) {
+                false -> false,
+                true -> push_slice_rev_u32(items, remaining - 1u64, stack)
+            }
+    };
+    outcome
+}
+
 public machine join_intern_disjunction(
     arena: @mutable |sa|::SymbolicPropArena,
     members: @[u32]
@@ -816,7 +905,37 @@ public machine join_intern_disjunction(
     let outcome: u32 = match {
         members.length == 0u64 -> |sa|::symbolic_arena_intern_falsehood(arena),
         members.length == 1u64 -> members[0u64],
-        _ -> |sa|::symbolic_arena_intern_disjunction(arena, members)
+        _ ->
+            match |dynamic_buffer|::allocate::<u32>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> |sa|::SYMBOLIC_NONE,
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as stack_init } ->
+                    match |dynamic_buffer|::allocate::<u32>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<u32>(move stack_init);
+                            |sa|::SYMBOLIC_NONE
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as flat_init } -> {
+                            mutable stack: |dynamic_buffer|::DynamicBuffer<u32> = move stack_init;
+                            mutable flat: |dynamic_buffer|::DynamicBuffer<u32> = move flat_init;
+                            let budget: u64 = sat_add_u64(|sa|::symbolic_arena_prop_len(@$arena), sat_add_u64(members.length, 16u64));
+                            let flat_code: u8 = match push_slice_rev_u32(members, members.length, @mutable stack) {
+                                false -> 2u8,
+                                true -> flatten_disjuncts_loop(@$arena, @mutable stack, @mutable flat, sat_add_u64(budget, budget))
+                            };
+                            let flat_ro: @[u32] = |dynamic_buffer|::as_slice::<u32>(@flat);
+                            let res: u32 = match {
+                                flat_code == 2u8 -> |sa|::SYMBOLIC_NONE,
+                                flat_code == 1u8 -> |sa|::symbolic_arena_intern_truth(arena),
+                                flat_ro.length == 0u64 -> |sa|::symbolic_arena_intern_falsehood(arena),
+                                flat_ro.length == 1u64 -> flat_ro[0u64],
+                                _ -> |sa|::symbolic_arena_intern_disjunction(arena, flat_ro)
+                            };
+                            |dynamic_buffer|::release::<u32>(move flat);
+                            |dynamic_buffer|::release::<u32>(move stack);
+                            res
+                        }
+                    }
+            }
     };
     outcome
 }
@@ -1332,10 +1451,53 @@ public machine join_combine_arrivals(
     outcome
 }
 
+data BudgetFitOutcome [copy] {
+    ok: bool8;
+    used_atoms: u32;
+}
+
 // Single-path budgeted fitting (`fit_inferred_predicate` from `joins/inference.rs`):
-// keeps all top-level non-disjunction conjuncts within `atom_budget`, dropping
-// oversized disjunctions rather than discarding shared facts.
+// pass 1 keeps top-level non-disjunction conjuncts within `atom_budget`, then
+// pass 2 retains compact top-level disjunctions that fit in the remaining budget.
 machine keep_non_disj_within_budget(
+    arena: @|sa|::SymbolicPropArena,
+    conjuncts: @[u32],
+    cursor: u64,
+    used_atoms: u32,
+    atom_budget: u32,
+    out: @mutable |dynamic_buffer|::DynamicBuffer<u32>
+) -> BudgetFitOutcome
+    requires cursor <= conjuncts.length
+    terminates by conjuncts.length - cursor
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: BudgetFitOutcome = match cursor >= conjuncts.length {
+        true -> BudgetFitOutcome { ok: true, used_atoms: used_atoms },
+        false -> {
+            let item: u32 = conjuncts[cursor];
+            let lookup: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, item);
+            let is_disj: bool8 = lookup.found && lookup.node.kind == |sa|::PROP_NODE_DISJUNCTION;
+            match is_disj {
+                true -> keep_non_disj_within_budget(arena, conjuncts, cursor + 1u64, used_atoms, atom_budget, out),
+                false -> {
+                    let cost: u32 = join_prop_atom_count(arena, item);
+                    let next_used: u32 = sat_add_u32(used_atoms, cost);
+                    match next_used <= atom_budget {
+                        false -> keep_non_disj_within_budget(arena, conjuncts, cursor + 1u64, used_atoms, atom_budget, out),
+                        true ->
+                            match |dynamic_buffer|::push_in_place::<u32>(out, item) {
+                                false -> BudgetFitOutcome { ok: false, used_atoms: used_atoms },
+                                true -> keep_non_disj_within_budget(arena, conjuncts, cursor + 1u64, next_used, atom_budget, out)
+                            }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine keep_disj_within_budget(
     arena: @|sa|::SymbolicPropArena,
     conjuncts: @[u32],
     cursor: u64,
@@ -1353,17 +1515,17 @@ machine keep_non_disj_within_budget(
             let item: u32 = conjuncts[cursor];
             let lookup: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, item);
             let is_disj: bool8 = lookup.found && lookup.node.kind == |sa|::PROP_NODE_DISJUNCTION;
-            match is_disj {
-                true -> keep_non_disj_within_budget(arena, conjuncts, cursor + 1u64, used_atoms, atom_budget, out),
+            match !is_disj {
+                true -> keep_disj_within_budget(arena, conjuncts, cursor + 1u64, used_atoms, atom_budget, out),
                 false -> {
                     let cost: u32 = join_prop_atom_count(arena, item);
                     let next_used: u32 = sat_add_u32(used_atoms, cost);
                     match next_used <= atom_budget {
-                        false -> keep_non_disj_within_budget(arena, conjuncts, cursor + 1u64, used_atoms, atom_budget, out),
+                        false -> keep_disj_within_budget(arena, conjuncts, cursor + 1u64, used_atoms, atom_budget, out),
                         true ->
                             match |dynamic_buffer|::push_in_place::<u32>(out, item) {
                                 false -> false,
-                                true -> keep_non_disj_within_budget(arena, conjuncts, cursor + 1u64, next_used, atom_budget, out)
+                                true -> keep_disj_within_budget(arena, conjuncts, cursor + 1u64, next_used, atom_budget, out)
                             }
                     }
                 }
@@ -1395,14 +1557,13 @@ public machine fit_inferred_predicate(
                         |dynamic_buffer|::CreateOutcome::Ok { buffer as kept_init } -> {
                             mutable all_buf: |dynamic_buffer|::DynamicBuffer<u32> = move all_init;
                             mutable kept_buf: |dynamic_buffer|::DynamicBuffer<u32> = move kept_init;
-                            let ok: bool8 = join_collect_conjuncts(@$arena, prop_id, @mutable all_buf) && keep_non_disj_within_budget(
-                                @$arena,
-                                |dynamic_buffer|::as_slice::<u32>(@all_buf),
-                                0u64,
-                                0u32,
-                                atom_budget,
-                                @mutable kept_buf
-                            );
+                            let collected: bool8 = join_collect_conjuncts(@$arena, prop_id, @mutable all_buf);
+                            let all_slice: @[u32] = |dynamic_buffer|::as_slice::<u32>(@all_buf);
+                            let pass1: BudgetFitOutcome = match collected {
+                                false -> BudgetFitOutcome { ok: false, used_atoms: 0u32 },
+                                true -> keep_non_disj_within_budget(@$arena, all_slice, 0u64, 0u32, atom_budget, @mutable kept_buf)
+                            };
+                            let ok: bool8 = pass1.ok && keep_disj_within_budget(@$arena, all_slice, 0u64, pass1.used_atoms, atom_budget, @mutable kept_buf);
                             let res: u32 = match ok {
                                 false -> |sa|::SYMBOLIC_NONE,
                                 true -> join_intern_conjunction(arena, |dynamic_buffer|::as_slice::<u32>(@kept_buf))
@@ -1691,6 +1852,7 @@ machine lookup_substitution(
 // `DynamicBuffer` worklist + result stack; zero non-tail recursion).
 const RW_OP_EXPAND: u8 = 0u8;
 const RW_OP_BUILD_BINARY: u8 = 1u8;
+const RW_OP_BUILD_UNARY: u8 = 2u8;
 
 data ScalarRewriteFrame [copy] {
     op_kind: u8;
@@ -1699,6 +1861,7 @@ data ScalarRewriteFrame [copy] {
     orig_a: u32;
     orig_b: u32;
     aux: u32;
+    orig_flags: u16;
 }
 
 machine rewrite_scalar_worklist_loop(
@@ -1737,26 +1900,17 @@ machine rewrite_scalar_worklist_loop(
                                             };
                                             |dynamic_buffer|::push_in_place::<u32>(results, chosen)
                                         },
-                                        is_binary_scalar_for_scope(n.kind) ->
+                                        is_unary_scalar_for_scope(n.kind) ->
                                             |dynamic_buffer|::push_in_place::<ScalarRewriteFrame>(
                                                 work,
                                                 ScalarRewriteFrame {
-                                                    op_kind: RW_OP_BUILD_BINARY,
+                                                    op_kind: RW_OP_BUILD_UNARY,
                                                     term_id: frame.term_id,
                                                     node_kind: n.kind,
                                                     orig_a: n.a,
                                                     orig_b: n.b,
-                                                    aux: n.aux
-                                                }
-                                            ) && |dynamic_buffer|::push_in_place::<ScalarRewriteFrame>(
-                                                work,
-                                                ScalarRewriteFrame {
-                                                    op_kind: RW_OP_EXPAND,
-                                                    term_id: n.b,
-                                                    node_kind: 0u8,
-                                                    orig_a: 0u32,
-                                                    orig_b: 0u32,
-                                                    aux: 0u32
+                                                    aux: n.aux,
+                                                    orig_flags: n.flags
                                                 }
                                             ) && |dynamic_buffer|::push_in_place::<ScalarRewriteFrame>(
                                                 work,
@@ -1766,7 +1920,43 @@ machine rewrite_scalar_worklist_loop(
                                                     node_kind: 0u8,
                                                     orig_a: 0u32,
                                                     orig_b: 0u32,
-                                                    aux: 0u32
+                                                    aux: 0u32,
+                                                    orig_flags: 0u16
+                                                }
+                                            ),
+                                        is_binary_scalar_for_scope(n.kind) ->
+                                            |dynamic_buffer|::push_in_place::<ScalarRewriteFrame>(
+                                                work,
+                                                ScalarRewriteFrame {
+                                                    op_kind: RW_OP_BUILD_BINARY,
+                                                    term_id: frame.term_id,
+                                                    node_kind: n.kind,
+                                                    orig_a: n.a,
+                                                    orig_b: n.b,
+                                                    aux: n.aux,
+                                                    orig_flags: n.flags
+                                                }
+                                            ) && |dynamic_buffer|::push_in_place::<ScalarRewriteFrame>(
+                                                work,
+                                                ScalarRewriteFrame {
+                                                    op_kind: RW_OP_EXPAND,
+                                                    term_id: n.b,
+                                                    node_kind: 0u8,
+                                                    orig_a: 0u32,
+                                                    orig_b: 0u32,
+                                                    aux: 0u32,
+                                                    orig_flags: 0u16
+                                                }
+                                            ) && |dynamic_buffer|::push_in_place::<ScalarRewriteFrame>(
+                                                work,
+                                                ScalarRewriteFrame {
+                                                    op_kind: RW_OP_EXPAND,
+                                                    term_id: n.a,
+                                                    node_kind: 0u8,
+                                                    orig_a: 0u32,
+                                                    orig_b: 0u32,
+                                                    aux: 0u32,
+                                                    orig_flags: 0u16
                                                 }
                                             ),
                                         _ -> |dynamic_buffer|::push_in_place::<u32>(results, frame.term_id)
@@ -1774,6 +1964,35 @@ machine rewrite_scalar_worklist_loop(
                                 }
                             }
                         },
+                        frame.op_kind == RW_OP_BUILD_UNARY ->
+                            match results.length < 1u64 {
+                                true -> false,
+                                false -> {
+                                    let r_len: u64 = results.length;
+                                    let rslice: @[u32] = |dynamic_buffer|::as_slice::<u32>(@$results);
+                                    let new_a: u32 = rslice[r_len - 1u64];
+                                    |dynamic_buffer|::truncate::<u32>(results, r_len - 1u64);
+                                    let built: u32 = match new_a == frame.orig_a {
+                                        true -> frame.term_id,
+                                        false ->
+                                            match {
+                                                frame.node_kind == |st|::SCALAR_KIND_BOOLEAN_NOT ->
+                                                    |sa|::symbolic_arena_intern_scalar_unary(arena, frame.node_kind, new_a, 0u32, 0u32),
+                                                frame.node_kind == |st|::SCALAR_KIND_INTEGER_BITWISE_NOT ->
+                                                    |sa|::symbolic_arena_intern_scalar_unary(arena, frame.node_kind, new_a, frame.aux, 0u32),
+                                                frame.node_kind == |st|::SCALAR_KIND_INTEGER_WIDEN || frame.node_kind == |st|::SCALAR_KIND_INTEGER_EXACT_CAST ->
+                                                    |sa|::symbolic_arena_intern_scalar_unary(arena, frame.node_kind, new_a, frame.orig_b, frame.aux),
+                                                frame.node_kind == |st|::SCALAR_KIND_IEEE_FLOAT_BITS ->
+                                                    |sa|::symbolic_arena_intern_scalar_unary(arena, frame.node_kind, new_a, frame.orig_flags as u32, 0u32),
+                                                _ -> |sa|::SYMBOLIC_NONE
+                                            }
+                                    };
+                                    match built == |sa|::SYMBOLIC_NONE {
+                                        true -> false,
+                                        false -> |dynamic_buffer|::push_in_place::<u32>(results, built)
+                                    }
+                                }
+                            },
                         frame.op_kind == RW_OP_BUILD_BINARY ->
                             match results.length < 2u64 {
                                 true -> false,
@@ -1787,7 +2006,10 @@ machine rewrite_scalar_worklist_loop(
                                         true -> frame.term_id,
                                         false -> |sa|::symbolic_arena_intern_scalar_binary(arena, frame.node_kind, new_a, new_b, frame.aux)
                                     };
-                                    |dynamic_buffer|::push_in_place::<u32>(results, built)
+                                    match built == |sa|::SYMBOLIC_NONE {
+                                        true -> false,
+                                        false -> |dynamic_buffer|::push_in_place::<u32>(results, built)
+                                    }
                                 }
                             },
                         _ -> false
@@ -1832,7 +2054,8 @@ machine rewrite_scalar_term(
                                     node_kind: 0u8,
                                     orig_a: 0u32,
                                     orig_b: 0u32,
-                                    aux: 0u32
+                                    aux: 0u32,
+                                    orig_flags: 0u16
                                 }
                             ) && rewrite_scalar_worklist_loop(arena, substs, @mutable work, @mutable results, sat_add_u64(budget, budget));
                             let final_id: u32 = match ok && results.length == 1u64 {
@@ -1841,6 +2064,176 @@ machine rewrite_scalar_term(
                             };
                             |dynamic_buffer|::release::<u32>(move results);
                             |dynamic_buffer|::release::<ScalarRewriteFrame>(move work);
+                            final_id
+                        }
+                    }
+            }
+    };
+    outcome
+}
+
+data MathRewriteFrame [copy] {
+    op_kind: u8;
+    math_id: u32;
+    node_kind: u8;
+    orig_a: u32;
+    orig_b: u32;
+}
+
+machine rewrite_math_worklist_loop(
+    arena: @mutable |sa|::SymbolicPropArena,
+    substs: @[ParamSubstitutionRow],
+    work: @mutable |dynamic_buffer|::DynamicBuffer<MathRewriteFrame>,
+    results: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+    remaining: u64
+) -> bool8
+    terminates by remaining
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match work.length == 0u64 {
+        true -> true,
+        false ->
+            match remaining == 0u64 {
+                true -> false,
+                false -> {
+                    let top_idx: u64 = work.length - 1u64;
+                    let wslice: @[MathRewriteFrame] = |dynamic_buffer|::as_slice::<MathRewriteFrame>(@$work);
+                    let frame: MathRewriteFrame = wslice[top_idx];
+                    |dynamic_buffer|::truncate::<MathRewriteFrame>(work, top_idx);
+                    let step_ok: bool8 = match {
+                        frame.op_kind == RW_OP_EXPAND -> {
+                            let ml: |sa|::MathNodeLookup = |sa|::symbolic_arena_get_math(@$arena, frame.math_id);
+                            match ml.found {
+                                false -> |dynamic_buffer|::push_in_place::<u32>(results, frame.math_id),
+                                true -> {
+                                    let mn: |sa|::MathTermNode = ml.node;
+                                    match {
+                                        mn.kind == |st|::MATH_KIND_LITERAL -> |dynamic_buffer|::push_in_place::<u32>(results, frame.math_id),
+                                        mn.kind == |st|::MATH_KIND_VALUE -> {
+                                            let rep_scalar: u32 = lookup_substitution(substs, mn.b, 0u64);
+                                            let chosen: u32 = match rep_scalar == |sa|::SYMBOLIC_NONE {
+                                                true -> frame.math_id,
+                                                false -> |sa|::symbolic_arena_intern_math_embed(arena, rep_scalar)
+                                            };
+                                            match chosen == |sa|::SYMBOLIC_NONE {
+                                                true -> false,
+                                                false -> |dynamic_buffer|::push_in_place::<u32>(results, chosen)
+                                            }
+                                        },
+                                        mn.kind == |st|::MATH_KIND_EMBED -> {
+                                            let new_scalar: u32 = rewrite_scalar_term(arena, mn.a, substs);
+                                            let chosen: u32 = match new_scalar == mn.a {
+                                                true -> frame.math_id,
+                                                false -> |sa|::symbolic_arena_intern_math_embed(arena, new_scalar)
+                                            };
+                                            match chosen == |sa|::SYMBOLIC_NONE {
+                                                true -> false,
+                                                false -> |dynamic_buffer|::push_in_place::<u32>(results, chosen)
+                                            }
+                                        },
+                                        mn.kind >= |st|::MATH_KIND_ADD && mn.kind <= |st|::MATH_KIND_REMAINDER ->
+                                            |dynamic_buffer|::push_in_place::<MathRewriteFrame>(
+                                                work,
+                                                MathRewriteFrame {
+                                                    op_kind: RW_OP_BUILD_BINARY,
+                                                    math_id: frame.math_id,
+                                                    node_kind: mn.kind,
+                                                    orig_a: mn.a,
+                                                    orig_b: mn.b
+                                                }
+                                            ) && |dynamic_buffer|::push_in_place::<MathRewriteFrame>(
+                                                work,
+                                                MathRewriteFrame {
+                                                    op_kind: RW_OP_EXPAND,
+                                                    math_id: mn.b,
+                                                    node_kind: 0u8,
+                                                    orig_a: 0u32,
+                                                    orig_b: 0u32
+                                                }
+                                            ) && |dynamic_buffer|::push_in_place::<MathRewriteFrame>(
+                                                work,
+                                                MathRewriteFrame {
+                                                    op_kind: RW_OP_EXPAND,
+                                                    math_id: mn.a,
+                                                    node_kind: 0u8,
+                                                    orig_a: 0u32,
+                                                    orig_b: 0u32
+                                                }
+                                            ),
+                                        _ -> |dynamic_buffer|::push_in_place::<u32>(results, frame.math_id)
+                                    }
+                                }
+                            }
+                        },
+                        frame.op_kind == RW_OP_BUILD_BINARY ->
+                            match results.length < 2u64 {
+                                true -> false,
+                                false -> {
+                                    let r_len: u64 = results.length;
+                                    let rslice: @[u32] = |dynamic_buffer|::as_slice::<u32>(@$results);
+                                    let new_a: u32 = rslice[r_len - 2u64];
+                                    let new_b: u32 = rslice[r_len - 1u64];
+                                    |dynamic_buffer|::truncate::<u32>(results, r_len - 2u64);
+                                    let built: u32 = match new_a == frame.orig_a && new_b == frame.orig_b {
+                                        true -> frame.math_id,
+                                        false -> |sa|::symbolic_arena_intern_math_binary(arena, frame.node_kind, new_a, new_b)
+                                    };
+                                    match built == |sa|::SYMBOLIC_NONE {
+                                        true -> false,
+                                        false -> |dynamic_buffer|::push_in_place::<u32>(results, built)
+                                    }
+                                }
+                            },
+                        _ -> false
+                    };
+                    match step_ok {
+                        false -> false,
+                        true -> rewrite_math_worklist_loop(arena, substs, work, results, remaining - 1u64)
+                    }
+                }
+            }
+    };
+    outcome
+}
+
+machine rewrite_math_term(
+    arena: @mutable |sa|::SymbolicPropArena,
+    math_id: u32,
+    substs: @[ParamSubstitutionRow]
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: u32 = match math_id == |sa|::SYMBOLIC_NONE || substs.length == 0u64 {
+        true -> math_id,
+        false ->
+            match |dynamic_buffer|::allocate::<MathRewriteFrame>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> math_id,
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as work_init } ->
+                    match |dynamic_buffer|::allocate::<u32>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<MathRewriteFrame>(move work_init);
+                            math_id
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as res_init } -> {
+                            mutable work: |dynamic_buffer|::DynamicBuffer<MathRewriteFrame> = move work_init;
+                            mutable results: |dynamic_buffer|::DynamicBuffer<u32> = move res_init;
+                            let budget: u64 = sat_add_u64(|sa|::symbolic_arena_math_len(@$arena), 16u64);
+                            let ok: bool8 = |dynamic_buffer|::push_in_place::<MathRewriteFrame>(
+                                @mutable work,
+                                MathRewriteFrame {
+                                    op_kind: RW_OP_EXPAND,
+                                    math_id: math_id,
+                                    node_kind: 0u8,
+                                    orig_a: 0u32,
+                                    orig_b: 0u32
+                                }
+                            ) && rewrite_math_worklist_loop(arena, substs, @mutable work, @mutable results, sat_add_u64(budget, budget));
+                            let final_id: u32 = match ok && results.length == 1u64 {
+                                true -> |dynamic_buffer|::as_slice::<u32>(@results)[0u64],
+                                false -> math_id
+                            };
+                            |dynamic_buffer|::release::<u32>(move results);
+                            |dynamic_buffer|::release::<MathRewriteFrame>(move work);
                             final_id
                         }
                     }
@@ -1871,6 +2264,22 @@ machine rewrite_atomic_prop(
                             match new_a == n.a && new_b == n.b {
                                 true -> prop_id,
                                 false -> |sa|::symbolic_arena_intern_scalar_relation(arena, n.kind, new_a, new_b)
+                            }
+                        },
+                        n.kind == |sa|::PROP_NODE_MATH_EQUAL || n.kind == |sa|::PROP_NODE_MATH_LESS_THAN || n.kind == |sa|::PROP_NODE_MATH_LESS_OR_EQUAL -> {
+                            let new_a: u32 = rewrite_math_term(arena, n.a, substs);
+                            let new_b: u32 = rewrite_math_term(arena, n.b, substs);
+                            match new_a == n.a && new_b == n.b {
+                                true -> prop_id,
+                                false -> |sa|::symbolic_arena_intern_math_relation(arena, n.kind, new_a, new_b)
+                            }
+                        },
+                        n.kind == |sa|::PROP_NODE_FLOAT_SCALARS -> {
+                            let new_a: u32 = rewrite_scalar_term(arena, n.a, substs);
+                            let new_b: u32 = rewrite_scalar_term(arena, n.b, substs);
+                            match new_a == n.a && new_b == n.b {
+                                true -> prop_id,
+                                false -> |sa|::symbolic_arena_intern_float_scalars_cmp(arena, n.sub_kind, n.flags, new_a, new_b)
                             }
                         },
                         _ -> prop_id
@@ -2047,9 +2456,15 @@ public data DominanceKnowledgeNode [copy] {
     next_node: u32;
 }
 
+public data DominanceEdgeFact [copy] {
+    edge_id: u32;
+    prop_id: u32;
+}
+
 public data DominanceRowIndex [linear] {
     block_heads: |dynamic_buffer|::DynamicBuffer<u32>;
     nodes: |dynamic_buffer|::DynamicBuffer<DominanceKnowledgeNode>;
+    edge_facts: |dynamic_buffer|::DynamicBuffer<DominanceEdgeFact>;
 }
 
 public data DominanceRowIndexCreateOutcome {
@@ -2070,8 +2485,20 @@ public machine dominance_row_index_create(
                     DominanceRowIndexCreateOutcome::Failed
                 },
                 |dynamic_buffer|::CreateOutcome::Ok { buffer as nodes } ->
-                    DominanceRowIndexCreateOutcome::Ok {
-                        index: DominanceRowIndex { block_heads: move block_heads, nodes: move nodes }
+                    match |dynamic_buffer|::allocate::<DominanceEdgeFact>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<DominanceKnowledgeNode>(move nodes);
+                            |dynamic_buffer|::release::<u32>(move block_heads);
+                            DominanceRowIndexCreateOutcome::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as edge_facts } ->
+                            DominanceRowIndexCreateOutcome::Ok {
+                                index: DominanceRowIndex {
+                                    block_heads: move block_heads,
+                                    nodes: move nodes,
+                                    edge_facts: move edge_facts
+                                }
+                            }
                     }
             }
     };
@@ -2083,7 +2510,8 @@ public machine dominance_row_index_release(
 )
     reaches |virtual_memory|::OsPageMemory
 {
-    let { block_heads, nodes } = move index;
+    let { block_heads, nodes, edge_facts } = move index;
+    |dynamic_buffer|::release::<DominanceEdgeFact>(move edge_facts);
     |dynamic_buffer|::release::<DominanceKnowledgeNode>(move nodes);
     |dynamic_buffer|::release::<u32>(move block_heads);
 }
@@ -2096,7 +2524,22 @@ public machine dominance_row_index_init(
 {
     |dynamic_buffer|::clear::<u32>(@mutable index.block_heads);
     |dynamic_buffer|::clear::<DominanceKnowledgeNode>(@mutable index.nodes);
+    |dynamic_buffer|::clear::<DominanceEdgeFact>(@mutable index.edge_facts);
     |dynamic_buffer|::resize_fill_in_place::<u32>(@mutable index.block_heads, block_count, NO_ROW_U32)
+}
+
+public machine dominance_row_index_push_edge_fact(
+    index: @mutable DominanceRowIndex,
+    edge_id: u32,
+    prop_id: u32
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match edge_id == 0u32 || prop_id == |sa|::SYMBOLIC_NONE {
+        true -> false,
+        false -> |dynamic_buffer|::push_in_place::<DominanceEdgeFact>(@mutable index.edge_facts, DominanceEdgeFact { edge_id: edge_id, prop_id: prop_id })
+    };
+    outcome
 }
 
 public machine dominance_row_index_push_block_fact(
@@ -2266,6 +2709,1109 @@ machine walk_dominator_chain_facts(
 }
 
 // Describes the dominating facts available at `source_block` projected onto `allowed_values`.
+machine collect_edge_facts(
+    edges: @[DominanceEdgeFact],
+    edge_id: u32,
+    out_props: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+    cursor: u64
+) -> bool8
+    requires cursor <= edges.length
+    terminates by edges.length - cursor
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match cursor >= edges.length {
+        true -> true,
+        false -> {
+            let row: DominanceEdgeFact = edges[cursor];
+            let pushed: bool8 = match row.edge_id == edge_id {
+                false -> true,
+                true -> {
+                    let existing: @[u32] = |dynamic_buffer|::as_slice::<u32>(@$out_props);
+                    match u32_slice_contains(existing, row.prop_id, 0u64) {
+                        true -> true,
+                        false -> |dynamic_buffer|::push_in_place::<u32>(out_props, row.prop_id)
+                    }
+                }
+            };
+            match pushed {
+                false -> false,
+                true -> collect_edge_facts(edges, edge_id, out_props, cursor + 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+// ---------------------------------------------------------------------------
+// Sound semantic arrival expansion, boolean/negation decoding, block-param
+// reverse renaming, and full semantic entailment for join arrival goals.
+// ---------------------------------------------------------------------------
+
+const JOIN_CMP_LT: u8 = 0u8;
+const JOIN_CMP_EQ: u8 = 1u8;
+const JOIN_CMP_GT: u8 = 2u8;
+
+const JOIN_REL_EQ: u8 = 0u8;
+const JOIN_REL_LT: u8 = 1u8;
+const JOIN_REL_LE: u8 = 2u8;
+const JOIN_REL_NE: u8 = 3u8;
+
+data JoinIntLitLookup [copy] {
+    found: bool8;
+    int_type_id: u32;
+    is_neg: bool8;
+    mag: u64;
+}
+
+data JoinBoolLitLookup [copy] {
+    found: bool8;
+    value: bool8;
+}
+
+data JoinTermBoolBinding [copy] {
+    term_id: u32;
+    holds: bool8;
+}
+
+data JoinTermDefBinding [copy] {
+    left_term: u32;
+    right_term: u32;
+}
+
+data JoinRelRow [copy] {
+    kind: u8;
+    left_term: u32;
+    right_term: u32;
+}
+
+machine join_compare_signed_int(
+    left_neg: bool8,
+    left_mag: u64,
+    right_neg: bool8,
+    right_mag: u64
+) -> u8
+    reaches none
+{
+    let ln: bool8 = left_neg && left_mag != 0u64;
+    let rn: bool8 = right_neg && right_mag != 0u64;
+    let outcome: u8 = match {
+        ln && !rn -> JOIN_CMP_LT,
+        !ln && rn -> JOIN_CMP_GT,
+        ln && rn ->
+            match {
+                left_mag > right_mag -> JOIN_CMP_LT,
+                left_mag == right_mag -> JOIN_CMP_EQ,
+                _ -> JOIN_CMP_GT
+            },
+        _ ->
+            match {
+                left_mag < right_mag -> JOIN_CMP_LT,
+                left_mag == right_mag -> JOIN_CMP_EQ,
+                _ -> JOIN_CMP_GT
+            }
+    };
+    outcome
+}
+
+// Returns true iff `high - 1 <= bound` in exact mathematical integers (overflow-free).
+machine join_int_minus_one_le(
+    high_neg: bool8,
+    high_mag: u64,
+    bound_neg: bool8,
+    bound_mag: u64
+) -> bool8
+    reaches none
+{
+    let hn: bool8 = high_neg && high_mag != 0u64;
+    let bn: bool8 = bound_neg && bound_mag != 0u64;
+    let cmp: u8 = join_compare_signed_int(hn, high_mag, bn, bound_mag);
+    let outcome: bool8 = match cmp != JOIN_CMP_GT {
+        true -> true,
+        false ->
+            match {
+                !hn && !bn -> high_mag > bound_mag && (high_mag - bound_mag) == 1u64,
+                hn && bn -> bound_mag > high_mag && (bound_mag - high_mag) == 1u64,
+                !hn && bn -> high_mag == 0u64 && bound_mag == 1u64,
+                _ -> false
+            }
+    };
+    outcome
+}
+
+machine join_scalar_int_literal(
+    arena: @|sa|::SymbolicPropArena,
+    term_id: u32
+) -> JoinIntLitLookup
+    reaches none
+{
+    let sl: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, term_id);
+    let outcome: JoinIntLitLookup = match sl.found && sl.node.kind == |st|::SCALAR_KIND_INTEGER {
+        false -> JoinIntLitLookup { found: false, int_type_id: 0u32, is_neg: false, mag: 0u64 },
+        true -> {
+            let mag: u64 = (sl.node.b as u64) | ((sl.node.aux as u64) << 32u64);
+            let neg: bool8 = sl.node.flags != 0u16 && mag != 0u64;
+            JoinIntLitLookup { found: true, int_type_id: sl.node.a, is_neg: neg, mag: mag }
+        }
+    };
+    outcome
+}
+
+machine join_scalar_bool_literal(
+    arena: @|sa|::SymbolicPropArena,
+    term_id: u32
+) -> JoinBoolLitLookup
+    reaches none
+{
+    let sl: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, term_id);
+    let outcome: JoinBoolLitLookup = match sl.found && sl.node.kind == |st|::SCALAR_KIND_BOOLEAN {
+        false -> JoinBoolLitLookup { found: false, value: false },
+        true -> JoinBoolLitLookup { found: true, value: sl.node.flags != 0u16 }
+    };
+    outcome
+}
+
+machine join_int_type_is_unsigned(
+    arena: @|sa|::SymbolicPropArena,
+    int_type_id: u32
+) -> bool8
+    reaches none
+{
+    let lookup: |sa|::IntTypeLookup = |sa|::symbolic_arena_get_int_type(arena, int_type_id);
+    lookup.found && lookup.row.sign == |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED
+}
+
+machine join_scalar_term_is_unsigned_int(
+    arena: @|sa|::SymbolicPropArena,
+    term_id: u32
+) -> bool8
+    reaches none
+{
+    let sl: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, term_id);
+    let outcome: bool8 = match sl.found {
+        false -> false,
+        true -> {
+            let node: |sa|::ScalarTermNode = sl.node;
+            match {
+                node.kind == |st|::SCALAR_KIND_VALUE -> {
+                    let tl: |sa|::ScalarTypeLookup = |sa|::symbolic_arena_get_scalar_type(arena, node.b);
+                    tl.found && tl.row.kind == |lp_val|::SCALAR_TYPE_INTEGER && tl.row.int_sign == |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED
+                },
+                node.kind == |st|::SCALAR_KIND_INTEGER -> join_int_type_is_unsigned(arena, node.a),
+                node.kind == |st|::SCALAR_KIND_VIEW_EXTENT || node.kind == |st|::SCALAR_KIND_INTEGER_FIELD -> {
+                    let cl: |sa|::ScalarColdLookup = |sa|::symbolic_arena_get_scalar_cold(arena, node.a);
+                    cl.found && join_int_type_is_unsigned(arena, cl.row.secondary_id)
+                },
+                node.kind == |st|::SCALAR_KIND_STRUCTURAL_READ || node.kind == |st|::SCALAR_KIND_DECL_APP || node.kind == |st|::SCALAR_KIND_APPLICATION -> {
+                    let cl: |sa|::ScalarColdLookup = |sa|::symbolic_arena_get_scalar_cold(arena, node.a);
+                    let tl: |sa|::ScalarTypeLookup = match cl.found {
+                        true -> |sa|::symbolic_arena_get_scalar_type(arena, cl.row.secondary_id),
+                        false ->
+                            |sa|::ScalarTypeLookup {
+                                found: false,
+                                row: |sa|::ScalarTypeRow {
+                                    kind: 0u8,
+                                    int_carrier: 0u8,
+                                    int_sign: 0u8,
+                                    float_format: 0u8,
+                                    int_bits: 0u16,
+                                    callable_contract_id: 0u64
+                                }
+                            }
+                    };
+                    tl.found && tl.row.kind == |lp_val|::SCALAR_TYPE_INTEGER && tl.row.int_sign == |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED
+                },
+                node.kind == |st|::SCALAR_KIND_INTEGER_WIDEN || node.kind == |st|::SCALAR_KIND_INTEGER_EXACT_CAST || node.kind == |st|::SCALAR_KIND_INTEGER_BITWISE_NOT ->
+                    join_int_type_is_unsigned(arena, node.aux),
+                node.kind == |st|::SCALAR_KIND_WRAPPING_SHIFT_LEFT || node.kind == |st|::SCALAR_KIND_WRAPPING_SHIFT_RIGHT || node.kind == |st|::SCALAR_KIND_EXACT_SHIFT_LEFT || node.kind == |st|::SCALAR_KIND_EXACT_SHIFT_RIGHT -> {
+                    let pl: |sa|::IntTypePairLookup = |sa|::symbolic_arena_get_int_type_pair(arena, node.aux);
+                    pl.found && join_int_type_is_unsigned(arena, pl.row.value_type_id)
+                },
+                is_binary_scalar_for_scope(node.kind) && node.kind != |st|::SCALAR_KIND_BOOLEAN_EQUAL && node.kind != |st|::SCALAR_KIND_INTEGER_EQUAL && node.kind != |st|::SCALAR_KIND_INTEGER_LESS_THAN && node.kind != |st|::SCALAR_KIND_INTEGER_LESS_OR_EQUAL ->
+                    join_int_type_is_unsigned(arena, node.aux),
+                _ -> false
+            }
+        }
+    };
+    outcome
+}
+
+machine join_find_scalar_value_term(
+    arena: @|sa|::SymbolicPropArena,
+    value_id: u32,
+    cursor: u64,
+    total: u64
+) -> u32
+    requires cursor <= total
+    terminates by total - cursor
+    reaches none
+{
+    let outcome: u32 = match cursor >= total {
+        true -> |sa|::SYMBOLIC_NONE,
+        false -> {
+            let term_id: u32 = clamp_u64_to_u32(sat_add_u64(cursor, 1u64));
+            let sl: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, term_id);
+            match sl.found && sl.node.kind == |st|::SCALAR_KIND_VALUE && sl.node.a == value_id {
+                true -> term_id,
+                false -> join_find_scalar_value_term(arena, value_id, cursor + 1u64, total)
+            }
+        }
+    };
+    outcome
+}
+
+machine join_push_unique_u32(
+    buf: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+    item: u32
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let existing: @[u32] = |dynamic_buffer|::as_slice::<u32>(@$buf);
+    let outcome: bool8 = match item == |sa|::SYMBOLIC_NONE || u32_slice_contains(existing, item, 0u64) {
+        true -> true,
+        false -> |dynamic_buffer|::push_in_place::<u32>(buf, item)
+    };
+    outcome
+}
+
+machine join_term_bool_contains(
+    bindings: @[JoinTermBoolBinding],
+    term_id: u32,
+    holds: bool8,
+    cursor: u64
+) -> bool8
+    requires cursor <= bindings.length
+    terminates by bindings.length - cursor
+    reaches none
+{
+    let outcome: bool8 = match cursor >= bindings.length {
+        true -> false,
+        false ->
+            match bindings[cursor].term_id == term_id && bindings[cursor].holds == holds {
+                true -> true,
+                false -> join_term_bool_contains(bindings, term_id, holds, cursor + 1u64)
+            }
+    };
+    outcome
+}
+
+machine join_push_bool_binding(
+    bindings: @mutable |dynamic_buffer|::DynamicBuffer<JoinTermBoolBinding>,
+    term_id: u32,
+    holds: bool8
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let slice: @[JoinTermBoolBinding] = |dynamic_buffer|::as_slice::<JoinTermBoolBinding>(@$bindings);
+    let outcome: bool8 = match term_id == |sa|::SYMBOLIC_NONE || join_term_bool_contains(slice, term_id, holds, 0u64) {
+        true -> true,
+        false -> |dynamic_buffer|::push_in_place::<JoinTermBoolBinding>(bindings, JoinTermBoolBinding { term_id: term_id, holds: holds })
+    };
+    outcome
+}
+
+machine join_push_def_binding(
+    defs: @mutable |dynamic_buffer|::DynamicBuffer<JoinTermDefBinding>,
+    left_term: u32,
+    right_term: u32
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match left_term == |sa|::SYMBOLIC_NONE || right_term == |sa|::SYMBOLIC_NONE || left_term == right_term {
+        true -> true,
+        false -> |dynamic_buffer|::push_in_place::<JoinTermDefBinding>(defs, JoinTermDefBinding { left_term: left_term, right_term: right_term })
+    };
+    outcome
+}
+
+machine join_flatten_fact_list(
+    arena: @|sa|::SymbolicPropArena,
+    raw_facts: @[u32],
+    cursor: u64,
+    out_flat: @mutable |dynamic_buffer|::DynamicBuffer<u32>
+) -> bool8
+    requires cursor <= raw_facts.length
+    terminates by raw_facts.length - cursor
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match cursor >= raw_facts.length {
+        true -> true,
+        false ->
+            match join_collect_conjuncts(arena, raw_facts[cursor], out_flat) {
+                false -> false,
+                true -> join_flatten_fact_list(arena, raw_facts, cursor + 1u64, out_flat)
+            }
+    };
+    outcome
+}
+
+machine join_collect_bool_and_defs_step(
+    arena: @|sa|::SymbolicPropArena,
+    facts: @[u32],
+    cursor: u64,
+    bools: @mutable |dynamic_buffer|::DynamicBuffer<JoinTermBoolBinding>,
+    defs: @mutable |dynamic_buffer|::DynamicBuffer<JoinTermDefBinding>
+) -> bool8
+    requires cursor <= facts.length
+    terminates by facts.length - cursor
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match cursor >= facts.length {
+        true -> true,
+        false -> {
+            let pl: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, facts[cursor]);
+            let ok: bool8 = match pl.found && pl.node.kind == |sa|::PROP_NODE_EQUAL {
+                false -> true,
+                true -> {
+                    let left_b: JoinBoolLitLookup = join_scalar_bool_literal(arena, pl.node.a);
+                    let right_b: JoinBoolLitLookup = join_scalar_bool_literal(arena, pl.node.b);
+                    match right_b.found && !left_b.found {
+                        true -> join_push_bool_binding(bools, pl.node.a, right_b.value),
+                        false ->
+                            match left_b.found && !right_b.found {
+                                true -> join_push_bool_binding(bools, pl.node.b, left_b.value),
+                                false ->
+                                    match !left_b.found && !right_b.found {
+                                        true -> join_push_def_binding(defs, pl.node.a, pl.node.b) && join_push_def_binding(defs, pl.node.b, pl.node.a),
+                                        false -> true
+                                    }
+                            }
+                    }
+                }
+            };
+            match ok {
+                false -> false,
+                true -> join_collect_bool_and_defs_step(arena, facts, cursor + 1u64, bools, defs)
+            }
+        }
+    };
+    outcome
+}
+
+// Propagates known truth values across `defs` (`v == expr`) and `BooleanNot`/`BooleanEqual`
+// up to a bounded number of closure passes so chained negated guards decode cleanly.
+machine join_propagate_defs_for_binding(
+    defs: @[JoinTermDefBinding],
+    term_id: u32,
+    holds: bool8,
+    cursor: u64,
+    bools: @mutable |dynamic_buffer|::DynamicBuffer<JoinTermBoolBinding>
+) -> bool8
+    requires cursor <= defs.length
+    terminates by defs.length - cursor
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match cursor >= defs.length {
+        true -> true,
+        false -> {
+            let d: JoinTermDefBinding = defs[cursor];
+            let pushed: bool8 = match d.left_term == term_id {
+                false -> true,
+                true -> join_push_bool_binding(bools, d.right_term, holds)
+            };
+            match pushed {
+                false -> false,
+                true -> join_propagate_defs_for_binding(defs, term_id, holds, cursor + 1u64, bools)
+            }
+        }
+    };
+    outcome
+}
+
+machine join_close_bool_bindings_step(
+    arena: @|sa|::SymbolicPropArena,
+    defs: @[JoinTermDefBinding],
+    cursor: u64,
+    limit: u64,
+    bools: @mutable |dynamic_buffer|::DynamicBuffer<JoinTermBoolBinding>
+) -> bool8
+    requires cursor <= limit
+    terminates by limit - cursor
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match cursor >= limit {
+        true -> true,
+        false -> {
+            let b_slice: @[JoinTermBoolBinding] = |dynamic_buffer|::as_slice::<JoinTermBoolBinding>(@$bools);
+            match cursor >= b_slice.length {
+                true -> true,
+                false -> {
+                    let binding: JoinTermBoolBinding = b_slice[cursor];
+                    let def_ok: bool8 = join_propagate_defs_for_binding(defs, binding.term_id, binding.holds, 0u64, bools);
+                    let sl: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, binding.term_id);
+                    let struct_ok: bool8 = match def_ok && sl.found {
+                        false -> def_ok,
+                        true ->
+                            match sl.node.kind == |st|::SCALAR_KIND_BOOLEAN_NOT {
+                                true -> join_push_bool_binding(bools, sl.node.a, !binding.holds),
+                                false ->
+                                    match sl.node.kind == |st|::SCALAR_KIND_BOOLEAN_EQUAL {
+                                        false -> true,
+                                        true -> {
+                                            let lb: JoinBoolLitLookup = join_scalar_bool_literal(arena, sl.node.a);
+                                            let rb: JoinBoolLitLookup = join_scalar_bool_literal(arena, sl.node.b);
+                                            match rb.found && !lb.found {
+                                                true ->
+                                                    join_push_bool_binding(
+                                                        bools,
+                                                        sl.node.a,
+                                                        match binding.holds {
+                                                            true -> rb.value,
+                                                            false -> !rb.value
+                                                        }
+                                                    ),
+                                                false ->
+                                                    match lb.found && !rb.found {
+                                                        true ->
+                                                            join_push_bool_binding(
+                                                                bools,
+                                                                sl.node.b,
+                                                                match binding.holds {
+                                                                    true -> lb.value,
+                                                                    false -> !lb.value
+                                                                }
+                                                            ),
+                                                        false -> true
+                                                    }
+                                            }
+                                        }
+                                    }
+                            }
+                    };
+                    match struct_ok {
+                        false -> false,
+                        true -> join_close_bool_bindings_step(arena, defs, cursor + 1u64, limit, bools)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine join_close_bool_bindings(
+    arena: @|sa|::SymbolicPropArena,
+    defs: @[JoinTermDefBinding],
+    bools: @mutable |dynamic_buffer|::DynamicBuffer<JoinTermBoolBinding>,
+    passes_remaining: u64
+) -> bool8
+    terminates by passes_remaining
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match passes_remaining == 0u64 {
+        true -> true,
+        false -> {
+            let before_len: u64 = bools.length;
+            let ok: bool8 = join_close_bool_bindings_step(arena, defs, 0u64, before_len, bools);
+            match !ok {
+                true -> false,
+                false ->
+                    match bools.length == before_len {
+                        true -> true,
+                        false -> join_close_bool_bindings(arena, defs, bools, passes_remaining - 1u64)
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+// Decodes known boolean bindings on comparison terms into direct atomic propositions
+// (using only the compared operands, eliminating branch-local boolean temporaries!).
+machine join_emit_decoded_bool_facts(
+    arena: @mutable |sa|::SymbolicPropArena,
+    bools: @[JoinTermBoolBinding],
+    cursor: u64,
+    out_facts: @mutable |dynamic_buffer|::DynamicBuffer<u32>
+) -> bool8
+    requires cursor <= bools.length
+    terminates by bools.length - cursor
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match cursor >= bools.length {
+        true -> true,
+        false -> {
+            let binding: JoinTermBoolBinding = bools[cursor];
+            let sl: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(@$arena, binding.term_id);
+            let pushed: bool8 = match sl.found {
+                false -> true,
+                true -> {
+                    let node: |sa|::ScalarTermNode = sl.node;
+                    match node.kind == |st|::SCALAR_KIND_INTEGER_EQUAL {
+                        true ->
+                            match binding.holds {
+                                true -> {
+                                    let eq_prop: u32 = |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_EQUAL, node.a, node.b);
+                                    join_push_unique_u32(out_facts, eq_prop)
+                                },
+                                false -> {
+                                    let false_term: u32 = |sa|::symbolic_arena_intern_scalar_bool(arena, false);
+                                    let neq_prop: u32 = |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_EQUAL, binding.term_id, false_term);
+                                    let ok_neq: bool8 = join_push_unique_u32(out_facts, neq_prop);
+                                    // For unsigned `!(x == 0)` / `!(0 == x)`, also emit `0 < x`!
+                                    let lit_a: JoinIntLitLookup = join_scalar_int_literal(@$arena, node.a);
+                                    let lit_b: JoinIntLitLookup = join_scalar_int_literal(@$arena, node.b);
+                                    match !ok_neq {
+                                        true -> false,
+                                        false ->
+                                            match lit_b.found && !lit_b.is_neg && lit_b.mag == 0u64 && join_scalar_term_is_unsigned_int(@$arena, node.a) {
+                                                true -> {
+                                                    let gt0: u32 = |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_LESS_THAN, node.b, node.a);
+                                                    join_push_unique_u32(out_facts, gt0)
+                                                },
+                                                false ->
+                                                    match lit_a.found && !lit_a.is_neg && lit_a.mag == 0u64 && join_scalar_term_is_unsigned_int(@$arena, node.b) {
+                                                        true -> {
+                                                            let gt0: u32 = |sa|::symbolic_arena_intern_scalar_relation(
+                                                                arena,
+                                                                |sa|::PROP_NODE_LESS_THAN,
+                                                                node.a,
+                                                                node.b
+                                                            );
+                                                            join_push_unique_u32(out_facts, gt0)
+                                                        },
+                                                        false -> true
+                                                    }
+                                            }
+                                    }
+                                }
+                            },
+                        false ->
+                            match node.kind == |st|::SCALAR_KIND_INTEGER_LESS_THAN {
+                                true ->
+                                    match binding.holds {
+                                        true -> {
+                                            let lt_prop: u32 = |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_LESS_THAN, node.a, node.b);
+                                            join_push_unique_u32(out_facts, lt_prop)
+                                        },
+                                        false -> {
+                                            let le_prop: u32 = |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_LESS_OR_EQUAL, node.b, node.a);
+                                            join_push_unique_u32(out_facts, le_prop)
+                                        }
+                                    },
+                                false ->
+                                    match node.kind == |st|::SCALAR_KIND_INTEGER_LESS_OR_EQUAL {
+                                        true ->
+                                            match binding.holds {
+                                                true -> {
+                                                    let le_prop: u32 = |sa|::symbolic_arena_intern_scalar_relation(
+                                                        arena,
+                                                        |sa|::PROP_NODE_LESS_OR_EQUAL,
+                                                        node.a,
+                                                        node.b
+                                                    );
+                                                    join_push_unique_u32(out_facts, le_prop)
+                                                },
+                                                false -> {
+                                                    let lt_prop: u32 = |sa|::symbolic_arena_intern_scalar_relation(
+                                                        arena,
+                                                        |sa|::PROP_NODE_LESS_THAN,
+                                                        node.b,
+                                                        node.a
+                                                    );
+                                                    let ok_lt: bool8 = join_push_unique_u32(out_facts, lt_prop);
+                                                    // For `!(K <= x)` with positive literal `K > 0`, also emit `x <= K - 1`!
+                                                    let lit_a: JoinIntLitLookup = join_scalar_int_literal(@$arena, node.a);
+                                                    match ok_lt && lit_a.found && !lit_a.is_neg && lit_a.mag > 0u64 {
+                                                        false -> ok_lt,
+                                                        true -> {
+                                                            let pred_lit: u32 = |sa|::symbolic_arena_intern_scalar_int(
+                                                                arena,
+                                                                lit_a.int_type_id,
+                                                                lit_a.mag - 1u64,
+                                                                false
+                                                            );
+                                                            let le_pred: u32 = |sa|::symbolic_arena_intern_scalar_relation(
+                                                                arena,
+                                                                |sa|::PROP_NODE_LESS_OR_EQUAL,
+                                                                node.b,
+                                                                pred_lit
+                                                            );
+                                                            join_push_unique_u32(out_facts, le_pred)
+                                                        }
+                                                    }
+                                                }
+                                            },
+                                        false ->
+                                            match node.kind == |st|::SCALAR_KIND_BOOLEAN_EQUAL && binding.holds {
+                                                true -> {
+                                                    let eq_prop: u32 = |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_EQUAL, node.a, node.b);
+                                                    join_push_unique_u32(out_facts, eq_prop)
+                                                },
+                                                false ->
+                                                    match node.kind == |st|::SCALAR_KIND_VALUE {
+                                                        true -> {
+                                                            let lit_term: u32 = |sa|::symbolic_arena_intern_scalar_bool(arena, binding.holds);
+                                                            let eq_prop: u32 = |sa|::symbolic_arena_intern_scalar_relation(
+                                                                arena,
+                                                                |sa|::PROP_NODE_EQUAL,
+                                                                binding.term_id,
+                                                                lit_term
+                                                            );
+                                                            join_push_unique_u32(out_facts, eq_prop)
+                                                        },
+                                                        false -> true
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+                }
+            };
+            match pushed {
+                false -> false,
+                true -> join_emit_decoded_bool_facts(arena, bools, cursor + 1u64, out_facts)
+            }
+        }
+    };
+    outcome
+}
+
+// Collects reverse-renaming substitutions for `OP_BLOCK_PARAM` edge arguments
+// and in-scope local value aliases (`v_local == in_scope_term`), and synthesizes
+// `formal_term == actual_term` when `actual_term` is already in `allowed_values`.
+machine join_collect_param_and_alias_substs(
+    arena: @mutable |sa|::SymbolicPropArena,
+    substs: @[ParamSubstitutionRow],
+    allowed_values: @[u32],
+    cursor: u64,
+    out_facts: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+    out_reverse: @mutable |dynamic_buffer|::DynamicBuffer<ParamSubstitutionRow>
+) -> bool8
+    requires cursor <= substs.length
+    terminates by substs.length - cursor
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match cursor >= substs.length {
+        true -> true,
+        false -> {
+            let row: ParamSubstitutionRow = substs[cursor];
+            let scalar_total: u64 = |sa|::symbolic_arena_scalar_len(@$arena);
+            let formal_term_existing: u32 = join_find_scalar_value_term(@$arena, row.formal_value_id, 0u64, scalar_total);
+            let formal_term: u32 = match formal_term_existing != |sa|::SYMBOLIC_NONE {
+                true -> formal_term_existing,
+                false -> {
+                    let act_sl: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(@$arena, row.actual_term_id);
+                    match act_sl.found && act_sl.node.kind == |st|::SCALAR_KIND_VALUE {
+                        true -> |sa|::symbolic_arena_intern_scalar_value(arena, row.formal_value_id, act_sl.node.b),
+                        false -> |sa|::SYMBOLIC_NONE
+                    }
+                }
+            };
+            let step_ok: bool8 = match formal_term == |sa|::SYMBOLIC_NONE || row.actual_term_id == |sa|::SYMBOLIC_NONE {
+                true -> true,
+                false -> {
+                    let act_sl: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(@$arena, row.actual_term_id);
+                    let rev_ok: bool8 = match act_sl.found && act_sl.node.kind == |st|::SCALAR_KIND_VALUE && act_sl.node.a != row.formal_value_id
+                            && !u32_slice_contains(allowed_values, act_sl.node.a, 0u64) {
+                        false -> true,
+                        true ->
+                            |dynamic_buffer|::push_in_place::<ParamSubstitutionRow>(
+                                out_reverse,
+                                ParamSubstitutionRow { formal_value_id: act_sl.node.a, actual_term_id: formal_term }
+                            )
+                    };
+                    let eq_prop: u32 = match formal_term == row.actual_term_id {
+                        true -> |sa|::SYMBOLIC_NONE,
+                        false -> |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_EQUAL, formal_term, row.actual_term_id)
+                    };
+                    let eq_ok: bool8 = match eq_prop == |sa|::SYMBOLIC_NONE {
+                        true -> true,
+                        false -> join_push_unique_u32(out_facts, eq_prop)
+                    };
+                    rev_ok && eq_ok
+                }
+            };
+            match step_ok {
+                false -> false,
+                true -> join_collect_param_and_alias_substs(arena, substs, allowed_values, cursor + 1u64, out_facts, out_reverse)
+            }
+        }
+    };
+    outcome
+}
+
+machine join_collect_local_alias_substs(
+    arena: @|sa|::SymbolicPropArena,
+    facts: @[u32],
+    allowed_values: @[u32],
+    cursor: u64,
+    out_reverse: @mutable |dynamic_buffer|::DynamicBuffer<ParamSubstitutionRow>
+) -> bool8
+    requires cursor <= facts.length
+    terminates by facts.length - cursor
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match cursor >= facts.length {
+        true -> true,
+        false -> {
+            let pl: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, facts[cursor]);
+            let pushed: bool8 = match pl.found && pl.node.kind == |sa|::PROP_NODE_EQUAL {
+                false -> true,
+                true -> {
+                    let sl_a: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, pl.node.a);
+                    let sl_b: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, pl.node.b);
+                    let a_local: bool8 = sl_a.found && sl_a.node.kind == |st|::SCALAR_KIND_VALUE && !u32_slice_contains(allowed_values, sl_a.node.a, 0u64);
+                    let b_local: bool8 = sl_b.found && sl_b.node.kind == |st|::SCALAR_KIND_VALUE && !u32_slice_contains(allowed_values, sl_b.node.a, 0u64);
+                    let existing: @[ParamSubstitutionRow] = |dynamic_buffer|::as_slice::<ParamSubstitutionRow>(@$out_reverse);
+                    match {
+                        a_local && !b_local && lookup_substitution(existing, sl_a.node.a, 0u64) == |sa|::SYMBOLIC_NONE ->
+                            |dynamic_buffer|::push_in_place::<ParamSubstitutionRow>(
+                                out_reverse,
+                                ParamSubstitutionRow { formal_value_id: sl_a.node.a, actual_term_id: pl.node.b }
+                            ),
+                        b_local && !a_local && lookup_substitution(existing, sl_b.node.a, 0u64) == |sa|::SYMBOLIC_NONE ->
+                            |dynamic_buffer|::push_in_place::<ParamSubstitutionRow>(
+                                out_reverse,
+                                ParamSubstitutionRow { formal_value_id: sl_b.node.a, actual_term_id: pl.node.a }
+                            ),
+                        a_local && b_local && sl_a.node.a > sl_b.node.a && lookup_substitution(existing, sl_a.node.a, 0u64) == |sa|::SYMBOLIC_NONE ->
+                            |dynamic_buffer|::push_in_place::<ParamSubstitutionRow>(
+                                out_reverse,
+                                ParamSubstitutionRow { formal_value_id: sl_a.node.a, actual_term_id: pl.node.b }
+                            ),
+                        a_local && b_local && sl_b.node.a > sl_a.node.a && lookup_substitution(existing, sl_b.node.a, 0u64) == |sa|::SYMBOLIC_NONE ->
+                            |dynamic_buffer|::push_in_place::<ParamSubstitutionRow>(
+                                out_reverse,
+                                ParamSubstitutionRow { formal_value_id: sl_b.node.a, actual_term_id: pl.node.a }
+                            ),
+                        _ -> true
+                    }
+                }
+            };
+            match pushed {
+                false -> false,
+                true -> join_collect_local_alias_substs(arena, facts, allowed_values, cursor + 1u64, out_reverse)
+            }
+        }
+    };
+    outcome
+}
+
+machine join_rewrite_prop_fixed_point(
+    arena: @mutable |sa|::SymbolicPropArena,
+    prop_id: u32,
+    rev_substs: @[ParamSubstitutionRow],
+    remaining: u32
+) -> u32
+    terminates by remaining
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: u32 = match remaining == 0u32 || prop_id == |sa|::SYMBOLIC_NONE {
+        true -> prop_id,
+        false -> {
+            let next: u32 = arrival_goal(arena, prop_id, rev_substs);
+            match next == |sa|::SYMBOLIC_NONE || next == prop_id {
+                true -> next,
+                false -> join_rewrite_prop_fixed_point(arena, next, rev_substs, remaining - 1u32)
+            }
+        }
+    };
+    outcome
+}
+
+machine join_apply_reverse_substs_step(
+    arena: @mutable |sa|::SymbolicPropArena,
+    facts: @[u32],
+    rev_substs: @[ParamSubstitutionRow],
+    cursor: u64,
+    out_facts: @mutable |dynamic_buffer|::DynamicBuffer<u32>
+) -> bool8
+    requires cursor <= facts.length
+    terminates by facts.length - cursor
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match cursor >= facts.length {
+        true -> true,
+        false -> {
+            let prop_id: u32 = facts[cursor];
+            let rewritten: u32 = join_rewrite_prop_fixed_point(arena, prop_id, rev_substs, 8u32);
+            let pl: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(@$arena, rewritten);
+            let is_trivial_refl: bool8 = pl.found && (pl.node.kind == |sa|::PROP_NODE_EQUAL || pl.node.kind == |sa|::PROP_NODE_LESS_OR_EQUAL || pl.node.kind == |sa|::PROP_NODE_MATH_EQUAL
+                || pl.node.kind == |sa|::PROP_NODE_MATH_LESS_OR_EQUAL) && pl.node.a == pl.node.b;
+            let pushed: bool8 = match rewritten == |sa|::SYMBOLIC_NONE || is_trivial_refl {
+                true -> true,
+                false -> join_push_unique_u32(out_facts, rewritten)
+            };
+            match pushed {
+                false -> false,
+                true -> join_apply_reverse_substs_step(arena, facts, rev_substs, cursor + 1u64, out_facts)
+            }
+        }
+    };
+    outcome
+}
+
+machine join_decode_rewritten_bool_comparisons(
+    arena: @mutable |sa|::SymbolicPropArena,
+    out_facts: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+    cursor: u64,
+    limit: u64
+) -> bool8
+    requires cursor <= limit
+    terminates by limit - cursor
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match cursor >= limit {
+        true -> true,
+        false -> {
+            let ro: @[u32] = |dynamic_buffer|::as_slice::<u32>(@$out_facts);
+            match cursor >= ro.length {
+                true -> true,
+                false -> {
+                    let pl: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(@$arena, ro[cursor]);
+                    let step_ok: bool8 = match pl.found && pl.node.kind == |sa|::PROP_NODE_EQUAL {
+                        false -> true,
+                        true -> {
+                            let lb: JoinBoolLitLookup = join_scalar_bool_literal(@$arena, pl.node.a);
+                            let rb: JoinBoolLitLookup = join_scalar_bool_literal(@$arena, pl.node.b);
+                            let cmp_term: u32 = match {
+                                rb.found && !lb.found -> pl.node.a,
+                                lb.found && !rb.found -> pl.node.b,
+                                _ -> |sa|::SYMBOLIC_NONE
+                            };
+                            let holds: bool8 = match {
+                                rb.found && !lb.found -> rb.value,
+                                lb.found && !rb.found -> lb.value,
+                                _ -> false
+                            };
+                            match cmp_term == |sa|::SYMBOLIC_NONE {
+                                true -> true,
+                                false -> {
+                                    let single: [JoinTermBoolBinding; 1] = [JoinTermBoolBinding { term_id: cmp_term, holds: holds }];
+                                    join_emit_decoded_bool_facts(arena, @single[..], 0u64, out_facts)
+                                }
+                            }
+                        }
+                    };
+                    match step_ok {
+                        false -> false,
+                        true -> join_decode_rewritten_bool_comparisons(arena, out_facts, cursor + 1u64, limit)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+data ExpandArrivalWork [linear] {
+    flat_facts: |dynamic_buffer|::DynamicBuffer<u32>;
+    bools: |dynamic_buffer|::DynamicBuffer<JoinTermBoolBinding>;
+    defs: |dynamic_buffer|::DynamicBuffer<JoinTermDefBinding>;
+    rev_substs: |dynamic_buffer|::DynamicBuffer<ParamSubstitutionRow>;
+    rewritten: |dynamic_buffer|::DynamicBuffer<u32>;
+}
+
+data ExpandArrivalWorkOutcome {
+    case Ok(work: ExpandArrivalWork);
+    case Failed;
+}
+
+machine expand_arrival_work_create(
+) -> ExpandArrivalWorkOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: ExpandArrivalWorkOutcome = match |dynamic_buffer|::allocate::<u32>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> ExpandArrivalWorkOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as flat_facts } ->
+            match |dynamic_buffer|::allocate::<JoinTermBoolBinding>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<u32>(move flat_facts);
+                    ExpandArrivalWorkOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as bools } ->
+                    match |dynamic_buffer|::allocate::<JoinTermDefBinding>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<JoinTermBoolBinding>(move bools);
+                            |dynamic_buffer|::release::<u32>(move flat_facts);
+                            ExpandArrivalWorkOutcome::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as defs } ->
+                            match |dynamic_buffer|::allocate::<ParamSubstitutionRow>(0u64) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release::<JoinTermDefBinding>(move defs);
+                                    |dynamic_buffer|::release::<JoinTermBoolBinding>(move bools);
+                                    |dynamic_buffer|::release::<u32>(move flat_facts);
+                                    ExpandArrivalWorkOutcome::Failed
+                                },
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as rev_substs } ->
+                                    match |dynamic_buffer|::allocate::<u32>(0u64) {
+                                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                                            |dynamic_buffer|::release::<ParamSubstitutionRow>(move rev_substs);
+                                            |dynamic_buffer|::release::<JoinTermDefBinding>(move defs);
+                                            |dynamic_buffer|::release::<JoinTermBoolBinding>(move bools);
+                                            |dynamic_buffer|::release::<u32>(move flat_facts);
+                                            ExpandArrivalWorkOutcome::Failed
+                                        },
+                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as rewritten } ->
+                                            ExpandArrivalWorkOutcome::Ok {
+                                                work: ExpandArrivalWork {
+                                                    flat_facts: move flat_facts,
+                                                    bools: move bools,
+                                                    defs: move defs,
+                                                    rev_substs: move rev_substs,
+                                                    rewritten: move rewritten
+                                                }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+machine expand_arrival_work_release(
+    work: ExpandArrivalWork
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let { flat_facts, bools, defs, rev_substs, rewritten } = move work;
+    |dynamic_buffer|::release::<u32>(move rewritten);
+    |dynamic_buffer|::release::<ParamSubstitutionRow>(move rev_substs);
+    |dynamic_buffer|::release::<JoinTermDefBinding>(move defs);
+    |dynamic_buffer|::release::<JoinTermBoolBinding>(move bools);
+    |dynamic_buffer|::release::<u32>(move flat_facts);
+}
+
+machine run_expand_arrival_work(
+    arena: @mutable |sa|::SymbolicPropArena,
+    index: @DominanceRowIndex,
+    preds: @BlockPredicates,
+    source_block: u32,
+    edge_id: u32,
+    idom: @[u32],
+    allowed_values: @[u32],
+    substs: @[ParamSubstitutionRow],
+    facts: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+    work: @mutable ExpandArrivalWork
+) -> u32
+    requires source_block > 0u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let slot: u64 = (source_block - 1u32) as u64;
+    let walked_dom: bool8 = walk_dominator_chain_facts(index, preds, idom, slot, facts, sat_add_u64(index.block_heads.length, 1u64));
+    let walked: bool8 = match walked_dom {
+        false -> false,
+        true -> collect_edge_facts(|dynamic_buffer|::as_slice::<DominanceEdgeFact>(@index.edge_facts), edge_id, facts, 0u64)
+    };
+    let flat_ok: bool8 = match walked {
+        false -> false,
+        true -> join_flatten_fact_list(@$arena, |dynamic_buffer|::as_slice::<u32>(@$facts), 0u64, @mutable work.flat_facts)
+    };
+    let bd_ok: bool8 = match flat_ok {
+        false -> false,
+        true -> join_collect_bool_and_defs_step(@$arena, |dynamic_buffer|::as_slice::<u32>(@work.flat_facts), 0u64, @mutable work.bools, @mutable work.defs)
+    };
+    let closed_ok: bool8 = match bd_ok {
+        false -> false,
+        true -> join_close_bool_bindings(@$arena, |dynamic_buffer|::as_slice::<JoinTermDefBinding>(@work.defs), @mutable work.bools, 8u64)
+    };
+    let dec_ok: bool8 = match closed_ok {
+        false -> false,
+        true -> join_emit_decoded_bool_facts(arena, |dynamic_buffer|::as_slice::<JoinTermBoolBinding>(@work.bools), 0u64, @mutable work.flat_facts)
+    };
+    let param_ok: bool8 = match dec_ok {
+        false -> false,
+        true -> join_collect_param_and_alias_substs(arena, substs, allowed_values, 0u64, @mutable work.flat_facts, @mutable work.rev_substs)
+    };
+    let expanded: bool8 = match param_ok {
+        false -> false,
+        true -> join_collect_local_alias_substs(@$arena, |dynamic_buffer|::as_slice::<u32>(@work.flat_facts), allowed_values, 0u64, @mutable work.rev_substs)
+    };
+    let outcome: u32 = match expanded {
+        false -> |sa|::SYMBOLIC_NONE,
+        true ->
+            match work.rev_substs.length == 0u64 {
+                true -> join_intern_conjunction(arena, |dynamic_buffer|::as_slice::<u32>(@work.flat_facts)),
+                false ->
+                    match join_apply_reverse_substs_step(
+                            arena,
+                            |dynamic_buffer|::as_slice::<u32>(@work.flat_facts),
+                            |dynamic_buffer|::as_slice::<ParamSubstitutionRow>(@work.rev_substs),
+                            0u64,
+                            @mutable work.rewritten
+                        ) {
+                        false -> |sa|::SYMBOLIC_NONE,
+                        true -> {
+                            let rw_len: u64 = work.rewritten.length;
+                            match join_decode_rewritten_bool_comparisons(arena, @mutable work.rewritten, 0u64, rw_len) {
+                                false -> |sa|::SYMBOLIC_NONE,
+                                true -> join_intern_conjunction(arena, |dynamic_buffer|::as_slice::<u32>(@work.rewritten))
+                            }
+                        }
+                    }
+            }
+    };
+    outcome
+}
+
+public machine describe_edge_arrival_facts_with_substs(
+    arena: @mutable |sa|::SymbolicPropArena,
+    index: @DominanceRowIndex,
+    preds: @BlockPredicates,
+    source_block: u32,
+    edge_id: u32,
+    idom: @[u32],
+    allowed_values: @[u32],
+    substs: @[ParamSubstitutionRow]
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: u32 = match source_block == 0u32 {
+        true -> |sa|::symbolic_arena_intern_truth(arena),
+        false ->
+            match |dynamic_buffer|::allocate::<u32>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> |sa|::SYMBOLIC_NONE,
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as facts_init } ->
+                    match expand_arrival_work_create() {
+                        ExpandArrivalWorkOutcome::Failed -> {
+                            |dynamic_buffer|::release::<u32>(move facts_init);
+                            |sa|::SYMBOLIC_NONE
+                        },
+                        ExpandArrivalWorkOutcome::Ok { work as work_init } -> {
+                            mutable facts: |dynamic_buffer|::DynamicBuffer<u32> = move facts_init;
+                            mutable work: ExpandArrivalWork = move work_init;
+                            let raw_conj: u32 = run_expand_arrival_work(
+                                arena,
+                                index,
+                                preds,
+                                source_block,
+                                edge_id,
+                                idom,
+                                allowed_values,
+                                substs,
+                                @mutable facts,
+                                @mutable work
+                            );
+                            expand_arrival_work_release(move work);
+                            |dynamic_buffer|::release::<u32>(move facts);
+                            match raw_conj == |sa|::SYMBOLIC_NONE {
+                                true -> |sa|::SYMBOLIC_NONE,
+                                false -> join_project(arena, raw_conj, allowed_values)
+                            }
+                        }
+                    }
+            }
+    };
+    outcome
+}
+
+public machine describe_edge_arrival_facts(
+    arena: @mutable |sa|::SymbolicPropArena,
+    index: @DominanceRowIndex,
+    preds: @BlockPredicates,
+    source_block: u32,
+    edge_id: u32,
+    idom: @[u32],
+    allowed_values: @[u32]
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let empty_substs: [ParamSubstitutionRow; 0] = [];
+    describe_edge_arrival_facts_with_substs(arena, index, preds, source_block, edge_id, idom, allowed_values, @empty_substs[..])
+}
+
 public machine describe_arrival_facts(
     arena: @mutable |sa|::SymbolicPropArena,
     index: @DominanceRowIndex,
@@ -2276,63 +3822,835 @@ public machine describe_arrival_facts(
 ) -> u32
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: u32 = match source_block == 0u32 {
-        true -> |sa|::symbolic_arena_intern_truth(arena),
-        false ->
-            match |dynamic_buffer|::allocate::<u32>(0u64) {
-                |dynamic_buffer|::CreateOutcome::Failed -> |sa|::SYMBOLIC_NONE,
-                |dynamic_buffer|::CreateOutcome::Ok { buffer as facts_init } -> {
-                    mutable facts: |dynamic_buffer|::DynamicBuffer<u32> = move facts_init;
-                    let slot: u64 = (source_block - 1u32) as u64;
-                    let walked: bool8 = walk_dominator_chain_facts(index, preds, idom, slot, @mutable facts, sat_add_u64(index.block_heads.length, 1u64));
-                    let raw_conj: u32 = match walked {
-                        false -> |sa|::SYMBOLIC_NONE,
-                        true -> join_intern_conjunction(arena, |dynamic_buffer|::as_slice::<u32>(@facts))
-                    };
-                    |dynamic_buffer|::release::<u32>(move facts);
-                    match raw_conj == |sa|::SYMBOLIC_NONE {
-                        true -> |sa|::SYMBOLIC_NONE,
-                        false -> join_project(arena, raw_conj, allowed_values)
+    let empty_substs: [ParamSubstitutionRow; 0] = [];
+    describe_edge_arrival_facts_with_substs(arena, index, preds, source_block, 0u32, idom, allowed_values, @empty_substs[..])
+}
+
+// ---------------------------------------------------------------------------
+// Single-path semantic arrival goal derivability check (no dual loops).
+// ---------------------------------------------------------------------------
+
+data JoinRelState [linear] {
+    atoms: |dynamic_buffer|::DynamicBuffer<u32>;
+    bools: |dynamic_buffer|::DynamicBuffer<JoinTermBoolBinding>;
+    defs: |dynamic_buffer|::DynamicBuffer<JoinTermDefBinding>;
+    rels: |dynamic_buffer|::DynamicBuffer<JoinRelRow>;
+    nodes: |dynamic_buffer|::DynamicBuffer<u32>;
+    has_contradiction: bool8;
+}
+
+data JoinRelStateOutcome {
+    case Ok(state: JoinRelState);
+    case Failed;
+}
+
+machine join_rel_state_create(
+) -> JoinRelStateOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: JoinRelStateOutcome = match |dynamic_buffer|::allocate::<u32>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> JoinRelStateOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as atoms } ->
+            match |dynamic_buffer|::allocate::<JoinTermBoolBinding>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<u32>(move atoms);
+                    JoinRelStateOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as bools } ->
+                    match |dynamic_buffer|::allocate::<JoinTermDefBinding>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<JoinTermBoolBinding>(move bools);
+                            |dynamic_buffer|::release::<u32>(move atoms);
+                            JoinRelStateOutcome::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as defs } ->
+                            match |dynamic_buffer|::allocate::<JoinRelRow>(0u64) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release::<JoinTermDefBinding>(move defs);
+                                    |dynamic_buffer|::release::<JoinTermBoolBinding>(move bools);
+                                    |dynamic_buffer|::release::<u32>(move atoms);
+                                    JoinRelStateOutcome::Failed
+                                },
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as rels } ->
+                                    match |dynamic_buffer|::allocate::<u32>(0u64) {
+                                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                                            |dynamic_buffer|::release::<JoinRelRow>(move rels);
+                                            |dynamic_buffer|::release::<JoinTermDefBinding>(move defs);
+                                            |dynamic_buffer|::release::<JoinTermBoolBinding>(move bools);
+                                            |dynamic_buffer|::release::<u32>(move atoms);
+                                            JoinRelStateOutcome::Failed
+                                        },
+                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as nodes } ->
+                                            JoinRelStateOutcome::Ok {
+                                                state: JoinRelState {
+                                                    atoms: move atoms,
+                                                    bools: move bools,
+                                                    defs: move defs,
+                                                    rels: move rels,
+                                                    nodes: move nodes,
+                                                    has_contradiction: false
+                                                }
+                                            }
+                                    }
+                            }
                     }
-                }
             }
     };
     outcome
 }
 
-// ---------------------------------------------------------------------------
-// Single-path arrival goal derivability check (no dual certificate loops).
-// ---------------------------------------------------------------------------
+machine join_rel_state_release(
+    state: JoinRelState
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let { atoms, bools, defs, rels, nodes, has_contradiction as _ } = move state;
+    |dynamic_buffer|::release::<u32>(move nodes);
+    |dynamic_buffer|::release::<JoinRelRow>(move rels);
+    |dynamic_buffer|::release::<JoinTermDefBinding>(move defs);
+    |dynamic_buffer|::release::<JoinTermBoolBinding>(move bools);
+    |dynamic_buffer|::release::<u32>(move atoms);
+}
 
-machine atomic_premise_entails(
+machine join_find_node_index(
+    nodes: @[u32],
+    term_id: u32,
+    cursor: u64
+) -> u64
+    requires cursor <= nodes.length
+    terminates by nodes.length - cursor
+    reaches none
+{
+    let outcome: u64 = match cursor >= nodes.length {
+        true -> nodes.length,
+        false ->
+            match nodes[cursor] == term_id {
+                true -> cursor,
+                false -> join_find_node_index(nodes, term_id, cursor + 1u64)
+            }
+    };
+    outcome
+}
+
+machine join_push_rel(
+    rels: @mutable |dynamic_buffer|::DynamicBuffer<JoinRelRow>,
+    nodes: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+    kind: u8,
+    left_term: u32,
+    right_term: u32
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match left_term == |sa|::SYMBOLIC_NONE || right_term == |sa|::SYMBOLIC_NONE {
+        true -> true,
+        false -> {
+            let l_ok: bool8 = join_push_unique_u32(nodes, left_term);
+            let r_ok: bool8 = match l_ok {
+                false -> false,
+                true -> join_push_unique_u32(nodes, right_term)
+            };
+            match r_ok {
+                false -> false,
+                true -> |dynamic_buffer|::push_in_place::<JoinRelRow>(rels, JoinRelRow { kind: kind, left_term: left_term, right_term: right_term })
+            }
+        }
+    };
+    outcome
+}
+
+machine join_unwrap_math_embed(
     arena: @|sa|::SymbolicPropArena,
-    premise_id: u32,
-    goal_id: u32,
-    goal_node: |sa|::PropositionNode
+    math_id: u32
+) -> u32
+    reaches none
+{
+    let ml: |sa|::MathNodeLookup = |sa|::symbolic_arena_get_math(arena, math_id);
+    let outcome: u32 = match ml.found && ml.node.kind == |st|::MATH_KIND_EMBED {
+        true -> ml.node.a,
+        false -> |sa|::SYMBOLIC_NONE
+    };
+    outcome
+}
+
+machine join_ingest_atoms_into_rels(
+    arena: @|sa|::SymbolicPropArena,
+    cursor: u64,
+    limit: u64,
+    state: @mutable JoinRelState
+) -> bool8
+    requires cursor <= limit
+    terminates by limit - cursor
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match cursor >= limit {
+        true -> true,
+        false -> {
+            let atoms_ro: @[u32] = |dynamic_buffer|::as_slice::<u32>(@state.atoms);
+            match cursor >= atoms_ro.length {
+                true -> true,
+                false -> {
+                    let pl: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, atoms_ro[cursor]);
+                    let ok: bool8 = match pl.found {
+                        false -> true,
+                        true -> {
+                            let node: |sa|::PropositionNode = pl.node;
+                            match node.kind == |sa|::PROP_NODE_FALSEHOOD {
+                                true -> {
+                                    state.has_contradiction = true;
+                                    true
+                                },
+                                false ->
+                                    match node.kind == |sa|::PROP_NODE_EQUAL {
+                                        true -> {
+                                            let lb: JoinBoolLitLookup = join_scalar_bool_literal(arena, node.a);
+                                            let rb: JoinBoolLitLookup = join_scalar_bool_literal(arena, node.b);
+                                            let li: JoinIntLitLookup = join_scalar_int_literal(arena, node.a);
+                                            let ri: JoinIntLitLookup = join_scalar_int_literal(arena, node.b);
+                                            let bool_conflict: bool8 = lb.found && rb.found && lb.value != rb.value;
+                                            let int_conflict: bool8 = li.found && ri.found && join_compare_signed_int(li.is_neg, li.mag, ri.is_neg, ri.mag) != JOIN_CMP_EQ;
+                                            match bool_conflict || int_conflict {
+                                                true -> {
+                                                    state.has_contradiction = true;
+                                                },
+                                                false -> {}
+                                            };
+                                            join_push_rel(@mutable state.rels, @mutable state.nodes, JOIN_REL_EQ, node.a, node.b)
+                                        },
+                                        false ->
+                                            match node.kind == |sa|::PROP_NODE_LESS_THAN {
+                                                true -> {
+                                                    match node.a == node.b {
+                                                        true -> {
+                                                            state.has_contradiction = true;
+                                                        },
+                                                        false -> {}
+                                                    };
+                                                    let lt_ok: bool8 = join_push_rel(@mutable state.rels, @mutable state.nodes, JOIN_REL_LT, node.a, node.b);
+                                                    match lt_ok {
+                                                        false -> false,
+                                                        true -> join_push_rel(@mutable state.rels, @mutable state.nodes, JOIN_REL_NE, node.a, node.b)
+                                                    }
+                                                },
+                                                false ->
+                                                    match node.kind == |sa|::PROP_NODE_LESS_OR_EQUAL {
+                                                        true -> join_push_rel(@mutable state.rels, @mutable state.nodes, JOIN_REL_LE, node.a, node.b),
+                                                        false ->
+                                                            match node.kind == |sa|::PROP_NODE_MATH_EQUAL {
+                                                                true -> {
+                                                                    let sa_id: u32 = join_unwrap_math_embed(arena, node.a);
+                                                                    let sb_id: u32 = join_unwrap_math_embed(arena, node.b);
+                                                                    match sa_id != |sa|::SYMBOLIC_NONE && sb_id != |sa|::SYMBOLIC_NONE {
+                                                                        true ->
+                                                                            join_push_rel(@mutable state.rels, @mutable state.nodes, JOIN_REL_EQ, sa_id, sb_id),
+                                                                        false -> true
+                                                                    }
+                                                                },
+                                                                false ->
+                                                                    match node.kind == |sa|::PROP_NODE_MATH_LESS_THAN {
+                                                                        true -> {
+                                                                            let sa_id: u32 = join_unwrap_math_embed(arena, node.a);
+                                                                            let sb_id: u32 = join_unwrap_math_embed(arena, node.b);
+                                                                            match sa_id != |sa|::SYMBOLIC_NONE && sb_id != |sa|::SYMBOLIC_NONE {
+                                                                                true -> {
+                                                                                    let mlt_ok: bool8 = join_push_rel(
+                                                                                        @mutable state.rels,
+                                                                                        @mutable state.nodes,
+                                                                                        JOIN_REL_LT,
+                                                                                        sa_id,
+                                                                                        sb_id
+                                                                                    );
+                                                                                    match mlt_ok {
+                                                                                        false -> false,
+                                                                                        true ->
+                                                                                            join_push_rel(
+                                                                                                @mutable state.rels,
+                                                                                                @mutable state.nodes,
+                                                                                                JOIN_REL_NE,
+                                                                                                sa_id,
+                                                                                                sb_id
+                                                                                            )
+                                                                                    }
+                                                                                },
+                                                                                false -> true
+                                                                            }
+                                                                        },
+                                                                        false ->
+                                                                            match node.kind == |sa|::PROP_NODE_MATH_LESS_OR_EQUAL {
+                                                                                true -> {
+                                                                                    let sa_id: u32 = join_unwrap_math_embed(arena, node.a);
+                                                                                    let sb_id: u32 = join_unwrap_math_embed(arena, node.b);
+                                                                                    match sa_id != |sa|::SYMBOLIC_NONE && sb_id != |sa|::SYMBOLIC_NONE {
+                                                                                        true ->
+                                                                                            join_push_rel(
+                                                                                                @mutable state.rels,
+                                                                                                @mutable state.nodes,
+                                                                                                JOIN_REL_LE,
+                                                                                                sa_id,
+                                                                                                sb_id
+                                                                                            ),
+                                                                                        false -> true
+                                                                                    }
+                                                                                },
+                                                                                false -> true
+                                                                            }
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                        }
+                    };
+                    match ok {
+                        false -> false,
+                        true -> join_ingest_atoms_into_rels(arena, cursor + 1u64, limit, state)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine join_ingest_bools_into_rels(
+    arena: @|sa|::SymbolicPropArena,
+    cursor: u64,
+    limit: u64,
+    state: @mutable JoinRelState
+) -> bool8
+    requires cursor <= limit
+    terminates by limit - cursor
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match cursor >= limit {
+        true -> true,
+        false -> {
+            let b_slice: @[JoinTermBoolBinding] = |dynamic_buffer|::as_slice::<JoinTermBoolBinding>(@state.bools);
+            match cursor >= b_slice.length {
+                true -> true,
+                false -> {
+                    let binding: JoinTermBoolBinding = b_slice[cursor];
+                    // Contradiction if both `t == true` and `t == false` are derived!
+                    match join_term_bool_contains(b_slice, binding.term_id, !binding.holds, 0u64) {
+                        true -> {
+                            state.has_contradiction = true;
+                        },
+                        false -> {}
+                    };
+                    let sl: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, binding.term_id);
+                    let ok: bool8 = match sl.found {
+                        false -> true,
+                        true -> {
+                            let node: |sa|::ScalarTermNode = sl.node;
+                            match node.kind == |st|::SCALAR_KIND_INTEGER_EQUAL {
+                                true ->
+                                    match binding.holds {
+                                        true -> join_push_rel(@mutable state.rels, @mutable state.nodes, JOIN_REL_EQ, node.a, node.b),
+                                        false -> {
+                                            let ne_ok: bool8 = join_push_rel(@mutable state.rels, @mutable state.nodes, JOIN_REL_NE, node.a, node.b);
+                                            let lit_a: JoinIntLitLookup = join_state_int_literal_via_eq(arena, @$state, node.a);
+                                            let lit_b: JoinIntLitLookup = join_state_int_literal_via_eq(arena, @$state, node.b);
+                                            match !ne_ok {
+                                                true -> false,
+                                                false ->
+                                                    match lit_b.found && !lit_b.is_neg && lit_b.mag == 0u64 && join_scalar_term_is_unsigned_int(arena, node.a) {
+                                                        true -> join_push_rel(@mutable state.rels, @mutable state.nodes, JOIN_REL_LT, node.b, node.a),
+                                                        false ->
+                                                            match lit_a.found && !lit_a.is_neg && lit_a.mag == 0u64 && join_scalar_term_is_unsigned_int(
+                                                                    arena,
+                                                                    node.b
+                                                                ) {
+                                                                true -> join_push_rel(@mutable state.rels, @mutable state.nodes, JOIN_REL_LT, node.a, node.b),
+                                                                false -> true
+                                                            }
+                                                    }
+                                            }
+                                        }
+                                    },
+                                false ->
+                                    match node.kind == |st|::SCALAR_KIND_INTEGER_LESS_THAN {
+                                        true ->
+                                            match binding.holds {
+                                                true -> {
+                                                    let blt_ok: bool8 = join_push_rel(@mutable state.rels, @mutable state.nodes, JOIN_REL_LT, node.a, node.b);
+                                                    match blt_ok {
+                                                        false -> false,
+                                                        true -> join_push_rel(@mutable state.rels, @mutable state.nodes, JOIN_REL_NE, node.a, node.b)
+                                                    }
+                                                },
+                                                false -> join_push_rel(@mutable state.rels, @mutable state.nodes, JOIN_REL_LE, node.b, node.a)
+                                            },
+                                        false ->
+                                            match node.kind == |st|::SCALAR_KIND_INTEGER_LESS_OR_EQUAL {
+                                                true ->
+                                                    match binding.holds {
+                                                        true -> join_push_rel(@mutable state.rels, @mutable state.nodes, JOIN_REL_LE, node.a, node.b),
+                                                        false -> {
+                                                            let ngt_ok: bool8 = join_push_rel(
+                                                                @mutable state.rels,
+                                                                @mutable state.nodes,
+                                                                JOIN_REL_LT,
+                                                                node.b,
+                                                                node.a
+                                                            );
+                                                            match ngt_ok {
+                                                                false -> false,
+                                                                true -> join_push_rel(@mutable state.rels, @mutable state.nodes, JOIN_REL_NE, node.b, node.a)
+                                                            }
+                                                        }
+                                                    },
+                                                false ->
+                                                    match node.kind == |st|::SCALAR_KIND_BOOLEAN_EQUAL {
+                                                        true ->
+                                                            match binding.holds {
+                                                                true -> join_push_rel(@mutable state.rels, @mutable state.nodes, JOIN_REL_EQ, node.a, node.b),
+                                                                false -> join_push_rel(@mutable state.rels, @mutable state.nodes, JOIN_REL_NE, node.a, node.b)
+                                                            },
+                                                        false -> true
+                                                    }
+                                            }
+                                    }
+                            }
+                        }
+                    };
+                    match ok {
+                        false -> false,
+                        true -> join_ingest_bools_into_rels(arena, cursor + 1u64, limit, state)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// Adds sound structural arithmetic order edges for exact/saturating terms already present in `nodes`:
+// - `ExactAdd(a, K)` with `K > 0` => `a < term` (`K == 0` => `a == term`)
+// - `ExactSubtract(a, K)` with `K > 0` => `term < a` (`K == 0` => `term == a`)
+// - `SaturatingAdd(a, K)` with `K >= 0` => `a <= term`
+// - `SaturatingSubtract(a, K)` with `K >= 0` => `term <= a`
+// - Unsigned terms `u` and zero literal `0` => `0 <= u`
+machine join_ingest_structural_node_edges(
+    arena: @|sa|::SymbolicPropArena,
+    cursor: u64,
+    limit: u64,
+    state: @mutable JoinRelState
+) -> bool8
+    requires cursor <= limit
+    terminates by limit - cursor
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match cursor >= limit {
+        true -> true,
+        false -> {
+            let n_slice: @[u32] = |dynamic_buffer|::as_slice::<u32>(@state.nodes);
+            match cursor >= n_slice.length {
+                true -> true,
+                false -> {
+                    let term_id: u32 = n_slice[cursor];
+                    let sl: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, term_id);
+                    let ok: bool8 = match sl.found {
+                        false -> true,
+                        true -> {
+                            let node: |sa|::ScalarTermNode = sl.node;
+                            match node.kind == |st|::SCALAR_KIND_EXACT_ADD {
+                                true -> {
+                                    let lb: JoinIntLitLookup = join_state_int_literal_via_eq(arena, @$state, node.b);
+                                    let la: JoinIntLitLookup = join_state_int_literal_via_eq(arena, @$state, node.a);
+                                    match lb.found && !lb.is_neg && lb.mag > 0u64 {
+                                        true -> join_push_rel(@mutable state.rels, @mutable state.nodes, JOIN_REL_LT, node.a, term_id),
+                                        false ->
+                                            match lb.found && !lb.is_neg && lb.mag == 0u64 {
+                                                true -> join_push_rel(@mutable state.rels, @mutable state.nodes, JOIN_REL_EQ, node.a, term_id),
+                                                false ->
+                                                    match la.found && !la.is_neg && la.mag > 0u64 {
+                                                        true -> join_push_rel(@mutable state.rels, @mutable state.nodes, JOIN_REL_LT, node.b, term_id),
+                                                        false ->
+                                                            match la.found && !la.is_neg && la.mag == 0u64 {
+                                                                true -> join_push_rel(@mutable state.rels, @mutable state.nodes, JOIN_REL_EQ, node.b, term_id),
+                                                                false -> true
+                                                            }
+                                                    }
+                                            }
+                                    }
+                                },
+                                false ->
+                                    match node.kind == |st|::SCALAR_KIND_EXACT_SUBTRACT {
+                                        true -> {
+                                            let lb: JoinIntLitLookup = join_state_int_literal_via_eq(arena, @$state, node.b);
+                                            match lb.found && !lb.is_neg && lb.mag > 0u64 {
+                                                true -> join_push_rel(@mutable state.rels, @mutable state.nodes, JOIN_REL_LT, term_id, node.a),
+                                                false ->
+                                                    match lb.found && !lb.is_neg && lb.mag == 0u64 {
+                                                        true -> join_push_rel(@mutable state.rels, @mutable state.nodes, JOIN_REL_EQ, term_id, node.a),
+                                                        false -> true
+                                                    }
+                                            }
+                                        },
+                                        false ->
+                                            match node.kind == |st|::SCALAR_KIND_SATURATING_ADD {
+                                                true -> {
+                                                    let lb: JoinIntLitLookup = join_scalar_int_literal(arena, node.b);
+                                                    match lb.found && !lb.is_neg {
+                                                        true -> join_push_rel(@mutable state.rels, @mutable state.nodes, JOIN_REL_LE, node.a, term_id),
+                                                        false -> true
+                                                    }
+                                                },
+                                                false ->
+                                                    match node.kind == |st|::SCALAR_KIND_SATURATING_SUBTRACT {
+                                                        true -> {
+                                                            let lb: JoinIntLitLookup = join_scalar_int_literal(arena, node.b);
+                                                            match lb.found && !lb.is_neg {
+                                                                true -> join_push_rel(@mutable state.rels, @mutable state.nodes, JOIN_REL_LE, term_id, node.a),
+                                                                false -> true
+                                                            }
+                                                        },
+                                                        false -> true
+                                                    }
+                                            }
+                                    }
+                            }
+                        }
+                    };
+                    match ok {
+                        false -> false,
+                        true -> join_ingest_structural_node_edges(arena, cursor + 1u64, limit, state)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// Reachability over `(nodes, rels)` from `start_term`:
+// `reach[idx]`: `0 = unreached`, `1 = reached via <=`, `2 = reached via <`.
+// Also honors exact integer constant comparisons + discrete integer step `x < K => x <= K - 1`
+// and unsigned `0 <= u` automatically!
+machine join_relax_rel_edges_step(
+    nodes: @[u32],
+    rels: @[JoinRelRow],
+    cursor: u64,
+    reach: @mutable [u8],
+    changed: bool8
+) -> bool8
+    requires cursor <= rels.length && nodes.length <= reach.length
+    terminates by rels.length - cursor
+    reaches none
+{
+    let outcome: bool8 = match cursor >= rels.length {
+        true -> changed,
+        false -> {
+            let row: JoinRelRow = rels[cursor];
+            let l_idx: u64 = join_find_node_index(nodes, row.left_term, 0u64);
+            let r_idx: u64 = join_find_node_index(nodes, row.right_term, 0u64);
+            let next_changed: bool8 = match l_idx < nodes.length && r_idx < nodes.length {
+                false -> changed,
+                true -> {
+                    let l_r: u8 = reach[l_idx];
+                    let r_r: u8 = reach[r_idx];
+                    match {
+                        row.kind == JOIN_REL_EQ -> {
+                            let c1: bool8 = match l_r > r_r {
+                                true -> {
+                                    reach[r_idx] = l_r;
+                                    true
+                                },
+                                false -> changed
+                            };
+                            match r_r > l_r {
+                                true -> {
+                                    reach[l_idx] = r_r;
+                                    true
+                                },
+                                false -> c1
+                            }
+                        },
+                        row.kind == JOIN_REL_LE ->
+                            match l_r > r_r {
+                                true -> {
+                                    reach[r_idx] = l_r;
+                                    true
+                                },
+                                false -> changed
+                            },
+                        row.kind == JOIN_REL_LT ->
+                            match l_r > 0u8 && r_r < 2u8 {
+                                true -> {
+                                    reach[r_idx] = 2u8;
+                                    true
+                                },
+                                false -> changed
+                            },
+                        _ -> changed
+                    }
+                }
+            };
+            join_relax_rel_edges_step(nodes, rels, cursor + 1u64, reach, next_changed)
+        }
+    };
+    outcome
+}
+
+machine join_relax_const_inner_step(
+    arena: @|sa|::SymbolicPropArena,
+    nodes: @[u32],
+    src_lit: JoinIntLitLookup,
+    src_reach: u8,
+    dst_cursor: u64,
+    reach: @mutable [u8],
+    changed: bool8
+) -> bool8
+    requires dst_cursor <= nodes.length && nodes.length <= reach.length
+    terminates by nodes.length - dst_cursor
+    reaches none
+{
+    let outcome: bool8 = match dst_cursor >= nodes.length {
+        true -> changed,
+        false -> {
+            let dst_term: u32 = nodes[dst_cursor];
+            let dst_lit: JoinIntLitLookup = join_scalar_int_literal(arena, dst_term);
+            let next_changed: bool8 = match dst_lit.found {
+                true -> {
+                    let cmp: u8 = join_compare_signed_int(src_lit.is_neg, src_lit.mag, dst_lit.is_neg, dst_lit.mag);
+                    let target_level: u8 = match {
+                        cmp == JOIN_CMP_LT -> 2u8,
+                        cmp == JOIN_CMP_EQ -> src_reach,
+                        src_reach == 2u8 && join_int_minus_one_le(src_lit.is_neg, src_lit.mag, dst_lit.is_neg, dst_lit.mag) -> 1u8,
+                        _ -> 0u8
+                    };
+                    match target_level > reach[dst_cursor] {
+                        true -> {
+                            reach[dst_cursor] = target_level;
+                            true
+                        },
+                        false -> changed
+                    }
+                },
+                false ->
+                    // `0 <= unsigned_term` (and if `start < 0`, `start < unsigned_term`)!
+                    match !src_lit.is_neg && src_lit.mag == 0u64 && join_scalar_term_is_unsigned_int(arena, dst_term) && src_reach > reach[dst_cursor] {
+                        true -> {
+                            reach[dst_cursor] = src_reach;
+                            true
+                        },
+                        false ->
+                            match src_lit.is_neg && join_scalar_term_is_unsigned_int(arena, dst_term) && reach[dst_cursor] < 2u8 {
+                                true -> {
+                                    reach[dst_cursor] = 2u8;
+                                    true
+                                },
+                                false -> changed
+                            }
+                    }
+            };
+            join_relax_const_inner_step(arena, nodes, src_lit, src_reach, dst_cursor + 1u64, reach, next_changed)
+        }
+    };
+    outcome
+}
+
+machine join_relax_const_edges_step(
+    arena: @|sa|::SymbolicPropArena,
+    nodes: @[u32],
+    src_cursor: u64,
+    reach: @mutable [u8],
+    changed: bool8
+) -> bool8
+    requires src_cursor <= nodes.length && nodes.length <= reach.length
+    terminates by nodes.length - src_cursor
+    reaches none
+{
+    let outcome: bool8 = match src_cursor >= nodes.length {
+        true -> changed,
+        false -> {
+            let src_r: u8 = reach[src_cursor];
+            let next_changed: bool8 = match src_r == 0u8 {
+                true -> changed,
+                false -> {
+                    let src_lit: JoinIntLitLookup = join_scalar_int_literal(arena, nodes[src_cursor]);
+                    match !src_lit.found {
+                        true -> changed,
+                        false -> join_relax_const_inner_step(arena, nodes, src_lit, src_r, 0u64, reach, changed)
+                    }
+                }
+            };
+            join_relax_const_edges_step(arena, nodes, src_cursor + 1u64, reach, next_changed)
+        }
+    };
+    outcome
+}
+
+machine join_relax_loop(
+    arena: @|sa|::SymbolicPropArena,
+    nodes: @[u32],
+    rels: @[JoinRelRow],
+    reach: @mutable [u8],
+    remaining: u64
+) -> bool8
+    requires nodes.length <= reach.length
+    terminates by remaining
+    reaches none
+{
+    let outcome: bool8 = match remaining == 0u64 {
+        true -> true,
+        false -> {
+            let c1: bool8 = join_relax_rel_edges_step(nodes, rels, 0u64, reach, false);
+            let c2: bool8 = join_relax_const_edges_step(arena, nodes, 0u64, reach, c1);
+            match c2 {
+                false -> true,
+                true -> join_relax_loop(arena, nodes, rels, reach, remaining - 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+machine join_relax_eq_only_step(
+    nodes: @[u32],
+    rels: @[JoinRelRow],
+    cursor: u64,
+    eq_vis: @mutable [u8],
+    changed: bool8
+) -> bool8
+    requires cursor <= rels.length && nodes.length <= eq_vis.length
+    terminates by rels.length - cursor
+    reaches none
+{
+    let outcome: bool8 = match cursor >= rels.length {
+        true -> changed,
+        false -> {
+            let row: JoinRelRow = rels[cursor];
+            let next_changed: bool8 = match row.kind == JOIN_REL_EQ {
+                false -> changed,
+                true -> {
+                    let l_idx: u64 = join_find_node_index(nodes, row.left_term, 0u64);
+                    let r_idx: u64 = join_find_node_index(nodes, row.right_term, 0u64);
+                    match l_idx < nodes.length && r_idx < nodes.length {
+                        false -> changed,
+                        true -> {
+                            let lv: u8 = eq_vis[l_idx];
+                            let rv: u8 = eq_vis[r_idx];
+                            match {
+                                lv != 0u8 && rv == 0u8 -> {
+                                    eq_vis[r_idx] = 1u8;
+                                    true
+                                },
+                                rv != 0u8 && lv == 0u8 -> {
+                                    eq_vis[l_idx] = 1u8;
+                                    true
+                                },
+                                _ -> changed
+                            }
+                        }
+                    }
+                }
+            };
+            join_relax_eq_only_step(nodes, rels, cursor + 1u64, eq_vis, next_changed)
+        }
+    };
+    outcome
+}
+
+machine join_relax_eq_loop(
+    nodes: @[u32],
+    rels: @[JoinRelRow],
+    eq_vis: @mutable [u8],
+    remaining: u64
+) -> bool8
+    requires nodes.length <= eq_vis.length
+    terminates by remaining
+    reaches none
+{
+    let outcome: bool8 = match remaining == 0u64 {
+        true -> true,
+        false -> {
+            let changed: bool8 = join_relax_eq_only_step(nodes, rels, 0u64, eq_vis, false);
+            match changed {
+                false -> true,
+                true -> join_relax_eq_loop(nodes, rels, eq_vis, remaining - 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+machine join_state_terms_equiv_base(
+    arena: @|sa|::SymbolicPropArena,
+    state: @JoinRelState,
+    left_term: u32,
+    right_term: u32
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let li: JoinIntLitLookup = join_scalar_int_literal(arena, left_term);
+    let ri: JoinIntLitLookup = join_scalar_int_literal(arena, right_term);
+    let lb: JoinBoolLitLookup = join_scalar_bool_literal(arena, left_term);
+    let rb: JoinBoolLitLookup = join_scalar_bool_literal(arena, right_term);
+    let outcome: bool8 = match {
+        left_term == right_term -> true,
+        li.found && ri.found -> join_compare_signed_int(li.is_neg, li.mag, ri.is_neg, ri.mag) == JOIN_CMP_EQ,
+        lb.found && rb.found -> lb.value == rb.value,
+        _ -> {
+            let nodes: @[u32] = |dynamic_buffer|::as_slice::<u32>(@state.nodes);
+            let rels: @[JoinRelRow] = |dynamic_buffer|::as_slice::<JoinRelRow>(@state.rels);
+            let l_idx: u64 = join_find_node_index(nodes, left_term, 0u64);
+            let r_idx: u64 = join_find_node_index(nodes, right_term, 0u64);
+            match l_idx >= nodes.length || r_idx >= nodes.length {
+                true -> false,
+                false ->
+                    match |dynamic_buffer|::allocate_zeroed::<u8>(nodes.length) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> false,
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as vis_init } -> {
+                            mutable vis: |dynamic_buffer|::DynamicBuffer<u8> = move vis_init;
+                            let vis_mut: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable vis);
+                            vis_mut[l_idx] = 1u8;
+                            _ = join_relax_eq_loop(nodes, rels, vis_mut, sat_add_u64(nodes.length, 2u64));
+                            let proved: bool8 = vis_mut[r_idx] != 0u8;
+                            |dynamic_buffer|::release::<u8>(move vis);
+                            proved
+                        }
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+machine join_is_commutative_scalar_kind(
+    kind: u8
 ) -> bool8
     reaches none
 {
-    let outcome: bool8 = match premise_id == goal_id {
-        true -> true,
+    kind == |st|::SCALAR_KIND_EXACT_ADD || kind == |st|::SCALAR_KIND_WRAPPING_ADD || kind == |st|::SCALAR_KIND_SATURATING_ADD || kind == |st|::SCALAR_KIND_EXACT_MULTIPLY
+        || kind == |st|::SCALAR_KIND_WRAPPING_MULTIPLY || kind == |st|::SCALAR_KIND_SATURATING_MULTIPLY || kind == |st|::SCALAR_KIND_INTEGER_EQUAL
+        || kind == |st|::SCALAR_KIND_BOOLEAN_EQUAL || kind == |st|::SCALAR_KIND_INTEGER_BITWISE_AND || kind == |st|::SCALAR_KIND_INTEGER_BITWISE_OR
+        || kind == |st|::SCALAR_KIND_INTEGER_BITWISE_XOR
+}
+
+machine join_state_nodes_congruent_1(
+    arena: @|sa|::SymbolicPropArena,
+    state: @JoinRelState,
+    left_term: u32,
+    right_term: u32
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let lsl: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, left_term);
+    let rsl: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, right_term);
+    let outcome: bool8 = match !lsl.found || !rsl.found {
+        true -> false,
         false -> {
-            let pl: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, premise_id);
-            match pl.found {
-                false -> false,
-                true ->
+            let ln: |sa|::ScalarTermNode = lsl.node;
+            let rn: |sa|::ScalarTermNode = rsl.node;
+            match ln.kind != rn.kind || ln.aux != rn.aux || ln.flags != rn.flags {
+                true -> false,
+                false ->
                     match {
-                        pl.node.kind == |sa|::PROP_NODE_FALSEHOOD -> true,
-                        pl.node.kind == |sa|::PROP_NODE_EQUAL ->
-                            (goal_node.kind == |sa|::PROP_NODE_EQUAL && ((pl.node.a == goal_node.a && pl.node.b == goal_node.b) || (pl.node.a == goal_node.b
-                                && pl.node.b == goal_node.a))) || (goal_node.kind == |sa|::PROP_NODE_LESS_OR_EQUAL && ((pl.node.a == goal_node.a
-                                && pl.node.b == goal_node.b) || (pl.node.a == goal_node.b && pl.node.b == goal_node.a))),
-                        pl.node.kind == |sa|::PROP_NODE_LESS_THAN ->
-                            goal_node.kind == |sa|::PROP_NODE_LESS_OR_EQUAL && pl.node.a == goal_node.a && pl.node.b == goal_node.b,
-                        pl.node.kind == |sa|::PROP_NODE_MATH_EQUAL ->
-                            (goal_node.kind == |sa|::PROP_NODE_MATH_EQUAL && ((pl.node.a == goal_node.a && pl.node.b == goal_node.b) || (pl.node.a == goal_node.b
-                                && pl.node.b == goal_node.a))) || (goal_node.kind == |sa|::PROP_NODE_MATH_LESS_OR_EQUAL && ((pl.node.a == goal_node.a
-                                && pl.node.b == goal_node.b) || (pl.node.a == goal_node.b && pl.node.b == goal_node.a))),
-                        pl.node.kind == |sa|::PROP_NODE_MATH_LESS_THAN ->
-                            goal_node.kind == |sa|::PROP_NODE_MATH_LESS_OR_EQUAL && pl.node.a == goal_node.a && pl.node.b == goal_node.b,
+                        is_unary_scalar_for_scope(ln.kind) -> join_state_terms_equiv_base(arena, state, ln.a, rn.a),
+                        is_binary_scalar_for_scope(ln.kind) ->
+                            (join_state_terms_equiv_base(arena, state, ln.a, rn.a) && join_state_terms_equiv_base(arena, state, ln.b, rn.b)) || (join_is_commutative_scalar_kind(ln.kind)
+                                && join_state_terms_equiv_base(arena, state, ln.a, rn.b) && join_state_terms_equiv_base(arena, state, ln.b, rn.a)),
                         _ -> false
                     }
             }
@@ -2341,100 +4659,686 @@ machine atomic_premise_entails(
     outcome
 }
 
-machine conj_premise_entails(
+machine join_state_find_congruent_node_step(
     arena: @|sa|::SymbolicPropArena,
-    conj_node: |sa|::PropositionNode,
-    cursor: u32,
-    goal_id: u32,
-    goal_node: |sa|::PropositionNode
-) -> bool8
-    requires cursor <= conj_node.b
-    terminates by conj_node.b - cursor
-    reaches none
+    state: @JoinRelState,
+    nodes: @[u32],
+    target_term: u32,
+    cursor: u64
+) -> u32
+    requires cursor <= nodes.length
+    terminates by nodes.length - cursor
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: bool8 = match cursor >= conj_node.b {
-        true -> false,
+    let outcome: u32 = match cursor >= nodes.length {
+        true -> target_term,
         false -> {
-            let m: |sa|::U32HandleLookup = |sa|::symbolic_arena_member_at(arena, conj_node, cursor);
-            match m.found && atomic_premise_entails(arena, m.handle, goal_id, goal_node) {
-                true -> true,
-                false -> conj_premise_entails(arena, conj_node, cursor + 1u32, goal_id, goal_node)
+            let cand: u32 = nodes[cursor];
+            match join_state_nodes_congruent_1(arena, state, target_term, cand) {
+                true -> cand,
+                false -> join_state_find_congruent_node_step(arena, state, nodes, target_term, cursor + 1u64)
             }
         }
     };
     outcome
 }
 
-machine premises_entail_atomic(
+machine join_state_find_congruent_node(
     arena: @|sa|::SymbolicPropArena,
-    premises: @[u32],
-    cursor: u64,
-    goal_id: u32,
-    goal_node: |sa|::PropositionNode
-) -> bool8
-    requires cursor <= premises.length
-    terminates by premises.length - cursor
-    reaches none
+    state: @JoinRelState,
+    target_term: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: bool8 = match cursor >= premises.length {
+    let nodes: @[u32] = |dynamic_buffer|::as_slice::<u32>(@state.nodes);
+    let idx: u64 = join_find_node_index(nodes, target_term, 0u64);
+    let outcome: u32 = match idx < nodes.length {
+        true -> target_term,
+        false -> {
+            let sl: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, target_term);
+            match sl.found && (is_unary_scalar_for_scope(sl.node.kind) || is_binary_scalar_for_scope(sl.node.kind)) {
+                false -> target_term,
+                true -> join_state_find_congruent_node_step(arena, state, nodes, target_term, 0u64)
+            }
+        }
+    };
+    outcome
+}
+
+machine join_state_int_literal_via_eq_step(
+    arena: @|sa|::SymbolicPropArena,
+    state: @JoinRelState,
+    nodes: @[u32],
+    term_id: u32,
+    cursor: u64
+) -> JoinIntLitLookup
+    requires cursor <= nodes.length
+    terminates by nodes.length - cursor
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: JoinIntLitLookup = match cursor >= nodes.length {
+        true -> JoinIntLitLookup { found: false, int_type_id: 0u32, is_neg: false, mag: 0u64 },
+        false -> {
+            let cand: u32 = nodes[cursor];
+            let lit: JoinIntLitLookup = join_scalar_int_literal(arena, cand);
+            match lit.found && join_state_terms_equiv_base(arena, state, term_id, cand) {
+                true -> lit,
+                false -> join_state_int_literal_via_eq_step(arena, state, nodes, term_id, cursor + 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+machine join_state_int_literal_via_eq(
+    arena: @|sa|::SymbolicPropArena,
+    state: @JoinRelState,
+    term_id: u32
+) -> JoinIntLitLookup
+    reaches |virtual_memory|::OsPageMemory
+{
+    let direct: JoinIntLitLookup = join_scalar_int_literal(arena, term_id);
+    let outcome: JoinIntLitLookup = match direct.found {
+        true -> direct,
+        false -> join_state_int_literal_via_eq_step(arena, state, |dynamic_buffer|::as_slice::<u32>(@state.nodes), term_id, 0u64)
+    };
+    outcome
+}
+
+machine join_state_terms_equiv(
+    arena: @|sa|::SymbolicPropArena,
+    state: @JoinRelState,
+    left_term: u32,
+    right_term: u32
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match join_state_terms_equiv_base(arena, state, left_term, right_term) {
+        true -> true,
+        false -> {
+            let l_canon: u32 = join_state_find_congruent_node(arena, state, left_term);
+            let r_canon: u32 = join_state_find_congruent_node(arena, state, right_term);
+            join_state_terms_equiv_base(arena, state, l_canon, r_canon) || join_state_nodes_congruent_1(arena, state, left_term, right_term)
+        }
+    };
+    outcome
+}
+
+machine join_state_has_ne_rel(
+    arena: @|sa|::SymbolicPropArena,
+    state: @JoinRelState,
+    left_term: u32,
+    right_term: u32,
+    cursor: u64
+) -> bool8
+    requires cursor <= state.rels.length
+    terminates by state.rels.length - cursor
+    reaches |virtual_memory|::OsPageMemory
+{
+    let rels: @[JoinRelRow] = |dynamic_buffer|::as_slice::<JoinRelRow>(@state.rels);
+    let outcome: bool8 = match cursor >= rels.length {
         true -> false,
         false -> {
-            let p_id: u32 = premises[cursor];
-            let direct: bool8 = atomic_premise_entails(arena, p_id, goal_id, goal_node);
-            let hit: bool8 = match direct {
-                true -> true,
-                false -> {
-                    let pl: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, p_id);
-                    pl.found && pl.node.kind == |sa|::PROP_NODE_CONJUNCTION && conj_premise_entails(arena, pl.node, 0u32, goal_id, goal_node)
-                }
-            };
+            let row: JoinRelRow = rels[cursor];
+            let hit: bool8 = row.kind == JOIN_REL_NE && ((join_state_terms_equiv(arena, state, row.left_term, left_term) && join_state_terms_equiv(
+                arena,
+                state,
+                row.right_term,
+                right_term
+            )) || (join_state_terms_equiv(arena, state, row.left_term, right_term) && join_state_terms_equiv(arena, state, row.right_term, left_term)));
             match hit {
                 true -> true,
-                false -> premises_entail_atomic(arena, premises, cursor + 1u64, goal_id, goal_node)
+                false -> join_state_has_ne_rel(arena, state, left_term, right_term, cursor + 1u64)
             }
         }
     };
     outcome
 }
 
-machine goal_atomic_proved(
+machine join_state_reach_level(
     arena: @|sa|::SymbolicPropArena,
-    goal_id: u32,
-    premises: @[u32]
+    state: @JoinRelState,
+    left_term: u32,
+    right_term: u32
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    // Returns 0 = unproved, 1 = proved `<=`, 2 = proved `<`.
+    let l_term: u32 = join_state_find_congruent_node(arena, state, left_term);
+    let r_term: u32 = join_state_find_congruent_node(arena, state, right_term);
+    let li: JoinIntLitLookup = join_scalar_int_literal(arena, l_term);
+    let ri: JoinIntLitLookup = join_scalar_int_literal(arena, r_term);
+    let direct_level: u8 = match {
+        l_term == r_term -> 1u8,
+        li.found && ri.found -> {
+            let cmp: u8 = join_compare_signed_int(li.is_neg, li.mag, ri.is_neg, ri.mag);
+            match {
+                cmp == JOIN_CMP_LT -> 2u8,
+                cmp == JOIN_CMP_EQ -> 1u8,
+                _ -> 0u8
+            }
+        },
+        li.found && !li.is_neg && li.mag == 0u64 && join_scalar_term_is_unsigned_int(arena, r_term) -> 1u8,
+        li.found && li.is_neg && join_scalar_term_is_unsigned_int(arena, r_term) -> 2u8,
+        _ -> 0u8
+    };
+    let outcome: u8 = match direct_level == 2u8 {
+        true -> 2u8,
+        false ->
+            match |dynamic_buffer|::allocate::<u32>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> direct_level,
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as nodes_init } -> {
+                    mutable ext_nodes: |dynamic_buffer|::DynamicBuffer<u32> = move nodes_init;
+                    let c0: bool8 = |dynamic_buffer|::extend_from_slice_in_place::<u32>(@mutable ext_nodes, |dynamic_buffer|::as_slice::<u32>(@state.nodes));
+                    let c1: bool8 = match c0 {
+                        false -> false,
+                        true -> join_push_unique_u32(@mutable ext_nodes, l_term)
+                    };
+                    let copied: bool8 = match c1 {
+                        false -> false,
+                        true -> join_push_unique_u32(@mutable ext_nodes, r_term)
+                    };
+                    let level: u8 = match !copied {
+                        true -> direct_level,
+                        false -> {
+                            let n_len: u64 = ext_nodes.length;
+                            match |dynamic_buffer|::allocate_zeroed::<u8>(n_len) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> direct_level,
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as reach_init } -> {
+                                    mutable reach_buf: |dynamic_buffer|::DynamicBuffer<u8> = move reach_init;
+                                    let nodes_ro: @[u32] = |dynamic_buffer|::as_slice::<u32>(@ext_nodes);
+                                    let rels_ro: @[JoinRelRow] = |dynamic_buffer|::as_slice::<JoinRelRow>(@state.rels);
+                                    let reach_mut: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable reach_buf);
+                                    let l_idx: u64 = join_find_node_index(nodes_ro, l_term, 0u64);
+                                    let r_idx: u64 = join_find_node_index(nodes_ro, r_term, 0u64);
+                                    let computed: u8 = match l_idx < nodes_ro.length && r_idx < nodes_ro.length {
+                                        false -> direct_level,
+                                        true -> {
+                                            reach_mut[l_idx] = 1u8;
+                                            _ = join_relax_loop(arena, nodes_ro, rels_ro, reach_mut, sat_add_u64(nodes_ro.length, 2u64));
+                                            let got: u8 = reach_mut[r_idx];
+                                            match got > direct_level {
+                                                true -> got,
+                                                false -> direct_level
+                                            }
+                                        }
+                                    };
+                                    |dynamic_buffer|::release::<u8>(move reach_buf);
+                                    computed
+                                }
+                            }
+                        }
+                    };
+                    |dynamic_buffer|::release::<u32>(move ext_nodes);
+                    level
+                }
+            }
+    };
+    outcome
+}
+
+machine join_state_proves_order(
+    arena: @|sa|::SymbolicPropArena,
+    state: @JoinRelState,
+    left_term: u32,
+    right_term: u32,
+    strict: bool8
 ) -> bool8
-    reaches none
+    reaches |virtual_memory|::OsPageMemory
+{
+    let lvl: u8 = join_state_reach_level(arena, state, left_term, right_term);
+    let outcome: bool8 = match strict {
+        false -> lvl >= 1u8,
+        true ->
+            match lvl == 2u8 {
+                true -> true,
+                false -> lvl == 1u8 && join_state_has_ne_rel(arena, state, left_term, right_term, 0u64)
+            }
+    };
+    outcome
+}
+
+machine join_state_check_node_contradiction(
+    arena: @|sa|::SymbolicPropArena,
+    state: @JoinRelState,
+    cursor: u64,
+    limit: u64
+) -> bool8
+    requires cursor <= limit
+    terminates by limit - cursor
+    reaches |virtual_memory|::OsPageMemory
+{
+    let nodes: @[u32] = |dynamic_buffer|::as_slice::<u32>(@state.nodes);
+    let outcome: bool8 = match cursor >= limit || cursor >= nodes.length {
+        true -> false,
+        false ->
+            match join_state_reach_level(arena, state, nodes[cursor], nodes[cursor]) == 2u8 {
+                true -> true,
+                false -> join_state_check_node_contradiction(arena, state, cursor + 1u64, limit)
+            }
+    };
+    outcome
+}
+
+machine join_state_check_ne_contradiction(
+    arena: @|sa|::SymbolicPropArena,
+    state: @JoinRelState,
+    cursor: u64,
+    limit: u64
+) -> bool8
+    requires cursor <= limit
+    terminates by limit - cursor
+    reaches |virtual_memory|::OsPageMemory
+{
+    let rels: @[JoinRelRow] = |dynamic_buffer|::as_slice::<JoinRelRow>(@state.rels);
+    let outcome: bool8 = match cursor >= limit || cursor >= rels.length {
+        true -> false,
+        false -> {
+            let row: JoinRelRow = rels[cursor];
+            match row.kind == JOIN_REL_NE && join_state_terms_equiv(arena, state, row.left_term, row.right_term) {
+                true -> true,
+                false -> join_state_check_ne_contradiction(arena, state, cursor + 1u64, limit)
+            }
+        }
+    };
+    outcome
+}
+
+machine populate_join_rel_state(
+    arena: @|sa|::SymbolicPropArena,
+    premises: @[u32],
+    state: @mutable JoinRelState
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let flat_ok: bool8 = join_flatten_fact_list(arena, premises, 0u64, @mutable state.atoms);
+    let bd_collect_ok: bool8 = match flat_ok {
+        false -> false,
+        true -> join_collect_bool_and_defs_step(arena, |dynamic_buffer|::as_slice::<u32>(@state.atoms), 0u64, @mutable state.bools, @mutable state.defs)
+    };
+    let bd_ok: bool8 = match bd_collect_ok {
+        false -> false,
+        true -> join_close_bool_bindings(arena, |dynamic_buffer|::as_slice::<JoinTermDefBinding>(@state.defs), @mutable state.bools, 8u64)
+    };
+    let atoms_len: u64 = state.atoms.length;
+    let atoms_ok: bool8 = match bd_ok {
+        false -> false,
+        true -> join_ingest_atoms_into_rels(arena, 0u64, atoms_len, state)
+    };
+    let bools_len: u64 = state.bools.length;
+    let bools_ok: bool8 = match atoms_ok {
+        false -> false,
+        true -> join_ingest_bools_into_rels(arena, 0u64, bools_len, state)
+    };
+    let nodes_len: u64 = state.nodes.length;
+    let ing_ok: bool8 = match bools_ok {
+        false -> false,
+        true -> join_ingest_structural_node_edges(arena, 0u64, nodes_len, state)
+    };
+    match ing_ok && !state.has_contradiction {
+        true -> {
+            let check_nodes_len: u64 = state.nodes.length;
+            let c_node: bool8 = join_state_check_node_contradiction(arena, @$state, 0u64, check_nodes_len);
+            let check_rels_len: u64 = state.rels.length;
+            let contra: bool8 = match c_node {
+                true -> true,
+                false -> join_state_check_ne_contradiction(arena, @$state, 0u64, check_rels_len)
+            };
+            state.has_contradiction = contra;
+        },
+        false -> {}
+    };
+    ing_ok
+}
+
+machine join_build_rel_state(
+    arena: @|sa|::SymbolicPropArena,
+    premises: @[u32]
+) -> JoinRelStateOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: JoinRelStateOutcome = match join_rel_state_create() {
+        JoinRelStateOutcome::Failed -> JoinRelStateOutcome::Failed,
+        JoinRelStateOutcome::Ok { state as state_init } -> {
+            mutable state: JoinRelState = move state_init;
+            let ing_ok: bool8 = populate_join_rel_state(arena, premises, @mutable state);
+            match !ing_ok {
+                true -> {
+                    join_rel_state_release(move state);
+                    JoinRelStateOutcome::Failed
+                },
+                false -> JoinRelStateOutcome::Ok { state: move state }
+            }
+        }
+    };
+    outcome
+}
+
+machine join_state_proves_bool_term(
+    arena: @|sa|::SymbolicPropArena,
+    state: @JoinRelState,
+    term_id: u32,
+    expected: bool8
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let b_slice: @[JoinTermBoolBinding] = |dynamic_buffer|::as_slice::<JoinTermBoolBinding>(@state.bools);
+    let outcome: bool8 = match join_term_bool_contains(b_slice, term_id, expected, 0u64) {
+        true -> true,
+        false -> {
+            let sl: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, term_id);
+            match sl.found {
+                false -> false,
+                true -> {
+                    let node: |sa|::ScalarTermNode = sl.node;
+                    match {
+                        node.kind == |st|::SCALAR_KIND_BOOLEAN -> (node.flags != 0u16) == expected,
+                        node.kind == |st|::SCALAR_KIND_BOOLEAN_NOT -> join_term_bool_contains(b_slice, node.a, !expected, 0u64),
+                        node.kind == |st|::SCALAR_KIND_INTEGER_EQUAL ->
+                            match expected {
+                                true -> join_state_terms_equiv(arena, state, node.a, node.b),
+                                false ->
+                                    join_state_has_ne_rel(arena, state, node.a, node.b, 0u64) || join_state_proves_order(arena, state, node.a, node.b, true)
+                                        || join_state_proves_order(arena, state, node.b, node.a, true)
+                            },
+                        node.kind == |st|::SCALAR_KIND_INTEGER_LESS_THAN ->
+                            match expected {
+                                true -> join_state_proves_order(arena, state, node.a, node.b, true),
+                                false -> join_state_proves_order(arena, state, node.b, node.a, false)
+                            },
+                        node.kind == |st|::SCALAR_KIND_INTEGER_LESS_OR_EQUAL ->
+                            match expected {
+                                true -> join_state_proves_order(arena, state, node.a, node.b, false),
+                                false -> join_state_proves_order(arena, state, node.b, node.a, true)
+                            },
+                        node.kind == |st|::SCALAR_KIND_BOOLEAN_EQUAL ->
+                            match expected {
+                                true -> join_state_terms_equiv(arena, state, node.a, node.b),
+                                false -> join_state_has_ne_rel(arena, state, node.a, node.b, 0u64)
+                            },
+                        _ -> false
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine join_state_proves_atomic(
+    arena: @|sa|::SymbolicPropArena,
+    state: @JoinRelState,
+    goal_id: u32
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
 {
     let gl: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, goal_id);
+    let atoms_ro: @[u32] = |dynamic_buffer|::as_slice::<u32>(@state.atoms);
     let outcome: bool8 = match gl.found {
         false -> false,
         true ->
             match {
+                state.has_contradiction -> true,
                 gl.node.kind == |sa|::PROP_NODE_TRUTH -> true,
-                gl.node.kind == |sa|::PROP_NODE_EQUAL || gl.node.kind == |sa|::PROP_NODE_LESS_OR_EQUAL || gl.node.kind == |sa|::PROP_NODE_MATH_EQUAL || gl.node.kind == |sa|::PROP_NODE_MATH_LESS_OR_EQUAL ->
-                    gl.node.a == gl.node.b || premises_entail_atomic(arena, premises, 0u64, goal_id, gl.node),
-                _ -> premises_entail_atomic(arena, premises, 0u64, goal_id, gl.node)
+                u32_slice_contains(atoms_ro, goal_id, 0u64) -> true,
+                gl.node.kind == |sa|::PROP_NODE_EQUAL -> {
+                    let lb: JoinBoolLitLookup = join_scalar_bool_literal(arena, gl.node.a);
+                    let rb: JoinBoolLitLookup = join_scalar_bool_literal(arena, gl.node.b);
+                    join_state_terms_equiv(arena, state, gl.node.a, gl.node.b) || (rb.found && join_state_proves_bool_term(arena, state, gl.node.a, rb.value))
+                        || (lb.found && join_state_proves_bool_term(arena, state, gl.node.b, lb.value))
+                },
+                gl.node.kind == |sa|::PROP_NODE_LESS_THAN -> join_state_proves_order(arena, state, gl.node.a, gl.node.b, true),
+                gl.node.kind == |sa|::PROP_NODE_LESS_OR_EQUAL -> join_state_proves_order(arena, state, gl.node.a, gl.node.b, false),
+                gl.node.kind == |sa|::PROP_NODE_MATH_EQUAL -> {
+                    let sa_id: u32 = join_unwrap_math_embed(arena, gl.node.a);
+                    let sb_id: u32 = join_unwrap_math_embed(arena, gl.node.b);
+                    gl.node.a == gl.node.b || (sa_id != |sa|::SYMBOLIC_NONE && sb_id != |sa|::SYMBOLIC_NONE && join_state_terms_equiv(
+                        arena,
+                        state,
+                        sa_id,
+                        sb_id
+                    ))
+                },
+                gl.node.kind == |sa|::PROP_NODE_MATH_LESS_THAN -> {
+                    let sa_id: u32 = join_unwrap_math_embed(arena, gl.node.a);
+                    let sb_id: u32 = join_unwrap_math_embed(arena, gl.node.b);
+                    sa_id != |sa|::SYMBOLIC_NONE && sb_id != |sa|::SYMBOLIC_NONE && join_state_proves_order(arena, state, sa_id, sb_id, true)
+                },
+                gl.node.kind == |sa|::PROP_NODE_MATH_LESS_OR_EQUAL -> {
+                    let sa_id: u32 = join_unwrap_math_embed(arena, gl.node.a);
+                    let sb_id: u32 = join_unwrap_math_embed(arena, gl.node.b);
+                    gl.node.a == gl.node.b || (sa_id != |sa|::SYMBOLIC_NONE && sb_id != |sa|::SYMBOLIC_NONE && join_state_proves_order(
+                        arena,
+                        state,
+                        sa_id,
+                        sb_id,
+                        false
+                    ))
+                },
+                _ -> false
             }
     };
     outcome
 }
 
-machine disj_any_arm_proved(
+machine join_state_disj_any_atomic_proved(
     arena: @|sa|::SymbolicPropArena,
+    state: @JoinRelState,
     disj_node: |sa|::PropositionNode,
-    cursor: u32,
-    premises: @[u32]
+    cursor: u32
 ) -> bool8
     requires cursor <= disj_node.b
     terminates by disj_node.b - cursor
-    reaches none
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: bool8 = match cursor >= disj_node.b {
         true -> false,
         false -> {
             let m: |sa|::U32HandleLookup = |sa|::symbolic_arena_member_at(arena, disj_node, cursor);
-            match m.found && goal_atomic_proved(arena, m.handle, premises) {
+            match m.found && join_state_proves_atomic(arena, state, m.handle) {
                 true -> true,
-                false -> disj_any_arm_proved(arena, disj_node, cursor + 1u32, premises)
+                false -> join_state_disj_any_atomic_proved(arena, state, disj_node, cursor + 1u32)
+            }
+        }
+    };
+    outcome
+}
+
+machine join_state_proves_conj_member(
+    arena: @|sa|::SymbolicPropArena,
+    state: @JoinRelState,
+    member_id: u32
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let atoms_ro: @[u32] = |dynamic_buffer|::as_slice::<u32>(@state.atoms);
+    let gl: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, member_id);
+    let outcome: bool8 = match {
+        state.has_contradiction -> true,
+        u32_slice_contains(atoms_ro, member_id, 0u64) -> true,
+        !gl.found -> false,
+        gl.node.kind == |sa|::PROP_NODE_DISJUNCTION -> join_state_disj_any_atomic_proved(arena, state, gl.node, 0u32),
+        _ -> join_state_proves_atomic(arena, state, member_id)
+    };
+    outcome
+}
+
+machine join_state_conj_all_proved(
+    arena: @|sa|::SymbolicPropArena,
+    state: @JoinRelState,
+    conj_node: |sa|::PropositionNode,
+    cursor: u32
+) -> bool8
+    requires cursor <= conj_node.b
+    terminates by conj_node.b - cursor
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match cursor >= conj_node.b {
+        true -> true,
+        false -> {
+            let m: |sa|::U32HandleLookup = |sa|::symbolic_arena_member_at(arena, conj_node, cursor);
+            match m.found && join_state_proves_conj_member(arena, state, m.handle) {
+                false -> false,
+                true -> join_state_conj_all_proved(arena, state, conj_node, cursor + 1u32)
+            }
+        }
+    };
+    outcome
+}
+
+machine join_state_proves_conj_or_atomic(
+    arena: @|sa|::SymbolicPropArena,
+    state: @JoinRelState,
+    goal_id: u32
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let gl: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, goal_id);
+    let outcome: bool8 = match gl.found {
+        false -> false,
+        true ->
+            match gl.node.kind == |sa|::PROP_NODE_CONJUNCTION {
+                true -> join_state_conj_all_proved(arena, state, gl.node, 0u32),
+                false -> join_state_proves_conj_member(arena, state, goal_id)
+            }
+    };
+    outcome
+}
+
+machine join_state_disj_any_proved(
+    arena: @|sa|::SymbolicPropArena,
+    state: @JoinRelState,
+    disj_node: |sa|::PropositionNode,
+    cursor: u32
+) -> bool8
+    requires cursor <= disj_node.b
+    terminates by disj_node.b - cursor
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match cursor >= disj_node.b {
+        true -> false,
+        false -> {
+            let m: |sa|::U32HandleLookup = |sa|::symbolic_arena_member_at(arena, disj_node, cursor);
+            match m.found && join_state_proves_conj_or_atomic(arena, state, m.handle) {
+                true -> true,
+                false -> join_state_disj_any_proved(arena, state, disj_node, cursor + 1u32)
+            }
+        }
+    };
+    outcome
+}
+
+machine join_state_proves_goal(
+    arena: @|sa|::SymbolicPropArena,
+    state: @JoinRelState,
+    goal_id: u32,
+    arm_hint: EdgeArmHintLookup
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let atoms_ro: @[u32] = |dynamic_buffer|::as_slice::<u32>(@state.atoms);
+    let gl: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, goal_id);
+    let outcome: bool8 = match {
+        state.has_contradiction -> true,
+        u32_slice_contains(atoms_ro, goal_id, 0u64) -> true,
+        !gl.found -> false,
+        gl.node.kind == |sa|::PROP_NODE_DISJUNCTION -> {
+            let hinted_ok: bool8 = match arm_hint.found {
+                false -> false,
+                true -> {
+                    let m: |sa|::U32HandleLookup = |sa|::symbolic_arena_member_at(arena, gl.node, arm_hint.arm_index);
+                    m.found && join_state_proves_conj_or_atomic(arena, state, m.handle)
+                }
+            };
+            hinted_ok || join_state_disj_any_proved(arena, state, gl.node, 0u32)
+        },
+        _ -> join_state_proves_conj_or_atomic(arena, state, goal_id)
+    };
+    outcome
+}
+
+machine join_prove_leaf_with_extra(
+    arena: @|sa|::SymbolicPropArena,
+    goal_id: u32,
+    premises: @[u32],
+    extra_premise: u32,
+    arm_hint: EdgeArmHintLookup
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match |dynamic_buffer|::allocate::<u32>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> false,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as ext_init } -> {
+            mutable ext: |dynamic_buffer|::DynamicBuffer<u32> = move ext_init;
+            let ext_c0: bool8 = |dynamic_buffer|::extend_from_slice_in_place::<u32>(@mutable ext, premises);
+            let ok_copy: bool8 = match ext_c0 {
+                false -> false,
+                true ->
+                    match extra_premise == |sa|::SYMBOLIC_NONE {
+                        true -> true,
+                        false -> |dynamic_buffer|::push_in_place::<u32>(@mutable ext, extra_premise)
+                    }
+            };
+            let proved: bool8 = match !ok_copy {
+                true -> false,
+                false ->
+                    match join_build_rel_state(arena, |dynamic_buffer|::as_slice::<u32>(@ext)) {
+                        JoinRelStateOutcome::Failed -> false,
+                        JoinRelStateOutcome::Ok { state as st_init } -> {
+                            let res: bool8 = join_state_proves_goal(arena, @st_init, goal_id, arm_hint);
+                            join_rel_state_release(move st_init);
+                            res
+                        }
+                    }
+            };
+            |dynamic_buffer|::release::<u32>(move ext);
+            proved
+        }
+    };
+    outcome
+}
+
+machine join_find_disj_premise_atom(
+    arena: @|sa|::SymbolicPropArena,
+    atoms: @[u32],
+    cursor: u64
+) -> u32
+    requires cursor <= atoms.length
+    terminates by atoms.length - cursor
+    reaches none
+{
+    let outcome: u32 = match cursor >= atoms.length {
+        true -> |sa|::SYMBOLIC_NONE,
+        false -> {
+            let pl: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, atoms[cursor]);
+            match pl.found && pl.node.kind == |sa|::PROP_NODE_DISJUNCTION {
+                true -> atoms[cursor],
+                false -> join_find_disj_premise_atom(arena, atoms, cursor + 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+machine join_all_disj_premise_arms_prove_leaf(
+    arena: @|sa|::SymbolicPropArena,
+    disj_node: |sa|::PropositionNode,
+    cursor: u32,
+    goal_id: u32,
+    premises: @[u32],
+    arm_hint: EdgeArmHintLookup
+) -> bool8
+    requires cursor <= disj_node.b
+    terminates by disj_node.b - cursor
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match cursor >= disj_node.b {
+        true -> true,
+        false -> {
+            let m: |sa|::U32HandleLookup = |sa|::symbolic_arena_member_at(arena, disj_node, cursor);
+            match m.found && join_prove_leaf_with_extra(arena, goal_id, premises, m.handle, arm_hint) {
+                false -> false,
+                true -> join_all_disj_premise_arms_prove_leaf(arena, disj_node, cursor + 1u32, goal_id, premises, arm_hint)
             }
         }
     };
@@ -2447,24 +5351,51 @@ machine single_goal_unit_proved(
     premises: @[u32],
     arm_hint: EdgeArmHintLookup
 ) -> bool8
-    reaches none
+    reaches |virtual_memory|::OsPageMemory
 {
     let gl: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, goal_id);
     let outcome: bool8 = match gl.found {
         false -> false,
         true ->
-            match gl.node.kind == |sa|::PROP_NODE_DISJUNCTION {
-                false -> goal_atomic_proved(arena, goal_id, premises),
+            match gl.node.kind == |sa|::PROP_NODE_IMPLICATION {
                 true -> {
-                    let hinted_ok: bool8 = match arm_hint.found {
-                        false -> false,
-                        true -> {
-                            let m: |sa|::U32HandleLookup = |sa|::symbolic_arena_member_at(arena, gl.node, arm_hint.arm_index);
-                            m.found && goal_atomic_proved(arena, m.handle, premises)
-                        }
+                    let no_hint: EdgeArmHintLookup = EdgeArmHintLookup {
+                        found: false,
+                        arm_index: 0u32,
+                        hint_prop_id: |sa|::SYMBOLIC_NONE
                     };
-                    hinted_ok || disj_any_arm_proved(arena, gl.node, 0u32, premises)
-                }
+                    join_prove_leaf_with_extra(arena, gl.node.b, premises, gl.node.a, no_hint)
+                },
+                false ->
+                    match join_build_rel_state(arena, premises) {
+                        JoinRelStateOutcome::Failed -> false,
+                        JoinRelStateOutcome::Ok { state as st_init } -> {
+                            let direct: bool8 = join_state_proves_goal(arena, @st_init, goal_id, arm_hint);
+                            let disj_prem: u32 = match direct {
+                                true -> |sa|::SYMBOLIC_NONE,
+                                false -> join_find_disj_premise_atom(arena, |dynamic_buffer|::as_slice::<u32>(@st_init.atoms), 0u64)
+                            };
+                            join_rel_state_release(move st_init);
+                            match direct {
+                                true -> true,
+                                false ->
+                                    match disj_prem == |sa|::SYMBOLIC_NONE {
+                                        true -> false,
+                                        false -> {
+                                            let dl: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, disj_prem);
+                                            dl.found && dl.node.kind == |sa|::PROP_NODE_DISJUNCTION && dl.node.b > 0u32 && join_all_disj_premise_arms_prove_leaf(
+                                                arena,
+                                                dl.node,
+                                                0u32,
+                                                goal_id,
+                                                premises,
+                                                arm_hint
+                                            )
+                                        }
+                                    }
+                            }
+                        }
+                    }
             }
     };
     outcome
@@ -2769,11 +5700,25 @@ machine collect_block_arrival_descriptions(
                     let av_len: u64 = block_spec.allowed_val_len as u64;
                     let av_pool: @[u32] = |dynamic_buffer|::as_slice::<u32>(@plan.allowed_val_pool);
                     let valid_av: bool8 = av_start <= av_pool.length && av_len <= av_pool.length - av_start;
-                    match valid_av {
+                    let subst_start: u64 = arr.subst_start as u64;
+                    let subst_len: u64 = arr.subst_len as u64;
+                    let subst_pool_ro: @[ParamSubstitutionRow] = |dynamic_buffer|::as_slice::<ParamSubstitutionRow>(@plan.subst_pool);
+                    let valid_subst: bool8 = subst_start <= subst_pool_ro.length && subst_len <= subst_pool_ro.length - subst_start;
+                    match valid_av && valid_subst {
                         false -> false,
                         true -> {
                             let allowed: @[u32] = @av_pool[av_start..(av_start + av_len)];
-                            let desc: u32 = describe_arrival_facts(arena, dom_index, @plan.predicates, arr.source_block, idom, allowed);
+                            let substs_slice: @[ParamSubstitutionRow] = @subst_pool_ro[subst_start..(subst_start + subst_len)];
+                            let desc: u32 = describe_edge_arrival_facts_with_substs(
+                                arena,
+                                dom_index,
+                                @plan.predicates,
+                                arr.source_block,
+                                arr.edge_id,
+                                idom,
+                                allowed,
+                                substs_slice
+                            );
                             match desc == |sa|::SYMBOLIC_NONE {
                                 true -> false,
                                 false -> {
@@ -3051,6 +5996,11 @@ machine check_single_arrival_step(
                                                         src_slot,
                                                         @mutable premises_buf,
                                                         sat_add_u64(dom_index.block_heads.length, 1u64)
+                                                    ) && collect_edge_facts(
+                                                        |dynamic_buffer|::as_slice::<DominanceEdgeFact>(@dom_index.edge_facts),
+                                                        arr.edge_id,
+                                                        @mutable premises_buf,
+                                                        0u64
                                                     );
                                                     let collected_conj: bool8 = walked && join_collect_conjuncts(@$arena, pred_id, @mutable conj_buf);
                                                     let subst_start: u64 = arr.subst_start as u64;

@@ -26,7 +26,7 @@ public machine test_parse_and_resolve_full_program()
     satisfies ResolvePipelineTests::run
     crashes? Trap
 {
-    let source: @[u8] = "data Point { x: u64; y: u64; } data Coord = u64; const ORIGIN: u64 = 0u64; public machine sum_point(point: Point, delta: Coord) -> u64 { let total: u64 = ORIGIN; transition { _ -> finish(total) } machine finish(value: u64) -> u64 { value } }";
+    let source: @[u8] = "public data Point { x: u64; y: u64; } public data Coord = u64; const ORIGIN: u64 = 0u64; public machine sum_point(point: Point, delta: Coord) -> u64 { let total: u64 = ORIGIN; transition { _ -> finish(total) } machine finish(value: u64) -> u64 { value } }";
     mutable workspace: |envelope|::Stage02Workspace = |envelope_test_helpers|::open_stage02_workspace();
     |envelope_test_helpers|::expect_stage02_ok(@mutable workspace, source);
 
@@ -254,8 +254,8 @@ public machine test_membership_checks_the_operand_indices_and_ambiguity()
     match |envelope|::parse_and_resolve_text(source, @mutable workspace) {
         |envelope|::ParseAndResolveResult::ResolveRefused { refusal } -> {
             |test_helpers|::require_true(refusal.kind == |envelope|::STAGE02_REFUSAL_AMBIGUOUS_MEMBERSHIP);
-            |test_helpers|::require_true(refusal.span_start == 70);
-            |test_helpers|::require_true(refusal.span_end == 78);
+            |test_helpers|::require_true(refusal.span_start == 71);
+            |test_helpers|::require_true(refusal.span_end == 79);
             let root: u32 = |envelope|::STAGE02_ROOT_SYMBOL;
             let owner: u32 = |envelope|::resolved_lookup_symbol(@workspace, root, "A", |envelope|::STAGE02_NS_TYPE);
             |test_helpers|::require_true(refusal.existing_symbol == |envelope|::resolved_lookup_symbol(@workspace, root, "One", |envelope|::STAGE02_NS_DOMAIN));
@@ -378,8 +378,8 @@ public machine test_membership_refuses_an_unknown_target_during_typing()
     match |envelope|::parse_resolve_and_type_text(unknown, @mutable workspace) {
         |envelope|::ParseResolveAndTypeResult::TypeRefused { refusal } -> {
             |test_helpers|::require_true(refusal.kind == |envelope|::STAGE03_REFUSAL_DOMAIN_CARRIER);
-            |test_helpers|::require_true(refusal.span_start == 52);
-            |test_helpers|::require_true(refusal.span_end == 62);
+            |test_helpers|::require_true(refusal.span_start == 53);
+            |test_helpers|::require_true(refusal.span_end == 63);
         },
         _ -> |test_helpers|::require_true(false)
     };
@@ -1130,8 +1130,8 @@ public machine test_nested_machines_have_their_own_runtime_scope()
         ) {
         |envelope|::ParseAndResolveResult::ResolveRefused { refusal } -> {
             |test_helpers|::require_true(refusal.kind == |envelope|::STAGE02_REFUSAL_UNDECLARED_IDENTIFIER);
-            |test_helpers|::require_true(refusal.span_start == 82);
-            |test_helpers|::require_true(refusal.span_end == 83);
+            |test_helpers|::require_true(refusal.span_start == 109);
+            |test_helpers|::require_true(refusal.span_end == 110);
         },
         _ -> |test_helpers|::require_true(false)
     };
@@ -1217,7 +1217,7 @@ public machine test_parse_resolve_and_type_full_program()
     satisfies ResolvePipelineTests::run
     crashes? Trap
 {
-    let source: @[u8] = "data Point { x: u64; y: u64; } data Coord = u64; const ORIGIN: u64 = 0u64; public machine add_u64(a: u64, b: Coord) -> u64 { a + b } public machine sum_point(point: Point, delta: Coord) -> u64 { let total: u64 = add_u64(point.x, delta); total + ORIGIN }";
+    let source: @[u8] = "public data Point { x: u64; y: u64; } public data Coord = u64; const ORIGIN: u64 = 0u64; public machine add_u64(a: u64, b: Coord) -> u64 { a + b } public machine sum_point(point: Point, delta: Coord) -> u64 { let total: u64 = add_u64(point.x, delta); total + ORIGIN }";
     mutable workspace: |envelope|::Stage03Workspace = |envelope_test_helpers|::open_stage03_workspace();
     |envelope_test_helpers|::expect_stage03_ok(@mutable workspace, source);
 
@@ -1523,7 +1523,8 @@ public machine test_fixed_record_queries_follow_storage_order()
     expect(@workspace, "PAIR", 56);
 
     let variant: @[u8] = "data Event { case Count(n: u64); case Empty; } const WIDTH: u64 = size_of::<Event>();";
-    |test_helpers|::require_true(|envelope|::parse_through_prepare_text(variant, @mutable workspace) in |envelope|::ParseThroughPrepareResult::PrepareRefused);
+    |envelope_test_helpers|::expect_stage04_ok(@mutable workspace, variant);
+    |test_helpers|::require_true(|envelope|::prepared_lookup_const(@workspace, "WIDTH").kind == |prepared_table|::CONST_DEFERRED_CALL);
 
     |envelope|::stage04_workspace_release(move workspace);
 
@@ -1544,7 +1545,7 @@ public machine test_parse_through_prepare_const_eval_and_specs()
     satisfies ResolvePipelineTests::run
     crashes? Trap
 {
-    let source: @[u8] = "data Point { x: u64; y: u64; } const BASE: u64 = 10u64; const SCALE: u64 = (BASE * 3u64) + 12u64; public machine add_u64(a: u64, b: u64) -> u64 { a + b } public machine compute(point: Point) -> u64 { add_u64(point.x, SCALE) }";
+    let source: @[u8] = "public data Point { x: u64; y: u64; } const BASE: u64 = 10u64; const SCALE: u64 = (BASE * 3u64) + 12u64; public machine add_u64(a: u64, b: u64) -> u64 { a + b } public machine compute(point: Point) -> u64 { add_u64(point.x, SCALE) }";
     mutable workspace: |envelope|::Stage04Workspace = |envelope_test_helpers|::open_stage04_workspace();
     |envelope_test_helpers|::expect_stage04_ok(@mutable workspace, source);
 
@@ -1647,7 +1648,7 @@ public machine test_parse_through_lower_to_flat_ssa()
     satisfies ResolvePipelineTests::run
     crashes? Trap
 {
-    let source: @[u8] = "data Point { x: u64; y: u64; } const BASE: u64 = 10u64; const SCALE: u64 = (BASE * 3u64) + 12u64; public machine add_u64(a: u64, b: u64) -> u64 { a + b } public machine compute(point: Point) -> u64 { add_u64(point.x, SCALE) }";
+    let source: @[u8] = "public data Point { x: u64; y: u64; } const BASE: u64 = 10u64; const SCALE: u64 = (BASE * 3u64) + 12u64; public machine add_u64(a: u64, b: u64) -> u64 { a + b } public machine compute(point: Point) -> u64 { add_u64(point.x, SCALE) }";
     mutable workspace: |envelope|::Stage05Workspace = |envelope_test_helpers|::open_stage05_workspace();
     |test_helpers|::require_true(|envelope|::parse_through_lower_text(source, @mutable workspace) in |envelope|::ParseThroughLowerResult::Complete);
 
@@ -1697,7 +1698,7 @@ public machine test_parse_through_check_verdict_admits_and_refuses()
     mutable workspace: |envelope|::Stage06Workspace = |envelope_test_helpers|::open_stage06_workspace();
     // Wrapping addition is defined for every pair of input words. The
     // exact version below must stop before publication.
-    let valid_src: @[u8] = "data Point { x: u64; y: u64; } const BASE: u64 = 10u64; const SCALE: u64 = (BASE * 3u64) + 12u64; public machine add_u64(a: u64, b: u64) -> u64 { a +% b } public machine compute(point: Point) -> u64 { add_u64(point.x, SCALE) }";
+    let valid_src: @[u8] = "public data Point { x: u64; y: u64; } const BASE: u64 = 10u64; const SCALE: u64 = (BASE * 3u64) + 12u64; public machine add_u64(a: u64, b: u64) -> u64 { a +% b } public machine compute(point: Point) -> u64 { add_u64(point.x, SCALE) }";
     |envelope_test_helpers|::expect_stage06_ok(@mutable workspace, valid_src);
     |test_helpers|::require_true(workspace.verdict.admitted);
     |test_helpers|::require_true(workspace.verdict.checked_machine_count == 2u32);
@@ -1780,7 +1781,7 @@ public machine test_canonical_publication_refuses_unproved_lowered_records()
     satisfies ResolvePipelineTests::run
     crashes? Trap
 {
-    let source: @[u8] = "data Point { x: u64; y: u64; } const BASE: u64 = 10u64; const SCALE: u64 = (BASE * 3u64) + 12u64; public machine add_u64(a: u64, b: u64) -> u64 { a + b } public machine compute(point: Point) -> u64 { add_u64(point.x, SCALE) }";
+    let source: @[u8] = "public data Point { x: u64; y: u64; } const BASE: u64 = 10u64; const SCALE: u64 = (BASE * 3u64) + 12u64; public machine add_u64(a: u64, b: u64) -> u64 { a + b } public machine compute(point: Point) -> u64 { add_u64(point.x, SCALE) }";
     mutable workspace: |envelope|::Stage06Workspace = |envelope_test_helpers|::open_stage06_workspace();
     mutable publication: |envelope|::CanonicalPsiartWorkspace = |envelope_test_helpers|::open_canonical_psiart_workspace();
     mutable bytes: [u8; 16384];
@@ -3475,8 +3476,8 @@ public machine test_integer_suffix_is_checked_before_a_mask_can_hide_overflow()
         crashes? Trap
     {
         match |envelope|::parse_through_prepare_text(source, workspace) {
-            |envelope|::ParseThroughPrepareResult::PrepareRefused { refusal } -> {
-                |test_helpers|::require_true(refusal.kind == |envelope|::STAGE04_REFUSAL_CONST_OVERFLOW);
+            |envelope|::ParseThroughPrepareResult::TypeRefused { refusal } -> {
+                |test_helpers|::require_true(refusal.kind == |envelope|::STAGE03_REFUSAL_TYPE_MISMATCH);
                 |test_helpers|::require_true(refusal.span_start == start);
                 |test_helpers|::require_true(refusal.span_end > start);
                 |test_helpers|::require_true(refusal.span_end - start == 5);
@@ -3509,8 +3510,8 @@ public machine test_integer_suffix_uses_the_written_width_and_sign()
         crashes? Trap
     {
         match |envelope|::parse_through_prepare_text(source, workspace) {
-            |envelope|::ParseThroughPrepareResult::PrepareRefused { refusal } ->
-                |test_helpers|::require_true(refusal.kind == |envelope|::STAGE04_REFUSAL_CONST_OVERFLOW),
+            |envelope|::ParseThroughPrepareResult::TypeRefused { refusal } ->
+                |test_helpers|::require_true(refusal.kind == |envelope|::STAGE03_REFUSAL_TYPE_MISMATCH),
             _ -> |test_helpers|::require_true(false)
         };
     }
@@ -3961,7 +3962,11 @@ public machine test_signed_complement_keeps_the_carrier()
     |test_helpers|::require_true(high.u64_val == 127);
     |test_helpers|::require_true(all.kind == |envelope|::STAGE04_CONST_UINT);
     |test_helpers|::require_true(all.u64_val == 255);
-    |test_helpers|::require_true(|envelope|::parse_through_prepare_text("const BAD: i8 = ~128i8;", @mutable workspace) in |envelope|::ParseThroughPrepareResult::PrepareRefused);
+    match |envelope|::parse_through_prepare_text("const BAD: i8 = ~128i8;", @mutable workspace) {
+        |envelope|::ParseThroughPrepareResult::TypeRefused { refusal } ->
+            |test_helpers|::require_true(refusal.kind == |envelope|::STAGE03_REFUSAL_TYPE_MISMATCH),
+        _ -> |test_helpers|::require_true(false)
+    };
     |envelope|::stage04_workspace_release(move workspace);
 }
 

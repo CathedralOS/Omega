@@ -319,3 +319,189 @@ public machine test_symbolic_float_integer_and_meaning_twins()
         }
     };
 }
+
+public machine test_symbolic_f32_widening_and_order_twins()
+    satisfies SymbolicFloatsTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    // Exact binary32 -> binary64 bit widening checks: +0.0, -0.0, 1.0f32, 1.25f32, 2.75f32, 3.0f32, 3.75f32, smallest subnormal, +Inf, NaN.
+    require_true(|adapter|::widen_f32_bits_to_f64_bits(0u64) == 0u64);
+    require_true(|adapter|::widen_f32_bits_to_f64_bits(2147483648u64) == F64_ZERO_NEG);
+    require_true(|adapter|::widen_f32_bits_to_f64_bits(1065353216u64) == F64_ONE);
+    require_true(|adapter|::widen_f32_bits_to_f64_bits(1067450368u64) == 4608308318706860032u64);
+    require_true(|adapter|::widen_f32_bits_to_f64_bits(1076887552u64) == 4613374868287651840u64);
+    require_true(|adapter|::widen_f32_bits_to_f64_bits(1077936128u64) == 4613937818241073152u64);
+    require_true(|adapter|::widen_f32_bits_to_f64_bits(1081081856u64) == 4615626668101337088u64);
+    require_true(|adapter|::widen_f32_bits_to_f64_bits(1u64) == 3936146074321813504u64);
+    require_true(|adapter|::widen_f32_bits_to_f64_bits(2139095040u64) == 9218868437227405312u64);
+    require_true(|ieee_float_order|::is_f64_nan(|adapter|::widen_f32_bits_to_f64_bits(2143289344u64)));
+
+    // Positive & negative f32 order twins (`[205]`):
+    // `1.25f32 <= v <= 2.75f32 |- 1.0f32 <= v <= 3.0f32` proves; `<= 3.75f32 |- v <= 3.0f32` refuses.
+    match |sa|::symbolic_arena_create() {
+        |sa|::SymbolicPropArenaCreateOutcome::Failed -> require_true(false),
+        |sa|::SymbolicPropArenaCreateOutcome::Ok { arena as arena_in } -> {
+            mutable arena: |sa|::SymbolicPropArena = move arena_in;
+            let f32_sc: u32 = |sa|::symbolic_arena_intern_scalar_type(
+                @mutable arena,
+                |sa|::ScalarTypeRow {
+                    kind: |lp_val|::SCALAR_TYPE_IEEE_FLOAT,
+                    int_carrier: 0u8,
+                    int_sign: 0u8,
+                    int_bits: 0u16,
+                    float_format: |lp_val|::IEEE_FMT_BINARY32,
+                    callable_contract_id: 0u64
+                }
+            );
+            let v_x: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 1u32, f32_sc);
+            let l_1_0: u32 = |sa|::symbolic_arena_intern_scalar_float_literal(@mutable arena, |lp_val|::IEEE_FMT_BINARY32, 1065353216u64);
+            let l_1_25: u32 = |sa|::symbolic_arena_intern_scalar_float_literal(@mutable arena, |lp_val|::IEEE_FMT_BINARY32, 1067450368u64);
+            let l_2_75: u32 = |sa|::symbolic_arena_intern_scalar_float_literal(@mutable arena, |lp_val|::IEEE_FMT_BINARY32, 1076887552u64);
+            let l_3_0: u32 = |sa|::symbolic_arena_intern_scalar_float_literal(@mutable arena, |lp_val|::IEEE_FMT_BINARY32, 1077936128u64);
+            let l_3_75: u32 = |sa|::symbolic_arena_intern_scalar_float_literal(@mutable arena, |lp_val|::IEEE_FMT_BINARY32, 1081081856u64);
+
+            let p_lo: u32 = |sa|::symbolic_arena_intern_float_scalars_cmp(
+                @mutable arena,
+                |st|::FLOAT_CMP_LESS_OR_EQUAL,
+                |lp_val|::IEEE_FMT_BINARY32 as u16,
+                l_1_25,
+                v_x
+            );
+            let p_hi_ok: u32 = |sa|::symbolic_arena_intern_float_scalars_cmp(
+                @mutable arena,
+                |st|::FLOAT_CMP_LESS_OR_EQUAL,
+                |lp_val|::IEEE_FMT_BINARY32 as u16,
+                v_x,
+                l_2_75
+            );
+            let p_hi_bad: u32 = |sa|::symbolic_arena_intern_float_scalars_cmp(
+                @mutable arena,
+                |st|::FLOAT_CMP_LESS_OR_EQUAL,
+                |lp_val|::IEEE_FMT_BINARY32 as u16,
+                v_x,
+                l_3_75
+            );
+
+            // Positive twin
+            let props_ok: [u32; 2] = [p_lo, p_hi_ok];
+            let axioms: [bool8; 2] = [false, false];
+            mutable term_ids: [u32; 16];
+            mutable term_infos: [|ieee_float_order|::FloatTermInfo; 16];
+            mutable facts: [|ieee_float_order|::FloatFactRow; 8];
+            let ext_ok: |adapter|::FloatFactsExtractResult = |adapter|::symbolic_extract_float_order_facts(
+                @arena,
+                @props_ok[..],
+                @axioms[..],
+                2u64,
+                @mutable term_ids[..],
+                @mutable term_infos[..],
+                @mutable facts[..]
+            );
+            require_true(ext_ok.ok && ext_ok.fact_count == 2u64);
+            let b_1_0: |adapter|::FloatTermBindResult = |adapter|::symbolic_bind_float_term(
+                @arena,
+                l_1_0,
+                @mutable term_ids[..],
+                @mutable term_infos[..],
+                ext_ok.term_count
+            );
+            let b_3_0: |adapter|::FloatTermBindResult = |adapter|::symbolic_bind_float_term(
+                @arena,
+                l_3_0,
+                @mutable term_ids[..],
+                @mutable term_infos[..],
+                b_1_0.next_term_count
+            );
+            let b_vx: |adapter|::FloatTermBindResult = |adapter|::symbolic_bind_float_term(
+                @arena,
+                v_x,
+                @mutable term_ids[..],
+                @mutable term_infos[..],
+                b_3_0.next_term_count
+            );
+            require_true(b_1_0.ok && b_3_0.ok && b_vx.ok);
+            mutable edges: [|ieee_float_order|::OrderEdge; 64];
+            mutable seen: [bool8; 32];
+            mutable reached: [|ieee_float_order|::BfsNode; 32];
+            let ec_ok: u64 = |ieee_float_order|::build_order_graph(
+                |lp_val|::IEEE_FMT_BINARY32,
+                b_vx.next_term_count,
+                ext_ok.fact_count,
+                @term_infos[..],
+                @facts[..],
+                @mutable edges[..]
+            );
+            require_true(ec_ok <= 64u64);
+            require_true(|ieee_float_order|::prove_order_from_graph(
+                b_1_0.slot,
+                b_vx.slot,
+                false,
+                b_vx.next_term_count,
+                ec_ok,
+                @edges[..],
+                @mutable seen[..],
+                @mutable reached[..]
+            ).proved);
+            require_true(|ieee_float_order|::prove_order_from_graph(
+                b_vx.slot,
+                b_3_0.slot,
+                false,
+                b_vx.next_term_count,
+                ec_ok,
+                @edges[..],
+                @mutable seen[..],
+                @mutable reached[..]
+            ).proved);
+
+            // Negative twin: `v <= 3.75f32` MUST NOT prove `v <= 3.0f32`
+            let props_bad: [u32; 2] = [p_lo, p_hi_bad];
+            let ext_bad: |adapter|::FloatFactsExtractResult = |adapter|::symbolic_extract_float_order_facts(
+                @arena,
+                @props_bad[..],
+                @axioms[..],
+                2u64,
+                @mutable term_ids[..],
+                @mutable term_infos[..],
+                @mutable facts[..]
+            );
+            require_true(ext_bad.ok && ext_bad.fact_count == 2u64);
+            let nb_3_0: |adapter|::FloatTermBindResult = |adapter|::symbolic_bind_float_term(
+                @arena,
+                l_3_0,
+                @mutable term_ids[..],
+                @mutable term_infos[..],
+                ext_bad.term_count
+            );
+            let nb_vx: |adapter|::FloatTermBindResult = |adapter|::symbolic_bind_float_term(
+                @arena,
+                v_x,
+                @mutable term_ids[..],
+                @mutable term_infos[..],
+                nb_3_0.next_term_count
+            );
+            require_true(nb_3_0.ok && nb_vx.ok);
+            let ec_bad: u64 = |ieee_float_order|::build_order_graph(
+                |lp_val|::IEEE_FMT_BINARY32,
+                nb_vx.next_term_count,
+                ext_bad.fact_count,
+                @term_infos[..],
+                @facts[..],
+                @mutable edges[..]
+            );
+            require_true(ec_bad <= 64u64);
+            require_true(!|ieee_float_order|::prove_order_from_graph(
+                nb_vx.slot,
+                nb_3_0.slot,
+                false,
+                nb_vx.next_term_count,
+                ec_bad,
+                @edges[..],
+                @mutable seen[..],
+                @mutable reached[..]
+            ).proved);
+
+            |sa|::symbolic_arena_release(move arena);
+        }
+    };
+}

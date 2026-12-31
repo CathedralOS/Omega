@@ -2599,3 +2599,337 @@ public machine typed_boolean_keys_include_storage_width()
     |splitting|::release_search_scratch(move scratch);
     |arena|::symbolic_arena_release(move storage);
 }
+
+public machine w3a_split_distance_bitwise_floor_mul_and_60_twins()
+    satisfies ArenaTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    mutable storage: |arena|::SymbolicPropArena = new_arena();
+    mutable scratch: |splitting|::SearchScratch = |splitting|::create_search_scratch();
+    let full_opts: |splitting|::SearchOptions = |splitting|::default_options();
+    mutable floor_opts: |splitting|::SearchOptions = full_opts;
+    floor_opts.mode = |tables|::MODE_FLOOR_ONLY;
+    let cases: [u64; 0] = [];
+    let none: [u32; 0] = [];
+
+    let u64_sc: u32 = |arena|::symbolic_arena_intern_scalar_type(
+        @mutable storage,
+        |arena|::ScalarTypeRow {
+            kind: |terms|::INTEGER,
+            int_carrier: |terms|::FIXED,
+            int_bits: 64u16,
+            ..
+        }
+    );
+    let u64_ty: u32 = |arena|::symbolic_arena_intern_int_type(@mutable storage, |arena|::IntTypeRow { carrier: |terms|::FIXED, bits: 64u16,.. });
+    let i32_sc: u32 = |arena|::symbolic_arena_intern_scalar_type(
+        @mutable storage,
+        |arena|::ScalarTypeRow {
+            kind: |terms|::INTEGER,
+            int_carrier: |terms|::FIXED,
+            int_sign: |terms|::SIGNED,
+            int_bits: 32u16,
+            ..
+        }
+    );
+    let i32_ty: u32 = |arena|::symbolic_arena_intern_int_type(
+        @mutable storage,
+        |arena|::IntTypeRow {
+            carrier: |terms|::FIXED,
+            sign: |terms|::SIGNED,
+            bits: 32u16,
+            ..
+        }
+    );
+
+    let v_a: u32 = |arena|::symbolic_arena_intern_scalar_value(@mutable storage, 101u32, u64_sc);
+    let v_b: u32 = |arena|::symbolic_arena_intern_scalar_value(@mutable storage, 102u32, u64_sc);
+    let v_c: u32 = |arena|::symbolic_arena_intern_scalar_value(@mutable storage, 103u32, u64_sc);
+    let m_0: u32 = |arena|::symbolic_arena_intern_math_literal_inline(@mutable storage, 0u64, false);
+    let m_a: u32 = |arena|::symbolic_arena_intern_math_embed(@mutable storage, v_a);
+    let m_b: u32 = |arena|::symbolic_arena_intern_math_embed(@mutable storage, v_b);
+    let m_c: u32 = |arena|::symbolic_arena_intern_math_embed(@mutable storage, v_c);
+    let m_b_sub_a: u32 = |arena|::symbolic_arena_intern_math_binary(@mutable storage, |kinds|::MATH_KIND_SUBTRACT, m_b, m_a);
+    let m_a_sub_b: u32 = |arena|::symbolic_arena_intern_math_binary(@mutable storage, |kinds|::MATH_KIND_SUBTRACT, m_a, m_b);
+    let m_b_sub_c: u32 = |arena|::symbolic_arena_intern_math_binary(@mutable storage, |kinds|::MATH_KIND_SUBTRACT, m_b, m_c);
+    let m_c_sub_a: u32 = |arena|::symbolic_arena_intern_math_binary(@mutable storage, |kinds|::MATH_KIND_SUBTRACT, m_c, m_a);
+
+    let p_a_le_b: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_LESS_OR_EQUAL, v_a, v_b);
+    let p_b_le_c: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_LESS_OR_EQUAL, v_b, v_c);
+    let g_0_le_ba: u32 = |arena|::symbolic_arena_intern_math_relation(@mutable storage, |arena|::PROP_NODE_MATH_LESS_OR_EQUAL, m_0, m_b_sub_a);
+    let g_0_le_ab: u32 = |arena|::symbolic_arena_intern_math_relation(@mutable storage, |arena|::PROP_NODE_MATH_LESS_OR_EQUAL, m_0, m_a_sub_b);
+    let g_0_le_bc: u32 = |arena|::symbolic_arena_intern_math_relation(@mutable storage, |arena|::PROP_NODE_MATH_LESS_OR_EQUAL, m_0, m_b_sub_c);
+    let g_0_le_ca: u32 = |arena|::symbolic_arena_intern_math_relation(@mutable storage, |arena|::PROP_NODE_MATH_LESS_OR_EQUAL, m_0, m_c_sub_a);
+
+    // 1. RC-S1-08b (`F4.floor_ok.3`): `a <= b => 0 <= b - a` proves in MODE_FLOOR_ONLY!
+    //    AND `#60` fail-closed twins under reused `SearchScratch`!
+    let pre_ab: [u32; 1] = [p_a_le_b];
+    expect(|splitting|::symbolic_prove_under(@mutable storage, @mutable scratch, @pre_ab[..], @none[..], g_0_le_ba, floor_opts, @cases[..]).proved);
+    expect(!|splitting|::symbolic_prove_under(@mutable storage, @mutable scratch, @pre_ab[..], @none[..], g_0_le_ab, full_opts, @cases[..]).proved);
+    expect(!|splitting|::symbolic_prove_under(@mutable storage, @mutable scratch, @pre_ab[..], @none[..], g_0_le_bc, full_opts, @cases[..]).proved);
+    expect(!|splitting|::symbolic_prove_under(@mutable storage, @mutable scratch, @none[..], @none[..], g_0_le_ba, full_opts, @cases[..]).proved);
+
+    // 2. RC-S4-04 + RC-S3-10: multi-hop `a <= b && b <= c => 0 <= c - a` proves in MODE_FULL!
+    let pre_abc: [u32; 2] = [p_a_le_b, p_b_le_c];
+    expect(|splitting|::symbolic_prove_under(@mutable storage, @mutable scratch, @pre_abc[..], @none[..], g_0_le_ca, full_opts, @cases[..]).proved);
+
+    // 3. RC-S1-07 (`F1.acc.9`, `F1.acc.13`) + RC-S3-09 (signed `&` + negative-input guard) in MODE_FLOOR_ONLY!
+    let c_112: u32 = |arena|::symbolic_arena_intern_scalar_int(@mutable storage, u64_ty, 112u64, false);
+    let c_127: u32 = |arena|::symbolic_arena_intern_scalar_int(@mutable storage, u64_ty, 127u64, false);
+    let c_48: u32 = |arena|::symbolic_arena_intern_scalar_int(@mutable storage, u64_ty, 48u64, false);
+    let c_63: u32 = |arena|::symbolic_arena_intern_scalar_int(@mutable storage, u64_ty, 63u64, false);
+    let c_255: u32 = |arena|::symbolic_arena_intern_scalar_int(@mutable storage, u64_ty, 255u64, false);
+    let c_256: u32 = |arena|::symbolic_arena_intern_scalar_int(@mutable storage, u64_ty, 256u64, false);
+    let c_511: u32 = |arena|::symbolic_arena_intern_scalar_int(@mutable storage, u64_ty, 511u64, false);
+    let c_510: u32 = |arena|::symbolic_arena_intern_scalar_int(@mutable storage, u64_ty, 510u64, false);
+    let t_a_and_63: u32 = |arena|::symbolic_arena_intern_scalar_binary(@mutable storage, |kinds|::SCALAR_KIND_INTEGER_BITWISE_AND, v_a, c_63, u64_ty);
+    let t_b_and_255: u32 = |arena|::symbolic_arena_intern_scalar_binary(@mutable storage, |kinds|::SCALAR_KIND_INTEGER_BITWISE_AND, v_b, c_255, u64_ty);
+    let t_or_256: u32 = |arena|::symbolic_arena_intern_scalar_binary(@mutable storage, |kinds|::SCALAR_KIND_INTEGER_BITWISE_OR, t_b_and_255, c_256, u64_ty);
+    let pre_prefix: [u32; 2] = [
+        |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_LESS_OR_EQUAL, c_112, v_a),
+        |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_LESS_OR_EQUAL, v_a, c_127)
+    ];
+    let g_48_le: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_LESS_OR_EQUAL, c_48, t_a_and_63);
+    let g_le_63: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_LESS_OR_EQUAL, t_a_and_63, c_63);
+    let g_or_lo: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_LESS_OR_EQUAL, c_256, t_or_256);
+    let g_or_hi: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_LESS_OR_EQUAL, t_or_256, c_511);
+    let g_or_bad: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_LESS_OR_EQUAL, t_or_256, c_510);
+    expect(|splitting|::symbolic_prove_under(@mutable storage, @mutable scratch, @pre_prefix[..], @none[..], g_48_le, floor_opts, @cases[..]).proved);
+    expect(|splitting|::symbolic_prove_under(@mutable storage, @mutable scratch, @pre_prefix[..], @none[..], g_le_63, floor_opts, @cases[..]).proved);
+    expect(|splitting|::symbolic_prove_under(@mutable storage, @mutable scratch, @none[..], @none[..], g_or_lo, floor_opts, @cases[..]).proved);
+    expect(|splitting|::symbolic_prove_under(@mutable storage, @mutable scratch, @none[..], @none[..], g_or_hi, floor_opts, @cases[..]).proved);
+    expect(!|splitting|::symbolic_prove_under(@mutable storage, @mutable scratch, @none[..], @none[..], g_or_bad, full_opts, @cases[..]).proved);
+
+    // Signed `& 255` positive + `#218` + negative-input soundness twin (`i32 == -1 => (i32 & 255) <= i32` MUST refuse!).
+    let v_s: u32 = |arena|::symbolic_arena_intern_scalar_value(@mutable storage, 110u32, i32_sc);
+    let ci_0: u32 = |arena|::symbolic_arena_intern_scalar_int(@mutable storage, i32_ty, 0u64, false);
+    let ci_255: u32 = |arena|::symbolic_arena_intern_scalar_int(@mutable storage, i32_ty, 255u64, false);
+    let ci_511: u32 = |arena|::symbolic_arena_intern_scalar_int(@mutable storage, i32_ty, 511u64, false);
+    let ci_neg1: u32 = |arena|::symbolic_arena_intern_scalar_int(@mutable storage, i32_ty, 1u64, true);
+    let ts_255: u32 = |arena|::symbolic_arena_intern_scalar_binary(@mutable storage, |kinds|::SCALAR_KIND_INTEGER_BITWISE_AND, v_s, ci_255, i32_ty);
+    let ts_511: u32 = |arena|::symbolic_arena_intern_scalar_binary(@mutable storage, |kinds|::SCALAR_KIND_INTEGER_BITWISE_AND, v_s, ci_511, i32_ty);
+    let pre_neg1: [u32; 1] = [|arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_EQUAL, v_s, ci_neg1)];
+    expect(|splitting|::symbolic_prove_under(
+        @mutable storage,
+        @mutable scratch,
+        @none[..],
+        @none[..],
+        |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_LESS_OR_EQUAL, ci_0, ts_255),
+        floor_opts,
+        @cases[..]
+    ).proved);
+    expect(|splitting|::symbolic_prove_under(
+        @mutable storage,
+        @mutable scratch,
+        @none[..],
+        @none[..],
+        |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_LESS_OR_EQUAL, ts_255, ci_255),
+        floor_opts,
+        @cases[..]
+    ).proved);
+    expect(!|splitting|::symbolic_prove_under(
+        @mutable storage,
+        @mutable scratch,
+        @none[..],
+        @none[..],
+        |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_LESS_OR_EQUAL, ts_511, ci_255),
+        full_opts,
+        @cases[..]
+    ).proved);
+    expect(!|splitting|::symbolic_prove_under(
+        @mutable storage,
+        @mutable scratch,
+        @pre_neg1[..],
+        @none[..],
+        |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_LESS_OR_EQUAL, ts_255, v_s),
+        full_opts,
+        @cases[..]
+    ).proved);
+
+    // 4. RC-S1-09 (`F4.mul.full` vs `F4.mul.floor`): `a <= 10 && b <= 10 && b >= 1 => a <= a * b`
+    //    PROVES in `MODE_FULL`, REFUSES in `MODE_FLOOR_ONLY`, and refuses in `MODE_FULL` without `b >= 1`!
+    let c_1: u32 = |arena|::symbolic_arena_intern_scalar_int(@mutable storage, u64_ty, 1u64, false);
+    let c_10: u32 = |arena|::symbolic_arena_intern_scalar_int(@mutable storage, u64_ty, 10u64, false);
+    let t_mul: u32 = |arena|::symbolic_arena_intern_scalar_binary(@mutable storage, |kinds|::SCALAR_KIND_EXACT_MULTIPLY, v_a, v_b, u64_ty);
+    let v_prod: u32 = |arena|::symbolic_arena_intern_scalar_value(@mutable storage, 111u32, u64_sc);
+    let ax_mul: [u32; 1] = [|arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_EQUAL, v_prod, t_mul)];
+    let pre_mul_ok: [u32; 3] = [
+        |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_LESS_OR_EQUAL, v_a, c_10),
+        |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_LESS_OR_EQUAL, v_b, c_10),
+        |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_LESS_OR_EQUAL, c_1, v_b)
+    ];
+    let pre_mul_no_ge1: [u32; 2] = [pre_mul_ok[0u64], pre_mul_ok[1u64]];
+    let g_mul: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_LESS_OR_EQUAL, v_a, v_prod);
+    expect(|splitting|::symbolic_prove_under(@mutable storage, @mutable scratch, @pre_mul_ok[..], @ax_mul[..], g_mul, full_opts, @cases[..]).proved);
+    expect(!|splitting|::symbolic_prove_under(@mutable storage, @mutable scratch, @pre_mul_ok[..], @ax_mul[..], g_mul, floor_opts, @cases[..]).proved);
+    expect(!|splitting|::symbolic_prove_under(@mutable storage, @mutable scratch, @pre_mul_no_ge1[..], @ax_mul[..], g_mul, full_opts, @cases[..]).proved);
+
+    |splitting|::release_search_scratch(move scratch);
+    |arena|::symbolic_arena_release(move storage);
+}
+
+public machine w3a_p3_rc1_normal_forms_and_order_graph_soundness_twins()
+    satisfies ArenaTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    mutable storage: |arena|::SymbolicPropArena = new_arena();
+    mutable scratch: |splitting|::SearchScratch = |splitting|::create_search_scratch();
+    let full_opts: |splitting|::SearchOptions = |splitting|::default_options();
+    let cases: [u64; 0] = [];
+    let none: [u32; 0] = [];
+
+    let u64_sc: u32 = |arena|::symbolic_arena_intern_scalar_type(
+        @mutable storage,
+        |arena|::ScalarTypeRow {
+            kind: |terms|::INTEGER,
+            int_carrier: |terms|::FIXED,
+            int_bits: 64u16,
+            ..
+        }
+    );
+    let v_x: u32 = |arena|::symbolic_arena_intern_scalar_value(@mutable storage, 201u32, u64_sc);
+    let v_y: u32 = |arena|::symbolic_arena_intern_scalar_value(@mutable storage, 202u32, u64_sc);
+    let v_z: u32 = |arena|::symbolic_arena_intern_scalar_value(@mutable storage, 203u32, u64_sc);
+    let m_0: u32 = |arena|::symbolic_arena_intern_math_literal_inline(@mutable storage, 0u64, false);
+    let m_x: u32 = |arena|::symbolic_arena_intern_math_embed(@mutable storage, v_x);
+    let m_y: u32 = |arena|::symbolic_arena_intern_math_embed(@mutable storage, v_y);
+    let m_z: u32 = |arena|::symbolic_arena_intern_math_embed(@mutable storage, v_z);
+    let m_y_sub_z: u32 = |arena|::symbolic_arena_intern_math_binary(@mutable storage, |kinds|::MATH_KIND_SUBTRACT, m_y, m_z);
+    let m_y_sub_x: u32 = |arena|::symbolic_arena_intern_math_binary(@mutable storage, |kinds|::MATH_KIND_SUBTRACT, m_y, m_x);
+    let m_x_sub_z: u32 = |arena|::symbolic_arena_intern_math_binary(@mutable storage, |kinds|::MATH_KIND_SUBTRACT, m_x, m_z);
+    let m_z_sub_x: u32 = |arena|::symbolic_arena_intern_math_binary(@mutable storage, |kinds|::MATH_KIND_SUBTRACT, m_z, m_x);
+
+    let p_x_le_y: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_LESS_OR_EQUAL, v_x, v_y);
+    let p_y_le_z: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_LESS_OR_EQUAL, v_y, v_z);
+    let g_0_le_yz: u32 = |arena|::symbolic_arena_intern_math_relation(@mutable storage, |arena|::PROP_NODE_MATH_LESS_OR_EQUAL, m_0, m_y_sub_z);
+    let g_0_le_yx: u32 = |arena|::symbolic_arena_intern_math_relation(@mutable storage, |arena|::PROP_NODE_MATH_LESS_OR_EQUAL, m_0, m_y_sub_x);
+    let g_0_le_xz: u32 = |arena|::symbolic_arena_intern_math_relation(@mutable storage, |arena|::PROP_NODE_MATH_LESS_OR_EQUAL, m_0, m_x_sub_z);
+    let g_0_le_zx: u32 = |arena|::symbolic_arena_intern_math_relation(@mutable storage, |arena|::PROP_NODE_MATH_LESS_OR_EQUAL, m_0, m_z_sub_x);
+
+    // P3-RC-1 (`[60.1]`): `x <= y |- 0 <= y - z` MUST refuse even across repeated
+    // `translated_fact_order` / `affine_premise_bound_proves` calls on the same `OrderScratch`!
+    let pre_xy: [u32; 1] = [p_x_le_y];
+    expect(|known|::prepare(@mutable storage, @pre_xy[..], @none[..], @mutable scratch.checking.context, @mutable scratch.checking.worker.known));
+    expect(|translation|::build_translated_order_facts(
+        @mutable storage,
+        @scratch.checking.context,
+        @mutable scratch.checking.worker.known,
+        @mutable scratch.orders
+    ));
+    let verts_before: u64 = scratch.orders.graph.vertices.length;
+    expect(!|translation|::translated_fact_order(
+        @mutable storage,
+        @scratch.checking.context,
+        @mutable scratch.checking.worker.known,
+        @mutable scratch.orders,
+        g_0_le_yz,
+        |tables|::MODE_FULL
+    ));
+    // Re-querying MUST still refuse (previously stale `NormalForms` + dangling `OrderGraph` vertex aliased `rhs_form == upper_form`)!
+    expect(!|translation|::translated_fact_order(
+        @mutable storage,
+        @scratch.checking.context,
+        @mutable scratch.checking.worker.known,
+        @mutable scratch.orders,
+        g_0_le_yz,
+        |tables|::MODE_FULL
+    ));
+    expect(scratch.orders.graph.vertices.length == verts_before);
+    expect(|translation|::translated_fact_order(
+        @mutable storage,
+        @scratch.checking.context,
+        @mutable scratch.checking.worker.known,
+        @mutable scratch.orders,
+        g_0_le_yx,
+        |tables|::MODE_FULL
+    ));
+    expect(scratch.orders.graph.vertices.length == verts_before);
+
+    // P3-RC-1 (`[43.7]`): `x <= y && y <= z |- 0 <= x - z` MUST refuse while `0 <= z - x` proves!
+    let pre_xyz: [u32; 2] = [p_x_le_y, p_y_le_z];
+    expect(!|splitting|::symbolic_prove_under(@mutable storage, @mutable scratch, @pre_xyz[..], @none[..], g_0_le_xz, full_opts, @cases[..]).proved);
+    expect(!|splitting|::symbolic_prove_under(@mutable storage, @mutable scratch, @pre_xyz[..], @none[..], g_0_le_xz, full_opts, @cases[..]).proved);
+    expect(|splitting|::symbolic_prove_under(@mutable storage, @mutable scratch, @pre_xyz[..], @none[..], g_0_le_zx, full_opts, @cases[..]).proved);
+
+    |splitting|::release_search_scratch(move scratch);
+    |arena|::symbolic_arena_release(move storage);
+}
+
+public machine w3a_p4_graph_reduced_bounds_and_distance_twins()
+    satisfies ArenaTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    mutable storage: |arena|::SymbolicPropArena = new_arena();
+    mutable scratch: |splitting|::SearchScratch = |splitting|::create_search_scratch();
+    let full_opts: |splitting|::SearchOptions = |splitting|::default_options();
+    let cases: [u64; 0] = [];
+    let none: [u32; 0] = [];
+
+    let u64_ty: u32 = |arena|::symbolic_arena_intern_int_type(
+        @mutable storage,
+        |arena|::IntTypeRow {
+            carrier: |terms|::FIXED,
+            sign: |terms|::UNSIGNED,
+            bits: 64u16
+        }
+    );
+    let u64_sc: u32 = |arena|::symbolic_arena_intern_scalar_type(
+        @mutable storage,
+        |arena|::ScalarTypeRow {
+            kind: |terms|::INTEGER,
+            int_carrier: |terms|::FIXED,
+            int_bits: 64u16,
+            ..
+        }
+    );
+    let v_start: u32 = |arena|::symbolic_arena_intern_scalar_value(@mutable storage, 301u32, u64_sc);
+    let v_len: u32 = |arena|::symbolic_arena_intern_scalar_value(@mutable storage, 302u32, u64_sc);
+    let v_depth: u32 = |arena|::symbolic_arena_intern_scalar_value(@mutable storage, 303u32, u64_sc);
+    let v_ext: u32 = |arena|::symbolic_arena_intern_scalar_value(@mutable storage, 304u32, u64_sc);
+    let v_other: u32 = |arena|::symbolic_arena_intern_scalar_value(@mutable storage, 305u32, u64_sc);
+    let m_u64_max: u32 = |arena|::symbolic_arena_intern_math_literal_inline(@mutable storage, 18446744073709551615u64, false);
+    let m_start: u32 = |arena|::symbolic_arena_intern_math_embed(@mutable storage, v_start);
+    let m_depth: u32 = |arena|::symbolic_arena_intern_math_embed(@mutable storage, v_depth);
+    let m_start_plus_depth: u32 = |arena|::symbolic_arena_intern_math_binary(@mutable storage, |kinds|::MATH_KIND_ADD, m_start, m_depth);
+    let s_ext_sub_start: u32 = |arena|::symbolic_arena_intern_scalar_binary(@mutable storage, |kinds|::SCALAR_KIND_EXACT_SUBTRACT, v_ext, v_start, u64_ty);
+    let s_start_plus_len: u32 = |arena|::symbolic_arena_intern_scalar_binary(@mutable storage, |kinds|::SCALAR_KIND_EXACT_ADD, v_start, v_len, u64_ty);
+    let s_start_plus_depth: u32 = |arena|::symbolic_arena_intern_scalar_binary(@mutable storage, |kinds|::SCALAR_KIND_EXACT_ADD, v_start, v_depth, u64_ty);
+
+    let p_start_le_ext: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_LESS_OR_EQUAL, v_start, v_ext);
+    let p_len_le_rem: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_LESS_OR_EQUAL, v_len, s_ext_sub_start);
+    let p_depth_le_len: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_LESS_OR_EQUAL, v_depth, v_len);
+    let p_depth_lt_len: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_LESS_THAN, v_depth, v_len);
+
+    // 1. `start <= ext && len <= ext - start && depth <= len |- embed(start) + embed(depth) <= U64_MAX`
+    let g_no_ovf: u32 = |arena|::symbolic_arena_intern_math_relation(@mutable storage, |arena|::PROP_NODE_MATH_LESS_OR_EQUAL, m_start_plus_depth, m_u64_max);
+    let pre_le: [u32; 3] = [p_start_le_ext, p_len_le_rem, p_depth_le_len];
+    let pre_no_depth: [u32; 2] = [p_start_le_ext, p_len_le_rem];
+    expect(|splitting|::symbolic_prove_under(@mutable storage, @mutable scratch, @pre_le[..], @none[..], g_no_ovf, full_opts, @cases[..]).proved);
+    // Negative twin: without `depth <= len`, overflow MUST refuse.
+    expect(!|splitting|::symbolic_prove_under(@mutable storage, @mutable scratch, @pre_no_depth[..], @none[..], g_no_ovf, full_opts, @cases[..]).proved);
+
+    // 2. Strict bounds: `depth < len |- start + depth < ext`, while `depth <= len |- start + depth < ext` MUST refuse.
+    let g_in_bounds: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_LESS_THAN, s_start_plus_depth, v_ext);
+    let pre_lt: [u32; 3] = [p_start_le_ext, p_len_le_rem, p_depth_lt_len];
+    expect(|splitting|::symbolic_prove_under(@mutable storage, @mutable scratch, @pre_lt[..], @none[..], g_in_bounds, full_opts, @cases[..]).proved);
+    expect(!|splitting|::symbolic_prove_under(@mutable storage, @mutable scratch, @pre_le[..], @none[..], g_in_bounds, full_opts, @cases[..]).proved);
+
+    // 3. Direct distance nonnegativity (`[104, 111, 112]`): `start <= start + len` holds for unsigned `len`, while `other <= start + len` refuses.
+    let g_window_lo: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_LESS_OR_EQUAL, v_start, s_start_plus_len);
+    let g_window_bad: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_LESS_OR_EQUAL, v_other, s_start_plus_len);
+    expect(|splitting|::symbolic_prove_under(@mutable storage, @mutable scratch, @none[..], @none[..], g_window_lo, full_opts, @cases[..]).proved);
+    expect(!|splitting|::symbolic_prove_under(@mutable storage, @mutable scratch, @none[..], @none[..], g_window_bad, full_opts, @cases[..]).proved);
+
+    // 4. Remainder nonnegativity (`[106_ok[2]]`): `start + len <= ext |- start <= ext`, while `start < ext` refuses.
+    let p_sum_le_ext: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_LESS_OR_EQUAL, s_start_plus_len, v_ext);
+    let g_start_lt_ext: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_LESS_THAN, v_start, v_ext);
+    let pre_sum: [u32; 1] = [p_sum_le_ext];
+    expect(|splitting|::symbolic_prove_under(@mutable storage, @mutable scratch, @pre_sum[..], @none[..], p_start_le_ext, full_opts, @cases[..]).proved);
+    expect(!|splitting|::symbolic_prove_under(@mutable storage, @mutable scratch, @pre_sum[..], @none[..], g_start_lt_ext, full_opts, @cases[..]).proved);
+
+    |splitting|::release_search_scratch(move scratch);
+    |arena|::symbolic_arena_release(move storage);
+}

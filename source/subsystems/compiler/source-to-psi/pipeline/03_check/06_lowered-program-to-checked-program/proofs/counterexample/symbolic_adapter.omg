@@ -237,12 +237,43 @@ machine bit_lower_step(
                                                 }
                                             }
                                         },
-                                        lookup.node.kind == |st|::SCALAR_KIND_VALUE -> {
-                                            let width: u32 = scalar_type_width_128(arena, lookup.node.b);
-                                            match width == 0u32 || node_count >= nodes.length {
+                                        lookup.node.kind == |st|::SCALAR_KIND_VALUE || lookup.node.kind == |st|::SCALAR_KIND_INTEGER_FIELD || lookup.node.kind == |st|::SCALAR_KIND_STRUCTURAL_READ || lookup.node.kind == |st|::SCALAR_KIND_BOOLEAN_FIELD -> {
+                                            let width: u32 = match {
+                                                lookup.node.kind == |st|::SCALAR_KIND_VALUE -> scalar_type_width_128(arena, lookup.node.b),
+                                                lookup.node.kind == |st|::SCALAR_KIND_INTEGER_FIELD -> {
+                                                    let cold: |sa|::ScalarColdLookup = |sa|::symbolic_arena_get_scalar_cold(arena, lookup.node.a);
+                                                    match cold.found {
+                                                        true -> int_type_width_128(arena, cold.row.secondary_id),
+                                                        false -> 0u32
+                                                    }
+                                                },
+                                                lookup.node.kind == |st|::SCALAR_KIND_STRUCTURAL_READ -> {
+                                                    let cold: |sa|::ScalarColdLookup = |sa|::symbolic_arena_get_scalar_cold(arena, lookup.node.a);
+                                                    match cold.found {
+                                                        true -> scalar_type_width_128(arena, cold.row.secondary_id),
+                                                        false -> 0u32
+                                                    }
+                                                },
+                                                _ -> {
+                                                    let cold: |sa|::ScalarColdLookup = |sa|::symbolic_arena_get_scalar_cold(arena, lookup.node.a);
+                                                    match cold.found {
+                                                        true -> 8u32,
+                                                        false -> 0u32
+                                                    }
+                                                }
+                                            };
+                                            let key_ok: bool8 = match lookup.node.kind == |st|::SCALAR_KIND_VALUE {
+                                                true -> lookup.node.a < 2147483648u32,
+                                                false -> frame.term_id < 2147483648u32
+                                            };
+                                            let sym_key: u32 = match lookup.node.kind == |st|::SCALAR_KIND_VALUE {
+                                                true -> lookup.node.a,
+                                                false -> 2147483648u32 | frame.term_id
+                                            };
+                                            match !key_ok || width == 0u32 || node_count >= nodes.length {
                                                 true -> fail,
                                                 false -> {
-                                                    let existing: u64 = find_u32_slot(@value_ids[..], 0u64, value_count, lookup.node.a);
+                                                    let existing: u64 = find_u32_slot(@value_ids[..], 0u64, value_count, sym_key);
                                                     match existing < value_count {
                                                         true -> {
                                                             nodes[node_count] = |known_bits|::BitTermNode128 {
@@ -271,7 +302,7 @@ machine bit_lower_step(
                                                             match value_count < value_ids.length && value_count < values.length {
                                                                 false -> fail,
                                                                 true -> {
-                                                                    value_ids[value_count] = lookup.node.a;
+                                                                    value_ids[value_count] = sym_key;
                                                                     values[value_count] = |known_bits|::kb128_unknown(width);
                                                                     nodes[node_count] = |known_bits|::BitTermNode128 {
                                                                         kind: |known_bits|::TERM_VALUE,

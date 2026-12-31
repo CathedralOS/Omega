@@ -1108,15 +1108,12 @@ public machine resolve_access_policy(
                             let last: |identifiers|::Identifier = |exprs|::expr_path_members_get(expressions, end - 2);
                             let span: |relocation|::SyntaxSpan = last.source_span.span;
                             let name: u32 = |primitives|::intern_identifier(source, @expressions.path_text, last, resolved);
-                            let head_start: u64 = match first > 0 && first - 1 < expressions.path_members.length {
-                                true -> |exprs|::expr_path_members_get(expressions, first - 1).source_span.span.start as u64,
-                                false -> source.length
-                            };
-                            let is_module_qualified: bool8 = path.count == 2 && head_start < source.length && source[head_start] == 124u8;
                             // Support bare (`access Observe`), parameterized (`access IssuedBy<...>`),
-                            // and module-qualified (`access |layout|::IssuedBy<...>`) access policies,
-                            // while keeping non-module multi-segment paths fail-closed.
-                            let direct_selected: u32 = match path.count == 1 || is_module_qualified {
+                            // and module-qualified (`access |layout|::IssuedBy<...>`, normalized as one
+                            // path segment by `parse_path_handle_span`) access policies, keeping misses
+                            // and multi-segment paths strictly fail-closed without falling back to the
+                            // active module when an explicit module qualifier misses.
+                            let selected: u32 = match path.count == 1 {
                                 true ->
                                     |declarations|::resolve_named_path(
                                         resolved,
@@ -1126,29 +1123,6 @@ public machine resolve_access_policy(
                                         |declarations|::PathRole::Conformance
                                     ),
                                 false -> |primitives|::SYMBOL_NONE
-                            };
-                            let selected: u32 = match direct_selected == |primitives|::SYMBOL_NONE && path.count == 1 && span.start < span.end
-                                    && span.end <= source.length && source[span.start as u64] == 124u8 {
-                                true -> {
-                                    let leaf_start: u64 = find_module_leaf(source, (span.start + 1) as u64, span.end as u64);
-                                    match leaf_start < span.end {
-                                        true -> {
-                                            let leaf_name: u32 = |resolved_syntax_side_table|::intern_name(
-                                                @mutable resolved.names,
-                                                @source[leaf_start..span.end as u64]
-                                            );
-                                            |declarations|::resolve_named_path(
-                                                resolved,
-                                                resolved.active_module,
-                                                leaf_name,
-                                                last.source_span.source_id as u64,
-                                                |declarations|::PathRole::Conformance
-                                            )
-                                        },
-                                        false -> |primitives|::SYMBOL_NONE
-                                    }
-                                },
-                                false -> direct_selected
                             };
                             match selected == |primitives|::SYMBOL_NONE {
                                 true ->
@@ -1170,27 +1144,6 @@ public machine resolve_access_policy(
                 _ -> |primitives|::record_refusal(resolved, |primitives|::REFUSAL_INVALID_HANDLE, 0, 0, owner, 0)
             }
     };
-
-    machine find_module_leaf(
-        source: @[u8],
-        position: u64,
-        limit: u64
-    ) -> u64
-        requires position <= limit && limit <= source.length
-        ensures result <= limit
-        terminates by limit - position
-    {
-        let outcome: u64 = match limit >= 3 && position < limit - 2 {
-            true -> {
-                match source[position] == 124u8 && source[position + 1] == 58u8 && source[position + 2] == 58u8 {
-                    true -> position + 3,
-                    false -> find_module_leaf(source, position + 1, limit)
-                }
-            },
-            false -> limit
-        };
-        outcome
-    }
 }
 
 public machine valid_service_application(
