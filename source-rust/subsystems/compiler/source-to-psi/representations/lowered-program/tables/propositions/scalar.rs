@@ -81,19 +81,121 @@ struct FieldReadMeta {
     children: Span,
 }
 
-#[derive(Debug, Default, Clone, Hash)]
+#[derive(Debug, Default, Clone)]
+struct ColdTerms {
+    field_reads: Rows<FieldReadMeta>,
+    paths: Slices<Segment>, // Static field/case/index path segments shared by field and extent terms.
+    reads: Slices<ReadStep>, // Structural read step templates whose `ReadStep::Index` entries consume `children` in order.
+    wide_integers: Rows<bignum::BigInt>,
+}
+
+impl ColdTerms {
+    fn is_body_packed(&self) -> bool {
+        self.field_reads.is_body_packed()
+            && self.paths.is_body_packed()
+            && self.reads.is_body_packed()
+            && self.wide_integers.is_body_packed()
+    }
+
+    fn share_body(&mut self) {
+        self.field_reads.share_body();
+        self.paths.share_body();
+        self.reads.share_body();
+        self.wide_integers.share_body();
+    }
+}
+
+#[derive(Debug, Default, Clone)]
 pub(super) struct Terms {
     rows: Rows<Node>,
     int_types: Rows<IntegerType>,
     scalar_types: Rows<ScalarType>,
     int_values: Rows<IntegerValue>,
-    field_reads: Rows<FieldReadMeta>,
     operators: Rows<Operator>,
-
     children: Slices<TermId>, // Child `TermId`s in operand order (for `StructuralRead`, only the dynamic `Index` operands).
-    paths: Slices<Segment>, // Static field/case/index path segments shared by field and extent terms.
-    reads: Slices<ReadStep>, // Structural read step templates whose `ReadStep::Index` entries consume `children` in order.
-    wide_integers: Rows<bignum::BigInt>,
+    cold: Option<Box<ColdTerms>>,
+}
+
+const _: () = assert!(std::mem::size_of::<Terms>() == 152);
+
+impl std::hash::Hash for Terms {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.rows.hash(state);
+        self.int_types.hash(state);
+        self.scalar_types.hash(state);
+        self.int_values.hash(state);
+        self.operators.hash(state);
+        self.children.hash(state);
+        if let Some(cold) = &self.cold {
+            cold.field_reads.hash(state);
+            cold.paths.hash(state);
+            cold.reads.hash(state);
+            cold.wide_integers.hash(state);
+        } else {
+            0usize.hash(state);
+            0usize.hash(state);
+            0usize.hash(state);
+            0usize.hash(state);
+        }
+    }
+}
+
+impl Terms {
+    pub(super) fn hash_empty<H: std::hash::Hasher>(state: &mut H) {
+        use std::hash::Hash as _;
+        for _ in 0..10 {
+            0usize.hash(state);
+        }
+    }
+
+    #[inline]
+    fn cold_mut(&mut self) -> &mut ColdTerms {
+        self.cold
+            .get_or_insert_with(|| Box::new(ColdTerms::default()))
+    }
+
+    pub fn is_body_packed(&self) -> bool {
+        self.rows.is_body_packed()
+            && self.int_types.is_body_packed()
+            && self.scalar_types.is_body_packed()
+            && self.int_values.is_body_packed()
+            && self.operators.is_body_packed()
+            && self.children.is_body_packed()
+            && self.cold.as_deref().is_none_or(ColdTerms::is_body_packed)
+    }
+
+    pub fn pack_wave(terms_list: &mut [&mut Self]) {
+        if terms_list.iter().all(|terms| terms.is_body_packed()) {
+            return;
+        }
+        Rows::pack_wave(terms_list.iter_mut().map(|terms| &mut terms.rows));
+        Rows::pack_wave(terms_list.iter_mut().map(|terms| &mut terms.int_types));
+        Rows::pack_wave(terms_list.iter_mut().map(|terms| &mut terms.scalar_types));
+        Rows::pack_wave(terms_list.iter_mut().map(|terms| &mut terms.int_values));
+        Rows::pack_wave(terms_list.iter_mut().map(|terms| &mut terms.operators));
+        Slices::pack_wave(terms_list.iter_mut().map(|terms| &mut terms.children));
+        Rows::pack_wave(
+            terms_list
+                .iter_mut()
+                .filter_map(|terms| terms.cold.as_deref_mut().map(|cold| &mut cold.field_reads)),
+        );
+        Slices::pack_wave(
+            terms_list
+                .iter_mut()
+                .filter_map(|terms| terms.cold.as_deref_mut().map(|cold| &mut cold.paths)),
+        );
+        Slices::pack_wave(
+            terms_list
+                .iter_mut()
+                .filter_map(|terms| terms.cold.as_deref_mut().map(|cold| &mut cold.reads)),
+        );
+        Rows::pack_wave(terms_list.iter_mut().filter_map(|terms| {
+            terms
+                .cold
+                .as_deref_mut()
+                .map(|cold| &mut cold.wide_integers)
+        }));
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -129,20 +231,28 @@ macro_rules! row {
         $rows.find(&$value)?
     };
 }
-macro_rules! slice {
-    (insert,$rows:expr,$value:expr) => {
-        $rows.intern($value)
+macro_rules! cold_row {
+    (insert,$tables:ident,$field:ident,$value:expr) => {
+        $tables.cold_mut().$field.intern($value)
     };
-    (probe,$rows:expr,$value:expr) => {
-        $rows.find($value)?
+    (probe,$tables:ident,$field:ident,$value:expr) => {
+        $tables.cold.as_deref()?.$field.find(&$value)?
     };
 }
-macro_rules! wide {
-    (insert,$rows:expr,$value:expr) => {
-        $rows.intern_ref($value)
+macro_rules! cold_slice {
+    (insert,$tables:ident,$field:ident,$value:expr) => {
+        $tables.cold_mut().$field.intern($value)
     };
-    (probe,$rows:expr,$value:expr) => {
-        $rows.find($value)?
+    (probe,$tables:ident,$field:ident,$value:expr) => {
+        $tables.cold.as_deref()?.$field.find($value)?
+    };
+}
+macro_rules! cold_wide {
+    (insert,$tables:ident,$field:ident,$value:expr) => {
+        $tables.cold_mut().$field.intern_ref($value)
+    };
+    (probe,$tables:ident,$field:ident,$value:expr) => {
+        $tables.cold.as_deref()?.$field.find($value)?
     };
 }
 macro_rules! term_forms {
@@ -181,20 +291,20 @@ macro_rules! term_forms {
                             ColdKind::StructuralRead(*version, *root, $path, *scalar_type)
                         }
                         ScalarTerm::BooleanField { version, root, path, width } =>
-                            ColdKind::BooleanField(*version, *root, slice!($mode, $tables.paths, path), *width),
+                            ColdKind::BooleanField(*version, *root, cold_slice!($mode, $tables, paths, path), *width),
                         ScalarTerm::IntegerField { version, root, path, scalar_type } =>
-                            ColdKind::IntegerField(*version, *root, slice!($mode, $tables.paths, path), *scalar_type),
+                            ColdKind::IntegerField(*version, *root, cold_slice!($mode, $tables, paths, path), *scalar_type),
                         ScalarTerm::IeeeFloatField { version, root, path, format } =>
-                            ColdKind::IeeeFloatField(*version, *root, slice!($mode, $tables.paths, path), *format),
+                            ColdKind::IeeeFloatField(*version, *root, cold_slice!($mode, $tables, paths, path), *format),
                         ScalarTerm::ViewExtent { root, path, scalar_type } =>
-                            ColdKind::ViewExtent(*root, slice!($mode, $tables.paths, path), *scalar_type),
+                            ColdKind::ViewExtent(*root, cold_slice!($mode, $tables, paths, path), *scalar_type),
                         ScalarTerm::ByteSequencePredicate { predicate, root, path } =>
-                            ColdKind::ByteSequencePredicate(*predicate, *root, slice!($mode, $tables.paths, path)),
+                            ColdKind::ByteSequencePredicate(*predicate, *root, cold_slice!($mode, $tables, paths, path)),
                         ScalarTerm::WideInteger { scalar_type, value } =>
-                            ColdKind::WideInteger(*scalar_type, wide!($mode, $tables.wide_integers, value)),
+                            ColdKind::WideInteger(*scalar_type, cold_wide!($mode, $tables, wide_integers, value)),
                     };
                     let payload = FieldReadMeta { kind, children: $children };
-                    Node::Cold(row!($mode, $tables.field_reads, payload))
+                    Node::Cold(cold_row!($mode, $tables, field_reads, payload))
                 }
             }};
         }
@@ -254,7 +364,11 @@ term_forms! {
 
 impl Terms {
     fn expand_cold(&self, id: u32, mut children: impl Iterator<Item = ScalarTerm>) -> ScalarTerm {
-        match self.field_reads.get(id).kind {
+        let cold = self
+            .cold
+            .as_deref()
+            .expect("cold terms exist for Node::Cold");
+        match cold.field_reads.get(id).kind {
             ColdKind::Application(application, scalar_type) => ScalarTerm::Application {
                 application,
                 scalar_type,
@@ -272,7 +386,7 @@ impl Terms {
                     version,
                     root,
                     scalar_type,
-                    path: self
+                    path: cold
                         .reads
                         .get(path)
                         .iter()
@@ -292,35 +406,35 @@ impl Terms {
                 width,
                 version,
                 root,
-                path: self.paths.get(span).to_vec(),
+                path: cold.paths.get(span).to_vec(),
             },
             ColdKind::IntegerField(version, root, span, scalar_type) => ScalarTerm::IntegerField {
                 version,
                 root,
-                path: self.paths.get(span).to_vec(),
+                path: cold.paths.get(span).to_vec(),
                 scalar_type,
             },
             ColdKind::IeeeFloatField(version, root, span, format) => ScalarTerm::IeeeFloatField {
                 version,
                 root,
-                path: self.paths.get(span).to_vec(),
+                path: cold.paths.get(span).to_vec(),
                 format,
             },
             ColdKind::ViewExtent(root, span, scalar_type) => ScalarTerm::ViewExtent {
                 root,
-                path: self.paths.get(span).to_vec(),
+                path: cold.paths.get(span).to_vec(),
                 scalar_type,
             },
             ColdKind::ByteSequencePredicate(predicate, root, span) => {
                 ScalarTerm::ByteSequencePredicate {
                     predicate,
                     root,
-                    path: self.paths.get(span).to_vec(),
+                    path: cold.paths.get(span).to_vec(),
                 }
             }
             ColdKind::WideInteger(scalar_type, value) => ScalarTerm::WideInteger {
                 scalar_type,
-                value: Box::new(self.wide_integers.get(value).clone()),
+                value: Box::new(cold.wide_integers.get(value).clone()),
             },
         }
     }
@@ -337,7 +451,7 @@ impl Terms {
             };
             steps.clear();
             steps.extend(path.iter().map(read_step));
-            self.reads.intern(steps)
+            self.cold_mut().reads.intern(steps)
         })
     }
     fn probe(&self, term: &ScalarTerm, children: Span) -> Option<TermId> {
@@ -345,7 +459,9 @@ impl Terms {
             let ScalarTerm::StructuralRead { path, .. } = term else {
                 unreachable!()
             };
-            self.reads
+            self.cold
+                .as_deref()?
+                .reads
                 .find_mapped(path.iter().map(|step| Some(read_step(step))))?
         });
         self.rows.find(&node).map(TermId)
@@ -354,7 +470,14 @@ impl Terms {
     fn operands(&self, node: Node) -> &[TermId] {
         match node {
             Node::Unary(_, span) | Node::Binary(_, span) => self.children.get(span),
-            Node::Cold(id) => self.children.get(self.field_reads.get(id).children),
+            Node::Cold(id) => self.children.get(
+                self.cold
+                    .as_deref()
+                    .expect("cold terms exist for Node::Cold")
+                    .field_reads
+                    .get(id)
+                    .children,
+            ),
             Node::Value(..) | Node::IntLit(..) | Node::BoolLit(_) => &[],
         }
     }
@@ -501,13 +624,11 @@ impl Terms {
         self.int_types.share_body();
         self.scalar_types.share_body();
         self.int_values.share_body();
-        self.field_reads.share_body();
         self.operators.share_body();
-
         self.children.share_body();
-        self.paths.share_body();
-        self.reads.share_body();
-        self.wide_integers.share_body();
+        if let Some(cold) = &mut self.cold {
+            cold.share_body();
+        }
     }
 
     pub fn intern(&mut self, term: &ScalarTerm) -> TermId {

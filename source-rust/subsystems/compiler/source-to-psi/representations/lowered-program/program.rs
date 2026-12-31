@@ -456,8 +456,15 @@ impl MachineSources {
         rehome_program_vec(&mut self.dead_wildcards);
     }
 
+    pub fn is_packed(&self) -> bool {
+        self.blocks.is_packed()
+            && self.operations.is_packed()
+            && self.edges.is_packed()
+            && self.obligations.is_packed()
+    }
+
     pub fn pack_wave(machines: &mut [Self]) {
-        if machines.is_empty() {
+        if machines.is_empty() || machines.iter().all(Self::is_packed) {
             return;
         }
         SourceOriginColumn::pack_wave(machines.iter_mut().map(|machine| &mut machine.blocks));
@@ -1401,26 +1408,8 @@ impl Elaboration {
     /// Stage 05 worker allocator pages can be returned to the OS immediately.
     pub fn pack_for_checking(&mut self) {
         self.tables.pack_for_checking();
-        let empty_sources = std::sync::Arc::new(IdTable::default());
-        let mut shared_sources = arena::FlatFnvMap::default();
-        self.sources
-            .rehome_preserving_sharing(&empty_sources, &mut shared_sources);
-        if let Some(sources) = self.sources.get_mut_if_unique() {
-            const SOURCES_PACK_WAVE: usize = 512;
-            for wave in sources.values_mut().chunks_mut(SOURCES_PACK_WAVE) {
-                MachineSources::pack_wave(wave);
-            }
-        }
-        let empty_names = std::sync::Arc::new(IdTable::default());
-        let mut shared_names = arena::FlatFnvMap::default();
-        self.names
-            .rehome_preserving_sharing(&empty_names, &mut shared_names);
-        if let Some(names) = self.names.get_mut_if_unique() {
-            const NAMES_PACK_WAVE: usize = 512;
-            for wave in names.values_mut().chunks_mut(NAMES_PACK_WAVE) {
-                MachineNames::pack_wave(wave);
-            }
-        }
+        pack_sources_for_checking(&mut self.sources);
+        pack_names_for_checking(&mut self.names);
     }
 
     /// Temporarily exposes prepared provider candidates and isolated witness
@@ -1566,4 +1555,116 @@ pub fn authored_machine_sources<'sources>(
     sources
         .iter()
         .filter(move |(machine, _)| generated.get(*machine) == Some(&false))
+}
+
+fn pack_sources_for_checking(sources: &mut crate::CheckingRows<MachineId, MachineSources>) {
+    const PARALLEL_WAVE: usize = 256;
+    if sources.is_empty() {
+        return;
+    }
+    let empty_sources = std::sync::Arc::new(IdTable::default());
+    let mut shared_sources = arena::FlatFnvMap::default();
+    sources.rehome_preserving_sharing(&empty_sources, &mut shared_sources);
+    drop(shared_sources);
+    if let Some(unique) = sources.get_mut_if_unique() {
+        let slice = unique.values_mut();
+        if slice.len() > PARALLEL_WAVE && worker_budget::current_workers() > 1 {
+            use worker_budget::prelude::*;
+            slice
+                .par_chunks_mut(PARALLEL_WAVE)
+                .for_each(MachineSources::pack_wave);
+        } else {
+            for wave in slice.chunks_mut(PARALLEL_WAVE) {
+                MachineSources::pack_wave(wave);
+            }
+        }
+    }
+}
+
+fn pack_names_for_checking(names: &mut crate::CheckingRows<MachineId, MachineNames>) {
+    const PARALLEL_WAVE: usize = 256;
+    if names.is_empty() {
+        return;
+    }
+    let empty_names = std::sync::Arc::new(IdTable::default());
+    let mut shared_names = arena::FlatFnvMap::default();
+    names.rehome_preserving_sharing(&empty_names, &mut shared_names);
+    drop(shared_names);
+    if let Some(unique) = names.get_mut_if_unique() {
+        let slice = unique.values_mut();
+        if slice.len() > PARALLEL_WAVE && worker_budget::current_workers() > 1 {
+            use worker_budget::prelude::*;
+            slice
+                .par_chunks_mut(PARALLEL_WAVE)
+                .for_each(MachineNames::pack_wave);
+        } else {
+            for wave in slice.chunks_mut(PARALLEL_WAVE) {
+                MachineNames::pack_wave(wave);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod sf2_3_program_tests {
+    use super::*;
+
+    #[test]
+    fn pack_for_checking_parallel_sources_and_names_match_single_worker() {
+        let mut baseline_sources = crate::CheckingRows::<MachineId, MachineSources>::default();
+        let mut baseline_names = crate::CheckingRows::<MachineId, MachineNames>::default();
+        for index in 0..600u64 {
+            let mut sources = MachineSources::default();
+            let span = source_text::SourceSpan {
+                source_id: source_text::SourceId(1),
+                span: source_text::Span {
+                    start: index as usize * 10,
+                    end: index as usize * 10 + 5,
+                },
+            };
+            sources.blocks.push(SourceOrigin::Authored(span));
+            sources
+                .operations
+                .push(SourceOrigin::Unpositioned(Unpositioned::MachineEntry));
+            baseline_sources.push(sources);
+
+            let mut names = MachineNames {
+                machine: Box::from(format!("machine_{index}")),
+                state: Box::from("entry"),
+                ..Default::default()
+            };
+            let binder = names.intern_local_binder("local");
+            names.push_binding(span, binder);
+            baseline_names.push(names);
+        }
+        let mut parallel_sources = baseline_sources.clone();
+        let mut parallel_names = baseline_names.clone();
+
+        worker_budget::ExecutionBudget::with_workers(1)
+            .expect("single worker budget")
+            .run(|| {
+                pack_sources_for_checking(&mut baseline_sources);
+                pack_names_for_checking(&mut baseline_names);
+            });
+        worker_budget::ExecutionBudget::with_workers(16)
+            .expect("sixteen worker budget")
+            .run(|| {
+                pack_sources_for_checking(&mut parallel_sources);
+                pack_names_for_checking(&mut parallel_names);
+            });
+
+        assert_eq!(baseline_sources.len(), 600);
+        assert_eq!(parallel_sources.len(), 600);
+        for (left, right) in baseline_sources.iter().zip(parallel_sources.iter()) {
+            assert_eq!(left.0, right.0);
+            assert!(left.1.is_packed());
+            assert!(right.1.is_packed());
+            assert!(left.1.blocks.iter().eq(right.1.blocks.iter()));
+            assert!(left.1.operations.iter().eq(right.1.operations.iter()));
+        }
+        for (left, right) in baseline_names.iter().zip(parallel_names.iter()) {
+            assert_eq!(left.0, right.0);
+            assert_eq!(left.1, right.1);
+        }
+    }
 }
