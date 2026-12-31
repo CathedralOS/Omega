@@ -1,0 +1,1291 @@
+// Unit tests for `stage06_storage_reads`:
+// - `observations.omg` (`classify_recordable_read`, `read_source`, `record_reads`,
+//   `read_is_current`, `observations_of`, `payloads_unchanged_at`)
+// - `history.omg` (`segment_valid`, `valid_path`, `valid_backing`, `exact`,
+//   `overlaps`, `find_local_overlapping_write_rev`, `query_path`)
+// - `expressions.omg` (`single_activation_leaves`, `expanded_value`, `expand_operands`)
+// - `selectors_and_extents.omg` (`fixed_array_length`, `declared_extent_term`,
+//   `fixed_array_length_equation`, `expand_selector_term`, `index_literal`,
+//   `read_coordinate`, `observation_key`, `captured_read_selector`, `index_segment`,
+//   `indexed_place`, `entry_value_of_selector`)
+// - `machine_storage.omg` (field-path-precise invalidation, `@mutable` call &
+//   mutable-alias invalidation, `old(a.x)` snapshot preservation vs mutation).
+
+use {compiler_foundation}/semantic-records/scalars/scalar_terms.omg as st;
+use {lowered_program_names}/lowered_program_ir.omg as lp_ir;
+use {lowered_program_names}/lowered_types.omg as lp_ty;
+use {lowered_program_names}/proofs/knowledge.omg as lp_know;
+use {lowered_program_names}/proofs/obligations.omg as lp_obl;
+use {lowered_program_names}/proofs/symbolic_arena.omg as sa;
+use {lowered_program_names}/proofs/symbolic_tables.omg as sym_tables;
+use {lowered_program_names}/values/bindings.omg as lp_bind;
+use {lowered_program_names}/values/values.omg as lp_val;
+use {stage06_storage_bindings}/held.omg as sb_held;
+use {stage06_storage_bindings}/substitute.omg as sb_subst;
+use {stage06_storage_bindings}/terms.omg as sb_terms;
+use {stage06_storage_establishment}/declarations.omg as se_decl;
+use {stage06_storage_establishment}/establishment.omg as se_est;
+use {stage06_storage_log}/store_log.omg as s_log;
+use {stage06_storage_reaching}/supply.omg as s_reach;
+use {system}/virtual_memory/dynamic_buffer.omg as db;
+use {system}/virtual_memory/virtual_memory.omg;
+use expressions.omg as sr_expr;
+use flow.omg as sr_flow;
+use history.omg as sr_hist;
+use machine_storage.omg as sr_mach;
+use observations.omg as sr_obs;
+use selectors_and_extents.omg as sr_sel;
+
+public trait StorageReadsTests {
+    machine run()
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap;
+}
+
+machine assert_read(
+    cond: bool8
+)
+    ensures cond
+    reaches none
+    crashes? Trap
+{
+    transition cond {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine push_value_row(
+    tables: @mutable |sym_tables|::WaveCheckTables,
+    scalar_type: u8,
+    origin_kind: u8,
+    primary_id: u64,
+    secondary_id: u64
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let row: |lp_val|::ValueRow = |lp_val|::ValueRow {
+        scalar_type: scalar_type,
+        origin: |lp_val|::ValueOrigin {
+            kind: origin_kind,
+            primary_id: primary_id,
+            secondary_id: secondary_id,
+            after_op: 0u64
+        },
+        is_rigid: false,
+        rigid_param: 0u32
+    };
+    assert_read(|db|::push_in_place::<|lp_val|::ValueRow>(@mutable tables.values, row));
+    |sb_terms|::handle(tables.values.length)
+}
+
+machine register_fixed_array_u64_len4(
+    pool: @mutable |lp_ty|::TypePool
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let next_slot: u64 = (pool.count as u64) +| 1u64;
+    let slot_count: u64 = match next_slot < 20u64 {
+        true -> 20u64,
+        false -> next_slot
+    };
+    assert_read(|lp_ty|::ensure_type_pool_capacity(pool, slot_count));
+    assert_read(|lp_ty|::ensure_type_lengths_capacity(pool, 1u64));
+    let ty_idx: u64 = slot_count - 1u64;
+    set_length_entry(pool, 4u64);
+    set_type_entry(pool, ty_idx, |lp_ty|::TY_KIND_ARRAY, |lp_ty|::TYPE_U64, 1u32);
+    assert_read(slot_count <= 4294967295u64);
+    pool.count = slot_count as u32;
+    pool.length_count = 1u32;
+    slot_count as u32
+
+    machine set_length_entry(
+        p: @mutable |lp_ty|::TypePool,
+        len_val: u64
+    )
+        reaches none
+        crashes? Trap
+    {
+        let lens: @mutable [|lp_ty|::FixedArrayLength] = |db|::as_mut_slice::<|lp_ty|::FixedArrayLength>(@mutable p.lengths);
+        assert_read(lens.length >= 1u64);
+        lens[0u64] = |lp_ty|::FixedArrayLength::Literal { value: len_val };
+    }
+
+    machine set_type_entry(
+        p: @mutable |lp_ty|::TypePool,
+        idx: u64,
+        kind: u8,
+        da: u32,
+        db_val: u32
+    )
+        reaches none
+        crashes? Trap
+    {
+        set_kind(p, idx, kind);
+        set_da(p, idx, da);
+        set_db(p, idx, db_val);
+
+        machine set_kind(
+            pool_m: @mutable |lp_ty|::TypePool,
+            i: u64,
+            k: u8
+        )
+            reaches none
+            crashes? Trap
+        {
+            let s: @mutable [u8] = |lp_ty|::pool_kind_mut_slice(pool_m);
+            assert_read(i < s.length);
+            s[i] = k;
+        }
+
+        machine set_da(
+            pool_m: @mutable |lp_ty|::TypePool,
+            i: u64,
+            v: u32
+        )
+            reaches none
+            crashes? Trap
+        {
+            let s: @mutable [u32] = |lp_ty|::pool_data_a_mut_slice(pool_m);
+            assert_read(i < s.length);
+            s[i] = v;
+        }
+
+        machine set_db(
+            pool_m: @mutable |lp_ty|::TypePool,
+            i: u64,
+            v: u32
+        )
+            reaches none
+            crashes? Trap
+        {
+            let s: @mutable [u32] = |lp_ty|::pool_data_b_mut_slice(pool_m);
+            assert_read(i < s.length);
+            s[i] = v;
+        }
+    }
+}
+
+machine register_mut_ref_u64(
+    pool: @mutable |lp_ty|::TypePool
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let next_slot: u64 = (pool.count as u64) +| 1u64;
+    let slot_count: u64 = match next_slot < 20u64 {
+        true -> 20u64,
+        false -> next_slot
+    };
+    assert_read(|lp_ty|::ensure_type_pool_capacity(pool, slot_count));
+    let ty_idx: u64 = slot_count - 1u64;
+    set_ref_kind(pool, ty_idx);
+    set_ref_da(pool, ty_idx);
+    set_ref_db(pool, ty_idx);
+    assert_read(slot_count <= 4294967295u64);
+    pool.count = slot_count as u32;
+    slot_count as u32
+
+    machine set_ref_kind(
+        pool_m: @mutable |lp_ty|::TypePool,
+        i: u64
+    )
+        reaches none
+        crashes? Trap
+    {
+        let s: @mutable [u8] = |lp_ty|::pool_kind_mut_slice(pool_m);
+        assert_read(i < s.length);
+        s[i] = |lp_ty|::TY_KIND_REFERENCE;
+    }
+
+    machine set_ref_da(
+        pool_m: @mutable |lp_ty|::TypePool,
+        i: u64
+    )
+        reaches none
+        crashes? Trap
+    {
+        let s: @mutable [u32] = |lp_ty|::pool_data_a_mut_slice(pool_m);
+        assert_read(i < s.length);
+        s[i] = |lp_ty|::TYPE_U64;
+    }
+
+    machine set_ref_db(
+        pool_m: @mutable |lp_ty|::TypePool,
+        i: u64
+    )
+        reaches none
+        crashes? Trap
+    {
+        let s: @mutable [u32] = |lp_ty|::pool_data_b_mut_slice(pool_m);
+        assert_read(i < s.length);
+        s[i] = |lp_ty|::REF_ACCESS_MUTABLE;
+    }
+}
+
+// ============================================================================
+// Test 1: `observations.omg` + `history.omg` + `flow.omg`
+// ============================================================================
+
+public machine test_observations_history_and_diamond_field_invalidation_twins()
+    satisfies StorageReadsTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    // 1. `classify_recordable_read` positive & negative twins.
+    assert_read(|sr_obs|::classify_recordable_read(|sr_obs|::ReadSourceInput {
+        has_read_leaf: true,
+        has_indexed_view: false,
+        view_is_store: false,
+        view_is_wide_byte: false,
+        is_provider_referent: false,
+        view_has_provider_origin: false,
+        view_has_nonempty_payload_origins: false
+    }) == |sr_obs|::READ_SRC_PLACE);
+    assert_read(|sr_obs|::classify_recordable_read(|sr_obs|::ReadSourceInput {
+        has_read_leaf: true,
+        has_indexed_view: false,
+        view_is_store: false,
+        view_is_wide_byte: false,
+        is_provider_referent: true,
+        view_has_provider_origin: false,
+        view_has_nonempty_payload_origins: false
+    }) == |sr_obs|::READ_SRC_NONE);
+    assert_read(|sr_obs|::classify_recordable_read(|sr_obs|::ReadSourceInput {
+        has_read_leaf: false,
+        has_indexed_view: true,
+        view_is_store: false,
+        view_is_wide_byte: false,
+        is_provider_referent: false,
+        view_has_provider_origin: false,
+        view_has_nonempty_payload_origins: true
+    }) == |sr_obs|::READ_SRC_VIEW);
+    assert_read(|sr_obs|::classify_recordable_read(|sr_obs|::ReadSourceInput {
+        has_read_leaf: false,
+        has_indexed_view: true,
+        view_is_store: true,
+        view_is_wide_byte: false,
+        is_provider_referent: false,
+        view_has_provider_origin: false,
+        view_has_nonempty_payload_origins: true
+    }) == |sr_obs|::READ_SRC_NONE);
+    assert_read(|sr_obs|::classify_recordable_read(|sr_obs|::ReadSourceInput {
+        has_read_leaf: false,
+        has_indexed_view: true,
+        view_is_store: false,
+        view_is_wide_byte: true,
+        is_provider_referent: false,
+        view_has_provider_origin: false,
+        view_has_nonempty_payload_origins: true
+    }) == |sr_obs|::READ_SRC_NONE);
+    assert_read(|sr_obs|::classify_recordable_read(|sr_obs|::ReadSourceInput {
+        has_read_leaf: false,
+        has_indexed_view: true,
+        view_is_store: false,
+        view_is_wide_byte: false,
+        is_provider_referent: false,
+        view_has_provider_origin: false,
+        view_has_nonempty_payload_origins: false
+    }) == |sr_obs|::READ_SRC_NONE);
+
+    // 2. `history::segment_valid` positive & fail-closed negative twins.
+    assert_read(|sr_hist|::segment_valid(|s_log|::LoggedSegment { kind: |s_log|::LOG_SEG_FIELD, value: 1u64, extra: 0u64 }));
+    assert_read(!|sr_hist|::segment_valid(|s_log|::LoggedSegment { kind: |s_log|::LOG_SEG_FIELD, value: 0u64, extra: 0u64 }));
+    assert_read(|sr_hist|::segment_valid(|s_log|::LoggedSegment { kind: |s_log|::LOG_SEG_FIXED_INDEX, value: 0u64, extra: 0u64 }));
+    assert_read(|sr_hist|::segment_valid(|s_log|::LoggedSegment { kind: |s_log|::LOG_SEG_REFERENT, value: 0u64, extra: 0u64 }));
+    assert_read(!|sr_hist|::segment_valid(|s_log|::LoggedSegment { kind: |s_log|::LOG_SEG_REFERENT, value: 1u64, extra: 0u64 }));
+    assert_read(!|sr_hist|::segment_valid(|s_log|::LoggedSegment { kind: 200u8, value: 0u64, extra: 0u64 }));
+
+    // 3. Build diamond CFG (B1 -> B2, B3 -> B4):
+    //    B1: op1 = OP_LOAD_LOCAL(a), op2 = OP_FIELD_READ(a.x), op3 = OP_FIELD_READ(a.y), op4 = OP_CONST_BOOL -> branch(B2, B3)
+    //    B2: op5 = OP_CONST_UINT(9), op6 = OP_FIELD_WRITE(a.x = 9) -> jump(B4)
+    //    B3: op7 = OP_CONST_UINT(7), op8 = OP_FIELD_WRITE(a.y = 7) -> jump(B4)
+    //    B4: op9 = OP_CONST_UINT(0) -> return
+    match |lp_ir|::lowered_program_create() {
+        |lp_ir|::LoweredProgramCreateOutcome::Failed -> assert_read(false),
+        |lp_ir|::LoweredProgramCreateOutcome::Ok { program as prog_init } ->
+            match |s_reach|::reaching_cfg_create() {
+                |s_reach|::ReachingCfgCreateOutcome::Failed -> {
+                    |lp_ir|::lowered_program_release(move prog_init);
+                    assert_read(false);
+                },
+                |s_reach|::ReachingCfgCreateOutcome::Ok { cfg as cfg_init } ->
+                    match |s_log|::store_log_create() {
+                        |s_log|::StoreLogCreateOutcome::Failed -> {
+                            |s_reach|::reaching_cfg_release(move cfg_init);
+                            |lp_ir|::lowered_program_release(move prog_init);
+                            assert_read(false);
+                        },
+                        |s_log|::StoreLogCreateOutcome::Ok { store_log as log_init } ->
+                            match |sb_subst|::create() {
+                                |sb_subst|::CreateOutcome::Failed -> {
+                                    |s_log|::store_log_release(move log_init);
+                                    |s_reach|::reaching_cfg_release(move cfg_init);
+                                    |lp_ir|::lowered_program_release(move prog_init);
+                                    assert_read(false);
+                                },
+                                |sb_subst|::CreateOutcome::Ok { scratch as sub_init } -> {
+                                    mutable program: |lp_ir|::LoweredProgram = move prog_init;
+                                    mutable cfg: |s_reach|::ReachingCfg = move cfg_init;
+                                    mutable store_log: |s_log|::StoreLog = move log_init;
+                                    mutable scratch: |sb_subst|::Substitute = move sub_init;
+                                    |lp_ir|::init_lowered_program(@mutable program);
+
+                                    let l_a: u32 = |lp_ir|::append_local(@mutable program, 1u32, |lp_ty|::TYPE_U64, true, true);
+                                    let b1: u32 = |lp_ir|::append_block(@mutable program);
+                                    let b2: u32 = |lp_ir|::append_block(@mutable program);
+                                    let b3: u32 = |lp_ir|::append_block(@mutable program);
+                                    let b4: u32 = |lp_ir|::append_block(@mutable program);
+
+                                    |lp_ir|::begin_block_insts(@mutable program, b1);
+                                    let op_load_a: u32 = |lp_ir|::append_inst(@mutable program, b1, |lp_ir|::OP_LOAD_LOCAL, |lp_ty|::TYPE_U64, l_a, 0u32, 0u64);
+                                    let op_read_x: u32 = |lp_ir|::append_inst(
+                                        @mutable program,
+                                        b1,
+                                        |lp_ir|::OP_FIELD_READ,
+                                        |lp_ty|::TYPE_U64,
+                                        op_load_a,
+                                        0u32,
+                                        1u64
+                                    );
+                                    let op_read_y: u32 = |lp_ir|::append_inst(
+                                        @mutable program,
+                                        b1,
+                                        |lp_ir|::OP_FIELD_READ,
+                                        |lp_ty|::TYPE_U64,
+                                        op_load_a,
+                                        0u32,
+                                        2u64
+                                    );
+                                    let op_cond: u32 = |lp_ir|::append_inst(@mutable program, b1, |lp_ir|::OP_CONST_BOOL, |lp_ty|::TYPE_BOOL, 0u32, 0u32, 1u64);
+                                    |lp_ir|::set_block_terminator(@mutable program, b1, |lp_ir|::TERM_BRANCH, op_cond, 0u32, b2, b3);
+
+                                    |lp_ir|::begin_block_insts(@mutable program, b2);
+                                    let op_c9: u32 = |lp_ir|::append_inst(@mutable program, b2, |lp_ir|::OP_CONST_UINT, |lp_ty|::TYPE_U64, 0u32, 0u32, 9u64);
+                                    let op_wx: u32 = |lp_ir|::append_inst(
+                                        @mutable program,
+                                        b2,
+                                        |lp_ir|::OP_FIELD_WRITE,
+                                        |lp_ty|::TYPE_UNIT,
+                                        op_load_a,
+                                        op_c9,
+                                        1u64
+                                    );
+                                    |lp_ir|::set_block_terminator(@mutable program, b2, |lp_ir|::TERM_JUMP, 0u32, 0u32, b4, 0u32);
+
+                                    |lp_ir|::begin_block_insts(@mutable program, b3);
+                                    let op_c7: u32 = |lp_ir|::append_inst(@mutable program, b3, |lp_ir|::OP_CONST_UINT, |lp_ty|::TYPE_U64, 0u32, 0u32, 7u64);
+                                    let op_wy: u32 = |lp_ir|::append_inst(
+                                        @mutable program,
+                                        b3,
+                                        |lp_ir|::OP_FIELD_WRITE,
+                                        |lp_ty|::TYPE_UNIT,
+                                        op_load_a,
+                                        op_c7,
+                                        2u64
+                                    );
+                                    |lp_ir|::set_block_terminator(@mutable program, b3, |lp_ir|::TERM_JUMP, 0u32, 0u32, b4, 0u32);
+
+                                    |lp_ir|::begin_block_insts(@mutable program, b4);
+                                    let _op_end: u32 = |lp_ir|::append_inst(@mutable program, b4, |lp_ir|::OP_CONST_UINT, |lp_ty|::TYPE_U64, 0u32, 0u32, 0u64);
+                                    |lp_ir|::set_block_terminator(@mutable program, b4, |lp_ir|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
+
+                                    _ = |lp_ir|::append_machine(
+                                        @mutable program,
+                                        |lp_ir|::LoweredMachine {
+                                            sym_id: 10u32,
+                                            spec_id: 10u32,
+                                            param_start: 0u32,
+                                            param_count: 1u32,
+                                            return_type: |lp_ty|::TYPE_UNIT,
+                                            entry_block: b1,
+                                            block_start: 0u32,
+                                            block_count: 4u32,
+                                            local_start: 0u32,
+                                            local_count: 1u32,
+                                            assembly_verbatim: false
+                                        }
+                                    );
+
+                                    let empty_cases: [|s_reach|::StructuralCaseEdge; 0] = [];
+                                    assert_read(|s_reach|::reaching_cfg_build_from_lowered_machine(@program, 0u64, @empty_cases[..], @mutable cfg));
+
+                                    // PlaceTable: root a (1), a.x (field 1), a.y (field 2).
+                                    let p_a: u32 = |lp_bind|::place_table_intern_root(@mutable program.wave_tables.places, 1u32);
+                                    let p_ax: u32 = |lp_bind|::place_table_intern_projection(
+                                        @mutable program.wave_tables.places,
+                                        p_a,
+                                        |lp_bind|::PlaceSegment { kind: |lp_bind|::SEG_FIELD, value: 1u64 }
+                                    );
+                                    let p_ay: u32 = |lp_bind|::place_table_intern_projection(
+                                        @mutable program.wave_tables.places,
+                                        p_a,
+                                        |lp_bind|::PlaceSegment { kind: |lp_bind|::SEG_FIELD, value: 2u64 }
+                                    );
+                                    assert_read(p_a != 0u32 && p_ax != 0u32 && p_ay != 0u32);
+
+                                    // Build StoreLog with B2 writing a.x (pos 2) and B3 writing a.y (pos 2).
+                                    let seg_x: [|s_log|::LoggedSegment; 1] = [|s_log|::LoggedSegment { kind: |s_log|::LOG_SEG_FIELD, value: 1u64, extra: 0u64 }];
+                                    let seg_y: [|s_log|::LoggedSegment; 1] = [|s_log|::LoggedSegment { kind: |s_log|::LOG_SEG_FIELD, value: 2u64, extra: 0u64 }];
+                                    let path_x: |s_log|::PlacePathSpan = |s_log|::store_log_push_path(@mutable store_log, 1u64, @seg_x[..]);
+                                    let path_y: |s_log|::PlacePathSpan = |s_log|::store_log_push_path(@mutable store_log, 1u64, @seg_y[..]);
+                                    let path_whole: |s_log|::PlacePathSpan = |s_log|::direct_place_path(1u64);
+                                    assert_read(|s_log|::store_log_push_row(
+                                        @mutable store_log,
+                                        |s_log|::LoggedStore {
+                                            destination: path_x,
+                                            backing: |s_log|::direct_backing(path_x, false),
+                                            block_id: b2,
+                                            block_slot: 1u32,
+                                            position: 2u32,
+                                            operation_id: op_wx,
+                                            stored_kind: |s_log|::STORED_KIND_VALUE,
+                                            mutation_source: |s_log|::MUTATION_NONE,
+                                            mutation_block_id: 0u32,
+                                            mutation_position: 0u32,
+                                            value_or_case_or_erased: op_c9 as u64,
+                                            source_path: |s_log|::empty_place_path()
+                                        }
+                                    ));
+                                    assert_read(|s_log|::store_log_push_row(
+                                        @mutable store_log,
+                                        |s_log|::LoggedStore {
+                                            destination: path_y,
+                                            backing: |s_log|::direct_backing(path_y, false),
+                                            block_id: b3,
+                                            block_slot: 2u32,
+                                            position: 2u32,
+                                            operation_id: op_wy,
+                                            stored_kind: |s_log|::STORED_KIND_VALUE,
+                                            mutation_source: |s_log|::MUTATION_NONE,
+                                            mutation_block_id: 0u32,
+                                            mutation_position: 0u32,
+                                            value_or_case_or_erased: op_c7 as u64,
+                                            source_path: |s_log|::empty_place_path()
+                                        }
+                                    ));
+                                    assert_read(|s_log|::store_log_index_reaching_writes(@mutable store_log, 4u64));
+
+                                    // Verify `history::exact`, `valid_backing`, `overlaps`, `find_local_overlapping_write_rev`, and `query_path`.
+                                    let b_x: |s_log|::BackingSpan = |s_log|::direct_backing(path_x, false);
+                                    let b_y: |s_log|::BackingSpan = |s_log|::direct_backing(path_y, false);
+                                    let b_whole: |s_log|::BackingSpan = |s_log|::direct_backing(path_whole, false);
+                                    assert_read(|sr_hist|::valid_backing(@store_log, b_x));
+                                    assert_read(|sr_hist|::exact(@program.wave_tables.places, @store_log, path_x) == p_ax);
+                                    assert_read(|sr_hist|::exact(@program.wave_tables.places, @store_log, path_y) == p_ay);
+                                    assert_read(|sr_hist|::overlaps(@store_log, b_x, b_whole));
+                                    assert_read(!|sr_hist|::overlaps(@store_log, b_x, b_y));
+                                    let hit_b2_x: |sr_hist|::Hit = |sr_hist|::find_local_overlapping_write_rev(@store_log, 1u64, 2u64, b_x);
+                                    let hit_b2_y: |sr_hist|::Hit = |sr_hist|::find_local_overlapping_write_rev(@store_log, 1u64, 2u64, b_y);
+                                    let hit_b2_whole: |sr_hist|::Hit = |sr_hist|::find_local_overlapping_write_rev(@store_log, 1u64, 2u64, b_whole);
+                                    assert_read(hit_b2_x.valid && hit_b2_x.operation == op_wx && hit_b2_x.position == 2u32);
+                                    assert_read(hit_b2_y.valid && hit_b2_y.operation == 0u32);
+                                    assert_read(hit_b2_whole.valid && hit_b2_whole.operation == op_wx);
+
+                                    let q_mark: u64 = store_log.segments.length;
+                                    let queried_y: |s_log|::BackingSpan = |sr_hist|::query_path(@program.wave_tables.places, @mutable store_log, p_ay);
+                                    assert_read(|sr_hist|::valid_backing(@store_log, queried_y) && !|sr_hist|::overlaps(@store_log, queried_y, b_x));
+                                    |db|::truncate::<|s_log|::LoggedSegment>(@mutable store_log.segments, q_mark);
+
+                                    // Record reads of a.x (val 1) and a.y (val 2) in B1 via `observations::record_reads`.
+                                    let v_rx: u32 = push_value_row(
+                                        @mutable program.wave_tables,
+                                        |lp_val|::SCALAR_TYPE_INTEGER,
+                                        |lp_val|::ORIGIN_OPERATION,
+                                        op_read_x as u64,
+                                        0u64
+                                    );
+                                    let v_ry: u32 = push_value_row(
+                                        @mutable program.wave_tables,
+                                        |lp_val|::SCALAR_TYPE_INTEGER,
+                                        |lp_val|::ORIGIN_OPERATION,
+                                        op_read_y as u64,
+                                        0u64
+                                    );
+                                    let u64_sty: |sa|::ScalarTypeRow = |sb_terms|::unsigned(64u16);
+                                    let t_rx: u32 = |sb_terms|::value(@mutable program.wave_tables.body_props, v_rx, u64_sty);
+                                    let t_ry: u32 = |sb_terms|::value(@mutable program.wave_tables.body_props, v_ry, u64_sty);
+                                    let pt_rx: |sr_flow|::Point = |sr_flow|::point(b1, 2u64);
+                                    let pt_ry: |sr_flow|::Point = |sr_flow|::point(b1, 3u64);
+                                    let pt_b2_end: |sr_flow|::Point = |sr_flow|::point(b2, 2u64);
+                                    let pt_b4_entry: |sr_flow|::Point = |sr_flow|::point(b4, 0u64);
+                                    let defs: [|sr_flow|::Definition; 2] = [
+                                        |sr_flow|::Definition { term: t_rx, knowledge: 0u32, at: pt_rx },
+                                        |sr_flow|::Definition { term: t_ry, knowledge: 0u32, at: pt_ry }
+                                    ];
+                                    let graph: |sr_flow|::Graph = |sr_flow|::Graph { program: @program, cfg: @cfg };
+                                    let empty_prems: [u32; 0] = [];
+                                    let inputs: |sr_flow|::Inputs = |sr_flow|::Inputs {
+                                        graph: graph,
+                                        values: |db|::as_slice::<|lp_val|::ValueRow>(@program.wave_tables.values),
+                                        definitions: @defs[..],
+                                        knowledge: |db|::as_slice::<|lp_val|::KnowledgeRow>(@program.wave_tables.knowledge.rows),
+                                        premises: @empty_prems[..]
+                                    };
+                                    let watched_arr: [|s_log|::BackingSpan; 2] = [b_x, b_y];
+                                    let reads_in: [|sr_obs|::Read; 2] = [
+                                        |sr_obs|::Read {
+                                            at: pt_rx,
+                                            operation: op_read_x,
+                                            value: v_rx,
+                                            exact: p_ax,
+                                            indexed_view: false,
+                                            provider_referent: false,
+                                            provider_origin: false,
+                                            first: 0u64,
+                                            count: 1u64
+                                        },
+                                        |sr_obs|::Read {
+                                            at: pt_ry,
+                                            operation: op_read_y,
+                                            value: v_ry,
+                                            exact: p_ay,
+                                            indexed_view: false,
+                                            provider_referent: false,
+                                            provider_origin: false,
+                                            first: 1u64,
+                                            count: 1u64
+                                        }
+                                    ];
+                                    assert_read(|sr_obs|::read_source(@graph, reads_in[0u64]) == |sr_obs|::READ_SRC_PLACE);
+
+                                    match |db|::allocate::<|sr_obs|::ObservedRead>(0u64) {
+                                        |db|::CreateOutcome::Failed -> assert_read(false),
+                                        |db|::CreateOutcome::Ok { buffer as obs_init } ->
+                                            match |db|::allocate::<|lp_bind|::PlaceSegment>(0u64) {
+                                                |db|::CreateOutcome::Failed -> {
+                                                    |db|::release::<|sr_obs|::ObservedRead>(move obs_init);
+                                                    assert_read(false);
+                                                },
+                                                |db|::CreateOutcome::Ok { buffer as coord_init } -> {
+                                                    mutable obs_rows: |db|::DynamicBuffer<|sr_obs|::ObservedRead> = move obs_init;
+                                                    mutable coords: |db|::DynamicBuffer<|lp_bind|::PlaceSegment> = move coord_init;
+                                                    assert_read(|sr_obs|::record_reads(
+                                                        @program.wave_tables.body_props,
+                                                        @inputs,
+                                                        @program.wave_tables.places,
+                                                        @store_log,
+                                                        @watched_arr[..],
+                                                        @reads_in[..],
+                                                        @mutable obs_rows,
+                                                        @mutable coords,
+                                                        @mutable scratch
+                                                    ));
+                                                    assert_read(obs_rows.length == 2u64);
+                                                    let rows_ro: @[|sr_obs|::ObservedRead] = |db|::as_slice::<|sr_obs|::ObservedRead>(@obs_rows);
+
+                                                    // At end of B2 (which only wrote a.x):
+                                                    // - a.x read is INVALIDATED (`read_is_current == false`)
+                                                    // - a.y read is STILL CURRENT (`read_is_current == true`)
+                                                    // - whole a is INVALIDATED (`payloads_unchanged_at == false`)
+                                                    assert_read(!|sr_obs|::read_is_current(@graph, @store_log, @watched_arr[..], rows_ro[0u64], pt_b2_end));
+                                                    assert_read(|sr_obs|::read_is_current(@graph, @store_log, @watched_arr[..], rows_ro[1u64], pt_b2_end));
+                                                    let w_whole: [|s_log|::BackingSpan; 1] = [b_whole];
+                                                    assert_read(!|sr_obs|::payloads_unchanged_at(
+                                                        @graph,
+                                                        @store_log,
+                                                        @w_whole[..],
+                                                        |sr_flow|::point(b1, 0u64),
+                                                        pt_b2_end
+                                                    ));
+
+                                                    // `observations_of` at end of B2 finds a.y's term and refuses a.x!
+                                                    let recorded: |sr_obs|::Recorded = |sr_obs|::Recorded {
+                                                        journal: @store_log,
+                                                        watched: @watched_arr[..],
+                                                        rows: rows_ro,
+                                                        coordinates: |db|::as_slice::<|lp_bind|::PlaceSegment>(@coords)
+                                                    };
+                                                    assert_read(|sr_obs|::observations_of(
+                                                        @program.wave_tables.body_props,
+                                                        @inputs,
+                                                        @recorded,
+                                                        rows_ro[1u64].key,
+                                                        pt_b2_end,
+                                                        u64_sty
+                                                    ) == t_ry);
+                                                    assert_read(|sr_obs|::observations_of(
+                                                        @program.wave_tables.body_props,
+                                                        @inputs,
+                                                        @recorded,
+                                                        rows_ro[0u64].key,
+                                                        pt_b2_end,
+                                                        u64_sty
+                                                    ) == 0u32);
+
+                                                    // At join B4: B3 wrote a.y and B2 wrote a.x -> NEITHER survives the join!
+                                                    assert_read(!|sr_obs|::read_is_current(@graph, @store_log, @watched_arr[..], rows_ro[0u64], pt_b4_entry));
+                                                    assert_read(!|sr_obs|::read_is_current(@graph, @store_log, @watched_arr[..], rows_ro[1u64], pt_b4_entry));
+
+                                                    |db|::release::<|lp_bind|::PlaceSegment>(move coords);
+                                                    |db|::release::<|sr_obs|::ObservedRead>(move obs_rows);
+                                                }
+                                            }
+                                    };
+
+                                    |sb_subst|::release(move scratch);
+                                    |s_log|::store_log_release(move store_log);
+                                    |s_reach|::reaching_cfg_release(move cfg);
+                                    |lp_ir|::lowered_program_release(move program);
+                                }
+                            }
+                    }
+            }
+    };
+}
+
+// ============================================================================
+// Test 2: `expressions.omg` (`single_activation_leaves`, `expanded_value`,
+//         `expand_operands`)
+// ============================================================================
+
+public machine test_expressions_single_activation_and_expand_operands_twins()
+    satisfies StorageReadsTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |lp_ir|::lowered_program_create() {
+        |lp_ir|::LoweredProgramCreateOutcome::Failed -> assert_read(false),
+        |lp_ir|::LoweredProgramCreateOutcome::Ok { program as prog_init } ->
+            match |s_reach|::reaching_cfg_create() {
+                |s_reach|::ReachingCfgCreateOutcome::Failed -> {
+                    |lp_ir|::lowered_program_release(move prog_init);
+                    assert_read(false);
+                },
+                |s_reach|::ReachingCfgCreateOutcome::Ok { cfg as cfg_init } ->
+                    match |sb_subst|::create() {
+                        |sb_subst|::CreateOutcome::Failed -> {
+                            |s_reach|::reaching_cfg_release(move cfg_init);
+                            |lp_ir|::lowered_program_release(move prog_init);
+                            assert_read(false);
+                        },
+                        |sb_subst|::CreateOutcome::Ok { scratch as sub_init } -> {
+                            mutable program: |lp_ir|::LoweredProgram = move prog_init;
+                            mutable cfg: |s_reach|::ReachingCfg = move cfg_init;
+                            mutable scratch: |sb_subst|::Substitute = move sub_init;
+                            |lp_ir|::init_lowered_program(@mutable program);
+
+                            // B1 (acyclic): op1 = OP_CONST_UINT(2) -> jump(B2)
+                            // B2 (cyclic self-loop): op2 = OP_CONST_UINT(3) -> branch(B2, B3)
+                            // B3 (exit): return
+                            let b1: u32 = |lp_ir|::append_block(@mutable program);
+                            let b2: u32 = |lp_ir|::append_block(@mutable program);
+                            let b3: u32 = |lp_ir|::append_block(@mutable program);
+
+                            |lp_ir|::begin_block_insts(@mutable program, b1);
+                            let op1: u32 = |lp_ir|::append_inst(@mutable program, b1, |lp_ir|::OP_CONST_UINT, |lp_ty|::TYPE_U64, 0u32, 0u32, 2u64);
+                            |lp_ir|::set_block_terminator(@mutable program, b1, |lp_ir|::TERM_JUMP, 0u32, 0u32, b2, 0u32);
+
+                            |lp_ir|::begin_block_insts(@mutable program, b2);
+                            let op2: u32 = |lp_ir|::append_inst(@mutable program, b2, |lp_ir|::OP_CONST_UINT, |lp_ty|::TYPE_U64, 0u32, 0u32, 3u64);
+                            let op_cond: u32 = |lp_ir|::append_inst(@mutable program, b2, |lp_ir|::OP_CONST_BOOL, |lp_ty|::TYPE_BOOL, 0u32, 0u32, 0u64);
+                            |lp_ir|::set_block_terminator(@mutable program, b2, |lp_ir|::TERM_BRANCH, op_cond, 0u32, b2, b3);
+
+                            |lp_ir|::begin_block_insts(@mutable program, b3);
+                            |lp_ir|::set_block_terminator(@mutable program, b3, |lp_ir|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
+
+                            _ = |lp_ir|::append_machine(
+                                @mutable program,
+                                |lp_ir|::LoweredMachine {
+                                    sym_id: 20u32,
+                                    spec_id: 20u32,
+                                    param_start: 0u32,
+                                    param_count: 1u32,
+                                    return_type: |lp_ty|::TYPE_UNIT,
+                                    entry_block: b1,
+                                    block_start: 0u32,
+                                    block_count: 3u32,
+                                    local_start: 0u32,
+                                    local_count: 0u32,
+                                    assembly_verbatim: false
+                                }
+                            );
+
+                            let empty_cases: [|s_reach|::StructuralCaseEdge; 0] = [];
+                            assert_read(|s_reach|::reaching_cfg_build_from_lowered_machine(@program, 0u64, @empty_cases[..], @mutable cfg));
+
+                            // Separate symbolic arena so `@mutable work_arena` is disjoint from `@program` borrowed by `inputs`.
+                            match |sa|::symbolic_arena_create() {
+                                |sa|::SymbolicPropArenaCreateOutcome::Failed -> {
+                                    |sb_subst|::release(move scratch);
+                                    |s_reach|::reaching_cfg_release(move cfg);
+                                    |lp_ir|::lowered_program_release(move program);
+                                    assert_read(false);
+                                },
+                                |sa|::SymbolicPropArenaCreateOutcome::Ok { arena as arena_init } -> {
+                                    mutable work_arena: |sa|::SymbolicPropArena = move arena_init;
+                                    let u64_sty: |sa|::ScalarTypeRow = |sb_terms|::unsigned(64u16);
+                                    let u64_ity: u32 = |sb_terms|::int_id(@mutable work_arena, u64_sty);
+                                    let v_param: u32 = push_value_row(
+                                        @mutable program.wave_tables,
+                                        |lp_val|::SCALAR_TYPE_INTEGER,
+                                        |lp_val|::ORIGIN_MACHINE_PARAMETER,
+                                        0u64,
+                                        0u64
+                                    );
+                                    let v_acyc: u32 = push_value_row(
+                                        @mutable program.wave_tables,
+                                        |lp_val|::SCALAR_TYPE_INTEGER,
+                                        |lp_val|::ORIGIN_OPERATION,
+                                        op1 as u64,
+                                        0u64
+                                    );
+                                    let v_cyc: u32 = push_value_row(
+                                        @mutable program.wave_tables,
+                                        |lp_val|::SCALAR_TYPE_INTEGER,
+                                        |lp_val|::ORIGIN_OPERATION,
+                                        op2 as u64,
+                                        0u64
+                                    );
+
+                                    let t_param: u32 = |sb_terms|::value(@mutable work_arena, v_param, u64_sty);
+                                    let t_acyc: u32 = |sb_terms|::value(@mutable work_arena, v_acyc, u64_sty);
+                                    let t_cyc: u32 = |sb_terms|::value(@mutable work_arena, v_cyc, u64_sty);
+                                    let lit2: u32 = |sb_terms|::literal(@mutable work_arena, u64_sty, 2u64, false);
+                                    let lit1: u32 = |sb_terms|::literal(@mutable work_arena, u64_sty, 1u64, false);
+                                    let param_plus_2: u32 = |sa|::symbolic_arena_intern_scalar_binary(
+                                        @mutable work_arena,
+                                        |st|::SCALAR_KIND_EXACT_ADD,
+                                        t_param,
+                                        lit2,
+                                        u64_ity
+                                    );
+                                    let cyc_plus_1: u32 = |sa|::symbolic_arena_intern_scalar_binary(
+                                        @mutable work_arena,
+                                        |st|::SCALAR_KIND_EXACT_ADD,
+                                        t_cyc,
+                                        lit1,
+                                        u64_ity
+                                    );
+
+                                    // Knowledge row 1: `v_acyc == param + 2` justified by `JUST_OPERATION_SEMANTICS` at op1.
+                                    let eq_acyc: u32 = |sb_terms|::equal(@mutable work_arena, t_acyc, param_plus_2);
+                                    let eq_cyc: u32 = |sb_terms|::equal(@mutable work_arena, t_cyc, cyc_plus_1);
+                                    let empty_prems: [u32; 0] = [];
+                                    let k_acyc: u32 = |lp_know|::knowledge_table_push(
+                                        @mutable program.wave_tables.knowledge,
+                                        eq_acyc,
+                                        |lp_obl|::ProgramPoint {
+                                            kind: |lp_obl|::PT_AFTER_OPERATION,
+                                            primary_id: op1 as u64,
+                                            action_ordinal: 0u32
+                                        },
+                                        |lp_val|::Justification {
+                                            kind: |lp_val|::JUST_OPERATION_SEMANTICS,
+                                            primary_id: op1 as u64,
+                                            clause_or_selected: 0u64,
+                                            holds: true
+                                        },
+                                        @empty_prems[..]
+                                    );
+                                    let k_cyc: u32 = |lp_know|::knowledge_table_push(
+                                        @mutable program.wave_tables.knowledge,
+                                        eq_cyc,
+                                        |lp_obl|::ProgramPoint {
+                                            kind: |lp_obl|::PT_AFTER_OPERATION,
+                                            primary_id: op2 as u64,
+                                            action_ordinal: 0u32
+                                        },
+                                        |lp_val|::Justification {
+                                            kind: |lp_val|::JUST_OPERATION_SEMANTICS,
+                                            primary_id: op2 as u64,
+                                            clause_or_selected: 0u64,
+                                            holds: true
+                                        },
+                                        @empty_prems[..]
+                                    );
+                                    assert_read(k_acyc != 0u32 && k_cyc != 0u32);
+
+                                    let defs: [|sr_flow|::Definition; 3] = [
+                                        |sr_flow|::Definition {
+                                            term: t_param,
+                                            knowledge: 0u32,
+                                            at: |sr_flow|::point(b1, 0u64)
+                                        },
+                                        |sr_flow|::Definition {
+                                            term: t_acyc,
+                                            knowledge: k_acyc,
+                                            at: |sr_flow|::point(b1, 1u64)
+                                        },
+                                        |sr_flow|::Definition {
+                                            term: t_cyc,
+                                            knowledge: k_cyc,
+                                            at: |sr_flow|::point(b2, 1u64)
+                                        }
+                                    ];
+                                    let graph: |sr_flow|::Graph = |sr_flow|::Graph { program: @program, cfg: @cfg };
+                                    let inputs: |sr_flow|::Inputs = |sr_flow|::Inputs {
+                                        graph: graph,
+                                        values: |db|::as_slice::<|lp_val|::ValueRow>(@program.wave_tables.values),
+                                        definitions: @defs[..],
+                                        knowledge: |db|::as_slice::<|lp_val|::KnowledgeRow>(@program.wave_tables.knowledge.rows),
+                                        premises: |db|::as_slice::<u32>(@program.wave_tables.knowledge.premises)
+                                    };
+
+                                    // Positive: `param + 2` has single-activation leaves; `expanded_value(t_acyc)` yields `param + 2`!
+                                    assert_read(|sr_expr|::single_activation_leaves(@work_arena, @inputs, param_plus_2, @mutable scratch));
+                                    assert_read(|sr_expr|::expanded_value(@work_arena, @inputs, t_acyc, @mutable scratch) == param_plus_2);
+
+                                    // Negative: `cyc_plus_1` contains cyclic `t_cyc` -> NOT single-activation, so `expanded_value(t_cyc)` stays `t_cyc`!
+                                    assert_read(!|sr_expr|::single_activation_leaves(@work_arena, @inputs, cyc_plus_1, @mutable scratch));
+                                    assert_read(|sr_expr|::expanded_value(@work_arena, @inputs, t_cyc, @mutable scratch) == t_cyc);
+
+                                    // `expand_operands` rewrites `t_acyc + 1` -> `(param + 2) + 1`.
+                                    let acyc_plus_1: u32 = |sa|::symbolic_arena_intern_scalar_binary(
+                                        @mutable work_arena,
+                                        |st|::SCALAR_KIND_EXACT_ADD,
+                                        t_acyc,
+                                        lit1,
+                                        u64_ity
+                                    );
+                                    let expected_expanded: u32 = |sa|::symbolic_arena_intern_scalar_binary(
+                                        @mutable work_arena,
+                                        |st|::SCALAR_KIND_EXACT_ADD,
+                                        param_plus_2,
+                                        lit1,
+                                        u64_ity
+                                    );
+                                    let got_expanded: u32 = |sr_expr|::expand_operands(@mutable work_arena, @inputs, acyc_plus_1, @mutable scratch);
+                                    assert_read(got_expanded == expected_expanded);
+
+                                    |sa|::symbolic_arena_release(move work_arena);
+                                    |sb_subst|::release(move scratch);
+                                    |s_reach|::reaching_cfg_release(move cfg);
+                                    |lp_ir|::lowered_program_release(move program);
+                                }
+                            };
+                        }
+                    }
+            }
+    };
+}
+
+// ============================================================================
+// Test 3: `selectors_and_extents.omg`
+// ============================================================================
+
+public machine test_selectors_extents_and_indexed_place_twins()
+    satisfies StorageReadsTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |lp_ir|::lowered_program_create() {
+        |lp_ir|::LoweredProgramCreateOutcome::Failed -> assert_read(false),
+        |lp_ir|::LoweredProgramCreateOutcome::Ok { program as prog_init } ->
+            match |s_reach|::reaching_cfg_create() {
+                |s_reach|::ReachingCfgCreateOutcome::Failed -> {
+                    |lp_ir|::lowered_program_release(move prog_init);
+                    assert_read(false);
+                },
+                |s_reach|::ReachingCfgCreateOutcome::Ok { cfg as cfg_init } ->
+                    match |sb_subst|::create() {
+                        |sb_subst|::CreateOutcome::Failed -> {
+                            |s_reach|::reaching_cfg_release(move cfg_init);
+                            |lp_ir|::lowered_program_release(move prog_init);
+                            assert_read(false);
+                        },
+                        |sb_subst|::CreateOutcome::Ok { scratch as sub_init } -> {
+                            mutable program: |lp_ir|::LoweredProgram = move prog_init;
+                            mutable cfg: |s_reach|::ReachingCfg = move cfg_init;
+                            mutable scratch: |sb_subst|::Substitute = move sub_init;
+                            |lp_ir|::init_lowered_program(@mutable program);
+
+                            // Register fixed-array type `[u64; 4]`.
+                            let arr_ty: u32 = register_fixed_array_u64_len4(@mutable program.types.pool);
+                            assert_read(arr_ty != 0u32);
+
+                            let b1: u32 = |lp_ir|::append_block(@mutable program);
+                            |lp_ir|::begin_block_insts(@mutable program, b1);
+                            let op_len: u32 = |lp_ir|::append_inst(@mutable program, b1, |lp_ir|::OP_COLLECTION_LENGTH, |lp_ty|::TYPE_U64, 1u32, 0u32, 0u64);
+                            let op_sel: u32 = |lp_ir|::append_inst(@mutable program, b1, |lp_ir|::OP_FIELD_READ, |lp_ty|::TYPE_U64, 1u32, 0u32, 1u64);
+                            |lp_ir|::set_block_terminator(@mutable program, b1, |lp_ir|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
+
+                            _ = |lp_ir|::append_machine(
+                                @mutable program,
+                                |lp_ir|::LoweredMachine {
+                                    sym_id: 30u32,
+                                    spec_id: 30u32,
+                                    param_start: 0u32,
+                                    param_count: 1u32,
+                                    return_type: |lp_ty|::TYPE_UNIT,
+                                    entry_block: b1,
+                                    block_start: 0u32,
+                                    block_count: 1u32,
+                                    local_start: 0u32,
+                                    local_count: 0u32,
+                                    assembly_verbatim: false
+                                }
+                            );
+                            let empty_cases: [|s_reach|::StructuralCaseEdge; 0] = [];
+                            assert_read(|s_reach|::reaching_cfg_build_from_lowered_machine(@program, 0u64, @empty_cases[..], @mutable cfg));
+
+                            // Intern places BEFORE constructing `inputs` borrowing `@program`, and use separate `work_arena`.
+                            let p_arr: u32 = |lp_bind|::place_table_intern_root(@mutable program.wave_tables.places, 1u32);
+                            let p_elem2: u32 = |lp_bind|::place_table_intern_projection(
+                                @mutable program.wave_tables.places,
+                                p_arr,
+                                |lp_bind|::PlaceSegment { kind: |lp_bind|::SEG_FIXED_INDEX, value: 2u64 }
+                            );
+                            match |sa|::symbolic_arena_create() {
+                                |sa|::SymbolicPropArenaCreateOutcome::Failed -> {
+                                    |sb_subst|::release(move scratch);
+                                    |s_reach|::reaching_cfg_release(move cfg);
+                                    |lp_ir|::lowered_program_release(move program);
+                                    assert_read(false);
+                                },
+                                |sa|::SymbolicPropArenaCreateOutcome::Ok { arena as arena_init } -> {
+                                    mutable work_arena: |sa|::SymbolicPropArena = move arena_init;
+                                    let u64_sty: |sa|::ScalarTypeRow = |sb_terms|::unsigned(64u16);
+                                    let u64_sty_id: u32 = |sa|::symbolic_arena_intern_scalar_type(@mutable work_arena, u64_sty);
+                                    let v_len: u32 = push_value_row(
+                                        @mutable program.wave_tables,
+                                        |lp_val|::SCALAR_TYPE_INTEGER,
+                                        |lp_val|::ORIGIN_OPERATION,
+                                        op_len as u64,
+                                        0u64
+                                    );
+                                    let v_sel: u32 = push_value_row(
+                                        @mutable program.wave_tables,
+                                        |lp_val|::SCALAR_TYPE_INTEGER,
+                                        |lp_val|::ORIGIN_OPERATION,
+                                        op_sel as u64,
+                                        0u64
+                                    );
+                                    let t_len: u32 = |sb_terms|::value(@mutable work_arena, v_len, u64_sty);
+                                    let t_sel: u32 = |sb_terms|::value(@mutable work_arena, v_sel, u64_sty);
+                                    let lit2: u32 = |sb_terms|::literal(@mutable work_arena, u64_sty, 2u64, false);
+                                    let lit4: u32 = |sb_terms|::literal(@mutable work_arena, u64_sty, 4u64, false);
+                                    let lit5: u32 = |sb_terms|::literal(@mutable work_arena, u64_sty, 5u64, false);
+
+                                    let defs: [|sr_flow|::Definition; 2] = [
+                                        |sr_flow|::Definition { term: t_len, knowledge: 0u32, at: |sr_flow|::point(b1, 1u64) },
+                                        |sr_flow|::Definition { term: t_sel, knowledge: 0u32, at: |sr_flow|::point(b1, 2u64) }
+                                    ];
+                                    let graph: |sr_flow|::Graph = |sr_flow|::Graph { program: @program, cfg: @cfg };
+                                    let empty_prems: [u32; 0] = [];
+                                    let inputs: |sr_flow|::Inputs = |sr_flow|::Inputs {
+                                        graph: graph,
+                                        values: |db|::as_slice::<|lp_val|::ValueRow>(@program.wave_tables.values),
+                                        definitions: @defs[..],
+                                        knowledge: |db|::as_slice::<|lp_val|::KnowledgeRow>(@program.wave_tables.knowledge.rows),
+                                        premises: @empty_prems[..]
+                                    };
+
+                                    // 1. `fixed_array_length` & `fixed_array_length_equation`:
+                                    let empty_ext: |sr_sel|::Extent = |sr_sel|::literal_extent(0u32, 0u64);
+                                    let resolved_ext: |sr_sel|::Extent = |sr_sel|::fixed_array_length(
+                                        @work_arena,
+                                        @inputs,
+                                        @program.types.pool,
+                                        arr_ty,
+                                        1u32,
+                                        empty_ext
+                                    );
+                                    assert_read(resolved_ext.array == arr_ty && resolved_ext.reference == 4u64);
+                                    let ext_term: u32 = |sr_sel|::declared_extent_term(@mutable work_arena, resolved_ext);
+                                    assert_read(ext_term == lit4);
+                                    let len_eq: u32 = |sr_sel|::fixed_array_length_equation(
+                                        @mutable work_arena,
+                                        @inputs,
+                                        @program.types.pool,
+                                        arr_ty,
+                                        1u32,
+                                        empty_ext,
+                                        op_len as u64,
+                                        v_len
+                                    );
+                                    let expected_eq: u32 = |sb_terms|::equal(@mutable work_arena, t_len, lit4);
+                                    assert_read(len_eq != 0u32 && len_eq == expected_eq);
+                                    // Negative twin: wrong operation opcode (`op_sel` is OP_FIELD_READ, not OP_COLLECTION_LENGTH) -> 0.
+                                    assert_read(|sr_sel|::fixed_array_length_equation(
+                                        @mutable work_arena,
+                                        @inputs,
+                                        @program.types.pool,
+                                        arr_ty,
+                                        1u32,
+                                        empty_ext,
+                                        op_sel as u64,
+                                        v_sel
+                                    ) == 0u32);
+
+                                    // 2. `index_literal`, `read_coordinate`, `indexed_place` positive & out-of-bounds negative twins:
+                                    let idx_lit2: |sr_sel|::Index = |sr_sel|::index_literal(@mutable work_arena, @inputs, lit2, @mutable scratch);
+                                    assert_read(idx_lit2.literal && idx_lit2.valid && idx_lit2.position == 2u64);
+
+                                    let cells: [|se_est|::Cell; 2] = [
+                                        |se_est|::fixed_array(arr_ty, 4u64),
+                                        |se_est|::cell(|se_est|::SHAPE_SCALAR, 0u32, u64_sty_id)
+                                    ];
+                                    let empty_caps: [|sr_sel|::Capture; 0] = [];
+                                    let empty_wins: [|sr_sel|::Window; 0] = [];
+                                    let proj_ctx: |sr_sel|::Projection = |sr_sel|::Projection {
+                                        inputs: @inputs,
+                                        places: @program.wave_tables.places,
+                                        cells: @cells[..],
+                                        candidates: @empty_caps[..],
+                                        windows: @empty_wins[..],
+                                        at: |sr_flow|::point(b1, 2u64)
+                                    };
+                                    let step_in_bounds: [|sa|::ReadStepRow; 1] = [|sa|::ReadStepRow { proj_kind: |st|::PROJ_INDEX, path_seg_kind: 0u8, payload: 0u64, index_term_id: lit2 }];
+                                    let step_oob: [|sa|::ReadStepRow; 1] = [|sa|::ReadStepRow { proj_kind: |st|::PROJ_INDEX, path_seg_kind: 0u8, payload: 0u64, index_term_id: lit5 }];
+                                    assert_read(|sr_sel|::indexed_place(@mutable work_arena, @proj_ctx, p_arr, @step_in_bounds[..], @mutable scratch) == p_elem2);
+                                    assert_read(|sr_sel|::indexed_place(@mutable work_arena, @proj_ctx, p_arr, @step_oob[..], @mutable scratch) == 0u32);
+
+                                    // 3. `entry_value_of_selector`: unwritten storage returns entry value; written storage fails closed!
+                                    let roots_s: [|se_est|::Root; 1] = [|se_est|::Root { place: 1u64, kind: |se_est|::ROOT_PARAMETER, access: |se_est|::ACCESS_SHARED_BORROW, producer_or_block: 0u64 }];
+                                    let empty_quals: [|se_decl|::Qualification; 0] = [];
+                                    let empty_paths: [|se_est|::PathStep; 0] = [];
+                                    let schema: |se_decl|::Schema = |se_decl|::Schema {
+                                        roots: @roots_s[..],
+                                        cells: @cells[..],
+                                        qualifications: @empty_quals[..],
+                                        paths: @empty_paths[..]
+                                    };
+                                    let unwritten_facts: [|sb_held|::StorageFact; 1] = [|sb_held|::value_write(0u64, p_elem2, v_sel, t_sel)];
+                                    let written_facts: [|sb_held|::StorageFact; 2] = [
+                                        |sb_held|::value_write(0u64, p_elem2, v_sel, t_sel),
+                                        |sb_held|::value_write(1u64, p_elem2, v_len, t_len)
+                                    ];
+                                    let stor_unwritten: |sb_held|::Storage = |sb_held|::Storage {
+                                        places: @program.wave_tables.places,
+                                        facts: @unwritten_facts[..]
+                                    };
+                                    let stor_written: |sb_held|::Storage = |sb_held|::Storage {
+                                        places: @program.wave_tables.places,
+                                        facts: @written_facts[..]
+                                    };
+                                    assert_read(|sr_sel|::entry_value_of_selector(
+                                        @mutable work_arena,
+                                        @inputs,
+                                        @stor_unwritten,
+                                        @schema,
+                                        v_sel,
+                                        op_sel as u64,
+                                        p_elem2
+                                    ) == v_sel);
+                                    assert_read(|sr_sel|::entry_value_of_selector(
+                                        @mutable work_arena,
+                                        @inputs,
+                                        @stor_written,
+                                        @schema,
+                                        v_sel,
+                                        op_sel as u64,
+                                        p_elem2
+                                    ) == 0u32);
+
+                                    |sa|::symbolic_arena_release(move work_arena);
+                                    |sb_subst|::release(move scratch);
+                                    |s_reach|::reaching_cfg_release(move cfg);
+                                    |lp_ir|::lowered_program_release(move program);
+                                }
+                            };
+                        }
+                    }
+            }
+    };
+}
+
+// ============================================================================
+// Test 4: `machine_storage.omg` (field-path precision, `@mutable` call,
+//         mutable-alias deref write, and `old(a.x)` snapshot twins)
+// ============================================================================
+
+public machine test_machine_storage_direct_field_write_twins()
+    satisfies StorageReadsTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    run_context_case(0u8);
+}
+
+public machine test_machine_storage_mut_call_invalidation_twins()
+    satisfies StorageReadsTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    run_context_case(1u8);
+}
+
+public machine test_machine_storage_mut_alias_deref_invalidation_twins()
+    satisfies StorageReadsTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    run_context_case(2u8);
+}
+
+machine run_context_case(
+    mode: u8
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |lp_ir|::lowered_program_create() {
+        |lp_ir|::LoweredProgramCreateOutcome::Failed -> assert_read(false),
+        |lp_ir|::LoweredProgramCreateOutcome::Ok { program as prog_init } ->
+            match |sr_mach|::machine_storage_context_create() {
+                |sr_mach|::MachineStorageContextCreateOutcome::Failed -> {
+                    |lp_ir|::lowered_program_release(move prog_init);
+                    assert_read(false);
+                },
+                |sr_mach|::MachineStorageContextCreateOutcome::Ok { ctx as ctx_init } ->
+                    match |sa|::symbolic_arena_create() {
+                        |sa|::SymbolicPropArenaCreateOutcome::Failed -> {
+                            |sr_mach|::machine_storage_context_release(move ctx_init);
+                            |lp_ir|::lowered_program_release(move prog_init);
+                            assert_read(false);
+                        },
+                        |sa|::SymbolicPropArenaCreateOutcome::Ok { arena as work_init } -> {
+                            mutable program: |lp_ir|::LoweredProgram = move prog_init;
+                            mutable ctx: |sr_mach|::MachineStorageContext = move ctx_init;
+                            mutable work_arena: |sa|::SymbolicPropArena = move work_init;
+                            run_context_case_body(mode, @mutable program, @mutable ctx, @mutable work_arena);
+                            |sa|::symbolic_arena_release(move work_arena);
+                            |sr_mach|::machine_storage_context_release(move ctx);
+                            |lp_ir|::lowered_program_release(move program);
+                        }
+                    }
+            }
+    };
+
+    machine run_context_case_body(
+        m: u8,
+        program: @mutable |lp_ir|::LoweredProgram,
+        ctx: @mutable |sr_mach|::MachineStorageContext,
+        work_arena: @mutable |sa|::SymbolicPropArena
+    )
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        |lp_ir|::init_lowered_program(program);
+
+        // Register `@mutable u64` reference type via type pool.
+        let mut_ref_ty: u32 = register_mut_ref_u64(@mutable program.types.pool);
+        assert_read(mut_ref_ty != 0u32);
+
+        let l_a: u32 = |lp_ir|::append_local(program, 1u32, |lp_ty|::TYPE_U64, true, true);
+        let l_alias: u32 = |lp_ir|::append_local(program, 2u32, mut_ref_ty, false, true);
+        let b1: u32 = |lp_ir|::append_block(program);
+
+        |lp_ir|::begin_block_insts(program, b1);
+        let op_load_a: u32 = |lp_ir|::append_inst(program, b1, |lp_ir|::OP_LOAD_LOCAL, |lp_ty|::TYPE_U64, l_a, 0u32, 0u64);
+        let op_c5: u32 = |lp_ir|::append_inst(program, b1, |lp_ir|::OP_CONST_UINT, |lp_ty|::TYPE_U64, 0u32, 0u32, 5u64);
+        match m {
+            0u8 -> {
+                // `a.x = 5` (field 1)
+                _ = |lp_ir|::append_inst(program, b1, |lp_ir|::OP_FIELD_WRITE, |lp_ty|::TYPE_UNIT, op_load_a, op_c5, 1u64);
+            },
+            1u8 -> {
+                // `call(@mutable a)`
+                let op_bor: u32 = |lp_ir|::append_inst(program, b1, |lp_ir|::OP_BORROW, mut_ref_ty, op_load_a, |lp_ty|::REF_ACCESS_MUTABLE, 0u64);
+                let arg_start: u32 = program.arg_count;
+                _ = |lp_ir|::append_arg(program, op_bor);
+                _ = |lp_ir|::append_inst(program, b1, |lp_ir|::OP_CALL, |lp_ty|::TYPE_UNIT, 99u32, arg_start, 1u64);
+            },
+            _ -> {
+                // `let alias = @mutable a; $alias = 5` (deref store on mutable alias!)
+                let op_bor: u32 = |lp_ir|::append_inst(program, b1, |lp_ir|::OP_BORROW, mut_ref_ty, op_load_a, |lp_ty|::REF_ACCESS_MUTABLE, 0u64);
+                _ = |lp_ir|::append_inst(program, b1, |lp_ir|::OP_STORE_LOCAL, mut_ref_ty, l_alias, op_bor, 0u64);
+                _ = |lp_ir|::append_inst(program, b1, |lp_ir|::OP_STORE_LOCAL, |lp_ty|::TYPE_U64, l_alias, op_c5, 0u64);
+            }
+        };
+        |lp_ir|::set_block_terminator(program, b1, |lp_ir|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
+
+        _ = |lp_ir|::append_machine(
+            program,
+            |lp_ir|::LoweredMachine {
+                sym_id: 40u32,
+                spec_id: 40u32,
+                param_start: 0u32,
+                param_count: 1u32,
+                return_type: |lp_ty|::TYPE_UNIT,
+                entry_block: b1,
+                block_start: 0u32,
+                block_count: 1u32,
+                local_start: 0u32,
+                local_count: 2u32,
+                assembly_verbatim: false
+            }
+        );
+
+        let u64_sty: |sa|::ScalarTypeRow = |sb_terms|::unsigned(64u16);
+        let u64_ity: u32 = |sb_terms|::int_id(work_arena, u64_sty);
+        let lit0: u32 = |sb_terms|::literal(work_arena, u64_sty, 0u64, false);
+        let px: [|sa|::PathSegmentRow; 1] = [|sa|::PathSegmentRow { kind: |st|::PATH_SEG_FIELD, payload: 1u64 }];
+        let py: [|sa|::PathSegmentRow; 1] = [|sa|::PathSegmentRow { kind: |st|::PATH_SEG_FIELD, payload: 2u64 }];
+        let p_whole: [|sa|::PathSegmentRow; 0] = [];
+        let cur_ax: u32 = |sa|::symbolic_arena_intern_scalar_field_or_extent(
+            work_arena,
+            |st|::SCALAR_KIND_INTEGER_FIELD,
+            |st|::PLACE_VERSION_CURRENT,
+            0u8,
+            1u64,
+            u64_ity,
+            @px[..]
+        );
+        let cur_ay: u32 = |sa|::symbolic_arena_intern_scalar_field_or_extent(
+            work_arena,
+            |st|::SCALAR_KIND_INTEGER_FIELD,
+            |st|::PLACE_VERSION_CURRENT,
+            0u8,
+            1u64,
+            u64_ity,
+            @py[..]
+        );
+        let cur_whole: u32 = |sa|::symbolic_arena_intern_scalar_field_or_extent(
+            work_arena,
+            |st|::SCALAR_KIND_INTEGER_FIELD,
+            |st|::PLACE_VERSION_CURRENT,
+            0u8,
+            1u64,
+            u64_ity,
+            @p_whole[..]
+        );
+        let old_ax: u32 = |sa|::symbolic_arena_intern_scalar_field_or_extent(
+            work_arena,
+            |st|::SCALAR_KIND_INTEGER_FIELD,
+            |st|::PLACE_VERSION_ENTRY,
+            0u8,
+            1u64,
+            u64_ity,
+            @px[..]
+        );
+        let prop_ax_gt0: u32 = |sb_terms|::relation(work_arena, |sa|::PROP_NODE_LESS_THAN, lit0, cur_ax);
+        let prop_ay_gt0: u32 = |sb_terms|::relation(work_arena, |sa|::PROP_NODE_LESS_THAN, lit0, cur_ay);
+        let prop_whole_gt0: u32 = |sb_terms|::relation(work_arena, |sa|::PROP_NODE_LESS_THAN, lit0, cur_whole);
+        let prop_old_ax_gt0: u32 = |sb_terms|::relation(work_arena, |sa|::PROP_NODE_LESS_THAN, lit0, old_ax);
+        let prop_old_eq_cur: u32 = |sb_terms|::equal(work_arena, old_ax, cur_ax);
+        assert_read(prop_ax_gt0 != 0u32 && prop_ay_gt0 != 0u32 && prop_whole_gt0 != 0u32 && prop_old_ax_gt0 != 0u32 && prop_old_eq_cur != 0u32);
+
+        let wave_span: |sym_tables|::MachineWaveSpan = |sym_tables|::MachineWaveSpan { machine_id: 1u32, .. };
+        assert_read(|sr_mach|::machine_storage_context_build(@$program, 0u64, wave_span, work_arena, ctx));
+        assert_read(ctx.has_writes);
+        let entry_pt: |sr_flow|::Point = |sr_flow|::point(b1, 0u64);
+        let end_pt: |sr_flow|::Point = |sr_mach|::block_end_point(@$program, @$ctx, 1u32);
+        assert_read(end_pt.block_id == b1 && end_pt.position >= 3u64);
+        // In ALL three modes: `current(a.x)`, whole `current(a)`, and `old(a.x) == current(a.x)` are invalidated,
+        // while frozen `old(a.x) > 0` ALWAYS survives!
+        assert_read(!|sr_mach|::prop_storage_unchanged_at(@$program, @$work_arena, ctx, prop_ax_gt0, entry_pt, end_pt));
+        assert_read(!|sr_mach|::prop_storage_unchanged_at(@$program, @$work_arena, ctx, prop_whole_gt0, entry_pt, end_pt));
+        assert_read(!|sr_mach|::prop_storage_unchanged_at(@$program, @$work_arena, ctx, prop_old_eq_cur, entry_pt, end_pt));
+        assert_read(|sr_mach|::prop_storage_unchanged_at(@$program, @$work_arena, ctx, prop_old_ax_gt0, entry_pt, end_pt));
+        assert_read(|sr_mach|::prop_is_write_invariant_in_machine(@$work_arena, ctx, prop_old_ax_gt0));
+        assert_read(!|sr_mach|::prop_is_write_invariant_in_machine(@$work_arena, ctx, prop_ax_gt0));
+        match m == 0u8 {
+            true -> {
+                // Direct write to `a.x` preserves disjoint sibling `a.y`!
+                assert_read(|sr_mach|::prop_storage_unchanged_at(@$program, @$work_arena, ctx, prop_ay_gt0, entry_pt, end_pt));
+                assert_read(|sr_mach|::prop_is_write_invariant_in_machine(@$work_arena, ctx, prop_ay_gt0));
+            },
+            false -> {
+                // `@mutable a` call or `$alias = ...` write invalidates BOTH `a.x` AND `a.y`!
+                assert_read(!|sr_mach|::prop_storage_unchanged_at(@$program, @$work_arena, ctx, prop_ay_gt0, entry_pt, end_pt));
+                assert_read(!|sr_mach|::prop_is_write_invariant_in_machine(@$work_arena, ctx, prop_ay_gt0));
+            }
+        };
+    }
+}

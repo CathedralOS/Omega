@@ -13,5 +13,10 @@ machine build(
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "system" }), @services[..]);
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../foundation" }));
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../../../../representations/lowered-program" }), @services[..]);
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../storage/places/log" }), @services[..]);
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../storage/places/reaching" }), @services[..]);
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../storage/places/bindings" }), @services[..]);
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../storage/places/reads" }), @services[..]);
     _ = builder.tests.group::<|symbolic_test_mod|::SymbolicJoinsTests::run>();
+    _ = builder.tests.group::<|symbolic_test_mod|::JoinStorageReadsTests::run>();
 }

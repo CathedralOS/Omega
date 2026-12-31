@@ -1,5 +1,6 @@
 use {omega}/build/dependency.omg;
 use {system}/virtual_memory/virtual_memory.omg;
+use reads_test.omg as tests;
 
 machine build(
     builder: @mutable BuildPlan
@@ -14,4 +15,5 @@ machine build(
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../structure" }), @services[..]);
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../reaching" }), @services[..]);
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../log" }), @services[..]);
+    _ = builder.tests.group::<|tests|::StorageReadsTests::run>();
 }

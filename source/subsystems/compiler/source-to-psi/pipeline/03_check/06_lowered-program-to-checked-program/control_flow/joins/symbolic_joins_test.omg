@@ -7,15 +7,24 @@
 
 use {compiler_foundation}/semantic-records/scalars/scalar_terms.omg as st;
 use {lowered_program_names}/control_flow/edges.omg as lp_edges;
+use {lowered_program_names}/lowered_program_ir.omg as lp_ir;
+use {lowered_program_names}/lowered_types.omg as lp_ty;
 use {lowered_program_names}/proofs/obligations.omg as lp_obl;
 use {lowered_program_names}/proofs/symbolic_arena.omg as sa;
 use {lowered_program_names}/proofs/symbolic_tables.omg as sym_tables;
 use {lowered_program_names}/values/values.omg as lp_val;
+use {stage06_storage_reads}/machine_storage.omg as sr_mach;
 use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 use joins.omg as sj;
 
 public trait SymbolicJoinsTests {
+    machine run()
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap;
+}
+
+public trait JoinStorageReadsTests {
     machine run()
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap;
@@ -1904,4 +1913,510 @@ public machine test_joins_nested_compound_anonymous_subterm_congruence_twins()
             |sa|::symbolic_arena_release(move arena);
         }
     };
+}
+
+// ============================================================================
+// Step 3 Storage-Aware Join Positive & Negative Twins (`JoinStorageReadsTests`)
+// ============================================================================
+
+machine register_join_test_mut_ref_u64(
+    pool: @mutable |lp_ty|::TypePool
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let next_slot: u64 = (pool.count as u64) +| 1u64;
+    let slot_count: u64 = match next_slot < 20u64 {
+        true -> 20u64,
+        false -> next_slot
+    };
+    require_ok(|lp_ty|::ensure_type_pool_capacity(pool, slot_count));
+    let ty_idx: u64 = slot_count - 1u64;
+    set_ref_kind(pool, ty_idx);
+    set_ref_da(pool, ty_idx);
+    set_ref_db(pool, ty_idx);
+    require_ok(slot_count <= 4294967295u64);
+    pool.count = slot_count as u32;
+    slot_count as u32
+
+    machine set_ref_kind(
+        pool_m: @mutable |lp_ty|::TypePool,
+        i: u64
+    )
+        reaches none
+        crashes? Trap
+    {
+        let s: @mutable [u8] = |lp_ty|::pool_kind_mut_slice(pool_m);
+        require_ok(i < s.length);
+        s[i] = |lp_ty|::TY_KIND_REFERENCE;
+    }
+
+    machine set_ref_da(
+        pool_m: @mutable |lp_ty|::TypePool,
+        i: u64
+    )
+        reaches none
+        crashes? Trap
+    {
+        let s: @mutable [u32] = |lp_ty|::pool_data_a_mut_slice(pool_m);
+        require_ok(i < s.length);
+        s[i] = |lp_ty|::TYPE_U64;
+    }
+
+    machine set_ref_db(
+        pool_m: @mutable |lp_ty|::TypePool,
+        i: u64
+    )
+        reaches none
+        crashes? Trap
+    {
+        let s: @mutable [u32] = |lp_ty|::pool_data_b_mut_slice(pool_m);
+        require_ok(i < s.length);
+        s[i] = |lp_ty|::REF_ACCESS_MUTABLE;
+    }
+}
+
+// Positive + Negative twins for field-path-precise storage joins:
+// - Diamond where both arms write `a.x`:
+//   - Positive: `current(a.y) > 0` and frozen `old(a.x) > 0` survive across join (both inferred and authored).
+//   - Negative: `current(a.x) > 0`, whole-record `current(a) > 0`, and `old(a.x) == current(a.x)`
+//     are dropped from inference and FAIL CLOSED (`JOIN_ERR_UNPROVED_AUTHORED`) when authored.
+public machine test_join_storage_field_write_preserves_sibling_twins()
+    satisfies JoinStorageReadsTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |lp_ir|::lowered_program_create() {
+        |lp_ir|::LoweredProgramCreateOutcome::Failed -> require_ok(false),
+        |lp_ir|::LoweredProgramCreateOutcome::Ok { program as prog_init } ->
+            match |sa|::symbolic_arena_create() {
+                |sa|::SymbolicPropArenaCreateOutcome::Failed -> {
+                    |lp_ir|::lowered_program_release(move prog_init);
+                    require_ok(false);
+                },
+                |sa|::SymbolicPropArenaCreateOutcome::Ok { arena as arena_init } ->
+                    match |sr_mach|::machine_storage_context_create() {
+                        |sr_mach|::MachineStorageContextCreateOutcome::Failed -> {
+                            |sa|::symbolic_arena_release(move arena_init);
+                            |lp_ir|::lowered_program_release(move prog_init);
+                            require_ok(false);
+                        },
+                        |sr_mach|::MachineStorageContextCreateOutcome::Ok { ctx as ctx_init } ->
+                            match |sj|::dominance_row_index_create() {
+                                |sj|::DominanceRowIndexCreateOutcome::Failed -> {
+                                    |sr_mach|::machine_storage_context_release(move ctx_init);
+                                    |sa|::symbolic_arena_release(move arena_init);
+                                    |lp_ir|::lowered_program_release(move prog_init);
+                                    require_ok(false);
+                                },
+                                |sj|::DominanceRowIndexCreateOutcome::Ok { index as dom_init } ->
+                                    match |sj|::join_plan_create() {
+                                        |sj|::JoinPlanCreateOutcome::Failed -> {
+                                            |sj|::dominance_row_index_release(move dom_init);
+                                            |sr_mach|::machine_storage_context_release(move ctx_init);
+                                            |sa|::symbolic_arena_release(move arena_init);
+                                            |lp_ir|::lowered_program_release(move prog_init);
+                                            require_ok(false);
+                                        },
+                                        |sj|::JoinPlanCreateOutcome::Ok { plan as plan_init } -> {
+                                            mutable program: |lp_ir|::LoweredProgram = move prog_init;
+                                            mutable arena: |sa|::SymbolicPropArena = move arena_init;
+                                            mutable sctx: |sr_mach|::MachineStorageContext = move ctx_init;
+                                            mutable dom_index: |sj|::DominanceRowIndex = move dom_init;
+                                            mutable plan: |sj|::JoinPlan = move plan_init;
+                                            run_diamond_sibling_body(@mutable program, @mutable arena, @mutable sctx, @mutable dom_index, @mutable plan);
+                                            |sj|::join_plan_release(move plan);
+                                            |sj|::dominance_row_index_release(move dom_index);
+                                            |sr_mach|::machine_storage_context_release(move sctx);
+                                            |sa|::symbolic_arena_release(move arena);
+                                            |lp_ir|::lowered_program_release(move program);
+                                        }
+                                    }
+                            }
+                    }
+            }
+    };
+
+    machine run_diamond_sibling_body(
+        program: @mutable |lp_ir|::LoweredProgram,
+        arena: @mutable |sa|::SymbolicPropArena,
+        sctx: @mutable |sr_mach|::MachineStorageContext,
+        dom_index: @mutable |sj|::DominanceRowIndex,
+        plan: @mutable |sj|::JoinPlan
+    )
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        |lp_ir|::init_lowered_program(program);
+        let l_a: u32 = |lp_ir|::append_local(program, 1u32, |lp_ty|::TYPE_U64, true, true);
+        let b1: u32 = |lp_ir|::append_block(program);
+        let b2: u32 = |lp_ir|::append_block(program);
+        let b3: u32 = |lp_ir|::append_block(program);
+        let b4: u32 = |lp_ir|::append_block(program);
+
+        // b1: branch -> b2 / b3
+        |lp_ir|::begin_block_insts(program, b1);
+        let op_cond: u32 = |lp_ir|::append_inst(program, b1, |lp_ir|::OP_CONST_BOOL, |lp_ty|::TYPE_BOOL, 0u32, 0u32, 1u64);
+        |lp_ir|::set_block_terminator(program, b1, |lp_ir|::TERM_BRANCH, op_cond, 0u32, b2, b3);
+
+        // b2: a.x = 5; jump b4
+        |lp_ir|::begin_block_insts(program, b2);
+        let op_la2: u32 = |lp_ir|::append_inst(program, b2, |lp_ir|::OP_LOAD_LOCAL, |lp_ty|::TYPE_U64, l_a, 0u32, 0u64);
+        let op_c5: u32 = |lp_ir|::append_inst(program, b2, |lp_ir|::OP_CONST_UINT, |lp_ty|::TYPE_U64, 0u32, 0u32, 5u64);
+        _ = |lp_ir|::append_inst(program, b2, |lp_ir|::OP_FIELD_WRITE, |lp_ty|::TYPE_UNIT, op_la2, op_c5, 1u64);
+        |lp_ir|::set_block_terminator(program, b2, |lp_ir|::TERM_JUMP, 0u32, 0u32, b4, 0u32);
+
+        // b3: a.x = 7; jump b4
+        |lp_ir|::begin_block_insts(program, b3);
+        let op_la3: u32 = |lp_ir|::append_inst(program, b3, |lp_ir|::OP_LOAD_LOCAL, |lp_ty|::TYPE_U64, l_a, 0u32, 0u64);
+        let op_c7: u32 = |lp_ir|::append_inst(program, b3, |lp_ir|::OP_CONST_UINT, |lp_ty|::TYPE_U64, 0u32, 0u32, 7u64);
+        _ = |lp_ir|::append_inst(program, b3, |lp_ir|::OP_FIELD_WRITE, |lp_ty|::TYPE_UNIT, op_la3, op_c7, 1u64);
+        |lp_ir|::set_block_terminator(program, b3, |lp_ir|::TERM_JUMP, 0u32, 0u32, b4, 0u32);
+
+        // b4: join -> return
+        |lp_ir|::begin_block_insts(program, b4);
+        |lp_ir|::set_block_terminator(program, b4, |lp_ir|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
+
+        _ = |lp_ir|::append_machine(
+            program,
+            |lp_ir|::LoweredMachine {
+                sym_id: 100u32,
+                spec_id: 100u32,
+                param_start: 0u32,
+                param_count: 1u32,
+                return_type: |lp_ty|::TYPE_UNIT,
+                entry_block: b1,
+                block_start: 0u32,
+                block_count: 4u32,
+                local_start: 0u32,
+                local_count: 1u32,
+                assembly_verbatim: false
+            }
+        );
+
+        let u64_ity: u32 = |sa|::symbolic_arena_intern_int_type(
+            arena,
+            |sa|::IntTypeRow {
+                carrier: |lp_val|::INT_CARRIER_FIXED,
+                sign: |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED,
+                bits: 64u16
+            }
+        );
+        let lit10: u32 = |sa|::symbolic_arena_intern_scalar_int(arena, u64_ity, 10u64, false);
+        let px: [|sa|::PathSegmentRow; 1] = [|sa|::PathSegmentRow { kind: |st|::PATH_SEG_FIELD, payload: 1u64 }];
+        let py: [|sa|::PathSegmentRow; 1] = [|sa|::PathSegmentRow { kind: |st|::PATH_SEG_FIELD, payload: 2u64 }];
+        let p_whole: [|sa|::PathSegmentRow; 0] = [];
+        let cur_ax: u32 = |sa|::symbolic_arena_intern_scalar_field_or_extent(
+            arena,
+            |st|::SCALAR_KIND_INTEGER_FIELD,
+            |st|::PLACE_VERSION_CURRENT,
+            0u8,
+            1u64,
+            u64_ity,
+            @px[..]
+        );
+        let cur_ay: u32 = |sa|::symbolic_arena_intern_scalar_field_or_extent(
+            arena,
+            |st|::SCALAR_KIND_INTEGER_FIELD,
+            |st|::PLACE_VERSION_CURRENT,
+            0u8,
+            1u64,
+            u64_ity,
+            @py[..]
+        );
+        let cur_whole: u32 = |sa|::symbolic_arena_intern_scalar_field_or_extent(
+            arena,
+            |st|::SCALAR_KIND_INTEGER_FIELD,
+            |st|::PLACE_VERSION_CURRENT,
+            0u8,
+            1u64,
+            u64_ity,
+            @p_whole[..]
+        );
+        let old_ax: u32 = |sa|::symbolic_arena_intern_scalar_field_or_extent(
+            arena,
+            |st|::SCALAR_KIND_INTEGER_FIELD,
+            |st|::PLACE_VERSION_ENTRY,
+            0u8,
+            1u64,
+            u64_ity,
+            @px[..]
+        );
+
+        let p_ax_gt10: u32 = |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_LESS_THAN, lit10, cur_ax);
+        let p_ay_gt10: u32 = |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_LESS_THAN, lit10, cur_ay);
+        let p_whole_gt10: u32 = |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_LESS_THAN, lit10, cur_whole);
+        let p_old_ax_gt10: u32 = |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_LESS_THAN, lit10, old_ax);
+        let p_old_eq_cur: u32 = |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_EQUAL, old_ax, cur_ax);
+        let truth_id: u32 = |sa|::symbolic_arena_intern_truth(arena);
+        let entry_parts: [u32; 4] = [p_ax_gt10, p_ay_gt10, p_whole_gt10, p_old_ax_gt10];
+        let p_entry_conj: u32 = |sj|::join_intern_conjunction(arena, @entry_parts[..]);
+
+        let wave_span: |sym_tables|::MachineWaveSpan = |sym_tables|::MachineWaveSpan { machine_id: 1u32, .. };
+        require_ok(|sr_mach|::machine_storage_context_build(@$program, 0u64, wave_span, arena, sctx));
+
+        require_ok(|sj|::dominance_row_index_init(dom_index, 4u64));
+        require_ok(|sj|::dominance_row_index_push_block_fact(dom_index, 0u64, p_entry_conj));
+        let idom: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+        let empty_allowed: [u32; 0] = [];
+        let empty_substs: [|sj|::ParamSubstitutionRow; 0] = [];
+
+        require_ok(|sj|::join_plan_add_block(plan, 4u32, false, |sa|::SYMBOLIC_NONE, @empty_allowed[..]));
+        require_ok(|sj|::join_plan_add_arrival(plan, 1u32, 2u32, 4u32, 1u32, @empty_substs[..]));
+        require_ok(|sj|::join_plan_add_arrival(plan, 2u32, 3u32, 4u32, 2u32, @empty_substs[..]));
+
+        // Inferred join preserves `current(a.y) > 10` and `old(a.x) > 10` while dropping `current(a.x) > 10` & `current(a) > 10`.
+        require_ok(|sj|::join_plan_prepare_and_infer_with_storage(@$program, arena, plan, @$dom_index, @idom[..], |sj|::DEFAULT_INFERRED_ATOM_BUDGET, sctx) == |sj|::JOIN_OK);
+        let fp_inf: |sj|::JoinCheckOutcome = |sj|::check_joins_fixed_point_with_storage(@$program, arena, plan, @$dom_index, @idom[..], sctx);
+        require_ok(fp_inf.ok && fp_inf.status == |sj|::JOIN_OK && fp_inf.weakened_steps == 0u32);
+        let inf_lk: |sj|::BlockPredicateLookup = |sj|::block_predicates_get(@plan.predicates, 4u32);
+        require_ok(inf_lk.found && inf_lk.row.predicate_prop_id != truth_id && inf_lk.row.predicate_prop_id != p_ax_gt10);
+
+        // Positive twin: authored `current(a.y) > 10` passes!
+        require_ok(|sj|::block_predicates_record_authored(@mutable plan.predicates, 4u32, p_ay_gt10, 0u32));
+        let fp_ay: |sj|::JoinCheckOutcome = |sj|::check_joins_fixed_point_with_storage(@$program, arena, plan, @$dom_index, @idom[..], sctx);
+        require_ok(fp_ay.ok && fp_ay.status == |sj|::JOIN_OK);
+
+        // Positive twin: authored `old(a.x) > 10` passes!
+        require_ok(|sj|::block_predicates_record_authored(@mutable plan.predicates, 4u32, p_old_ax_gt10, 0u32));
+        let fp_old: |sj|::JoinCheckOutcome = |sj|::check_joins_fixed_point_with_storage(@$program, arena, plan, @$dom_index, @idom[..], sctx);
+        require_ok(fp_old.ok && fp_old.status == |sj|::JOIN_OK);
+
+        // Negative twin 1a: authored `current(a.x) > 10` FAILS CLOSED (writes 5/7 invalidate `> 10`)!
+        require_ok(|sj|::block_predicates_record_authored(@mutable plan.predicates, 4u32, p_ax_gt10, 0u32));
+        let fp_ax: |sj|::JoinCheckOutcome = |sj|::check_joins_fixed_point_with_storage(@$program, arena, plan, @$dom_index, @idom[..], sctx);
+        require_ok(!fp_ax.ok && fp_ax.status == |sj|::JOIN_ERR_UNPROVED_AUTHORED);
+
+        // Negative twin 1b: authored whole-record `current(a) > 10` FAILS CLOSED!
+        require_ok(|sj|::block_predicates_record_authored(@mutable plan.predicates, 4u32, p_whole_gt10, 0u32));
+        let fp_wh: |sj|::JoinCheckOutcome = |sj|::check_joins_fixed_point_with_storage(@$program, arena, plan, @$dom_index, @idom[..], sctx);
+        require_ok(!fp_wh.ok && fp_wh.status == |sj|::JOIN_ERR_UNPROVED_AUTHORED);
+
+        // Negative twin 3: authored `old(a.x) == current(a.x)` FAILS CLOSED!
+        require_ok(|sj|::block_predicates_record_authored(@mutable plan.predicates, 4u32, p_old_eq_cur, 0u32));
+        let fp_eq: |sj|::JoinCheckOutcome = |sj|::check_joins_fixed_point_with_storage(@$program, arena, plan, @$dom_index, @idom[..], sctx);
+        require_ok(!fp_eq.ok && fp_eq.status == |sj|::JOIN_ERR_UNPROVED_AUTHORED);
+    }
+}
+
+// Negative twins for Step 3 joins:
+// - mode 0: Asymmetric join (left writes `a.x`, right writes `a.y`) -> `a.y > 0` MUST NOT carry across join!
+// - mode 1: Right arm calls `@mutable a` -> BOTH `a.x > 0` and `a.y > 0` fail closed on edge 2!
+// - mode 2: Right arm writes through mutable alias `$alias = 5` -> BOTH `a.x > 0` and `a.y > 0` fail closed on edge 2!
+public machine test_join_storage_asymmetric_and_mutable_alias_negative_twins()
+    satisfies JoinStorageReadsTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    run_asym_case(0u8);
+    run_asym_case(1u8);
+    run_asym_case(2u8);
+
+    machine run_asym_case(
+        mode: u8
+    )
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        match |lp_ir|::lowered_program_create() {
+            |lp_ir|::LoweredProgramCreateOutcome::Failed -> require_ok(false),
+            |lp_ir|::LoweredProgramCreateOutcome::Ok { program as prog_init } ->
+                match |sa|::symbolic_arena_create() {
+                    |sa|::SymbolicPropArenaCreateOutcome::Failed -> {
+                        |lp_ir|::lowered_program_release(move prog_init);
+                        require_ok(false);
+                    },
+                    |sa|::SymbolicPropArenaCreateOutcome::Ok { arena as arena_init } ->
+                        match |sr_mach|::machine_storage_context_create() {
+                            |sr_mach|::MachineStorageContextCreateOutcome::Failed -> {
+                                |sa|::symbolic_arena_release(move arena_init);
+                                |lp_ir|::lowered_program_release(move prog_init);
+                                require_ok(false);
+                            },
+                            |sr_mach|::MachineStorageContextCreateOutcome::Ok { ctx as ctx_init } ->
+                                match |sj|::dominance_row_index_create() {
+                                    |sj|::DominanceRowIndexCreateOutcome::Failed -> {
+                                        |sr_mach|::machine_storage_context_release(move ctx_init);
+                                        |sa|::symbolic_arena_release(move arena_init);
+                                        |lp_ir|::lowered_program_release(move prog_init);
+                                        require_ok(false);
+                                    },
+                                    |sj|::DominanceRowIndexCreateOutcome::Ok { index as dom_init } ->
+                                        match |sj|::join_plan_create() {
+                                            |sj|::JoinPlanCreateOutcome::Failed -> {
+                                                |sj|::dominance_row_index_release(move dom_init);
+                                                |sr_mach|::machine_storage_context_release(move ctx_init);
+                                                |sa|::symbolic_arena_release(move arena_init);
+                                                |lp_ir|::lowered_program_release(move prog_init);
+                                                require_ok(false);
+                                            },
+                                            |sj|::JoinPlanCreateOutcome::Ok { plan as plan_init } -> {
+                                                mutable program: |lp_ir|::LoweredProgram = move prog_init;
+                                                mutable arena: |sa|::SymbolicPropArena = move arena_init;
+                                                mutable sctx: |sr_mach|::MachineStorageContext = move ctx_init;
+                                                mutable dom_index: |sj|::DominanceRowIndex = move dom_init;
+                                                mutable plan: |sj|::JoinPlan = move plan_init;
+                                                run_asym_body(mode, @mutable program, @mutable arena, @mutable sctx, @mutable dom_index, @mutable plan);
+                                                |sj|::join_plan_release(move plan);
+                                                |sj|::dominance_row_index_release(move dom_index);
+                                                |sr_mach|::machine_storage_context_release(move sctx);
+                                                |sa|::symbolic_arena_release(move arena);
+                                                |lp_ir|::lowered_program_release(move program);
+                                            }
+                                        }
+                                }
+                        }
+                }
+        };
+    }
+
+    machine run_asym_body(
+        mode: u8,
+        program: @mutable |lp_ir|::LoweredProgram,
+        arena: @mutable |sa|::SymbolicPropArena,
+        sctx: @mutable |sr_mach|::MachineStorageContext,
+        dom_index: @mutable |sj|::DominanceRowIndex,
+        plan: @mutable |sj|::JoinPlan
+    )
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        |lp_ir|::init_lowered_program(program);
+        let mut_ref_ty: u32 = register_join_test_mut_ref_u64(@mutable program.types.pool);
+        let l_a: u32 = |lp_ir|::append_local(program, 1u32, |lp_ty|::TYPE_U64, true, true);
+        let l_alias: u32 = |lp_ir|::append_local(program, 2u32, mut_ref_ty, false, true);
+        let b1: u32 = |lp_ir|::append_block(program);
+        let b2: u32 = |lp_ir|::append_block(program);
+        let b3: u32 = |lp_ir|::append_block(program);
+        let b4: u32 = |lp_ir|::append_block(program);
+
+        // b1: branch -> b2 / b3
+        |lp_ir|::begin_block_insts(program, b1);
+        let op_cond: u32 = |lp_ir|::append_inst(program, b1, |lp_ir|::OP_CONST_BOOL, |lp_ty|::TYPE_BOOL, 0u32, 0u32, 1u64);
+        |lp_ir|::set_block_terminator(program, b1, |lp_ir|::TERM_BRANCH, op_cond, 0u32, b2, b3);
+
+        // b2 (left arm): preserves `a.y` (in mode 0 writes `a.x = 0`; in modes 1/2 clean)
+        |lp_ir|::begin_block_insts(program, b2);
+        match mode == 0u8 {
+            true -> {
+                let op_la2: u32 = |lp_ir|::append_inst(program, b2, |lp_ir|::OP_LOAD_LOCAL, |lp_ty|::TYPE_U64, l_a, 0u32, 0u64);
+                let op_c0: u32 = |lp_ir|::append_inst(program, b2, |lp_ir|::OP_CONST_UINT, |lp_ty|::TYPE_U64, 0u32, 0u32, 0u64);
+                _ = |lp_ir|::append_inst(program, b2, |lp_ir|::OP_FIELD_WRITE, |lp_ty|::TYPE_UNIT, op_la2, op_c0, 1u64);
+            },
+            false -> {}
+        };
+        |lp_ir|::set_block_terminator(program, b2, |lp_ir|::TERM_JUMP, 0u32, 0u32, b4, 0u32);
+
+        // b3 (right arm): invalidates `a.y` via `a.y = 0` (mode 0) OR `@mutable a` call (mode 1) OR `$alias = 0` (mode 2).
+        |lp_ir|::begin_block_insts(program, b3);
+        let op_la3: u32 = |lp_ir|::append_inst(program, b3, |lp_ir|::OP_LOAD_LOCAL, |lp_ty|::TYPE_U64, l_a, 0u32, 0u64);
+        let op_c0_r: u32 = |lp_ir|::append_inst(program, b3, |lp_ir|::OP_CONST_UINT, |lp_ty|::TYPE_U64, 0u32, 0u32, 0u64);
+        match mode {
+            0u8 -> {
+                _ = |lp_ir|::append_inst(program, b3, |lp_ir|::OP_FIELD_WRITE, |lp_ty|::TYPE_UNIT, op_la3, op_c0_r, 2u64);
+            },
+            1u8 -> {
+                let op_bor: u32 = |lp_ir|::append_inst(program, b3, |lp_ir|::OP_BORROW, mut_ref_ty, op_la3, |lp_ty|::REF_ACCESS_MUTABLE, 0u64);
+                let arg_start: u32 = program.arg_count;
+                _ = |lp_ir|::append_arg(program, op_bor);
+                _ = |lp_ir|::append_inst(program, b3, |lp_ir|::OP_CALL, |lp_ty|::TYPE_UNIT, 99u32, arg_start, 1u64);
+            },
+            _ -> {
+                let op_bor: u32 = |lp_ir|::append_inst(program, b3, |lp_ir|::OP_BORROW, mut_ref_ty, op_la3, |lp_ty|::REF_ACCESS_MUTABLE, 0u64);
+                _ = |lp_ir|::append_inst(program, b3, |lp_ir|::OP_STORE_LOCAL, mut_ref_ty, l_alias, op_bor, 0u64);
+                _ = |lp_ir|::append_inst(program, b3, |lp_ir|::OP_STORE_LOCAL, |lp_ty|::TYPE_U64, l_alias, op_c0_r, 0u64);
+            }
+        };
+        |lp_ir|::set_block_terminator(program, b3, |lp_ir|::TERM_JUMP, 0u32, 0u32, b4, 0u32);
+
+        // b4: join -> return
+        |lp_ir|::begin_block_insts(program, b4);
+        |lp_ir|::set_block_terminator(program, b4, |lp_ir|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
+
+        _ = |lp_ir|::append_machine(
+            program,
+            |lp_ir|::LoweredMachine {
+                sym_id: 101u32,
+                spec_id: 101u32,
+                param_start: 0u32,
+                param_count: 1u32,
+                return_type: |lp_ty|::TYPE_UNIT,
+                entry_block: b1,
+                block_start: 0u32,
+                block_count: 4u32,
+                local_start: 0u32,
+                local_count: 2u32,
+                assembly_verbatim: false
+            }
+        );
+
+        let u64_ity: u32 = |sa|::symbolic_arena_intern_int_type(
+            arena,
+            |sa|::IntTypeRow {
+                carrier: |lp_val|::INT_CARRIER_FIXED,
+                sign: |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED,
+                bits: 64u16
+            }
+        );
+        let lit0: u32 = |sa|::symbolic_arena_intern_scalar_int(arena, u64_ity, 0u64, false);
+        let px: [|sa|::PathSegmentRow; 1] = [|sa|::PathSegmentRow { kind: |st|::PATH_SEG_FIELD, payload: 1u64 }];
+        let py: [|sa|::PathSegmentRow; 1] = [|sa|::PathSegmentRow { kind: |st|::PATH_SEG_FIELD, payload: 2u64 }];
+        let cur_ax: u32 = |sa|::symbolic_arena_intern_scalar_field_or_extent(
+            arena,
+            |st|::SCALAR_KIND_INTEGER_FIELD,
+            |st|::PLACE_VERSION_CURRENT,
+            0u8,
+            1u64,
+            u64_ity,
+            @px[..]
+        );
+        let cur_ay: u32 = |sa|::symbolic_arena_intern_scalar_field_or_extent(
+            arena,
+            |st|::SCALAR_KIND_INTEGER_FIELD,
+            |st|::PLACE_VERSION_CURRENT,
+            0u8,
+            1u64,
+            u64_ity,
+            @py[..]
+        );
+        let p_ax_gt0: u32 = |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_LESS_THAN, lit0, cur_ax);
+        let p_ay_gt0: u32 = |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_LESS_THAN, lit0, cur_ay);
+        let truth_id: u32 = |sa|::symbolic_arena_intern_truth(arena);
+
+        let wave_span: |sym_tables|::MachineWaveSpan = |sym_tables|::MachineWaveSpan { machine_id: 1u32, .. };
+        require_ok(|sr_mach|::machine_storage_context_build(@$program, 0u64, wave_span, arena, sctx));
+
+        require_ok(|sj|::dominance_row_index_init(dom_index, 4u64));
+        require_ok(|sj|::dominance_row_index_push_block_fact(dom_index, 0u64, p_ax_gt0));
+        require_ok(|sj|::dominance_row_index_push_block_fact(dom_index, 0u64, p_ay_gt0));
+        let idom: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+        let empty_allowed: [u32; 0] = [];
+        let empty_substs: [|sj|::ParamSubstitutionRow; 0] = [];
+
+        require_ok(|sj|::join_plan_add_block(plan, 4u32, false, |sa|::SYMBOLIC_NONE, @empty_allowed[..]));
+        require_ok(|sj|::join_plan_add_arrival(plan, 1u32, 2u32, 4u32, 1u32, @empty_substs[..]));
+        require_ok(|sj|::join_plan_add_arrival(plan, 2u32, 3u32, 4u32, 2u32, @empty_substs[..]));
+
+        // Inferred join MUST NOT carry unconditional `a.y > 0` or `a.x > 0` across any of the 3 modes!
+        // (In modes 1/2 where right arm invalidates all fields of `a`, join collapses to `Truth`;
+        //  in mode 0 where left keeps `a.y > 0` and right keeps `a.x > 0`, join is a disjunction, not either bare atom.)
+        require_ok(|sj|::join_plan_prepare_and_infer_with_storage(@$program, arena, plan, @$dom_index, @idom[..], |sj|::DEFAULT_INFERRED_ATOM_BUDGET, sctx) == |sj|::JOIN_OK);
+        let inf_lk: |sj|::BlockPredicateLookup = |sj|::block_predicates_get(@plan.predicates, 4u32);
+        require_ok(inf_lk.found && inf_lk.row.predicate_prop_id != p_ay_gt0 && inf_lk.row.predicate_prop_id != p_ax_gt0);
+        require_ok(mode == 0u8 || inf_lk.row.predicate_prop_id == truth_id);
+
+        // Authored `a.y > 0` MUST FAIL CLOSED on right-arm edge 2 in all 3 modes!
+        require_ok(|sj|::block_predicates_record_authored(@mutable plan.predicates, 4u32, p_ay_gt0, 0u32));
+        let fp_ay: |sj|::JoinCheckOutcome = |sj|::check_joins_fixed_point_with_storage(@$program, arena, plan, @$dom_index, @idom[..], sctx);
+        require_ok(!fp_ay.ok && fp_ay.status == |sj|::JOIN_ERR_UNPROVED_AUTHORED && fp_ay.failed_edge_id == 2u32);
+
+        // Authored `a.x > 0` MUST ALSO FAIL CLOSED (edge 1 in mode 0; edge 2 in modes 1 & 2)!
+        require_ok(|sj|::block_predicates_record_authored(@mutable plan.predicates, 4u32, p_ax_gt0, 0u32));
+        let fp_ax: |sj|::JoinCheckOutcome = |sj|::check_joins_fixed_point_with_storage(@$program, arena, plan, @$dom_index, @idom[..], sctx);
+        let expected_ax_edge: u32 = match mode == 0u8 {
+            true -> 1u32,
+            false -> 2u32
+        };
+        require_ok(!fp_ax.ok && fp_ax.status == |sj|::JOIN_ERR_UNPROVED_AUTHORED && fp_ax.failed_edge_id == expected_ax_edge);
+    }
 }
