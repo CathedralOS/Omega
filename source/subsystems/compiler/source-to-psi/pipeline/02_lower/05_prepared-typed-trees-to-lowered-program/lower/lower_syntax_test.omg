@@ -19461,3 +19461,1132 @@ public machine test_closed_requirement_value_arguments_twins()
 
     |support|::release_lower_stack(move tables, move resolved, move typed, move prepared, move parameters, move clauses, move program);
 }
+
+public machine test_disjunctive_guard_fallthrough_preserves_false_operands()
+    satisfies LowerSyntaxTests::run
+    crashes? Trap
+{
+    // Mirrors #30435: 3-operand disjunctive guard `(first || second) || third`
+    // in both a subjectless match and a guarded transition chains all false
+    // edges linearly to fallthrough without collapsing them through a boolean
+    // block parameter, while every true edge short-circuits to the selected arm.
+    let source_text: @[u8] = "probe first second third result";
+    mutable resolved: |resolved_syntax_side_table|::ResolvedSyntaxSideTable = |support|::create_resolved();
+    let probe_symbol: u32 = |support|::declare_machine(@mutable resolved, "probe", 0u32, 0u64, 5u64);
+    let first_param: u32 = |support|::declare_parameter(@mutable resolved, probe_symbol, "first", 0u32, 6u64, 11u64);
+    let second_param: u32 = |support|::declare_parameter(@mutable resolved, probe_symbol, "second", 1u32, 12u64, 18u64);
+    let third_param: u32 = |support|::declare_parameter(@mutable resolved, probe_symbol, "third", 2u32, 19u64, 24u64);
+    let fallback_param: u32 = |support|::declare_parameter(@mutable resolved, probe_symbol, "result", 3u32, 25u64, 31u64);
+
+    mutable typed: |typed_syntax_side_table|::TypedSyntaxSideTable = |support|::create_typed();
+    let fn_param_start: u32 = typed.pool.args_count;
+    |support|::require_ok(|typed_syntax_side_table|::append_type_arg(@mutable typed.pool, |typed_syntax_side_table|::TYPE_BOOL));
+    |support|::require_ok(|typed_syntax_side_table|::append_type_arg(@mutable typed.pool, |typed_syntax_side_table|::TYPE_BOOL));
+    |support|::require_ok(|typed_syntax_side_table|::append_type_arg(@mutable typed.pool, |typed_syntax_side_table|::TYPE_BOOL));
+    |support|::require_ok(|typed_syntax_side_table|::append_type_arg(@mutable typed.pool, |typed_syntax_side_table|::TYPE_U64));
+    let function_type: u32 = |support|::intern_machine_type(@mutable typed, fn_param_start, 4u32, |typed_syntax_side_table|::TYPE_U64);
+    |support|::require_ok(function_type != 0u32 && probe_symbol > 0u32 && first_param > 0u32 && second_param > 0u32 && third_param > 0u32 && fallback_param > 0u32);
+    |typed_syntax_side_table|::sym_types_set(@mutable typed, (probe_symbol - 1u32) as u64, function_type);
+    |typed_syntax_side_table|::sym_types_set(@mutable typed, (first_param - 1u32) as u64, |typed_syntax_side_table|::TYPE_BOOL);
+    |typed_syntax_side_table|::sym_types_set(@mutable typed, (second_param - 1u32) as u64, |typed_syntax_side_table|::TYPE_BOOL);
+    |typed_syntax_side_table|::sym_types_set(@mutable typed, (third_param - 1u32) as u64, |typed_syntax_side_table|::TYPE_BOOL);
+    |typed_syntax_side_table|::sym_types_set(@mutable typed, (fallback_param - 1u32) as u64, |typed_syntax_side_table|::TYPE_U64);
+
+    mutable prepared: |prepared_syntax_side_table|::PreparedSyntaxSideTable = |support|::create_prepared();
+    let probe_spec: u32 = |prepared_syntax_side_table|::register_monomorphic_spec(@mutable prepared, probe_symbol, 0u32, false);
+    |support|::require_ok(probe_spec != |prepared_syntax_side_table|::SPEC_NONE);
+
+    mutable tables: |syntax_trees|::SyntaxTreeTables = |support|::create_tables();
+    mutable parameters: |machine_declarations|::ParameterPage = |support|::create_parameters();
+    mutable clauses: |machine_declarations|::ClausePage = |support|::create_clauses();
+    |machine_declarations|::param_items_set(@mutable parameters, 0u64, |machine_declarations|::StateParameterNode { .. });
+    |machine_declarations|::param_items_set(@mutable parameters, 1u64, |machine_declarations|::StateParameterNode { .. });
+    |machine_declarations|::param_items_set(@mutable parameters, 2u64, |machine_declarations|::StateParameterNode { .. });
+    |machine_declarations|::param_items_set(@mutable parameters, 3u64, |machine_declarations|::StateParameterNode { .. });
+    parameters.used = 4u32;
+
+    // Expressions:
+    // 0: first, 1: second, 2: third, 3: fallback, 4: integer 0
+    // 5: first || second, 6: (first || second) || third
+    // 7: match { (first || second) || third -> 0, _ -> fallback }
+    |support|::set_empty_name_node(@mutable tables.expressions, 0u64);
+    |support|::set_empty_name_node(@mutable tables.expressions, 1u64);
+    |support|::set_empty_name_node(@mutable tables.expressions, 2u64);
+    |support|::set_empty_name_node(@mutable tables.expressions, 3u64);
+    |expression_values|::expr_integer_expressions_set(
+        @mutable tables.expressions,
+        0u64,
+        |expression_values|::TableIntegerExpression {
+            value: |numbers|::IntegerLiteral { magnitude: 0u64, .. },
+            digits: |relocation|::SyntaxSpan { .. },
+            ..
+        }
+    );
+    |expression_values|::expr_nodes_set(@mutable tables.expressions, 4u64, |expression_values|::ExpressionNode::Integer { slot: 0u32 });
+    |expression_values|::expr_nodes_set(
+        @mutable tables.expressions,
+        5u64,
+        |expression_values|::ExpressionNode::Binary {
+            expression: |expression_values|::TableBinaryExpression {
+                left: |support|::make_handle(0u64),
+                right: |support|::make_handle(1u64),
+                operator: |expression_values|::BinaryOperator::Or,
+                ..
+            }
+        }
+    );
+    |expression_values|::expr_nodes_set(
+        @mutable tables.expressions,
+        6u64,
+        |expression_values|::ExpressionNode::Binary {
+            expression: |expression_values|::TableBinaryExpression {
+                left: |support|::make_handle(5u64),
+                right: |support|::make_handle(2u64),
+                operator: |expression_values|::BinaryOperator::Or,
+                ..
+            }
+        }
+    );
+    |expression_values|::expr_arms_set(
+        @mutable tables.expressions,
+        0u64,
+        |expression_values|::TableMatchArm {
+            patterns: |relocation|::PageHandleSpan { .. },
+            guard: |support|::make_handle(6u64),
+            value: |support|::make_handle(4u64),
+            source_span: |relocation|::SyntaxSourceSpan { .. }
+        }
+    );
+    |expression_values|::expr_arms_set(
+        @mutable tables.expressions,
+        1u64,
+        |expression_values|::TableMatchArm {
+            patterns: |relocation|::PageHandleSpan { .. },
+            guard: |relocation|::PageHandle { .. },
+            value: |support|::make_handle(3u64),
+            source_span: |relocation|::SyntaxSourceSpan { .. }
+        }
+    );
+    |expression_values|::expr_nodes_set(
+        @mutable tables.expressions,
+        7u64,
+        |expression_values|::ExpressionNode::Match {
+            value: |expression_values|::TableMatchExpression {
+                subjects: |relocation|::PageHandleSpan { .. },
+                arms: |support|::make_span(0u64, 2u64)
+            }
+        }
+    );
+    tables.expressions.count = 8u64;
+    tables.expressions.arm_count = 2u32;
+    |resolved_syntax_side_table|::expr_syms_set(@mutable resolved, 0u64, first_param);
+    |resolved_syntax_side_table|::expr_syms_set(@mutable resolved, 1u64, second_param);
+    |resolved_syntax_side_table|::expr_syms_set(@mutable resolved, 2u64, third_param);
+    |resolved_syntax_side_table|::expr_syms_set(@mutable resolved, 3u64, fallback_param);
+    |typed_syntax_side_table|::expr_types_set(@mutable typed, 0u64, |typed_syntax_side_table|::TYPE_BOOL);
+    |typed_syntax_side_table|::expr_types_set(@mutable typed, 1u64, |typed_syntax_side_table|::TYPE_BOOL);
+    |typed_syntax_side_table|::expr_types_set(@mutable typed, 2u64, |typed_syntax_side_table|::TYPE_BOOL);
+    |typed_syntax_side_table|::expr_types_set(@mutable typed, 3u64, |typed_syntax_side_table|::TYPE_U64);
+    |typed_syntax_side_table|::expr_types_set(@mutable typed, 4u64, |typed_syntax_side_table|::TYPE_U64);
+    |prepared_syntax_side_table|::expr_const_set(@mutable prepared, 4u64, |prepared_syntax_side_table|::const_uint(0u64));
+    |typed_syntax_side_table|::expr_types_set(@mutable typed, 5u64, |typed_syntax_side_table|::TYPE_BOOL);
+    |typed_syntax_side_table|::expr_types_set(@mutable typed, 6u64, |typed_syntax_side_table|::TYPE_BOOL);
+    |typed_syntax_side_table|::expr_types_set(@mutable typed, 7u64, |typed_syntax_side_table|::TYPE_U64);
+
+    // Positive 1: subjectless match expression lowers 3 chained TERM_BRANCHes with zero boolean OP_BLOCK_PARAMs.
+    |control_flow|::stmt_statements_set(
+        @mutable tables.statements,
+        0u64,
+        |control_flow|::StatementNode::Expression { expression: |support|::make_handle(7u64) }
+    );
+    |control_flow|::stmt_handles_set(@mutable tables.statements, 0u64, |support|::make_handle(0u64));
+    tables.statements.count = 1u32;
+    tables.statements.handle_count = 1u32;
+    let match_decl: |machine_declarations|::Machine = |machine_declarations|::Machine {
+        parameters: |support|::make_span(0u64, 4u64),
+        statements: |support|::make_span(0u64, 1u64),
+        ..
+    };
+    mutable match_program: |lowered_program|::LoweredProgram = |support|::create_program();
+    |support|::lower_machine_direct(source_text, @tables, @resolved, @typed, @prepared, @parameters, @clauses, match_decl, probe_symbol, @mutable match_program);
+    |support|::require_ok(|syntax_lowerer|::is_ok(@match_program));
+    assert_three_way_disjunction_chain(@match_program);
+    |lowered_program|::lowered_program_release(move match_program);
+
+    // Positive 2: guarded `StatementNode::Transition { guard: When { condition: (first || second) || third } }`
+    // lowers the exact same 3-way false-operand chain to fallthrough with zero boolean OP_BLOCK_PARAMs.
+    |control_flow|::stmt_targets_set(@mutable tables.statements, 0u64, |control_flow|::TransitionTargetNode::Value { expression: |support|::make_handle(4u64) });
+    tables.statements.target_count = 1u32;
+    |control_flow|::stmt_transitions_set(
+        @mutable tables.statements,
+        0u64,
+        |control_flow|::TableTransition {
+            guard: |control_flow|::TransitionGuardNode::When { condition: |support|::make_handle(6u64) },
+            target: |support|::make_handle(0u64),
+            exit: |control_flow|::TransitionExit::Ordinary,
+            ..
+        }
+    );
+    tables.statements.transition_count = 1u32;
+    |control_flow|::stmt_statements_set(@mutable tables.statements, 0u64, |control_flow|::StatementNode::Transition { slot: 0u32 });
+    |control_flow|::stmt_statements_set(
+        @mutable tables.statements,
+        1u64,
+        |control_flow|::StatementNode::Expression { expression: |support|::make_handle(3u64) }
+    );
+    |control_flow|::stmt_handles_set(@mutable tables.statements, 0u64, |support|::make_handle(0u64));
+    |control_flow|::stmt_handles_set(@mutable tables.statements, 1u64, |support|::make_handle(1u64));
+    tables.statements.count = 2u32;
+    tables.statements.handle_count = 2u32;
+    let trans_decl: |machine_declarations|::Machine = |machine_declarations|::Machine {
+        parameters: |support|::make_span(0u64, 4u64),
+        statements: |support|::make_span(0u64, 2u64),
+        ..
+    };
+    mutable trans_program: |lowered_program|::LoweredProgram = |support|::create_program();
+    |support|::lower_machine_direct(source_text, @tables, @resolved, @typed, @prepared, @parameters, @clauses, trans_decl, probe_symbol, @mutable trans_program);
+    |support|::require_ok(|syntax_lowerer|::is_ok(@trans_program));
+    assert_three_way_disjunction_chain(@trans_program);
+    |lowered_program|::lowered_program_release(move trans_program);
+
+    // Fail-closed negative twin: invalid condition handle inside guarded Transition refuses cleanly.
+    |control_flow|::stmt_transitions_set(
+        @mutable tables.statements,
+        0u64,
+        |control_flow|::TableTransition {
+            guard: |control_flow|::TransitionGuardNode::When {
+                condition: |relocation|::PageHandle { arena_index: 99u32, generation: 1u32 }
+            },
+            target: |support|::make_handle(0u64),
+            exit: |control_flow|::TransitionExit::Ordinary,
+            ..
+        }
+    );
+    mutable bad_program: |lowered_program|::LoweredProgram = |support|::create_program();
+    |support|::lower_machine_direct(source_text, @tables, @resolved, @typed, @prepared, @parameters, @clauses, trans_decl, probe_symbol, @mutable bad_program);
+    |support|::require_ok(!|syntax_lowerer|::is_ok(@bad_program) && bad_program.refusal.kind == |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE);
+
+    |support|::release_lower_stack(move tables, move resolved, move typed, move prepared, move parameters, move clauses, move bad_program);
+
+    machine count_bool_block_params(
+        program: @|lowered_program|::LoweredProgram,
+        inst_index: u64,
+        inst_limit: u64,
+        accumulator: u64
+    ) -> u64
+        requires inst_index <= inst_limit
+        terminates by inst_limit - inst_index
+    {
+        let outcome: u64 = match inst_index == inst_limit || inst_index >= program.insts.length {
+            true -> accumulator,
+            false -> {
+                let row: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, inst_index);
+                let next_count: u64 = match row.op == |lowered_program|::OP_BLOCK_PARAM && row.type_id == |typed_syntax_side_table|::TYPE_BOOL {
+                    true -> accumulator +| 1u64,
+                    false -> accumulator
+                };
+                count_bool_block_params(program, inst_index + 1u64, inst_limit, next_count)
+            }
+        };
+        outcome
+    }
+
+    machine assert_three_way_disjunction_chain(
+        program: @|lowered_program|::LoweredProgram
+    )
+        crashes? Trap
+    {
+        // Zero boolean OP_BLOCK_PARAM joins: each disjunct branches directly.
+        |support|::require_ok(count_bool_block_params(program, 0u64, program.inst_count as u64, 0u64) == 0u64);
+        // Entry block (1) branches on `first`: true -> selected, false -> right_second.
+        |support|::require_ok(program.block_count >= 5u32 && (program.block_count as u64) <= program.blocks.length);
+        let entry_block: |lowered_program|::LoweredBlock = |lowered_program|::blocks_at(program, 0u64);
+        |support|::require_ok(entry_block.terminator_kind == |lowered_program|::TERM_BRANCH);
+        let selected_target: u32 = entry_block.term_target_true;
+        let second_block_id: u32 = entry_block.term_target_false;
+        |support|::require_ok(selected_target > 0u32 && second_block_id > 0u32 && second_block_id <= program.block_count);
+        let second_block: |lowered_program|::LoweredBlock = |lowered_program|::blocks_at(program, (second_block_id - 1u32) as u64);
+        |support|::require_ok(second_block.terminator_kind == |lowered_program|::TERM_BRANCH && second_block.term_target_true == selected_target);
+        let third_block_id: u32 = second_block.term_target_false;
+        |support|::require_ok(third_block_id > 0u32 && third_block_id <= program.block_count && third_block_id != second_block_id);
+        let third_block: |lowered_program|::LoweredBlock = |lowered_program|::blocks_at(program, (third_block_id - 1u32) as u64);
+        |support|::require_ok(third_block.terminator_kind == |lowered_program|::TERM_BRANCH && third_block.term_target_true == selected_target);
+        let fallthrough_id: u32 = third_block.term_target_false;
+        |support|::require_ok(fallthrough_id > 0u32 && fallthrough_id <= program.block_count && fallthrough_id != selected_target);
+    }
+}
+
+public machine test_type_guarded_visitor_arms_after_runtime_arm_twins()
+    satisfies LowerSyntaxTests::run
+    crashes? Trap
+{
+    // Mirrors #30466 (final-expression & guarded transition reflection expansion),
+    // #30438 (transparent record alias normalization + static type-guarded visitor
+    // arms after runtime arms), and #30479 (generic active sum visitation).
+    mutable resolved: |resolved_syntax_side_table|::ResolvedSyntaxSideTable = |support|::create_resolved();
+    mutable typed: |typed_syntax_side_table|::TypedSyntaxSideTable = |support|::create_typed();
+    mutable prepared: |prepared_syntax_side_table|::PreparedSyntaxSideTable = |support|::create_prepared();
+    mutable tables: |syntax_trees|::SyntaxTreeTables = |support|::create_tables();
+    mutable parameters: |machine_declarations|::ParameterPage = |support|::create_parameters();
+    mutable clauses: |machine_declarations|::ClausePage = |support|::create_clauses();
+
+    // --- Part A: Type-guarded visitor arms after earlier runtime arms (#30438) ---
+    // `visit<Kind>(flag: bool8) -> u64`:
+    //   match { flag -> 5, Kind == bool8 -> <bool_arm>, _ -> <u64_arm> }
+    // Placing an intentionally unlowerable expression on the inactive arm proves
+    // Stage 05 skips the dead arm before lowering it in each specialization.
+    let visit_sym: u32 = |support|::declare_machine(@mutable resolved, "visit", 0u32, 0u64, 5u64);
+    let flag_sym: u32 = |support|::declare_parameter(@mutable resolved, visit_sym, "flag", 0u32, 6u64, 10u64);
+    let kind_param_sym: u32 = |support|::declare_named_symbol(
+        @mutable resolved,
+        |resolved_syntax_side_table|::KIND_GENERIC_PARAM,
+        visit_sym,
+        "Kind",
+        false,
+        0u32,
+        11u64,
+        15u64
+    );
+    let u64_sym: u32 = |support|::declare_named_symbol(
+        @mutable resolved,
+        |resolved_syntax_side_table|::KIND_BUILTIN_TYPE,
+        0u32,
+        "u64",
+        true,
+        0u32,
+        16u64,
+        19u64
+    );
+    let bool8_sym: u32 = |support|::declare_named_symbol(
+        @mutable resolved,
+        |resolved_syntax_side_table|::KIND_BUILTIN_TYPE,
+        0u32,
+        "bool8",
+        true,
+        0u32,
+        20u64,
+        25u64
+    );
+    |support|::require_ok(visit_sym > 0u32 && flag_sym > 0u32 && kind_param_sym > 0u32 && u64_sym > 0u32 && bool8_sym > 0u32);
+    |resolved_syntax_side_table|::type_parameters_set(@mutable resolved, (visit_sym - 1u32) as u64, |support|::make_span(0u64, 1u64));
+
+    let kind_ty: u32 = |typed_syntax_side_table|::intern_type(@mutable typed.pool, |typed_syntax_side_table|::TY_KIND_GENERIC_PARAM, kind_param_sym, 0u32, 0u32);
+    let bool8_ty: u32 = |typed_syntax_side_table|::TYPE_BOOL;
+    let visit_param_start: u32 = typed.pool.args_count;
+    |support|::require_ok(|typed_syntax_side_table|::append_type_arg(@mutable typed.pool, bool8_ty));
+    let visit_sig: u32 = |support|::intern_machine_type(@mutable typed, visit_param_start, 1u32, |typed_syntax_side_table|::TYPE_U64);
+    |support|::require_ok(kind_ty != 0u32 && bool8_ty != 0u32 && visit_sig != 0u32);
+    |typed_syntax_side_table|::sym_types_set(@mutable typed, (visit_sym - 1u32) as u64, visit_sig);
+    |typed_syntax_side_table|::sym_types_set(@mutable typed, (flag_sym - 1u32) as u64, bool8_ty);
+    |typed_syntax_side_table|::sym_types_set(@mutable typed, (kind_param_sym - 1u32) as u64, kind_ty);
+    |typed_syntax_side_table|::sym_types_set(@mutable typed, (u64_sym - 1u32) as u64, |typed_syntax_side_table|::TYPE_U64);
+    |typed_syntax_side_table|::sym_types_set(@mutable typed, (bool8_sym - 1u32) as u64, bool8_ty);
+
+    |machine_declarations|::param_items_set(@mutable parameters, 0u64, |machine_declarations|::StateParameterNode { .. });
+    parameters.used = 1u32;
+
+    // Expressions:
+    // 0: flag, 1: 5u64, 2: Kind, 3: bool8, 4: Kind == bool8,
+    // 5: 77u64 (or unsupported node when testing skip), 6: 99u64 (or unsupported), 7: match
+    |support|::set_empty_name_node(@mutable tables.expressions, 0u64);
+    |support|::set_empty_name_node(@mutable tables.expressions, 2u64);
+    |support|::set_empty_name_node(@mutable tables.expressions, 3u64);
+    |expression_values|::expr_integer_expressions_set(
+        @mutable tables.expressions,
+        0u64,
+        |expression_values|::TableIntegerExpression {
+            value: |numbers|::IntegerLiteral { magnitude: 5u64, .. },
+            digits: |relocation|::SyntaxSpan { .. },
+            ..
+        }
+    );
+    |expression_values|::expr_integer_expressions_set(
+        @mutable tables.expressions,
+        1u64,
+        |expression_values|::TableIntegerExpression {
+            value: |numbers|::IntegerLiteral { magnitude: 77u64, .. },
+            digits: |relocation|::SyntaxSpan { .. },
+            ..
+        }
+    );
+    |expression_values|::expr_integer_expressions_set(
+        @mutable tables.expressions,
+        2u64,
+        |expression_values|::TableIntegerExpression {
+            value: |numbers|::IntegerLiteral { magnitude: 99u64, .. },
+            digits: |relocation|::SyntaxSpan { .. },
+            ..
+        }
+    );
+    |expression_values|::expr_nodes_set(@mutable tables.expressions, 1u64, |expression_values|::ExpressionNode::Integer { slot: 0u32 });
+    |expression_values|::expr_nodes_set(
+        @mutable tables.expressions,
+        4u64,
+        |expression_values|::ExpressionNode::Binary {
+            expression: |expression_values|::TableBinaryExpression {
+                left: |support|::make_handle(2u64),
+                right: |support|::make_handle(3u64),
+                operator: |expression_values|::BinaryOperator::Equal,
+                ..
+            }
+        }
+    );
+    // For Kind == u64 specialization: place an unlowerable `UndeterminedNaN` on arm 1 (the `Kind == bool8` arm)
+    // and valid `99u64` on arm 2 (`_`), proving arm 1 is never lowered when `Kind == u64`.
+    |expression_values|::expr_nodes_set(@mutable tables.expressions, 5u64, |expression_values|::ExpressionNode::Name { .. });
+    |expression_values|::expr_nodes_set(@mutable tables.expressions, 6u64, |expression_values|::ExpressionNode::Integer { slot: 2u32 });
+    |expression_values|::expr_arms_set(
+        @mutable tables.expressions,
+        0u64,
+        |expression_values|::TableMatchArm {
+            patterns: |relocation|::PageHandleSpan { .. },
+            guard: |support|::make_handle(0u64),
+            value: |support|::make_handle(1u64),
+            source_span: |relocation|::SyntaxSourceSpan { .. }
+        }
+    );
+    |expression_values|::expr_arms_set(
+        @mutable tables.expressions,
+        1u64,
+        |expression_values|::TableMatchArm {
+            patterns: |relocation|::PageHandleSpan { .. },
+            guard: |support|::make_handle(4u64),
+            value: |support|::make_handle(5u64),
+            source_span: |relocation|::SyntaxSourceSpan { .. }
+        }
+    );
+    |expression_values|::expr_arms_set(
+        @mutable tables.expressions,
+        2u64,
+        |expression_values|::TableMatchArm {
+            patterns: |relocation|::PageHandleSpan { .. },
+            guard: |relocation|::PageHandle { .. },
+            value: |support|::make_handle(6u64),
+            source_span: |relocation|::SyntaxSourceSpan { .. }
+        }
+    );
+    |expression_values|::expr_nodes_set(
+        @mutable tables.expressions,
+        7u64,
+        |expression_values|::ExpressionNode::Match {
+            value: |expression_values|::TableMatchExpression {
+                subjects: |relocation|::PageHandleSpan { .. },
+                arms: |support|::make_span(0u64, 3u64)
+            }
+        }
+    );
+    tables.expressions.count = 8u64;
+    tables.expressions.arm_count = 3u32;
+    |resolved_syntax_side_table|::expr_syms_set(@mutable resolved, 0u64, flag_sym);
+    |resolved_syntax_side_table|::expr_syms_set(@mutable resolved, 2u64, kind_param_sym);
+    |resolved_syntax_side_table|::expr_syms_set(@mutable resolved, 3u64, bool8_sym);
+    |typed_syntax_side_table|::expr_types_set(@mutable typed, 0u64, bool8_ty);
+    |typed_syntax_side_table|::expr_types_set(@mutable typed, 1u64, |typed_syntax_side_table|::TYPE_U64);
+    |typed_syntax_side_table|::expr_types_set(@mutable typed, 2u64, kind_ty);
+    |typed_syntax_side_table|::expr_types_set(@mutable typed, 3u64, |typed_syntax_side_table|::TYPE_NONE);
+    |typed_syntax_side_table|::expr_types_set(@mutable typed, 4u64, bool8_ty);
+    |typed_syntax_side_table|::expr_types_set(@mutable typed, 5u64, |typed_syntax_side_table|::TYPE_U64);
+    |typed_syntax_side_table|::expr_types_set(@mutable typed, 6u64, |typed_syntax_side_table|::TYPE_U64);
+    |typed_syntax_side_table|::expr_types_set(@mutable typed, 7u64, |typed_syntax_side_table|::TYPE_U64);
+    |prepared_syntax_side_table|::expr_const_set(@mutable prepared, 1u64, |prepared_syntax_side_table|::const_uint(5u64));
+    |prepared_syntax_side_table|::expr_const_set(@mutable prepared, 5u64, |prepared_syntax_side_table|::ConstValue { .. });
+    |prepared_syntax_side_table|::expr_const_set(@mutable prepared, 6u64, |prepared_syntax_side_table|::const_uint(99u64));
+
+    |control_flow|::stmt_statements_set(
+        @mutable tables.statements,
+        0u64,
+        |control_flow|::StatementNode::Expression { expression: |support|::make_handle(7u64) }
+    );
+    |control_flow|::stmt_handles_set(@mutable tables.statements, 0u64, |support|::make_handle(0u64));
+    tables.statements.count = 1u32;
+    tables.statements.handle_count = 1u32;
+    let visit_decl: |machine_declarations|::Machine = |machine_declarations|::Machine {
+        generics: |declarations|::GenericParameters { type_parameters: |support|::make_span(0u64, 1u64), .. },
+        parameters: |support|::make_span(0u64, 1u64),
+        statements: |support|::make_span(0u64, 1u64),
+        ..
+    };
+
+    let u64_arg: [u32; 1] = [u64_sym];
+    let bool8_arg: [u32; 1] = [bool8_sym];
+    let zero_struct: [u32; 1] = [0u32];
+    let no_const: [bool8; 1] = [false];
+    let zero_val: [u64; 1] = [0u64];
+    let visit_u64_spec: u32 = |prepared_syntax_side_table|::register_specialization(
+        @mutable prepared,
+        |prepared_syntax_side_table|::MachineTemplate { symbol: visit_sym, provider: 0u32 },
+        0u32,
+        false,
+        901u64,
+        @u64_arg[..],
+        @zero_struct[..],
+        @no_const[..],
+        @zero_val[..]
+    );
+    |support|::require_ok(visit_u64_spec == 1u32);
+
+    mutable u64_program: |lowered_program|::LoweredProgram = |support|::create_program();
+    |support|::lower_machine_direct("", @tables, @resolved, @typed, @prepared, @parameters, @clauses, visit_decl, visit_sym, @mutable u64_program);
+    |support|::require_ok(|syntax_lowerer|::is_ok(@u64_program));
+    // Runtime arm 0 still emits a TERM_BRANCH; arm 1 (unresolved Name) was skipped cleanly.
+    |support|::require_ok(u64_program.block_count >= 3u32 && |lowered_program|::blocks_at(@u64_program, 0u64).terminator_kind == |lowered_program|::TERM_BRANCH);
+    |lowered_program|::lowered_program_release(move u64_program);
+
+    // Swap: put valid `77u64` on arm 1 (`Kind == bool8`) and unlowerable unresolved Name on arm 2 (`_`),
+    // proving arm 2 is never lowered when `Kind == bool8`.
+    |support|::init_test_prepared(@mutable prepared);
+    |prepared_syntax_side_table|::expr_const_set(@mutable prepared, 1u64, |prepared_syntax_side_table|::const_uint(5u64));
+    |prepared_syntax_side_table|::expr_const_set(@mutable prepared, 5u64, |prepared_syntax_side_table|::const_uint(77u64));
+    |prepared_syntax_side_table|::expr_const_set(@mutable prepared, 6u64, |prepared_syntax_side_table|::ConstValue { .. });
+    let visit_bool8_spec: u32 = |prepared_syntax_side_table|::register_specialization(
+        @mutable prepared,
+        |prepared_syntax_side_table|::MachineTemplate { symbol: visit_sym, provider: 0u32 },
+        0u32,
+        false,
+        902u64,
+        @bool8_arg[..],
+        @zero_struct[..],
+        @no_const[..],
+        @zero_val[..]
+    );
+    |support|::require_ok(visit_bool8_spec == 1u32);
+    |expression_values|::expr_nodes_set(@mutable tables.expressions, 5u64, |expression_values|::ExpressionNode::Integer { slot: 1u32 });
+    |expression_values|::expr_nodes_set(@mutable tables.expressions, 6u64, |expression_values|::ExpressionNode::Name { .. });
+    mutable bool8_program: |lowered_program|::LoweredProgram = |support|::create_program();
+    |support|::lower_machine_direct("", @tables, @resolved, @typed, @prepared, @parameters, @clauses, visit_decl, visit_sym, @mutable bool8_program);
+    |support|::require_ok(|syntax_lowerer|::is_ok(@bool8_program));
+    |support|::require_ok(bool8_program.block_count >= 3u32 && |lowered_program|::blocks_at(@bool8_program, 0u64).terminator_kind == |lowered_program|::TERM_BRANCH);
+    |lowered_program|::lowered_program_release(move bool8_program);
+
+    // Negative twin: when `Kind == bool8` is selected AND arm 1 itself is unlowerable, lowering fails closed.
+    |expression_values|::expr_nodes_set(@mutable tables.expressions, 5u64, |expression_values|::ExpressionNode::Name { .. });
+    |expression_values|::expr_nodes_set(@mutable tables.expressions, 6u64, |expression_values|::ExpressionNode::Integer { slot: 2u32 });
+    |prepared_syntax_side_table|::expr_const_set(@mutable prepared, 5u64, |prepared_syntax_side_table|::ConstValue { .. });
+    |prepared_syntax_side_table|::expr_const_set(@mutable prepared, 6u64, |prepared_syntax_side_table|::const_uint(99u64));
+    mutable bad_guard_program: |lowered_program|::LoweredProgram = |support|::create_program();
+    |support|::lower_machine_direct("", @tables, @resolved, @typed, @prepared, @parameters, @clauses, visit_decl, visit_sym, @mutable bad_guard_program);
+    |support|::require_ok(!|syntax_lowerer|::is_ok(@bad_guard_program));
+    |lowered_program|::lowered_program_release(move bad_guard_program);
+
+    |syntax_trees|::syntax_tree_tables_release(move tables);
+    |resolved_syntax_side_table|::resolved_syntax_side_table_release(move resolved);
+    |typed_syntax_side_table|::typed_syntax_side_table_release(move typed);
+    |prepared_syntax_side_table|::prepared_syntax_side_table_release(move prepared);
+    |machine_declarations|::parameter_page_release(move parameters);
+    |machine_declarations|::clause_page_release(move clauses);
+}
+
+public machine test_reflection_final_expr_and_guarded_transition_twins()
+    satisfies LowerSyntaxTests::run
+    crashes? Trap
+{
+    // Mirrors #30466 (reflection visitors in final expressions and guarded
+    // transition arms), #30438 (transparent record alias normalization), and
+    // #30479 (generic sum active visitation).
+    mutable refl_resolved: |resolved_syntax_side_table|::ResolvedSyntaxSideTable = |support|::create_resolved();
+    mutable refl_typed: |typed_syntax_side_table|::TypedSyntaxSideTable = |support|::create_typed();
+    mutable refl_prepared: |prepared_syntax_side_table|::PreparedSyntaxSideTable = |support|::create_prepared();
+    mutable refl_tables: |syntax_trees|::SyntaxTreeTables = |support|::create_tables();
+    mutable refl_params: |machine_declarations|::ParameterPage = |support|::create_parameters();
+    mutable refl_clauses: |machine_declarations|::ClausePage = |support|::create_clauses();
+
+    let field_info_sym: u32 = |support|::declare_named_symbol(
+        @mutable refl_resolved,
+        |resolved_syntax_side_table|::KIND_DATA,
+        0u32,
+        "FieldInfo",
+        true,
+        0u32,
+        0u64,
+        9u64
+    );
+    let case_info_sym: u32 = |support|::declare_named_symbol(
+        @mutable refl_resolved,
+        |resolved_syntax_side_table|::KIND_DATA,
+        0u32,
+        "CaseInfo",
+        true,
+        1u32,
+        10u64,
+        18u64
+    );
+    let inspect_sym: u32 = |support|::declare_named_symbol(
+        @mutable refl_resolved,
+        |resolved_syntax_side_table|::KIND_MACHINE,
+        0u32,
+        "inspect_record_fields",
+        true,
+        2u32,
+        19u64,
+        40u64
+    );
+    let active_sym: u32 = |support|::declare_named_symbol(
+        @mutable refl_resolved,
+        |resolved_syntax_side_table|::KIND_MACHINE,
+        0u32,
+        "visit_active_fields",
+        true,
+        3u32,
+        41u64,
+        60u64
+    );
+    let peer_sym: u32 = |support|::declare_named_symbol(@mutable refl_resolved, |resolved_syntax_side_table|::KIND_DATA, 0u32, "Peer", true, 4u32, 61u64, 65u64);
+    let port_sym: u32 = |support|::declare_named_symbol(
+        @mutable refl_resolved,
+        |resolved_syntax_side_table|::KIND_FIELD,
+        peer_sym,
+        "port",
+        true,
+        0u32,
+        66u64,
+        70u64
+    );
+    let remote_alias_sym: u32 = |support|::declare_named_symbol(
+        @mutable refl_resolved,
+        |resolved_syntax_side_table|::KIND_TYPE_ALIAS,
+        0u32,
+        "Remote",
+        true,
+        5u32,
+        71u64,
+        77u64
+    );
+    let envelope_sym: u32 = |support|::declare_named_symbol(
+        @mutable refl_resolved,
+        |resolved_syntax_side_table|::KIND_DATA,
+        0u32,
+        "Envelope",
+        true,
+        6u32,
+        78u64,
+        86u64
+    );
+    let ready_case_sym: u32 = |support|::declare_named_symbol(
+        @mutable refl_resolved,
+        |resolved_syntax_side_table|::KIND_VARIANT,
+        envelope_sym,
+        "Ready",
+        true,
+        0u32,
+        87u64,
+        92u64
+    );
+    let item_field_sym: u32 = |support|::declare_named_symbol(
+        @mutable refl_resolved,
+        |resolved_syntax_side_table|::KIND_FIELD,
+        ready_case_sym,
+        "item",
+        true,
+        0u32,
+        93u64,
+        97u64
+    );
+    let describe_sym: u32 = |support|::declare_named_symbol(
+        @mutable refl_resolved,
+        |resolved_syntax_side_table|::KIND_MACHINE,
+        0u32,
+        "describe",
+        true,
+        7u32,
+        98u64,
+        106u64
+    );
+    let selected_sym: u32 = |support|::declare_named_symbol(
+        @mutable refl_resolved,
+        |resolved_syntax_side_table|::KIND_MACHINE,
+        0u32,
+        "selected",
+        true,
+        8u32,
+        107u64,
+        115u64
+    );
+    let read_sym: u32 = |support|::declare_named_symbol(
+        @mutable refl_resolved,
+        |resolved_syntax_side_table|::KIND_MACHINE,
+        0u32,
+        "read",
+        true,
+        9u32,
+        116u64,
+        120u64
+    );
+    let u64_refl_sym: u32 = |support|::declare_named_symbol(
+        @mutable refl_resolved,
+        |resolved_syntax_side_table|::KIND_BUILTIN_TYPE,
+        0u32,
+        "u64",
+        true,
+        10u32,
+        121u64,
+        124u64
+    );
+    let caller_inspect_sym: u32 = |support|::declare_machine(@mutable refl_resolved, "inspect_tail", 11u32, 125u64, 137u64);
+    let total_param_sym: u32 = |support|::declare_parameter(@mutable refl_resolved, caller_inspect_sym, "total", 0u32, 138u64, 143u64);
+    let caller_guarded_sym: u32 = |support|::declare_machine(@mutable refl_resolved, "guarded_active", 12u32, 144u64, 158u64);
+    let enabled_param_sym: u32 = |support|::declare_parameter(@mutable refl_resolved, caller_guarded_sym, "enabled", 0u32, 159u64, 166u64);
+    let msg_param_sym: u32 = |support|::declare_parameter(@mutable refl_resolved, caller_guarded_sym, "message", 1u32, 167u64, 174u64);
+    let guard_total_sym: u32 = |support|::declare_parameter(@mutable refl_resolved, caller_guarded_sym, "total", 2u32, 175u64, 180u64);
+
+    |support|::require_ok(|resolved_syntax_side_table|::ensure_symbol_len(@mutable refl_resolved, refl_resolved.symbol_count as u64));
+    |support|::require_ok(|typed_syntax_side_table|::ensure_symbol_len(@mutable refl_typed, refl_resolved.symbol_count as u64));
+    |resolved_syntax_side_table|::core_vocabulary_set(
+        @mutable refl_resolved,
+        test_symbol_slot(field_info_sym),
+        |vocabulary|::CoreVocabularyResult {
+            found: true,
+            vocab: |vocabulary|::CoreVocabulary {
+                tag: |vocabulary|::CV_REFLECTION,
+                sub: |vocabulary|::REFL_FIELD_INFO
+            }
+        }
+    );
+    |resolved_syntax_side_table|::core_vocabulary_set(
+        @mutable refl_resolved,
+        test_symbol_slot(case_info_sym),
+        |vocabulary|::CoreVocabularyResult {
+            found: true,
+            vocab: |vocabulary|::CoreVocabulary {
+                tag: |vocabulary|::CV_REFLECTION,
+                sub: |vocabulary|::REFL_CASE_INFO
+            }
+        }
+    );
+    |resolved_syntax_side_table|::core_vocabulary_set(
+        @mutable refl_resolved,
+        test_symbol_slot(inspect_sym),
+        |vocabulary|::CoreVocabularyResult {
+            found: true,
+            vocab: |vocabulary|::CoreVocabulary {
+                tag: |vocabulary|::CV_REFLECTION,
+                sub: |vocabulary|::REFL_INSPECT_RECORD_FIELDS
+            }
+        }
+    );
+    |resolved_syntax_side_table|::core_vocabulary_set(
+        @mutable refl_resolved,
+        test_symbol_slot(active_sym),
+        |vocabulary|::CoreVocabularyResult {
+            found: true,
+            vocab: |vocabulary|::CoreVocabulary {
+                tag: |vocabulary|::CV_REFLECTION,
+                sub: |vocabulary|::REFL_VISIT_ACTIVE_FIELDS
+            }
+        }
+    );
+
+    let slice_u8_ty: u32 = |typed_syntax_side_table|::intern_type(
+        @mutable refl_typed.pool,
+        |typed_syntax_side_table|::TY_KIND_SLICE,
+        |typed_syntax_side_table|::TYPE_U8,
+        0u32,
+        0u32
+    );
+    let _str_ref_ty: u32 = |typed_syntax_side_table|::intern_type(
+        @mutable refl_typed.pool,
+        |typed_syntax_side_table|::TY_KIND_REFERENCE,
+        slice_u8_ty,
+        |typed_syntax_side_table|::REF_ACCESS_SHARED,
+        0u32
+    );
+    let refl_bool8_ty: u32 = |typed_syntax_side_table|::intern_boolean(@mutable refl_typed.pool, 8u64);
+    let fi_ty: u32 = |typed_syntax_side_table|::intern_type(@mutable refl_typed.pool, |typed_syntax_side_table|::TY_KIND_DATA, field_info_sym, 0u32, 0u32);
+    let _fi_ref_ty: u32 = |typed_syntax_side_table|::intern_type(
+        @mutable refl_typed.pool,
+        |typed_syntax_side_table|::TY_KIND_REFERENCE,
+        fi_ty,
+        |typed_syntax_side_table|::REF_ACCESS_SHARED,
+        0u32
+    );
+    let ci_ty: u32 = |typed_syntax_side_table|::intern_type(@mutable refl_typed.pool, |typed_syntax_side_table|::TY_KIND_DATA, case_info_sym, 0u32, 0u32);
+    let _ci_ref_ty: u32 = |typed_syntax_side_table|::intern_type(
+        @mutable refl_typed.pool,
+        |typed_syntax_side_table|::TY_KIND_REFERENCE,
+        ci_ty,
+        |typed_syntax_side_table|::REF_ACCESS_SHARED,
+        0u32
+    );
+    let u64_shared_ref: u32 = |typed_syntax_side_table|::intern_type(
+        @mutable refl_typed.pool,
+        |typed_syntax_side_table|::TY_KIND_REFERENCE,
+        |typed_syntax_side_table|::TYPE_U64,
+        |typed_syntax_side_table|::REF_ACCESS_SHARED,
+        0u32
+    );
+    let u64_mut_ref: u32 = |typed_syntax_side_table|::intern_type(
+        @mutable refl_typed.pool,
+        |typed_syntax_side_table|::TY_KIND_REFERENCE,
+        |typed_syntax_side_table|::TYPE_U64,
+        |typed_syntax_side_table|::REF_ACCESS_MUTABLE,
+        0u32
+    );
+    let peer_ty: u32 = |typed_syntax_side_table|::intern_type(@mutable refl_typed.pool, |typed_syntax_side_table|::TY_KIND_DATA, peer_sym, 0u32, 0u32);
+    let env_arg_start: u32 = refl_typed.pool.args_count;
+    |support|::require_ok(|typed_syntax_side_table|::append_type_arg(@mutable refl_typed.pool, |typed_syntax_side_table|::TYPE_U64));
+    let envelope_u64_ty: u32 = |typed_syntax_side_table|::intern_type(
+        @mutable refl_typed.pool,
+        |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE,
+        envelope_sym,
+        env_arg_start,
+        1u32
+    );
+    let envelope_u64_ref: u32 = |typed_syntax_side_table|::intern_type(
+        @mutable refl_typed.pool,
+        |typed_syntax_side_table|::TY_KIND_REFERENCE,
+        envelope_u64_ty,
+        |typed_syntax_side_table|::REF_ACCESS_SHARED,
+        0u32
+    );
+    |support|::require_ok(|typed_syntax_side_table|::append_field_application(
+        @mutable refl_typed,
+        envelope_u64_ty,
+        item_field_sym,
+        |typed_syntax_side_table|::TYPE_U64
+    ));
+
+    let sig1_start: u32 = refl_typed.pool.args_count;
+    |support|::require_ok(|typed_syntax_side_table|::append_type_arg(@mutable refl_typed.pool, u64_mut_ref));
+    let unit_sig_1: u32 = |support|::intern_machine_type(@mutable refl_typed, sig1_start, 1u32, |typed_syntax_side_table|::TYPE_UNIT);
+    let sig3_start: u32 = refl_typed.pool.args_count;
+    |support|::require_ok(|typed_syntax_side_table|::append_type_arg(@mutable refl_typed.pool, refl_bool8_ty));
+    |support|::require_ok(|typed_syntax_side_table|::append_type_arg(@mutable refl_typed.pool, envelope_u64_ref));
+    |support|::require_ok(|typed_syntax_side_table|::append_type_arg(@mutable refl_typed.pool, u64_mut_ref));
+    let unit_sig_3: u32 = |support|::intern_machine_type(@mutable refl_typed, sig3_start, 3u32, |typed_syntax_side_table|::TYPE_UNIT);
+    |support|::set_symbol_type(@mutable refl_typed, peer_sym, peer_ty);
+    |support|::set_symbol_type(@mutable refl_typed, port_sym, |typed_syntax_side_table|::TYPE_U64);
+    // Transparent alias `Remote = Peer`: its typed symbol row points to `Peer` (`TY_KIND_DATA`).
+    |support|::set_symbol_type(@mutable refl_typed, remote_alias_sym, peer_ty);
+    |support|::set_symbol_type(@mutable refl_typed, item_field_sym, |typed_syntax_side_table|::TYPE_U64);
+    |support|::set_symbol_type(@mutable refl_typed, u64_refl_sym, |typed_syntax_side_table|::TYPE_U64);
+    |support|::set_symbol_type(@mutable refl_typed, caller_inspect_sym, unit_sig_1);
+    |support|::set_symbol_type(@mutable refl_typed, total_param_sym, u64_mut_ref);
+    |support|::set_symbol_type(@mutable refl_typed, caller_guarded_sym, unit_sig_3);
+    |support|::set_symbol_type(@mutable refl_typed, enabled_param_sym, refl_bool8_ty);
+    |support|::set_symbol_type(@mutable refl_typed, msg_param_sym, envelope_u64_ref);
+    |support|::set_symbol_type(@mutable refl_typed, guard_total_sym, u64_mut_ref);
+    |support|::require_ok(u64_shared_ref != 0u32 && u64_mut_ref != 0u32 && envelope_u64_ref != 0u32);
+
+    |support|::require_ok(|prepared_syntax_side_table|::ensure_sym_len(@mutable refl_prepared, refl_resolved.symbol_count as u64));
+    |prepared_syntax_side_table|::set_sym_generic_param_count(@mutable refl_prepared, describe_sym, 1u32);
+    |prepared_syntax_side_table|::set_sym_generic_param_count(@mutable refl_prepared, read_sym, 1u32);
+
+    let caller_inspect_spec: u32 = |prepared_syntax_side_table|::register_monomorphic_spec(@mutable refl_prepared, caller_inspect_sym, 11u32, false);
+    let caller_guarded_spec: u32 = |prepared_syntax_side_table|::register_monomorphic_spec(@mutable refl_prepared, caller_guarded_sym, 12u32, false);
+    let selected_spec: u32 = |prepared_syntax_side_table|::register_monomorphic_spec(@mutable refl_prepared, selected_sym, 8u32, false);
+    let desc_args: [u32; 1] = [0u32];
+    let desc_struct: [u32; 1] = [|typed_syntax_side_table|::TYPE_U64];
+    let desc_no_const: [bool8; 1] = [false];
+    let desc_zero_val: [u64; 1] = [0u64];
+    let desc_u64_spec: u32 = |prepared_syntax_side_table|::register_specialization(
+        @mutable refl_prepared,
+        |prepared_syntax_side_table|::MachineTemplate { symbol: describe_sym, provider: 0u32 },
+        7u32,
+        false,
+        911u64,
+        @desc_args[..],
+        @desc_struct[..],
+        @desc_no_const[..],
+        @desc_zero_val[..]
+    );
+    let read_u64_spec: u32 = |prepared_syntax_side_table|::register_specialization(
+        @mutable refl_prepared,
+        |prepared_syntax_side_table|::MachineTemplate { symbol: read_sym, provider: 0u32 },
+        9u32,
+        false,
+        912u64,
+        @desc_args[..],
+        @desc_struct[..],
+        @desc_no_const[..],
+        @desc_zero_val[..]
+    );
+    // `inspect_record_fields::<Remote, describe>` uses transparent alias `Remote` directly!
+    let insp_args: [u32; 2] = [remote_alias_sym, describe_sym];
+    let insp_structs: [u32; 2] = [0u32, 0u32];
+    let insp_hc: [bool8; 2] = [false, false];
+    let insp_cv: [u64; 2] = [0u64, 0u64];
+    let insp_remote_spec: u32 = |prepared_syntax_side_table|::register_specialization(
+        @mutable refl_prepared,
+        |prepared_syntax_side_table|::MachineTemplate { symbol: inspect_sym, provider: 0u32 },
+        2u32,
+        false,
+        913u64,
+        @insp_args[..],
+        @insp_structs[..],
+        @insp_hc[..],
+        @insp_cv[..]
+    );
+    // `visit_active_fields::<Envelope<u64>, selected, read>` uses concrete generic sum instance `Envelope<u64>`!
+    let act_args: [u32; 3] = [0u32, selected_sym, read_sym];
+    let act_structs: [u32; 3] = [envelope_u64_ty, 0u32, 0u32];
+    let act_hc: [bool8; 3] = [false, false, false];
+    let act_cv: [u64; 3] = [0u64, 0u64, 0u64];
+    let act_env_spec: u32 = |prepared_syntax_side_table|::register_specialization(
+        @mutable refl_prepared,
+        |prepared_syntax_side_table|::MachineTemplate { symbol: active_sym, provider: 0u32 },
+        3u32,
+        false,
+        914u64,
+        @act_args[..],
+        @act_structs[..],
+        @act_hc[..],
+        @act_cv[..]
+    );
+    |support|::require_ok(caller_inspect_spec > 0u32 && caller_guarded_spec > 0u32 && selected_spec > 0u32 && desc_u64_spec > 0u32 && read_u64_spec > 0u32
+        && insp_remote_spec > 0u32 && act_env_spec > 0u32);
+
+    // Final-expression call: `inspect_record_fields::<Remote, describe>(total)`
+    |support|::set_empty_name_node(@mutable refl_tables.expressions, 0u64);
+    |support|::set_empty_name_node(@mutable refl_tables.expressions, 1u64);
+    |expression_values|::expr_expression_handles_set(@mutable refl_tables.expressions, 0u64, |support|::make_handle(1u64));
+    let inspect_call_slot: u32 = |expression_values|::store_call(
+        @mutable refl_tables.expressions,
+        |expression_values|::TableCallExpression {
+            callee: |support|::make_handle(0u64),
+            arguments: |support|::make_span(0u64, 1u64),
+            ..
+        }
+    );
+    |expression_values|::expr_nodes_set(@mutable refl_tables.expressions, 2u64, |expression_values|::ExpressionNode::Call { slot: inspect_call_slot });
+
+    // Guarded transition target call:
+    // `transition enabled { true -> visit_active_fields::<Envelope<u64>, selected, read>(message, total), false -> {} }`
+    |support|::set_empty_name_node(@mutable refl_tables.expressions, 3u64);
+    |support|::set_empty_name_node(@mutable refl_tables.expressions, 4u64);
+    |support|::set_empty_name_node(@mutable refl_tables.expressions, 5u64);
+    |support|::set_empty_name_node(@mutable refl_tables.expressions, 6u64);
+    |expression_values|::expr_expression_handles_set(@mutable refl_tables.expressions, 1u64, |support|::make_handle(5u64));
+    |expression_values|::expr_expression_handles_set(@mutable refl_tables.expressions, 2u64, |support|::make_handle(6u64));
+    let active_call_slot: u32 = |expression_values|::store_call(
+        @mutable refl_tables.expressions,
+        |expression_values|::TableCallExpression {
+            callee: |support|::make_handle(4u64),
+            arguments: |support|::make_span(1u64, 2u64),
+            ..
+        }
+    );
+    |expression_values|::expr_nodes_set(@mutable refl_tables.expressions, 7u64, |expression_values|::ExpressionNode::Call { slot: active_call_slot });
+    |expression_values|::expr_nodes_set(@mutable refl_tables.expressions, 8u64, |expression_values|::ExpressionNode::Boolean { value: true });
+    |expression_values|::expr_nodes_set(@mutable refl_tables.expressions, 9u64, |expression_values|::ExpressionNode::Boolean { value: false });
+    |expression_values|::expr_nodes_set(
+        @mutable refl_tables.expressions,
+        10u64,
+        |expression_values|::ExpressionNode::Block { value: |expression_values|::TableBlockExpression { .. } }
+    );
+    refl_tables.expressions.count = 11u64;
+    refl_tables.expressions.handle_count = 3u32;
+
+    |resolved_syntax_side_table|::expr_syms_set(@mutable refl_resolved, 0u64, inspect_sym);
+    |resolved_syntax_side_table|::expr_syms_set(@mutable refl_resolved, 1u64, total_param_sym);
+    |resolved_syntax_side_table|::expr_syms_set(@mutable refl_resolved, 2u64, inspect_sym);
+    |resolved_syntax_side_table|::expr_syms_set(@mutable refl_resolved, 3u64, enabled_param_sym);
+    |resolved_syntax_side_table|::expr_syms_set(@mutable refl_resolved, 4u64, active_sym);
+    |resolved_syntax_side_table|::expr_syms_set(@mutable refl_resolved, 5u64, msg_param_sym);
+    |resolved_syntax_side_table|::expr_syms_set(@mutable refl_resolved, 6u64, guard_total_sym);
+    |resolved_syntax_side_table|::expr_syms_set(@mutable refl_resolved, 7u64, active_sym);
+    |typed_syntax_side_table|::expr_types_set(@mutable refl_typed, 1u64, u64_mut_ref);
+    |typed_syntax_side_table|::expr_types_set(@mutable refl_typed, 2u64, |typed_syntax_side_table|::TYPE_UNIT);
+    |typed_syntax_side_table|::expr_types_set(@mutable refl_typed, 3u64, refl_bool8_ty);
+    |typed_syntax_side_table|::expr_types_set(@mutable refl_typed, 5u64, envelope_u64_ref);
+    |typed_syntax_side_table|::expr_types_set(@mutable refl_typed, 6u64, u64_mut_ref);
+    |typed_syntax_side_table|::expr_types_set(@mutable refl_typed, 7u64, |typed_syntax_side_table|::TYPE_UNIT);
+    |typed_syntax_side_table|::expr_types_set(@mutable refl_typed, 8u64, refl_bool8_ty);
+    |typed_syntax_side_table|::expr_types_set(@mutable refl_typed, 9u64, refl_bool8_ty);
+    |typed_syntax_side_table|::expr_types_set(@mutable refl_typed, 10u64, |typed_syntax_side_table|::TYPE_UNIT);
+
+    |prepared_syntax_side_table|::calls_set(
+        @mutable refl_prepared,
+        2u64,
+        |prepared_syntax_side_table|::PreparedCall {
+            target: |prepared_syntax_side_table|::CallTarget::Machine { spec: insp_remote_spec },
+            ..
+        }
+    );
+    |prepared_syntax_side_table|::calls_set(
+        @mutable refl_prepared,
+        7u64,
+        |prepared_syntax_side_table|::PreparedCall {
+            target: |prepared_syntax_side_table|::CallTarget::Machine { spec: act_env_spec },
+            ..
+        }
+    );
+
+    |machine_declarations|::param_items_set(@mutable refl_params, 0u64, |machine_declarations|::StateParameterNode { .. });
+    |machine_declarations|::param_items_set(@mutable refl_params, 1u64, |machine_declarations|::StateParameterNode { .. });
+    |machine_declarations|::param_items_set(@mutable refl_params, 2u64, |machine_declarations|::StateParameterNode { .. });
+    refl_params.used = 3u32;
+
+    // Lower `inspect_tail` whose ONLY statement is a final expression `StatementNode::Expression { inspect_record_fields::<Remote, describe>(total) }`.
+    |control_flow|::stmt_statements_set(
+        @mutable refl_tables.statements,
+        0u64,
+        |control_flow|::StatementNode::Expression { expression: |support|::make_handle(2u64) }
+    );
+    |control_flow|::stmt_handles_set(@mutable refl_tables.statements, 0u64, |support|::make_handle(0u64));
+    refl_tables.statements.count = 1u32;
+    refl_tables.statements.handle_count = 1u32;
+    let inspect_decl: |machine_declarations|::Machine = |machine_declarations|::Machine {
+        parameters: |support|::make_span(0u64, 1u64),
+        statements: |support|::make_span(0u64, 1u64),
+        ..
+    };
+    mutable final_expr_program: |lowered_program|::LoweredProgram = |support|::create_program();
+    |support|::lower_machine_direct(
+        "",
+        @refl_tables,
+        @refl_resolved,
+        @refl_typed,
+        @refl_prepared,
+        @refl_params,
+        @refl_clauses,
+        inspect_decl,
+        caller_inspect_sym,
+        @mutable final_expr_program
+    );
+    |support|::require_ok(|syntax_lowerer|::is_ok(@final_expr_program));
+    // Must emit OP_CALL to `describe::<u64>` directly (NOT to `inspect_record_fields`)!
+    |support|::require_ok(count_calls_to_spec(@final_expr_program, desc_u64_spec) == 1u64 && count_calls_to_spec(@final_expr_program, insp_remote_spec) == 0u64);
+    |lowered_program|::lowered_program_release(move final_expr_program);
+
+    // Lower `guarded_active`: `transition enabled { true -> visit_active_fields::<Envelope<u64>, selected, read>(message, total), false -> {} }`.
+    |control_flow|::disp_subjects_set(@mutable refl_tables.statements.dispatches, 0u64, |support|::make_handle(3u64));
+    |control_flow|::disp_patterns_set(
+        @mutable refl_tables.statements.dispatches,
+        0u64,
+        |control_flow|::DispatchPattern {
+            pattern: |expression_values|::MatchPattern::Value { value: |support|::make_handle(8u64) },
+            ..
+        }
+    );
+    |control_flow|::disp_patterns_set(
+        @mutable refl_tables.statements.dispatches,
+        1u64,
+        |control_flow|::DispatchPattern {
+            pattern: |expression_values|::MatchPattern::Value { value: |support|::make_handle(9u64) },
+            ..
+        }
+    );
+    |control_flow|::stmt_targets_set(
+        @mutable refl_tables.statements,
+        0u64,
+        |control_flow|::TransitionTargetNode::Value { expression: |support|::make_handle(7u64) }
+    );
+    |control_flow|::stmt_targets_set(
+        @mutable refl_tables.statements,
+        1u64,
+        |control_flow|::TransitionTargetNode::Value { expression: |support|::make_handle(10u64) }
+    );
+    refl_tables.statements.target_count = 2u32;
+    |control_flow|::disp_arms_set(
+        @mutable refl_tables.statements.dispatches,
+        0u64,
+        |control_flow|::DispatchArm {
+            patterns: |support|::make_span(0u64, 1u64),
+            guard: |control_flow|::TransitionGuardNode::Always,
+            target: |support|::make_handle(0u64),
+            ..
+        }
+    );
+    |control_flow|::disp_arms_set(
+        @mutable refl_tables.statements.dispatches,
+        1u64,
+        |control_flow|::DispatchArm {
+            patterns: |support|::make_span(1u64, 1u64),
+            guard: |control_flow|::TransitionGuardNode::Always,
+            target: |support|::make_handle(1u64),
+            ..
+        }
+    );
+    |control_flow|::disp_items_set(
+        @mutable refl_tables.statements.dispatches,
+        0u64,
+        |control_flow|::TableDispatch {
+            subjects: |support|::make_span(0u64, 1u64),
+            arms: |support|::make_span(0u64, 2u64),
+            ..
+        }
+    );
+    refl_tables.statements.dispatches.used.count = 1u32;
+    refl_tables.statements.dispatches.used.subjects = 1u32;
+    refl_tables.statements.dispatches.used.patterns = 2u32;
+    refl_tables.statements.dispatches.used.arms = 2u32;
+    |control_flow|::stmt_statements_set(@mutable refl_tables.statements, 1u64, |control_flow|::StatementNode::Dispatch { handle: |support|::make_handle(0u64) });
+    |control_flow|::stmt_handles_set(@mutable refl_tables.statements, 1u64, |support|::make_handle(1u64));
+    refl_tables.statements.count = 2u32;
+    refl_tables.statements.handle_count = 2u32;
+    let guarded_decl: |machine_declarations|::Machine = |machine_declarations|::Machine {
+        parameters: |support|::make_span(0u64, 3u64),
+        statements: |support|::make_span(1u64, 1u64),
+        ..
+    };
+    mutable guarded_program: |lowered_program|::LoweredProgram = |support|::create_program();
+    |support|::lower_machine_direct(
+        "",
+        @refl_tables,
+        @refl_resolved,
+        @refl_typed,
+        @refl_prepared,
+        @refl_params,
+        @refl_clauses,
+        guarded_decl,
+        caller_guarded_sym,
+        @mutable guarded_program
+    );
+    |support|::require_ok(|syntax_lowerer|::is_ok(@guarded_program));
+    // Must expand `visit_active_fields` on the guarded target arm into `selected` + `read::<u64>` calls!
+    |support|::require_ok(count_calls_to_spec(@guarded_program, selected_spec) == 1u64 && count_calls_to_spec(@guarded_program, read_u64_spec) == 1u64
+        && count_calls_to_spec(@guarded_program, act_env_spec) == 0u64);
+
+    |support|::release_lower_stack(
+        move refl_tables,
+        move refl_resolved,
+        move refl_typed,
+        move refl_prepared,
+        move refl_params,
+        move refl_clauses,
+        move guarded_program
+    );
+
+    machine test_symbol_slot(
+        symbol_id: u32
+    ) -> u64
+        crashes? Trap
+    {
+        transition symbol_id > 0u32 {
+            true -> (symbol_id - 1u32) as u64,
+            false -> {
+                crash Trap;
+            }
+        }
+    }
+
+    machine count_calls_to_spec(
+        program: @|lowered_program|::LoweredProgram,
+        target_spec: u32
+    ) -> u64 {
+        scan_calls(program, target_spec, 0u64, program.inst_count as u64, 0u64)
+
+        machine scan_calls(
+            program: @|lowered_program|::LoweredProgram,
+            target_spec: u32,
+            inst_index: u64,
+            inst_limit: u64,
+            accumulator: u64
+        ) -> u64
+            requires inst_index <= inst_limit
+            terminates by inst_limit - inst_index
+        {
+            let outcome: u64 = match inst_index == inst_limit || inst_index >= program.insts.length {
+                true -> accumulator,
+                false -> {
+                    let row: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, inst_index);
+                    let next_count: u64 = match row.op == |lowered_program|::OP_CALL && row.arg_a == target_spec {
+                        true -> accumulator +| 1u64,
+                        false -> accumulator
+                    };
+                    scan_calls(program, target_spec, inst_index + 1u64, inst_limit, next_count)
+                }
+            };
+            outcome
+        }
+    }
+}

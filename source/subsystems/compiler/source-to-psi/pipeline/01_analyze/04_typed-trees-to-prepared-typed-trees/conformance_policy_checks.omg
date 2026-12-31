@@ -3078,7 +3078,21 @@ public machine check_reflection_visitor_call(
             false -> |resolved_syntax_side_table|::SYMBOL_NONE
         };
         let outcome: u32 = match direct != |resolved_syntax_side_table|::SYMBOL_NONE {
-            true -> direct,
+            true -> {
+                // A transparent alias has its own symbol, while its typed row
+                // already names the normalized concrete data declaration.
+                let direct_slot: u64 = (direct - 1u32) as u64;
+                match direct_slot < typed.sym_types.length {
+                    false -> direct,
+                    true -> {
+                        let symbol_type: u32 = |typed_syntax_side_table|::sym_types_get(typed, direct_slot);
+                        match |typed_syntax_side_table|::type_kind(@typed.pool, symbol_type) == |typed_syntax_side_table|::TY_KIND_DATA {
+                            true -> |typed_syntax_side_table|::type_data_a(@typed.pool, symbol_type),
+                            false -> direct
+                        }
+                    }
+                }
+            },
             false ->
                 match arg0_idx < typed.static_types.length {
                     false -> |resolved_syntax_side_table|::SYMBOL_NONE,

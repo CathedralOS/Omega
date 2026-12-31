@@ -89,7 +89,6 @@ const WORK_SWITCH_BLOCK: u8 = 7u8;
 const WORK_BRANCH: u8 = 8u8;
 const WORK_MATCH_END_ARM: u8 = 9u8;
 const WORK_VALUE_JOIN: u8 = 10u8;
-const WORK_TRANSITION_BRANCH: u8 = 11u8;
 const WORK_TRANSITION_BODY: u8 = 12u8;
 const WORK_MEMBERSHIP: u8 = 13u8;
 const WORK_DOMAIN_FOLD: u8 = 14u8;
@@ -7288,7 +7287,15 @@ machine resolve_type_operand_for_equality(
                         false -> |typed_syntax_side_table|::TYPE_NONE,
                         true -> {
                             let symbol_kind: u8 = |resolved_syntax_side_table|::symbol_kind_get(resolved, symbol_slot);
-                            let candidate: u32 = |typed_syntax_side_table|::expr_types_get(typed, expr_slot);
+                            let expr_candidate: u32 = |typed_syntax_side_table|::expr_types_get(typed, expr_slot);
+                            let candidate: u32 = match expr_candidate != |typed_syntax_side_table|::TYPE_NONE {
+                                true -> expr_candidate,
+                                false ->
+                                    match symbol_slot < typed.sym_types.length {
+                                        true -> |typed_syntax_side_table|::sym_types_get(typed, symbol_slot),
+                                        false -> |typed_syntax_side_table|::TYPE_NONE
+                                    }
+                            };
                             match {
                                 symbol_kind == |resolved_syntax_side_table|::KIND_BUILTIN_TYPE || symbol_kind == |resolved_syntax_side_table|::KIND_DATA || symbol_kind == |resolved_syntax_side_table|::KIND_TYPE_ALIAS ->
                                     candidate,
@@ -9752,8 +9759,37 @@ machine drain_lower_worklist(
                                                                 },
                                                                 _ -> {
                                                                     _ = |s5_trans|::transition_arm_label(true, pattern_count, false, false);
-                                                                    push_work(stack, WORK_TRANSITION_BRANCH, work.handle, work.local_id, program);
-                                                                    push_work(stack, WORK_EXPR_EXPAND, condition, 0u32, program);
+                                                                    let taken_block: u32 = |lowered_program|::append_block(program);
+                                                                    let fallthrough_block: u32 = |lowered_program|::append_block(program);
+                                                                    let empty_handle: |relocation|::PageHandle = |relocation|::PageHandle { .. };
+                                                                    push_work_ext(
+                                                                        stack,
+                                                                        WORK_SWITCH_BLOCK,
+                                                                        empty_handle,
+                                                                        empty_handle,
+                                                                        fallthrough_block,
+                                                                        0u32,
+                                                                        program
+                                                                    );
+                                                                    push_work(stack, WORK_TRANSITION_BODY, work.handle, work.local_id, program);
+                                                                    push_work_ext(
+                                                                        stack,
+                                                                        WORK_SWITCH_BLOCK,
+                                                                        empty_handle,
+                                                                        empty_handle,
+                                                                        taken_block,
+                                                                        0u32,
+                                                                        program
+                                                                    );
+                                                                    push_work_ext(
+                                                                        stack,
+                                                                        WORK_CONDITION,
+                                                                        condition,
+                                                                        empty_handle,
+                                                                        taken_block,
+                                                                        fallthrough_block,
+                                                                        program
+                                                                    );
                                                                 }
                                                             };
                                                         },
@@ -10043,74 +10079,6 @@ machine drain_lower_worklist(
                         false -> {}
                     };
                     join_block
-                },
-                work.kind == WORK_TRANSITION_BRANCH -> {
-                    match work.handle.arena_index > 0u32 {
-                        false -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32),
-                        true -> {
-                            let statement_slot: u64 = (work.handle.arena_index - 1u32) as u64;
-                            match statement_slot < (tables.statements.count as u64) && statement_slot < tables.statements.statements.length {
-                                false -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32),
-                                true -> {
-                                    let statement: |flow|::StatementNode = |flow|::stmt_statements_get(@tables.statements, statement_slot);
-                                    match statement {
-                                        |flow|::StatementNode::Transition { slot as trans_slot } ->
-                                            match ((trans_slot as u64) < tables.statements.transitions.length) {
-                                                true -> {
-                                                    let value: |flow|::TableTransition = |flow|::stmt_transitions_get(@tables.statements, trans_slot as u64);
-                                                    let guard: |flow|::TransitionGuardNode = value.guard;
-                                                    match guard {
-                                                        |flow|::TransitionGuardNode::When { condition } -> {
-                                                            let condition_value: u32 = get_expr_val(val_map, condition);
-                                                            let taken_block: u32 = |lowered_program|::append_block(program);
-                                                            let fallthrough_block: u32 = |lowered_program|::append_block(program);
-                                                            |lowered_program|::set_block_terminator(
-                                                                program,
-                                                                block_id,
-                                                                |lowered_program|::TERM_BRANCH,
-                                                                condition_value,
-                                                                0u32,
-                                                                taken_block,
-                                                                fallthrough_block
-                                                            );
-                                                            push_work_ext(
-                                                                stack,
-                                                                WORK_SWITCH_BLOCK,
-                                                                |relocation|::PageHandle { .. },
-                                                                |relocation|::PageHandle { .. },
-                                                                fallthrough_block,
-                                                                0u32,
-                                                                program
-                                                            );
-                                                            push_work(stack, WORK_TRANSITION_BODY, work.handle, work.local_id, program);
-                                                            push_work_ext(
-                                                                stack,
-                                                                WORK_SWITCH_BLOCK,
-                                                                |relocation|::PageHandle { .. },
-                                                                |relocation|::PageHandle { .. },
-                                                                taken_block,
-                                                                0u32,
-                                                                program
-                                                            );
-                                                        },
-                                                        |flow|::TransitionGuardNode::Always -> {}
-                                                    };
-                                                },
-                                                false -> {}
-                                            },
-                                        |flow|::StatementNode::AuthoredAssembly { .. } -> {},
-                                        |flow|::StatementNode::LocalData { .. } -> {},
-                                        |flow|::StatementNode::ProofOutputBindingStatement { .. } -> {},
-                                        |flow|::StatementNode::Dispatch { .. } -> {},
-                                        |flow|::StatementNode::Assignment { .. } -> {},
-                                        |flow|::StatementNode::Call { .. } -> {},
-                                        |flow|::StatementNode::Expression { .. } -> {}
-                                    };
-                                }
-                            };
-                        }
-                    };
-                    block_id
                 },
                 work.kind == WORK_TRANSITION_BODY -> {
                     match work.handle.arena_index > 0u32 {

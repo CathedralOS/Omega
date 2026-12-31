@@ -11206,3 +11206,560 @@ public machine test_imported_section6_machine_specs_and_tamper_twins()
     |typed_table|::typed_syntax_side_table_release(move typed);
     |resolved_table|::resolved_syntax_side_table_release(move resolved);
 }
+
+public machine test_reflection_transparent_alias_visitor_policy_twins()
+    satisfies CallAndLayoutPrepareTests::run
+    crashes? Trap
+{
+    // Mirrors #30438: transparent record aliases (`Remote = Peer`) normalize to
+    // the underlying concrete record declaration during reflection visitor
+    // contract checks.
+    mutable resolved: |resolved_table|::ResolvedSyntaxSideTable = create_test_resolved();
+    mutable typed: |typed_table|::TypedSyntaxSideTable = create_test_typed();
+    mutable prepared: |prepared_table|::PreparedSyntaxSideTable = create_test_prepared();
+    mutable tables: |trees|::SyntaxTreeTables = create_test_tables();
+
+    let inspect_sym: u32 = add_root_symbol(@mutable resolved, |resolved_table|::KIND_MACHINE, "inspect_record_fields", true, 1u32, 0u64, 21u64);
+    let peer_sym: u32 = add_root_symbol(@mutable resolved, |resolved_table|::KIND_DATA, "Peer", true, 2u32, 0u64, 4u64);
+    let port_sym: u32 = add_symbol(@mutable resolved, |resolved_table|::KIND_FIELD, peer_sym, "port", true, 0u32, 0u64, 4u64);
+    let online_sym: u32 = add_symbol(@mutable resolved, |resolved_table|::KIND_FIELD, peer_sym, "online", true, 1u32, 0u64, 6u64);
+    let remote_alias_sym: u32 = add_root_symbol(@mutable resolved, |resolved_table|::KIND_TYPE_ALIAS, "Remote", true, 3u32, 0u64, 6u64);
+    let u64_only_sym: u32 = add_root_symbol(@mutable resolved, |resolved_table|::KIND_MACHINE, "u64_only", true, 4u32, 0u64, 8u64);
+
+    let sym_count: u64 = resolved.symbol_count as u64;
+    require_ok(|resolved_table|::ensure_symbol_len(@mutable resolved, sym_count));
+    require_ok(|typed_table|::ensure_symbol_len(@mutable typed, sym_count));
+    |resolved_table|::core_vocabulary_set(
+        @mutable resolved,
+        symbol_slot(inspect_sym),
+        |vocabulary|::CoreVocabularyResult {
+            found: true,
+            vocab: |vocabulary|::CoreVocabulary {
+                tag: |vocabulary|::CV_REFLECTION,
+                sub: |vocabulary|::REFL_INSPECT_RECORD_FIELDS
+            }
+        }
+    );
+
+    let bool8_ty: u32 = |typed_table|::intern_boolean(@mutable typed.pool, 8u64);
+    let peer_ty: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_DATA, peer_sym, 0u32, 0u32);
+    |typed_table|::sym_types_set(@mutable typed, symbol_slot(peer_sym), peer_ty);
+    |typed_table|::sym_types_set(@mutable typed, symbol_slot(port_sym), |typed_table|::TYPE_U64);
+    |typed_table|::sym_types_set(@mutable typed, symbol_slot(online_sym), bool8_ty);
+    |typed_table|::sym_types_set(@mutable typed, symbol_slot(remote_alias_sym), peer_ty);
+
+    let name_extra: u32 = |expressions|::store_name_extra(
+        @mutable tables.expressions,
+        |identifiers|::Identifier { .. },
+        make_span(0u64, 1u64),
+        |expressions|::StaticSymbolApplication { arguments: make_span(0u64, 2u64), .. }
+    );
+    |expressions|::expr_nodes_set(@mutable tables.expressions, 0u64, |expressions|::ExpressionNode::Name { members: make_span(0u64, 1u64), extra: name_extra });
+    tables.expressions.count = 1u64;
+    tables.text.sources[0].generation = 1u32;
+    let call_node: |expressions|::TableCallExpression = |expressions|::TableCallExpression {
+        callee: make_handle(0u64),
+        arguments: |relocation|::PageHandleSpan { .. },
+        ..
+    };
+    |resolved_table|::expr_syms_set(@mutable resolved, 0u64, inspect_sym);
+    |resolved_table|::static_syms_set(@mutable resolved, 0u64, remote_alias_sym);
+    |resolved_table|::static_syms_set(@mutable resolved, 1u64, u64_only_sym);
+
+    // Negative twin: `u64_only` allows only `u64` (bit 16), so inspecting `Remote` (= `Peer` with `u64` + `bool8`) refuses.
+    |prepare_syntax|::init_prepared_side_table_for_symbols(@mutable prepared, sym_count);
+    require_ok(|prepared_table|::ensure_sym_len(@mutable prepared, sym_count));
+    |prepared_table|::record_visitor_type_policy(
+        @mutable prepared,
+        |prepared_table|::VisitorTypePolicy {
+            machine_sym: u64_only_sym,
+            scalar_mask: 16u16,
+            has_type_req: true,
+            has_other_req: false
+        }
+    );
+    |conformance_policy_checks|::check_reflection_visitor_call(@tables, @resolved, @typed, 0u64, call_node, 0u64, 10u64, @mutable prepared);
+    require_ok(!|prepare_syntax|::is_ok(@prepared) && prepared.refusal.kind == |prepared_table|::PREP_REFUSAL_CONFORMANCE_MISMATCH);
+
+    // Positive twin: widening policy to `u64 | bool8` (16 | 1 = 17) accepts `Remote` (= `Peer`).
+    |prepare_syntax|::init_prepared_side_table_for_symbols(@mutable prepared, sym_count);
+    require_ok(|prepared_table|::ensure_sym_len(@mutable prepared, sym_count));
+    |prepared_table|::record_visitor_type_policy(
+        @mutable prepared,
+        |prepared_table|::VisitorTypePolicy {
+            machine_sym: u64_only_sym,
+            scalar_mask: 17u16,
+            has_type_req: true,
+            has_other_req: false
+        }
+    );
+    |conformance_policy_checks|::check_reflection_visitor_call(@tables, @resolved, @typed, 0u64, call_node, 0u64, 10u64, @mutable prepared);
+    require_ok(|prepare_syntax|::is_ok(@prepared));
+
+    |trees|::syntax_tree_tables_release(move tables);
+    |prepared_table|::prepared_syntax_side_table_release(move prepared);
+    |typed_table|::typed_syntax_side_table_release(move typed);
+    |resolved_table|::resolved_syntax_side_table_release(move resolved);
+}
+
+public machine test_generic_active_visitor_forwarding_twins()
+    satisfies CallAndLayoutPrepareTests::run
+    crashes? Trap
+{
+    // Mirrors #30479: generic active-visitor helper `count<Choice>` forwarding
+    // its type parameter alongside a generic field visitor `read<Kind>` resolves
+    // concrete sums (`Message`, `Envelope<u64>`) and refuses non-sum records.
+    mutable resolved: |resolved_table|::ResolvedSyntaxSideTable = create_test_resolved();
+    mutable typed: |typed_table|::TypedSyntaxSideTable = create_test_typed();
+    mutable prepared: |prepared_table|::PreparedSyntaxSideTable = create_test_prepared();
+
+    let field_info_sym: u32 = add_root_symbol(@mutable resolved, |resolved_table|::KIND_DATA, "FieldInfo", true, 1u32, 0u64, 9u64);
+    let case_info_sym: u32 = add_root_symbol(@mutable resolved, |resolved_table|::KIND_DATA, "CaseInfo", true, 2u32, 0u64, 8u64);
+    let visit_active_sym: u32 = add_root_symbol(@mutable resolved, |resolved_table|::KIND_MACHINE, "visit_active_fields", true, 3u32, 0u64, 19u64);
+    let active_subject_param: u32 = add_symbol(@mutable resolved, |resolved_table|::KIND_GENERIC_PARAM, visit_active_sym, "T", false, 0u32, 0u64, 1u64);
+    let active_case_param: u32 = add_symbol(@mutable resolved, |resolved_table|::KIND_GENERIC_PARAM, visit_active_sym, "CaseVisitor", false, 1u32, 0u64, 11u64);
+    let active_field_param: u32 = add_symbol(
+        @mutable resolved,
+        |resolved_table|::KIND_GENERIC_PARAM,
+        visit_active_sym,
+        "FieldVisitor",
+        false,
+        2u32,
+        0u64,
+        12u64
+    );
+    let peer_sym: u32 = add_root_symbol(@mutable resolved, |resolved_table|::KIND_DATA, "Peer", true, 4u32, 0u64, 4u64);
+    let port_sym: u32 = add_symbol(@mutable resolved, |resolved_table|::KIND_FIELD, peer_sym, "port", true, 0u32, 0u64, 4u64);
+    let message_sym: u32 = add_root_symbol(@mutable resolved, |resolved_table|::KIND_DATA, "Message", true, 5u32, 0u64, 7u64);
+    let _empty_case_sym: u32 = add_symbol(@mutable resolved, |resolved_table|::KIND_VARIANT, message_sym, "Empty", true, 0u32, 0u64, 5u64);
+    let value_case_sym: u32 = add_symbol(@mutable resolved, |resolved_table|::KIND_VARIANT, message_sym, "Value", true, 1u32, 0u64, 5u64);
+    let amount_sym: u32 = add_symbol(@mutable resolved, |resolved_table|::KIND_FIELD, value_case_sym, "amount", true, 0u32, 0u64, 6u64);
+    let envelope_sym: u32 = add_root_symbol(@mutable resolved, |resolved_table|::KIND_DATA, "Envelope", true, 6u32, 0u64, 8u64);
+    let payload_param_sym: u32 = add_symbol(@mutable resolved, |resolved_table|::KIND_GENERIC_PARAM, envelope_sym, "Payload", false, 3u32, 0u64, 7u64);
+    let ready_case_sym: u32 = add_symbol(@mutable resolved, |resolved_table|::KIND_VARIANT, envelope_sym, "Ready", true, 0u32, 0u64, 5u64);
+    let item_sym: u32 = add_symbol(@mutable resolved, |resolved_table|::KIND_FIELD, ready_case_sym, "item", true, 0u32, 0u64, 4u64);
+    let count_sym: u32 = add_root_symbol(@mutable resolved, |resolved_table|::KIND_MACHINE, "count", true, 7u32, 0u64, 5u64);
+    let choice_param_sym: u32 = add_symbol(@mutable resolved, |resolved_table|::KIND_GENERIC_PARAM, count_sym, "Choice", false, 4u32, 0u64, 6u64);
+    let selected_sym: u32 = add_root_symbol(@mutable resolved, |resolved_table|::KIND_MACHINE, "selected", true, 8u32, 0u64, 8u64);
+    let read_sym: u32 = add_root_symbol(@mutable resolved, |resolved_table|::KIND_MACHINE, "read", true, 9u32, 0u64, 4u64);
+    let _read_kind_param: u32 = add_symbol(@mutable resolved, |resolved_table|::KIND_GENERIC_PARAM, read_sym, "Kind", false, 5u32, 0u64, 4u64);
+    let u64_builtin: u32 = add_root_symbol(@mutable resolved, |resolved_table|::KIND_BUILTIN_TYPE, "u64", true, 10u32, 0u64, 3u64);
+
+    let sym_count: u64 = resolved.symbol_count as u64;
+    require_ok(|resolved_table|::ensure_symbol_len(@mutable resolved, sym_count));
+    require_ok(|typed_table|::ensure_symbol_len(@mutable typed, sym_count));
+    |resolved_table|::core_vocabulary_set(
+        @mutable resolved,
+        symbol_slot(field_info_sym),
+        |vocabulary|::CoreVocabularyResult {
+            found: true,
+            vocab: |vocabulary|::CoreVocabulary {
+                tag: |vocabulary|::CV_REFLECTION,
+                sub: |vocabulary|::REFL_FIELD_INFO
+            }
+        }
+    );
+    |resolved_table|::core_vocabulary_set(
+        @mutable resolved,
+        symbol_slot(case_info_sym),
+        |vocabulary|::CoreVocabularyResult {
+            found: true,
+            vocab: |vocabulary|::CoreVocabulary {
+                tag: |vocabulary|::CV_REFLECTION,
+                sub: |vocabulary|::REFL_CASE_INFO
+            }
+        }
+    );
+    |resolved_table|::core_vocabulary_set(
+        @mutable resolved,
+        symbol_slot(visit_active_sym),
+        |vocabulary|::CoreVocabularyResult {
+            found: true,
+            vocab: |vocabulary|::CoreVocabulary {
+                tag: |vocabulary|::CV_REFLECTION,
+                sub: |vocabulary|::REFL_VISIT_ACTIVE_FIELDS
+            }
+        }
+    );
+    |resolved_table|::data_lifetime_count_set(@mutable resolved, symbol_slot(field_info_sym), 1u32);
+    |resolved_table|::data_lifetime_count_set(@mutable resolved, symbol_slot(case_info_sym), 1u32);
+    |resolved_table|::type_parameters_set(@mutable resolved, symbol_slot(visit_active_sym), make_span(0u64, 3u64));
+    |resolved_table|::type_parameters_set(@mutable resolved, symbol_slot(envelope_sym), make_span(3u64, 1u64));
+    |resolved_table|::type_parameters_set(@mutable resolved, symbol_slot(count_sym), make_span(4u64, 1u64));
+    |resolved_table|::type_parameters_set(@mutable resolved, symbol_slot(read_sym), make_span(5u64, 1u64));
+    |typed_table|::data_parameters_set(@mutable typed, symbol_slot(envelope_sym), |typed_table|::DataParameters { arguments: 1u32, lifetimes: 0u32 });
+    |typed_table|::mark_symbol_dirty(@mutable typed, |typed_table|::COLD_DATA_PARAMETERS, symbol_slot(envelope_sym));
+
+    let peer_ty: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_DATA, peer_sym, 0u32, 0u32);
+    let message_ty: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_DATA, message_sym, 0u32, 0u32);
+    let payload_ty: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_GENERIC_PARAM, payload_param_sym, 0u32, 0u32);
+    let env_u64_base: u32 = typed.pool.args_count;
+    require_ok(|typed_table|::append_type_arg(@mutable typed.pool, |typed_table|::TYPE_U64));
+    let envelope_u64_ty: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_GENERIC_INSTANCE, envelope_sym, env_u64_base, 1u32);
+    let unit_callable_ty: u32 = |typed_table|::finish_signature(@mutable typed.pool, 0u32, 0u32, |typed_table|::TYPE_UNIT);
+    let active_subj_ty: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_GENERIC_PARAM, active_subject_param, 0u32, 0u32);
+
+    |typed_table|::sym_types_set(@mutable typed, symbol_slot(u64_builtin), |typed_table|::TYPE_U64);
+    |typed_table|::sym_types_set(@mutable typed, symbol_slot(peer_sym), peer_ty);
+    |typed_table|::sym_types_set(@mutable typed, symbol_slot(port_sym), |typed_table|::TYPE_U64);
+    |typed_table|::sym_types_set(@mutable typed, symbol_slot(message_sym), message_ty);
+    |typed_table|::sym_types_set(@mutable typed, symbol_slot(amount_sym), |typed_table|::TYPE_U64);
+    |typed_table|::sym_types_set(@mutable typed, symbol_slot(payload_param_sym), payload_ty);
+    |typed_table|::sym_types_set(@mutable typed, symbol_slot(item_sym), payload_ty);
+    |typed_table|::sym_types_set(@mutable typed, symbol_slot(active_subject_param), active_subj_ty);
+    |typed_table|::sym_types_set(@mutable typed, symbol_slot(active_case_param), unit_callable_ty);
+    |typed_table|::sym_types_set(@mutable typed, symbol_slot(active_field_param), unit_callable_ty);
+
+    // Positive twin: `count<Message>` and `count<Envelope<u64>>` both close and seed `selected` + `read<u64>`.
+    |prepare_syntax|::init_prepared_side_table_for_symbols(@mutable prepared, sym_count);
+    require_ok(|prepared_table|::ensure_sym_len(@mutable prepared, sym_count));
+    |prepared_table|::set_sym_generic_param_count(@mutable prepared, read_sym, 1u32);
+    require_ok(|prepared_table|::ensure_open_arguments_len(@mutable prepared, 3u64));
+    |prepared_table|::open_arguments_set(@mutable prepared, 0u64, |prepared_table|::OpenArgument::Symbol { symbol: choice_param_sym });
+    |prepared_table|::open_arguments_set(@mutable prepared, 1u64, |prepared_table|::OpenArgument::Symbol { symbol: selected_sym });
+    |prepared_table|::open_arguments_set(@mutable prepared, 2u64, |prepared_table|::OpenArgument::Symbol { symbol: read_sym });
+    prepared.open_argument_count = 3u32;
+    require_ok(|prepared_table|::append_open_call(
+        @mutable prepared,
+        count_sym,
+        10u32,
+        |prepared_table|::OpenTarget::Machine {
+            provider: 0u32,
+            symbol: visit_active_sym,
+            first: 0u32,
+            count: 3u32
+        }
+    ));
+
+    let msg_arg_arr: [u32; 1] = [message_sym];
+    let zero_struct_1: [u32; 1] = [0u32];
+    let env_sym_arr: [u32; 1] = [0u32];
+    let env_struct_1: [u32; 1] = [envelope_u64_ty];
+    let no_const_1: [bool8; 1] = [false];
+    let zero_val_1: [u64; 1] = [0u64];
+    let count_msg_spec: u32 = |prepared_table|::register_specialization(
+        @mutable prepared,
+        |prepared_table|::MachineTemplate { symbol: count_sym, provider: 0u32 },
+        7u32,
+        false,
+        701u64,
+        @msg_arg_arr[..],
+        @zero_struct_1[..],
+        @no_const_1[..],
+        @zero_val_1[..]
+    );
+    let count_env_spec: u32 = |prepared_table|::register_specialization(
+        @mutable prepared,
+        |prepared_table|::MachineTemplate { symbol: count_sym, provider: 0u32 },
+        7u32,
+        false,
+        702u64,
+        @env_sym_arr[..],
+        @env_struct_1[..],
+        @no_const_1[..],
+        @zero_val_1[..]
+    );
+    require_ok(count_msg_spec == 1u32);
+    require_ok(count_env_spec == 2u32);
+    |prepare_syntax|::close_applications(@resolved, @mutable typed, @mutable prepared);
+    require_ok(|prepare_syntax|::is_ok(@prepared));
+    require_ok(|prepared_table|::find_monomorphic_spec(@prepared.specs, selected_sym) != |prepared_table|::SPEC_NONE);
+    require_ok(|typed_table|::applied_field_type(@typed, envelope_u64_ty, item_sym) == |typed_table|::TYPE_U64);
+    require_ok(|prepared_table|::closed_call_target(@prepared, count_msg_spec, 10u64) in |prepared_table|::CallTarget::Machine);
+    require_ok(|prepared_table|::closed_call_target(@prepared, count_env_spec, 10u64) in |prepared_table|::CallTarget::Machine);
+
+    // Negative twin: instantiating `count<Choice>` with a non-sum record `Peer` refuses in `seed_reflection_visitor_spec`.
+    |prepare_syntax|::init_prepared_side_table_for_symbols(@mutable prepared, sym_count);
+    require_ok(|prepared_table|::ensure_sym_len(@mutable prepared, sym_count));
+    |prepared_table|::set_sym_generic_param_count(@mutable prepared, read_sym, 1u32);
+    require_ok(|prepared_table|::ensure_open_arguments_len(@mutable prepared, 3u64));
+    |prepared_table|::open_arguments_set(@mutable prepared, 0u64, |prepared_table|::OpenArgument::Symbol { symbol: choice_param_sym });
+    |prepared_table|::open_arguments_set(@mutable prepared, 1u64, |prepared_table|::OpenArgument::Symbol { symbol: selected_sym });
+    |prepared_table|::open_arguments_set(@mutable prepared, 2u64, |prepared_table|::OpenArgument::Symbol { symbol: read_sym });
+    prepared.open_argument_count = 3u32;
+    require_ok(|prepared_table|::append_open_call(
+        @mutable prepared,
+        count_sym,
+        10u32,
+        |prepared_table|::OpenTarget::Machine {
+            provider: 0u32,
+            symbol: visit_active_sym,
+            first: 0u32,
+            count: 3u32
+        }
+    ));
+    let peer_arg_arr: [u32; 1] = [peer_sym];
+    let _count_peer_spec: u32 = |prepared_table|::register_specialization(
+        @mutable prepared,
+        |prepared_table|::MachineTemplate { symbol: count_sym, provider: 0u32 },
+        7u32,
+        false,
+        703u64,
+        @peer_arg_arr[..],
+        @zero_struct_1[..],
+        @no_const_1[..],
+        @zero_val_1[..]
+    );
+    |prepare_syntax|::close_applications(@resolved, @mutable typed, @mutable prepared);
+    require_ok(!|prepare_syntax|::is_ok(@prepared) && prepared.refusal.kind == |prepared_table|::PREP_REFUSAL_BINDER_CONTRACT);
+
+    |prepared_table|::prepared_syntax_side_table_release(move prepared);
+    |typed_table|::typed_syntax_side_table_release(move typed);
+    |resolved_table|::resolved_syntax_side_table_release(move resolved);
+}
+
+public machine test_callback_record_argument_closing_twins()
+    satisfies CallAndLayoutPrepareTests::run
+    crashes? Trap
+{
+    // Mirrors #30424: callback record arguments (`Channel<Cursor, State>`) whose
+    // concrete generic instances first appear inside generic callers intern into
+    // `typed.pool` during `close_applications` and `close_callback`, while
+    // swapped arguments still fail closed at `checked_callback`.
+    mutable resolved: |resolved_table|::ResolvedSyntaxSideTable = create_test_resolved();
+    mutable typed: |typed_table|::TypedSyntaxSideTable = create_test_typed();
+    mutable prepared: |prepared_table|::PreparedSyntaxSideTable = create_test_prepared();
+
+    let channel_sym: u32 = add_root_symbol(@mutable resolved, |resolved_table|::KIND_DATA, "Channel", true, 1u32, 0u64, 7u64);
+    let chan_cursor_param: u32 = add_symbol(@mutable resolved, |resolved_table|::KIND_GENERIC_PARAM, channel_sym, "Cursor", false, 0u32, 0u64, 6u64);
+    let chan_state_param: u32 = add_symbol(@mutable resolved, |resolved_table|::KIND_GENERIC_PARAM, channel_sym, "State", false, 1u32, 0u64, 5u64);
+    let sink_sym: u32 = add_root_symbol(@mutable resolved, |resolved_table|::KIND_TYPE_ALIAS, "Sink", true, 2u32, 0u64, 4u64);
+    let sink_ctx_param: u32 = add_symbol(@mutable resolved, |resolved_table|::KIND_GENERIC_PARAM, sink_sym, "Context", false, 2u32, 0u64, 7u64);
+    let dispatch_sym: u32 = add_root_symbol(@mutable resolved, |resolved_table|::KIND_MACHINE, "dispatch", true, 3u32, 0u64, 8u64);
+    let dispatch_ctx_param: u32 = add_symbol(@mutable resolved, |resolved_table|::KIND_GENERIC_PARAM, dispatch_sym, "Context", false, 3u32, 0u64, 7u64);
+    let dispatch_send_param: u32 = add_symbol(@mutable resolved, |resolved_table|::KIND_GENERIC_PARAM, dispatch_sym, "Send", false, 4u32, 0u64, 4u64);
+    let write_sym: u32 = add_root_symbol(@mutable resolved, |resolved_table|::KIND_MACHINE, "write", true, 4u32, 0u64, 5u64);
+    let write_cursor_param: u32 = add_symbol(@mutable resolved, |resolved_table|::KIND_GENERIC_PARAM, write_sym, "Cursor", false, 5u32, 0u64, 6u64);
+    let write_state_param: u32 = add_symbol(@mutable resolved, |resolved_table|::KIND_GENERIC_PARAM, write_sym, "State", false, 6u32, 0u64, 5u64);
+    let write_boxed_sym: u32 = add_root_symbol(@mutable resolved, |resolved_table|::KIND_MACHINE, "write_boxed", true, 5u32, 0u64, 11u64);
+    let write_boxed_param: u32 = add_symbol(@mutable resolved, |resolved_table|::KIND_GENERIC_PARAM, write_boxed_sym, "Boxed", false, 7u32, 0u64, 5u64);
+    let forward_sym: u32 = add_root_symbol(@mutable resolved, |resolved_table|::KIND_MACHINE, "forward", true, 6u32, 0u64, 7u64);
+    let fwd_cursor_param: u32 = add_symbol(@mutable resolved, |resolved_table|::KIND_GENERIC_PARAM, forward_sym, "Cursor", false, 8u32, 0u64, 6u64);
+    let fwd_state_param: u32 = add_symbol(@mutable resolved, |resolved_table|::KIND_GENERIC_PARAM, forward_sym, "State", false, 9u32, 0u64, 5u64);
+    let u64_builtin: u32 = add_root_symbol(@mutable resolved, |resolved_table|::KIND_BUILTIN_TYPE, "u64", true, 7u32, 0u64, 3u64);
+    let u8_builtin: u32 = add_root_symbol(@mutable resolved, |resolved_table|::KIND_BUILTIN_TYPE, "u8", true, 8u32, 0u64, 2u64);
+
+    let sym_count: u64 = resolved.symbol_count as u64;
+    require_ok(|resolved_table|::ensure_symbol_len(@mutable resolved, sym_count));
+    require_ok(|typed_table|::ensure_symbol_len(@mutable typed, sym_count));
+    |resolved_table|::type_parameters_set(@mutable resolved, symbol_slot(channel_sym), make_span(0u64, 2u64));
+    |resolved_table|::type_parameters_set(@mutable resolved, symbol_slot(sink_sym), make_span(2u64, 1u64));
+    |resolved_table|::type_parameters_set(@mutable resolved, symbol_slot(dispatch_sym), make_span(3u64, 2u64));
+    |resolved_table|::type_parameters_set(@mutable resolved, symbol_slot(write_sym), make_span(5u64, 2u64));
+    |resolved_table|::type_parameters_set(@mutable resolved, symbol_slot(write_boxed_sym), make_span(7u64, 1u64));
+    |resolved_table|::type_parameters_set(@mutable resolved, symbol_slot(forward_sym), make_span(8u64, 2u64));
+    |typed_table|::data_parameters_set(@mutable typed, symbol_slot(channel_sym), |typed_table|::DataParameters { arguments: 2u32, lifetimes: 0u32 });
+    |typed_table|::mark_symbol_dirty(@mutable typed, |typed_table|::COLD_DATA_PARAMETERS, symbol_slot(channel_sym));
+    |typed_table|::data_parameters_set(@mutable typed, symbol_slot(sink_sym), |typed_table|::DataParameters { arguments: 1u32, lifetimes: 0u32 });
+    |typed_table|::mark_symbol_dirty(@mutable typed, |typed_table|::COLD_DATA_PARAMETERS, symbol_slot(sink_sym));
+
+    let bool8_ty: u32 = |typed_table|::intern_boolean(@mutable typed.pool, 8u64);
+    let chan_cur_ty: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_GENERIC_PARAM, chan_cursor_param, 0u32, 0u32);
+    let chan_st_ty: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_GENERIC_PARAM, chan_state_param, 0u32, 0u32);
+
+    let sink_ctx_ty: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_GENERIC_PARAM, sink_ctx_param, 0u32, 0u32);
+    let sink_ctx_mut_ref: u32 = |typed_table|::intern_type(
+        @mutable typed.pool,
+        |typed_table|::TY_KIND_REFERENCE,
+        sink_ctx_ty,
+        |typed_table|::REF_ACCESS_MUTABLE,
+        0u32
+    );
+    let sink_param_base: u32 = typed.pool.args_count;
+    require_ok(|typed_table|::append_type_arg(@mutable typed.pool, sink_ctx_mut_ref));
+    let sink_machine_ty: u32 = |typed_table|::finish_signature(@mutable typed.pool, sink_param_base, 1u32, bool8_ty);
+
+    let dispatch_ctx_ty: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_GENERIC_PARAM, dispatch_ctx_param, 0u32, 0u32);
+    let sink_app_base: u32 = typed.pool.args_count;
+    require_ok(|typed_table|::append_type_arg(@mutable typed.pool, dispatch_ctx_ty));
+    let sink_of_ctx_ty: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_GENERIC_INSTANCE, sink_sym, sink_app_base, 1u32);
+
+    let write_cur_ty: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_GENERIC_PARAM, write_cursor_param, 0u32, 0u32);
+    let write_st_ty: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_GENERIC_PARAM, write_state_param, 0u32, 0u32);
+    let write_chan_base: u32 = typed.pool.args_count;
+    require_ok(|typed_table|::append_type_arg(@mutable typed.pool, write_cur_ty));
+    require_ok(|typed_table|::append_type_arg(@mutable typed.pool, write_st_ty));
+    let write_chan_ty: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_GENERIC_INSTANCE, channel_sym, write_chan_base, 2u32);
+    let write_chan_mut_ref: u32 = |typed_table|::intern_type(
+        @mutable typed.pool,
+        |typed_table|::TY_KIND_REFERENCE,
+        write_chan_ty,
+        |typed_table|::REF_ACCESS_MUTABLE,
+        0u32
+    );
+    let write_param_base: u32 = typed.pool.args_count;
+    require_ok(|typed_table|::append_type_arg(@mutable typed.pool, write_chan_mut_ref));
+    let write_sig_ty: u32 = |typed_table|::finish_signature(@mutable typed.pool, write_param_base, 1u32, bool8_ty);
+
+    let write_boxed_ty: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_GENERIC_PARAM, write_boxed_param, 0u32, 0u32);
+    let write_boxed_mut_ref: u32 = |typed_table|::intern_type(
+        @mutable typed.pool,
+        |typed_table|::TY_KIND_REFERENCE,
+        write_boxed_ty,
+        |typed_table|::REF_ACCESS_MUTABLE,
+        0u32
+    );
+    let write_boxed_param_base: u32 = typed.pool.args_count;
+    require_ok(|typed_table|::append_type_arg(@mutable typed.pool, write_boxed_mut_ref));
+    let write_boxed_sig_ty: u32 = |typed_table|::finish_signature(@mutable typed.pool, write_boxed_param_base, 1u32, bool8_ty);
+
+    let fwd_cur_ty: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_GENERIC_PARAM, fwd_cursor_param, 0u32, 0u32);
+    let fwd_st_ty: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_GENERIC_PARAM, fwd_state_param, 0u32, 0u32);
+    let fwd_chan_base: u32 = typed.pool.args_count;
+    require_ok(|typed_table|::append_type_arg(@mutable typed.pool, fwd_cur_ty));
+    require_ok(|typed_table|::append_type_arg(@mutable typed.pool, fwd_st_ty));
+    let fwd_chan_ty: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_GENERIC_INSTANCE, channel_sym, fwd_chan_base, 2u32);
+
+    |typed_table|::sym_types_set(@mutable typed, symbol_slot(u64_builtin), |typed_table|::TYPE_U64);
+    |typed_table|::sym_types_set(@mutable typed, symbol_slot(u8_builtin), |typed_table|::TYPE_U8);
+    |typed_table|::sym_types_set(@mutable typed, symbol_slot(chan_cursor_param), chan_cur_ty);
+    |typed_table|::sym_types_set(@mutable typed, symbol_slot(chan_state_param), chan_st_ty);
+    |typed_table|::sym_types_set(@mutable typed, symbol_slot(sink_sym), sink_machine_ty);
+    |typed_table|::sym_types_set(@mutable typed, symbol_slot(sink_ctx_param), sink_ctx_ty);
+    |typed_table|::sym_types_set(@mutable typed, symbol_slot(dispatch_ctx_param), dispatch_ctx_ty);
+    |typed_table|::sym_types_set(@mutable typed, symbol_slot(dispatch_send_param), sink_of_ctx_ty);
+    |typed_table|::sym_types_set(@mutable typed, symbol_slot(write_sym), write_sig_ty);
+    |typed_table|::sym_types_set(@mutable typed, symbol_slot(write_cursor_param), write_cur_ty);
+    |typed_table|::sym_types_set(@mutable typed, symbol_slot(write_state_param), write_st_ty);
+    |typed_table|::sym_types_set(@mutable typed, symbol_slot(write_boxed_sym), write_boxed_sig_ty);
+    |typed_table|::sym_types_set(@mutable typed, symbol_slot(write_boxed_param), write_boxed_ty);
+    |typed_table|::sym_types_set(@mutable typed, symbol_slot(fwd_cursor_param), fwd_cur_ty);
+    |typed_table|::sym_types_set(@mutable typed, symbol_slot(fwd_state_param), fwd_st_ty);
+
+    let pool_before_closing: u32 = typed.pool.count;
+    |prepare_syntax|::init_prepared_side_table_for_symbols(@mutable prepared, sym_count);
+    require_ok(|prepared_table|::ensure_sym_len(@mutable prepared, sym_count));
+    require_ok(|prepared_table|::ensure_open_arguments_len(@mutable prepared, 7u64));
+    |prepared_table|::open_arguments_set(@mutable prepared, 0u64, |prepared_table|::OpenArgument::Symbol { symbol: fwd_cursor_param });
+    |prepared_table|::open_arguments_set(@mutable prepared, 1u64, |prepared_table|::OpenArgument::Symbol { symbol: fwd_state_param });
+    |prepared_table|::open_arguments_set(@mutable prepared, 2u64, |prepared_table|::OpenArgument::Substitute { type_id: fwd_chan_ty });
+    |prepared_table|::open_arguments_set(@mutable prepared, 3u64, |prepared_table|::OpenArgument::Callback { template: write_sym, first: 0u32, count: 2u32 });
+    |prepared_table|::open_arguments_set(@mutable prepared, 4u64, |prepared_table|::OpenArgument::Substitute { type_id: fwd_chan_ty });
+    |prepared_table|::open_arguments_set(@mutable prepared, 5u64, |prepared_table|::OpenArgument::Substitute { type_id: fwd_chan_ty });
+    |prepared_table|::open_arguments_set(
+        @mutable prepared,
+        6u64,
+        |prepared_table|::OpenArgument::Callback { template: write_boxed_sym, first: 4u32, count: 1u32 }
+    );
+    prepared.open_argument_count = 7u32;
+
+    require_ok(|prepared_table|::append_open_call(
+        @mutable prepared,
+        forward_sym,
+        20u32,
+        |prepared_table|::OpenTarget::Machine {
+            provider: 0u32,
+            symbol: dispatch_sym,
+            first: 2u32,
+            count: 2u32
+        }
+    ));
+    require_ok(|prepared_table|::append_open_call(
+        @mutable prepared,
+        forward_sym,
+        21u32,
+        |prepared_table|::OpenTarget::Machine {
+            provider: 0u32,
+            symbol: dispatch_sym,
+            first: 5u32,
+            count: 2u32
+        }
+    ));
+    require_ok(|prepared_table|::append_open_call(
+        @mutable prepared,
+        dispatch_sym,
+        22u32,
+        |prepared_table|::OpenTarget::Machine {
+            provider: 0u32,
+            symbol: dispatch_send_param,
+            first: 0u32,
+            count: 0u32
+        }
+    ));
+
+    let fwd_args_a: [u32; 2] = [u64_builtin, u8_builtin];
+    let fwd_args_b: [u32; 2] = [u8_builtin, u64_builtin];
+    let zero_struct_2: [u32; 2] = [0u32, 0u32];
+    let no_const_2: [bool8; 2] = [false, false];
+    let zero_val_2: [u64; 2] = [0u64, 0u64];
+    let fwd_spec_a: u32 = |prepared_table|::register_specialization(
+        @mutable prepared,
+        |prepared_table|::MachineTemplate { symbol: forward_sym, provider: 0u32 },
+        6u32,
+        false,
+        801u64,
+        @fwd_args_a[..],
+        @zero_struct_2[..],
+        @no_const_2[..],
+        @zero_val_2[..]
+    );
+    let fwd_spec_b: u32 = |prepared_table|::register_specialization(
+        @mutable prepared,
+        |prepared_table|::MachineTemplate { symbol: forward_sym, provider: 0u32 },
+        6u32,
+        false,
+        802u64,
+        @fwd_args_b[..],
+        @zero_struct_2[..],
+        @no_const_2[..],
+        @zero_val_2[..]
+    );
+    require_ok(fwd_spec_a == 1u32);
+    require_ok(fwd_spec_b == 2u32);
+    |prepare_syntax|::close_applications(@resolved, @mutable typed, @mutable prepared);
+    require_ok(|prepare_syntax|::is_ok(@prepared));
+    require_ok(typed.pool.count > pool_before_closing);
+    require_ok(|prepared_table|::closed_call_target(@prepared, fwd_spec_a, 20u64) in |prepared_table|::CallTarget::Machine);
+    require_ok(|prepared_table|::closed_call_target(@prepared, fwd_spec_a, 21u64) in |prepared_table|::CallTarget::Machine);
+    require_ok(|prepared_table|::closed_call_target(@prepared, fwd_spec_b, 20u64) in |prepared_table|::CallTarget::Machine);
+    require_ok(|prepared_table|::closed_call_target(@prepared, fwd_spec_b, 21u64) in |prepared_table|::CallTarget::Machine);
+
+    // Negative twin: swapped callback arguments `write::<State, Cursor>` fail `checked_callback` with `PREP_REFUSAL_BINDER_CONTRACT`.
+    |prepare_syntax|::init_prepared_side_table_for_symbols(@mutable prepared, sym_count);
+    require_ok(|prepared_table|::ensure_sym_len(@mutable prepared, sym_count));
+    require_ok(|prepared_table|::ensure_open_arguments_len(@mutable prepared, 4u64));
+    |prepared_table|::open_arguments_set(@mutable prepared, 0u64, |prepared_table|::OpenArgument::Symbol { symbol: fwd_state_param });
+    |prepared_table|::open_arguments_set(@mutable prepared, 1u64, |prepared_table|::OpenArgument::Symbol { symbol: fwd_cursor_param });
+    |prepared_table|::open_arguments_set(@mutable prepared, 2u64, |prepared_table|::OpenArgument::Substitute { type_id: fwd_chan_ty });
+    |prepared_table|::open_arguments_set(@mutable prepared, 3u64, |prepared_table|::OpenArgument::Callback { template: write_sym, first: 0u32, count: 2u32 });
+    prepared.open_argument_count = 4u32;
+    require_ok(|prepared_table|::append_open_call(
+        @mutable prepared,
+        forward_sym,
+        20u32,
+        |prepared_table|::OpenTarget::Machine {
+            provider: 0u32,
+            symbol: dispatch_sym,
+            first: 2u32,
+            count: 2u32
+        }
+    ));
+    require_ok(|prepared_table|::append_open_call(
+        @mutable prepared,
+        dispatch_sym,
+        22u32,
+        |prepared_table|::OpenTarget::Machine {
+            provider: 0u32,
+            symbol: dispatch_send_param,
+            first: 0u32,
+            count: 0u32
+        }
+    ));
+    let _fwd_bad_spec: u32 = |prepared_table|::register_specialization(
+        @mutable prepared,
+        |prepared_table|::MachineTemplate { symbol: forward_sym, provider: 0u32 },
+        6u32,
+        false,
+        803u64,
+        @fwd_args_a[..],
+        @zero_struct_2[..],
+        @no_const_2[..],
+        @zero_val_2[..]
+    );
+    |prepare_syntax|::close_applications(@resolved, @mutable typed, @mutable prepared);
+    require_ok(!|prepare_syntax|::is_ok(@prepared) && prepared.refusal.kind == |prepared_table|::PREP_REFUSAL_BINDER_CONTRACT);
+
+    |prepared_table|::prepared_syntax_side_table_release(move prepared);
+    |typed_table|::typed_syntax_side_table_release(move typed);
+    |resolved_table|::resolved_syntax_side_table_release(move resolved);
+}

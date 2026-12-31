@@ -1330,7 +1330,7 @@ public machine contract_operand(
 
 public machine close_contract(
     resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
-    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
     cursor: u64,
     caller: u32,
     symbol: u32,
@@ -1366,7 +1366,7 @@ public machine close_contract(
 
     machine substitute(
         resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
-        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+        typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
         cursor: u64,
         caller: u32,
         symbol: u32,

@@ -1459,17 +1459,27 @@ machine close_machine(
                     |prepared_syntax_side_table|::OpenArgument::Symbol { symbol } -> {
                         let resolved_arg: ClosedArgument = close_type(resolved, @prepared.specs, cursor, caller, symbol);
                         let sym_slot: u64 = (symbol as u64) -| 1u64;
-                        let is_runtime_binding: bool8 = symbol > 0u32 && sym_slot < |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT && sym_slot < (resolved.symbol_count as u64)
-                            && (|resolved_syntax_side_table|::symbol_kind_get(resolved, sym_slot) == |resolved_syntax_side_table|::KIND_LOCAL
-                            || |resolved_syntax_side_table|::symbol_kind_get(resolved, sym_slot) == |resolved_syntax_side_table|::KIND_PARAMETER
-                            || |resolved_syntax_side_table|::symbol_kind_get(resolved, sym_slot) == |resolved_syntax_side_table|::KIND_PATTERN_BINDING);
-                        match resolved_arg.symbol == |resolved_syntax_side_table|::SYMBOL_NONE && resolved_arg.structure == |typed_syntax_side_table|::TYPE_NONE
-                                && resolved_arg.const_value.kind == |prepared_syntax_side_table|::CONST_NONE && is_runtime_binding && |prepare_syntax_const_and_calls|::target_generic_param_is_value(
+                        let valid_symbol: bool8 = symbol > 0u32 && sym_slot < |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT && sym_slot < (resolved.symbol_count as u64);
+                        let symbol_kind: u8 = match valid_symbol {
+                            true -> |resolved_syntax_side_table|::symbol_kind_get(resolved, sym_slot),
+                            false -> 0u8
+                        };
+                        let is_runtime_binding: bool8 = valid_symbol && (symbol_kind == |resolved_syntax_side_table|::KIND_LOCAL || symbol_kind == |resolved_syntax_side_table|::KIND_PARAMETER
+                            || symbol_kind == |resolved_syntax_side_table|::KIND_PATTERN_BINDING);
+                        let is_generic_callable_binding: bool8 = valid_symbol && symbol_kind == |resolved_syntax_side_table|::KIND_MACHINE && |prepare_syntax_const_and_calls|::target_generic_param_is_callable(
+                            resolved,
+                            typed,
+                            target_symbol,
+                            index
+                        );
+                        let arg_missing: bool8 = resolved_arg.symbol == |resolved_syntax_side_table|::SYMBOL_NONE && resolved_arg.structure == |typed_syntax_side_table|::TYPE_NONE
+                            && resolved_arg.const_value.kind == |prepared_syntax_side_table|::CONST_NONE;
+                        match arg_missing && (is_generic_callable_binding || (is_runtime_binding && |prepare_syntax_const_and_calls|::target_generic_param_is_value(
                                 resolved,
                                 prepared,
                                 target_symbol,
                                 index
-                            ) {
+                            ))) {
                             true -> ClosedArgument {
                                     symbol: symbol,
                                     structure: 0u32,
@@ -2680,7 +2690,7 @@ machine verify_closed_conformance_arguments(
 // carrying a caller parameter must never enter the concrete spec table.
 public machine close_callback(
     resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
-    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
     prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable,
     cursor: u64,
     caller: u32,
@@ -2758,7 +2768,7 @@ public machine close_callback(
 
     machine capture(
         resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
-        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+        typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
         prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable,
         cursor: u64,
         caller: u32,
@@ -2793,7 +2803,17 @@ public machine close_callback(
                             ..
                         },
                     |prepared_syntax_side_table|::OpenArgument::Callback { .. } -> ClosedArgument { .. },
-                    |prepared_syntax_side_table|::OpenArgument::Substitute { .. } -> ClosedArgument { .. }
+                    |prepared_syntax_side_table|::OpenArgument::Substitute { type_id } -> {
+                        let instance: u32 = caller_type(resolved, @prepared.specs, cursor, 0u32, 0u32, typed);
+                        let applied: u32 = match instance == |typed_syntax_side_table|::TYPE_NONE {
+                            true -> |typed_syntax_side_table|::TYPE_NONE,
+                            false -> |substitution|::instantiate(resolved, instance, type_id, typed)
+                        };
+                        ClosedArgument {
+                            structure: |typed_syntax_side_table|::structured_argument(resolved, @typed.pool, applied),
+                            ..
+                        }
+                    }
                 };
                 match argument.symbol == 0 && argument.structure == 0 && argument.const_value.kind == |prepared_syntax_side_table|::CONST_NONE {
                     true -> false,
@@ -2811,7 +2831,7 @@ public machine close_callback(
 
     machine capture_callback_arguments(
         resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
-        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+        typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
         prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable,
         cursor: u64,
         caller: u32,
