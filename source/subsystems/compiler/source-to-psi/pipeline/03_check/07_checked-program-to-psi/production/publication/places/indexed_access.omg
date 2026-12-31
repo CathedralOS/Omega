@@ -9,8 +9,11 @@ use production/publication/values/value_bindings.omg;
 use production/publication/places/place_uses.omg;
 use production/publication/places/place_updates.omg;
 use {psi_artifact_codec}/measured_index_evidence.omg as measured_index;
+use {psi_artifact_codec}/subslice_evidence.omg as suffix;
 use {psi_artifact_codec}/publication/canonical_publish.omg;
 use production/storage_types.omg as storage;
+use production/values/constructors.omg;
+use {psi_wire_structural_type_wire}/structural_type_wire.omg as stype;
 use {psi_wire_storage_operations}/storage_operations.omg as stores;
 use production/values/field_projection.omg as projection;
 use production/values/integer_evidence.omg as evidence;
@@ -19,6 +22,7 @@ use {psi_artifact_codec}/publication/declaration_tags.omg as declaration;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
 use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as structural;
 use {psi_wire_block_wire}/block_wire.omg;
+use {lowered_program_names}/publication_facts.omg as resolved_table;
 use {lowered_program_names}/lowered_types.omg as typed_table;
 use {lowered_program_names}/lowered_program_ir.omg as lowered_ir;
 use {checked_program}/checked_program_verdict.omg as checked_verdict;
@@ -814,6 +818,1777 @@ public machine emit_byte_word_access(
                     )
             }
         }
+    };
+    outcome
+}
+
+public data ExtendedPlaceEmit [copy] {
+    handled: bool8;
+    state: |block_state|::MachineBlockState;
+}
+
+data DeferredIndexRootResult [copy] {
+    ok: bool8;
+    capacity_exhausted: bool8;
+    origin_place: u64;
+    source_place: |projection|::Place;
+    state: |block_state|::MachineBlockState;
+}
+
+machine unhandled_place_emit(
+    state: |block_state|::MachineBlockState
+) -> ExtendedPlaceEmit {
+    ExtendedPlaceEmit { handled: false, state: state }
+}
+
+machine handled_place_emit(
+    state: |block_state|::MachineBlockState
+) -> ExtendedPlaceEmit {
+    ExtendedPlaceEmit { handled: true, state: state }
+}
+
+machine push_structural_op_result_place(
+    input: @mutable |canonical_publish|::CanonicalPublishInput,
+    producer: u64,
+    storage_id: u64,
+    multiplicity: u8,
+    op_tag: u8,
+    variant_or_start: u64,
+    first_arg: u32,
+    arg_count: u32
+) -> u64 {
+    let result_slot: u64 = input.struct_op_result_count;
+    let new_place_id: u64 = |canonical_publish|::push_packed_operation(input, producer, storage_id, op_tag, 0u8, variant_or_start, first_arg, arg_count);
+    match new_place_id != 0u64 && result_slot < input.struct_op_results.length {
+        true -> {
+            input.struct_op_results[result_slot].multiplicity = multiplicity;
+        },
+        false -> {}
+    };
+    new_place_id
+}
+
+machine mark_changed_home(
+    arenas: @mutable |arenas_mod|::Stage07TranslationArenas,
+    place_id: u64
+) {
+    match place_id > 0u64 && place_id <= arenas.block.changed_homes.length {
+        true -> {
+            let changes: @mutable [bool8] = |dynamic_buffer|::as_mut_slice::<bool8>(@mutable arenas.block.changed_homes);
+            changes[place_id - 1u64] = true;
+        },
+        false -> {}
+    };
+}
+
+machine copy_projection_prefix(
+    source_path: @|projection|::Projection,
+    target_path: @mutable |projection|::Projection,
+    offset: u64
+)
+    requires offset <= source_path.segments.length
+    terminates by source_path.segments.length - offset
+{
+    match offset < source_path.count && offset < source_path.segments.length && offset < target_path.segments.length {
+        true -> {
+            target_path.segments[offset] = source_path.segments[offset];
+            copy_projection_prefix(source_path, target_path, offset + 1u64)
+        },
+        false -> {}
+    };
+}
+
+machine ensure_array_type_declared(
+    resolved: @|resolved_table|::Publication,
+    typed: @|typed_table|::LoweredTypes,
+    program: @|lowered_ir|::LoweredProgram,
+    source_type_id: u32,
+    workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
+    arenas: @mutable |arenas_mod|::Stage07TranslationArenas
+) -> u8 {
+    let array_type: u32 = |typed_table|::reference_carrier(@typed.pool, source_type_id);
+    let array_key: u64 = (array_type as u64) -| 1u64;
+    let outcome: u8 = match {
+        array_type == 0u32 || |typed_table|::type_kind(@typed.pool, array_type) != |typed_table|::TY_KIND_ARRAY -> |publisher|::CANONICAL_PUB_OK,
+        array_key >= arenas.storage_types.ids.length -> |publisher|::CANONICAL_PUB_INVALID_OPERAND,
+        |storage|::id_at(@arenas.storage_types, array_key) != 0u64 -> |publisher|::CANONICAL_PUB_OK,
+        _ ->
+            match |storage|::declare(resolved, typed, program, array_type, false, @mutable arenas.storage_types, @mutable workspace.input) {
+                |storage|::Declaration::Ready { .. } -> |publisher|::CANONICAL_PUB_OK,
+                |storage|::Declaration::Full -> |publisher|::CANONICAL_PUB_CAPACITY,
+                _ -> |publisher|::CANONICAL_PUB_UNSUPPORTED_TYPE
+            }
+    };
+    outcome
+}
+
+machine is_deferred_index_read_place(
+    program: @|lowered_ir|::LoweredProgram,
+    arenas: @|arenas_mod|::Stage07TranslationArenas,
+    root_slot: u64
+) -> bool8 {
+    root_slot < program.insts.length && root_slot < arenas.value_places.length && |lowered_ir|::insts_at(program, root_slot).op == |lowered_ir|::OP_INDEX_READ
+        && |arenas_mod|::value_places_at(arenas, root_slot).id == 0u64 && |arenas_mod|::value_places_at(arenas, root_slot).storage != 0u64 && |arenas_mod|::value_places_at(
+        arenas,
+        root_slot
+    ).seg_count == 0u32
+}
+
+// Emits OP_ELEMENT_VIEW_LENGTH + prove_element immediately before a consumer of
+// a deferred slice OP_INDEX_READ, populating `out_path` in leaf-to-root order
+// as `[...suffix_path, SEG_RUNTIME_INDEX(index, obligation), ...source_segs_rev]`
+// so `append_path` emits canonical wire order `[...source_segs, SEG_RUNTIME_INDEX, ...suffix_segs]`.
+machine measure_deferred_index_root(
+    typed: @|typed_table|::LoweredTypes,
+    verdict: @|checked_verdict|::CheckedProgramVerdict,
+    program: @|lowered_ir|::LoweredProgram,
+    index_slot: u64,
+    require_mutable: bool8,
+    suffix_path: @|projection|::Projection,
+    out_path: @mutable |projection|::Projection,
+    state: |block_state|::MachineBlockState,
+    workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
+    arenas: @mutable |arenas_mod|::Stage07TranslationArenas
+) -> DeferredIndexRootResult {
+    let failed: DeferredIndexRootResult = DeferredIndexRootResult {
+        ok: false,
+        capacity_exhausted: false,
+        origin_place: 0u64,
+        source_place: |projection|::Place { .. },
+        state: state
+    };
+    let index_inst: |lowered_ir|::LoweredInst = |lowered_ir|::insts_at(program, index_slot);
+    let collection_id: u64 = index_inst.arg_a as u64;
+    let selector_id: u64 = index_inst.arg_b as u64;
+    let deferred_place: |projection|::Place = |arenas_mod|::value_places_at(arenas, index_slot);
+    let outcome: DeferredIndexRootResult = match {
+        index_inst.op != |lowered_ir|::OP_INDEX_READ || index_inst.imm_u64 != 0u64 -> failed,
+        collection_id == 0u64 || collection_id > index_slot || selector_id == 0u64 || selector_id > index_slot -> failed,
+        suffix_path.count >= 16u64 || deferred_place.id != 0u64 || deferred_place.storage == 0u64 -> failed,
+        _ -> {
+            let source_type: u32 = |lowered_ir|::insts_at(program, collection_id - 1u64).type_id as u32;
+            let slice_type: u32 = |typed_table|::type_data_a(@typed.pool, source_type);
+            let source_ref_access: u32 = |typed_table|::type_data_b(@typed.pool, source_type);
+            let source_place: |projection|::Place = |arenas_mod|::value_places_at(arenas, collection_id - 1u64);
+            let resolved_storage: u64 = |collection_views|::projected_storage_type(@workspace.input, source_place);
+            let spec_valid: bool8 = resolved_storage > 0u64 && resolved_storage <= workspace.input.structural_type_count && resolved_storage <= workspace.input.structural_types.length;
+            let slice_spec: |canonical_publish|::PublishedStructuralTypeSpec = match spec_valid {
+                true -> workspace.input.structural_types[resolved_storage - 1u64],
+                false -> |canonical_publish|::PublishedStructuralTypeSpec { .. }
+            };
+            let source_access_ok: bool8 = match require_mutable {
+                true ->
+                    source_ref_access == |typed_table|::REF_ACCESS_MUTABLE && (source_place.access == |declaration|::ACCESS_MUTABLE_BORROW || source_place.access == |declaration|::ACCESS_OWNED)
+                        && (!slice_spec.has_target_access || slice_spec.target_access == |declaration|::ACCESS_MUTABLE_BORROW),
+                false ->
+                    (source_ref_access == |typed_table|::REF_ACCESS_SHARED || source_ref_access == |typed_table|::REF_ACCESS_MUTABLE) && (source_place.access == |declaration|::ACCESS_SHARED_BORROW
+                        || source_place.access == |declaration|::ACCESS_MUTABLE_BORROW || source_place.access == |declaration|::ACCESS_OWNED)
+            };
+            let index_value: u64 = |arenas_mod|::val_remap_at(arenas, selector_id - 1u64);
+            let index_scalar: |scalar_body|::ScalarType = |value_bindings|::unpack_scalar_type(|arenas_mod|::val_types_at(arenas, selector_id - 1u64));
+            let measured: |scalar_body|::ScalarValue = |scalar_body|::ScalarValue {
+                id: state.next_value_id,
+                scalar_type: |scalar_body|::unsigned_type(64u16)
+            };
+            let guard: |checked_verdict|::GuardedIndex = |checked_verdict|::guarded_index_at(verdict, index_slot);
+            let guarded_length: u64 = match guard.collection == index_inst.arg_a && guard.index == index_inst.arg_b {
+                true -> measured.id,
+                false -> 0u64
+            };
+            let minimum_length: u64 = |checked_verdict|::index_minimum_length_at(verdict, index_slot);
+            let measure_access: u8 = match require_mutable {
+                true -> |declaration|::ACCESS_MUTABLE_BORROW,
+                false -> |declaration|::ACCESS_SHARED_BORROW
+            };
+            match {
+                |typed_table|::type_kind(@typed.pool, source_type) != |typed_table|::TY_KIND_REFERENCE || |typed_table|::type_kind(@typed.pool, slice_type) != |typed_table|::TY_KIND_SLICE ->
+                    failed,
+                |views|::byte_view_access(@typed.pool, source_type) != 0u8 || |collection_views|::scalar_slice(@typed.pool, source_type) -> failed,
+                source_place.id == 0u64 || !spec_valid || slice_spec.id != resolved_storage || slice_spec.shape_tag != |stype|::TAG_ELEMENT_VIEW -> failed,
+                slice_spec.target_type == 0u64 || slice_spec.target_type != deferred_place.storage || !source_access_ok -> failed,
+                index_inst.type_id != |typed_table|::runtime_carrier(typed, |typed_table|::type_data_a(@typed.pool, slice_type)) -> failed,
+                index_value == 0u64 || !|scalar_body|::same_type(index_scalar, measured.scalar_type) -> failed,
+                minimum_length == 0u64 && guarded_length == 0u64 -> failed,
+                !|collection_views|::measure_with_access(@mutable workspace.input, source_place, measure_access, |structural|::OP_ELEMENT_VIEW_LENGTH, state.next_op_id, measured) ->
+                    DeferredIndexRootResult {
+                        ok: false,
+                        capacity_exhausted: true,
+                        origin_place: 0u64,
+                        source_place: source_place,
+                        state: state
+                    },
+                _ -> {
+                    let bound_fact: |facts|::OperandFact = |evidence|::fact(
+                        verdict,
+                        index_inst.arg_b,
+                        index_value,
+                        @workspace.input,
+                        |dynamic_buffer|::as_slice::<bool8>(@arenas.block.changed_homes),
+                        state.first_op
+                    );
+                    let obligation: u64 = state.next_obligation_id;
+                    match !|measured_index|::prove_element(
+                            @mutable workspace.input,
+                            state.machine_id,
+                            index_value,
+                            obligation,
+                            measured.id,
+                            minimum_length,
+                            bound_fact,
+                            guarded_length
+                        ) {
+                        true -> failed,
+                        false -> {
+                            out_path.root = suffix_path.root;
+                            out_path.count = suffix_path.count;
+                            copy_projection_prefix(suffix_path, out_path, 0u64);
+                            let insert_at: u64 = out_path.count;
+                            out_path.segments[insert_at] = |canonical_publish|::PublishedPathSeg {
+                                tag: |declaration|::SEG_RUNTIME_INDEX,
+                                u64_a: index_value,
+                                u64_b: obligation,
+                                ..
+                            };
+                            out_path.count = insert_at + 1u64;
+                            let origin_place: u64 = |projection|::projected_root(@workspace.input, source_place, out_path);
+                            match origin_place == 0u64 || out_path.count > 16u64 {
+                                true -> failed,
+                                false -> {
+                                    mutable next_state: |block_state|::MachineBlockState = |block_state|::block_state_with_op_and_value(
+                                        state,
+                                        |block_state|::increment_u64_clamped(state.next_op_id),
+                                        |block_state|::increment_u64_clamped(state.next_value_id)
+                                    );
+                                    next_state.next_obligation_id = |block_state|::increment_u64_clamped(obligation);
+                                    DeferredIndexRootResult {
+                                        ok: true,
+                                        capacity_exhausted: false,
+                                        origin_place: origin_place,
+                                        source_place: source_place,
+                                        state: next_state
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// Publishes OP_COLLECTION_WINDOW ([..], [start..], [..end], [start..end]) on a
+// projected stored slice field (`source.seg_count > 0`), including shared
+// reborrows of `@mutable` stored slice fields, via OP_ELEMENT_VIEW_SUBSLICE or
+// OP_BYTE_SEQUENCE_SUBSLICE with canonical Oracle-PCC v3 bounds evidence.
+machine emit_projected_slice_window(
+    typed: @|typed_table|::LoweredTypes,
+    verdict: @|checked_verdict|::CheckedProgramVerdict,
+    program: @|lowered_ir|::LoweredProgram,
+    slot: u64,
+    state: |block_state|::MachineBlockState,
+    workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
+    arenas: @mutable |arenas_mod|::Stage07TranslationArenas
+) -> |block_state|::MachineBlockState
+    requires slot <= 2147483647u64
+{
+    let invalid: |block_state|::MachineBlockState = |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND);
+    let instruction: |lowered_ir|::LoweredInst = |lowered_ir|::insts_at(program, slot);
+    let left_id: u64 = instruction.arg_a as u64;
+    let right_id: u64 = instruction.arg_b as u64;
+    let left_slot: u64 = left_id -| 1u64;
+    let bounded: bool8 = instruction.imm_u64 != 0u64;
+    let source_type: u32 = |lowered_ir|::insts_at(program, left_slot).type_id as u32;
+    let dest_type: u32 = instruction.type_id as u32;
+    let source_ref_access: u32 = |typed_table|::type_data_b(@typed.pool, source_type);
+    let dest_ref_access: u32 = |typed_table|::type_data_b(@typed.pool, dest_type);
+    let mutable_window: bool8 = dest_ref_access == |typed_table|::REF_ACCESS_MUTABLE;
+    let dest_access: u8 = match dest_ref_access {
+        |typed_table|::REF_ACCESS_SHARED -> |declaration|::ACCESS_SHARED_BORROW,
+        |typed_table|::REF_ACCESS_MUTABLE -> |declaration|::ACCESS_MUTABLE_BORROW,
+        _ -> 0u8
+    };
+    let source_place: |projection|::Place = |arenas_mod|::value_places_at(arenas, left_slot);
+    let resolved_storage: u64 = |collection_views|::projected_storage_type(@workspace.input, source_place);
+    let spec_valid: bool8 = resolved_storage > 0u64 && resolved_storage <= workspace.input.structural_type_count && resolved_storage <= workspace.input.structural_types.length;
+    let source_spec: |canonical_publish|::PublishedStructuralTypeSpec = match spec_valid {
+        true -> workspace.input.structural_types[resolved_storage - 1u64],
+        false -> |canonical_publish|::PublishedStructuralTypeSpec { .. }
+    };
+    let byte_view: bool8 = |views|::byte_view_access(@typed.pool, dest_type) != 0u8;
+    let access_allowed: bool8 = match dest_access {
+        |declaration|::ACCESS_MUTABLE_BORROW ->
+            source_ref_access == |typed_table|::REF_ACCESS_MUTABLE && (source_place.access == |declaration|::ACCESS_MUTABLE_BORROW || source_place.access == |declaration|::ACCESS_OWNED)
+                && (!source_spec.has_target_access || source_spec.target_access == |declaration|::ACCESS_MUTABLE_BORROW),
+        |declaration|::ACCESS_SHARED_BORROW ->
+            (source_ref_access == |typed_table|::REF_ACCESS_SHARED || source_ref_access == |typed_table|::REF_ACCESS_MUTABLE) && (source_place.access == |declaration|::ACCESS_SHARED_BORROW
+                || source_place.access == |declaration|::ACCESS_MUTABLE_BORROW || source_place.access == |declaration|::ACCESS_OWNED),
+        _ -> false
+    };
+    let shape_matches: bool8 = match byte_view {
+        true -> source_spec.shape_tag == |stype|::TAG_BYTE_SEQUENCE,
+        false -> source_spec.shape_tag == |stype|::TAG_ELEMENT_VIEW && source_spec.target_type != 0u64
+    };
+    let bounded_end_id: u32 = match instruction.imm_u64 <= 4294967295u64 {
+        true -> instruction.imm_u64 as u32,
+        false -> 0u32
+    };
+    let outcome: |block_state|::MachineBlockState = match {
+        left_id == 0u64 || left_id > slot || dest_access == 0u8 || !spec_valid || source_spec.id != resolved_storage || !access_allowed || !shape_matches ->
+            invalid,
+        bounded && (instruction.imm_u64 > slot || (|checked_verdict|::window_end_at(verdict, slot) as u64) != instruction.imm_u64) -> invalid,
+        right_id > slot -> invalid,
+        _ -> {
+            let descriptor: u64 = match {
+                byte_view -> |views|::declare(@typed.pool, dest_type, |storage|::ids_mut_slice(@mutable arenas.storage_types), @mutable workspace.input),
+                mutable_window ->
+                    |collection_views|::mutable_descriptor(dest_type, source_spec.target_type, @mutable arenas.storage_types, @mutable workspace.input),
+                _ -> |collection_views|::shared_descriptor(dest_type, source_spec.target_type, @mutable arenas.storage_types, @mutable workspace.input)
+            };
+            let u64_scalar: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64u16);
+            let prefix_start: bool8 = right_id == 0u64;
+            let zero_op_slot: u64 = workspace.input.op_count;
+            match {
+                descriptor == 0u64 || descriptor > workspace.input.structural_type_count -> invalid,
+                !prefix_start && (|arenas_mod|::val_remap_at(arenas, right_id - 1u64) == 0u64 || !|scalar_body|::same_type(|value_bindings|::unpack_scalar_type(|arenas_mod|::val_types_at(arenas, right_id - 1u64)), u64_scalar)) ->
+                    invalid,
+                bounded && (|arenas_mod|::val_remap_at(arenas, instruction.imm_u64 - 1u64) == 0u64 || !|scalar_body|::same_type(|value_bindings|::unpack_scalar_type(|arenas_mod|::val_types_at(arenas, instruction.imm_u64 - 1u64)), u64_scalar)) ->
+                    invalid,
+                prefix_start && zero_op_slot >= workspace.input.ops.length -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
+                _ -> {
+                    mutable work_state: |block_state|::MachineBlockState = state;
+                    let start_value: u64 = match prefix_start {
+                        false -> |arenas_mod|::val_remap_at(arenas, right_id - 1u64),
+                        true -> {
+                            let zero_value_id: u64 = work_state.next_value_id;
+                            workspace.input.ops[zero_op_slot] = |scalar_body|::integer_constant(
+                                work_state.next_op_id,
+                                |scalar_body|::ScalarValue { id: zero_value_id, scalar_type: u64_scalar },
+                                0u64,
+                                0u64
+                            );
+                            workspace.input.op_count = zero_op_slot + 1u64;
+                            work_state = |block_state|::block_state_with_op_and_value(
+                                work_state,
+                                |block_state|::increment_u64_clamped(work_state.next_op_id),
+                                |block_state|::increment_u64_clamped(work_state.next_value_id)
+                            );
+                            zero_value_id
+                        }
+                    };
+                    let length_tag: u8 = match byte_view {
+                        true -> |structural|::OP_BYTE_SEQUENCE_LENGTH,
+                        false -> |structural|::OP_ELEMENT_VIEW_LENGTH
+                    };
+                    let measure_arg_idx: u64 = workspace.input.struct_arg_count;
+                    let measured: |scalar_body|::ScalarValue = |scalar_body|::ScalarValue { id: work_state.next_value_id, scalar_type: u64_scalar };
+                    match measure_arg_idx > 4294967295u64 || !|collection_views|::measure_with_access(
+                            @mutable workspace.input,
+                            source_place,
+                            dest_access,
+                            length_tag,
+                            work_state.next_op_id,
+                            measured
+                        ) {
+                        true -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
+                        false -> {
+                            mutable next_state: |block_state|::MachineBlockState = |block_state|::block_state_with_op_and_value(
+                                work_state,
+                                |block_state|::increment_u64_clamped(work_state.next_op_id),
+                                |block_state|::increment_u64_clamped(work_state.next_value_id)
+                            );
+                            let start_fact: |facts|::OperandFact = match prefix_start {
+                                true -> |facts|::OperandFact { is_const: true, lo_mag: 0u64, .. },
+                                false ->
+                                    |evidence|::fact(
+                                        verdict,
+                                        instruction.arg_b,
+                                        start_value,
+                                        @workspace.input,
+                                        |dynamic_buffer|::as_slice::<bool8>(@arenas.block.changed_homes),
+                                        work_state.first_op
+                                    )
+                            };
+                            let extent_fact: |facts|::OperandFact = |facts|::OperandFact {
+                                has_bounds: true,
+                                lo_mag: |checked_verdict|::index_minimum_length_at(verdict, slot),
+                                hi_mag: 18446744073709551615u64,
+                                ..
+                            };
+                            let end_value: u64 = match bounded {
+                                true -> |arenas_mod|::val_remap_at(arenas, instruction.imm_u64 - 1u64),
+                                false -> measured.id
+                            };
+                            let end_fact: |facts|::OperandFact = match bounded {
+                                true ->
+                                    |evidence|::fact(
+                                        verdict,
+                                        bounded_end_id,
+                                        end_value,
+                                        @workspace.input,
+                                        |dynamic_buffer|::as_slice::<bool8>(@arenas.block.changed_homes),
+                                        work_state.first_op
+                                    ),
+                                false -> extent_fact
+                            };
+                            let origin: |checked_verdict|::WindowOrigin = |checked_verdict|::window_origin_at(verdict, slot);
+                            let guarded_subslice: bool8 = origin.collection != 0u32 && origin.collection == instruction.arg_a && origin.start == instruction.arg_b
+                                && (|checked_verdict|::window_end_at(verdict, slot) as u64) == instruction.imm_u64;
+                            let obligation: u64 = work_state.next_obligation_id;
+                            let prior_seals: u64 = workspace.input.evidence_seal_count;
+                            let prior_payload_len: u64 = workspace.input.evidence_payload_len;
+                            match !|suffix|::push_range_guarded(
+                                    @mutable workspace.input,
+                                    work_state.machine_id,
+                                    obligation,
+                                    start_value,
+                                    end_value,
+                                    measured.id,
+                                    start_fact,
+                                    end_fact,
+                                    extent_fact,
+                                    guarded_subslice
+                                ) {
+                                true -> invalid,
+                                false -> {
+                                    let subslice_op_slot: u64 = workspace.input.struct_op_count;
+                                    let result_multiplicity: u8 = match mutable_window {
+                                        true -> |declaration|::MULTIPLICITY_AFFINE,
+                                        false -> |declaration|::MULTIPLICITY_UNRESTRICTED
+                                    };
+                                    let subslice_tag: u8 = match byte_view {
+                                        true -> |structural|::OP_BYTE_SEQUENCE_SUBSLICE,
+                                        false -> |structural|::OP_ELEMENT_VIEW_SUBSLICE
+                                    };
+                                    let result_place_id: u64 = push_structural_op_result_place(
+                                        @mutable workspace.input,
+                                        next_state.next_op_id,
+                                        descriptor,
+                                        result_multiplicity,
+                                        subslice_tag,
+                                        start_value,
+                                        measure_arg_idx as u32,
+                                        1u32
+                                    );
+                                    match result_place_id == 0u64 || subslice_op_slot >= workspace.input.struct_ops.length {
+                                        true -> {
+                                            workspace.input.evidence_seal_count = prior_seals;
+                                            workspace.input.evidence_payload_len = prior_payload_len;
+                                            |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY)
+                                        },
+                                        false -> {
+                                            workspace.input.struct_ops[subslice_op_slot].id_b = end_value;
+                                            workspace.input.struct_ops[subslice_op_slot].id_c = measured.id;
+                                            workspace.input.struct_ops[subslice_op_slot].id_d = obligation;
+                                            let slot_one_based: u32 = (slot + 1u64) as u32;
+                                            let forwarded_subslice: bool8 = (state.forwarded_return != 0u32 && slot_one_based == state.forwarded_return)
+                                                || (state.transferred_view != 0u32 && slot_one_based == state.transferred_view);
+                                            let scoped_subslice: bool8 = !forwarded_subslice && (mutable_window || source_place.resident_source != 0u32);
+                                            let derived_from_local_view: bool8 = source_place.id != 0u64 && (source_place.resident_source != 0u32
+                                                || source_place.borrowed_from != 0u64 || |collection_views|::is_local_view_place(
+                                                @workspace.input,
+                                                state.first_storage,
+                                                state.end_storage,
+                                                source_place.id,
+                                                resolved_storage
+                                            ));
+                                            |arenas_mod|::set_value_places(
+                                                arenas,
+                                                slot,
+                                                |projection|::Place {
+                                                    id: result_place_id,
+                                                    storage: descriptor,
+                                                    access: dest_access,
+                                                    resident_source: match scoped_subslice {
+                                                        true -> slot_one_based,
+                                                        false -> 0u32
+                                                    },
+                                                    owner_view: match scoped_subslice {
+                                                        true -> source_place.resident_source,
+                                                        false -> 0u32
+                                                    },
+                                                    borrowed_from: match derived_from_local_view {
+                                                        true -> source_place.id,
+                                                        false -> 0u64
+                                                    },
+                                                    ..
+                                                }
+                                            );
+                                            match mutable_window {
+                                                true -> mark_changed_home(arenas, source_place.id),
+                                                false -> {}
+                                            };
+                                            next_state.next_op_id = |block_state|::increment_u64_clamped(next_state.next_op_id);
+                                            next_state.next_obligation_id = |block_state|::increment_u64_clamped(obligation);
+                                            match scoped_subslice {
+                                                true -> {
+                                                    next_state.pending_views = state.pending_views +| 1u64;
+                                                },
+                                                false -> {}
+                                            };
+                                            next_state
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// Publishes OP_COLLECTION_WINDOW on a fixed-array field inside a deferred slice
+// element (e.g. `@mutable slots[0].stdout[..]` or `@mutable slots[0].stdout[..n]`).
+machine emit_deferred_index_array_window(
+    resolved: @|resolved_table|::Publication,
+    typed: @|typed_table|::LoweredTypes,
+    verdict: @|checked_verdict|::CheckedProgramVerdict,
+    program: @|lowered_ir|::LoweredProgram,
+    slot: u64,
+    field_path: @|projection|::Projection,
+    state: |block_state|::MachineBlockState,
+    workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
+    arenas: @mutable |arenas_mod|::Stage07TranslationArenas
+) -> |block_state|::MachineBlockState
+    requires slot <= 2147483647u64
+{
+    let invalid: |block_state|::MachineBlockState = |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND);
+    let instruction: |lowered_ir|::LoweredInst = |lowered_ir|::insts_at(program, slot);
+    let left_id: u64 = instruction.arg_a as u64;
+    let right_id: u64 = instruction.arg_b as u64;
+    let bounded: bool8 = instruction.imm_u64 != 0u64;
+    let is_subslice: bool8 = right_id != 0u64 || bounded;
+    let dest_type: u32 = instruction.type_id as u32;
+    let slice_type: u32 = |typed_table|::type_data_a(@typed.pool, dest_type);
+    let dest_ref_access: u32 = |typed_table|::type_data_b(@typed.pool, dest_type);
+    let mutable_view: bool8 = dest_ref_access == |typed_table|::REF_ACCESS_MUTABLE;
+    let dest_access: u8 = match dest_ref_access {
+        |typed_table|::REF_ACCESS_SHARED -> |declaration|::ACCESS_SHARED_BORROW,
+        |typed_table|::REF_ACCESS_MUTABLE -> |declaration|::ACCESS_MUTABLE_BORROW,
+        _ -> 0u8
+    };
+    let left_slot: u64 = left_id -| 1u64;
+    let source_inst_type: u32 = |lowered_ir|::insts_at(program, left_slot).type_id as u32;
+    let array_type: u32 = |typed_table|::reference_carrier(@typed.pool, source_inst_type);
+    let element_type: u32 = |typed_table|::type_data_a(@typed.pool, slice_type);
+    let element_key: u64 = (element_type as u64) -| 1u64;
+    let declared_status: u8 = ensure_array_type_declared(resolved, typed, program, source_inst_type, workspace, arenas);
+    let outcome: |block_state|::MachineBlockState = match {
+        left_id == 0u64 || left_id > slot -> invalid,
+        declared_status != |publisher|::CANONICAL_PUB_OK -> |block_state|::block_state_error(declared_status),
+        |typed_table|::type_kind(@typed.pool, dest_type) != |typed_table|::TY_KIND_REFERENCE || dest_access == 0u8 -> invalid,
+        |typed_table|::type_kind(@typed.pool, slice_type) != |typed_table|::TY_KIND_SLICE -> invalid,
+        |typed_table|::type_kind(@typed.pool, array_type) != |typed_table|::TY_KIND_ARRAY || |typed_table|::type_data_a(@typed.pool, array_type) != element_type ->
+            invalid,
+        element_type == 0u32 || element_key >= arenas.storage_types.ids.length -> invalid,
+        |collection_views|::scalar_slice(@typed.pool, dest_type) && |collection_views|::declare_scalar_slice(typed, dest_type, @mutable arenas.storage_types, @mutable workspace.input) == 0u64 ->
+            invalid,
+        bounded && (instruction.imm_u64 > slot || (|checked_verdict|::window_end_at(verdict, slot) as u64) != instruction.imm_u64) -> invalid,
+        right_id > slot -> invalid,
+        _ -> {
+            let byte_sequence: bool8 = element_type == |typed_table|::TYPE_U8;
+            let shared_byte_list: bool8 = !mutable_view && |views|::shared_bytes(@typed.pool, element_type);
+            let array_storage: u64 = match array_type > 0u32 && (array_type as u64) <= arenas.storage_types.ids.length {
+                true -> |storage|::id_at(@arenas.storage_types, (array_type - 1u32) as u64),
+                false -> 0u64
+            };
+            let element_storage: u64 = |storage|::id_at(@arenas.storage_types, element_key);
+            match array_storage == 0u64 || (element_storage == 0u64 && !byte_sequence) {
+                true -> invalid,
+                false -> {
+                    let formal: u64 = match byte_sequence || shared_byte_list {
+                        true -> |views|::parameter(@typed.pool, dest_type, |storage|::ids_mut_slice(@mutable arenas.storage_types), @mutable workspace.input),
+                        false -> |collection_views|::element_slice_storage(slice_type, element_storage, @mutable arenas.storage_types, @mutable workspace.input)
+                    };
+                    let descriptor: u64 = match {
+                        byte_sequence || shared_byte_list ->
+                            |views|::declare(@typed.pool, dest_type, |storage|::ids_mut_slice(@mutable arenas.storage_types), @mutable workspace.input),
+                        mutable_view ->
+                            |collection_views|::mutable_descriptor(dest_type, element_storage, @mutable arenas.storage_types, @mutable workspace.input),
+                        _ -> |collection_views|::shared_descriptor(dest_type, element_storage, @mutable arenas.storage_types, @mutable workspace.input)
+                    };
+                    match formal == 0u64 || descriptor == 0u64 {
+                        true -> invalid,
+                        false -> {
+                            mutable full_path: |projection|::Projection;
+                            let measured_root: DeferredIndexRootResult = measure_deferred_index_root(
+                                typed,
+                                verdict,
+                                program,
+                                field_path.root,
+                                mutable_view,
+                                field_path,
+                                @mutable full_path,
+                                state,
+                                workspace,
+                                arenas
+                            );
+                            match !measured_root.ok {
+                                true ->
+                                    match measured_root.capacity_exhausted {
+                                        true -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
+                                        false -> invalid
+                                    },
+                                false -> {
+                                    let segment_start: u64 = workspace.input.path_seg_count;
+                                    match {
+                                        segment_start > 4294967295u64 || full_path.count > 16u64 || segment_start > workspace.input.path_segs.length || full_path.count > workspace.input.path_segs.length - segment_start ->
+                                            |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
+                                        !|projection|::append_path(@full_path, @mutable workspace.input, full_path.count, false) ->
+                                            |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
+                                        _ -> {
+                                            let view_place: u64 = |canonical_publish|::push_collection_view_projected(
+                                                @mutable workspace.input,
+                                                measured_root.state.next_op_id,
+                                                measured_root.origin_place,
+                                                segment_start as u32,
+                                                full_path.count as u32,
+                                                array_storage,
+                                                descriptor
+                                            );
+                                            match view_place == 0u64 {
+                                                true -> invalid,
+                                                false -> {
+                                                    match mutable_view {
+                                                        true -> mark_changed_home(arenas, measured_root.origin_place),
+                                                        false -> {}
+                                                    };
+                                                    mutable after_establish: |block_state|::MachineBlockState = |block_state|::block_state_with_op_and_value(
+                                                        measured_root.state,
+                                                        |block_state|::increment_u64_clamped(measured_root.state.next_op_id),
+                                                        measured_root.state.next_value_id
+                                                    );
+                                                    let slot_one_based: u32 = (slot + 1u64) as u32;
+                                                    let forwarded_view: bool8 = (state.forwarded_return != 0u32 && slot_one_based == state.forwarded_return)
+                                                        || (state.transferred_view != 0u32 && slot_one_based == state.transferred_view);
+                                                    match !is_subslice {
+                                                        true -> {
+                                                            |arenas_mod|::set_value_places(
+                                                                arenas,
+                                                                slot,
+                                                                |projection|::Place {
+                                                                    id: view_place,
+                                                                    storage: formal,
+                                                                    access: dest_access,
+                                                                    resident_source: match !forwarded_view {
+                                                                        true -> slot_one_based,
+                                                                        false -> 0u32
+                                                                    },
+                                                                    ..
+                                                                }
+                                                            );
+                                                            match !forwarded_view {
+                                                                true -> {
+                                                                    after_establish.pending_views = state.pending_views +| 1u64;
+                                                                },
+                                                                false -> {}
+                                                            };
+                                                            after_establish
+                                                        },
+                                                        false -> {
+                                                            let u64_scalar: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64u16);
+                                                            let prefix_start: bool8 = right_id == 0u64;
+                                                            let zero_op_slot: u64 = workspace.input.op_count;
+                                                            match {
+                                                                !prefix_start && (|arenas_mod|::val_remap_at(arenas, right_id - 1u64) == 0u64 || !|scalar_body|::same_type(|value_bindings|::unpack_scalar_type(|arenas_mod|::val_types_at(arenas, right_id - 1u64)), u64_scalar)) ->
+                                                                    invalid,
+                                                                bounded && (|arenas_mod|::val_remap_at(arenas, instruction.imm_u64 - 1u64) == 0u64 || !|scalar_body|::same_type(|value_bindings|::unpack_scalar_type(|arenas_mod|::val_types_at(arenas, instruction.imm_u64 - 1u64)), u64_scalar)) ->
+                                                                    invalid,
+                                                                prefix_start && zero_op_slot >= workspace.input.ops.length ->
+                                                                    |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
+                                                                _ -> {
+                                                                    let start_value: u64 = match prefix_start {
+                                                                        false -> |arenas_mod|::val_remap_at(arenas, right_id - 1u64),
+                                                                        true -> {
+                                                                            let zero_id: u64 = after_establish.next_value_id;
+                                                                            workspace.input.ops[zero_op_slot] = |scalar_body|::integer_constant(
+                                                                                after_establish.next_op_id,
+                                                                                |scalar_body|::ScalarValue { id: zero_id, scalar_type: u64_scalar },
+                                                                                0u64,
+                                                                                0u64
+                                                                            );
+                                                                            workspace.input.op_count = zero_op_slot + 1u64;
+                                                                            after_establish = |block_state|::block_state_with_op_and_value(
+                                                                                after_establish,
+                                                                                |block_state|::increment_u64_clamped(after_establish.next_op_id),
+                                                                                |block_state|::increment_u64_clamped(after_establish.next_value_id)
+                                                                            );
+                                                                            zero_id
+                                                                        }
+                                                                    };
+                                                                    let temp_view: |projection|::Place = |projection|::Place {
+                                                                        id: view_place,
+                                                                        storage: formal,
+                                                                        access: dest_access,
+                                                                        ..
+                                                                    };
+                                                                    let length_tag: u8 = match byte_sequence {
+                                                                        true -> |structural|::OP_BYTE_SEQUENCE_LENGTH,
+                                                                        false -> |structural|::OP_ELEMENT_VIEW_LENGTH
+                                                                    };
+                                                                    let measure_arg_idx: u64 = workspace.input.struct_arg_count;
+                                                                    let measured: |scalar_body|::ScalarValue = |scalar_body|::ScalarValue {
+                                                                        id: after_establish.next_value_id,
+                                                                        scalar_type: u64_scalar
+                                                                    };
+                                                                    match measure_arg_idx > 4294967295u64 || !|collection_views|::measure_with_access(
+                                                                            @mutable workspace.input,
+                                                                            temp_view,
+                                                                            dest_access,
+                                                                            length_tag,
+                                                                            after_establish.next_op_id,
+                                                                            measured
+                                                                        ) {
+                                                                        true -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
+                                                                        false -> {
+                                                                            mutable after_measure: |block_state|::MachineBlockState = |block_state|::block_state_with_op_and_value(
+                                                                                after_establish,
+                                                                                |block_state|::increment_u64_clamped(after_establish.next_op_id),
+                                                                                |block_state|::increment_u64_clamped(after_establish.next_value_id)
+                                                                            );
+                                                                            let start_fact: |facts|::OperandFact = match prefix_start {
+                                                                                true -> |facts|::OperandFact { is_const: true, lo_mag: 0u64, .. },
+                                                                                false ->
+                                                                                    |evidence|::fact(
+                                                                                        verdict,
+                                                                                        instruction.arg_b,
+                                                                                        start_value,
+                                                                                        @workspace.input,
+                                                                                        |dynamic_buffer|::as_slice::<bool8>(@arenas.block.changed_homes),
+                                                                                        after_establish.first_op
+                                                                                    )
+                                                                            };
+                                                                            let literal_extent: u64 = match |typed_table|::array_length(@typed.pool, array_type) {
+                                                                                |typed_table|::FixedArrayLength::Literal { value } -> value,
+                                                                                _ -> 0u64
+                                                                            };
+                                                                            let verdict_min: u64 = |checked_verdict|::index_minimum_length_at(verdict, slot);
+                                                                            let effective_min: u64 = match literal_extent > verdict_min {
+                                                                                true -> literal_extent,
+                                                                                false -> verdict_min
+                                                                            };
+                                                                            let extent_fact: |facts|::OperandFact = |facts|::OperandFact {
+                                                                                has_bounds: true,
+                                                                                lo_mag: effective_min,
+                                                                                hi_mag: 18446744073709551615u64,
+                                                                                ..
+                                                                            };
+                                                                            let bounded_end_id: u32 = instruction.imm_u64 as u32;
+                                                                            let end_value: u64 = match bounded {
+                                                                                true -> |arenas_mod|::val_remap_at(arenas, instruction.imm_u64 - 1u64),
+                                                                                false -> measured.id
+                                                                            };
+                                                                            let end_fact: |facts|::OperandFact = match bounded {
+                                                                                true ->
+                                                                                    |evidence|::fact(
+                                                                                        verdict,
+                                                                                        bounded_end_id,
+                                                                                        end_value,
+                                                                                        @workspace.input,
+                                                                                        |dynamic_buffer|::as_slice::<bool8>(@arenas.block.changed_homes),
+                                                                                        after_establish.first_op
+                                                                                    ),
+                                                                                false -> extent_fact
+                                                                            };
+                                                                            let origin: |checked_verdict|::WindowOrigin = |checked_verdict|::window_origin_at(
+                                                                                verdict,
+                                                                                slot
+                                                                            );
+                                                                            let guarded_subslice: bool8 = origin.collection != 0u32 && origin.collection == instruction.arg_a
+                                                                                && origin.start == instruction.arg_b && (|checked_verdict|::window_end_at(
+                                                                                verdict,
+                                                                                slot
+                                                                            ) as u64) == instruction.imm_u64;
+                                                                            let subslice_obligation: u64 = after_measure.next_obligation_id;
+                                                                            let prior_seals: u64 = workspace.input.evidence_seal_count;
+                                                                            let prior_payload_len: u64 = workspace.input.evidence_payload_len;
+                                                                            match !|suffix|::push_range_guarded(
+                                                                                    @mutable workspace.input,
+                                                                                    after_measure.machine_id,
+                                                                                    subslice_obligation,
+                                                                                    start_value,
+                                                                                    end_value,
+                                                                                    measured.id,
+                                                                                    start_fact,
+                                                                                    end_fact,
+                                                                                    extent_fact,
+                                                                                    guarded_subslice
+                                                                                ) {
+                                                                                true -> invalid,
+                                                                                false -> {
+                                                                                    let subslice_op_slot: u64 = workspace.input.struct_op_count;
+                                                                                    let result_multiplicity: u8 = match mutable_view {
+                                                                                        true -> |declaration|::MULTIPLICITY_AFFINE,
+                                                                                        false -> |declaration|::MULTIPLICITY_UNRESTRICTED
+                                                                                    };
+                                                                                    let subslice_tag: u8 = match byte_sequence {
+                                                                                        true -> |structural|::OP_BYTE_SEQUENCE_SUBSLICE,
+                                                                                        false -> |structural|::OP_ELEMENT_VIEW_SUBSLICE
+                                                                                    };
+                                                                                    let subslice_place: u64 = push_structural_op_result_place(
+                                                                                        @mutable workspace.input,
+                                                                                        after_measure.next_op_id,
+                                                                                        descriptor,
+                                                                                        result_multiplicity,
+                                                                                        subslice_tag,
+                                                                                        start_value,
+                                                                                        measure_arg_idx as u32,
+                                                                                        1u32
+                                                                                    );
+                                                                                    match subslice_place == 0u64 || subslice_op_slot >= workspace.input.struct_ops.length {
+                                                                                        true -> {
+                                                                                            workspace.input.evidence_seal_count = prior_seals;
+                                                                                            workspace.input.evidence_payload_len = prior_payload_len;
+                                                                                            |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY)
+                                                                                        },
+                                                                                        false -> {
+                                                                                            workspace.input.struct_ops[subslice_op_slot].id_b = end_value;
+                                                                                            workspace.input.struct_ops[subslice_op_slot].id_c = measured.id;
+                                                                                            workspace.input.struct_ops[subslice_op_slot].id_d = subslice_obligation;
+                                                                                            let scoped_subslice: bool8 = !forwarded_view;
+                                                                                            |arenas_mod|::set_value_places(
+                                                                                                arenas,
+                                                                                                slot,
+                                                                                                |projection|::Place {
+                                                                                                    id: subslice_place,
+                                                                                                    storage: descriptor,
+                                                                                                    access: dest_access,
+                                                                                                    resident_source: match scoped_subslice {
+                                                                                                        true -> slot_one_based,
+                                                                                                        false -> 0u32
+                                                                                                    },
+                                                                                                    parent_view: match scoped_subslice {
+                                                                                                        true -> view_place,
+                                                                                                        false -> 0u64
+                                                                                                    },
+                                                                                                    ..
+                                                                                                }
+                                                                                            );
+                                                                                            after_measure.next_op_id = |block_state|::increment_u64_clamped(after_measure.next_op_id);
+                                                                                            after_measure.next_obligation_id = |block_state|::increment_u64_clamped(subslice_obligation);
+                                                                                            match scoped_subslice {
+                                                                                                true -> {
+                                                                                                    after_measure.pending_views = state.pending_views +| 2u64;
+                                                                                                },
+                                                                                                false -> {}
+                                                                                            };
+                                                                                            after_measure
+                                                                                        }
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// Publishes OP_INDEX_WRITE on `@mutable [T]` where `T` is a nominal record/sum
+// or fixed array (`owned_call_type`), including discardable `[affine]` elements
+// and projected stored `@mutable [T]` slice fields (preserving leaf-to-root
+// projection order so wire order is `[...source_segs, SEG_RUNTIME_INDEX]`).
+machine emit_element_view_structural_write(
+    typed: @|typed_table|::LoweredTypes,
+    verdict: @|checked_verdict|::CheckedProgramVerdict,
+    program: @|lowered_ir|::LoweredProgram,
+    slot: u64,
+    state: |block_state|::MachineBlockState,
+    workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
+    arenas: @mutable |arenas_mod|::Stage07TranslationArenas
+) -> |block_state|::MachineBlockState {
+    let invalid: |block_state|::MachineBlockState = |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND);
+    let instruction: |lowered_ir|::LoweredInst = |lowered_ir|::insts_at(program, slot);
+    let collection_id: u64 = instruction.arg_a as u64;
+    let selector_id: u64 = instruction.arg_b as u64;
+    let value_id: u64 = instruction.imm_u64;
+    let outcome: |block_state|::MachineBlockState = match collection_id == 0u64 || collection_id > slot || selector_id == 0u64 || selector_id > slot
+            || value_id == 0u64 || value_id > slot {
+        true -> invalid,
+        false -> {
+            let source_type: u32 = |lowered_ir|::insts_at(program, collection_id - 1u64).type_id as u32;
+            let slice_type: u32 = |typed_table|::type_data_a(@typed.pool, source_type);
+            let elem_type: u32 = |typed_table|::type_data_a(@typed.pool, slice_type);
+            let source_place: |projection|::Place = |arenas_mod|::value_places_at(arenas, collection_id - 1u64);
+            let rhs_place: |projection|::Place = |arenas_mod|::value_places_at(arenas, value_id - 1u64);
+            let resolved_storage: u64 = |collection_views|::projected_storage_type(@workspace.input, source_place);
+            let slice_spec_valid: bool8 = resolved_storage > 0u64 && resolved_storage <= workspace.input.structural_type_count && resolved_storage <= workspace.input.structural_types.length;
+            let slice_spec: |canonical_publish|::PublishedStructuralTypeSpec = match slice_spec_valid {
+                true -> workspace.input.structural_types[resolved_storage - 1u64],
+                false -> |canonical_publish|::PublishedStructuralTypeSpec { .. }
+            };
+            let element_storage: u64 = slice_spec.target_type;
+            let elem_spec_valid: bool8 = element_storage > 0u64 && element_storage <= workspace.input.structural_type_count && element_storage <= workspace.input.structural_types.length;
+            let elem_spec: |canonical_publish|::PublishedStructuralTypeSpec = match elem_spec_valid {
+                true -> workspace.input.structural_types[element_storage - 1u64],
+                false -> |canonical_publish|::PublishedStructuralTypeSpec { .. }
+            };
+            let expected_elem_storage: u64 = match elem_type > 0u32 && (elem_type as u64) <= arenas.storage_types.ids.length {
+                true -> |storage|::id_at(@arenas.storage_types, (elem_type - 1u32) as u64),
+                false -> 0u64
+            };
+            let discardable_element: bool8 = elem_spec_valid && elem_spec.id == element_storage && !elem_spec.owns_linear_claim && elem_spec.descriptor_cleanup
+                && !elem_spec.has_nominal_cleanup && (elem_spec.multiplicity == |declaration|::MULTIPLICITY_UNRESTRICTED || elem_spec.multiplicity == |declaration|::MULTIPLICITY_AFFINE);
+            let index_value: u64 = |arenas_mod|::val_remap_at(arenas, selector_id - 1u64);
+            let index_scalar: |scalar_body|::ScalarType = |value_bindings|::unpack_scalar_type(|arenas_mod|::val_types_at(arenas, selector_id - 1u64));
+            let measured: |scalar_body|::ScalarValue = |scalar_body|::ScalarValue {
+                id: state.next_value_id,
+                scalar_type: |scalar_body|::unsigned_type(64u16)
+            };
+            let guard: |checked_verdict|::GuardedIndex = |checked_verdict|::guarded_index_at(verdict, slot);
+            let guarded_length: u64 = match guard.collection == instruction.arg_a && guard.index == instruction.arg_b {
+                true -> measured.id,
+                false -> 0u64
+            };
+            let minimum_length: u64 = |checked_verdict|::index_minimum_length_at(verdict, slot);
+            match {
+                |typed_table|::type_data_b(@typed.pool, source_type) != |typed_table|::REF_ACCESS_MUTABLE -> invalid,
+                source_place.id == 0u64 || source_place.access != |declaration|::ACCESS_MUTABLE_BORROW -> invalid,
+                !slice_spec_valid || slice_spec.id != resolved_storage || slice_spec.shape_tag != |stype|::TAG_ELEMENT_VIEW -> invalid,
+                slice_spec.has_target_access && slice_spec.target_access != |declaration|::ACCESS_MUTABLE_BORROW -> invalid,
+                instruction.type_id != |typed_table|::runtime_carrier(typed, elem_type) -> invalid,
+                element_storage == 0u64 || element_storage != expected_elem_storage || !discardable_element -> invalid,
+                rhs_place.id == 0u64 || rhs_place.id == source_place.id || rhs_place.access != |declaration|::ACCESS_OWNED || rhs_place.storage != element_storage || rhs_place.seg_count != 0u32 ->
+                    invalid,
+                minimum_length == 0u64 && guarded_length == 0u64 -> invalid,
+                index_value == 0u64 || !|scalar_body|::same_type(index_scalar, measured.scalar_type) -> invalid,
+                !|collection_views|::measure(@mutable workspace.input, source_place, |structural|::OP_ELEMENT_VIEW_LENGTH, state.next_op_id, measured) ->
+                    |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
+                _ -> {
+                    let bound_fact: |facts|::OperandFact = |evidence|::fact(
+                        verdict,
+                        instruction.arg_b,
+                        index_value,
+                        @workspace.input,
+                        |dynamic_buffer|::as_slice::<bool8>(@arenas.block.changed_homes),
+                        state.first_op
+                    );
+                    let obligation: u64 = state.next_obligation_id;
+                    match !|measured_index|::prove_element(
+                            @mutable workspace.input,
+                            state.machine_id,
+                            index_value,
+                            obligation,
+                            measured.id,
+                            minimum_length,
+                            bound_fact,
+                            guarded_length
+                        ) {
+                        true -> invalid,
+                        false -> {
+                            mutable path: |projection|::Projection;
+                            path.segments[0] = |canonical_publish|::PublishedPathSeg {
+                                tag: |declaration|::SEG_RUNTIME_INDEX,
+                                u64_a: index_value,
+                                u64_b: obligation,
+                                ..
+                            };
+                            path.count = 1u64;
+                            let origin_place: u64 = |projection|::projected_root(@workspace.input, source_place, @mutable path);
+                            match origin_place == 0u64 || path.count > 16u64 {
+                                true -> invalid,
+                                false -> {
+                                    mutable next_state: |block_state|::MachineBlockState = |block_state|::block_state_with_op_and_value(
+                                        state,
+                                        |block_state|::increment_u64_clamped(state.next_op_id),
+                                        |block_state|::increment_u64_clamped(state.next_value_id)
+                                    );
+                                    next_state.next_obligation_id = |block_state|::increment_u64_clamped(obligation);
+                                    |place_updates|::emit_replacement(typed, program, slot, origin_place, @path, next_state, workspace, arenas)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// Handles two slice OP_INDEX_READ extensions:
+// 1. Defers non-scalar (`owned_call_type`) element reads that are only field/case/
+//    window-projected (`!needs_value_at && !observes_place`), so the consumer
+//    emits OP_ELEMENT_VIEW_LENGTH immediately before its consuming operation.
+// 2. Publishes value-needing element reads on projected stored slice fields
+//    (`source.seg_count > 0`) with full `[...source_segs, SEG_RUNTIME_INDEX]` paths.
+machine try_emit_slice_index_read_ext(
+    typed: @|typed_table|::LoweredTypes,
+    verdict: @|checked_verdict|::CheckedProgramVerdict,
+    program: @|lowered_ir|::LoweredProgram,
+    slot: u64,
+    state: |block_state|::MachineBlockState,
+    workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
+    arenas: @mutable |arenas_mod|::Stage07TranslationArenas
+) -> ExtendedPlaceEmit {
+    let instruction: |lowered_ir|::LoweredInst = |lowered_ir|::insts_at(program, slot);
+    let collection_id: u64 = instruction.arg_a as u64;
+    let selector_id: u64 = instruction.arg_b as u64;
+    let invalid: |block_state|::MachineBlockState = |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND);
+    let outcome: ExtendedPlaceEmit = match {
+        collection_id == 0u64 || collection_id > slot || selector_id == 0u64 || selector_id > slot || instruction.imm_u64 != 0u64 -> unhandled_place_emit(state),
+        _ -> {
+            let source_type: u32 = |lowered_ir|::insts_at(program, collection_id - 1u64).type_id as u32;
+            let slice_type: u32 = |typed_table|::type_data_a(@typed.pool, source_type);
+            let is_slice_ref: bool8 = |typed_table|::type_kind(@typed.pool, source_type) == |typed_table|::TY_KIND_REFERENCE && |typed_table|::type_kind(
+                @typed.pool,
+                slice_type
+            ) == |typed_table|::TY_KIND_SLICE && |views|::byte_view_access(@typed.pool, source_type) == 0u8 && !|collection_views|::scalar_slice(
+                @typed.pool,
+                source_type
+            );
+            let is_owned_elem: bool8 = |projection|::owned_call_type(@typed.pool, instruction.type_id as u32);
+            let is_shared_bytes_elem: bool8 = |views|::shared_bytes(@typed.pool, instruction.type_id as u32);
+            let source_place: |projection|::Place = |arenas_mod|::value_places_at(arenas, collection_id - 1u64);
+            let observed: bool8 = |place_uses|::observes_place(program, slot);
+            let needs_val: bool8 = |arenas_mod|::needs_value_at(arenas, slot);
+            let defer_projection: bool8 = is_slice_ref && is_owned_elem && !needs_val && !observed;
+            let projected_value_read: bool8 = is_slice_ref && (is_owned_elem || is_shared_bytes_elem) && source_place.seg_count > 0u32 && !observed
+                && (needs_val || is_shared_bytes_elem);
+            match !defer_projection && !projected_value_read {
+                true -> unhandled_place_emit(state),
+                false -> {
+                    let resolved_storage: u64 = |collection_views|::projected_storage_type(@workspace.input, source_place);
+                    let spec_valid: bool8 = resolved_storage > 0u64 && resolved_storage <= workspace.input.structural_type_count && resolved_storage <= workspace.input.structural_types.length;
+                    let slice_spec: |canonical_publish|::PublishedStructuralTypeSpec = match spec_valid {
+                        true -> workspace.input.structural_types[resolved_storage - 1u64],
+                        false -> |canonical_publish|::PublishedStructuralTypeSpec { .. }
+                    };
+                    let elem_type: u32 = |typed_table|::type_data_a(@typed.pool, slice_type);
+                    let index_value: u64 = |arenas_mod|::val_remap_at(arenas, selector_id - 1u64);
+                    let index_scalar: |scalar_body|::ScalarType = |value_bindings|::unpack_scalar_type(|arenas_mod|::val_types_at(arenas, selector_id - 1u64));
+                    let u64_scalar: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64u16);
+                    let guard: |checked_verdict|::GuardedIndex = |checked_verdict|::guarded_index_at(verdict, slot);
+                    let has_guard: bool8 = guard.collection == instruction.arg_a && guard.index == instruction.arg_b;
+                    let minimum_length: u64 = |checked_verdict|::index_minimum_length_at(verdict, slot);
+                    let readable_access: bool8 = source_place.access == |declaration|::ACCESS_SHARED_BORROW || source_place.access == |declaration|::ACCESS_MUTABLE_BORROW
+                        || source_place.access == |declaration|::ACCESS_OWNED;
+                    match {
+                        source_place.id == 0u64 || !readable_access || !spec_valid || slice_spec.id != resolved_storage || slice_spec.shape_tag != |stype|::TAG_ELEMENT_VIEW ->
+                            handled_place_emit(invalid),
+                        slice_spec.target_type == 0u64 || instruction.type_id != |typed_table|::runtime_carrier(typed, elem_type) -> handled_place_emit(invalid),
+                        index_value == 0u64 || !|scalar_body|::same_type(index_scalar, u64_scalar) -> handled_place_emit(invalid),
+                        minimum_length == 0u64 && !has_guard -> handled_place_emit(invalid),
+                        defer_projection -> {
+                            |arenas_mod|::set_value_places(
+                                arenas,
+                                slot,
+                                |projection|::Place {
+                                    storage: slice_spec.target_type,
+                                    access: |declaration|::ACCESS_SHARED_BORROW,
+                                    ..
+                                }
+                            );
+                            handled_place_emit(state)
+                        },
+                        _ -> {
+                            let measured: |scalar_body|::ScalarValue = |scalar_body|::ScalarValue { id: state.next_value_id, scalar_type: u64_scalar };
+                            let guarded_length: u64 = match has_guard {
+                                true -> measured.id,
+                                false -> 0u64
+                            };
+                            match !|collection_views|::measure(
+                                    @mutable workspace.input,
+                                    source_place,
+                                    |structural|::OP_ELEMENT_VIEW_LENGTH,
+                                    state.next_op_id,
+                                    measured
+                                ) {
+                                true -> handled_place_emit(|block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY)),
+                                false -> {
+                                    let bound_fact: |facts|::OperandFact = |evidence|::fact(
+                                        verdict,
+                                        instruction.arg_b,
+                                        index_value,
+                                        @workspace.input,
+                                        |dynamic_buffer|::as_slice::<bool8>(@arenas.block.changed_homes),
+                                        state.first_op
+                                    );
+                                    let obligation: u64 = state.next_obligation_id;
+                                    match !|measured_index|::prove_element(
+                                            @mutable workspace.input,
+                                            state.machine_id,
+                                            index_value,
+                                            obligation,
+                                            measured.id,
+                                            minimum_length,
+                                            bound_fact,
+                                            guarded_length
+                                        ) {
+                                        true -> handled_place_emit(invalid),
+                                        false -> {
+                                            mutable path: |projection|::Projection;
+                                            path.segments[0] = |canonical_publish|::PublishedPathSeg {
+                                                tag: |declaration|::SEG_RUNTIME_INDEX,
+                                                u64_a: index_value,
+                                                u64_b: obligation,
+                                                ..
+                                            };
+                                            path.count = 1u64;
+                                            let origin_place: u64 = |projection|::projected_root(@workspace.input, source_place, @mutable path);
+                                            match origin_place == 0u64 || path.count > 16u64 {
+                                                true -> handled_place_emit(invalid),
+                                                false -> {
+                                                    mutable next_state: |block_state|::MachineBlockState = |block_state|::block_state_with_op_and_value(
+                                                        state,
+                                                        |block_state|::increment_u64_clamped(state.next_op_id),
+                                                        |block_state|::increment_u64_clamped(state.next_value_id)
+                                                    );
+                                                    next_state.next_obligation_id = |block_state|::increment_u64_clamped(obligation);
+                                                    let captured_access: u8 = match is_shared_bytes_elem {
+                                                        true -> |declaration|::ACCESS_SHARED_BORROW,
+                                                        false -> |declaration|::ACCESS_OWNED
+                                                    };
+                                                    handled_place_emit(|place_uses|::capture_field(
+                                                        instruction.type_id as u32,
+                                                        captured_access,
+                                                        slot,
+                                                        origin_place,
+                                                        @path,
+                                                        next_state,
+                                                        workspace,
+                                                        arenas
+                                                    ))
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// Publishes OP_CASE_TEST whose subject traces to a deferred slice OP_INDEX_READ
+// (either `match items[i]` with path.count == 0 or `match rows[i].field`).
+machine try_emit_deferred_index_case_test(
+    typed: @|typed_table|::LoweredTypes,
+    verdict: @|checked_verdict|::CheckedProgramVerdict,
+    program: @|lowered_ir|::LoweredProgram,
+    slot: u64,
+    state: |block_state|::MachineBlockState,
+    workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
+    arenas: @mutable |arenas_mod|::Stage07TranslationArenas
+) -> ExtendedPlaceEmit {
+    let instruction: |lowered_ir|::LoweredInst = |lowered_ir|::insts_at(program, slot);
+    let subject: u64 = (instruction.arg_a as u64) -| 1u64;
+    let invalid: |block_state|::MachineBlockState = |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND);
+    let outcome: ExtendedPlaceEmit = match instruction.arg_a == 0u32 || subject >= slot || instruction.arg_b != 0u32 {
+        true -> unhandled_place_emit(state),
+        false -> {
+            mutable path: |projection|::Projection;
+            let valid: bool8 = |projection|::trace(
+                typed,
+                program,
+                @arenas.storage_types,
+                @workspace.input,
+                |dynamic_buffer|::as_slice::<|projection|::Place>(@arenas.value_places),
+                subject,
+                @mutable path
+            );
+            match !valid || !is_deferred_index_read_place(program, arenas, path.root) {
+                true -> unhandled_place_emit(state),
+                false -> {
+                    let scalar_type: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, instruction.type_id as u32);
+                    let member_id: u64 = |constructors|::case_identity(typed, program, @arenas.storage_types, @workspace.input, instruction);
+                    match !|scalar_body|::is_boolean(scalar_type) || member_id == 0u64 {
+                        true -> handled_place_emit(invalid),
+                        false -> {
+                            mutable full_path: |projection|::Projection;
+                            let measured_root: DeferredIndexRootResult = measure_deferred_index_root(
+                                typed,
+                                verdict,
+                                program,
+                                path.root,
+                                false,
+                                @path,
+                                @mutable full_path,
+                                state,
+                                workspace,
+                                arenas
+                            );
+                            match !measured_root.ok {
+                                true ->
+                                    handled_place_emit(
+                                        match measured_root.capacity_exhausted {
+                                            true -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
+                                            false -> invalid
+                                        }
+                                    ),
+                                false -> {
+                                    let first_seg: u64 = workspace.input.path_seg_count;
+                                    let target_op: u64 = workspace.input.op_count;
+                                    let struct_op_idx: u64 = workspace.input.struct_op_count;
+                                    match {
+                                        full_path.count > 16u64 || first_seg > workspace.input.path_segs.length || first_seg > 4294967295u64 || full_path.count > workspace.input.path_segs.length - first_seg ->
+                                            handled_place_emit(|block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY)),
+                                        target_op >= workspace.input.ops.length || struct_op_idx >= workspace.input.struct_ops.length || !|projection|::append_path(@full_path, @mutable workspace.input, full_path.count, false) ->
+                                            handled_place_emit(|block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY)),
+                                        _ -> {
+                                            let result_val: |scalar_body|::ScalarValue = |scalar_body|::ScalarValue {
+                                                id: measured_root.state.next_value_id,
+                                                scalar_type: scalar_type
+                                            };
+                                            workspace.input.struct_ops[struct_op_idx] = |canonical_publish|::PublishedStructOp {
+                                                op_tag: |structural|::OP_STRUCTURAL_CASE_MEMBERSHIP,
+                                                result_kind: |block_wire|::TAG_OP_RESULT_SCALAR,
+                                                id_a: measured_root.origin_place,
+                                                id_b: member_id,
+                                                first_a: first_seg as u32,
+                                                count_a: full_path.count as u32,
+                                                ..
+                                            };
+                                            workspace.input.struct_op_count = struct_op_idx + 1u64;
+                                            workspace.input.ops[target_op] = |scalar_body|::ScalarOperation {
+                                                id: measured_root.state.next_op_id,
+                                                result: result_val,
+                                                kind: |canonical_publish|::OP_STRUCTURAL_DISPATCH,
+                                                constant: struct_op_idx,
+                                                ..
+                                            };
+                                            workspace.input.op_count = target_op + 1u64;
+                                            |arenas_mod|::set_val_remap(arenas, slot, result_val.id);
+                                            |arenas_mod|::set_val_types(arenas, slot, |value_bindings|::pack_scalar_type(scalar_type));
+                                            handled_place_emit(|block_state|::block_state_with_op_and_value(
+                                                measured_root.state,
+                                                |block_state|::increment_u64_clamped(measured_root.state.next_op_id),
+                                                |block_state|::increment_u64_clamped(measured_root.state.next_value_id)
+                                            ))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// Handles two OP_FIELD_READ extensions:
+// 1. Value-needing non-scalar field reads (aggregates, stored byte/slice views)
+//    tracing to a deferred slice OP_INDEX_READ.
+// 2. Shared non-byte slice fields (`@[T]` where `T != u8 && T != @[u8]`) read
+//    directly from a record without `observes_place`, projecting with stored
+//    path segments and storage type (mirroring mutable slice fields).
+machine try_emit_field_read_ext(
+    typed: @|typed_table|::LoweredTypes,
+    verdict: @|checked_verdict|::CheckedProgramVerdict,
+    program: @|lowered_ir|::LoweredProgram,
+    slot: u64,
+    state: |block_state|::MachineBlockState,
+    workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
+    arenas: @mutable |arenas_mod|::Stage07TranslationArenas
+) -> ExtendedPlaceEmit {
+    let instruction: |lowered_ir|::LoweredInst = |lowered_ir|::insts_at(program, slot);
+    let field_type_id: u32 = instruction.type_id as u32;
+    let invalid: |block_state|::MachineBlockState = |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND);
+    let outcome: ExtendedPlaceEmit = match |place_uses|::observes_place(program, slot) {
+        true -> unhandled_place_emit(state),
+        false -> {
+            mutable path: |projection|::Projection;
+            let valid: bool8 = |projection|::trace(
+                typed,
+                program,
+                @arenas.storage_types,
+                @workspace.input,
+                |dynamic_buffer|::as_slice::<|projection|::Place>(@arenas.value_places),
+                slot,
+                @mutable path
+            );
+            let is_ref_field: bool8 = |typed_table|::type_kind(@typed.pool, field_type_id) == |typed_table|::TY_KIND_REFERENCE;
+            let ref_target: u32 = |typed_table|::type_data_a(@typed.pool, field_type_id);
+            let ref_access: u8 = |storage|::borrow_access(|typed_table|::type_data_b(@typed.pool, field_type_id));
+            let is_stored_view: bool8 = |views|::shared_bytes(@typed.pool, field_type_id) || |views|::shared_byte_list(@typed.pool, field_type_id);
+            let is_shared_slice_field: bool8 = is_ref_field && |typed_table|::type_kind(@typed.pool, ref_target) == |typed_table|::TY_KIND_SLICE
+                && ref_access == |declaration|::ACCESS_SHARED_BORROW;
+            let is_mutable_slice_field: bool8 = is_ref_field && |typed_table|::type_kind(@typed.pool, ref_target) == |typed_table|::TY_KIND_SLICE
+                && ref_access == |declaration|::ACCESS_MUTABLE_BORROW;
+            let is_aggregate: bool8 = |projection|::owned_call_type(@typed.pool, field_type_id);
+            let is_deferred_root: bool8 = valid && path.count > 0u64 && is_deferred_index_read_place(program, arenas, path.root);
+            match {
+                !valid || path.count == 0u64 || path.root >= program.insts.length || path.root >= arenas.value_places.length -> unhandled_place_emit(state),
+                is_deferred_root -> {
+                    match {
+                        |storage|::scalar_field(typed, field_type_id) -> unhandled_place_emit(state),
+                        !|arenas_mod|::needs_value_at(arenas, slot) && is_aggregate -> unhandled_place_emit(state),
+                        is_aggregate -> {
+                            let field_key: u64 = (field_type_id as u64) -| 1u64;
+                            let field_storage: u64 = match field_key < arenas.storage_types.ids.length {
+                                true -> |storage|::id_at(@arenas.storage_types, field_key),
+                                false -> 0u64
+                            };
+                            let is_unrestricted: bool8 = field_storage > 0u64 && field_storage <= workspace.input.structural_type_count && field_storage <= workspace.input.structural_types.length
+                                && workspace.input.structural_types[field_storage - 1u64].multiplicity == |declaration|::MULTIPLICITY_UNRESTRICTED;
+                            let moved_out: bool8 = |checked_verdict|::moved_into_argument_at(verdict, slot) != 0u32 || |checked_verdict|::moved_into_local_at(
+                                verdict,
+                                slot
+                            ) != 0u32 || !is_unrestricted;
+                            let require_mut: bool8 = moved_out && !is_unrestricted;
+                            mutable full_path: |projection|::Projection;
+                            let measured_root: DeferredIndexRootResult = measure_deferred_index_root(
+                                typed,
+                                verdict,
+                                program,
+                                path.root,
+                                require_mut,
+                                @path,
+                                @mutable full_path,
+                                state,
+                                workspace,
+                                arenas
+                            );
+                            match !measured_root.ok {
+                                true ->
+                                    handled_place_emit(
+                                        match measured_root.capacity_exhausted {
+                                            true -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
+                                            false -> invalid
+                                        }
+                                    ),
+                                false ->
+                                    match !require_mut {
+                                        true ->
+                                            handled_place_emit(|place_uses|::capture_field(
+                                                field_type_id,
+                                                |declaration|::ACCESS_OWNED,
+                                                slot,
+                                                measured_root.origin_place,
+                                                @full_path,
+                                                measured_root.state,
+                                                workspace,
+                                                arenas
+                                            )),
+                                        false -> {
+                                            let first_seg: u64 = workspace.input.path_seg_count;
+                                            let leaf_field: u64 = full_path.segments[0].u64_a;
+                                            let prefix_count: u64 = full_path.count -| 1u64;
+                                            match {
+                                                field_storage == 0u64 || leaf_field == 0u64 || full_path.segments[0].tag != |declaration|::SEG_FIELD ->
+                                                    handled_place_emit(invalid),
+                                                prefix_count > 16u64 || first_seg > workspace.input.path_segs.length || !|projection|::append_path(@full_path, @mutable workspace.input, full_path.count, true) ->
+                                                    handled_place_emit(|block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY)),
+                                                _ -> {
+                                                    let moved_place: u64 = |canonical_publish|::push_field_move(
+                                                        @mutable workspace.input,
+                                                        measured_root.state.next_op_id,
+                                                        field_storage,
+                                                        measured_root.origin_place,
+                                                        first_seg,
+                                                        prefix_count,
+                                                        leaf_field
+                                                    );
+                                                    match moved_place == 0u64 {
+                                                        true -> handled_place_emit(invalid),
+                                                        false -> {
+                                                            mark_changed_home(arenas, measured_root.origin_place);
+                                                            |arenas_mod|::set_value_places(
+                                                                arenas,
+                                                                slot,
+                                                                |projection|::Place {
+                                                                    id: moved_place,
+                                                                    storage: field_storage,
+                                                                    access: |declaration|::ACCESS_OWNED,
+                                                                    ..
+                                                                }
+                                                            );
+                                                            handled_place_emit(|block_state|::block_state_with_op_and_value(
+                                                                measured_root.state,
+                                                                |block_state|::increment_u64_clamped(measured_root.state.next_op_id),
+                                                                measured_root.state.next_value_id
+                                                            ))
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                            }
+                        },
+                        is_stored_view -> {
+                            mutable full_path: |projection|::Projection;
+                            let measured_root: DeferredIndexRootResult = measure_deferred_index_root(
+                                typed,
+                                verdict,
+                                program,
+                                path.root,
+                                false,
+                                @path,
+                                @mutable full_path,
+                                state,
+                                workspace,
+                                arenas
+                            );
+                            match !measured_root.ok {
+                                true ->
+                                    handled_place_emit(
+                                        match measured_root.capacity_exhausted {
+                                            true -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
+                                            false -> invalid
+                                        }
+                                    ),
+                                false ->
+                                    handled_place_emit(|place_uses|::capture_field(
+                                        field_type_id,
+                                        |declaration|::ACCESS_SHARED_BORROW,
+                                        slot,
+                                        measured_root.origin_place,
+                                        @full_path,
+                                        measured_root.state,
+                                        workspace,
+                                        arenas
+                                    ))
+                            }
+                        },
+                        is_shared_slice_field || is_mutable_slice_field -> {
+                            mutable full_path: |projection|::Projection;
+                            let measured_root: DeferredIndexRootResult = measure_deferred_index_root(
+                                typed,
+                                verdict,
+                                program,
+                                path.root,
+                                is_mutable_slice_field,
+                                @path,
+                                @mutable full_path,
+                                state,
+                                workspace,
+                                arenas
+                            );
+                            match !measured_root.ok {
+                                true ->
+                                    handled_place_emit(
+                                        match measured_root.capacity_exhausted {
+                                            true -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
+                                            false -> invalid
+                                        }
+                                    ),
+                                false -> {
+                                    let observed_access: u8 = match is_mutable_slice_field {
+                                        true -> |declaration|::ACCESS_MUTABLE_BORROW,
+                                        false -> |declaration|::ACCESS_SHARED_BORROW
+                                    };
+                                    let observed: |block_state|::MachineBlockState = |place_updates|::observe_projection(
+                                        slot,
+                                        measured_root.origin_place,
+                                        observed_access,
+                                        false,
+                                        @full_path,
+                                        measured_root.state,
+                                        workspace,
+                                        arenas
+                                    );
+                                    match observed.error_code == |publisher|::CANONICAL_PUB_OK {
+                                        true -> {
+                                            let resolved_slice: u64 = |collection_views|::projected_storage_type(
+                                                @workspace.input,
+                                                |arenas_mod|::value_places_at(arenas, slot)
+                                            );
+                                            match resolved_slice != 0u64 {
+                                                true -> {
+                                                    |arenas_mod|::set_value_place_storage(arenas, slot, resolved_slice);
+                                                },
+                                                false -> {}
+                                            };
+                                        },
+                                        false -> {}
+                                    };
+                                    handled_place_emit(observed)
+                                }
+                            }
+                        },
+                        _ -> unhandled_place_emit(state)
+                    }
+                },
+                is_shared_slice_field && !is_stored_view -> {
+                    let root_place: |projection|::Place = |arenas_mod|::value_places_at(arenas, path.root);
+                    let origin_place: u64 = |projection|::projected_root(@workspace.input, root_place, @mutable path);
+                    match origin_place == 0u64 || root_place.access == |declaration|::ACCESS_WRITE_ONLY_BORROW {
+                        true -> handled_place_emit(invalid),
+                        false -> {
+                            let observed: |block_state|::MachineBlockState = |place_updates|::observe_projection(
+                                slot,
+                                origin_place,
+                                |declaration|::ACCESS_SHARED_BORROW,
+                                false,
+                                @path,
+                                state,
+                                workspace,
+                                arenas
+                            );
+                            match observed.error_code == |publisher|::CANONICAL_PUB_OK {
+                                true -> {
+                                    let resolved_slice: u64 = |collection_views|::projected_storage_type(
+                                        @workspace.input,
+                                        |arenas_mod|::value_places_at(arenas, slot)
+                                    );
+                                    match resolved_slice != 0u64 {
+                                        true -> {
+                                            |arenas_mod|::set_value_place_storage(arenas, slot, resolved_slice);
+                                        },
+                                        false -> {}
+                                    };
+                                },
+                                false -> {}
+                            };
+                            handled_place_emit(observed)
+                        }
+                    }
+                },
+                _ -> unhandled_place_emit(state)
+            }
+        }
+    };
+    outcome
+}
+
+// Publishes non-scalar OP_FIELD_WRITE (aggregates, fixed arrays, or stored
+// shared byte slices) targeting a field inside a deferred slice OP_INDEX_READ.
+machine try_emit_deferred_index_field_write(
+    typed: @|typed_table|::LoweredTypes,
+    verdict: @|checked_verdict|::CheckedProgramVerdict,
+    program: @|lowered_ir|::LoweredProgram,
+    slot: u64,
+    state: |block_state|::MachineBlockState,
+    workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
+    arenas: @mutable |arenas_mod|::Stage07TranslationArenas
+) -> ExtendedPlaceEmit {
+    let instruction: |lowered_ir|::LoweredInst = |lowered_ir|::insts_at(program, slot);
+    let field_type_id: u32 = instruction.type_id as u32;
+    let invalid: |block_state|::MachineBlockState = |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND);
+    let is_aggregate: bool8 = |projection|::owned_call_type(@typed.pool, field_type_id);
+    let is_shared_bytes: bool8 = |views|::shared_bytes(@typed.pool, field_type_id);
+    let outcome: ExtendedPlaceEmit = match !is_aggregate && !is_shared_bytes {
+        true -> unhandled_place_emit(state),
+        false -> {
+            mutable path: |projection|::Projection;
+            let valid: bool8 = |projection|::trace(
+                typed,
+                program,
+                @arenas.storage_types,
+                @workspace.input,
+                |dynamic_buffer|::as_slice::<|projection|::Place>(@arenas.value_places),
+                slot,
+                @mutable path
+            );
+            match !valid || path.count == 0u64 || !is_deferred_index_read_place(program, arenas, path.root) {
+                true -> unhandled_place_emit(state),
+                false -> {
+                    mutable full_path: |projection|::Projection;
+                    let measured_root: DeferredIndexRootResult = measure_deferred_index_root(
+                        typed,
+                        verdict,
+                        program,
+                        path.root,
+                        true,
+                        @path,
+                        @mutable full_path,
+                        state,
+                        workspace,
+                        arenas
+                    );
+                    match !measured_root.ok {
+                        true ->
+                            handled_place_emit(
+                                match measured_root.capacity_exhausted {
+                                    true -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
+                                    false -> invalid
+                                }
+                            ),
+                        false ->
+                            match is_aggregate {
+                                true ->
+                                    handled_place_emit(|place_updates|::emit_replacement(
+                                        typed,
+                                        program,
+                                        slot,
+                                        measured_root.origin_place,
+                                        @full_path,
+                                        measured_root.state,
+                                        workspace,
+                                        arenas
+                                    )),
+                                false -> {
+                                    let stored_place: u64 = |place_uses|::byte_view_source(program, arenas, slot, instruction);
+                                    let leaf_field_id: u64 = full_path.segments[0].u64_a;
+                                    let prefix_count: u64 = full_path.count -| 1u64;
+                                    let first_seg: u64 = workspace.input.path_seg_count;
+                                    let target_op: u64 = workspace.input.op_count;
+                                    let struct_op_idx: u64 = workspace.input.struct_op_count;
+                                    match {
+                                        stored_place == 0u64 || stored_place == measured_root.origin_place || leaf_field_id == 0u64 || full_path.segments[0].tag != |declaration|::SEG_FIELD ->
+                                            handled_place_emit(invalid),
+                                        prefix_count > 16u64 || first_seg > workspace.input.path_segs.length || first_seg > 4294967295u64 || prefix_count > workspace.input.path_segs.length - first_seg ->
+                                            handled_place_emit(|block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY)),
+                                        target_op >= workspace.input.ops.length || struct_op_idx >= workspace.input.struct_ops.length || !|projection|::append_path(@full_path, @mutable workspace.input, full_path.count, true) ->
+                                            handled_place_emit(|block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY)),
+                                        _ -> {
+                                            workspace.input.struct_ops[struct_op_idx] = |canonical_publish|::PublishedStructOp {
+                                                op_tag: |block_wire|::OP_BYTE_VIEW_FIELD_STORE_PLAIN,
+                                                result_kind: |block_wire|::TAG_OP_RESULT_UNIT,
+                                                id_a: measured_root.origin_place,
+                                                id_b: leaf_field_id,
+                                                id_c: stored_place,
+                                                first_a: first_seg as u32,
+                                                count_a: prefix_count as u32,
+                                                ..
+                                            };
+                                            workspace.input.struct_op_count = struct_op_idx + 1u64;
+                                            workspace.input.ops[target_op] = |scalar_body|::ScalarOperation {
+                                                id: measured_root.state.next_op_id,
+                                                result: |scalar_body|::ScalarValue { id: 0u64, scalar_type: |scalar_body|::unit_result_type() },
+                                                kind: |canonical_publish|::OP_STRUCTURAL_DISPATCH,
+                                                constant: struct_op_idx,
+                                                ..
+                                            };
+                                            workspace.input.op_count = target_op + 1u64;
+                                            mark_changed_home(arenas, measured_root.origin_place);
+                                            handled_place_emit(|block_state|::block_state_with_op_and_value(
+                                                measured_root.state,
+                                                |block_state|::increment_u64_clamped(measured_root.state.next_op_id),
+                                                measured_root.state.next_value_id
+                                            ))
+                                        }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// Single surgical dispatch hook for extended collection-window and indexed
+// structural access cases before falling through to `places::emit_place`.
+public machine try_emit_collection_or_index_place(
+    resolved: @|resolved_table|::Publication,
+    typed: @|typed_table|::LoweredTypes,
+    verdict: @|checked_verdict|::CheckedProgramVerdict,
+    program: @|lowered_ir|::LoweredProgram,
+    slot: u64,
+    state: |block_state|::MachineBlockState,
+    workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
+    arenas: @mutable |arenas_mod|::Stage07TranslationArenas
+) -> ExtendedPlaceEmit
+    requires slot <= 2147483647u64
+{
+    let instruction: |lowered_ir|::LoweredInst = |lowered_ir|::insts_at(program, slot);
+    let opcode: u8 = instruction.op;
+    let left_id: u64 = instruction.arg_a as u64;
+    let right_id: u64 = instruction.arg_b as u64;
+    let outcome: ExtendedPlaceEmit = match opcode {
+        |lowered_ir|::OP_COLLECTION_WINDOW -> {
+            match left_id == 0u64 || left_id > slot {
+                true -> unhandled_place_emit(state),
+                false -> {
+                    let source_type: u32 = |lowered_ir|::insts_at(program, left_id - 1u64).type_id as u32;
+                    let dest_type: u32 = instruction.type_id as u32;
+                    let source_place: |projection|::Place = |arenas_mod|::value_places_at(arenas, left_id - 1u64);
+                    let source_slice: u32 = |typed_table|::type_data_a(@typed.pool, source_type);
+                    let dest_slice: u32 = |typed_table|::type_data_a(@typed.pool, dest_type);
+                    let projected_slice_window: bool8 = source_place.id != 0u64 && source_place.seg_count > 0u32 && |typed_table|::type_kind(
+                        @typed.pool,
+                        source_type
+                    ) == |typed_table|::TY_KIND_REFERENCE && |typed_table|::type_kind(@typed.pool, dest_type) == |typed_table|::TY_KIND_REFERENCE
+                        && |typed_table|::type_kind(@typed.pool, source_slice) == |typed_table|::TY_KIND_SLICE && source_slice == dest_slice;
+                    let window_origin: |checked_verdict|::WindowOrigin = |checked_verdict|::window_origin_at(verdict, slot);
+                    let has_guarded_window: bool8 = window_origin.collection != 0u32 && window_origin.collection == instruction.arg_a && window_origin.start == instruction.arg_b
+                        && (|checked_verdict|::window_end_at(verdict, slot) as u64) == instruction.imm_u64;
+                    let unguarded_byte_prefix: bool8 = !has_guarded_window && instruction.imm_u64 != 0u64 && |views|::shared_bytes(@typed.pool, source_type)
+                        && |views|::shared_bytes(@typed.pool, dest_type) && right_id > 0u64 && right_id <= slot && |lowered_ir|::insts_at(
+                        program,
+                        right_id - 1u64
+                    ).op == |lowered_ir|::OP_CONST_UINT && |lowered_ir|::insts_at(program, right_id - 1u64).imm_u64 == 0u64 && |checked_verdict|::index_minimum_length_at(
+                        verdict,
+                        slot
+                    ) == 0u64;
+                    match {
+                        projected_slice_window && !unguarded_byte_prefix ->
+                            handled_place_emit(emit_projected_slice_window(typed, verdict, program, slot, state, workspace, arenas)),
+                        source_place.id == 0u64 && |typed_table|::type_kind(@typed.pool, |typed_table|::reference_carrier(@typed.pool, source_type)) == |typed_table|::TY_KIND_ARRAY -> {
+                            mutable array_path: |projection|::Projection;
+                            let traced: bool8 = |projection|::trace(
+                                typed,
+                                program,
+                                @arenas.storage_types,
+                                @workspace.input,
+                                |dynamic_buffer|::as_slice::<|projection|::Place>(@arenas.value_places),
+                                left_id - 1u64,
+                                @mutable array_path
+                            );
+                            match traced && array_path.count > 0u64 && is_deferred_index_read_place(program, arenas, array_path.root) {
+                                true ->
+                                    handled_place_emit(emit_deferred_index_array_window(
+                                        resolved,
+                                        typed,
+                                        verdict,
+                                        program,
+                                        slot,
+                                        @array_path,
+                                        state,
+                                        workspace,
+                                        arenas
+                                    )),
+                                false -> unhandled_place_emit(state)
+                            }
+                        },
+                        _ -> unhandled_place_emit(state)
+                    }
+                }
+            }
+        },
+        |lowered_ir|::OP_INDEX_WRITE -> {
+            match left_id == 0u64 || left_id > slot {
+                true -> unhandled_place_emit(state),
+                false -> {
+                    let source_type: u32 = |lowered_ir|::insts_at(program, left_id - 1u64).type_id as u32;
+                    let slice_type: u32 = |typed_table|::type_data_a(@typed.pool, source_type);
+                    let is_structural_slice_write: bool8 = |typed_table|::type_kind(@typed.pool, source_type) == |typed_table|::TY_KIND_REFERENCE
+                        && |typed_table|::type_kind(@typed.pool, slice_type) == |typed_table|::TY_KIND_SLICE && |views|::byte_view_access(
+                        @typed.pool,
+                        source_type
+                    ) == 0u8 && !|collection_views|::scalar_slice(@typed.pool, source_type) && |projection|::owned_call_type(
+                        @typed.pool,
+                        instruction.type_id as u32
+                    );
+                    match is_structural_slice_write {
+                        true -> handled_place_emit(emit_element_view_structural_write(typed, verdict, program, slot, state, workspace, arenas)),
+                        false -> unhandled_place_emit(state)
+                    }
+                }
+            }
+        },
+        |lowered_ir|::OP_INDEX_READ -> try_emit_slice_index_read_ext(typed, verdict, program, slot, state, workspace, arenas),
+        |lowered_ir|::OP_CASE_TEST -> try_emit_deferred_index_case_test(typed, verdict, program, slot, state, workspace, arenas),
+        |lowered_ir|::OP_FIELD_READ -> try_emit_field_read_ext(typed, verdict, program, slot, state, workspace, arenas),
+        |lowered_ir|::OP_FIELD_WRITE -> try_emit_deferred_index_field_write(typed, verdict, program, slot, state, workspace, arenas),
+        _ -> unhandled_place_emit(state)
     };
     outcome
 }

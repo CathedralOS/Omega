@@ -6,6 +6,7 @@ use production/values/returned_borrow.omg;
 use production/values/field_projection.omg as projection;
 use production/stored_views.omg as views;
 use {psi_wire_structural_type_wire}/structural_type_wire.omg as wire;
+use {psi_wire_structural_field_wire}/structural_field_wire.omg as field_wire;
 use production/storage_types.omg as storage;
 use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as operations;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
@@ -109,7 +110,7 @@ public machine declared_element(
     let outcome: u64 = match {
         |types|::type_kind(pool, ty) != |types|::TY_KIND_REFERENCE -> 0,
         expected_access == 0u8 -> 0,
-        |types|::type_kind(pool, slice) != |types|::TY_KIND_SLICE || (!|projection|::nominal(pool, element) && !scalar_slice(pool, ty)) -> 0,
+        |types|::type_kind(pool, slice) != |types|::TY_KIND_SLICE || (!|projection|::owned_call_type(pool, element) && !scalar_slice(pool, ty)) -> 0,
         source.id == 0 || source.access != expected_access -> 0,
         storage == 0 || storage > input.structural_type_count || storage > input.structural_types.length -> 0,
         slice == 0 || (slice as u64) > map.ids.length || element == 0 || (element as u64) > map.ids.length -> 0,
@@ -130,6 +131,199 @@ public machine declared_element(
     outcome
 }
 
+machine find_structural_op_result_type(
+    input: @|codec|::CanonicalPublishInput,
+    target_place: u64,
+    remaining: u64
+) -> u64
+    requires remaining <= input.struct_op_results.length
+    terminates by remaining
+{
+    transition {
+        remaining == 0u64 -> 0u64,
+        input.struct_op_results[remaining - 1u64].place_id == target_place -> input.struct_op_results[remaining - 1u64].structural_type,
+        _ -> find_structural_op_result_type(input, target_place, remaining - 1u64)
+    }
+}
+
+machine find_structural_param_type(
+    input: @|codec|::CanonicalPublishInput,
+    target_place: u64,
+    remaining: u64
+) -> u64
+    requires remaining <= input.structural_params.length
+    terminates by remaining
+{
+    transition {
+        remaining == 0u64 -> 0u64,
+        input.structural_params[remaining - 1u64].place_id == target_place -> input.structural_params[remaining - 1u64].structural_type,
+        _ -> find_structural_param_type(input, target_place, remaining - 1u64)
+    }
+}
+
+machine place_root_storage_type(
+    input: @|codec|::CanonicalPublishInput,
+    place_id: u64
+) -> u64 {
+    let outcome: u64 = match place_id == 0u64 || place_id > input.structural_place_count || place_id > input.structural_places.length {
+        true -> 0u64,
+        false -> {
+            let result_limit: u64 = match input.struct_op_result_count <= input.struct_op_results.length {
+                true -> input.struct_op_result_count,
+                false -> input.struct_op_results.length
+            };
+            let from_result: u64 = find_structural_op_result_type(input, place_id, result_limit);
+            match from_result != 0u64 {
+                true -> from_result,
+                false -> {
+                    let param_limit: u64 = match input.structural_param_count <= input.structural_params.length {
+                        true -> input.structural_param_count,
+                        false -> input.structural_params.length
+                    };
+                    find_structural_param_type(input, place_id, param_limit)
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine case_owns_field_slot(
+    input: @|codec|::CanonicalPublishInput,
+    first_case: u64,
+    remaining_cases: u64,
+    case_id: u64,
+    field_slot: u64
+) -> bool8
+    terminates by remaining_cases
+{
+    let outcome: bool8 = match {
+        remaining_cases == 0u64 -> false,
+        first_case >= input.structural_case_count || first_case >= input.structural_cases.length -> false,
+        _ -> {
+            let case_row: |codec|::PublishedStructuralCase = input.structural_cases[first_case];
+            match case_row.id == case_id {
+                true -> field_slot >= case_row.first_field && field_slot < case_row.first_field +| case_row.field_count,
+                false -> case_owns_field_slot(input, first_case + 1u64, remaining_cases - 1u64, case_id, field_slot)
+            }
+        }
+    };
+    outcome
+}
+
+machine walk_projected_storage(
+    input: @|codec|::CanonicalPublishInput,
+    first_seg: u64,
+    seg_count: u64,
+    offset: u64,
+    current_type: u64,
+    active_case_id: u64
+) -> u64
+    requires offset <= seg_count
+    requires first_seg <= input.path_segs.length
+    requires seg_count <= input.path_segs.length - first_seg
+    terminates by seg_count - offset
+{
+    let outcome: u64 = match {
+        offset == seg_count ->
+            match active_case_id == 0u64 {
+                true -> current_type,
+                false -> 0u64
+            },
+        current_type == 0u64 || current_type > input.structural_type_count || current_type > input.structural_types.length -> 0u64,
+        _ -> {
+            let owner_spec: |codec|::PublishedStructuralTypeSpec = input.structural_types[current_type - 1u64];
+            let segment: |codec|::PublishedPathSeg = input.path_segs[first_seg + offset];
+            match owner_spec.id != current_type {
+                true -> 0u64,
+                false ->
+                    match segment.tag {
+                        |tags|::SEG_FIELD -> {
+                            let field_id: u64 = segment.u64_a;
+                            match field_id == 0u64 || field_id > input.structural_field_count || field_id > input.structural_fields.length {
+                                true -> 0u64,
+                                false -> {
+                                    let field_slot: u64 = field_id - 1u64;
+                                    let field_row: |codec|::PublishedStructuralField = input.structural_fields[field_slot];
+                                    let owner_ok: bool8 = match active_case_id == 0u64 {
+                                        true ->
+                                            owner_spec.shape_tag == |wire|::TAG_RECORD_PACKED && field_slot >= owner_spec.first_field && field_slot < owner_spec.first_field +| owner_spec.field_count,
+                                        false ->
+                                            owner_spec.shape_tag == |wire|::TAG_SUM && case_owns_field_slot(
+                                                input,
+                                                owner_spec.first_case,
+                                                owner_spec.case_count,
+                                                active_case_id,
+                                                field_slot
+                                            )
+                                    };
+                                    let next_type: u64 = match field_row.id == field_id && owner_ok {
+                                        false -> 0u64,
+                                        true ->
+                                            match field_row.field_type {
+                                                |field_wire|::FieldType::Structural { type_id } -> type_id,
+                                                |field_wire|::FieldType::ByteSequence { .. } -> field_row.inline_carrier,
+                                                |field_wire|::FieldType::PredicateByteSequence { .. } -> field_row.inline_carrier,
+                                                _ -> 0u64
+                                            }
+                                    };
+                                    walk_projected_storage(input, first_seg, seg_count, offset + 1u64, next_type, 0u64)
+                                }
+                            }
+                        },
+                        |tags|::SEG_CASE ->
+                            match active_case_id == 0u64 && segment.u64_a != 0u64 && owner_spec.shape_tag == |wire|::TAG_SUM {
+                                true -> walk_projected_storage(input, first_seg, seg_count, offset + 1u64, current_type, segment.u64_a),
+                                false -> 0u64
+                            },
+                        |tags|::SEG_FIXED_INDEX ->
+                            match active_case_id == 0u64 && (owner_spec.shape_tag == |wire|::TAG_FIXED_ARRAY || owner_spec.shape_tag == |wire|::TAG_ELEMENT_VIEW)
+                                    && owner_spec.target_type != 0u64 {
+                                true -> walk_projected_storage(input, first_seg, seg_count, offset + 1u64, owner_spec.target_type, 0u64),
+                                false -> 0u64
+                            },
+                        |tags|::SEG_RUNTIME_INDEX ->
+                            match active_case_id == 0u64 && (owner_spec.shape_tag == |wire|::TAG_FIXED_ARRAY || owner_spec.shape_tag == |wire|::TAG_ELEMENT_VIEW)
+                                    && owner_spec.target_type != 0u64 {
+                                true -> walk_projected_storage(input, first_seg, seg_count, offset + 1u64, owner_spec.target_type, 0u64),
+                                false -> 0u64
+                            },
+                        |tags|::SEG_REFERENT ->
+                            match active_case_id == 0u64 && owner_spec.shape_tag == |wire|::TAG_REFERENCE && owner_spec.target_type != 0u64 {
+                                true -> walk_projected_storage(input, first_seg, seg_count, offset + 1u64, owner_spec.target_type, 0u64),
+                                false -> 0u64
+                            },
+                        _ -> 0u64
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+// Resolves the declared structural storage type at the end of a place's stored
+// projection path when `observe_projection` left `source.storage == 0`.
+// Fails closed (0) on any invalid place, segment, or non-structural leaf.
+public machine projected_storage_type(
+    input: @|codec|::CanonicalPublishInput,
+    source: |projection|::Place
+) -> u64 {
+    let first_seg: u64 = source.first_seg as u64;
+    let seg_count: u64 = source.seg_count as u64;
+    let outcome: u64 = match {
+        source.id == 0u64 -> 0u64,
+        source.storage != 0u64 -> source.storage,
+        seg_count == 0u64 || seg_count > 16u64 -> 0u64,
+        first_seg > input.path_seg_count || seg_count > input.path_seg_count - first_seg -> 0u64,
+        first_seg > input.path_segs.length || seg_count > input.path_segs.length - first_seg -> 0u64,
+        _ -> {
+            let root_storage: u64 = place_root_storage_type(input, source.id);
+            walk_projected_storage(input, first_seg, seg_count, 0u64, root_storage, 0u64)
+        }
+    };
+    outcome
+}
+
 // A field may borrow storage inside another array. Check the declaration
 // at the end of the path against the source type before choosing the unit.
 public machine length_tag(
@@ -138,7 +332,8 @@ public machine length_tag(
     source: |projection|::Place,
     input: @|codec|::CanonicalPublishInput
 ) -> u8 {
-    let tag: u8 = |codec|::collection_length_tag(input, source.storage);
+    let resolved_storage: u64 = projected_storage_type(input, source);
+    let tag: u8 = |codec|::collection_length_tag(input, resolved_storage);
     let valid: bool8 = match tag {
         |operations|::OP_FIXED_ARRAY_LENGTH -> |types|::type_kind(pool, |types|::reference_carrier(pool, ty)) == |types|::TY_KIND_ARRAY,
         |operations|::OP_BYTE_SEQUENCE_LENGTH -> |views|::byte_view_access(pool, ty) != 0,
@@ -229,6 +424,15 @@ public machine mutable_descriptor(
     input: @mutable |codec|::CanonicalPublishInput
 ) -> u64 {
     sequence(|storage|::ids_mut_slice(map), ty, input, element, |codec|::NominalSequence::MutableView)
+}
+
+public machine element_slice_storage(
+    slice_type: u32,
+    element: u64,
+    map: @mutable |storage|::TypeMap,
+    input: @mutable |codec|::CanonicalPublishInput
+) -> u64 {
+    sequence(|storage|::ids_mut_slice(map), slice_type, input, element, |codec|::NominalSequence::Slice)
 }
 
 public machine establish(
