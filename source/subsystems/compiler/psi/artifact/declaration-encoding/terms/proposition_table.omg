@@ -912,6 +912,68 @@ machine decode_float_meaning_value(
     outcome
 }
 
+machine decode_byte_contents_path(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    scalar_stack: @mutable |term_table|::TermTableStack,
+    remaining_steps: u64
+) -> u8
+    terminates by remaining_steps
+{
+    let outcome: u8 = match remaining_steps == 0u64 {
+        true -> |codec|::CODEC_OK,
+        false -> {
+            let step_tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
+            let step_status: u8 = match {
+                step_tag.status != |codec|::CODEC_OK -> step_tag.status,
+                step_tag.value == 1u8 || step_tag.value == 3u8 -> |wire|::read_id(reader, bytes).status,
+                step_tag.value == 2u8 -> |wire|::read_u64(reader, bytes).status,
+                step_tag.value == 4u8 -> decode_scalar_term_with_scratch(reader, bytes, scalar_stack),
+                step_tag.value == 5u8 -> |codec|::CODEC_OK,
+                _ -> |codec|::CODEC_ERR_INVALID_TAG
+            };
+            match step_status != |codec|::CODEC_OK {
+                true -> step_status,
+                false -> decode_byte_contents_path(reader, bytes, scalar_stack, remaining_steps - 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+machine decode_byte_contents_clause_value(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    scalar_stack: @mutable |term_table|::TermTableStack
+) -> u8 {
+    let sub_tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
+    let outcome: u8 = match {
+        sub_tag.status != |codec|::CODEC_OK -> sub_tag.status,
+        sub_tag.value == 0u8 -> {
+            let version_result: |wire|::ReadU8Result = decode_content_place_version(reader, bytes);
+            match version_result.status != |codec|::CODEC_OK {
+                true -> version_result.status,
+                false -> {
+                    let root_result: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
+                    match root_result.status != |codec|::CODEC_OK {
+                        true -> root_result.status,
+                        false -> {
+                            let count_result: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 1u64);
+                            match count_result.status != |codec|::CODEC_OK {
+                                true -> count_result.status,
+                                false -> decode_byte_contents_path(reader, bytes, scalar_stack, count_result.value)
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        sub_tag.value == 1u8 -> |wire|::read_bytes_span(reader, bytes).status,
+        _ -> |codec|::CODEC_ERR_INVALID_TAG
+    };
+    outcome
+}
+
 machine decode_identity_clause_operand(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
@@ -930,6 +992,7 @@ machine decode_identity_clause_operand(
                 false -> |wire|::read_u32_list_count(reader, bytes).status
             }
         },
+        operand_tag.value == 9u8 -> decode_byte_contents_clause_value(reader, bytes, scalar_stack),
         _ -> |codec|::CODEC_ERR_INVALID_TAG
     };
     outcome
@@ -952,6 +1015,7 @@ machine decode_identity_clause_values(
                 carrier_tag.value == 1u8 -> |places|::decode_scalar_type_wire(reader, bytes).status,
                 carrier_tag.value == 2u8 -> |wire|::read_id(reader, bytes).status,
                 carrier_tag.value == 3u8 -> |canonical|::decode_ieee_float_format(reader, bytes).status,
+                carrier_tag.value == 4u8 -> |codec|::CODEC_OK,
                 _ -> |codec|::CODEC_ERR_INVALID_TAG
             };
             match carrier_status != |codec|::CODEC_OK {

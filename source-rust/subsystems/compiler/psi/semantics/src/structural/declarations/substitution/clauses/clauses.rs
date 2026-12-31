@@ -269,6 +269,18 @@ pub trait ClauseBindings {
             "clause byte predicate has no byte source observation",
         ))
     }
+    /// The portable byte-contents observation or concrete literal bytes
+    /// corresponding to the byte sequence at `path` beneath `root` at `version`.
+    fn byte_contents(
+        &mut self,
+        _version: ContentPlaceVersion,
+        _root: PlaceId,
+        _path: &[ScalarReadProjection],
+    ) -> Result<semantic_vocabulary::ByteContentsClauseValue, Self::Error> {
+        Err(Self::Error::from(
+            "clause byte-contents observation has no byte source correspondence",
+        ))
+    }
     /// Whether the sum at `path` beneath `root` is `case` where the clause is
     /// used: decided by structure, or named by the Boolean the consumer
     /// gives that sum's case at a storage boundary.
@@ -501,6 +513,22 @@ pub fn substitute_callback_ensures(
                 path,
             })
         }
+        fn byte_contents(
+            &mut self,
+            version: ContentPlaceVersion,
+            root: PlaceId,
+            path: &[ScalarReadProjection],
+        ) -> Result<semantic_vocabulary::ByteContentsClauseValue, Self::Error> {
+            let subject = self.projected_identity(&semantic_vocabulary::ProjectedClauseInput {
+                root,
+                path: path.to_vec(),
+            })?;
+            Ok(semantic_vocabulary::ByteContentsClauseValue::Observation {
+                version,
+                root: subject.root,
+                path: subject.path,
+            })
+        }
         fn case_predicate(
             &mut self,
             root: PlaceId,
@@ -571,6 +599,43 @@ pub fn substitute_clause_with_computation_names<Error: From<&'static str>>(
             }
             Proposition::DeclarationIdentity(mapped)
         }
+        Proposition::DeclarationIdentity(clause) if clause.is_byte_contents() => {
+            let mut mapped = clause.clone();
+            for value in &mut mapped.values {
+                let semantic_vocabulary::ClauseOperand::ByteContents(contents) = &mut value.operand
+                else {
+                    return Err(Error::from(
+                        "a non-byte-contents operand inside a ByteContents Identity",
+                    ));
+                };
+                if let semantic_vocabulary::ByteContentsClauseValue::Observation {
+                    version,
+                    root,
+                    path,
+                } = contents
+                {
+                    let mut mapped_path = Vec::with_capacity(path.len());
+                    for step in path.iter() {
+                        mapped_path.push(match step {
+                            ScalarReadProjection::Index(index) => ScalarReadProjection::Index(
+                                Box::new(bound_term(index, bindings, computation_names)?),
+                            ),
+                            other => other.clone(),
+                        });
+                    }
+                    *contents = bindings.byte_contents(*version, *root, &mapped_path)?;
+                }
+            }
+            if let Some(equal) = mapped.byte_contents_literal_equality() {
+                if equal {
+                    Proposition::Truth
+                } else {
+                    Proposition::Falsehood
+                }
+            } else {
+                Proposition::DeclarationIdentity(mapped)
+            }
+        }
         Proposition::DeclarationIdentity(clause) => {
             let mut mapped = clause.clone();
             for value in &mut mapped.values {
@@ -605,6 +670,11 @@ pub fn substitute_clause_with_computation_names<Error: From<&'static str>>(
                     semantic_vocabulary::ClauseOperand::FloatMeaning(_) => {
                         return Err(Error::from(
                             "a float meaning outside a FloatMeaning Identity",
+                        ));
+                    }
+                    semantic_vocabulary::ClauseOperand::ByteContents(_) => {
+                        return Err(Error::from(
+                            "a byte-contents operand outside a ByteContents Identity",
                         ));
                     }
                 }

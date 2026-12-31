@@ -480,6 +480,529 @@ impl<'a> Storage<'a> {
         }
     }
 
+    /// Resolve the portable byte-contents observation or concrete literal bytes
+    /// of the byte sequence at `actual` at `position`.
+    ///
+    /// Equal descriptors, aliases, or lengths never prove content equality.
+    /// Every returned observation names one immutable or provably unmodified
+    /// byte version:
+    /// - `Literal(bytes)` for an exact byte-sequence literal
+    /// - `Observation { Entry, root, path }` for a readable formal whose bytes
+    ///   are immutable (`SharedBorrow` shared byte view) or provably unchanged
+    ///   from entry to `position`
+    /// - `Observation { Current, root, path }` for a block arrival or operation
+    ///   result whose bytes are provably unchanged from production to `position`
+    ///
+    /// Any write that may overlap the bytes retires the observation.
+    pub(in crate::storage::places) fn byte_contents_at(
+        &self,
+        references: &mut DescriptorAnalysis<'a>,
+        tables: &MachineTables,
+        actual: &Lineage,
+        concerns: Construct,
+        position: (BlockId, usize),
+    ) -> Result<semantic_vocabulary::ByteContentsClauseValue, crate::Unbound> {
+        let mut current = actual.clone();
+        let mut hops = 0usize;
+        while current.segments.is_empty() && hops < 8 {
+            hops += 1;
+            let StructuralPlaceKind::OperationResult { producer, .. } = self
+                .root_kind(current.root, concerns)
+                .map_err(crate::Unbound::Refused)?
+            else {
+                break;
+            };
+            let producer_op = self
+                .operation(producer, concerns)
+                .map_err(crate::Unbound::Refused)?;
+            let producer_at = Construct::Operation(producer);
+            let next = match &producer_op.kind {
+                OperationKind::MoveStructuralValue { source } => Some(
+                    self.argument(source, producer_at)
+                        .map_err(crate::Unbound::Refused)?,
+                ),
+                OperationKind::StructuralLeafCopy { source, path } => Some(
+                    self.stored_at(*source, path, producer_at)
+                        .map_err(crate::Unbound::Refused)?,
+                ),
+                OperationKind::ByteSequenceSubslice { source, .. }
+                    if terminal_semantics::byte_subslice_is_whole(self.lowered, producer_op) =>
+                {
+                    Some(
+                        self.argument(source, producer_at)
+                            .map_err(crate::Unbound::Refused)?,
+                    )
+                }
+                OperationKind::EstablishElementView { source, .. }
+                | OperationKind::EstablishMutableElementView { source, .. } => Some(
+                    self.argument(source, producer_at)
+                        .map_err(crate::Unbound::Refused)?,
+                ),
+                OperationKind::CpuSupports { .. }
+                | OperationKind::ActivateTaskRegister { .. }
+                | OperationKind::PackedIntegerUnary { .. }
+                | OperationKind::PackedIntegerBinary { .. }
+                | OperationKind::PackedIntegerTernary { .. }
+                | OperationKind::PackedFloatUnary { .. }
+                | OperationKind::PackedFloatBinary { .. }
+                | OperationKind::PackedFloatTernary { .. }
+                | OperationKind::ReadTaskRegister { .. }
+                | OperationKind::ReloadSegmentDescriptors { .. }
+                | OperationKind::ReadSegmentSelector { .. }
+                | OperationKind::ReadScalarApplication { .. }
+                | OperationKind::EstablishNativeCodeLayout { .. }
+                | OperationKind::MachineAddress { .. }
+                | OperationKind::BorrowAt { .. }
+                | OperationKind::UpgradeMutability { .. }
+                | OperationKind::StorageAddress { .. }
+                | OperationKind::StorageAlignment { .. }
+                | OperationKind::FixedArrayLength { .. }
+                | OperationKind::GlobalDescriptorTable { .. }
+                | OperationKind::FxState { .. }
+                | OperationKind::EstablishAccessReference { .. }
+                | OperationKind::EstablishReference { .. }
+                | OperationKind::ReleaseReference { .. }
+                | OperationKind::EstablishScalarArray { .. }
+                | OperationKind::EstablishActivationClaim { .. }
+                | OperationKind::ReleaseActivationClaim { .. }
+                | OperationKind::SplitActivationClaim { .. }
+                | OperationKind::MergeActivationClaim { .. }
+                | OperationKind::EstablishStructuralArray { .. }
+                | OperationKind::EstablishZeroedStructural { .. }
+                | OperationKind::EstablishStructuralLocal { .. }
+                | OperationKind::EstablishPrimitiveLocal { .. }
+                | OperationKind::PrimitiveScalarRead { .. }
+                | OperationKind::StructuralByteSequenceFieldLength { .. }
+                | OperationKind::StructuralByteSequenceFieldByteStore { .. }
+                | OperationKind::WriteOnlyPrimitiveStore { .. }
+                | OperationKind::ByteSequenceStore { .. }
+                | OperationKind::StructuralByteSequenceFieldStore { .. }
+                | OperationKind::StructuralByteViewFieldStore { .. }
+                | OperationKind::StructuralByteSequenceFieldRead { .. }
+                | OperationKind::StructuralScalarFieldStore { .. }
+                | OperationKind::MoveStructuralField { .. }
+                | OperationKind::StoreStructuralField { .. }
+                | OperationKind::EstablishScalarCase { .. }
+                | OperationKind::EstablishStructuralCase { .. }
+                | OperationKind::StructuralCaseMembership { .. }
+                | OperationKind::DecomposeStructuralValue { .. }
+                | OperationKind::TransformContent { .. }
+                | OperationKind::StructuralCaseLeafCopy { .. }
+                | OperationKind::EstablishByteSequenceConcatenation { .. }
+                | OperationKind::EstablishByteSequenceLiteral { .. }
+                | OperationKind::ByteSequenceLength { .. }
+                | OperationKind::ByteSequenceRead { .. }
+                | OperationKind::ByteSequenceWrite { .. }
+                | OperationKind::ByteSequenceSubslice { .. }
+                | OperationKind::ByteSequencePredicate { .. }
+                | OperationKind::ByteSequenceEqual { .. }
+                | OperationKind::ElementViewLength { .. }
+                | OperationKind::ElementViewRead { .. }
+                | OperationKind::ElementViewSubslice { .. }
+                | OperationKind::ElementViewFixedArray { .. }
+                | OperationKind::ElementViewWrite { .. }
+                | OperationKind::EstablishTrivialAffineLocal { .. }
+                | OperationKind::EstablishRecord { .. }
+                | OperationKind::SelectMachine { .. }
+                | OperationKind::CallMachine { .. }
+                | OperationKind::Call { .. }
+                | OperationKind::CallUnit { .. }
+                | OperationKind::CallStructuralScalar { .. }
+                | OperationKind::CallStructural { .. }
+                | OperationKind::CallStructuralWithScalarArguments { .. }
+                | OperationKind::BoundaryCall { .. }
+                | OperationKind::PortWrite { .. }
+                | OperationKind::RegisterAccess { .. }
+                | OperationKind::IntegerConstant { .. }
+                | OperationKind::BooleanConstant { .. }
+                | OperationKind::IeeeFloatConstant { .. }
+                | OperationKind::FloatResultPolicy { .. }
+                | OperationKind::IeeeFloatCompare { .. }
+                | OperationKind::ScalarRepresentationView { .. }
+                | OperationKind::NearestIeeeFloatFusedMultiplyAdd { .. }
+                | OperationKind::ScalarStructuralField { .. }
+                | OperationKind::BooleanNot { .. }
+                | OperationKind::BooleanEqual { .. }
+                | OperationKind::IntegerEqual { .. }
+                | OperationKind::IntegerLessThan { .. }
+                | OperationKind::IntegerLessOrEqual { .. }
+                | OperationKind::IntegerBitwiseNot { .. }
+                | OperationKind::IntegerBitOp { .. }
+                | OperationKind::IntegerWiden { .. }
+                | OperationKind::IntegerExactCast { .. }
+                | OperationKind::IntegerBitwiseAnd { .. }
+                | OperationKind::IntegerBitwiseOr { .. }
+                | OperationKind::IntegerBitwiseXor { .. }
+                | OperationKind::WrappingIntegerShiftLeft { .. }
+                | OperationKind::WrappingIntegerShiftRight { .. }
+                | OperationKind::ExactIntegerShiftLeft { .. }
+                | OperationKind::ExactIntegerShiftRight { .. }
+                | OperationKind::ExactIntegerAdd { .. }
+                | OperationKind::ExactIntegerSubtract { .. }
+                | OperationKind::ExactIntegerMultiply { .. }
+                | OperationKind::ExactIntegerDivide { .. }
+                | OperationKind::ExactIntegerRemainder { .. }
+                | OperationKind::WrappingIntegerDivide { .. }
+                | OperationKind::WrappingIntegerRemainder { .. }
+                | OperationKind::SaturatingIntegerDivide { .. }
+                | OperationKind::SaturatingIntegerRemainder { .. }
+                | OperationKind::WrappingIntegerAdd { .. }
+                | OperationKind::SaturatingIntegerAdd { .. }
+                | OperationKind::WrappingIntegerSubtract { .. }
+                | OperationKind::SaturatingIntegerSubtract { .. }
+                | OperationKind::WrappingIntegerMultiply { .. }
+                | OperationKind::SaturatingIntegerMultiply { .. }
+                | OperationKind::TrappingInteger { .. }
+                | OperationKind::AtomicAccess { .. }
+                | OperationKind::AtomicFence { .. } => None,
+            };
+            let Some(next) = next else {
+                break;
+            };
+            current = next;
+        }
+
+        let used = self
+            .byte_use_point(position)
+            .map_err(crate::Unbound::Refused)?;
+
+        if !current.segments.is_empty() {
+            let readable_formal = self
+                .lowered
+                .structural_parameter(current.root)
+                .is_some_and(|formal| formal.access != StructuralAccess::WriteOnlyBorrow);
+            if readable_formal {
+                let shared_view = match self
+                    .shape(&current, concerns)
+                    .map_err(crate::Unbound::Refused)?
+                {
+                    Shape::View => true,
+                    Shape::Typed(ty) => self
+                        .module
+                        .structural_type(ty)
+                        .is_some_and(|ty| ty.shape.is_shared_readable_byte_view()),
+                    Shape::ArrayWindow { .. }
+                    | Shape::Scalar(_)
+                    | Shape::Atomic(_)
+                    | Shape::Payload(_) => false,
+                };
+                let unchanged = if shared_view {
+                    self.payloads_unchanged_at(&[Backing::direct(current.clone())], None, used)
+                        .map_err(crate::Unbound::Refused)?
+                } else if let Some(at) = self.descriptor_position(position)
+                    && let Some(watched) = self
+                        .byte_observation_backings(references, &current, at, concerns)
+                        .map_err(crate::Unbound::Refused)?
+                {
+                    self.payloads_unchanged_at(&watched, None, used)
+                        .map_err(crate::Unbound::Refused)?
+                } else {
+                    false
+                };
+                if unchanged
+                    && let Some(path) = current
+                        .segments
+                        .iter()
+                        .map(|segment| {
+                            bindings::canonical_segment(segment)
+                                .map(semantic_vocabulary::ScalarReadProjection::Static)
+                        })
+                        .collect::<Option<Vec<_>>>()
+                {
+                    return Ok(semantic_vocabulary::ByteContentsClauseValue::Observation {
+                        version: semantic_vocabulary::ContentPlaceVersion::Entry,
+                        root: current.root,
+                        path,
+                    });
+                }
+            }
+            let mut trace = self.budget();
+            trace.observations = Observations::WholeInput;
+            if let Reached::Input(origin) = self
+                .reaching(
+                    references,
+                    tables,
+                    Asked::Contents(&current),
+                    position,
+                    &mut trace,
+                    concerns,
+                )
+                .map_err(crate::Unbound::Refused)?
+                && self
+                    .lowered
+                    .structural_parameter(origin)
+                    .is_some_and(|formal| {
+                        formal.access == StructuralAccess::SharedBorrow
+                            && self
+                                .module
+                                .structural_type(formal.structural_type)
+                                .is_some_and(|ty| ty.shape.is_shared_readable_byte_view())
+                    })
+            {
+                return Ok(semantic_vocabulary::ByteContentsClauseValue::Observation {
+                    version: semantic_vocabulary::ContentPlaceVersion::Entry,
+                    root: origin,
+                    path: Vec::new(),
+                });
+            }
+            return Err(crate::Unbound::Unproved(
+                "the stored byte sequence has no proven byte version on every path",
+            ));
+        }
+
+        match self
+            .root_kind(current.root, concerns)
+            .map_err(crate::Unbound::Refused)?
+        {
+            StructuralPlaceKind::ByteSequenceLiteral { .. } => {
+                let bytes = self
+                    .literal_bytes(current.root, concerns)
+                    .map_err(crate::Unbound::Refused)?
+                    .ok_or_else(|| {
+                        crate::Unbound::Refused(
+                            self.foreign(concerns, "a byte literal has no exact establishment"),
+                        )
+                    })?;
+                Ok(semantic_vocabulary::ByteContentsClauseValue::Literal(
+                    bytes.to_vec(),
+                ))
+            }
+            StructuralPlaceKind::Parameter { .. } => {
+                let formal = self
+                    .lowered
+                    .structural_parameter(current.root)
+                    .ok_or_else(|| {
+                        crate::Unbound::Refused(
+                            self.foreign(concerns, "a byte input has no declared parameter"),
+                        )
+                    })?;
+                if formal.access == StructuralAccess::WriteOnlyBorrow {
+                    return Err(crate::Unbound::Unproved(
+                        "a write-only parameter has no readable byte contents",
+                    ));
+                }
+                if formal.access == StructuralAccess::SharedBorrow
+                    && self
+                        .module
+                        .structural_type(formal.structural_type)
+                        .is_some_and(|ty| ty.shape.is_shared_readable_byte_view())
+                {
+                    return Ok(semantic_vocabulary::ByteContentsClauseValue::Observation {
+                        version: semantic_vocabulary::ContentPlaceVersion::Entry,
+                        root: current.root,
+                        path: Vec::new(),
+                    });
+                }
+                let Some(at) = self.descriptor_position(position) else {
+                    return Err(crate::Unbound::Unproved(
+                        "the byte input has no observable descriptor position",
+                    ));
+                };
+                let Some(watched) = self
+                    .byte_observation_backings(references, &current, at, concerns)
+                    .map_err(crate::Unbound::Refused)?
+                else {
+                    return Err(crate::Unbound::Unproved(
+                        "the byte input has no proven backing storage",
+                    ));
+                };
+                if self
+                    .payloads_unchanged_at(&watched, None, used)
+                    .map_err(crate::Unbound::Refused)?
+                {
+                    Ok(semantic_vocabulary::ByteContentsClauseValue::Observation {
+                        version: semantic_vocabulary::ContentPlaceVersion::Entry,
+                        root: current.root,
+                        path: Vec::new(),
+                    })
+                } else {
+                    Err(crate::Unbound::Unproved(
+                        "a write that may overlap the bytes retired the byte-contents observation",
+                    ))
+                }
+            }
+            StructuralPlaceKind::BlockParameter { block, .. } => {
+                let formal = terminal_semantics::arrival_parameter(self.lowered, current.root)
+                    .ok_or_else(|| {
+                        crate::Unbound::Refused(
+                            self.foreign(concerns, "a byte arrival has no exact formal"),
+                        )
+                    })?;
+                if formal.access == StructuralAccess::WriteOnlyBorrow {
+                    return Err(crate::Unbound::Unproved(
+                        "a write-only arrival has no readable byte contents",
+                    ));
+                }
+                if formal.access == StructuralAccess::SharedBorrow
+                    && self
+                        .module
+                        .structural_type(formal.structural_type)
+                        .is_some_and(|ty| ty.shape.is_shared_readable_byte_view())
+                {
+                    return Ok(semantic_vocabulary::ByteContentsClauseValue::Observation {
+                        version: semantic_vocabulary::ContentPlaceVersion::Current,
+                        root: current.root,
+                        path: Vec::new(),
+                    });
+                }
+                let start = ProgramPoint::BlockEntry(block);
+                if !self
+                    .graph
+                    .dominates(start, used)
+                    .map_err(crate::Unbound::Refused)?
+                {
+                    return Err(crate::Unbound::Unproved(
+                        "the byte arrival does not dominate this use",
+                    ));
+                }
+                let since = self.graph.locate(start).map_err(crate::Unbound::Refused)?;
+                let Some(at) = self.descriptor_position(since) else {
+                    return Err(crate::Unbound::Unproved(
+                        "the byte arrival has no observable descriptor position",
+                    ));
+                };
+                let Some(watched) = self
+                    .byte_observation_backings(references, &current, at, concerns)
+                    .map_err(crate::Unbound::Refused)?
+                else {
+                    return Err(crate::Unbound::Unproved(
+                        "the byte arrival has no proven backing storage",
+                    ));
+                };
+                if self
+                    .payloads_unchanged_at(&watched, Some(since), used)
+                    .map_err(crate::Unbound::Refused)?
+                {
+                    Ok(semantic_vocabulary::ByteContentsClauseValue::Observation {
+                        version: semantic_vocabulary::ContentPlaceVersion::Current,
+                        root: current.root,
+                        path: Vec::new(),
+                    })
+                } else {
+                    Err(crate::Unbound::Unproved(
+                        "a write that may overlap the bytes retired the byte-contents observation",
+                    ))
+                }
+            }
+            StructuralPlaceKind::OperationResult { producer, .. } => {
+                if let Some(bytes) = self
+                    .literal_bytes(current.root, concerns)
+                    .map_err(crate::Unbound::Refused)?
+                {
+                    return Ok(semantic_vocabulary::ByteContentsClauseValue::Literal(
+                        bytes.to_vec(),
+                    ));
+                }
+                if self
+                    .byte_subject_current(references, &current, producer, position, concerns)
+                    .map_err(crate::Unbound::Refused)?
+                {
+                    Ok(semantic_vocabulary::ByteContentsClauseValue::Observation {
+                        version: semantic_vocabulary::ContentPlaceVersion::Current,
+                        root: current.root,
+                        path: Vec::new(),
+                    })
+                } else {
+                    Err(crate::Unbound::Unproved(
+                        "the produced byte view no longer has a proven byte version",
+                    ))
+                }
+            }
+            StructuralPlaceKind::Result
+            | StructuralPlaceKind::ProviderAttachment { .. }
+            | StructuralPlaceKind::TrivialAffineLocal { .. } => Err(crate::Unbound::Unproved(
+                "this storage root has no proven byte-contents observation",
+            )),
+        }
+    }
+
+    /// Record bidirectional content-equality facts for `ByteSequenceEqual` when
+    /// both operands resolve to proven, unmodified byte-contents versions.
+    pub(crate) fn byte_equal_premises(
+        &self,
+        references: &mut DescriptorAnalysis<'a>,
+        tables: &MachineTables,
+        operation: &Operation,
+    ) -> Checked<Vec<Proposition>> {
+        let OperationKind::ByteSequenceEqual { left, right } = &operation.kind else {
+            return Ok(Vec::new());
+        };
+        let concerns = Construct::Operation(operation.id);
+        let result = operation
+            .result
+            .scalar_ref()
+            .filter(|result| matches!(result.scalar_type, ScalarType::BooleanBits(_)))
+            .ok_or_else(|| {
+                self.foreign(
+                    concerns,
+                    "a byte equality test has no declared Boolean result",
+                )
+            })?;
+        let left_arg = self.byte_operand_argument(left, concerns)?;
+        let right_arg = self.byte_operand_argument(right, concerns)?;
+        let left_place = self.argument(&left_arg, concerns)?;
+        let right_place = self.argument(&right_arg, concerns)?;
+        let (block, after) = self
+            .graph
+            .locate(ProgramPoint::AfterOperation(operation.id))?;
+        let before = after
+            .checked_sub(1)
+            .ok_or_else(|| self.foreign(concerns, "a byte equality test has no position"))?;
+        let left_contents =
+            match self.byte_contents_at(references, tables, &left_place, concerns, (block, before))
+            {
+                Ok(contents) => contents,
+                Err(crate::Unbound::Unproved(_) | crate::Unbound::Unsupported(_)) => {
+                    return Ok(Vec::new());
+                }
+                Err(crate::Unbound::Refused(refused)) => return Err(refused),
+            };
+        let right_contents = match self.byte_contents_at(
+            references,
+            tables,
+            &right_place,
+            concerns,
+            (block, before),
+        ) {
+            Ok(contents) => contents,
+            Err(crate::Unbound::Unproved(_) | crate::Unbound::Unsupported(_)) => {
+                return Ok(Vec::new());
+            }
+            Err(crate::Unbound::Refused(refused)) => return Err(refused),
+        };
+        let result_term = ScalarTerm::value(result.id, result.scalar_type);
+        let is_true = Proposition::Equal(result_term.clone(), ScalarTerm::Boolean(true));
+        let is_false = Proposition::Equal(result_term, ScalarTerm::Boolean(false));
+        let equality =
+            semantic_vocabulary::ClauseIdentity::byte_contents(left_contents, right_contents);
+        if let Some(equal_literals) = equality.byte_contents_literal_equality() {
+            return Ok(vec![if equal_literals { is_true } else { is_false }]);
+        }
+        let equal_prop = Proposition::DeclarationIdentity(equality);
+        let unequal_prop = Proposition::Implication {
+            premise: Box::new(equal_prop.clone()),
+            conclusion: Box::new(Proposition::Falsehood),
+        };
+        Ok(vec![
+            Proposition::Implication {
+                premise: Box::new(is_true.clone()),
+                conclusion: Box::new(equal_prop.clone()),
+            },
+            Proposition::Implication {
+                premise: Box::new(equal_prop),
+                conclusion: Box::new(is_true),
+            },
+            Proposition::Implication {
+                premise: Box::new(is_false.clone()),
+                conclusion: Box::new(unequal_prop.clone()),
+            },
+            Proposition::Implication {
+                premise: Box::new(unequal_prop),
+                conclusion: Box::new(is_false),
+            },
+        ])
+    }
+
     fn byte_subject_current(
         &self,
         references: &mut DescriptorAnalysis<'a>,

@@ -534,6 +534,15 @@ fn walk_iterative(
                             crate::ClauseOperand::Input(_) | crate::ClauseOperand::Formal(_) => {
                                 *complete = false
                             }
+                            crate::ClauseOperand::ByteContents(value) => {
+                                if matches!(
+                                    value,
+                                    crate::ByteContentsClauseValue::Observation { .. }
+                                ) {
+                                    *complete = false;
+                                }
+                                pending.extend(value.indices().rev().map(Pending::Scalar));
+                            }
                             crate::ClauseOperand::Application { .. }
                             | crate::ClauseOperand::MathematicalApplication { .. }
                             | crate::ClauseOperand::Construction { .. }

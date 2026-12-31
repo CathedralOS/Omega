@@ -51,8 +51,8 @@ pub use language_core::{RequirementName, SourceLocator};
 #[path = "declaration_contracts/synchronous_invocation.rs"]
 mod synchronous_invocation;
 pub use clause_identity::{
-    ClauseCarrier, ClauseDeclaration, ClauseIdentity, ClauseOperand, ClauseValue,
-    ProjectedClauseInput,
+    ByteContentsClauseValue, ClauseCarrier, ClauseDeclaration, ClauseIdentity, ClauseOperand,
+    ClauseValue, ProjectedClauseInput,
 };
 pub use declaration_contracts::callable::{
     CallableCrashPolicy, CallableShapeMismatch, TargetMachineCallable, Termination,

@@ -760,6 +760,9 @@ where
                     self.byte(3);
                     self.hash_leaf(&format);
                 }
+                ClauseCarrier::ByteContents => {
+                    self.byte(4);
+                }
             }
             match &value.operand {
                 ClauseOperand::Scalar(scalar) => {
@@ -846,6 +849,31 @@ where
                         return false;
                     }
                     self.hasher.0.u32(*subject);
+                }
+                ClauseOperand::ByteContents(contents) => {
+                    self.byte(9);
+                    match contents {
+                        semantic_vocabulary::ByteContentsClauseValue::Observation {
+                            version,
+                            root,
+                            path,
+                        } => {
+                            self.byte(0);
+                            self.hash_leaf(version);
+                            self.hash_leaf(root);
+                            self.hasher.0.len(path.len());
+                            for step in path {
+                                if !self.encode_read_projection(step) {
+                                    return false;
+                                }
+                            }
+                        }
+                        semantic_vocabulary::ByteContentsClauseValue::Literal(bytes) => {
+                            self.byte(1);
+                            self.hasher.0.len(bytes.len());
+                            self.hasher.0.bytes(bytes);
+                        }
+                    }
                 }
             }
         }

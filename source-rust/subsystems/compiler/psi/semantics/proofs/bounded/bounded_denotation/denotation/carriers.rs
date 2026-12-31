@@ -1499,6 +1499,35 @@ impl Denotation {
                     None => self.atom(prop)?,
                 }
             }
+            Proposition::DeclarationIdentity(clause) if clause.is_byte_contents() => {
+                let Some((left, right)) = clause.byte_contents_pair() else {
+                    return self.atom(prop);
+                };
+                let carrier_decl = match self.tables.byte_contents_carrier {
+                    Some(decl_pos) => decl_pos,
+                    None => {
+                        let decl_pos = self.position()?;
+                        self.declarations
+                            .push(Declaration::assumption(0, self.type_zero));
+                        self.tables.byte_contents_carrier = Some(decl_pos);
+                        decl_pos
+                    }
+                };
+                let carrier = self.constant(carrier_decl);
+                let left_decl = self.interned_keyed(
+                    |denotation| denotation.tables.byte_contents_terms_mut(),
+                    left.clone(),
+                    |_| Ok(carrier),
+                )?;
+                let right_decl = self.interned_keyed(
+                    |denotation| denotation.tables.byte_contents_terms_mut(),
+                    right.clone(),
+                    |_| Ok(carrier),
+                )?;
+                let left_term = self.constant(left_decl);
+                let right_term = self.constant(right_decl);
+                self.id(carrier, left_term, right_term)
+            }
             // IEEE-754 comparisons are decidable Booleans (`Two`), and each
             // negated comparison kind is the exact logical complement of its
             // positive partner (even for NaN). Denoting both through one

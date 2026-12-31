@@ -281,6 +281,7 @@ enum Operand {
     CaseTest(semantic_vocabulary::StructuralCaseId, u32),
     Projection(TermId, FloatProjectionContractIdentity),
     Meaning(FloatSemanticContractIdentity, IeeeFloatFormat, Span),
+    ByteContents(u32),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -295,6 +296,7 @@ pub(super) struct Identities {
     identity_rows: Rows<Identity>,
     inputs: Rows<StructuralCaseSubject>,
     projected_inputs: Rows<ProjectedClauseInput>,
+    byte_contents: Rows<semantic_vocabulary::ByteContentsClauseValue>,
     arguments: Slices<u32>,
     operands: Slices<MeaningOperand>,
     values: Slices<(ClauseCarrier, Operand)>,
@@ -305,6 +307,7 @@ impl Identities {
         self.identity_rows.share_body();
         self.inputs.share_body();
         self.projected_inputs.share_body();
+        self.byte_contents.share_body();
         self.arguments.share_body();
         self.operands.share_body();
         self.values.share_body();
@@ -314,6 +317,7 @@ impl Identities {
         self.identity_rows.is_body_packed()
             && self.inputs.is_body_packed()
             && self.projected_inputs.is_body_packed()
+            && self.byte_contents.is_body_packed()
             && self.arguments.is_body_packed()
             && self.operands.is_body_packed()
             && self.values.is_body_packed()
@@ -326,6 +330,7 @@ impl Identities {
         Rows::pack_wave(items.iter_mut().map(|id| &mut id.identity_rows));
         Rows::pack_wave(items.iter_mut().map(|id| &mut id.inputs));
         Rows::pack_wave(items.iter_mut().map(|id| &mut id.projected_inputs));
+        Rows::pack_wave(items.iter_mut().map(|id| &mut id.byte_contents));
         Slices::pack_wave(items.iter_mut().map(|id| &mut id.arguments));
         Slices::pack_wave(items.iter_mut().map(|id| &mut id.operands));
         Slices::pack_wave(items.iter_mut().map(|id| &mut id.values));
@@ -378,6 +383,9 @@ impl Identities {
                             })
                             .collect();
                         Operand::Meaning(*contract, *format, self.operands.intern(&operands))
+                    }
+                    ClauseOperand::ByteContents(contents) => {
+                        Operand::ByteContents(self.byte_contents.intern_ref(contents))
                     }
                 };
                 (value.carrier, operand)
@@ -436,6 +444,9 @@ impl Identities {
                                 })
                             }))?;
                         Operand::Meaning(*contract, *format, operands)
+                    }
+                    ClauseOperand::ByteContents(contents) => {
+                        Operand::ByteContents(self.byte_contents.find(contents)?)
                     }
                 };
                 Some((value.carrier, operand))
@@ -503,6 +514,9 @@ impl Identities {
                                 })
                                 .collect(),
                         })
+                    }
+                    Operand::ByteContents(id) => {
+                        ClauseOperand::ByteContents(self.byte_contents.get(id).clone())
                     }
                 };
                 ClauseValue { carrier, operand }

@@ -1411,16 +1411,45 @@ impl<'a> Elaboration<'a> {
             }
             ProofRule::EqualitySymmetry { equality } => {
                 let ev = ops.take(equality);
-                let Proposition::Equal(left_term, right_term) = &equality.conclusion else {
-                    return Err(proof_evidence_error!(ProofError::RulePremiseMismatch(
-                        "equality symmetry"
-                    )));
-                };
-                if !matches!(&proof.conclusion, Proposition::Equal(gl, gr) if gl == right_term && gr == left_term)
-                {
-                    return Err(proof_evidence_error!(
-                        ProofError::EqualityConclusionMismatch
-                    ));
+                match (&equality.conclusion, &proof.conclusion) {
+                    (
+                        Proposition::Equal(left_term, right_term),
+                        Proposition::Equal(goal_left, goal_right),
+                    ) => {
+                        if goal_left != right_term || goal_right != left_term {
+                            return Err(proof_evidence_error!(
+                                ProofError::EqualityConclusionMismatch
+                            ));
+                        }
+                    }
+                    (
+                        Proposition::DeclarationIdentity(premise_clause),
+                        Proposition::DeclarationIdentity(goal_clause),
+                    ) if premise_clause.is_byte_contents() && goal_clause.is_byte_contents() => {
+                        let (Some((pl, pr)), Some((gl, gr))) = (
+                            premise_clause.byte_contents_pair(),
+                            goal_clause.byte_contents_pair(),
+                        ) else {
+                            return Err(proof_evidence_error!(ProofError::RulePremiseMismatch(
+                                "equality symmetry"
+                            )));
+                        };
+                        if gl != pr || gr != pl {
+                            return Err(proof_evidence_error!(
+                                ProofError::EqualityConclusionMismatch
+                            ));
+                        }
+                    }
+                    (Proposition::Equal(..), _) => {
+                        return Err(proof_evidence_error!(
+                            ProofError::EqualityConclusionMismatch
+                        ));
+                    }
+                    _ => {
+                        return Err(proof_evidence_error!(ProofError::RulePremiseMismatch(
+                            "equality symmetry"
+                        )));
+                    }
                 }
                 let (pt, gt) = (
                     self.denotation.denote(&equality.conclusion)?,

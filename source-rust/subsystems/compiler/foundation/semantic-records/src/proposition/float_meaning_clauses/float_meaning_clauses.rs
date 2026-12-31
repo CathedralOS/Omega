@@ -571,6 +571,7 @@ impl ClauseIdentity {
                 | ClauseOperand::Application { .. }
                 | ClauseOperand::MathematicalApplication { .. }
                 | ClauseOperand::Construction { .. }
+                | ClauseOperand::ByteContents(_)
                 | ClauseOperand::CaseTest { .. } => (None, &[]),
             };
             projection

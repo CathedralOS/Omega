@@ -403,6 +403,29 @@ fn substitute_structural_places<'input>(
                             *subject = semantic_vocabulary::StructuralCaseSubject::new(*next, path);
                         }
                     }
+                    semantic_vocabulary::ClauseOperand::ByteContents(contents) => {
+                        if let semantic_vocabulary::ByteContentsClauseValue::Observation {
+                            root,
+                            path,
+                            ..
+                        } = contents
+                        {
+                            for step in path.iter_mut() {
+                                if let semantic_vocabulary::ScalarReadProjection::Index(index) =
+                                    step
+                                {
+                                    **index = substitute_scalar_term_places(index, substitutions);
+                                }
+                            }
+                            if let Some((next, prefix)) = substitutions(*root) {
+                                let mut full_path: Vec<_> =
+                                    prefix.iter().copied().map(Into::into).collect();
+                                full_path.append(path);
+                                *root = *next;
+                                *path = full_path;
+                            }
+                        }
+                    }
                     semantic_vocabulary::ClauseOperand::Formal(_)
                     | semantic_vocabulary::ClauseOperand::Application { .. }
                     | semantic_vocabulary::ClauseOperand::MathematicalApplication { .. }

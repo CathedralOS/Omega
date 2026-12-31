@@ -2099,6 +2099,15 @@ impl crate::Bindings for ReturnedOwner<'_, '_> {
         self.with_held(|held| held.byte_predicate(predicate, root, path))
     }
 
+    fn byte_contents(
+        &mut self,
+        version: semantic_vocabulary::ContentPlaceVersion,
+        root: PlaceId,
+        path: &[semantic_vocabulary::ScalarReadProjection],
+    ) -> Result<semantic_vocabulary::ByteContentsClauseValue, Self::Error> {
+        self.with_held(|held| held.byte_contents(version, root, path))
+    }
+
     fn case(
         &mut self,
         root: PlaceId,
@@ -2542,6 +2551,48 @@ impl crate::Bindings for EntryOwner<'_, '_> {
             actual.root,
             canonical,
         ))
+    }
+
+    fn byte_contents(
+        &mut self,
+        _version: semantic_vocabulary::ContentPlaceVersion,
+        root: PlaceId,
+        path: &[semantic_vocabulary::ScalarReadProjection],
+    ) -> Result<semantic_vocabulary::ByteContentsClauseValue, crate::Unbound> {
+        let Some(fixed) = super::super::bindings::fixed_read_segments(path) else {
+            return Err(crate::Unbound::Unproved(
+                "a byte-contents observation at entry requires a canonical storage path",
+            ));
+        };
+        let actual = self.beneath(root, &fixed)?;
+        let readable = terminal_psi::StructuralParameterDeclaration::find_by_place(
+            &self.storage.lowered.structural_parameters,
+            actual.root,
+        )
+        .is_some_and(|formal| formal.access != terminal_psi::StructuralAccess::WriteOnlyBorrow);
+        if !readable {
+            return Err(crate::Unbound::Unproved(
+                "a byte-contents observation at entry requires a readable formal",
+            ));
+        }
+        let Some(canonical) = actual
+            .segments
+            .iter()
+            .map(|segment| {
+                super::super::bindings::canonical_segment(segment)
+                    .map(semantic_vocabulary::ScalarReadProjection::Static)
+            })
+            .collect::<Option<Vec<_>>>()
+        else {
+            return Err(crate::Unbound::Unproved(
+                "a byte-contents observation at entry requires a canonical storage path",
+            ));
+        };
+        Ok(semantic_vocabulary::ByteContentsClauseValue::Observation {
+            version: semantic_vocabulary::ContentPlaceVersion::Entry,
+            root: actual.root,
+            path: canonical,
+        })
     }
 
     fn case(

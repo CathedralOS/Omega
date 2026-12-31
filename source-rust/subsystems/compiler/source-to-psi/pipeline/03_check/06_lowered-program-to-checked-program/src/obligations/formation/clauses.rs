@@ -388,6 +388,137 @@ impl ClauseBindings for Scope<'_, '_> {
         )
     }
 
+    fn byte_contents(
+        &mut self,
+        version: semantic_vocabulary::ContentPlaceVersion,
+        place: PlaceId,
+        path: &[semantic_vocabulary::ScalarReadProjection],
+    ) -> Result<semantic_vocabulary::ByteContentsClauseValue, BindingError> {
+        use semantic_vocabulary::{IntegerSign, IntegerType, IntegerValue, ScalarReadProjection};
+        use terminal_psi::ArrayExtent;
+        let (root_index, root) = self.root(place)?;
+        if root.access == StructuralAccess::WriteOnlyBorrow {
+            return Err(BindingError::Violation(
+                "contract byte-contents observation requires a readable storage root",
+            ));
+        }
+        if version == Version::Entry && root.parameter_position.is_none() {
+            return Err(BindingError::Malformed(
+                "contract result or data subject has no entry observation",
+            ));
+        }
+        let path = self
+            .subject_prefix
+            .iter()
+            .copied()
+            .map(ScalarReadProjection::from)
+            .chain(path.iter().cloned())
+            .collect::<Vec<_>>();
+        let mut indices = Vec::new();
+        let valid = terminal_semantics::structural_read_byte_sequence_carrier_with_extents(
+            self.type_index,
+            root.ty,
+            &path,
+            |position, extent| indices.push((position, extent)),
+        );
+        if valid.is_none() {
+            return Err(BindingError::Malformed(
+                "contract byte-contents observation has no exact byte descriptor or u8 array carrier",
+            ));
+        }
+        let count = IntegerType::new(IntegerSign::Unsigned, 64).expect("u64 is a carrier");
+        for (position, extent) in indices {
+            let index = match &path[position] {
+                ScalarReadProjection::Index(term) => term.as_ref().clone(),
+                ScalarReadProjection::Static(Segment::FixedIndex(index)) => ScalarTerm::Integer {
+                    scalar_type: count,
+                    value: IntegerValue::Unsigned(u128::from(*index)),
+                },
+                ScalarReadProjection::Referent
+                | ScalarReadProjection::Extent
+                | ScalarReadProjection::Alignment
+                | ScalarReadProjection::Static(_) => {
+                    return Err(BindingError::Malformed(
+                        "contract collection selector is absent",
+                    ));
+                }
+            };
+            let length = match extent {
+                Some(ArrayExtent::Literal(length)) => ScalarTerm::Integer {
+                    scalar_type: count,
+                    value: IntegerValue::Unsigned(u128::from(length)),
+                },
+                Some(ArrayExtent::Parameter { owner, value }) if owner == self.diagnostic => {
+                    let ty = self
+                        .inputs
+                        .iter()
+                        .find(|row| row.id == value)
+                        .ok_or(BindingError::Malformed(
+                            "indexed contract extent has no declared input",
+                        ))?
+                        .scalar_type;
+                    self.value(value, ty)?
+                }
+                Some(ArrayExtent::Application(id)) => {
+                    let scalar_type = self
+                        .module
+                        .scalars
+                        .scalar_applications
+                        .declaration(id)
+                        .and_then(|application| application.scalar_type())
+                        .ok_or(BindingError::Malformed(
+                            "indexed contract extent has no declared application",
+                        ))?;
+                    ScalarTerm::Application {
+                        application: id,
+                        scalar_type,
+                    }
+                }
+                Some(ArrayExtent::Parameter { .. }) => {
+                    return Err(BindingError::Malformed(
+                        "indexed contract extent belongs to a different declaration",
+                    ));
+                }
+                None => {
+                    let descriptor = path[..position]
+                        .iter()
+                        .map(|part| match part {
+                            ScalarReadProjection::Static(segment) => Some(*segment),
+                            ScalarReadProjection::Referent => Some(Segment::Referent),
+                            ScalarReadProjection::Extent
+                            | ScalarReadProjection::Alignment
+                            | ScalarReadProjection::Index(_) => None,
+                        })
+                        .collect::<Option<Vec<_>>>()
+                        .ok_or(BindingError::Unsupported(
+                            "indexed descriptor needs its own extent observation",
+                        ))?;
+                    self.descriptor_extent(version, root_index, root, descriptor, count)?
+                }
+            };
+            self.prove_requirement(
+                &terminal_semantics::scalar_index_bound(index, length).ok_or(
+                    BindingError::Malformed("contract index has no integer count bound"),
+                )?,
+                "contract index is not proved within its collection extent",
+            )?;
+        }
+        let live = root.access != StructuralAccess::Owned
+            || path.contains(&ScalarReadProjection::Referent);
+        let version = if root.parameter_position.is_some()
+            && (!self.completion || !live || version == Version::Entry)
+        {
+            Version::Entry
+        } else {
+            Version::Current
+        };
+        Ok(semantic_vocabulary::ByteContentsClauseValue::Observation {
+            version,
+            root: place,
+            path,
+        })
+    }
+
     fn case(
         &mut self,
         place: PlaceId,

@@ -460,6 +460,7 @@ macro_rules! dirty_tables {
             dirty_mask:u64,
             $(pub(super) $field:$ty,)+
             pub(super) content_families: [Option<u32>; 2],
+            pub(super) byte_contents_carrier: Option<u32>,
             pub(super) integer: Option<u32>,
             pub(super) integer_theory: mathematical_kernel::arithmetic::IntegerTheory,
             pub(super) integer_less_than: Option<u32>,
@@ -514,6 +515,7 @@ dirty_tables! {
     26 integer_operation_by_decl integer_operation_by_decl_mut: FlatIndexMap<u32, IntegerOperation>;
     27 carrier_bounds carrier_bounds_mut: FlatIndexMap<(ScalarTerm, bool), u32>;
     28 byte_literals byte_literals_mut: FlatIndexMap<u128,u32>;
+    29 byte_contents_terms byte_contents_terms_mut: FlatIndexMap<semantic_vocabulary::ByteContentsClauseValue, u32>;
 }
 impl DenotationTables {
     fn closed_math_values_mut(&mut self) -> &mut ClosedMathValues {
@@ -533,6 +535,7 @@ impl DenotationTables {
         }
         self.closed_math_values.base_len = base_len;
         self.content_families = [None; 2];
+        self.byte_contents_carrier = None;
         self.integer_theory = theory;
         self.apply_core_positions(theory.core());
     }

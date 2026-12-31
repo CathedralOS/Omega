@@ -521,7 +521,11 @@ pub(crate) fn check<'a>(
                     .graph
                     .dominates(ProgramPoint::BlockEntry(target), point)?;
             let is_identity = match &formed {
-                Ok(Proposition::DeclarationIdentity(clause)) if !clause.is_float_meaning() => true,
+                Ok(Proposition::DeclarationIdentity(clause))
+                    if !clause.is_float_meaning() && !clause.is_byte_contents() =>
+                {
+                    true
+                }
                 Ok(goal) => crate::discharge::contains_non_integer_declaration_identity(goal),
                 Err(_) => false,
             };
@@ -1069,6 +1073,7 @@ pub(crate) fn check<'a>(
                     };
                     if let Proposition::DeclarationIdentity(clause) = &goal
                         && !clause.is_float_meaning()
+                        && !clause.is_byte_contents()
                     {
                         return crate::decide_identity(clause, certify, || {
                             crate::equality::discharge(

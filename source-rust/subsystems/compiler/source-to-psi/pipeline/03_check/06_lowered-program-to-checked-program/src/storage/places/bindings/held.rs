@@ -499,6 +499,19 @@ impl Held<'_, '_> {
         )
     }
 
+    pub(in crate::storage::places) fn byte_contents_of(
+        &mut self,
+        actual: &Lineage,
+    ) -> Result<semantic_vocabulary::ByteContentsClauseValue, crate::Unbound> {
+        self.storage.byte_contents_at(
+            self.references,
+            self.tables,
+            actual,
+            self.concerns,
+            (self.block, self.up_to),
+        )
+    }
+
     pub(in crate::storage::places) fn case_of(
         &mut self,
         sum: &Lineage,
@@ -676,6 +689,34 @@ impl crate::Bindings for Held<'_, '_> {
         self.byte_predicate_of(predicate, &actual)
     }
 
+    fn byte_contents(
+        &mut self,
+        version: semantic_vocabulary::ContentPlaceVersion,
+        root: PlaceId,
+        path: &[semantic_vocabulary::ScalarReadProjection],
+    ) -> Result<semantic_vocabulary::ByteContentsClauseValue, crate::Unbound> {
+        if version != semantic_vocabulary::ContentPlaceVersion::Current {
+            return Err(crate::Unbound::Refused(self.storage.foreign(
+                self.concerns,
+                "a data predicate has no invocation-entry contents",
+            )));
+        }
+        let base = self.beneath(root, &[])?;
+        let actual = if path.is_empty() {
+            base
+        } else {
+            let at = match self.point {
+                Some(point) => point,
+                None => self
+                    .storage
+                    .block_point(self.block, self.up_to)
+                    .map_err(crate::Unbound::Refused)?,
+            };
+            indexed_place(self.storage, self.references, self.tables, base, path, at)?
+        };
+        self.byte_contents_of(&actual)
+    }
+
     fn case(
         &mut self,
         root: PlaceId,
@@ -833,6 +874,24 @@ impl crate::Bindings for Named<'_> {
             root,
             path.to_vec(),
         ))
+    }
+
+    fn byte_contents(
+        &mut self,
+        version: semantic_vocabulary::ContentPlaceVersion,
+        root: PlaceId,
+        path: &[semantic_vocabulary::ScalarReadProjection],
+    ) -> Result<semantic_vocabulary::ByteContentsClauseValue, Self::Error> {
+        if let Some(fixed) = super::fixed_read_segments(path) {
+            self.beneath(root, &fixed)?;
+        } else {
+            self.beneath(root, &[])?;
+        }
+        Ok(semantic_vocabulary::ByteContentsClauseValue::Observation {
+            version,
+            root,
+            path: path.to_vec(),
+        })
     }
 
     fn case(

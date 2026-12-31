@@ -1295,6 +1295,7 @@ fn check_prepared_machine(
             };
             if let Proposition::DeclarationIdentity(clause) = &goal
                 && !clause.is_float_meaning()
+                && !clause.is_byte_contents()
             {
                 if let Some(carried) = carried
                     && matches!(row.kind, ObligationKind::RecordIndexCompatibility { .. })
@@ -2777,7 +2778,6 @@ fn operation_may_emit_storage_facts(kind: &terminal_psi::OperationKind) -> bool 
         | OperationKind::EstablishByteSequenceConcatenation { .. }
         | OperationKind::EstablishByteSequenceLiteral { .. }
         | OperationKind::ByteSequenceWrite { .. }
-        | OperationKind::ByteSequenceEqual { .. }
         | OperationKind::EstablishElementView { .. }
         | OperationKind::EstablishMutableElementView { .. }
         | OperationKind::ElementViewSubslice { .. }
@@ -2840,6 +2840,7 @@ fn operation_may_emit_storage_facts(kind: &terminal_psi::OperationKind) -> bool 
         | OperationKind::ByteSequenceRead { .. }
         | OperationKind::ByteSequenceSubslice { .. }
         | OperationKind::ByteSequencePredicate { .. }
+        | OperationKind::ByteSequenceEqual { .. }
         | OperationKind::ElementViewLength { .. }
         | OperationKind::ElementViewRead { .. }
         | OperationKind::CallMachine { .. }
@@ -2953,6 +2954,19 @@ pub(super) fn form_storage_facts<'a>(
                 terminal_psi::OperationKind::ByteSequenceSubslice { .. }
             ) {
                 for premise in storage.subslice_predicate_premises(references, tables, operation)? {
+                    push_knowledge(
+                        tables,
+                        premise,
+                        ProgramPoint::AfterOperation(operation.id),
+                        Justification::OperationSemantics(operation.id),
+                    );
+                }
+            }
+            if matches!(
+                operation.kind,
+                terminal_psi::OperationKind::ByteSequenceEqual { .. }
+            ) {
+                for premise in storage.byte_equal_premises(references, tables, operation)? {
                     push_knowledge(
                         tables,
                         premise,
@@ -3900,6 +3914,7 @@ fn construction_parts<
         | ClauseOperand::Application { .. }
         | ClauseOperand::MathematicalApplication { .. }
         | ClauseOperand::FloatMeaning(_)
+        | ClauseOperand::ByteContents(_)
         | ClauseOperand::CaseTest { .. } => None,
     }
 }

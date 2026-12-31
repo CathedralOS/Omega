@@ -160,6 +160,15 @@ fn collect_identities(clause: &Proposition, mentioned: &mut Vec<u64>) {
                             case: Some(case), ..
                         }
                         | ClauseOperand::CaseTest { case, .. } => mentioned.push(case.get()),
+                        ClauseOperand::ByteContents(contents) => {
+                            if let semantic_vocabulary::ByteContentsClauseValue::Observation {
+                                path,
+                                ..
+                            } = contents
+                            {
+                                projection_identities(path, mentioned);
+                            }
+                        }
                         ClauseOperand::Scalar(_)
                         | ClauseOperand::Formal(_)
                         | ClauseOperand::Application { .. }

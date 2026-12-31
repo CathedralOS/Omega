@@ -571,6 +571,28 @@ impl crate::Bindings for AtJoin<'_, '_> {
         }
     }
 
+    fn byte_contents(
+        &mut self,
+        version: semantic_vocabulary::ContentPlaceVersion,
+        root: PlaceId,
+        path: &[semantic_vocabulary::ScalarReadProjection],
+    ) -> Result<semantic_vocabulary::ByteContentsClauseValue, Self::Error> {
+        if self
+            .inputs
+            .callee_formals
+            .iter()
+            .any(|formal| formal.place == root)
+        {
+            crate::Bindings::byte_contents(&mut self.inputs, version, root, path)
+        } else {
+            Ok(semantic_vocabulary::ByteContentsClauseValue::Observation {
+                version,
+                root,
+                path: path.to_vec(),
+            })
+        }
+    }
+
     fn case(
         &mut self,
         root: PlaceId,

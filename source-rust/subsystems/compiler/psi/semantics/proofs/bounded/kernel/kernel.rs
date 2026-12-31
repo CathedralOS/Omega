@@ -123,6 +123,9 @@ pub(crate) fn decide_validated_primitive_after_size_check(
         (PrimitiveJudgment::ReflexiveEquality, Proposition::ContentConservation(conservation)) => {
             conservation.left() == conservation.right()
         }
+        (PrimitiveJudgment::ReflexiveEquality, Proposition::DeclarationIdentity(clause)) => clause
+            .byte_contents_pair()
+            .is_some_and(|(left, right)| left == right),
         (PrimitiveJudgment::ClosedIntegerRelation, Proposition::Equal(..))
         | (PrimitiveJudgment::ClosedIntegerRelation, Proposition::LessThan(..))
         | (PrimitiveJudgment::ClosedIntegerRelation, Proposition::LessOrEqual(..)) => {
@@ -148,7 +151,11 @@ pub(crate) fn decide_validated_primitive_after_size_check(
         ) if **conclusion == Proposition::Falsehood => {
             // An unavailable evaluation is not evidence of falsity. Only a
             // closed comparison decided false proves its logical negation.
-            closed_mathematical_relation(premise)? == Some(false)
+            matches!(
+                premise.as_ref(),
+                Proposition::DeclarationIdentity(clause)
+                    if clause.byte_contents_literal_equality() == Some(false)
+            ) || closed_mathematical_relation(premise)? == Some(false)
         }
         (
             PrimitiveJudgment::ClosedIntegerRelation,

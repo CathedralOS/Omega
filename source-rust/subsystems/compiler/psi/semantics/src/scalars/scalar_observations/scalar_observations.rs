@@ -605,13 +605,72 @@ pub fn indexed_borrowed_scalar_declaration<'a>(
     scalar_read_endpoint(types, root, path, |_, _| (), |_, _| ())?.1
 }
 
+/// Resolves a readable byte-sequence carrier reached by `path` from `root`.
+/// Rejects `WriteOnlyBorrow` views (and any `WriteOnlyBorrow` crossing) and
+/// non-byte-sequence endpoints.
+pub fn structural_read_byte_sequence_carrier<'a>(
+    types: impl crate::StructuralDeclarations<'a>,
+    root: StructuralTypeId,
+    path: &[ScalarReadProjection],
+) -> Option<ByteSequenceCarrier> {
+    structural_read_byte_sequence_carrier_with_extents(types, root, path, |_, _| ())
+}
+
+/// Like `structural_read_byte_sequence_carrier`, also reporting each indexed
+/// collection's declared extent along `path`.
+pub fn structural_read_byte_sequence_carrier_with_extents<'a>(
+    types: impl crate::StructuralDeclarations<'a>,
+    root: StructuralTypeId,
+    path: &[ScalarReadProjection],
+    indexed: impl FnMut(usize, Option<terminal_psi::ArrayExtent>),
+) -> Option<ByteSequenceCarrier> {
+    let target = walk_read_target(types.clone(), root, path, indexed, |_, _| ())?;
+    let carrier = match target {
+        Target::Bytes(carrier) => carrier,
+        Target::Declaration(id) => match types.unique(id)?.shape {
+            StructuralTypeShape::ByteSequence(carrier) => carrier,
+            _ => return None,
+        },
+        Target::Scalar(_) => return None,
+    };
+    if matches!(
+        carrier,
+        ByteSequenceCarrier::BorrowedView {
+            access: Some(StructuralAccess::WriteOnlyBorrow)
+        } | ByteSequenceCarrier::BoundedView {
+            access: Some(StructuralAccess::WriteOnlyBorrow),
+            ..
+        }
+    ) {
+        return None;
+    }
+    Some(carrier)
+}
+
 fn scalar_read_endpoint<'a>(
+    types: impl crate::StructuralDeclarations<'a>,
+    root: StructuralTypeId,
+    path: &[ScalarReadProjection],
+    indexed: impl FnMut(usize, Option<terminal_psi::ArrayExtent>),
+    crossed: impl FnMut(usize, StructuralAccess),
+) -> Option<(ScalarType, Option<StructuralTypeId>)> {
+    match walk_read_target(types.clone(), root, path, indexed, crossed)? {
+        Target::Scalar(scalar) => Some((scalar, None)),
+        Target::Declaration(root) => match types.unique(root)?.shape {
+            StructuralTypeShape::PrimitiveScalar(scalar) => Some((scalar, Some(root))),
+            _ => None,
+        },
+        Target::Bytes(_) => None,
+    }
+}
+
+fn walk_read_target<'a>(
     types: impl crate::StructuralDeclarations<'a>,
     root: StructuralTypeId,
     path: &[ScalarReadProjection],
     mut indexed: impl FnMut(usize, Option<terminal_psi::ArrayExtent>),
     mut crossed: impl FnMut(usize, StructuralAccess),
-) -> Option<(ScalarType, Option<StructuralTypeId>)> {
+) -> Option<Target> {
     let declaration = |identity| types.unique(identity);
     let mut target = Target::Declaration(root);
     let mut case_fields: Option<&[StructuralFieldDeclaration]> = None;
@@ -625,10 +684,9 @@ fn scalar_read_endpoint<'a>(
                 if let Target::Declaration(root) = target {
                     declaration(root)?;
                 }
-                return Some((
-                    ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).ok()?),
-                    None,
-                ));
+                return Some(Target::Scalar(ScalarType::Integer(
+                    IntegerType::new(IntegerSign::Unsigned, 64).ok()?,
+                )));
             }
             ScalarReadProjection::Extent => {
                 if position + 1 != path.len() {
@@ -813,12 +871,5 @@ fn scalar_read_endpoint<'a>(
     if case_fields.is_some() {
         return None;
     }
-    match target {
-        Target::Scalar(scalar) => Some((scalar, None)),
-        Target::Declaration(root) => match declaration(root)?.shape {
-            StructuralTypeShape::PrimitiveScalar(scalar) => Some((scalar, Some(root))),
-            _ => None,
-        },
-        Target::Bytes(_) => None,
-    }
+    Some(target)
 }

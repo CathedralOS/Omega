@@ -326,6 +326,15 @@ impl<B: ClauseBindings + ?Sized> ClauseBindings for GoalAlternatives<'_, B> {
         self.bindings.byte_predicate(predicate, root, path)
     }
 
+    fn byte_contents(
+        &mut self,
+        version: ContentPlaceVersion,
+        root: PlaceId,
+        path: &[ScalarReadProjection],
+    ) -> Result<semantic_vocabulary::ByteContentsClauseValue, B::Error> {
+        self.bindings.byte_contents(version, root, path)
+    }
+
     fn case(
         &mut self,
         root: PlaceId,

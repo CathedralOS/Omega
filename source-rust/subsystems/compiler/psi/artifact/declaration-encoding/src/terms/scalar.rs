@@ -239,7 +239,7 @@ fn decode_integer_leaf(reader: &mut Reader<'_>) -> Result<ScalarTerm, CodecError
 }
 
 #[inline]
-fn encode_content_place_version(
+pub(super) fn encode_content_place_version(
     writer: &mut Writer,
     version: semantic_vocabulary::ContentPlaceVersion,
 ) {
@@ -250,7 +250,7 @@ fn encode_content_place_version(
 }
 
 #[inline]
-fn decode_content_place_version(
+pub(super) fn decode_content_place_version(
     reader: &mut Reader<'_>,
 ) -> Result<semantic_vocabulary::ContentPlaceVersion, CodecError> {
     match reader.u8()? {

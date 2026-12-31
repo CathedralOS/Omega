@@ -3,17 +3,233 @@
 use super::program;
 
 #[test]
-fn two_byte_views_report_the_missing_comparison_not_an_unresolved_parameter() {
-    let source = r#"machine first(left: @[u8], right: @[u8]) -> u8
+fn two_byte_views_content_equality_contracts_work_and_reject_invalid_cases() {
+    // Positive executable suite: literals, guarded calls, forwarding, symmetry,
+    // transitivity, inequality, result postconditions, and `old(...)` across mutation.
+    let positive = r#"public machine require_eq(left: @[u8], right: @[u8]) -> u8
     requires left == right
 {
-    0
+    transition left == right {
+        true -> 1u8,
+        false -> 0u8,
+    }
 }
+
+public machine require_eq_bool(left: @[u8], right: @[u8]) -> bool8
+    requires left == right
+    ensures result == true
+{
+    left == right
+}
+
+public machine require_ne(left: @[u8], right: @[u8]) -> u8
+    requires left != right
+{
+    2u8
+}
+
+public machine forward_symmetric(a: @[u8], b: @[u8]) -> u8
+    requires a == b
+{
+    require_eq(b, a)
+}
+
+public machine forward_transitive(a: @[u8], b: @[u8], c: @[u8]) -> u8
+    requires a == b
+    requires b == c
+{
+    require_eq(a, c)
+}
+
+public machine forward_ne_symmetric(a: @[u8], b: @[u8]) -> u8
+    requires a != b
+{
+    require_ne(b, a)
+}
+
+public machine forward_distinct_literals(a: @[u8], b: @[u8]) -> u8 {
+    let out: u8 = match a == "abc" {
+        true -> match b == "abd" {
+            true -> require_ne(a, b),
+            false -> 0u8,
+        },
+        false -> 0u8,
+    };
+    out
+}
+
+public machine guarded_dispatch(a: @[u8], b: @[u8]) -> u8 {
+    transition a == b {
+        true -> require_eq(a, b),
+        false -> require_ne(a, b),
+    }
+}
+
+public machine keep_old_after_mutation(buf: @mutable [u8], expected: @[u8])
+    requires buf.length > 0u64
+    requires buf == expected
+    ensures old(buf) == expected
+{
+    buf[0u64] = 122u8;
+}
+
+machine main() crashes? Trap {
+    let a: u8 = require_eq("abc", "abc");
+    let b: bool8 = require_eq_bool("abc", "abc");
+    let c: u8 = require_ne("abc", "abd");
+    let d: u8 = forward_symmetric("xyz", "xyz");
+    let e: u8 = forward_transitive("hi", "hi", "hi");
+    let f: u8 = forward_ne_symmetric("ab", "abc");
+    let f2: u8 = forward_distinct_literals("abc", "abd");
+    let g: u8 = guarded_dispatch("same", "same");
+    let h: u8 = guarded_dispatch("one", "two");
+    mutable buf: [u8; 3] = [97u8, 98u8, 99u8];
+    let ok_mut: u8 = match @buf[..] == "abc" {
+        true -> {
+            keep_old_after_mutation(@mutable buf[..], "abc");
+            1u8
+        },
+        false -> 0u8,
+    };
+    match a == 1u8 && b && c == 2u8 && d == 1u8 && e == 1u8 && f == 2u8 && f2 == 2u8 && g == 1u8 && h == 2u8 && ok_mut == 1u8 {
+        true -> {},
+        false -> { crash Trap; },
+    };
+}
+"#;
+    program::assert_silent_return(positive);
+
+    // Emitted Psi artifact round-trip and independent inspection.
+    let project = program::project::stage("omega-byte-contents-psi", &[("main.omg", positive)]);
+    let psi_path = project.path().join("out.psi");
+    let psi_path_str = psi_path.to_str().unwrap();
+    let (emit_out, emit_report) = program::observations::run(
+        &project,
+        &["build", "--emit-psi", psi_path_str],
+        &["main.omg"],
+    );
+    assert!(emit_out.status.success(), "emit-psi failed:\n{emit_report}");
+    let (inspect_out, inspect_report) = program::observations::run(
+        &project,
+        &["psi", "inspect", "--artifact", psi_path_str],
+        &[],
+    );
+    assert!(
+        inspect_out.status.success(),
+        "psi inspect failed:\n{inspect_report}"
+    );
+    assert!(
+        inspect_report.contains("psi program_fingerprint="),
+        "expected valid inspected Psi report:\n{inspect_report}"
+    );
+
+    // Negative 1: same-length mismatch rejected.
+    let same_len_mismatch = r#"machine first(left: @[u8], right: @[u8]) -> u8
+    requires left == right
+{ 0u8 }
 machine main() {
     _ = first("abc", "abd");
 }
 "#;
-    program::assert_check_refused(source, &["byte-view content comparison", "main.omg:2:14"]);
+    program::assert_check_refused(
+        same_len_mismatch,
+        &["cannot prove requires contract for call first"],
+    );
+
+    // Negative 2: different-length mismatch rejected.
+    let diff_len_mismatch = same_len_mismatch.replace("\"abd\"", "\"ab\"");
+    program::assert_check_refused(
+        &diff_len_mismatch,
+        &["cannot prove requires contract for call first"],
+    );
+
+    // Negative 3: inequality violated by equal literals rejected.
+    let eq_violates_ne = r#"machine diff(left: @[u8], right: @[u8]) -> u8
+    requires left != right
+{ 0u8 }
+machine main() {
+    _ = diff("abc", "abc");
+}
+"#;
+    program::assert_check_refused(
+        eq_violates_ne,
+        &["cannot prove requires contract for call diff"],
+    );
+
+    // Negative 4: unproved postcondition rejected.
+    let unproved_post = r#"machine bad_post(left: @[u8], right: @[u8]) -> u8
+    ensures left == right
+{ 0u8 }
+machine main() {
+    _ = bad_post("abc", "abc");
+}
+"#;
+    program::assert_check_refused(
+        unproved_post,
+        &["cannot prove ensures contract for exit from bad_post"],
+    );
+
+    // Negative 5: equal lengths alone never prove equal byte contents.
+    let len_only = r#"machine first(left: @[u8], right: @[u8]) -> u8
+    requires left == right
+{ 0u8 }
+machine caller(left: @[u8], right: @[u8]) -> u8
+    requires left.length == right.length
+{
+    first(left, right)
+}
+machine main() {
+    _ = caller("abc", "abd");
+}
+"#;
+    program::assert_check_refused(len_only, &["cannot prove requires contract for call first"]);
+
+    // Negative 6: mutating a mutable byte view retires an earlier equality guard.
+    let stale_after_mutation = r#"machine first(left: @[u8], right: @[u8]) -> u8
+    requires left == right
+{ 0u8 }
+machine bad_mut(buf: @mutable [u8], expected: @[u8]) -> u8
+    requires buf.length > 0u64
+{
+    let out: u8 = match buf == expected {
+        true -> {
+            buf[0u64] = 0u8;
+            first(buf, expected)
+        },
+        false -> 0u8,
+    };
+    out
+}
+machine main() {
+    mutable buf: [u8; 3] = [97u8, 98u8, 99u8];
+    _ = bad_mut(@mutable buf[..], "abc");
+}
+"#;
+    program::assert_check_refused(
+        stale_after_mutation,
+        &["cannot prove requires contract for call first"],
+    );
+
+    // Negative 7: mutating a mutable byte view retires a current-version postcondition.
+    let stale_post = r#"machine bad_mut_post(buf: @mutable [u8], expected: @[u8])
+    requires buf.length > 0u64
+    requires buf == expected
+    ensures buf == expected
+{
+    buf[0u64] = 0u8;
+}
+machine main() {
+    mutable buf: [u8; 3] = [97u8, 98u8, 99u8];
+    match @buf[..] == "abc" {
+        true -> { bad_mut_post(@mutable buf[..], "abc"); },
+        false -> {},
+    };
+}
+"#;
+    program::assert_check_refused(
+        stale_post,
+        &["cannot prove ensures contract for exit from bad_mut_post"],
+    );
 }
 
 #[test]

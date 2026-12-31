@@ -200,6 +200,9 @@ pub(super) fn encode_proposition(bytes: &mut CanonicalBytes, proposition: &Propo
                         bytes.u8(3);
                         encode_float_format(bytes, format);
                     }
+                    ClauseCarrier::ByteContents => {
+                        bytes.u8(4);
+                    }
                 }
                 match &value.operand {
                     ClauseOperand::Scalar(term) => {
@@ -278,6 +281,28 @@ pub(super) fn encode_proposition(bytes: &mut CanonicalBytes, proposition: &Propo
                                         encode_scalar_term(bytes, source);
                                     }
                                 });
+                            }
+                        }
+                    }
+                    ClauseOperand::ByteContents(contents) => {
+                        bytes.u8(9);
+                        match contents {
+                            semantic_vocabulary::ByteContentsClauseValue::Observation {
+                                version,
+                                root,
+                                path,
+                            } => {
+                                bytes.u8(0);
+                                bytes.u8(match version {
+                                    semantic_vocabulary::ContentPlaceVersion::Entry => 1,
+                                    semantic_vocabulary::ContentPlaceVersion::Current => 2,
+                                });
+                                bytes.id(*root);
+                                encode_read_path(bytes, path);
+                            }
+                            semantic_vocabulary::ByteContentsClauseValue::Literal(literal) => {
+                                bytes.u8(1);
+                                bytes.bytes(literal);
                             }
                         }
                     }

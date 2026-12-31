@@ -953,6 +953,39 @@ impl crate::Bindings for AtCall<'_, '_> {
         )
     }
 
+    fn byte_contents(
+        &mut self,
+        _version: semantic_vocabulary::ContentPlaceVersion,
+        root: PlaceId,
+        path: &[semantic_vocabulary::ScalarReadProjection],
+    ) -> Result<semantic_vocabulary::ByteContentsClauseValue, crate::Unbound> {
+        let formal =
+            terminal_psi::StructuralParameterDeclaration::find_by_place(self.callee_formals, root)
+                .ok_or_else(|| {
+                    crate::Unbound::Refused(self.storage.foreign(
+                        self.concerns,
+                        "a clause names storage that is no callee parameter",
+                    ))
+                })?;
+        let base = self.readable_actual(formal)?.clone();
+        let actual = if path.is_empty() {
+            base
+        } else {
+            let at = self
+                .storage
+                .block_point(self.block, self.up_to)
+                .map_err(crate::Unbound::Refused)?;
+            indexed_place(self.storage, self.references, self.tables, base, path, at)?
+        };
+        self.storage.byte_contents_at(
+            self.references,
+            self.tables,
+            &actual,
+            self.concerns,
+            (self.block, self.up_to),
+        )
+    }
+
     fn case(
         &mut self,
         root: PlaceId,

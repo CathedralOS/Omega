@@ -33,15 +33,18 @@ their declared order. Recursive terms are encoded as flat tables whose entries
 refer only to earlier entries, so nesting depth is unbounded: only the encoded
 size and count limits stated for each section bound a term.
 
-### Flat tables in format 333
+### Flat tables in format 334
 
 Repeated structural rows and proof terms occupy most of a large artifact.
-Format 333 stores six independent tables after the magic and little-endian
-`u16` format and vocabulary markers. Scalar tag 40 carries the same
+Format 334 stores six independent tables after the magic and little-endian
+`u16` format and vocabulary markers. It adds the portable `ByteContents`
+Identity carrier (tag 4) and operand (tag 9) to proposition tag 23 so
+byte-sequence content equality preserves observations, projections, and storage
+versions through publication. Scalar tag 40 carries the same
 content place version as scalar fields. Its selectors are separate terms,
 each with its own observations.
 It shares repeated byte sequences within each page, including repeated parts
-of otherwise distinct records. Marker 332 and older payloads must be
+of otherwise distinct records. Marker 333 and older payloads must be
 regenerated. Rust and Omega both use the flat layout and the same scalar tags.
 
 1. Identities start with a `u32` count including the required empty string
@@ -1219,6 +1222,7 @@ The decoder rejects their tags.
 | 1 | Scalar | scalar type |
 | 2 | Structural | structural type id |
 | 3 | FloatMeaning | IEEE float format |
+| 4 | ByteContents | none |
 
 | Operand tag | Form | Fields |
 | --- | --- | --- |
@@ -1228,6 +1232,7 @@ The decoder rejects their tags.
 | 3 | Application | Boolean supplier flag, then when set the supplier's `u32` slot and `u32` generation; the applied declaration's `u32` slot and `u32` generation; counted `u32` positions of earlier values |
 | 4 | FloatMeaning | one clause row, below |
 | 5 | SelectedApplication | 32-byte selection commitment and counted `u32` positions of earlier arguments |
+| 9 | ByteContents | sub-tag `0` (`Observation`: `ContentPlaceVersion` tag `1` Entry or `2` Current, `PlaceId`, counted projection steps `1` Field `StructuralFieldId`, `2` FixedIndex `u64`, `3` Case `StructuralCaseId`, `4` Index scalar term, `5` Referent) or sub-tag `1` (`Literal`: counted bytes) |
 
 A selected application's commitment is BLAKE3 over the domain
 `omega.psi.selected-clause-operation.v1\0` followed by the canonical nominal
@@ -4145,7 +4150,7 @@ outside this codec.
 <!-- envelope-markers -->
 | Envelope | Magic | `u16` marker | Vocabulary field |
 | --- | --- | --- | --- |
-| semantic module | `PSITERM\0` | 333 | yes |
+| semantic module | `PSITERM\0` | 334 | yes |
 | canonical artifact | `PSIART\0\0` | 4 | no |
 | operation evidence | `PSIOEVD\0` | 3 | yes |
 | debug map | `PSIDBG\0\0` | 1 | yes |

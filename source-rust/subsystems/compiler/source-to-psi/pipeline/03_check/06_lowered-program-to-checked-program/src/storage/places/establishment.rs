@@ -93,6 +93,15 @@ impl<B: crate::Bindings<Error = crate::Unbound>> crate::Bindings for SubjectBind
         self.inner.byte_predicate(predicate, self.remap(root), path)
     }
 
+    fn byte_contents(
+        &mut self,
+        version: semantic_vocabulary::ContentPlaceVersion,
+        root: PlaceId,
+        path: &[semantic_vocabulary::ScalarReadProjection],
+    ) -> Result<semantic_vocabulary::ByteContentsClauseValue, Self::Error> {
+        self.inner.byte_contents(version, self.remap(root), path)
+    }
+
     fn case(
         &mut self,
         root: PlaceId,

@@ -1010,6 +1010,7 @@ fn extract_call_argument_operand(
         | ClauseOperand::Application { .. }
         | ClauseOperand::MathematicalApplication { .. }
         | ClauseOperand::FloatMeaning(_)
+        | ClauseOperand::ByteContents(_)
         | ClauseOperand::Construction { .. }
         | ClauseOperand::CaseTest { .. } => None,
     }

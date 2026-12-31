@@ -389,6 +389,34 @@ pub(in crate::foundation_validation) fn validate_with_returned_stores(
                         // Its rows passed their catalog checks when the
                         // Identity validated; its sources are checked below.
                         (ClauseCarrier::FloatMeaning(_), ClauseOperand::FloatMeaning(_)) => {}
+                        (ClauseCarrier::ByteContents, ClauseOperand::ByteContents(contents)) => {
+                            if let semantic_vocabulary::ByteContentsClauseValue::Observation {
+                                root,
+                                path,
+                                ..
+                            } = contents
+                            {
+                                let Some(root) =
+                                    resolve_scoped_root(&bound_binders, root_type, *root)
+                                else {
+                                    return malformed(
+                                        "byte-contents observation has no readable declared root",
+                                    );
+                                };
+                                if terminal_semantics::structural_read_byte_sequence_carrier(
+                                    analyses.types(),
+                                    root,
+                                    path,
+                                )
+                                .is_none()
+                                {
+                                    return malformed(
+                                        "byte-contents observation has no readable byte-sequence endpoint",
+                                    );
+                                }
+                                scalars.extend(contents.indices().map(|index| (index, true)));
+                            }
+                        }
                         _ => {
                             return malformed(
                                 "unpublished declaration Identity in a portable proposition",
@@ -789,5 +817,153 @@ mod tests {
             ),
             malformed("scalar field predicate has no readable declared root")
         );
+    }
+
+    #[test]
+    fn byte_contents_clause_validates_readable_byte_views_and_rejects_forged_or_unreadable_roots() {
+        use crate::{Reader, Writer};
+        use psi_declaration_encoding::terms::proposition::{
+            decode_proposition, encode_proposition,
+        };
+        use semantic_vocabulary::{ByteContentsClauseValue, ClauseCarrier, ClauseOperand};
+
+        let mut module = TerminalModule::declarations();
+        let byte_view_id = StructuralTypeId::new(1).unwrap();
+        let opaque_id = StructuralTypeId::new(2).unwrap();
+        let write_only_view_id = StructuralTypeId::new(3).unwrap();
+        module.types.structural_types.push(structural_decl(
+            1,
+            StructuralTypeShape::ByteSequence(terminal_psi::ByteSequenceCarrier::BorrowedView {
+                access: Some(StructuralAccess::SharedBorrow),
+            }),
+        ));
+        module
+            .types
+            .structural_types
+            .push(structural_decl(2, StructuralTypeShape::Opaque));
+        module.types.structural_types.push(structural_decl(
+            3,
+            StructuralTypeShape::ByteSequence(terminal_psi::ByteSequenceCarrier::BorrowedView {
+                access: Some(StructuralAccess::WriteOnlyBorrow),
+            }),
+        ));
+        let analyses = terminal_semantics::ModuleAnalyses::new(&module).unwrap();
+        let place_left = PlaceId::new(1).unwrap();
+        let place_right = PlaceId::new(2).unwrap();
+        let place_opaque = PlaceId::new(3).unwrap();
+        let place_write_only = PlaceId::new(4).unwrap();
+        let place_undeclared = PlaceId::new(9).unwrap();
+
+        let root_type = |place| match place {
+            candidate if candidate == place_left || candidate == place_right => Some(byte_view_id),
+            candidate if candidate == place_opaque => Some(opaque_id),
+            candidate if candidate == place_write_only => Some(write_only_view_id),
+            _ => None,
+        };
+        let value_type = |_| None;
+
+        let valid_pair = Proposition::DeclarationIdentity(ClauseIdentity::byte_contents(
+            ByteContentsClauseValue::Observation {
+                version: ContentPlaceVersion::Entry,
+                root: place_left,
+                path: Vec::new(),
+            },
+            ByteContentsClauseValue::Observation {
+                version: ContentPlaceVersion::Entry,
+                root: place_right,
+                path: Vec::new(),
+            },
+        ));
+        // Wire encode/decode round-trip preserves exact ByteContents clause.
+        let mut writer = Writer::default();
+        encode_proposition(&mut writer, &valid_pair).expect("encode valid ByteContents");
+        let encoded = writer.finish();
+        let mut reader = Reader::new(&encoded);
+        let decoded = decode_proposition(&mut reader).expect("decode valid ByteContents");
+        assert_eq!(decoded, valid_pair);
+        assert_eq!(
+            validate(&analyses, None, &decoded, &root_type, &value_type),
+            Ok(())
+        );
+
+        let valid_literal = Proposition::DeclarationIdentity(ClauseIdentity::byte_contents(
+            ByteContentsClauseValue::Observation {
+                version: ContentPlaceVersion::Entry,
+                root: place_left,
+                path: Vec::new(),
+            },
+            ByteContentsClauseValue::Literal(b"abc".to_vec()),
+        ));
+        let mut writer = Writer::default();
+        encode_proposition(&mut writer, &valid_literal).expect("encode literal ByteContents");
+        let encoded = writer.finish();
+        let mut reader = Reader::new(&encoded);
+        let decoded_literal = decode_proposition(&mut reader).expect("decode literal ByteContents");
+        assert_eq!(decoded_literal, valid_literal);
+        assert_eq!(
+            validate(&analyses, None, &decoded_literal, &root_type, &value_type),
+            Ok(())
+        );
+
+        // Undeclared root fails closed.
+        let undeclared = Proposition::DeclarationIdentity(ClauseIdentity::byte_contents(
+            ByteContentsClauseValue::Observation {
+                version: ContentPlaceVersion::Entry,
+                root: place_undeclared,
+                path: Vec::new(),
+            },
+            ByteContentsClauseValue::Literal(b"abc".to_vec()),
+        ));
+        assert_eq!(
+            validate(&analyses, None, &undeclared, &root_type, &value_type),
+            malformed("byte-contents observation has no readable declared root")
+        );
+
+        // Non-byte-sequence endpoint fails closed.
+        let forged_opaque = Proposition::DeclarationIdentity(ClauseIdentity::byte_contents(
+            ByteContentsClauseValue::Observation {
+                version: ContentPlaceVersion::Entry,
+                root: place_opaque,
+                path: Vec::new(),
+            },
+            ByteContentsClauseValue::Literal(b"abc".to_vec()),
+        ));
+        assert_eq!(
+            validate(&analyses, None, &forged_opaque, &root_type, &value_type),
+            malformed("byte-contents observation has no readable byte-sequence endpoint")
+        );
+
+        // WriteOnlyBorrow byte view fails closed.
+        let write_only = Proposition::DeclarationIdentity(ClauseIdentity::byte_contents(
+            ByteContentsClauseValue::Observation {
+                version: ContentPlaceVersion::Entry,
+                root: place_write_only,
+                path: Vec::new(),
+            },
+            ByteContentsClauseValue::Literal(b"abc".to_vec()),
+        ));
+        assert_eq!(
+            validate(&analyses, None, &write_only, &root_type, &value_type),
+            malformed("byte-contents observation has no readable byte-sequence endpoint")
+        );
+
+        // Mismatched carrier/operand fails validation.
+        let bad_carrier = Proposition::DeclarationIdentity(ClauseIdentity {
+            values: vec![
+                ClauseValue {
+                    carrier: ClauseCarrier::ByteContents,
+                    operand: ClauseOperand::Scalar(ScalarTerm::Boolean(true)),
+                },
+                ClauseValue {
+                    carrier: ClauseCarrier::ByteContents,
+                    operand: ClauseOperand::ByteContents(ByteContentsClauseValue::Literal(
+                        b"abc".to_vec(),
+                    )),
+                },
+            ],
+            left: 0,
+            right: 1,
+        });
+        assert!(validate(&analyses, None, &bad_carrier, &root_type, &value_type).is_err());
     }
 }
