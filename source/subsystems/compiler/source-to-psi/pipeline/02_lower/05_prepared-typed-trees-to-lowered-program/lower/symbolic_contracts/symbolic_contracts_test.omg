@@ -2566,3 +2566,173 @@ public machine test_math_definition_registered_plain_data_domain_twins()
         outcome
     }
 }
+
+public machine test_math_definition_generic_constructor_argument_twins()
+    satisfies SymbolicContractsTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let ok: bool8 = match |trees|::syntax_tree_tables_create() {
+        |trees|::SyntaxTreeTablesCreateOutcome::Failed -> false,
+        |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables as tables_init } ->
+            match |resolved_side|::resolved_syntax_side_table_create() {
+                |resolved_side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
+                    |trees|::syntax_tree_tables_release(move tables_init);
+                    false
+                },
+                |resolved_side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } ->
+                    match |typed_side|::typed_syntax_side_table_create() {
+                        |typed_side|::TypedSyntaxSideTableCreateOutcome::Failed -> {
+                            |resolved_side|::resolved_syntax_side_table_release(move resolved_init);
+                            |trees|::syntax_tree_tables_release(move tables_init);
+                            false
+                        },
+                        |typed_side|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } ->
+                            match |prepared_side|::prepared_syntax_side_table_create() {
+                                |prepared_side|::PreparedCreateOutcome::Failed -> {
+                                    |typed_side|::typed_syntax_side_table_release(move typed_init);
+                                    |resolved_side|::resolved_syntax_side_table_release(move resolved_init);
+                                    |trees|::syntax_tree_tables_release(move tables_init);
+                                    false
+                                },
+                                |prepared_side|::PreparedCreateOutcome::Ok { prepared as prepared_init } ->
+                                    match |lowered_program|::lowered_program_create() {
+                                        |lowered_program|::LoweredProgramCreateOutcome::Failed -> {
+                                            |prepared_side|::prepared_syntax_side_table_release(move prepared_init);
+                                            |typed_side|::typed_syntax_side_table_release(move typed_init);
+                                            |resolved_side|::resolved_syntax_side_table_release(move resolved_init);
+                                            |trees|::syntax_tree_tables_release(move tables_init);
+                                            false
+                                        },
+                                        |lowered_program|::LoweredProgramCreateOutcome::Ok { program as program_init } -> {
+                                            mutable tables: |trees|::SyntaxTreeTables = move tables_init;
+                                            mutable resolved: |resolved_side|::ResolvedSyntaxSideTable = move resolved_init;
+                                            mutable typed: |typed_side|::TypedSyntaxSideTable = move typed_init;
+                                            mutable prepared: |prepared_side|::PreparedSyntaxSideTable = move prepared_init;
+                                            mutable program: |lowered_program|::LoweredProgram = move program_init;
+                                            |resolved_side|::init_side_table(@mutable resolved);
+                                            |typed_side|::init_typed_side_table(@mutable typed);
+                                            |prepared_side|::init_prepared_side_table(@mutable prepared);
+                                            |lowered_program|::init_lowered_program(@mutable program);
+                                            tables.text.count = 1u64;
+                                            tables.text.sources[0u64].generation = 1u32;
+                                            let ok_result: bool8 = run_generic_constructor_argument_twins(
+                                                @mutable tables,
+                                                @mutable resolved,
+                                                @mutable typed,
+                                                @mutable prepared,
+                                                @mutable program
+                                            );
+                                            |lowered_program|::lowered_program_release(move program);
+                                            |prepared_side|::prepared_syntax_side_table_release(move prepared);
+                                            |typed_side|::typed_syntax_side_table_release(move typed);
+                                            |resolved_side|::resolved_syntax_side_table_release(move resolved);
+                                            |trees|::syntax_tree_tables_release(move tables);
+                                            ok_result
+                                        }
+                                    }
+                            }
+                    }
+            }
+    };
+    assert_true(ok);
+
+    machine run_generic_constructor_argument_twins(
+        tables: @mutable |trees|::SyntaxTreeTables,
+        resolved: @mutable |resolved_side|::ResolvedSyntaxSideTable,
+        typed: @mutable |typed_side|::TypedSyntaxSideTable,
+        prepared: @mutable |prepared_side|::PreparedSyntaxSideTable,
+        program: @mutable |lowered_program|::LoweredProgram
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        let items_sym: u32 = register_test_symbol(resolved, typed, prepared, 0u32, "Items", |resolved_side|::KIND_DATA, 0u32, |typed_side|::TYPE_NONE);
+        let nil_sym: u32 = register_test_symbol(resolved, typed, prepared, items_sym, "Nil", |resolved_side|::KIND_VARIANT, 0u32, |typed_side|::TYPE_NONE);
+        let prop_sym: u32 = register_test_symbol(resolved, typed, prepared, 0u32, "Property", |resolved_side|::KIND_MACHINE, 1u32, |typed_side|::TYPE_NONE);
+        let def_ok_sym: u32 = register_test_symbol(resolved, typed, prepared, 0u32, "base_ok", |resolved_side|::KIND_MACHINE, 2u32, |typed_side|::TYPE_NONE);
+        let def_bad_sym: u32 = register_test_symbol(resolved, typed, prepared, 0u32, "base_bad", |resolved_side|::KIND_MACHINE, 3u32, |typed_side|::TYPE_NONE);
+        assert_true(tables.data_members.length >= 1u64);
+        |trees|::tables_data_members_set(
+            tables,
+            0u64,
+            |syntax_decl|::DataMember::Variant {
+                identity: |num_lit|::OptU64 { some: false, value: 0u64 },
+                name: |idents|::ident_missing(),
+                payload: |reloc|::PageHandleSpan { .. },
+                retired: |reloc|::PageHandleSpan { .. }
+            }
+        );
+        tables.data_member_count = 1u64;
+        let items_data: |syntax_decl|::DataDefinition = |syntax_decl|::DataDefinition {
+            members: |reloc|::PageHandleSpan { start: make_expr_handle(1u32), count: 1u32 },
+            ..
+        };
+        let r_items: |sym_cat|::CatalogLowerOutcome = |sym_cat|::lower_math_data_declaration(
+            @$tables,
+            @$resolved,
+            items_data,
+            items_sym,
+            1u32,
+            @mutable program.symbolic_catalog
+        );
+        let prop_def: |syntax_math|::Definition = |syntax_math|::Definition { body: |syntax_math|::Body::Assumption, .. };
+        let r_prop: |sym_cat|::CatalogLowerOutcome = |sym_cat|::lower_math_definition(
+            @$tables,
+            @$resolved,
+            prop_def,
+            prop_sym,
+            false,
+            @mutable program.symbolic_catalog
+        );
+        let h_nil: |reloc|::PageHandle = push_name_expr(tables, resolved, typed, prepared, nil_sym, |typed_side|::TYPE_NONE);
+        let h_call_ok: |reloc|::PageHandle = push_call_1_expr(tables, resolved, typed, prepared, prop_sym, h_nil, |typed_side|::TYPE_NONE);
+        let h_missing: |reloc|::PageHandle = push_name_expr(tables, resolved, typed, prepared, 99999u32, |typed_side|::TYPE_NONE);
+        let h_call_bad: |reloc|::PageHandle = push_call_1_expr(tables, resolved, typed, prepared, prop_sym, h_missing, |typed_side|::TYPE_NONE);
+        let ok_def: |syntax_math|::Definition = |syntax_math|::Definition { body: |syntax_math|::Body::Definition { term: h_call_ok }, .. };
+        let bad_def: |syntax_math|::Definition = |syntax_math|::Definition {
+            body: |syntax_math|::Body::Definition { term: h_call_bad },
+            ..
+        };
+        let r_ok: |sym_cat|::CatalogLowerOutcome = |sym_cat|::lower_math_definition(
+            @$tables,
+            @$resolved,
+            ok_def,
+            def_ok_sym,
+            false,
+            @mutable program.symbolic_catalog
+        );
+        let r_bad: |sym_cat|::CatalogLowerOutcome = |sym_cat|::lower_math_definition(
+            @$tables,
+            @$resolved,
+            bad_def,
+            def_bad_sym,
+            false,
+            @mutable program.symbolic_catalog
+        );
+        let nil_lookup: |sym_tables|::MathEntryLookup = |sym_tables|::math_signature_find_entry_by_symbol(@program.symbolic_catalog.math_signature, nil_sym);
+        let ok_lookup: |sym_tables|::MathEntryLookup = |sym_tables|::math_signature_find_entry_by_symbol(@program.symbolic_catalog.math_signature, def_ok_sym);
+        let decls: @[|sym_tables|::MathDeclarationRow] = |dynamic_buffer|::as_slice::<|sym_tables|::MathDeclarationRow>(@program.symbolic_catalog.math_signature.declarations);
+        let terms: @[|sym_tables|::MathSigTermRow] = |dynamic_buffer|::as_slice::<|sym_tables|::MathSigTermRow>(@program.symbolic_catalog.math_signature.term_nodes);
+        let ok_decl_idx: u64 = ok_lookup.entry_index as u64;
+        let outcome: bool8 = match r_items.ok && r_prop.ok && r_ok.ok && !r_bad.ok && nil_lookup.found && ok_lookup.found && ok_decl_idx < decls.length {
+            false -> false,
+            true -> {
+                let app_idx: u64 = decls[ok_decl_idx].term_handle as u64;
+                let checked: bool8 = match app_idx < terms.length && terms[app_idx].kind == |sym_tables|::MATH_SIG_TERM_APPLY {
+                    false -> false,
+                    true -> {
+                        let arg_idx: u64 = terms[app_idx].third as u64;
+                        let arg_ok: bool8 = match arg_idx < terms.length {
+                            false -> false,
+                            true -> terms[arg_idx].kind == |sym_tables|::MATH_SIG_TERM_CONST && terms[arg_idx].first == nil_lookup.entry_index
+                        };
+                        arg_ok
+                    }
+                };
+                checked
+            }
+        };
+        outcome
+    }
+}

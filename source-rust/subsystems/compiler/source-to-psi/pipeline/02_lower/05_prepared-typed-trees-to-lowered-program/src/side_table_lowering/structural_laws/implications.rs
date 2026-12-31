@@ -330,6 +330,49 @@ impl<'syntax> Reader<'_, 'syntax> {
             });
     }
 
+    fn needs_expected_argument_type(&self, input: ExpressionHandle) -> bool {
+        let expressions = &self.context.syntax.expressions;
+        match expressions.expression(input) {
+            ExpressionNode::Match(_) | ExpressionNode::StructLiteral(_) => true,
+            ExpressionNode::Name {
+                application: None, ..
+            } => self
+                .context
+                .resolved
+                .expression_symbol(self.context.dense_index, input)
+                .and_then(|symbol| self.context.resolved.variant_owner(symbol))
+                .is_some(),
+            _ => false,
+        }
+    }
+
+    fn expected_application_domain(
+        &mut self,
+        binders: &[Binder<'syntax>],
+        function: TermHandle,
+    ) -> Option<TermHandle> {
+        let context = self.kernel_context(binders)?;
+        let mut budget = Default::default();
+        let inferred = mathematical_kernel::infer_type(
+            &mut self.signature.arena,
+            &context,
+            function,
+            &mut budget,
+        )
+        .ok()?;
+        let normalized = mathematical_kernel::weak_head_normalize(
+            &mut self.signature.arena,
+            context.signature(),
+            inferred,
+            &mut budget,
+        )
+        .ok()?;
+        match self.signature.arena.get(normalized) {
+            Term::Pi { domain, .. } => Some(domain),
+            _ => None,
+        }
+    }
+
     fn apply(
         &mut self,
         binders: &[Binder<'syntax>],
@@ -337,7 +380,11 @@ impl<'syntax> Reader<'_, 'syntax> {
         inputs: &[ExpressionHandle],
     ) -> Checked<TermHandle> {
         for (index, &input) in inputs.iter().enumerate() {
-            let argument = self.term(binders, input, None, None)?;
+            let expected = self
+                .needs_expected_argument_type(input)
+                .then(|| self.expected_application_domain(binders, function))
+                .flatten();
+            let argument = self.term(binders, input, expected, None)?;
             function = self
                 .signature
                 .arena
