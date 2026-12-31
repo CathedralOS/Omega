@@ -688,22 +688,20 @@ mod tests {
             members: HandleSpan::from_parts(callee_member, 1),
             application: None,
         });
-        let call_expression = syntax
-            .expressions
-            .insert(ExpressionNode::Call(std::sync::Arc::new(
-                TableCallExpression {
-                    callee: callee_expression,
-                    receiver: ExpressionHandle::invalid(),
-                    target: ident("helper", user_sid, 25),
-                    target_is_static: false,
-                    is_runtime_invoke: false,
-                    lifetime_arguments: std::sync::Arc::from([]),
-                    machine_arguments: std::sync::Arc::from([]),
-                    arguments: HandleSpan::empty(),
-                    evidence_arguments: HandleSpan::empty(),
-                    operational_acknowledgement: Default::default(),
-                },
-            )));
+        let call_expression = syntax.expressions.insert(ExpressionNode::Call(
+            syntax_trees::expression::CallRow::new(TableCallExpression {
+                callee: callee_expression,
+                receiver: ExpressionHandle::invalid(),
+                target: ident("helper", user_sid, 25),
+                target_is_static: false,
+                is_runtime_invoke: false,
+                lifetime_arguments: std::sync::Arc::from([]),
+                machine_arguments: std::sync::Arc::from([]),
+                arguments: HandleSpan::empty(),
+                evidence_arguments: HandleSpan::empty(),
+                operational_acknowledgement: Default::default(),
+            }),
+        ));
         let build_target = syntax
             .statements
             .insert_transition_target(TransitionTargetNode::Value(call_expression));

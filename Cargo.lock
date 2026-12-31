@@ -363,7 +363,6 @@ dependencies = [
  "psi-authorization",
  "psi-provider-selections",
  "psi-publication-records",
- "published-source-invocation",
  "record-storage",
  "semantic-vocabulary",
  "service-surface",
@@ -2140,15 +2139,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "published-source-invocation"
-version = "0.1.0"
-dependencies = [
- "semantic-vocabulary",
- "symbols",
- "terminal-codec",
-]
-
-[[package]]
 name = "quote"
 version = "1.0.47"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2584,7 +2574,6 @@ dependencies = [
  "psi-publication-records",
  "psi-scalar-applications",
  "psi-target-layouts",
- "published-source-invocation",
  "record-storage",
  "retained-product-selections",
  "schema-reflection",
@@ -2621,13 +2610,9 @@ dependencies = [
 name = "source-completion-accounting"
 version = "0.1.0"
 dependencies = [
- "build-model",
  "build-time-evaluation",
  "diagnostics",
- "published-source-invocation",
- "semantic-vocabulary",
  "symbols",
- "terminal-work",
 ]
 
 [[package]]
@@ -3106,7 +3091,6 @@ version = "0.1.0"
 dependencies = [
  "arena",
  "bignum",
- "diagnostics",
  "language-core",
  "mathematical-kernel",
  "numerics",

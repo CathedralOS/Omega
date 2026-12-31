@@ -80,11 +80,8 @@ pub enum RouteVerdict {
     /// `unproved` lists requirements the prover could not prove (in machine
     /// and requirement order); `unestablished` lists storage uses reached
     /// without initialization on some path; `conflicts` lists invalid borrows;
-    /// `exceeded` lists calls outside their caller's service reach; and
-    /// `formations` lists invalid bound calling shapes.
+    /// and `exceeded` lists calls outside their caller's service reach.
     Rejected {
-        /// Calling-shape failures found before lowering any body.
-        formations: Vec<crate::CallableFormationFailure>,
         /// Language rule violations found while reading the typed trees.
         violations: Vec<RuleViolation>,
         unproved: Vec<UnprovedObligation>,

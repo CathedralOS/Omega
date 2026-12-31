@@ -362,13 +362,6 @@ pub use reuse::{
 };
 
 #[cfg(any(test, feature = "test-support"))]
-pub use terminal_check_tables::compilation::{CallableFormationDefect, CallableFormationFailure};
-#[cfg(not(any(test, feature = "test-support")))]
-pub(crate) use terminal_check_tables::compilation::{
-    CallableFormationDefect, CallableFormationFailure,
-};
-
-#[cfg(any(test, feature = "test-support"))]
 pub use verdict::{
     AcceptedClosure, CompilationRefusal, ConflictingUse, ConsumptionSite, ExceededReach,
     ObligationSource, PublicationError, RouteVerdict, RuleViolation, UnestablishedUse,

@@ -1685,10 +1685,7 @@ mod wave_tests {
             crate::test_pipeline::prepare_source_with_core(
                 "machine entry() -> bool8 { true }",
                 Some("entry"),
-            )
-        else {
-            panic!("prepared")
-        };
+            );
         let input = prepared.closure.unwrap();
         let (id, tables, argument) = input
             .tables
@@ -1741,10 +1738,7 @@ mod wave_tests {
             crate::test_pipeline::prepare_source_with_core(
                 "machine entry(flag: bool8) -> bool8 { flag }",
                 Some("entry"),
-            )
-        else {
-            panic!("prepared")
-        };
+            );
         let mut input = prepared.closure.unwrap();
         let (id, flag) = input
             .tables

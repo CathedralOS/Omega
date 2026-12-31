@@ -1,13 +1,12 @@
 #![deny(clippy::wildcard_enum_match_arm)]
 // Tracks compile-time evaluation receipts and per-constant symbol reaches for
-// source preparation, joining each execution charge to its published invocation
-// and checked caller site.
+// source preparation.
 //
 // `SourceCompletionAccounting` stores two copy-on-write `Arc` buffers:
-// - `receipts`: every actual canonical-artifact execution (either a
-//   `CanonicalScalarEvaluationReceipt` or a `PureTerminalEvaluationReceipt`).
-//   Merging two accounts deduplicates by transient `Arc` pointer identity while
-//   preserving the incoming account's order for newly added receipts.
+// - `receipts`: every actual canonical-artifact execution
+//   (`CanonicalScalarEvaluationReceipt`). Merging two accounts deduplicates by
+//   transient `Arc` pointer identity while preserving the incoming account's
+//   order for newly added receipts.
 // - `constant_reaches`: an `OpenAccountingMap` mapping `(arena_index, generation)`
 //   to the symbols reached while materializing a named constant. It stays an
 //   inline linear Vec up to 16 entries and promotes to an open-addressed power-
@@ -21,10 +20,6 @@
 
 use std::sync::Arc;
 
-use build_model::values::BuildTimeValue;
-use published_source_invocation::{CheckedSourceCall, PublishedInvocationProgram};
-
-use build_time_evaluation::scalars::PURE_PSI_WORK_BUDGET;
 pub use build_time_evaluation::scalars::{
     CanonicalScalarEvaluationReceipt, PureTerminalEvaluationOutcome,
 };
@@ -33,150 +28,25 @@ pub use build_time_evaluation::scalars::{
 #[derive(Debug, Clone)]
 pub enum PureEvaluationRecord {
     CanonicalScalar(Arc<CanonicalScalarEvaluationReceipt>),
-    Invocation(Arc<PureTerminalEvaluationReceipt>),
 }
 
 impl PureEvaluationRecord {
     // A transient ordering of actual immutable occurrences, never a semantic
     // cache key. Output order remains the incoming account's own order.
-    fn occurrence(&self) -> (u8, usize) {
+    fn occurrence(&self) -> usize {
         match self {
-            Self::CanonicalScalar(receipt) => (0, Arc::as_ptr(receipt) as usize),
-            Self::Invocation(receipt) => (1, Arc::as_ptr(receipt) as usize),
+            Self::CanonicalScalar(receipt) => Arc::as_ptr(receipt) as usize,
         }
     }
     fn has_complete_usage(&self) -> bool {
         match self {
             Self::CanonicalScalar(receipt) => receipt.returned(),
-            Self::Invocation(receipt) => {
-                matches!(
-                    receipt.outcome,
-                    PureTerminalEvaluationOutcome::Materialized { .. }
-                )
-            }
         }
     }
     fn validate_charge(&self) -> Result<(), String> {
         match self {
             Self::CanonicalScalar(receipt) => receipt.validate_charge(),
-            Self::Invocation(receipt) => receipt.validate_charge(),
         }
-    }
-}
-
-/// A completed invocation keeps its checked source site and execution charge.
-/// Receipt consumers cannot issue the publisher's checked call and program pair.
-///
-/// ```compile_fail,E0432
-/// use source_invocation_issuer::PUBLICATION;
-/// ```
-#[derive(Debug, Clone)]
-pub struct PureTerminalEvaluationReceipt {
-    site: CheckedSourceCall,
-    requested_by_constant: bool,
-    arguments: Arc<[BuildTimeValue]>,
-    inputs: Arc<[BuildTimeValue]>,
-    admission: build_model::admission::AdmittedCompilerEvaluation,
-    execution: Option<build_time_evaluation::invocations::InvocationReceipt>,
-    account: build_model::accounting::EvaluationInvocationAccount,
-    outcome: PureTerminalEvaluationOutcome,
-    usage: terminal_work::WorkUsage,
-}
-
-impl PureTerminalEvaluationReceipt {
-    pub const fn machine(&self) -> symbols::SymbolHandle {
-        self.site.machine()
-    }
-    pub const fn requester(&self) -> symbols::SymbolHandle {
-        self.site.requester()
-    }
-    pub const fn caller(&self) -> symbols::SymbolHandle {
-        self.site.caller()
-    }
-    pub const fn machine_template(&self) -> Option<symbols::SymbolHandle> {
-        self.site.machine_template()
-    }
-    pub const fn emitted_site(
-        &self,
-    ) -> Option<(
-        semantic_vocabulary::MachineId,
-        semantic_vocabulary::InvocationSite,
-    )> {
-        self.site.emitted_site()
-    }
-    pub const fn is_source_free(&self) -> bool {
-        self.site.is_source_free()
-    }
-    pub const fn requested_by_constant(&self) -> bool {
-        self.requested_by_constant
-    }
-    pub fn require_program(&self, program: PublishedInvocationProgram<'_>) -> Result<(), String> {
-        let code = program.view();
-        let entry = semantic_vocabulary::TargetMachineCallable::Machine(self.site.entry());
-        self.admission
-            .require_invocation(code, self.admission.target(), entry)?;
-        if let Some(execution) = &self.execution {
-            execution.require_admission(code, &self.admission)?;
-        }
-        Ok(())
-    }
-    pub fn arguments(&self) -> &[BuildTimeValue] {
-        &self.arguments
-    }
-    pub fn admission(&self) -> &build_model::admission::AdmittedCompilerEvaluation {
-        &self.admission
-    }
-    pub fn outcome(&self) -> &PureTerminalEvaluationOutcome {
-        &self.outcome
-    }
-    pub fn usage(&self) -> &terminal_work::WorkUsage {
-        &self.usage
-    }
-
-    pub fn validate_charge(&self) -> Result<(), String> {
-        if let Some(execution) = &self.execution {
-            execution.require_inputs(&self.arguments, &self.inputs, Some(&self.account))?;
-            if execution.usage() != &self.usage {
-                return Err(
-                    "source invocation receipt changed its actual execution charges".into(),
-                );
-            }
-        } else if matches!(
-            self.outcome,
-            PureTerminalEvaluationOutcome::Materialized { .. }
-        ) {
-            return Err("source invocation result has no actual artifact execution receipt".into());
-        }
-        if self.usage.schedule() != terminal_work::WorkSchedule::CURRENT.identity()
-            || self.usage.total_units() > PURE_PSI_WORK_BUDGET
-        {
-            return Err("source invocation work policy changed".into());
-        }
-        let total = self
-            .usage
-            .attribution()
-            .values()
-            .try_fold(0_u64, |total, row| total.checked_add(row.units()));
-        if total != Some(self.usage.total_units()) {
-            return Err("source invocation attribution is inconsistent".into());
-        }
-        match &self.outcome {
-            PureTerminalEvaluationOutcome::Materialized { usage, .. } => {
-                usage
-                    .validate()
-                    .map_err(|error| format!("source invocation storage usage: {error:?}"))?;
-                if usage.work_units != self.usage.total_units() {
-                    return Err("source invocation work and storage measurements differ".into());
-                }
-            }
-            PureTerminalEvaluationOutcome::Failed { .. } => {}
-            PureTerminalEvaluationOutcome::Returned { .. } => {
-                return Err(
-                    "source invocation requires its materialized result measurement".into(),
-                );
-            }
-        }
-        Ok(())
     }
 }
 

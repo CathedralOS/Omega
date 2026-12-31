@@ -60,7 +60,7 @@ fn call_acknowledgement_preserves_shared_forest_and_call_payload() {
         members: arena::HandleSpan::from_parts(name, 1),
         application: None,
     });
-    let call = table.insert(ExpressionNode::Call(std::sync::Arc::new(
+    let call = table.insert(ExpressionNode::Call(crate::expression::CallRow::new(
         TableCallExpression {
             callee,
             receiver: ExpressionHandle::invalid(),

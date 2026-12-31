@@ -40,7 +40,6 @@ symbol-resolved-trees-to-typed-trees = { path = "pipeline/01_analyze/03_symbol-r
 syntax-trees-to-symbol-resolved-trees = { path = "pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees" }
 lowered-source-publication = { path = "representations/lowered-source-publication", default-features = false }
 provider-choice-inputs = { path = "representations/provider-choice-inputs", default-features = false }
-published-source-invocation = { path = "representations/published-source-invocation", default-features = false }
 source-declarations = { path = "representations/symbol-resolved-trees/declarations" }
 source-symbol-table = { path = "representations/symbol-resolved-trees/symbol-table" }
 symbol-resolved-trees = { path = "representations/symbol-resolved-trees" }

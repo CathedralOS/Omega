@@ -304,9 +304,9 @@ fn bare_call(target: Identifier) -> TableCallExpression {
 }
 
 fn insert_call(syntax: &mut SyntaxTrees, call: TableCallExpression) -> ExpressionHandle {
-    syntax
-        .expressions
-        .insert(ExpressionNode::Call(Arc::new(call)))
+    syntax.expressions.insert(ExpressionNode::Call(
+        syntax_trees::expression::CallRow::new(call),
+    ))
 }
 
 fn static_call(

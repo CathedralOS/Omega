@@ -49,7 +49,7 @@ pub(crate) static COMPACT_SHUFFLE_LUT: CompactShuffleLut = {
 };
 
 /// 256-entry popcount lookup table paired with [`COMPACT_SHUFFLE_LUT`].
-#[cfg(any(test, all(target_arch = "aarch64", target_endian = "little")))]
+#[cfg(all(target_arch = "aarch64", target_endian = "little"))]
 pub(crate) static POPCNT_LUT: [u8; 256] = {
     let mut table = [0u8; 256];
     let mut mask = 0usize;

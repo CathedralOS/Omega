@@ -1,54 +1,8 @@
-// Defines formation failure/defect records, generic form bundles, `CompilationForPublication`, and `CallableArrivalWitness` for the `lowered_program` crate.
+// Defines generic form bundles, `CompilationForPublication`, and `CallableArrivalWitness` for the `lowered_program` crate.
 
 use crate::{Checked, program::Elaboration};
 pub use crate::{PreparedCompilation, TerminalCompilation};
-use diagnostics::{CheckingRefusalKind, Diagnostic};
-use semantic_vocabulary::CallableShapeMismatch;
 use symbols::SymbolHandle;
-
-#[derive(Debug, Clone)]
-pub struct CallableFormationFailure {
-    pub slot: Box<str>,
-    pub implementation: SymbolHandle,
-    pub source_span: Option<source_text::SourceSpan>,
-    pub cause: CallableFormationCause,
-    pub detail: Box<str>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CallableFormationCause {
-    NoEntry,
-    UndeclaredType,
-    Shape(CallableShapeMismatch),
-}
-
-impl CallableFormationFailure {
-    // Keep diagnostic construction out-of-line so the lowering fast path does
-    // not pay code-size or register pressure for cold error formatting.
-    #[cold]
-    #[inline(never)]
-    pub fn reject_diagnostic(&self) -> Diagnostic {
-        let refusal_kind = match self.cause {
-            CallableFormationCause::NoEntry => CheckingRefusalKind::CallableFormationNoEntry,
-            CallableFormationCause::UndeclaredType => CheckingRefusalKind::RuleViolation,
-            CallableFormationCause::Shape(_) => CheckingRefusalKind::CallableFormationShapeMismatch,
-        };
-        let diagnostic = Diagnostic::error(self.detail.as_ref()).with_refusal_kind(refusal_kind);
-        match self.source_span {
-            Some(span) => diagnostic.with_source_span(span),
-            None => diagnostic,
-        }
-    }
-}
-
-/// Missing custody or unresolved identities are defects/unavailable checking,
-/// never evidence that the source has the wrong calling shape. No synthetic
-/// Terminal machine identity is minted for a declaration not yet elaborated.
-#[derive(Debug, Clone)]
-pub struct CallableFormationDefect {
-    pub slot: Box<str>,
-    pub detail: Box<str>,
-}
 
 /// Lowering may retain a source owner and correspondence for publication. The
 /// checker reads only the terminal compilation and returns the source with its

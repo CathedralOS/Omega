@@ -448,7 +448,6 @@ fn discharge_refusal(
     for more in extra {
         match located_discharge_refusal(elaboration, more) {
             Ok(RouteVerdict::Rejected {
-                formations: more_formations,
                 violations: more_violations,
                 unproved: more_unproved,
                 unestablished: more_unestablished,
@@ -456,7 +455,6 @@ fn discharge_refusal(
                 exceeded: more_exceeded,
             }) => {
                 if let RouteVerdict::Rejected {
-                    formations,
                     violations,
                     unproved,
                     unestablished,
@@ -464,7 +462,6 @@ fn discharge_refusal(
                     exceeded,
                 } = &mut verdict
                 {
-                    formations.extend(more_formations);
                     violations.extend(more_violations);
                     unproved.extend(more_unproved);
                     unestablished.extend(more_unestablished);
@@ -505,7 +502,6 @@ fn located_discharge_refusal(elaboration: &Elaboration, refused: Refusal) -> Che
             terminal_check_tables::row(&elaboration.sources, machine, machine, Construct::Machine)?;
         let site = source_of(sources, machine, Construct::Obligation(id))?;
         return Ok(RouteVerdict::Rejected {
-            formations: Vec::new(),
             violations: Vec::new(),
             unproved: vec![UnprovedObligation {
                 machine,
@@ -903,7 +899,6 @@ pub(super) fn conclude(
         || !exceeded.is_empty()
     {
         return Ok(RouteVerdict::Rejected {
-            formations: Vec::new(),
             violations,
             unproved: without_restated_clauses(unproved),
             unestablished,
@@ -1040,7 +1035,6 @@ pub(super) fn conclude(
                 RouteVerdict::Incomplete(unproved)
             } else {
                 RouteVerdict::Rejected {
-                    formations: Vec::new(),
                     violations,
                     unproved,
                     unestablished: Vec::new(),

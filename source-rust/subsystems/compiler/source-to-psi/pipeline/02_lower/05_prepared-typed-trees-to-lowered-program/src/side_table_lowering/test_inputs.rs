@@ -456,13 +456,13 @@ pub(super) fn make_call(
     let argument_span = syntax
         .expressions
         .insert_expression_handles(arguments.iter().copied());
-    syntax
-        .expressions
-        .insert(ExpressionNode::Call(std::sync::Arc::new(bare_call(
+    syntax.expressions.insert(ExpressionNode::Call(
+        syntax_trees::expression::CallRow::new(bare_call(
             callee,
             make_identifier(callee_name, source_offset),
             argument_span,
-        ))))
+        )),
+    ))
 }
 
 pub(super) fn make_member_expression(
@@ -592,13 +592,9 @@ pub(super) fn make_call_with_arguments(
     let argument_span = syntax
         .expressions
         .insert_expression_handles(arguments.iter().copied());
-    syntax
-        .expressions
-        .insert(ExpressionNode::Call(std::sync::Arc::new(bare_call(
-            callee,
-            target,
-            argument_span,
-        ))))
+    syntax.expressions.insert(ExpressionNode::Call(
+        syntax_trees::expression::CallRow::new(bare_call(callee, target, argument_span)),
+    ))
 }
 
 pub(super) fn push_type_parameters(

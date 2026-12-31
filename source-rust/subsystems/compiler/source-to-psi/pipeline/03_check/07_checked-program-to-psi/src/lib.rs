@@ -6,8 +6,8 @@
 //
 // The crate is organized around four private submodules:
 // - `production`: extracts Build companions from `Elaboration`, prepares and
-//   publishes `CheckedProgram`, authenticates generated invocation sites, and
-//   packages `ProducedTerminalProgram` and `Section6InterfaceBundle`.
+//   publishes `CheckedProgram`, and packages `ProducedTerminalProgram` and
+//   `Section6InterfaceBundle`.
 // - `build`: defines the Build companion record shapes (`TerminalBuildBindings`,
 //   requests, queries, filesystem calls), publishes lowered declaration
 //   operands, checks the host `BuildPlan` receiver, and recovers owned value
@@ -18,7 +18,7 @@
 
 // Scope boundary: Stage 07 never manufactures checking authority and never
 // re-exports earlier representation crates (`provider-choice-inputs`,
-// `lowered-source-publication`, `prepared-source`, `published-source-invocation`).
+// `lowered-source-publication`, `prepared-source`).
 // Callers import those directly from their owning crates, as enforced by the
 // compile-fail doc-tests below, and Stage 07's internal modules stay private.
 
@@ -29,9 +29,9 @@
 //!
 //! Retained Build companions describe the data a producer must provide; none
 //! manufactures checking authority. Earlier representation crates (such as
-//! `provider-choice-inputs`, `lowered-source-publication`, `prepared-source`,
-//! and `published-source-invocation`) are imported directly from their owning
-//! crates rather than re-exported through Stage 07:
+//! `provider-choice-inputs`, `lowered-source-publication`, and
+//! `prepared-source`) are imported directly from their owning crates rather
+//! than re-exported through Stage 07:
 //!
 //! ```compile_fail,E0432
 //! use checked_program_to_psi::provider_choice_inputs;
@@ -79,10 +79,6 @@ pub use production::accepted::{
     AcceptedTerminalSummary, BuildBackingSummary, PreparedTerminalPublication,
     SourceFreeBuildBackingSupply, build_backing_supply_from_summaries,
     dependency_calls_from_summaries, publish_checked_program, unsafe_services_from_identities,
-};
-pub use production::invocation_site::{
-    InvocationCallKindSummary, InvocationSiteCallSummary, InvocationSiteSourceSummary,
-    SideTableInvocationSiteContext, check_invocation_with_summary,
 };
 pub use source::selections::TerminalSourceSelections;
 

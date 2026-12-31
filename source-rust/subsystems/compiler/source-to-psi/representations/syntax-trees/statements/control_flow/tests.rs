@@ -52,7 +52,7 @@ fn statement_table_stores_transition_payloads_as_handles() {
         ))
     });
     let arguments = expressions.insert_expression_handles(values);
-    let call = expressions.insert(ExpressionNode::Call(std::sync::Arc::new(
+    let call = expressions.insert(ExpressionNode::Call(crate::expression::CallRow::new(
         TableCallExpression {
             callee: Default::default(),
             receiver: Default::default(),

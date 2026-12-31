@@ -775,19 +775,6 @@ pub(super) fn describe_kind(kind: ObligationKind) -> String {
     }
 }
 
-pub(super) fn reject_formations(
-    formations: Vec<terminal_check_tables::compilation::CallableFormationFailure>,
-) -> RouteVerdict {
-    RouteVerdict::Rejected {
-        formations,
-        violations: Vec::new(),
-        unproved: Vec::new(),
-        unestablished: Vec::new(),
-        conflicts: Vec::new(),
-        exceeded: Vec::new(),
-    }
-}
-
 /// Returns the source origin for `at` if recorded; never guesses a position.
 pub(super) fn site_of(
     sources: &terminal_check_tables::program::MachineSources,
@@ -882,7 +869,6 @@ pub(super) fn fall_back_or_defect(refused: Refusal) -> Checked<RouteVerdict> {
                 ),
             );
             Ok(RouteVerdict::Rejected {
-                formations: Vec::new(),
                 violations: Vec::new(),
                 unproved: Vec::new(),
                 unestablished: Vec::new(),
@@ -902,7 +888,6 @@ pub(super) fn fall_back_or_defect(refused: Refusal) -> Checked<RouteVerdict> {
             RefusalReason::Unestablished,
             terminal_check_tables::RefusalSite::Machine(machine, at),
         ) => Ok(RouteVerdict::Rejected {
-            formations: Vec::new(),
             violations: Vec::new(),
             unproved: Vec::new(),
             unestablished: vec![UnestablishedUse {
@@ -920,7 +905,6 @@ pub(super) fn fall_back_or_defect(refused: Refusal) -> Checked<RouteVerdict> {
             RefusalReason::ExceededCeiling(axis),
             terminal_check_tables::RefusalSite::Machine(machine, at),
         ) => Ok(RouteVerdict::Rejected {
-            formations: Vec::new(),
             violations: Vec::new(),
             unproved: Vec::new(),
             unestablished: Vec::new(),
@@ -935,7 +919,6 @@ pub(super) fn fall_back_or_defect(refused: Refusal) -> Checked<RouteVerdict> {
         }),
         (RefusalReason::Violation, terminal_check_tables::RefusalSite::Machine(machine, _)) => {
             Ok(RouteVerdict::Rejected {
-                formations: Vec::new(),
                 violations: vec![RuleViolation {
                     machine,
                     site: refused.source_span,

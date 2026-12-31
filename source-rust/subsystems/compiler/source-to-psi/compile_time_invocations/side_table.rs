@@ -492,22 +492,20 @@ mod tests {
             ..Default::default()
         }));
 
-        let call_helper = syntax
-            .expressions
-            .insert(ExpressionNode::Call(std::sync::Arc::new(
-                TableCallExpression {
-                    callee: ExpressionHandle::invalid(),
-                    receiver: ExpressionHandle::invalid(),
-                    target: Identifier::generated("helper"),
-                    target_is_static: false,
-                    is_runtime_invoke: false,
-                    lifetime_arguments: std::sync::Arc::from([]),
-                    machine_arguments: std::sync::Arc::from([]),
-                    arguments: HandleSpan::empty(),
-                    evidence_arguments: HandleSpan::empty(),
-                    operational_acknowledgement: Default::default(),
-                },
-            )));
+        let call_helper = syntax.expressions.insert(ExpressionNode::Call(
+            syntax_trees::expression::CallRow::new(TableCallExpression {
+                callee: ExpressionHandle::invalid(),
+                receiver: ExpressionHandle::invalid(),
+                target: Identifier::generated("helper"),
+                target_is_static: false,
+                is_runtime_invoke: false,
+                lifetime_arguments: std::sync::Arc::from([]),
+                machine_arguments: std::sync::Arc::from([]),
+                arguments: HandleSpan::empty(),
+                evidence_arguments: HandleSpan::empty(),
+                operational_acknowledgement: Default::default(),
+            }),
+        ));
         let call_stmt = syntax
             .statements
             .insert(StatementNode::Expression(call_helper));

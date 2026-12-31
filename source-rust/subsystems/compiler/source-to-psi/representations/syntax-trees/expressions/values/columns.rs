@@ -111,43 +111,6 @@ impl ExpressionNode {
     }
 }
 
-impl ExpressionNode<Arc<TableCallExpression>> {
-    pub(super) fn into_stored(self) -> ExpressionNode {
-        match self {
-            Self::Name {
-                members,
-                application,
-            } => ExpressionNode::Name {
-                members,
-                application,
-            },
-            Self::Call(call) => ExpressionNode::Call(CallRow::new(Arc::unwrap_or_clone(call))),
-            Self::Match(value) => ExpressionNode::Match(value),
-            Self::Block(value) => ExpressionNode::Block(value),
-            Self::SavedSubject(value) => ExpressionNode::SavedSubject(value),
-            Self::ArrayLiteral(value) => ExpressionNode::ArrayLiteral(value),
-            Self::Atomic(value) => ExpressionNode::Atomic(value),
-            Self::Binary(value) => ExpressionNode::Binary(value),
-            Self::Boolean(value) => ExpressionNode::Boolean(value),
-            Self::Cast(value) => ExpressionNode::Cast(value),
-            Self::Float(value) => ExpressionNode::Float(value),
-            Self::UndeterminedNaN(value) => ExpressionNode::UndeterminedNaN(value),
-            Self::Indexed(value) => ExpressionNode::Indexed(value),
-            Self::Integer(value) => ExpressionNode::Integer(value),
-            Self::Membership(value) => ExpressionNode::Membership(value),
-            Self::Member(value) => ExpressionNode::Member(value),
-            Self::Borrow(value) => ExpressionNode::Borrow(value),
-            Self::Range(value) => ExpressionNode::Range(value),
-            Self::RequirementBinding(value) => ExpressionNode::RequirementBinding(value),
-            Self::StructLiteral(value) => ExpressionNode::StructLiteral(value),
-            Self::String(value) => ExpressionNode::String(value),
-            Self::Unary(value) => ExpressionNode::Unary(value),
-            Self::TypeExpression(value) => ExpressionNode::TypeExpression(value),
-            Self::ZeroValue(value) => ExpressionNode::ZeroValue(value),
-        }
-    }
-}
-
 impl ExpressionTable {
     #[inline]
     pub fn kind(&self, handle: ExpressionHandle) -> ExpressionKind {
@@ -268,14 +231,6 @@ fn dispatch_and_span_layout() {
     use std::mem::size_of;
     assert_eq!(size_of::<ExpressionKind>(), 1);
     assert_eq!(size_of::<super::CompactSourceSpan>(), 8);
-    eprintln!(
-        "legacy={} node={} call={} call_slot={} group={}",
-        size_of::<ExpressionNode<Arc<TableCallExpression>>>(),
-        size_of::<ExpressionNode>(),
-        size_of::<TableCallExpression>(),
-        size_of::<OnceLock<TableCallExpression>>(),
-        size_of::<super::SpanSources>()
-    );
     let mut table = ExpressionTable::new();
     let checkpoint = table.append_checkpoint();
     for offset in 0..130 {

@@ -1,6 +1,6 @@
 // Scalar reference oracle for Stage 00 SIMD chunk classification tests.
 
-use super::{COMPACT_SHUFFLE_LUT, POPCNT_LUT, SolChunkMasks};
+use super::SolChunkMasks;
 
 #[inline]
 pub(crate) fn classify_chunk64_sol(chunk: &[u8; 64]) -> SolChunkMasks {
@@ -83,25 +83,6 @@ pub(crate) fn complex_mask64(chunk: &[u8; 64]) -> u64 {
         }
     }
     mask
-}
-
-#[allow(dead_code)]
-#[inline(always)]
-pub(crate) unsafe fn compact_mask64_raw(mask: u64, chunk_base: u32, mut out: *mut u32) -> usize {
-    unsafe {
-        let start = out;
-        let bytes = mask.to_le_bytes();
-        for (group, &mask_byte) in bytes.iter().enumerate() {
-            let bit_count = *POPCNT_LUT.get_unchecked(mask_byte as usize) as usize;
-            let offsets = COMPACT_SHUFFLE_LUT.0.get_unchecked(mask_byte as usize);
-            let base = chunk_base.wrapping_add((group as u32) * 8);
-            for &bit_offset in offsets.iter().take(bit_count) {
-                *out = base.wrapping_add(bit_offset as u32);
-                out = out.add(1);
-            }
-        }
-        out.offset_from(start) as usize
-    }
 }
 
 #[cfg(not(any(

@@ -452,22 +452,22 @@ fn syntax_trees_adopt_page_preserves_statement_call_arguments() {
     let proof = file
         .expressions
         .append_identifier_path_member(Identifier::generated("non_negative"));
-    let expression = file
-        .expressions
-        .insert(ExpressionNode::Call(std::sync::Arc::new(
-            TableCallExpression {
-                callee,
-                target_is_static: false,
-                is_runtime_invoke: false,
-                receiver: self_value,
-                target: Identifier::generated("take_non_negative"),
-                lifetime_arguments: std::sync::Arc::from([]),
-                machine_arguments: std::sync::Arc::from([]),
-                arguments: HandleSpan::from_parts(argument, 1),
-                evidence_arguments: HandleSpan::from_parts(proof, 1),
-                operational_acknowledgement: Default::default(),
-            },
-        )));
+    let expression =
+        file.expressions
+            .insert(ExpressionNode::Call(crate::expression::CallRow::new(
+                TableCallExpression {
+                    callee,
+                    target_is_static: false,
+                    is_runtime_invoke: false,
+                    receiver: self_value,
+                    target: Identifier::generated("take_non_negative"),
+                    lifetime_arguments: std::sync::Arc::from([]),
+                    machine_arguments: std::sync::Arc::from([]),
+                    arguments: HandleSpan::from_parts(argument, 1),
+                    evidence_arguments: HandleSpan::from_parts(proof, 1),
+                    operational_acknowledgement: Default::default(),
+                },
+            )));
     let call = file.statements.insert(StatementNode::Call(TableCall {
         expression,
         discards_result: false,
@@ -552,22 +552,22 @@ fn syntax_trees_adopt_page_preserves_nested_expression_argument_spans() {
         },
         Default::default(),
     );
-    let nested_call = file
-        .expressions
-        .insert(ExpressionNode::Call(std::sync::Arc::new(
-            TableCallExpression {
-                callee: nested_callee,
-                target_is_static: false,
-                is_runtime_invoke: false,
-                receiver: player,
-                target: Identifier::generated("xp_required"),
-                lifetime_arguments: std::sync::Arc::from([]),
-                machine_arguments: std::sync::Arc::from([]),
-                arguments: nested_arguments,
-                evidence_arguments: Default::default(),
-                operational_acknowledgement: Default::default(),
-            },
-        )));
+    let nested_call =
+        file.expressions
+            .insert(ExpressionNode::Call(crate::expression::CallRow::new(
+                TableCallExpression {
+                    callee: nested_callee,
+                    target_is_static: false,
+                    is_runtime_invoke: false,
+                    receiver: player,
+                    target: Identifier::generated("xp_required"),
+                    lifetime_arguments: std::sync::Arc::from([]),
+                    machine_arguments: std::sync::Arc::from([]),
+                    arguments: nested_arguments,
+                    evidence_arguments: Default::default(),
+                    operational_acknowledgement: Default::default(),
+                },
+            )));
 
     let zero = file
         .expressions
@@ -584,7 +584,7 @@ fn syntax_trees_adopt_page_preserves_nested_expression_argument_spans() {
     });
     let max_call = file
         .expressions
-        .insert(ExpressionNode::Call(std::sync::Arc::new(
+        .insert(ExpressionNode::Call(crate::expression::CallRow::new(
             TableCallExpression {
                 callee: max_callee,
                 target_is_static: false,
