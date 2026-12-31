@@ -13,13 +13,6 @@ public const EVIDENCE_MODE_RETAINED: u8 = 2u8;
 // `field == 1u32` for true) used in Pass 2 boolean polarity inversion proofs.
 public const ORIGIN_BOOL_LITERAL: u8 = 240u8;
 
-// Build an acyclic proof problem in the caller's arena. A missing actual,
-// failed allocation or malformed edge poisons the entire query.
-public data Goals [copy] {
-    count: u32;
-    failed: bool8;
-}
-
 public data HypothesisResolution [copy] {
     ok: bool8;
     resolved_count: u32;
@@ -89,103 +82,6 @@ public machine goal_already_verified(
         };
         matched
     }
-}
-
-public machine append(
-    state: @mutable Goals,
-    cells: @mutable [|graph|::Cell],
-    node: |graph|::Node
-) -> u32 {
-    let entry_id: u32 = state.count;
-    let slot: u64 = entry_id as u64;
-    let outcome: u32 = match state.failed || slot >= cells.length || entry_id == |graph|::INVALID {
-        true -> {
-            state.failed = true;
-            |graph|::INVALID
-        },
-        false -> {
-            cells[slot] = |graph|::Cell { node: node, .. };
-            state.count = entry_id + 1u32;
-            entry_id
-        }
-    };
-    outcome
-}
-
-public machine relation(
-    state: @mutable Goals,
-    cells: @mutable [|graph|::Cell],
-    kind: u64,
-    left: |graph|::Endpoint,
-    right: |graph|::Endpoint
-) -> u32 {
-    let outcome: u32 = match left.subject < state.count && right.subject < state.count && (|graph|::any_relation(kind) || kind == |graph|::MODULAR_EQUAL) {
-        true -> append(state, cells, |graph|::Node { kind: kind, left: left, right: right,.. }),
-        false -> {
-            state.failed = true;
-            |graph|::INVALID
-        }
-    };
-    outcome
-}
-
-public machine compound(
-    state: @mutable Goals,
-    cells: @mutable [|graph|::Cell],
-    kind: u64,
-    left: u32,
-    right: u32
-) -> u32 {
-    let outcome: u32 = match left < state.count && right < state.count && (kind == |tables|::PROP_DISJUNCTION || kind == |tables|::PROP_CONJUNCTION
-            || kind == |tables|::PROP_IMPLICATION) {
-        true -> append(state, cells, |graph|::Node { kind: kind, left: |graph|::point(left), right: |graph|::point(right),.. }),
-        false -> {
-            state.failed = true;
-            |graph|::INVALID
-        }
-    };
-    outcome
-}
-
-public machine truth_prop(
-    state: @mutable Goals,
-    cells: @mutable [|graph|::Cell]
-) -> u32 {
-    append(state, cells, |graph|::Node { kind: |tables|::PROP_TRUTH,.. })
-}
-
-public machine falsehood_prop(
-    state: @mutable Goals,
-    cells: @mutable [|graph|::Cell]
-) -> u32 {
-    append(state, cells, |graph|::Node { kind: |tables|::PROP_FALSEHOOD,.. })
-}
-
-public machine bool_literal_term(
-    state: @mutable Goals,
-    cells: @mutable [|graph|::Cell],
-    truth_value: bool8
-) -> |graph|::Endpoint {
-    let literal_field: u32 = match truth_value {
-        true -> 1u32,
-        false -> 0u32
-    };
-    let entry_id: u32 = append(
-        state,
-        cells,
-        |graph|::Node {
-            kind: |graph|::TERM,
-            width: 0u32,
-            key: |graph|::TermKey {
-                origin: ORIGIN_BOOL_LITERAL,
-                root: 0u32,
-                version: 0u32,
-                field: literal_field
-            },
-            ..
-        }
-    );
-    |graph|::point(entry_id)
 }
 
 public machine term_key_equal(

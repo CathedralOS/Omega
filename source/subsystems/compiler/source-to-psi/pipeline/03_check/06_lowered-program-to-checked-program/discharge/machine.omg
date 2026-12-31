@@ -41,7 +41,6 @@ use {lowered_program_names}/values/values.omg as lp_val;
 use {stage06_assembly}/places.omg as asm_places;
 use {stage06_assembly}/scalar.omg as asm_scalar;
 use {stage06_control_flow_check}/rankings.omg;
-use {stage06_control_flow_check}/sync_termination.omg as sync_term;
 use {stage06_effects_check}/fx_control.omg as fx_ctrl;
 use {stage06_effects_check}/gs_regime.omg as gs_reg;
 use {stage06_joins_scope}/joins.omg;
@@ -60,6 +59,7 @@ use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 use assembly_checks.omg as asm_checks;
 use assembly_obligations.omg as asm_obl;
+use effects_checks.omg;
 use goals_symbolic.omg as goals;
 use knowledge_index_symbolic.omg as kis;
 use ledger.omg;
@@ -94,12 +94,12 @@ public const TERM_SUMMARY_MAY_DIVERGE: u8 = 1u8;
 // Policy Hooks & Outcomes
 // ============================================================================
 
-// Clean Wave 3A extension hook container for `W2-1B` (`proofs/{search, known}`)
-// and `W2-3B` (`places/{reads, bindings, establishment, structure}`).
+// Per-machine verification policy (`enable_proofs_search_extension` and
+// `floor_only` drive `discharge_scratch` proof escalation; `cpu_policies` and
+// `trap_covered` drive assembly CPU feature obligations).
 public data MachineCheckPolicy [copy] {
     enable_proofs_search_extension: bool8;
     floor_only: bool8;
-    loan_hook: |loan_phase|::LoanPhaseExtensionHook;
     cpu_policies: |cpu_features|::TargetCpuFeaturePolicies;
     trap_covered: bool8;
     collect_semantic_facts: bool8;
@@ -112,7 +112,6 @@ public machine machine_check_policy_default(
     MachineCheckPolicy {
         enable_proofs_search_extension: true,
         floor_only: false,
-        loan_hook: |loan_phase|::loan_phase_extension_hook_default(),
         cpu_policies: |cpu_features|::TargetCpuFeaturePolicies {
             architecture: |cpu_features|::CPU_ARCH_X86_64,
             guaranteed_bits: 0u32,
@@ -1145,9 +1144,30 @@ machine build_inputs_for_obligation(
             true
         },
         |lp_obl|::OBL_ASSEMBLY_INSTRUCTION_CONTRACT -> {
+            let u64_sty: u32 = |sa|::symbolic_arena_intern_scalar_type(
+                work_arena,
+                |sa|::ScalarTypeRow {
+                    kind: |scalars|::SCALAR_TYPE_INTEGER,
+                    int_carrier: |scalars|::INT_CARRIER_FIXED,
+                    int_sign: |subst|::SYMBOLIC_INT_SIGN_UNSIGNED,
+                    float_format: 0u8,
+                    int_bits: 64u16,
+                    callable_contract_id: 0u64
+                }
+            );
+            let u64_ity: u32 = |sa|::symbolic_arena_intern_int_type(
+                work_arena,
+                |sa|::IntTypeRow {
+                    carrier: |scalars|::INT_CARRIER_FIXED,
+                    sign: |subst|::SYMBOLIC_INT_SIGN_UNSIGNED,
+                    bits: 64u16
+                }
+            );
             inputs.explicit_goal_prop_id = (row.aux_id & 4294967295u64) as u32;
             inputs.asm_check_override = |asm_obl|::asm_check_tag_from_obligation(row.aux_tag);
             inputs.asm_primary_value_id = (row.secondary_id & 4294967295u64) as u32;
+            inputs.scalar_type_id = u64_sty;
+            inputs.int_type_id = u64_ity;
             true
         },
         |lp_obl|::OBL_INTEGER_WIDTH_POSITIVE -> true,
@@ -6213,8 +6233,8 @@ machine scan_machine_effects_and_calls(
                             _ -> direct_unsafe
                         };
                         let next_sync: bool8 = has_sync || inst_row.op == |lp_ir|::OP_ATOMIC_OP || inst_row.op == |lp_ir|::OP_ATOMIC_FENCE;
-                        let next_fx: bool8 = has_fx || (inst_row.op == |lp_ir|::OP_DESCRIPTOR_OP && (inst_row.imm_u64 & 255u64) == 154u64);
-                        let next_gs: bool8 = has_gs || (inst_row.op == |lp_ir|::OP_REGISTER_ACCESS && |prep|::u64_to_u16_clamped(inst_row.imm_u64) == |gs_reg|::GS_REG_TAG_SWAP_GS_BASE);
+                        let next_fx: bool8 = has_fx || (inst_row.op == |lp_ir|::OP_DESCRIPTOR_OP && |lp_ir|::descriptor_op_wire_tag(inst_row.arg_a) == |fx_ctrl|::FX_WIRE_OP_FX_STATE);
+                        let next_gs: bool8 = has_gs || (inst_row.op == |lp_ir|::OP_REGISTER_ACCESS && inst_row.arg_a == (|gs_reg|::GS_REG_TAG_SWAP_GS_BASE as u32));
                         let inst_refusal: u8 = match {
                             // RC-S2-01 + RC-S2-04 + RC-S1-05a: Direct `OP_CALL` uses canonical `find_machine_by_spec`!
                             inst_row.op == |lp_ir|::OP_CALL -> {
@@ -6848,7 +6868,6 @@ public machine check_machine_symbolic(
     work_arena: @mutable |sa|::SymbolicPropArena,
     asm_scratch: @mutable |asm_checks|::AssemblyCheckScratch,
     prepared: @mutable |prep|::MachinePreparedScratch,
-    loan_scratch: @mutable |loan_phase|::LoanPhaseScratch,
     prover_pool: @mutable |prover|::ProverScratchPool,
     verify_scratch: @mutable |verify|::BatchVerifyScratch,
     discharge_scratch: @mutable |goals|::DischargeScratch,
@@ -7003,7 +7022,6 @@ public machine check_machine_symbolic(
                                                 policy,
                                                 work_arena,
                                                 prepared,
-                                                loan_scratch,
                                                 prover_pool,
                                                 verify_scratch,
                                                 discharge_scratch,
@@ -7040,7 +7058,6 @@ public machine check_machine_symbolic(
         policy: MachineCheckPolicy,
         work_arena: @mutable |sa|::SymbolicPropArena,
         prepared: @mutable |prep|::MachinePreparedScratch,
-        loan_scratch: @mutable |loan_phase|::LoanPhaseScratch,
         prover_pool: @mutable |prover|::ProverScratchPool,
         verify_scratch: @mutable |verify|::BatchVerifyScratch,
         discharge_scratch: @mutable |goals|::DischargeScratch,
@@ -7056,14 +7073,12 @@ public machine check_machine_symbolic(
         reaches |virtual_memory|::OsPageMemory
     {
         let machine_id: u32 = |prep|::u64_to_u32_clamped(machine_slot +| 1u64);
-        // Step 2: Unified `loan_phase` (`W2-3A` + `W2-4` loans, cleanup, restoration windows, omission).
+        // Step 2: Unified `loan_phase` (loans, mutability, lifetimes, moves, cleanup, restoration windows).
         let loan_out: |loan_phase|::LoanPhaseOutcome = |loan_phase|::run_loan_phase_symbolic(
             program,
             machine_slot,
             wave_span,
             @prepared.graph_dom,
-            policy.loan_hook,
-            loan_scratch,
             discharged_rows
         );
         let outcome: MachineCheckOutcome = match !loan_out.ok {
@@ -7271,7 +7286,6 @@ public machine check_machine_symbolic(
                                             arrival_discharged,
                                             dfs_res,
                                             prepared,
-                                            loan_scratch,
                                             prover_pool,
                                             verify_scratch,
                                             discharge_scratch,
@@ -7419,7 +7433,6 @@ public machine check_machine_symbolic(
         arrival_discharged: u32,
         dfs_res: BlockDischargeStats,
         prepared: @mutable |prep|::MachinePreparedScratch,
-        loan_scratch: @mutable |loan_phase|::LoanPhaseScratch,
         prover_pool: @mutable |prover|::ProverScratchPool,
         verify_scratch: @mutable |verify|::BatchVerifyScratch,
         discharge_scratch: @mutable |goals|::DischargeScratch,
@@ -7478,13 +7491,16 @@ public machine check_machine_symbolic(
                         )
                     },
                     false -> {
-                        // 5c. Intra-machine cyclic-block ranking check (`W2-5` `control_flow/rankings::form_rankings`).
+                        // 5c. Intra-machine cyclic-block ranking (`control_flow/rankings`)
+                        //     and 5d. Sealed core synchronization retry termination (`control_flow/sync_termination`).
                         let meta_rows: @[|lp_ir|::MachineContractRow] = |dynamic_buffer|::as_slice::<|lp_ir|::MachineContractRow>(@program.machine_meta);
                         let may_diverge: bool8 = match machine_slot < meta_rows.length {
                             true -> meta_rows[machine_slot].progress.may_diverge,
                             false -> false
                         };
-                        let rank_status: u8 = match !prepared.has_cyclic_blocks || has_asm_graph {
+                        let needs_sync_term: bool8 = prepared.has_cyclic_blocks && !has_asm_graph && !may_diverge && contract_span.rank_len == 0u32
+                            && scan_res.has_sync_ops;
+                        let rank_status: u8 = match !prepared.has_cyclic_blocks || has_asm_graph || needs_sync_term {
                             true -> 0u8,
                             false -> |rankings|::form_rankings(@program.symbolic_catalog, contract_span, prepared.has_cyclic_blocks, may_diverge)
                         };
@@ -7512,77 +7528,57 @@ public machine check_machine_symbolic(
                                 )
                             },
                             false -> {
-                                // 5d. Sync retry termination verification (`W2-5` `sync_termination`) when cyclic sync ops exist.
-                                let sync_ok: bool8 = match scan_res.has_sync_ops && prepared.has_cyclic_blocks {
-                                    false -> true,
-                                    true -> {
-                                        let empty_bytes: [u8; 0] = [];
-                                        let empty_retry: [|sync_term|::SyncRetryCycleEdge; 0] = [];
-                                        |sync_term|::verify_sync_termination_wave(
-                                            lowered_machine,
-                                            @empty_bytes[..],
-                                            @empty_bytes[..],
-                                            contract_span.rank_len > 0u32,
-                                            @empty_retry[..],
-                                            @program.wave_tables
-                                        ).status == |sync_term|::SYNC_TERM_OK
-                                    }
+                                // 5d. Real sync retry termination verification when an unranked non-diverging cyclic machine uses sync ops.
+                                let sync_res: |effects_checks|::EffectsGateOutcome = match !needs_sync_term {
+                                    true -> |effects_checks|::EffectsGateOutcome {
+                                            ok: true,
+                                            site_block: 0u32,
+                                            site_inst: 0u32,
+                                            detail_code: 0u32
+                                        },
+                                    false -> |effects_checks|::verify_machine_sync_termination(program, lowered_machine, @($prepared))
                                 };
-                                // 5e. FX control & GS regime verification (`W2-6` `effects_check`) when FX/GS ops exist.
-                                let fx_gs_ok: bool8 = match !scan_res.has_fx_ops && !scan_res.has_gs_ops {
-                                    true -> true,
-                                    false -> {
-                                        let empty_fx_blks: [|fx_ctrl|::FxBlock; 0] = [];
-                                        let empty_fx_ops: [|fx_ctrl|::FxDynOp; 0] = [];
-                                        let empty_u32: [u32; 0] = [];
-                                        let fx_ok: bool8 = match !scan_res.has_fx_ops {
-                                            true -> true,
-                                            false ->
-                                                |fx_ctrl|::validate_fx_control_dynamic(
-                                                    @program.wave_tables,
-                                                    0u64,
-                                                    @empty_fx_blks[..],
-                                                    @empty_fx_ops[..],
-                                                    @empty_u32[..],
-                                                    @empty_u32[..],
-                                                    @empty_u32[..],
-                                                    fx_pool
-                                                ).error_code == |fx_ctrl|::FX_OK
-                                        };
-                                        let empty_gs_blks: [|gs_reg|::GsBlock; 0] = [];
-                                        let empty_gs_ops: [|gs_reg|::GsOp; 0] = [];
-                                        let gs_ok: bool8 = match !scan_res.has_gs_ops {
-                                            true -> true,
-                                            false ->
-                                                |gs_reg|::validate_gs_regime_dynamic(
-                                                    0u64,
-                                                    false,
-                                                    @empty_gs_blks[..],
-                                                    @empty_gs_ops[..],
-                                                    @empty_u32[..],
-                                                    gs_scratch
-                                                ).error_code == |gs_reg|::GS_OK
-                                        };
-                                        fx_ok && gs_ok
-                                    }
+                                // 5e. Real FX control (`fxsave64`/`fxrstor64`) & GS.base regime (`swapgs`) verification.
+                                let fx_res: |effects_checks|::EffectsGateOutcome = match !sync_res.ok || !scan_res.has_fx_ops {
+                                    true -> |effects_checks|::EffectsGateOutcome {
+                                            ok: true,
+                                            site_block: 0u32,
+                                            site_inst: 0u32,
+                                            detail_code: 0u32
+                                        },
+                                    false -> |effects_checks|::verify_machine_fx_control(program, lowered_machine, fx_pool)
                                 };
-                                match !sync_ok || !fx_gs_ok {
+                                let gs_res: |effects_checks|::EffectsGateOutcome = match !sync_res.ok || !fx_res.ok || !scan_res.has_gs_ops {
+                                    true -> |effects_checks|::EffectsGateOutcome {
+                                            ok: true,
+                                            site_block: 0u32,
+                                            site_inst: 0u32,
+                                            detail_code: 0u32
+                                        },
+                                    false -> |effects_checks|::verify_machine_gs_regime(program, lowered_machine, false, gs_scratch)
+                                };
+                                match !sync_res.ok || !fx_res.ok || !gs_res.ok {
                                     true -> {
-                                        let ef_status: u8 = match !sync_ok {
+                                        let ef_status: u8 = match !sync_res.ok {
                                             true -> MACHINE_CHECK_ERR_SYNC_TERMINATION,
                                             false -> MACHINE_CHECK_ERR_FX_GS
                                         };
-                                        let ef_refusal: u8 = match !sync_ok {
+                                        let ef_refusal: u8 = match !sync_res.ok {
                                             true -> |cverdict|::CHECK_REFUSAL_UNRANKED_CYCLE,
                                             false -> |cverdict|::CHECK_REFUSAL_INVALID_POLICY
+                                        };
+                                        let failed_gate: |effects_checks|::EffectsGateOutcome = match {
+                                            !sync_res.ok -> sync_res,
+                                            !fx_res.ok -> fx_res,
+                                            _ -> gs_res
                                         };
                                         |bridge|::bridge_record_symbolic_refusal(
                                             verdict,
                                             ef_refusal,
                                             machine_id,
-                                            0u32,
-                                            0u32,
-                                            0u32,
+                                            failed_gate.site_block,
+                                            failed_gate.site_inst,
+                                            failed_gate.detail_code,
                                             |cverdict|::RefusalEvidence::Unknown
                                         );
                                         machine_outcome_refused(ef_status, ef_refusal, machine_id, |minted|::MINTED_OK, 0u64, 0u64, 0u64, 1u64, 1u64)
@@ -7694,7 +7690,6 @@ public machine check_machine_symbolic(
                                                     discharge_scratch,
                                                     symbolic_scratch
                                                 );
-                                                |loan_phase|::loan_phase_scratch_clear(loan_scratch);
                                                 match !summary_ok || !facts_ok || !hints_projected {
                                                     true -> {
                                                         |bridge|::bridge_record_symbolic_refusal(

@@ -15,7 +15,6 @@ use {stage06_proof_search}/fact_tables.omg;
 use goals.omg;
 use knowledge_index.omg;
 use knowledge_index_symbolic.omg as kis;
-use substitution.omg;
 use verification.omg;
 use ledger.omg;
 
@@ -253,14 +252,108 @@ machine make_binary_dag_node(
     }
 }
 
+const TEST_TERM_ORIGIN_SSA: u8 = 1u8;
+const TEST_TERM_ORIGIN_PARAMETER: u8 = 2u8;
+
+data TestGoalsArena [copy] {
+    count: u32;
+}
+
+machine append_test_node(
+    goal_state: @mutable TestGoalsArena,
+    cells: @mutable [|translation|::Cell],
+    node: |translation|::Node
+) -> u32 {
+    let entry_id: u32 = goal_state.count;
+    let slot: u64 = entry_id as u64;
+    let outcome: u32 = match slot >= cells.length || entry_id == |translation|::INVALID {
+        true -> |translation|::INVALID,
+        false -> {
+            cells[slot] = |translation|::Cell { node: node, .. };
+            goal_state.count = entry_id + 1u32;
+            entry_id
+        }
+    };
+    outcome
+}
+
 machine bind_term(
-    goal_state: @mutable |goals|::Goals,
+    goal_state: @mutable TestGoalsArena,
     cells: @mutable [|translation|::Cell],
     origin: u8,
     root: u32,
     bit_width: u32
 ) -> |translation|::Endpoint {
-    |substitution|::bind(goal_state, cells, |translation|::TermKey { origin: origin, root: root,.. }, bit_width)
+    |translation|::point(append_test_node(
+        goal_state,
+        cells,
+        |translation|::Node {
+            kind: |translation|::TERM,
+            key: |translation|::TermKey { origin: origin, root: root, .. },
+            width: bit_width,
+            ..
+        }
+    ))
+}
+
+machine make_test_relation(
+    goal_state: @mutable TestGoalsArena,
+    cells: @mutable [|translation|::Cell],
+    kind: u64,
+    left: |translation|::Endpoint,
+    right: |translation|::Endpoint
+) -> u32 {
+    append_test_node(goal_state, cells, |translation|::Node { kind: kind, left: left, right: right,.. })
+}
+
+machine make_test_compound(
+    goal_state: @mutable TestGoalsArena,
+    cells: @mutable [|translation|::Cell],
+    kind: u64,
+    left: u32,
+    right: u32
+) -> u32 {
+    append_test_node(goal_state, cells, |translation|::Node { kind: kind, left: |translation|::point(left), right: |translation|::point(right),.. })
+}
+
+machine make_test_truth(
+    goal_state: @mutable TestGoalsArena,
+    cells: @mutable [|translation|::Cell]
+) -> u32 {
+    append_test_node(goal_state, cells, |translation|::Node { kind: |fact_tables|::PROP_TRUTH,.. })
+}
+
+machine make_test_falsehood(
+    goal_state: @mutable TestGoalsArena,
+    cells: @mutable [|translation|::Cell]
+) -> u32 {
+    append_test_node(goal_state, cells, |translation|::Node { kind: |fact_tables|::PROP_FALSEHOOD,.. })
+}
+
+machine make_test_bool_literal(
+    goal_state: @mutable TestGoalsArena,
+    cells: @mutable [|translation|::Cell],
+    truth_value: bool8
+) -> |translation|::Endpoint {
+    let literal_field: u32 = match truth_value {
+        true -> 1u32,
+        false -> 0u32
+    };
+    |translation|::point(append_test_node(
+        goal_state,
+        cells,
+        |translation|::Node {
+            kind: |translation|::TERM,
+            width: 0u32,
+            key: |translation|::TermKey {
+                origin: |goals|::ORIGIN_BOOL_LITERAL,
+                root: 0u32,
+                version: 0u32,
+                field: literal_field
+            },
+            ..
+        }
+    ))
 }
 
 data ProofCertificateFixture {
@@ -910,14 +1003,14 @@ public machine test_pass_one_reuse_stdlib_and_tamper_rejection()
     crashes? Trap
 {
     mutable fixture: ProofCertificateFixture;
-    mutable live_goals: |goals|::Goals;
-    let term_first: |translation|::Endpoint = bind_term(@mutable live_goals, @mutable fixture.cells[..], |substitution|::PARAMETER, 1u32, 64u32);
-    let term_second: |translation|::Endpoint = bind_term(@mutable live_goals, @mutable fixture.cells[..], |substitution|::PARAMETER, 2u32, 64u32);
-    let term_third: |translation|::Endpoint = bind_term(@mutable live_goals, @mutable fixture.cells[..], |substitution|::PARAMETER, 3u32, 64u32);
-    let prop_equal: u32 = |goals|::relation(@mutable live_goals, @mutable fixture.cells[..], |fact_tables|::PROP_EQUAL, term_first, term_second);
-    let prop_less_than: u32 = |goals|::relation(@mutable live_goals, @mutable fixture.cells[..], |fact_tables|::PROP_LESS_THAN, term_second, term_third);
-    let prop_goal: u32 = |goals|::relation(@mutable live_goals, @mutable fixture.cells[..], |fact_tables|::PROP_LESS_THAN, term_first, term_third);
-    let prop_wrong: u32 = |goals|::relation(@mutable live_goals, @mutable fixture.cells[..], |fact_tables|::PROP_LESS_THAN, term_third, term_first);
+    mutable live_goals: TestGoalsArena;
+    let term_first: |translation|::Endpoint = bind_term(@mutable live_goals, @mutable fixture.cells[..], TEST_TERM_ORIGIN_PARAMETER, 1u32, 64u32);
+    let term_second: |translation|::Endpoint = bind_term(@mutable live_goals, @mutable fixture.cells[..], TEST_TERM_ORIGIN_PARAMETER, 2u32, 64u32);
+    let term_third: |translation|::Endpoint = bind_term(@mutable live_goals, @mutable fixture.cells[..], TEST_TERM_ORIGIN_PARAMETER, 3u32, 64u32);
+    let prop_equal: u32 = make_test_relation(@mutable live_goals, @mutable fixture.cells[..], |fact_tables|::PROP_EQUAL, term_first, term_second);
+    let prop_less_than: u32 = make_test_relation(@mutable live_goals, @mutable fixture.cells[..], |fact_tables|::PROP_LESS_THAN, term_second, term_third);
+    let prop_goal: u32 = make_test_relation(@mutable live_goals, @mutable fixture.cells[..], |fact_tables|::PROP_LESS_THAN, term_first, term_third);
+    let prop_wrong: u32 = make_test_relation(@mutable live_goals, @mutable fixture.cells[..], |fact_tables|::PROP_LESS_THAN, term_third, term_first);
 
     fixture.proposition_count = live_goals.count;
     fixture.dominance_intervals = [
@@ -1159,19 +1252,19 @@ public machine test_pass_two_reuse_and_polarity_grafting_twins()
     crashes? Trap
 {
     mutable fixture: ProofCertificateFixture = make_two_block_fixture();
-    mutable cert_goals: |goals|::Goals;
-    let term_negated: |translation|::Endpoint = bind_term(@mutable cert_goals, @mutable fixture.cells[..], |substitution|::SSA, 10u32, 0u32);
-    let term_compared: |translation|::Endpoint = bind_term(@mutable cert_goals, @mutable fixture.cells[..], |substitution|::SSA, 20u32, 0u32);
-    let literal_false: |translation|::Endpoint = |goals|::bool_literal_term(@mutable cert_goals, @mutable fixture.cells[..], false);
-    let literal_true: |translation|::Endpoint = |goals|::bool_literal_term(@mutable cert_goals, @mutable fixture.cells[..], true);
-    let term_left: |translation|::Endpoint = bind_term(@mutable cert_goals, @mutable fixture.cells[..], |substitution|::PARAMETER, 30u32, 64u32);
-    let term_right: |translation|::Endpoint = bind_term(@mutable cert_goals, @mutable fixture.cells[..], |substitution|::PARAMETER, 31u32, 64u32);
+    mutable cert_goals: TestGoalsArena;
+    let term_negated: |translation|::Endpoint = bind_term(@mutable cert_goals, @mutable fixture.cells[..], TEST_TERM_ORIGIN_SSA, 10u32, 0u32);
+    let term_compared: |translation|::Endpoint = bind_term(@mutable cert_goals, @mutable fixture.cells[..], TEST_TERM_ORIGIN_SSA, 20u32, 0u32);
+    let literal_false: |translation|::Endpoint = make_test_bool_literal(@mutable cert_goals, @mutable fixture.cells[..], false);
+    let literal_true: |translation|::Endpoint = make_test_bool_literal(@mutable cert_goals, @mutable fixture.cells[..], true);
+    let term_left: |translation|::Endpoint = bind_term(@mutable cert_goals, @mutable fixture.cells[..], TEST_TERM_ORIGIN_PARAMETER, 30u32, 64u32);
+    let term_right: |translation|::Endpoint = bind_term(@mutable cert_goals, @mutable fixture.cells[..], TEST_TERM_ORIGIN_PARAMETER, 31u32, 64u32);
 
-    let prop_negated_false: u32 = |goals|::relation(@mutable cert_goals, @mutable fixture.cells[..], |fact_tables|::PROP_EQUAL, term_negated, literal_false);
-    let prop_compared_true: u32 = |goals|::relation(@mutable cert_goals, @mutable fixture.cells[..], |fact_tables|::PROP_EQUAL, term_compared, literal_true);
-    let prop_compared_false: u32 = |goals|::relation(@mutable cert_goals, @mutable fixture.cells[..], |fact_tables|::PROP_EQUAL, term_compared, literal_false);
-    let prop_goal: u32 = |goals|::relation(@mutable cert_goals, @mutable fixture.cells[..], |fact_tables|::PROP_LESS_THAN, term_left, term_right);
-    let prop_implication: u32 = |goals|::compound(
+    let prop_negated_false: u32 = make_test_relation(@mutable cert_goals, @mutable fixture.cells[..], |fact_tables|::PROP_EQUAL, term_negated, literal_false);
+    let prop_compared_true: u32 = make_test_relation(@mutable cert_goals, @mutable fixture.cells[..], |fact_tables|::PROP_EQUAL, term_compared, literal_true);
+    let prop_compared_false: u32 = make_test_relation(@mutable cert_goals, @mutable fixture.cells[..], |fact_tables|::PROP_EQUAL, term_compared, literal_false);
+    let prop_goal: u32 = make_test_relation(@mutable cert_goals, @mutable fixture.cells[..], |fact_tables|::PROP_LESS_THAN, term_left, term_right);
+    let prop_implication: u32 = make_test_compound(
         @mutable cert_goals,
         @mutable fixture.cells[..],
         |fact_tables|::PROP_IMPLICATION,
@@ -1294,9 +1387,9 @@ public machine test_stdlib_lookup_checks_each_matching_machine_at_live_and_shift
     crashes? Trap
 {
     mutable fixture: ProofCertificateFixture = make_single_block_fixture();
-    mutable goal_state: |goals|::Goals;
-    let prop_truth: u32 = |goals|::truth_prop(@mutable goal_state, @mutable fixture.cells[..]);
-    let prop_false: u32 = |goals|::falsehood_prop(@mutable goal_state, @mutable fixture.cells[..]);
+    mutable goal_state: TestGoalsArena;
+    let prop_truth: u32 = make_test_truth(@mutable goal_state, @mutable fixture.cells[..]);
+    let prop_false: u32 = make_test_falsehood(@mutable goal_state, @mutable fixture.cells[..]);
     fixture.proposition_count = goal_state.count;
     fixture.assumptions = [prop_truth];
     fixture.dag[0u64] = make_leaf_dag_node(|verification|::PROOF_RULE_ASSUMPTION, prop_truth, 0u32);
@@ -1492,8 +1585,8 @@ public machine test_stdlib_rejects_unrelated_evidence_identity_before_rebinding(
     crashes? Trap
 {
     mutable fixture: ProofCertificateFixture = make_single_block_fixture();
-    mutable goal_state: |goals|::Goals;
-    let prop_truth: u32 = |goals|::truth_prop(@mutable goal_state, @mutable fixture.cells[..]);
+    mutable goal_state: TestGoalsArena;
+    let prop_truth: u32 = make_test_truth(@mutable goal_state, @mutable fixture.cells[..]);
     fixture.proposition_count = goal_state.count;
     fixture.dag[0u64] = make_leaf_dag_node(|verification|::PROOF_RULE_TRUTH_INTRO, prop_truth, 0u32);
 
@@ -1663,8 +1756,8 @@ public machine test_premise_free_redundant_certificate_suppression_when_recordin
     assert_true(!|goals|::should_use_premise_free_fast_path(true, false, 99u8));
 
     mutable fixture: ProofCertificateFixture = make_single_block_fixture();
-    mutable goal_state: |goals|::Goals;
-    let prop_truth: u32 = |goals|::truth_prop(@mutable goal_state, @mutable fixture.cells[..]);
+    mutable goal_state: TestGoalsArena;
+    let prop_truth: u32 = make_test_truth(@mutable goal_state, @mutable fixture.cells[..]);
     fixture.proposition_count = goal_state.count;
     fixture.dag[0u64] = make_leaf_dag_node(|verification|::PROOF_RULE_TRUTH_INTRO, prop_truth, 0u32);
     let digest: [u8; 32] = compute_fixture_seal_digest(@fixture, 0u32, 1u32, 1u32, prop_truth, 0u32, 0u32, 0u64, 1u32, 0u32);
@@ -1751,20 +1844,26 @@ public machine test_mode_a_dependency_reuse_across_rosters_pass1_pass2_and_fail_
     // and a strengthened/broken ensures twin:
     //   ensures left < right (NOT entailed by left <= middle && middle <= right -> MUST fail closed!).
     mutable fixture: ProofCertificateFixture = make_two_block_fixture();
-    mutable live_goals: |goals|::Goals;
-    let term_left: |translation|::Endpoint = bind_term(@mutable live_goals, @mutable fixture.cells[..], |substitution|::PARAMETER, 1u32, 64u32);
-    let term_middle: |translation|::Endpoint = bind_term(@mutable live_goals, @mutable fixture.cells[..], |substitution|::PARAMETER, 2u32, 64u32);
-    let term_right: |translation|::Endpoint = bind_term(@mutable live_goals, @mutable fixture.cells[..], |substitution|::PARAMETER, 3u32, 64u32);
-    let prop_le_left_middle: u32 = |goals|::relation(@mutable live_goals, @mutable fixture.cells[..], |fact_tables|::PROP_LESS_OR_EQUAL, term_left, term_middle);
-    let prop_le_middle_right: u32 = |goals|::relation(
+    mutable live_goals: TestGoalsArena;
+    let term_left: |translation|::Endpoint = bind_term(@mutable live_goals, @mutable fixture.cells[..], TEST_TERM_ORIGIN_PARAMETER, 1u32, 64u32);
+    let term_middle: |translation|::Endpoint = bind_term(@mutable live_goals, @mutable fixture.cells[..], TEST_TERM_ORIGIN_PARAMETER, 2u32, 64u32);
+    let term_right: |translation|::Endpoint = bind_term(@mutable live_goals, @mutable fixture.cells[..], TEST_TERM_ORIGIN_PARAMETER, 3u32, 64u32);
+    let prop_le_left_middle: u32 = make_test_relation(
+        @mutable live_goals,
+        @mutable fixture.cells[..],
+        |fact_tables|::PROP_LESS_OR_EQUAL,
+        term_left,
+        term_middle
+    );
+    let prop_le_middle_right: u32 = make_test_relation(
         @mutable live_goals,
         @mutable fixture.cells[..],
         |fact_tables|::PROP_LESS_OR_EQUAL,
         term_middle,
         term_right
     );
-    let prop_ensures_valid: u32 = |goals|::relation(@mutable live_goals, @mutable fixture.cells[..], |fact_tables|::PROP_LESS_OR_EQUAL, term_left, term_right);
-    let prop_ensures_broken: u32 = |goals|::relation(@mutable live_goals, @mutable fixture.cells[..], |fact_tables|::PROP_LESS_THAN, term_left, term_right);
+    let prop_ensures_valid: u32 = make_test_relation(@mutable live_goals, @mutable fixture.cells[..], |fact_tables|::PROP_LESS_OR_EQUAL, term_left, term_right);
+    let prop_ensures_broken: u32 = make_test_relation(@mutable live_goals, @mutable fixture.cells[..], |fact_tables|::PROP_LESS_THAN, term_left, term_right);
 
     fixture.proposition_count = live_goals.count;
     fixture.live_rows = [

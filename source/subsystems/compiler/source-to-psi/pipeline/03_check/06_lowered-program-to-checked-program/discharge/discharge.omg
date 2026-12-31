@@ -34,7 +34,6 @@ use {system}/virtual_memory/virtual_memory.omg;
 use assembly_checks.omg as asm_checks;
 use goals_symbolic.omg as goals;
 use ledger.omg;
-use loan_phase.omg;
 use machine.omg as mach;
 use preparation.omg as prep;
 use semantic_facts.omg as sem_facts;
@@ -85,7 +84,6 @@ public data SymbolicDischargeSession [linear] {
     asm_scratch: |asm_checks|::AssemblyCheckScratch;
     symbolic_scratch: |sym_scratch|::SymbolicCheckScratch;
     prepared: |prep|::MachinePreparedScratch;
-    loan_scratch: |loan_phase|::LoanPhaseScratch;
     prover_pool: |prover|::ProverScratchPool;
     verify_scratch: |verify|::BatchVerifyScratch;
     discharge_scratch: |goals|::DischargeScratch;
@@ -268,92 +266,112 @@ public machine symbolic_discharge_session_create(
                     SymbolicDischargeSessionCreateOutcome::Failed
                 },
                 |prep|::MachinePreparedScratchCreateOutcome::Ok { scratch as prepared } ->
-                    match |loan_phase|::loan_phase_scratch_create() {
-                        |loan_phase|::LoanPhaseScratchCreateOutcome::Failed -> {
+                    match |prover|::prover_pool_create() {
+                        |prover|::ProverScratchPoolCreateOutcome::Failed -> {
                             |prep|::machine_prepared_scratch_release(move prepared);
                             |sym_scratch|::symbolic_check_scratch_release(move symbolic_scratch);
                             SymbolicDischargeSessionCreateOutcome::Failed
                         },
-                        |loan_phase|::LoanPhaseScratchCreateOutcome::Ok { scratch as loan_scratch } ->
-                            match |prover|::prover_pool_create() {
-                                |prover|::ProverScratchPoolCreateOutcome::Failed -> {
-                                    |loan_phase|::loan_phase_scratch_release(move loan_scratch);
+                        |prover|::ProverScratchPoolCreateOutcome::Ok { pool as prover_pool } ->
+                            match |verify|::batch_verify_scratch_create() {
+                                |verify|::BatchVerifyScratchCreateOutcome::Failed -> {
+                                    |prover|::prover_pool_release(move prover_pool);
                                     |prep|::machine_prepared_scratch_release(move prepared);
                                     |sym_scratch|::symbolic_check_scratch_release(move symbolic_scratch);
                                     SymbolicDischargeSessionCreateOutcome::Failed
                                 },
-                                |prover|::ProverScratchPoolCreateOutcome::Ok { pool as prover_pool } ->
-                                    match |verify|::batch_verify_scratch_create() {
-                                        |verify|::BatchVerifyScratchCreateOutcome::Failed -> {
+                                |verify|::BatchVerifyScratchCreateOutcome::Ok { scratch as verify_scratch } ->
+                                    match |goals|::discharge_scratch_create() {
+                                        |goals|::DischargeScratchCreateOutcome::Failed -> {
+                                            |verify|::batch_verify_scratch_release(move verify_scratch);
                                             |prover|::prover_pool_release(move prover_pool);
-                                            |loan_phase|::loan_phase_scratch_release(move loan_scratch);
                                             |prep|::machine_prepared_scratch_release(move prepared);
                                             |sym_scratch|::symbolic_check_scratch_release(move symbolic_scratch);
                                             SymbolicDischargeSessionCreateOutcome::Failed
                                         },
-                                        |verify|::BatchVerifyScratchCreateOutcome::Ok { scratch as verify_scratch } ->
-                                            match |goals|::discharge_scratch_create() {
-                                                |goals|::DischargeScratchCreateOutcome::Failed -> {
+                                        |goals|::DischargeScratchCreateOutcome::Ok { scratch as discharge_scratch } ->
+                                            match |ledger|::symbolic_ledger_batch_create() {
+                                                |ledger|::SymbolicLedgerBatchCreateOutcome::Failed -> {
+                                                    |goals|::discharge_scratch_release(move discharge_scratch);
                                                     |verify|::batch_verify_scratch_release(move verify_scratch);
                                                     |prover|::prover_pool_release(move prover_pool);
-                                                    |loan_phase|::loan_phase_scratch_release(move loan_scratch);
                                                     |prep|::machine_prepared_scratch_release(move prepared);
                                                     |sym_scratch|::symbolic_check_scratch_release(move symbolic_scratch);
                                                     SymbolicDischargeSessionCreateOutcome::Failed
                                                 },
-                                                |goals|::DischargeScratchCreateOutcome::Ok { scratch as discharge_scratch } ->
-                                                    match |ledger|::symbolic_ledger_batch_create() {
-                                                        |ledger|::SymbolicLedgerBatchCreateOutcome::Failed -> {
+                                                |ledger|::SymbolicLedgerBatchCreateOutcome::Ok { batch as ledger_batch } ->
+                                                    match |sem_facts|::semantic_facts_buffer_create() {
+                                                        |sem_facts|::MachineSemanticFactsBufferCreateOutcome::Failed -> {
+                                                            |ledger|::symbolic_ledger_batch_release(move ledger_batch);
                                                             |goals|::discharge_scratch_release(move discharge_scratch);
                                                             |verify|::batch_verify_scratch_release(move verify_scratch);
                                                             |prover|::prover_pool_release(move prover_pool);
-                                                            |loan_phase|::loan_phase_scratch_release(move loan_scratch);
                                                             |prep|::machine_prepared_scratch_release(move prepared);
                                                             |sym_scratch|::symbolic_check_scratch_release(move symbolic_scratch);
                                                             SymbolicDischargeSessionCreateOutcome::Failed
                                                         },
-                                                        |ledger|::SymbolicLedgerBatchCreateOutcome::Ok { batch as ledger_batch } ->
-                                                            match |sem_facts|::semantic_facts_buffer_create() {
-                                                                |sem_facts|::MachineSemanticFactsBufferCreateOutcome::Failed -> {
+                                                        |sem_facts|::MachineSemanticFactsBufferCreateOutcome::Ok { buffer as semantic_facts } ->
+                                                            match |fx_ctrl|::fx_dyn_state_pool_create() {
+                                                                |fx_ctrl|::FxDynStatePoolCreateOutcome::Failed -> {
+                                                                    |sem_facts|::semantic_facts_buffer_release(move semantic_facts);
                                                                     |ledger|::symbolic_ledger_batch_release(move ledger_batch);
                                                                     |goals|::discharge_scratch_release(move discharge_scratch);
                                                                     |verify|::batch_verify_scratch_release(move verify_scratch);
                                                                     |prover|::prover_pool_release(move prover_pool);
-                                                                    |loan_phase|::loan_phase_scratch_release(move loan_scratch);
                                                                     |prep|::machine_prepared_scratch_release(move prepared);
                                                                     |sym_scratch|::symbolic_check_scratch_release(move symbolic_scratch);
                                                                     SymbolicDischargeSessionCreateOutcome::Failed
                                                                 },
-                                                                |sem_facts|::MachineSemanticFactsBufferCreateOutcome::Ok { buffer as semantic_facts } ->
-                                                                    match |fx_ctrl|::fx_dyn_state_pool_create() {
-                                                                        |fx_ctrl|::FxDynStatePoolCreateOutcome::Failed -> {
+                                                                |fx_ctrl|::FxDynStatePoolCreateOutcome::Ok { pool as fx_pool } ->
+                                                                    match |gs_reg|::gs_dynamic_scratch_create() {
+                                                                        |gs_reg|::GsDynamicScratchCreateOutcome::Failed -> {
+                                                                            |fx_ctrl|::fx_dyn_state_pool_release(move fx_pool);
                                                                             |sem_facts|::semantic_facts_buffer_release(move semantic_facts);
                                                                             |ledger|::symbolic_ledger_batch_release(move ledger_batch);
                                                                             |goals|::discharge_scratch_release(move discharge_scratch);
                                                                             |verify|::batch_verify_scratch_release(move verify_scratch);
                                                                             |prover|::prover_pool_release(move prover_pool);
-                                                                            |loan_phase|::loan_phase_scratch_release(move loan_scratch);
                                                                             |prep|::machine_prepared_scratch_release(move prepared);
                                                                             |sym_scratch|::symbolic_check_scratch_release(move symbolic_scratch);
                                                                             SymbolicDischargeSessionCreateOutcome::Failed
                                                                         },
-                                                                        |fx_ctrl|::FxDynStatePoolCreateOutcome::Ok { pool as fx_pool } ->
-                                                                            match |gs_reg|::gs_dynamic_scratch_create() {
-                                                                                |gs_reg|::GsDynamicScratchCreateOutcome::Failed -> {
+                                                                        |gs_reg|::GsDynamicScratchCreateOutcome::Ok { scratch as gs_scratch } ->
+                                                                            match alloc_global_scratch() {
+                                                                                SessionGlobalScratchOutcome::Failed -> {
+                                                                                    |gs_reg|::gs_dynamic_scratch_release(move gs_scratch);
                                                                                     |fx_ctrl|::fx_dyn_state_pool_release(move fx_pool);
                                                                                     |sem_facts|::semantic_facts_buffer_release(move semantic_facts);
                                                                                     |ledger|::symbolic_ledger_batch_release(move ledger_batch);
                                                                                     |goals|::discharge_scratch_release(move discharge_scratch);
                                                                                     |verify|::batch_verify_scratch_release(move verify_scratch);
                                                                                     |prover|::prover_pool_release(move prover_pool);
-                                                                                    |loan_phase|::loan_phase_scratch_release(move loan_scratch);
                                                                                     |prep|::machine_prepared_scratch_release(move prepared);
                                                                                     |sym_scratch|::symbolic_check_scratch_release(move symbolic_scratch);
                                                                                     SymbolicDischargeSessionCreateOutcome::Failed
                                                                                 },
-                                                                                |gs_reg|::GsDynamicScratchCreateOutcome::Ok { scratch as gs_scratch } ->
-                                                                                    match alloc_global_scratch() {
-                                                                                        SessionGlobalScratchOutcome::Failed -> {
+                                                                                SessionGlobalScratchOutcome::Ok { bufs as global_bufs } -> {
+                                                                                    let {
+                                                                                        discharged_rows,
+                                                                                        dfs_stack,
+                                                                                        call_graph_color,
+                                                                                        call_graph_offsets,
+                                                                                        call_graph_targets,
+                                                                                        call_graph_cursor,
+                                                                                        call_graph_stack_node,
+                                                                                        call_graph_stack_edge
+                                                                                    } = move global_bufs;
+                                                                                    match |sa|::symbolic_arena_create() {
+                                                                                        |sa|::SymbolicPropArenaCreateOutcome::Failed -> {
+                                                                                            release_global_scratch(SessionGlobalScratch {
+                                                                                                discharged_rows: move discharged_rows,
+                                                                                                dfs_stack: move dfs_stack,
+                                                                                                call_graph_color: move call_graph_color,
+                                                                                                call_graph_offsets: move call_graph_offsets,
+                                                                                                call_graph_targets: move call_graph_targets,
+                                                                                                call_graph_cursor: move call_graph_cursor,
+                                                                                                call_graph_stack_node: move call_graph_stack_node,
+                                                                                                call_graph_stack_edge: move call_graph_stack_edge
+                                                                                            });
                                                                                             |gs_reg|::gs_dynamic_scratch_release(move gs_scratch);
                                                                                             |fx_ctrl|::fx_dyn_state_pool_release(move fx_pool);
                                                                                             |sem_facts|::semantic_facts_buffer_release(move semantic_facts);
@@ -361,24 +379,14 @@ public machine symbolic_discharge_session_create(
                                                                                             |goals|::discharge_scratch_release(move discharge_scratch);
                                                                                             |verify|::batch_verify_scratch_release(move verify_scratch);
                                                                                             |prover|::prover_pool_release(move prover_pool);
-                                                                                            |loan_phase|::loan_phase_scratch_release(move loan_scratch);
                                                                                             |prep|::machine_prepared_scratch_release(move prepared);
                                                                                             |sym_scratch|::symbolic_check_scratch_release(move symbolic_scratch);
                                                                                             SymbolicDischargeSessionCreateOutcome::Failed
                                                                                         },
-                                                                                        SessionGlobalScratchOutcome::Ok { bufs as global_bufs } -> {
-                                                                                            let {
-                                                                                                discharged_rows,
-                                                                                                dfs_stack,
-                                                                                                call_graph_color,
-                                                                                                call_graph_offsets,
-                                                                                                call_graph_targets,
-                                                                                                call_graph_cursor,
-                                                                                                call_graph_stack_node,
-                                                                                                call_graph_stack_edge
-                                                                                            } = move global_bufs;
-                                                                                            match |sa|::symbolic_arena_create() {
-                                                                                                |sa|::SymbolicPropArenaCreateOutcome::Failed -> {
+                                                                                        |sa|::SymbolicPropArenaCreateOutcome::Ok { arena as work_arena } ->
+                                                                                            match |asm_checks|::assembly_check_scratch_create() {
+                                                                                                |asm_checks|::AssemblyCheckScratchCreateOutcome::Failed -> {
+                                                                                                    |sa|::symbolic_arena_release(move work_arena);
                                                                                                     release_global_scratch(SessionGlobalScratch {
                                                                                                         discharged_rows: move discharged_rows,
                                                                                                         dfs_stack: move dfs_stack,
@@ -396,77 +404,48 @@ public machine symbolic_discharge_session_create(
                                                                                                     |goals|::discharge_scratch_release(move discharge_scratch);
                                                                                                     |verify|::batch_verify_scratch_release(move verify_scratch);
                                                                                                     |prover|::prover_pool_release(move prover_pool);
-                                                                                                    |loan_phase|::loan_phase_scratch_release(move loan_scratch);
                                                                                                     |prep|::machine_prepared_scratch_release(move prepared);
                                                                                                     |sym_scratch|::symbolic_check_scratch_release(move symbolic_scratch);
                                                                                                     SymbolicDischargeSessionCreateOutcome::Failed
                                                                                                 },
-                                                                                                |sa|::SymbolicPropArenaCreateOutcome::Ok { arena as work_arena } ->
-                                                                                                    match |asm_checks|::assembly_check_scratch_create() {
-                                                                                                        |asm_checks|::AssemblyCheckScratchCreateOutcome::Failed -> {
-                                                                                                            |sa|::symbolic_arena_release(move work_arena);
-                                                                                                            release_global_scratch(SessionGlobalScratch {
-                                                                                                                discharged_rows: move discharged_rows,
-                                                                                                                dfs_stack: move dfs_stack,
-                                                                                                                call_graph_color: move call_graph_color,
-                                                                                                                call_graph_offsets: move call_graph_offsets,
-                                                                                                                call_graph_targets: move call_graph_targets,
-                                                                                                                call_graph_cursor: move call_graph_cursor,
-                                                                                                                call_graph_stack_node: move call_graph_stack_node,
-                                                                                                                call_graph_stack_edge: move call_graph_stack_edge
-                                                                                                            });
-                                                                                                            |gs_reg|::gs_dynamic_scratch_release(move gs_scratch);
-                                                                                                            |fx_ctrl|::fx_dyn_state_pool_release(move fx_pool);
-                                                                                                            |sem_facts|::semantic_facts_buffer_release(move semantic_facts);
-                                                                                                            |ledger|::symbolic_ledger_batch_release(move ledger_batch);
-                                                                                                            |goals|::discharge_scratch_release(move discharge_scratch);
-                                                                                                            |verify|::batch_verify_scratch_release(move verify_scratch);
-                                                                                                            |prover|::prover_pool_release(move prover_pool);
-                                                                                                            |loan_phase|::loan_phase_scratch_release(move loan_scratch);
-                                                                                                            |prep|::machine_prepared_scratch_release(move prepared);
-                                                                                                            |sym_scratch|::symbolic_check_scratch_release(move symbolic_scratch);
-                                                                                                            SymbolicDischargeSessionCreateOutcome::Failed
-                                                                                                        },
-                                                                                                        |asm_checks|::AssemblyCheckScratchCreateOutcome::Ok { scratch as asm_scratch } ->
-                                                                                                            SymbolicDischargeSessionCreateOutcome::Ok {
-                                                                                                                session: SymbolicDischargeSession {
-                                                                                                                    work_arena: move work_arena,
-                                                                                                                    asm_scratch: move asm_scratch,
-                                                                                                                    symbolic_scratch: move symbolic_scratch,
-                                                                                                                    prepared: move prepared,
-                                                                                                                    loan_scratch: move loan_scratch,
-                                                                                                                    prover_pool: move prover_pool,
-                                                                                                                    verify_scratch: move verify_scratch,
-                                                                                                                    discharge_scratch: move discharge_scratch,
-                                                                                                                    ledger_batch: move ledger_batch,
-                                                                                                                    semantic_facts: move semantic_facts,
-                                                                                                                    discharged_rows: move discharged_rows,
-                                                                                                                    dfs_stack: move dfs_stack,
-                                                                                                                    fx_pool: move fx_pool,
-                                                                                                                    gs_scratch: move gs_scratch,
-                                                                                                                    call_graph_color: move call_graph_color,
-                                                                                                                    call_graph_offsets: move call_graph_offsets,
-                                                                                                                    call_graph_targets: move call_graph_targets,
-                                                                                                                    call_graph_cursor: move call_graph_cursor,
-                                                                                                                    call_graph_stack_node: move call_graph_stack_node,
-                                                                                                                    call_graph_stack_edge: move call_graph_stack_edge,
-                                                                                                                    had_failure: false,
-                                                                                                                    primary_failure_machine: 0u64,
-                                                                                                                    primary_failure_reason: |s6_verdict|::REASON_VIOLATION,
-                                                                                                                    total_formations: 0u64,
-                                                                                                                    total_violations: 0u64,
-                                                                                                                    total_unproved: 0u64,
-                                                                                                                    total_unestablished: 0u64,
-                                                                                                                    total_conflicts: 0u64,
-                                                                                                                    total_exceeded: 0u64,
-                                                                                                                    total_trail_proved: 0u64,
-                                                                                                                    total_escalated_proved: 0u64
-                                                                                                                }
-                                                                                                            }
+                                                                                                |asm_checks|::AssemblyCheckScratchCreateOutcome::Ok { scratch as asm_scratch } ->
+                                                                                                    SymbolicDischargeSessionCreateOutcome::Ok {
+                                                                                                        session: SymbolicDischargeSession {
+                                                                                                            work_arena: move work_arena,
+                                                                                                            asm_scratch: move asm_scratch,
+                                                                                                            symbolic_scratch: move symbolic_scratch,
+                                                                                                            prepared: move prepared,
+                                                                                                            prover_pool: move prover_pool,
+                                                                                                            verify_scratch: move verify_scratch,
+                                                                                                            discharge_scratch: move discharge_scratch,
+                                                                                                            ledger_batch: move ledger_batch,
+                                                                                                            semantic_facts: move semantic_facts,
+                                                                                                            discharged_rows: move discharged_rows,
+                                                                                                            dfs_stack: move dfs_stack,
+                                                                                                            fx_pool: move fx_pool,
+                                                                                                            gs_scratch: move gs_scratch,
+                                                                                                            call_graph_color: move call_graph_color,
+                                                                                                            call_graph_offsets: move call_graph_offsets,
+                                                                                                            call_graph_targets: move call_graph_targets,
+                                                                                                            call_graph_cursor: move call_graph_cursor,
+                                                                                                            call_graph_stack_node: move call_graph_stack_node,
+                                                                                                            call_graph_stack_edge: move call_graph_stack_edge,
+                                                                                                            had_failure: false,
+                                                                                                            primary_failure_machine: 0u64,
+                                                                                                            primary_failure_reason: |s6_verdict|::REASON_VIOLATION,
+                                                                                                            total_formations: 0u64,
+                                                                                                            total_violations: 0u64,
+                                                                                                            total_unproved: 0u64,
+                                                                                                            total_unestablished: 0u64,
+                                                                                                            total_conflicts: 0u64,
+                                                                                                            total_exceeded: 0u64,
+                                                                                                            total_trail_proved: 0u64,
+                                                                                                            total_escalated_proved: 0u64
+                                                                                                        }
                                                                                                     }
                                                                                             }
-                                                                                        }
                                                                                     }
+                                                                                }
                                                                             }
                                                                     }
                                                             }
@@ -490,7 +469,6 @@ public machine symbolic_discharge_session_release(
         asm_scratch,
         symbolic_scratch,
         prepared,
-        loan_scratch,
         prover_pool,
         verify_scratch,
         discharge_scratch,
@@ -535,7 +513,6 @@ public machine symbolic_discharge_session_release(
     |goals|::discharge_scratch_release(move discharge_scratch);
     |verify|::batch_verify_scratch_release(move verify_scratch);
     |prover|::prover_pool_release(move prover_pool);
-    |loan_phase|::loan_phase_scratch_release(move loan_scratch);
     |prep|::machine_prepared_scratch_release(move prepared);
     |sym_scratch|::symbolic_check_scratch_release(move symbolic_scratch);
     |asm_checks|::assembly_check_scratch_release(move asm_scratch);
@@ -799,7 +776,6 @@ public machine check_wave_symbolic(
                     @mutable session.work_arena,
                     @mutable session.asm_scratch,
                     @mutable session.prepared,
-                    @mutable session.loan_scratch,
                     @mutable session.prover_pool,
                     @mutable session.verify_scratch,
                     @mutable session.discharge_scratch,
@@ -2403,7 +2379,6 @@ public machine diagnose_bodies_symbolic(
                     @mutable session.work_arena,
                     @mutable session.asm_scratch,
                     @mutable session.prepared,
-                    @mutable session.loan_scratch,
                     @mutable session.prover_pool,
                     @mutable session.verify_scratch,
                     @mutable session.discharge_scratch,

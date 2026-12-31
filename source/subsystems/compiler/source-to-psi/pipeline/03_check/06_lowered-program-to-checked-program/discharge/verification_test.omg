@@ -1,6 +1,5 @@
 use goals.omg;
 use knowledge_index.omg as knowledge;
-use substitution.omg as bindings;
 use verification.omg;
 use {compiler_foundation}/semantic-records/scalars/scalars.omg;
 use {lowered_program_names}/proofs/obligations.omg as lp_obl;
@@ -35,72 +34,97 @@ machine expect(
     }
 }
 
-public machine active_rows_only()
-    satisfies VerificationTests::run
-    crashes? Trap
-{
-    mutable cells: [|graph|::Cell; 10];
-    mutable rows: [|knowledge|::IndexedRow; 3];
-    mutable goals: |goals|::Goals;
-    mutable index: |knowledge|::SharedKnowledgeIndex;
-    let dominance_intervals: [|knowledge|::DominanceInterval; 3] = [
-        |knowledge|::DominanceInterval { start: 1, end: 6, .. },
-        |knowledge|::DominanceInterval { start: 2, end: 3, .. },
-        |knowledge|::DominanceInterval { start: 4, end: 5, .. }
-    ];
-    let point: |knowledge|::UsePoint = |knowledge|::UsePoint { block: 1, position: 7, .. };
-    let lower: |graph|::Endpoint = |bindings|::bind(@mutable goals, @mutable cells[..], |graph|::TermKey { origin: |bindings|::PARAMETER, root: 1,.. }, 64);
-    let middle: |graph|::Endpoint = |bindings|::bind(@mutable goals, @mutable cells[..], |graph|::TermKey { origin: |bindings|::PARAMETER, root: 2,.. }, 64);
-    let upper: |graph|::Endpoint = |bindings|::bind(@mutable goals, @mutable cells[..], |graph|::TermKey { origin: |bindings|::PARAMETER, root: 3,.. }, 64);
-    let other: |graph|::Endpoint = |bindings|::bind(@mutable goals, @mutable cells[..], |graph|::TermKey { origin: |bindings|::SSA, root: 1,.. }, 64);
-    let first: u32 = |goals|::relation(@mutable goals, @mutable cells[..], |tables|::PROP_EQUAL, lower, middle);
-    let second: u32 = |goals|::relation(@mutable goals, @mutable cells[..], |tables|::PROP_LESS_THAN, middle, upper);
-    let unrelated: u32 = |goals|::relation(@mutable goals, @mutable cells[..], |tables|::PROP_EQUAL, other, other);
-    let goal: u32 = |goals|::relation(@mutable goals, @mutable cells[..], |tables|::PROP_LESS_THAN, lower, upper);
-    |knowledge|::register(@mutable index, @mutable rows[..], |knowledge|::IndexedRow { prop: first,.. });
-    |knowledge|::register(@mutable index, @mutable rows[..], |knowledge|::IndexedRow { prop: second, block: 1, position: 7,.. });
-    |knowledge|::register(@mutable index, @mutable rows[..], |knowledge|::IndexedRow { prop: unrelated,.. });
-    expect(|verification|::verify(goals, @mutable cells[..], index, @rows[..], point, @dominance_intervals[..], goal));
-    expect(!cells[6].premise);
-    rows[1].position = 8;
-    expect(!|verification|::verify(goals, @mutable cells[..], index, @rows[..], point, @dominance_intervals[..], goal));
-    rows[1].block = 2;
-    expect(!|verification|::verify(goals, @mutable cells[..], index, @rows[..], point, @dominance_intervals[..], goal));
-    rows[1].block = 0;
-    rows[1].flags = |knowledge|::ROW_INCOMPLETE;
-    expect(!|verification|::verify(goals, @mutable cells[..], index, @rows[..], point, @dominance_intervals[..], goal));
-    rows[1].flags = 0;
-    rows[1].prop = 9;
-    expect(!|verification|::verify(goals, @mutable cells[..], index, @rows[..], point, @dominance_intervals[..], goal));
+const TEST_ORIGIN_SSA: u8 = 1u8;
+const TEST_ORIGIN_PARAMETER: u8 = 2u8;
+
+data TestCellArena [copy] {
+    count: u32;
 }
 
-machine extent(
-    state: @mutable |goals|::Goals,
+data TestRowList [copy] {
+    count: u32;
+}
+
+machine test_append_cell(
+    arena: @mutable TestCellArena,
     cells: @mutable [|graph|::Cell],
-    version: u32,
-    position: u32
+    node: |graph|::Node
+) -> u32 {
+    let entry_id: u32 = arena.count;
+    let slot: u64 = entry_id as u64;
+    let outcome: u32 = match slot >= cells.length || entry_id == |graph|::INVALID {
+        true -> |graph|::INVALID,
+        false -> {
+            cells[slot] = |graph|::Cell { node: node, .. };
+            arena.count = entry_id + 1u32;
+            entry_id
+        }
+    };
+    outcome
+}
+
+machine test_bind_term(
+    arena: @mutable TestCellArena,
+    cells: @mutable [|graph|::Cell],
+    origin: u8,
+    root: u32,
+    width: u32
 ) -> |graph|::Endpoint {
-    let root: |graph|::Endpoint = |bindings|::bind(state, cells, |graph|::TermKey { origin: |bindings|::SSA, root: 4, version: version,.. }, 64);
-    let field: |graph|::Endpoint = |bindings|::bind(state, cells, |graph|::TermKey { origin: |bindings|::FIELD, root: root.subject, field: position,.. }, 64);
-    |bindings|::bind(state, cells, |graph|::TermKey { origin: |bindings|::EXTENT, root: field.subject,.. }, 64)
+    |graph|::point(test_append_cell(
+        arena,
+        cells,
+        |graph|::Node {
+            kind: |graph|::TERM,
+            key: |graph|::TermKey { origin: origin, root: root, .. },
+            width: width,
+            ..
+        }
+    ))
 }
 
-public machine projection_substitution()
-    satisfies VerificationTests::run
-    crashes? Trap
-{
-    mutable cells: [|graph|::Cell; 8];
-    mutable state: |goals|::Goals;
-    let initial: |graph|::Endpoint = extent(@mutable state, @mutable cells[..], 1, 1);
-    expect(initial.subject == extent(@mutable state, @mutable cells[..], 1, 1).subject);
-    expect(initial.subject != extent(@mutable state, @mutable cells[..], 1, 2).subject);
-    expect(initial.subject != extent(@mutable state, @mutable cells[..], 2, 1).subject);
-    expect(!state.failed);
-    expect(extent(@mutable state, @mutable cells[..], 3, 1).subject == |graph|::INVALID);
-    expect(state.failed);
+machine test_relation(
+    arena: @mutable TestCellArena,
+    cells: @mutable [|graph|::Cell],
+    kind: u64,
+    left: |graph|::Endpoint,
+    right: |graph|::Endpoint
+) -> u32 {
+    test_append_cell(arena, cells, |graph|::Node { kind: kind, left: left, right: right,.. })
 }
 
-public machine test_trivial_and_direct_fast_discharge_and_goal_shards()
+machine test_compound(
+    arena: @mutable TestCellArena,
+    cells: @mutable [|graph|::Cell],
+    kind: u64,
+    left: u32,
+    right: u32
+) -> u32 {
+    test_append_cell(arena, cells, |graph|::Node { kind: kind, left: |graph|::point(left), right: |graph|::point(right),.. })
+}
+
+machine test_falsehood_prop(
+    arena: @mutable TestCellArena,
+    cells: @mutable [|graph|::Cell]
+) -> u32 {
+    test_append_cell(arena, cells, |graph|::Node { kind: |tables|::PROP_FALSEHOOD,.. })
+}
+
+machine test_register_row(
+    list: @mutable TestRowList,
+    rows: @mutable [|knowledge|::IndexedRow],
+    row: |knowledge|::IndexedRow
+) {
+    let slot: u64 = list.count as u64;
+    match list.count < 4294967295u32 && slot < rows.length {
+        true -> {
+            rows[slot] = row;
+            list.count = list.count + 1u32;
+        },
+        false -> {}
+    };
+}
+
+public machine test_goal_shards_pending_arrival_and_bad_rows()
     satisfies VerificationTests::run
     crashes? Trap
 {
@@ -116,35 +140,17 @@ public machine test_trivial_and_direct_fast_discharge_and_goal_shards()
     let discarded_pub: |goals|::PendingArrivalPublication = |goals|::pending_arrival_commit(open_pub, false);
     expect(!|goals|::pending_arrival_is_published(discarded_pub) && discarded_pub.discarded);
 
-    // Reflexive and shifted goals discharge in O(1); invalid rows still fail closed!
-    mutable cells: [|graph|::Cell; 8];
+    // Malformed TERM row in indexed rows is detected by `has_bad_indexed_rows`.
+    mutable cells: [|graph|::Cell; 4];
     mutable rows: [|knowledge|::IndexedRow; 2];
-    mutable goal_state: |goals|::Goals;
-    mutable index: |knowledge|::SharedKnowledgeIndex;
-    let doms: [|knowledge|::DominanceInterval; 1] = [|knowledge|::DominanceInterval { start: 0u64, end: 1u64,.. }];
-    let point: |knowledge|::UsePoint = |knowledge|::UsePoint { block: 0u32, position: 0u32, .. };
-    let subject: |graph|::Endpoint = |bindings|::bind(
-        @mutable goal_state,
-        @mutable cells[..],
-        |graph|::TermKey { origin: |bindings|::PARAMETER, root: 1u32, .. },
-        64u32
-    );
-    let refl_eq: u32 = |goals|::relation(@mutable goal_state, @mutable cells[..], |tables|::PROP_EQUAL, subject, subject);
-    let refl_lt: u32 = |goals|::relation(@mutable goal_state, @mutable cells[..], |tables|::PROP_LESS_THAN, subject, subject);
-    let shifted_lt: u32 = |goals|::relation(@mutable goal_state, @mutable cells[..], |tables|::PROP_LESS_THAN, subject, |graph|::shift(subject, 1i64, false));
-
-    expect(|verification|::verify(goal_state, @mutable cells[..], index, @rows[..], point, @doms[..], refl_eq));
-    expect(|verification|::verify(goal_state, @mutable cells[..], index, @rows[..], point, @doms[..], shifted_lt));
-    expect(!|verification|::verify(goal_state, @mutable cells[..], index, @rows[..], point, @doms[..], refl_lt));
-
-    // Negative twin: a malformed TERM row still makes `verify` fail closed even for reflexive goals.
-    |knowledge|::register(@mutable index, @mutable rows[..], |knowledge|::IndexedRow { prop: subject.subject,.. });
-    let used_rows: u64 = index.count as u64;
-    match used_rows <= 2u64 {
-        true -> expect(|knowledge|::has_bad_indexed_rows(@cells[..], @rows[..], used_rows)),
-        false -> expect(false)
-    };
-    expect(!|verification|::verify(goal_state, @mutable cells[..], index, @rows[..], point, @doms[..], refl_eq));
+    mutable arena: TestCellArena;
+    mutable row_list: TestRowList;
+    let subject: |graph|::Endpoint = test_bind_term(@mutable arena, @mutable cells[..], TEST_ORIGIN_PARAMETER, 1u32, 64u32);
+    let refl_eq: u32 = test_relation(@mutable arena, @mutable cells[..], |tables|::PROP_EQUAL, subject, subject);
+    test_register_row(@mutable row_list, @mutable rows[..], |knowledge|::IndexedRow { prop: refl_eq,.. });
+    expect(!|knowledge|::has_bad_indexed_rows(@cells[..], @rows[..], 1u64));
+    test_register_row(@mutable row_list, @mutable rows[..], |knowledge|::IndexedRow { prop: subject.subject,.. });
+    expect(|knowledge|::has_bad_indexed_rows(@cells[..], @rows[..], 2u64));
 }
 
 public machine test_proof_dag_value_equality_transport_translation_and_pass2_grafting_twins()
@@ -159,23 +165,23 @@ public machine test_proof_dag_value_equality_transport_translation_and_pass2_gra
     // 1. Kernel verification of `PROOF_RULE_VALUE_EQUALITY_TRANSPORT`,
     //    `PROOF_RULE_ORDER_TRANSLATION`, and `PROOF_RULE_IMPLICATION_INTRO`.
     mutable cells: [|graph|::Cell; 32];
-    mutable g: |goals|::Goals;
+    mutable g: TestCellArena;
     mutable rows: [|knowledge|::IndexedRow; 8];
-    mutable idx: |knowledge|::SharedKnowledgeIndex;
-    let a: |graph|::Endpoint = |bindings|::bind(@mutable g, @mutable cells[..], |graph|::TermKey { origin: |bindings|::PARAMETER, root: 1u32,.. }, 64u32);
-    let b: |graph|::Endpoint = |bindings|::bind(@mutable g, @mutable cells[..], |graph|::TermKey { origin: |bindings|::PARAMETER, root: 2u32,.. }, 64u32);
-    let c: |graph|::Endpoint = |bindings|::bind(@mutable g, @mutable cells[..], |graph|::TermKey { origin: |bindings|::PARAMETER, root: 3u32,.. }, 64u32);
+    mutable idx: TestRowList;
+    let a: |graph|::Endpoint = test_bind_term(@mutable g, @mutable cells[..], TEST_ORIGIN_PARAMETER, 1u32, 64u32);
+    let b: |graph|::Endpoint = test_bind_term(@mutable g, @mutable cells[..], TEST_ORIGIN_PARAMETER, 2u32, 64u32);
+    let c: |graph|::Endpoint = test_bind_term(@mutable g, @mutable cells[..], TEST_ORIGIN_PARAMETER, 3u32, 64u32);
     // Live: `b + 2 <= c` (row 0) and `b == a + 1` (row 1) -> `a + 3 <= c` (transport) -> `a + 1 <= c` (translation)!
-    let p_base: u32 = |goals|::relation(@mutable g, @mutable cells[..], |tables|::PROP_MATH_LESS_OR_EQUAL, |graph|::shift(b, 2i64, false), c);
-    let p_eq: u32 = |goals|::relation(@mutable g, @mutable cells[..], |tables|::PROP_EQUAL, b, |graph|::shift(a, 1i64, false));
-    let p_trans: u32 = |goals|::relation(@mutable g, @mutable cells[..], |tables|::PROP_MATH_LESS_OR_EQUAL, |graph|::shift(a, 3i64, false), c);
-    let p_weak: u32 = |goals|::relation(@mutable g, @mutable cells[..], |tables|::PROP_MATH_LESS_OR_EQUAL, |graph|::shift(a, 1i64, false), c);
-    let p_too_strong: u32 = |goals|::relation(@mutable g, @mutable cells[..], |tables|::PROP_MATH_LESS_OR_EQUAL, |graph|::shift(a, 4i64, false), c);
-    let p_false: u32 = |goals|::falsehood_prop(@mutable g, @mutable cells[..]);
-    let p_vac_imp: u32 = |goals|::compound(@mutable g, @mutable cells[..], |tables|::PROP_IMPLICATION, p_false, p_too_strong);
-    let p_bad_imp: u32 = |goals|::compound(@mutable g, @mutable cells[..], |tables|::PROP_IMPLICATION, p_weak, p_too_strong);
-    |knowledge|::register(@mutable idx, @mutable rows[..], |knowledge|::IndexedRow { prop: p_base,.. });
-    |knowledge|::register(@mutable idx, @mutable rows[..], |knowledge|::IndexedRow { prop: p_eq,.. });
+    let p_base: u32 = test_relation(@mutable g, @mutable cells[..], |tables|::PROP_MATH_LESS_OR_EQUAL, |graph|::shift(b, 2i64, false), c);
+    let p_eq: u32 = test_relation(@mutable g, @mutable cells[..], |tables|::PROP_EQUAL, b, |graph|::shift(a, 1i64, false));
+    let p_trans: u32 = test_relation(@mutable g, @mutable cells[..], |tables|::PROP_MATH_LESS_OR_EQUAL, |graph|::shift(a, 3i64, false), c);
+    let p_weak: u32 = test_relation(@mutable g, @mutable cells[..], |tables|::PROP_MATH_LESS_OR_EQUAL, |graph|::shift(a, 1i64, false), c);
+    let p_too_strong: u32 = test_relation(@mutable g, @mutable cells[..], |tables|::PROP_MATH_LESS_OR_EQUAL, |graph|::shift(a, 4i64, false), c);
+    let p_false: u32 = test_falsehood_prop(@mutable g, @mutable cells[..]);
+    let p_vac_imp: u32 = test_compound(@mutable g, @mutable cells[..], |tables|::PROP_IMPLICATION, p_false, p_too_strong);
+    let p_bad_imp: u32 = test_compound(@mutable g, @mutable cells[..], |tables|::PROP_IMPLICATION, p_weak, p_too_strong);
+    test_register_row(@mutable idx, @mutable rows[..], |knowledge|::IndexedRow { prop: p_base,.. });
+    test_register_row(@mutable idx, @mutable rows[..], |knowledge|::IndexedRow { prop: p_eq,.. });
 
     mutable dag: [|verification|::ProofDagNode; 5];
     dag[0u64] = |verification|::ProofDagNode {
@@ -319,49 +325,24 @@ public machine test_proof_dag_value_equality_transport_translation_and_pass2_gra
     //    Pass 1 cert assumes `a <= c`, Pass 2 live rows have `a_opt <= c` + `a == a_opt`.
     //    `graft_live_subproofs` synthesizes `[live(a_opt <= c), live(a == a_opt), VALUE_EQUALITY_TRANSPORT(a <= c)]`!
     mutable cert_cells: [|graph|::Cell; 16];
-    mutable cert_g: |goals|::Goals;
-    let ca: |graph|::Endpoint = |bindings|::bind(
-        @mutable cert_g,
-        @mutable cert_cells[..],
-        |graph|::TermKey { origin: |bindings|::PARAMETER, root: 10u32, .. },
-        64u32
-    );
-    let cc: |graph|::Endpoint = |bindings|::bind(
-        @mutable cert_g,
-        @mutable cert_cells[..],
-        |graph|::TermKey { origin: |bindings|::PARAMETER, root: 12u32, .. },
-        64u32
-    );
-    let cert_goal: u32 = |goals|::relation(@mutable cert_g, @mutable cert_cells[..], |tables|::PROP_LESS_OR_EQUAL, ca, cc);
+    mutable cert_g: TestCellArena;
+    let ca: |graph|::Endpoint = test_bind_term(@mutable cert_g, @mutable cert_cells[..], TEST_ORIGIN_PARAMETER, 10u32, 64u32);
+    let cc: |graph|::Endpoint = test_bind_term(@mutable cert_g, @mutable cert_cells[..], TEST_ORIGIN_PARAMETER, 12u32, 64u32);
+    let cert_goal: u32 = test_relation(@mutable cert_g, @mutable cert_cells[..], |tables|::PROP_LESS_OR_EQUAL, ca, cc);
     let in_dag: [|verification|::ProofDagNode; 1] = [|verification|::ProofDagNode { rule: |verification|::PROOF_RULE_ASSUMPTION, conclusion_prop: cert_goal, child_a: |graph|::INVALID, child_b: |graph|::INVALID, hypothesis_slot: 0u32 }];
 
     mutable live_cells: [|graph|::Cell; 16];
-    mutable live_g: |goals|::Goals;
+    mutable live_g: TestCellArena;
     mutable live_rows: [|knowledge|::IndexedRow; 4];
-    mutable live_idx: |knowledge|::SharedKnowledgeIndex;
-    let la: |graph|::Endpoint = |bindings|::bind(
-        @mutable live_g,
-        @mutable live_cells[..],
-        |graph|::TermKey { origin: |bindings|::PARAMETER, root: 10u32, .. },
-        64u32
-    );
-    let la_opt: |graph|::Endpoint = |bindings|::bind(
-        @mutable live_g,
-        @mutable live_cells[..],
-        |graph|::TermKey { origin: |bindings|::SSA, root: 11u32, .. },
-        64u32
-    );
-    let lc: |graph|::Endpoint = |bindings|::bind(
-        @mutable live_g,
-        @mutable live_cells[..],
-        |graph|::TermKey { origin: |bindings|::PARAMETER, root: 12u32, .. },
-        64u32
-    );
-    let live_eq: u32 = |goals|::relation(@mutable live_g, @mutable live_cells[..], |tables|::PROP_EQUAL, la, la_opt);
-    let live_rel: u32 = |goals|::relation(@mutable live_g, @mutable live_cells[..], |tables|::PROP_LESS_OR_EQUAL, la_opt, lc);
-    let live_goal: u32 = |goals|::relation(@mutable live_g, @mutable live_cells[..], |tables|::PROP_LESS_OR_EQUAL, la, lc);
-    |knowledge|::register(@mutable live_idx, @mutable live_rows[..], |knowledge|::IndexedRow { prop: live_eq,.. });
-    |knowledge|::register(@mutable live_idx, @mutable live_rows[..], |knowledge|::IndexedRow { prop: live_rel,.. });
+    mutable live_idx: TestRowList;
+    let la: |graph|::Endpoint = test_bind_term(@mutable live_g, @mutable live_cells[..], TEST_ORIGIN_PARAMETER, 10u32, 64u32);
+    let la_opt: |graph|::Endpoint = test_bind_term(@mutable live_g, @mutable live_cells[..], TEST_ORIGIN_SSA, 11u32, 64u32);
+    let lc: |graph|::Endpoint = test_bind_term(@mutable live_g, @mutable live_cells[..], TEST_ORIGIN_PARAMETER, 12u32, 64u32);
+    let live_eq: u32 = test_relation(@mutable live_g, @mutable live_cells[..], |tables|::PROP_EQUAL, la, la_opt);
+    let live_rel: u32 = test_relation(@mutable live_g, @mutable live_cells[..], |tables|::PROP_LESS_OR_EQUAL, la_opt, lc);
+    let live_goal: u32 = test_relation(@mutable live_g, @mutable live_cells[..], |tables|::PROP_LESS_OR_EQUAL, la, lc);
+    test_register_row(@mutable live_idx, @mutable live_rows[..], |knowledge|::IndexedRow { prop: live_eq,.. });
+    test_register_row(@mutable live_idx, @mutable live_rows[..], |knowledge|::IndexedRow { prop: live_rel,.. });
 
     mutable out_cells: [|graph|::Cell; 32];
     mutable out_prop_count: u32 = 0u32;
