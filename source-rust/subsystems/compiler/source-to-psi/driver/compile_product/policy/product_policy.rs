@@ -57,14 +57,34 @@ pub(in super::super) fn admit_product_policy_from_side_tables(
         services.resolved,
         services.files,
     );
-    let declarations = super::declarations::admit_from_side_tables(
+    if let (Some(root_pkg), Some(owner_pkg)) = (supplier_package, request.activation_owner)
+        && root_pkg != owner_pkg
+        && let Some(event) = request.executed.iter().find(|event| {
+            event.request.operation
+                == crate::declaration_selection::BuildOperation::WireCompatibilityRequest
+        })
+    {
+        return Err(vec![
+            Diagnostic::error(
+                "wire compatibility demands may only be registered by the root Build, not a non-root dependency",
+            )
+            .with_refusal_kind(DriverRefusalKind::BuildRequestAuthorInvalid)
+            .with_source_span(event.request.source_span),
+        ]);
+    }
+    let root_package = supplier_package.or(request.activation_owner);
+    let declarations = super::declarations::admit_from_side_tables_for_root(
         syntax,
         dense_index,
         resolved,
         sources,
         activation,
+        root_package,
         request.declared,
         request.executed,
+    )?;
+    super::declarations::wire_compatibility::enforce_wire_compatibility_demands(
+        &declarations.wire_compatibility,
     )?;
     let representations = collect_opaque_representations_from_side_tables(
         syntax,

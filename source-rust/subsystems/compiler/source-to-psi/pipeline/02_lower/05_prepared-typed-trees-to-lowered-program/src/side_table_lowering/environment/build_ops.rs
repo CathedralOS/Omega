@@ -285,7 +285,8 @@ pub(super) fn try_lower_designated_build_statement(
         | BuildCall::ExportNative
         | BuildCall::AwaitProvider
         | BuildCall::ExportProvider
-        | BuildCall::ExportMathematics => {
+        | BuildCall::ExportMathematics
+        | BuildCall::RequireWireCompatibility => {
             let operation = operation.selection().expect("targeted Build selection");
             let expression =
                 lower_targeted_selection(lowerer, expression_handle, call, operation, &arguments)?;
@@ -293,20 +294,6 @@ pub(super) fn try_lower_designated_build_statement(
                 expression,
                 discards_result: true,
             });
-            lowerer.collected_calls.push(SideTableCallSite {
-                machine: lowerer.machine_id,
-                path: std::sync::Arc::from(format!("Build::{operation_name}")),
-                span: call_span,
-            });
-        }
-        BuildCall::RequireWireCompatibility => {
-            let Some(&builder_arg) = arguments.first() else {
-                return Err(Unserved::Call(
-                    "designated Build::* operation requires a builder argument",
-                )
-                .at_machine(lowerer.machine_id));
-            };
-            let _ = lowerer.selection_receiver(builder_arg)?;
             lowerer.collected_calls.push(SideTableCallSite {
                 machine: lowerer.machine_id,
                 path: std::sync::Arc::from(format!("Build::{operation_name}")),
@@ -1726,7 +1713,8 @@ fn lower_targeted_selection(
             | BuildOperation::ServiceExclusion
             | BuildOperation::ServiceAudit
             | BuildOperation::BoundaryAcceptance
-            | BuildOperation::MathematicsExport,
+            | BuildOperation::MathematicsExport
+            | BuildOperation::WireCompatibilityRequest,
             None,
             [],
         ) => (Selection::Select, None, None),
@@ -1922,4 +1910,22 @@ fn lower_targeted_selection(
     let mut expression = make_boundary_call(commit, inputs, result, designated, origin);
     crate::lower::operational::retain(&mut expression, call.operational_acknowledgement, true);
     Ok(expression)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn require_wire_compatibility_maps_to_targeted_selection_protocol() {
+        let operation = BuildCall::RequireWireCompatibility
+            .selection()
+            .expect("Build::require_wire_compatibility must map to a targeted BuildOperation");
+        assert_eq!(operation, BuildOperation::WireCompatibilityRequest);
+        // Spec requires 4 nominal operands (Edge, Lineage, Local, Peer) + at least 1 fact.
+        assert!(!operation.product_operand_count_valid(0));
+        assert!(!operation.product_operand_count_valid(4));
+        assert!(operation.product_operand_count_valid(5));
+        assert!(operation.product_operand_count_valid(9));
+    }
 }

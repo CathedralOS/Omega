@@ -187,19 +187,32 @@ public machine test_wire_compat_opaque_repr_and_artifacts()
     satisfies BuildPlanningProductTests::run
     crashes? Trap
 {
-    // 1. Wire compatibility
+    // 1. Directional wire compatibility (Edge, Lineage, Local, Peer, 5-fact bitmask)
     let demand: |checked_product|::WireCompatibilityDemand = |checked_product|::WireCompatibilityDemand {
-        schema_id: 10u64,
-        subject_hash: 20u64,
-        min_major: 2u32,
-        max_major: 3u32,
-        require_exact_layout: true
+        edge_symbol: 10u64,
+        lineage_symbol: 20u64,
+        local_symbol: 30u64,
+        peer_symbol: 40u64,
+        demanded_facts_mask: |checked_product|::FACT_READABLE | |checked_product|::FACT_PRESERVE_UNKNOWN | |checked_product|::FACT_COMPLETE_MIGRATION
     };
-    require_true(|checked_product|::check_wire_compatibility(demand, 10u64, 20u64, 2u32, true) == |checked_product|::WIRE_COMPAT_OK);
-    require_true(|checked_product|::check_wire_compatibility(demand, 11u64, 20u64, 2u32, true) == |checked_product|::WIRE_COMPAT_ERR_SCHEMA_MISMATCH);
-    require_true(|checked_product|::check_wire_compatibility(demand, 10u64, 21u64, 2u32, true) == |checked_product|::WIRE_COMPAT_ERR_SUBJECT_MISMATCH);
-    require_true(|checked_product|::check_wire_compatibility(demand, 10u64, 20u64, 4u32, true) == |checked_product|::WIRE_COMPAT_ERR_VERSION_OUT_OF_RANGE);
-    require_true(|checked_product|::check_wire_compatibility(demand, 10u64, 20u64, 2u32, false) == |checked_product|::WIRE_COMPAT_ERR_LAYOUT_MISMATCH);
+    let all_five: u8 = |checked_product|::FACT_READABLE | |checked_product|::FACT_WRITABLE | |checked_product|::FACT_PRESERVE_UNKNOWN | |checked_product|::FACT_CANONICAL | |checked_product|::FACT_COMPLETE_MIGRATION;
+    require_true(all_five == |checked_product|::FACT_ALL_KNOWN);
+    require_true(|checked_product|::check_wire_compatibility(demand, demand.demanded_facts_mask) == |checked_product|::WIRE_COMPAT_OK);
+    require_true(|checked_product|::check_wire_compatibility(demand, all_five) == |checked_product|::WIRE_COMPAT_OK);
+    // Missing any demanded fact fails closed; omitted facts cannot fail.
+    require_true(|checked_product|::check_wire_compatibility(demand, |checked_product|::FACT_READABLE | |checked_product|::FACT_WRITABLE) == |checked_product|::WIRE_COMPAT_ERR_UNMET_DEMAND);
+
+    mutable missing_operand: |checked_product|::WireCompatibilityDemand = demand;
+    missing_operand.peer_symbol = 0u64;
+    require_true(|checked_product|::check_wire_compatibility(missing_operand, all_five) == |checked_product|::WIRE_COMPAT_ERR_INVALID_OPERANDS);
+
+    mutable empty_mask: |checked_product|::WireCompatibilityDemand = demand;
+    empty_mask.demanded_facts_mask = 0u8;
+    require_true(|checked_product|::check_wire_compatibility(empty_mask, all_five) == |checked_product|::WIRE_COMPAT_ERR_INVALID_FACT_MASK);
+
+    mutable unknown_mask: |checked_product|::WireCompatibilityDemand = demand;
+    unknown_mask.demanded_facts_mask = 64u8;
+    require_true(|checked_product|::check_wire_compatibility(unknown_mask, all_five) == |checked_product|::WIRE_COMPAT_ERR_INVALID_FACT_MASK);
 
     // 2. Opaque representation selection
     let ok_sel: [|checked_product|::OpaqueRepresentationSelection; 1] = [|checked_product|::OpaqueRepresentationSelection { opaque_decl_id: 1u64, conformance_id: 2u64, carrier_id: 3u64, target_profile: |catalog|::PROFILE_MACOS_ARM64, activation_id: 7u64, is_compiler_owned_trait: true, lifecycle_role: |checked_product|::LIFECYCLE_INERT, carrier_has_cleanup: false, opaque_is_copyable: true, carrier_is_copyable: true, source_site_id: 99u32 }];

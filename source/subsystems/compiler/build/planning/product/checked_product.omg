@@ -454,13 +454,13 @@ public machine checked_product_for_target(
     rows: @[CheckedDeploymentRow],
     target: u8
 ) -> TargetQueryOutcome {
-    let outcome: TargetQueryOutcome = match
-    state.deployment_count <= rows.length {
+    let outcome: TargetQueryOutcome = match state.deployment_count <= rows.length {
         false -> TargetQueryOutcome {
-            status: CHECKED_ERR_DEPLOYMENT_NOT_SELECTED,
-            advisory_count: 0u64,
-            error_count: 0u64
-        }, true -> {
+                status: CHECKED_ERR_DEPLOYMENT_NOT_SELECTED,
+                advisory_count: 0u64,
+                error_count: 0u64
+            },
+        true -> {
             let found: u64 = find_deployment_index(rows, state.deployment_count, target, 0u64);
             match found < state.deployment_count {
                 false -> TargetQueryOutcome {
@@ -494,8 +494,7 @@ public machine checked_product_for_target(
                 }
             }
         }
-    }
-    ;
+    };
     outcome
 }
 
@@ -506,13 +505,13 @@ public machine checked_product_outgoing_operations_program(
     rows: @[CheckedDeploymentRow],
     target: u8
 ) -> ProgramQueryOutcome {
-    let outcome: ProgramQueryOutcome = match
-    state.deployment_count <= rows.length {
+    let outcome: ProgramQueryOutcome = match state.deployment_count <= rows.length {
         false -> ProgramQueryOutcome {
-            status: CHECKED_ERR_DEPLOYMENT_NOT_SELECTED,
-            program_id: 0u64,
-            error_count: 0u64
-        }, true -> {
+                status: CHECKED_ERR_DEPLOYMENT_NOT_SELECTED,
+                program_id: 0u64,
+                error_count: 0u64
+            },
+        true -> {
             let found: u64 = find_deployment_index(rows, state.deployment_count, target, 0u64);
             match found < state.deployment_count {
                 false -> ProgramQueryOutcome {
@@ -554,8 +553,7 @@ public machine checked_product_outgoing_operations_program(
                 }
             }
         }
-    }
-    ;
+    };
     outcome
 }
 
@@ -582,11 +580,17 @@ public machine checked_product_into_native_program(
 // (`Build::require_artifact` / `Build::artifact_only`).
 // ---------------------------------------------------------------------------
 
+public const FACT_READABLE: u8 = 1u8;
+public const FACT_WRITABLE: u8 = 2u8;
+public const FACT_PRESERVE_UNKNOWN: u8 = 4u8;
+public const FACT_CANONICAL: u8 = 8u8;
+public const FACT_COMPLETE_MIGRATION: u8 = 16u8;
+public const FACT_ALL_KNOWN: u8 = 31u8;
+
 public const WIRE_COMPAT_OK: u8 = 0u8;
-public const WIRE_COMPAT_ERR_SCHEMA_MISMATCH: u8 = 1u8;
-public const WIRE_COMPAT_ERR_SUBJECT_MISMATCH: u8 = 2u8;
-public const WIRE_COMPAT_ERR_VERSION_OUT_OF_RANGE: u8 = 3u8;
-public const WIRE_COMPAT_ERR_LAYOUT_MISMATCH: u8 = 4u8;
+public const WIRE_COMPAT_ERR_INVALID_OPERANDS: u8 = 1u8;
+public const WIRE_COMPAT_ERR_INVALID_FACT_MASK: u8 = 2u8;
+public const WIRE_COMPAT_ERR_UNMET_DEMAND: u8 = 3u8;
 
 public const LIFECYCLE_INERT: u8 = 0u8;
 public const LIFECYCLE_CLEANUP_OWNING: u8 = 1u8;
@@ -619,11 +623,11 @@ public const ARTIFACT_ERR_ONLY_NEEDS_COMPLETED_ARTIFACT: u8 = 8u8;
 public const ARTIFACT_ERR_ONLY_PENDING_OR_FAILED: u8 = 9u8;
 
 public data WireCompatibilityDemand [copy] {
-    schema_id: u64;
-    subject_hash: u64;
-    min_major: u32;
-    max_major: u32;
-    require_exact_layout: bool8;
+    edge_symbol: u64;
+    lineage_symbol: u64;
+    local_symbol: u64;
+    peer_symbol: u64;
+    demanded_facts_mask: u8;
 }
 
 public data OpaqueRepresentationSelection [copy] {
@@ -654,26 +658,19 @@ public data RequiredArtifactRow [copy] {
 
 public machine check_wire_compatibility(
     demand: WireCompatibilityDemand,
-    candidate_schema_id: u64,
-    candidate_subject_hash: u64,
-    candidate_major: u32,
-    exact_layout_matches: bool8
+    proved_facts_mask: u8
 ) -> u8
     reaches none
 {
-    let outcome: u8 = match demand.schema_id == 0u64 || demand.schema_id != candidate_schema_id {
-        true -> WIRE_COMPAT_ERR_SCHEMA_MISMATCH,
+    let outcome: u8 = match demand.edge_symbol == 0u64 || demand.lineage_symbol == 0u64 || demand.local_symbol == 0u64 || demand.peer_symbol == 0u64 {
+        true -> WIRE_COMPAT_ERR_INVALID_OPERANDS,
         false ->
-            match demand.subject_hash != candidate_subject_hash {
-                true -> WIRE_COMPAT_ERR_SUBJECT_MISMATCH,
+            match demand.demanded_facts_mask == 0u8 || (demand.demanded_facts_mask & 224u8) != 0u8 {
+                true -> WIRE_COMPAT_ERR_INVALID_FACT_MASK,
                 false ->
-                    match candidate_major < demand.min_major || candidate_major > demand.max_major {
-                        true -> WIRE_COMPAT_ERR_VERSION_OUT_OF_RANGE,
-                        false ->
-                            match demand.require_exact_layout && !exact_layout_matches {
-                                true -> WIRE_COMPAT_ERR_LAYOUT_MISMATCH,
-                                false -> WIRE_COMPAT_OK
-                            }
+                    match (demand.demanded_facts_mask & proved_facts_mask) == demand.demanded_facts_mask {
+                        true -> WIRE_COMPAT_OK,
+                        false -> WIRE_COMPAT_ERR_UNMET_DEMAND
                     }
             }
     };
