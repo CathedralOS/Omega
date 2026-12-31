@@ -112,11 +112,12 @@ machine take_root_build_grant(
 machine finalize_packages_audit(
     state: @PackagesAuditParseState,
     has_targets: bool8,
-    inputs: @|capture|::Inventory
+    inputs: @|capture|::Inventory,
+    verbose: bool8
 ) -> |request|::Invocation {
-    let outcome: |request|::Invocation = match
-    state.help {
-        true -> |request|::Invocation::PackagesAuditHelp, false -> {
+    let outcome: |request|::Invocation = match state.help {
+        true -> |request|::Invocation::PackagesAuditHelp,
+        false -> {
             let input_issue: |capture|::Issue = |capture|::finish(inputs);
             match !(input_issue in |capture|::Issue::None) {
                 true -> |request|::Invocation::InputUsage { issue: input_issue, run: false },
@@ -142,7 +143,8 @@ machine finalize_packages_audit(
                                 allow_network: state.grants.allow_network,
                                 allow_program_launch: state.grants.allow_program_launch,
                                 build_dir_mapping_count: state.build_dir_mapping_count,
-                                build_input_count: inputs.count
+                                build_input_count: inputs.count,
+                                verbose: verbose
                             },
                         |policies|::AuditFlagValidation::LocatorAudit ->
                             match !state.locator_nonempty {
@@ -153,7 +155,8 @@ machine finalize_packages_audit(
                                         locator_length: state.locator_length,
                                         has_rev: state.has_rev,
                                         rev_offset: state.rev_offset,
-                                        rev_length: state.rev_length
+                                        rev_length: state.rev_length,
+                                        verbose: verbose
                                     }
                             },
                         |policies|::AuditFlagValidation::MixedLocatorAndProject ->
@@ -172,8 +175,7 @@ machine finalize_packages_audit(
                 }
             }
         }
-    }
-    ;
+    };
     outcome
 }
 
@@ -190,7 +192,7 @@ machine parse_packages_audit_loop(
 {
     let next: |argv|::ArgumentRead = |cursor|::next_argument(arguments, scratch, false);
     let outcome: |request|::Invocation = match next {
-        |argv|::ArgumentRead::End -> finalize_packages_audit(state, names.count > 0 || names.exhausted, inputs),
+        |argv|::ArgumentRead::End -> finalize_packages_audit(state, names.count > 0 || names.exhausted, inputs, arguments.verbose),
         |argv|::ArgumentRead::Ok { length } -> {
             match length <= scratch.length {
                 false -> |request|::Invocation::ReadError,
@@ -426,15 +428,16 @@ machine retain_selection(
 machine finalize_packages_command(
     state: @PackagesCommandParseState,
     has_targets: bool8,
-    inputs: @|capture|::Inventory
+    inputs: @|capture|::Inventory,
+    verbose: bool8
 ) -> |request|::Invocation {
-    let outcome: |request|::Invocation = match
-    state.help {
-        true -> match
-        state.kind {
-            |tokens|::PackageCommandKind::Install -> |request|::Invocation::PackagesInstallHelp, |tokens|::PackageCommandKind::Update -> |request|::Invocation::PackagesUpdateHelp
-        }
-        , false -> {
+    let outcome: |request|::Invocation = match state.help {
+        true ->
+            match state.kind {
+                |tokens|::PackageCommandKind::Install -> |request|::Invocation::PackagesInstallHelp,
+                |tokens|::PackageCommandKind::Update -> |request|::Invocation::PackagesUpdateHelp
+            },
+        false -> {
             let input_issue: |capture|::Issue = |capture|::finish(inputs);
             match !(input_issue in |capture|::Issue::None) {
                 true -> |request|::Invocation::InputUsage { issue: input_issue, run: false },
@@ -464,7 +467,8 @@ machine finalize_packages_command(
                                 allow_network: state.grants.allow_network,
                                 allow_program_launch: state.grants.allow_program_launch,
                                 build_dir_mapping_count: state.build_dir_mapping_count,
-                                build_input_count: inputs.count
+                                build_input_count: inputs.count,
+                                verbose: verbose
                             },
                         |tokens|::PackageArgumentStatus::Rejected { issue } ->
                             package_usage_for_kind(state.kind, |request|::PackagesUsageReason::Selection { issue: issue })
@@ -472,8 +476,7 @@ machine finalize_packages_command(
                 }
             }
         }
-    }
-    ;
+    };
     outcome
 }
 
@@ -490,7 +493,7 @@ machine parse_packages_command_loop(
 {
     let next: |argv|::ArgumentRead = |cursor|::next_argument(arguments, scratch, false);
     let outcome: |request|::Invocation = match next {
-        |argv|::ArgumentRead::End -> finalize_packages_command(state, names.count > 0 || names.exhausted, inputs),
+        |argv|::ArgumentRead::End -> finalize_packages_command(state, names.count > 0 || names.exhausted, inputs, arguments.verbose),
         |argv|::ArgumentRead::Ok { length } -> {
             match length <= scratch.length {
                 false -> |request|::Invocation::ReadError,

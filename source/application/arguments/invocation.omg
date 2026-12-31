@@ -51,6 +51,7 @@ public data RunOptions [copy] {
     target_arg_index: u64;
     profile_arg_index: u64;
     run_allow_program_launch: bool8;
+    verbose: bool8;
 }
 
 public data RunUsageReason [copy] {
@@ -211,11 +212,11 @@ public data Invocation [copy] {
     case SectionUsage(issue: |section|::Issue, run: bool8);
     case SourceHelp;
     case ParseHelp;
-    case ParseSource(length: u64);
+    case ParseSource(length: u64, verbose: bool8);
     case ParseUsage;
     case FormatHelp;
     case FormatUsage;
-    case FormatSource(input: |format|::Input, check: bool8);
+    case FormatSource(input: |format|::Input, check: bool8, verbose: bool8);
     case AnalyzeHelp;
     case AnalyzeUsage(reason: AnalyzeUsageReason, length: u64);
     case AnalyzeArtifact(request: AnalyzeRequest);
@@ -235,7 +236,7 @@ public data Invocation [copy] {
     case UnknownPsi(length: u64);
     case InspectHelp;
     case InspectUsage(reason: InspectUsageReason);
-    case InspectArtifact(length: u64, has_max_bytes: bool8, max_bytes: u64, profile_kind: ProfileActionKind, profile_arg_index: u64);
+    case InspectArtifact(length: u64, has_max_bytes: bool8, max_bytes: u64, profile_kind: ProfileActionKind, profile_arg_index: u64, verbose: bool8);
     case InspectSource(request: InspectSourceRequest);
     case RunHelp;
     case RunUsage(reason: RunUsageReason);
@@ -261,9 +262,10 @@ public data Invocation [copy] {
         allow_network: bool8,
         allow_program_launch: bool8,
         build_dir_mapping_count: u64,
-        build_input_count: u64
+        build_input_count: u64,
+        verbose: bool8
     );
-    case PackagesAuditSource(is_git: bool8, locator_length: u64, has_rev: bool8, rev_offset: u64, rev_length: u64);
+    case PackagesAuditSource(is_git: bool8, locator_length: u64, has_rev: bool8, rev_offset: u64, rev_length: u64, verbose: bool8);
     case PackagesCommandRun(
         selection: |planning|::Selection,
         resume: bool8,
@@ -273,7 +275,8 @@ public data Invocation [copy] {
         allow_network: bool8,
         allow_program_launch: bool8,
         build_dir_mapping_count: u64,
-        build_input_count: u64
+        build_input_count: u64,
+        verbose: bool8
     );
     case ReadError;
 }

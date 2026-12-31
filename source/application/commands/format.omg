@@ -1,5 +1,6 @@
 // Console adapter for omega source format. Both input routes share one
 // formatter and syntax workspace. Only path requests walk directories.
+use {cli_options}/compile.omg;
 use {cli_options}/format.omg as options;
 use {system}/console/console.omg;
 use file_identity.omg as identity;
@@ -41,7 +42,7 @@ const FORMAT_INITIAL_PENDING_DIRS: u64 = 256u64;
 const FORMAT_INITIAL_PENDING_DIR_BYTES: u64 = 16384u64;
 
 public data FormatScratch {
-    unused: u8;
+    verbose: bool8;
 }
 
 data FormatLexBuffers [linear] {
@@ -383,15 +384,60 @@ data PathFormatStatus [copy] {
     case Error;
 }
 
-machine report_fs_error(
+machine write_format_diagnostic_line(
     path: @[u8],
-    kind: |filesystem|::ErrorKind
+    detail: @[u8],
+    verbose: bool8
 )
     reaches |process|::StandardError
 {
-    |stderr|::ErrorConsole::write(path);
-    |stderr|::ErrorConsole::write(": ");
-    |stderr|::ErrorConsole::write_line(|errors|::message(kind, "filesystem error"));
+    mutable combined: [u8; 8192];
+    mutable rendered: [u8; 8192];
+    let has_room: bool8 = path.length <= combined.length && detail.length <= combined.length - path.length;
+    match has_room {
+        true -> {
+            copy_bytes_at(@mutable combined[..], 0u64, path, 0u64);
+            copy_bytes_at(@mutable combined[..], path.length, detail, 0u64);
+            let total_length: u64 = path.length + detail.length;
+            let rendered_length: u64 = |compile|::render_diagnostic_line(@combined[0u64..total_length], verbose, @mutable rendered[..]);
+            match rendered_length > 0u64 && rendered_length <= rendered.length {
+                true -> |stderr|::ErrorConsole::write_line(@rendered[0u64..rendered_length]),
+                false -> {
+                    |stderr|::ErrorConsole::write(path);
+                    |stderr|::ErrorConsole::write_line(detail);
+                }
+            };
+        },
+        false -> {
+            |stderr|::ErrorConsole::write(path);
+            |stderr|::ErrorConsole::write_line(detail);
+        }
+    };
+}
+
+machine report_fs_error(
+    path: @[u8],
+    kind: |filesystem|::ErrorKind,
+    verbose: bool8
+)
+    reaches |process|::StandardError
+{
+    let message: @[u8] = |errors|::message(kind, "filesystem error");
+    mutable suffix: [u8; 512];
+    let has_suffix: bool8 = 2u64 <= suffix.length && message.length <= suffix.length - 2u64;
+    match has_suffix {
+        true -> {
+            suffix[0u64] = 58u8;
+            suffix[1u64] = 32u8;
+            copy_bytes_at(@mutable suffix[..], 2u64, message, 0u64);
+            write_format_diagnostic_line(path, @suffix[0u64..2u64 + message.length], verbose);
+        },
+        false -> {
+            |stderr|::ErrorConsole::write(path);
+            |stderr|::ErrorConsole::write(": ");
+            |stderr|::ErrorConsole::write_line(message);
+        }
+    };
 }
 
 machine has_omg_extension(
@@ -554,7 +600,8 @@ machine enqueue_dir(
 
 machine write_formatted_file(
     path: @[u8],
-    data: @[u8]
+    data: @[u8],
+    verbose: bool8
 ) -> bool8
     reaches |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
     blocks?
@@ -563,13 +610,13 @@ machine write_formatted_file(
 {
     let outcome: bool8 = match blocks? |identity|::metadata(path) {
         |filesystem|::MetadataResult::Error { kind } -> {
-            report_fs_error(path, kind);
+            report_fs_error(path, kind, verbose);
             false
         },
         |filesystem|::MetadataResult::Ok { meta } ->
             match |filesystem|::metadata_is_file(@meta) {
                 false -> {
-                    report_fs_error(path, |filesystem|::ErrorKind::InvalidInput);
+                    report_fs_error(path, |filesystem|::ErrorKind::InvalidInput, verbose);
                     false
                 },
                 true -> {
@@ -579,8 +626,7 @@ machine write_formatted_file(
                     let length: u64 = blocks? |stage|::prepare(@path[..start], meta.permissions, data, @mutable sibling[..]);
                     match length > 0 && length <= sibling.length {
                         false -> {
-                            |stderr|::ErrorConsole::write(path);
-                            |stderr|::ErrorConsole::write_line(": cannot stage formatted source");
+                            write_format_diagnostic_line(path, ": cannot stage formatted source", verbose);
                             false
                         },
                         true -> {
@@ -588,7 +634,7 @@ machine write_formatted_file(
                             match published {
                                 |filesystem|::UnitResult::Ok -> true,
                                 |filesystem|::UnitResult::Error { kind } -> {
-                                    report_fs_error(path, kind);
+                                    report_fs_error(path, kind, verbose);
                                     false
                                 }
                             }
@@ -607,11 +653,11 @@ data Formatted [copy] {
 
 machine format_error(
     path: @[u8],
-    code: u8
+    code: u8,
+    verbose: bool8
 )
     reaches |process|::StandardError
 {
-    |stderr|::ErrorConsole::write(path);
     let message: @[u8] = match code {
         |fmt|::FMT_ERR_UTF8 -> ": source is not valid UTF-8",
         |fmt|::FMT_ERR_TOKEN_CAP -> ": source exceeds hosted formatter token capacity",
@@ -620,7 +666,7 @@ machine format_error(
         |fmt|::FMT_ERR_VERIFY -> ": formatter verification failed",
         _ -> ": could not format source"
     };
-    |stderr|::ErrorConsole::write_line(message);
+    write_format_diagnostic_line(path, message, verbose);
 }
 
 machine call_format_text_slices_with_dir(
@@ -723,7 +769,7 @@ machine format_text(
                 },
                 |syntax|::ParsedTextCreateOutcome::Ok { parsed as owned_parsed } -> {
                     mutable parsed_text: |syntax|::ParsedText = move owned_parsed;
-                    let outcome: Formatted = format_text_in_parsed(query, path, source, buffers, @mutable parsed_text);
+                    let outcome: Formatted = format_text_in_parsed(query, path, source, scratch.verbose, buffers, @mutable parsed_text);
                     |syntax|::parsed_text_release(move parsed_text);
                     outcome
                 }
@@ -774,6 +820,7 @@ machine format_text_in_parsed(
     query: |parsed|::Query,
     path: @[u8],
     source: @[u8],
+    verbose: bool8,
     buffers: @mutable FormatBuffers,
     parsed_text: @mutable |syntax|::ParsedText
 ) -> Formatted
@@ -801,7 +848,7 @@ machine format_text_in_parsed(
                     Formatted::Failed
                 },
                 !result.ok -> {
-                    format_error(path, result.err_code);
+                    format_error(path, result.err_code, verbose);
                     Formatted::Failed
                 },
                 result.out_len > output_slice.length -> {
@@ -846,7 +893,7 @@ machine format_source_bytes(
                     PathFormatStatus::Error
                 },
                 _ ->
-                    match blocks? write_formatted_file(path, @output_slice[..length]) {
+                    match blocks? write_formatted_file(path, @output_slice[..length], scratch.verbose) {
                         true -> PathFormatStatus::Ok { any_changed: true },
                         false -> PathFormatStatus::Error
                     }
@@ -942,7 +989,7 @@ machine format_single_file(
     let result: |input|::Result = blocks? |input|::read(path);
     let outcome: PathFormatStatus = match result {
         |input|::Result::Failed { kind } -> {
-            report_fs_error(path, kind);
+            report_fs_error(path, kind, scratch.verbose);
             PathFormatStatus::Error
         },
         |input|::Result::OutOfMemory -> {
@@ -982,7 +1029,7 @@ machine format_child_by_metadata_valid(
 {
     let outcome: PathFormatStatus = match blocks? |filesystem|::Filesystem::symlink_metadata(path as + |paths|::Path) {
         |filesystem|::MetadataResult::Error { kind } -> {
-            report_fs_error(path, kind);
+            report_fs_error(path, kind, scratch.verbose);
             PathFormatStatus::Error
         },
         |filesystem|::MetadataResult::Ok { meta } ->
@@ -1047,7 +1094,7 @@ machine format_directory_entries(
     let outcome: PathFormatStatus = match blocks? |filesystem|::Filesystem::read_dir_next(directory) {
         |filesystem|::DirEntryResult::End -> PathFormatStatus::Ok { any_changed: any_changed },
         |filesystem|::DirEntryResult::Error { kind } -> {
-            report_fs_error(directory_path, kind);
+            report_fs_error(directory_path, kind, scratch.verbose);
             PathFormatStatus::Error
         },
         |filesystem|::DirEntryResult::Ok { entry } -> {
@@ -1116,7 +1163,7 @@ machine open_and_scan_directory(
 {
     let outcome: PathFormatStatus = match blocks? |filesystem|::Filesystem::open_dir(path as + |paths|::Path) {
         |filesystem|::OpenDirResult::Error { kind } -> {
-            report_fs_error(path, kind);
+            report_fs_error(path, kind, scratch.verbose);
             PathFormatStatus::Error
         },
         |filesystem|::OpenDirResult::Ok { directory } -> {
@@ -1209,7 +1256,7 @@ machine format_requested_path_valid(
 {
     let outcome: PathFormatStatus = match blocks? |filesystem|::Filesystem::metadata_path(path as + |paths|::Path) {
         |filesystem|::MetadataResult::Error { kind } -> {
-            report_fs_error(path, kind);
+            report_fs_error(path, kind, scratch.verbose);
             PathFormatStatus::Error
         },
         |filesystem|::MetadataResult::Ok { meta } ->
@@ -1286,8 +1333,7 @@ machine walk_format_args(
                 true -> {
                     let token: @[u8] = @argument_buffer[0u64..length];
                     match {
-                        !literal && |tokens|::bytes_equal(token, "--verbose") ->
-                            blocks? walk_format_args(index + 1u64, false, check, scratch, buffers, any_changed),
+                        |tokens|::is_global_verbose_flag(literal, token) -> blocks? walk_format_args(index + 1u64, false, check, scratch, buffers, any_changed),
                         !literal && |tokens|::bytes_equal(token, "--check") ->
                             blocks? walk_format_args(index + 1u64, false, check, scratch, buffers, any_changed),
                         !literal && |tokens|::bytes_equal(token, "--") -> blocks? walk_format_args(index + 1u64, true, check, scratch, buffers, any_changed),
@@ -1362,6 +1408,7 @@ machine format_with_allocated_buffers(
 machine format_in_scratch_slots(
     request: |options|::Input,
     check: bool8,
+    verbose: bool8,
     slots: @mutable [FormatScratch]
 ) -> bool8
     reaches |process|::ProcessArguments + |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |virtual_memory|::OsPageMemory
@@ -1375,14 +1422,18 @@ machine format_in_scratch_slots(
             |stderr|::ErrorConsole::write_line("omega: formatter workspace initialization failed");
             false
         },
-        true -> blocks? format_with_allocated_buffers(request, check, @mutable slots[0])
+        true -> {
+            slots[0].verbose = verbose;
+            blocks? format_with_allocated_buffers(request, check, @mutable slots[0])
+        }
     };
     outcome
 }
 
 public machine run_format(
     request: |options|::Input,
-    check: bool8
+    check: bool8,
+    verbose: bool8
 )
     reaches |process|::ProcessArguments + |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |process_exit|::ProcessExit + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |virtual_memory|::OsPageMemory
     blocks?
@@ -1393,7 +1444,7 @@ public machine run_format(
     match |vm_pages|::allocate_zeroed::<FormatScratch>(1u64) {
         |vm_pages|::ZeroedAllocation::Ready { storage as owned } -> {
             mutable storage: |vm_pages|::PageBuffer<FormatScratch> = move owned;
-            let ok: bool8 = blocks? format_in_scratch_slots(request, check, |vm_pages|::as_mut_slice::<FormatScratch>(@mutable storage));
+            let ok: bool8 = blocks? format_in_scratch_slots(request, check, verbose, |vm_pages|::as_mut_slice::<FormatScratch>(@mutable storage));
             |vm_pages|::release_plain::<FormatScratch>(move storage);
             match ok {
                 true -> {},

@@ -33,6 +33,13 @@ public machine bytes_equal(
     |subcommands|::bytes_equal(left, right)
 }
 
+public machine is_global_verbose_flag(
+    literal: bool8,
+    token: @[u8]
+) -> bool8 {
+    |subcommands|::is_global_verbose_flag(literal, token)
+}
+
 public machine is_trimmed_non_empty(
     bytes: @[u8]
 ) -> bool8 {

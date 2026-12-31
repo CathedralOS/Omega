@@ -1,17 +1,226 @@
-// Check one file for `omega source parse`. The shared reader reports diagnostics.
-use parsed_file.omg as parsed;
+// Check one file for `omega source parse` and render diagnostics with global `--verbose` parity.
+use {cli_options}/compile.omg;
+use {compiler_facade}/source/parse_diagnostics.omg;
+use {compiler_source_to_psi}/source-syntax/source_syntax.omg as syntax;
+use filesystem_error.omg as errors;
+use read_file.omg as input;
 use {omega}/language/core/authority/filesystem_authority.omg;
 use {omega}/language/core/authority/process_authority.omg as process;
+use {omega}/language/core/collections/slice.omg as slice_operations;
+use {omega_source}/source.omg as source_tools;
+use {system}/console/stderr.omg;
+use {system}/filesystem/filesystem.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 
-public machine run(
-    path: @[u8]
+machine write_parse_diagnostic_line(
+    prefix: @[u8],
+    detail: @[u8],
+    verbose: bool8
+)
+    reaches |process|::StandardError
+{
+    mutable combined: [u8; 8192];
+    mutable rendered: [u8; 8192];
+    let has_room: bool8 = prefix.length <= combined.length && detail.length <= combined.length - prefix.length;
+    match has_room {
+        true -> {
+            _ = |slice_operations|::copy_bytes_range(prefix, @mutable combined[..], 0u64, 0u64, prefix.length);
+            _ = |slice_operations|::copy_bytes_range(detail, @mutable combined[..], 0u64, prefix.length, detail.length);
+            let total_length: u64 = prefix.length + detail.length;
+            let rendered_length: u64 = |compile|::render_diagnostic_line(@combined[0u64..total_length], verbose, @mutable rendered[..]);
+            match rendered_length > 0u64 && rendered_length <= rendered.length {
+                true -> |stderr|::ErrorConsole::write_line(@rendered[0u64..rendered_length]),
+                false -> {
+                    |stderr|::ErrorConsole::write(prefix);
+                    |stderr|::ErrorConsole::write_line(detail);
+                }
+            };
+        },
+        false -> {
+            |stderr|::ErrorConsole::write(prefix);
+            |stderr|::ErrorConsole::write_line(detail);
+        }
+    };
+}
+
+machine report_read_error(
+    path: @[u8],
+    kind: |filesystem|::ErrorKind,
+    verbose: bool8
+)
+    reaches |process|::StandardError
+{
+    let message: @[u8] = |errors|::message(kind, "could not read source file");
+    mutable suffix: [u8; 512];
+    let has_suffix: bool8 = 2u64 <= suffix.length && message.length <= suffix.length - 2u64;
+    match has_suffix {
+        true -> {
+            suffix[0u64] = 58u8;
+            suffix[1u64] = 32u8;
+            _ = |slice_operations|::copy_bytes_range(message, @mutable suffix[..], 0u64, 2u64, message.length);
+            write_parse_diagnostic_line(path, @suffix[0u64..2u64 + message.length], verbose);
+        },
+        false -> {
+            |stderr|::ErrorConsole::write(path);
+            |stderr|::ErrorConsole::write(": ");
+            |stderr|::ErrorConsole::write_line(message);
+        }
+    };
+}
+
+machine allocation_failed(
+    verbose: bool8
 ) -> bool8
-    reaches |process|::StandardOutput + |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
+    reaches |process|::StandardError
+{
+    write_parse_diagnostic_line("", "omega: cannot allocate parser workspace", verbose);
+    false
+}
+
+machine report_syntax_error(
+    path: @[u8],
+    bytes: @[u8],
+    start: u64,
+    end: u64,
+    reason: @[u8],
+    verbose: bool8
+) -> bool8
+    reaches |process|::StandardError
+{
+    mutable message: [u8; 1152];
+    let length: u64 = |source_tools|::format_source_diagnostic("", bytes, start, end, reason, @mutable message[..]);
+    match length <= message.length {
+        true -> write_parse_diagnostic_line(path, @message[0u64..length], verbose),
+        false -> write_parse_diagnostic_line(path, reason, verbose)
+    };
+    false
+}
+
+machine parse_in_workspace(
+    path: @[u8],
+    bytes: @[u8],
+    parsed: @mutable |syntax|::ParsedText,
+    verbose: bool8
+) -> bool8
+    reaches |process|::StandardError + |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable reason: [u8; 1024];
+    let result: |parse_diagnostics|::Result = |parse_diagnostics|::parse(bytes, parsed, @mutable reason[..]);
+    transition result {
+        |parse_diagnostics|::Result::Complete -> true,
+        |parse_diagnostics|::Result::Rejected { start, end, written } -> rejected(path, bytes, start, end, @reason[..], written, verbose),
+        |parse_diagnostics|::Result::TokenCapacity -> failure("omega: source exceeds hosted token storage", verbose),
+        |parse_diagnostics|::Result::Incomplete -> failure("omega: source declaration parsing is incomplete", verbose)
+    }
+
+    machine rejected(
+        path: @[u8],
+        bytes: @[u8],
+        start: u64,
+        end: u64,
+        reason: @[u8],
+        written: u64,
+        verbose: bool8
+    ) -> bool8
+        reaches |process|::StandardError
+    {
+        transition written <= reason.length {
+            true -> report_syntax_error(path, bytes, start, end, @reason[..written], verbose),
+            false -> allocation_failed(verbose)
+        }
+    }
+
+    machine failure(
+        message: @[u8],
+        verbose: bool8
+    ) -> bool8
+        reaches |process|::StandardError
+    {
+        write_parse_diagnostic_line("", message, verbose);
+        false
+    }
+}
+
+machine parse_valid_source(
+    path: @[u8],
+    bytes: @[u8],
+    verbose: bool8
+) -> bool8
+    reaches |process|::StandardError + |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+{
+    let accepted: bool8 = match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> allocation_failed(verbose),
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as owned } -> {
+            mutable parsed: |syntax|::ParsedText = move owned;
+            let success: bool8 = parse_in_workspace(path, bytes, @mutable parsed, verbose);
+            |syntax|::parsed_text_release(move parsed);
+            success
+        }
+    };
+    accepted
+}
+
+machine valid_encoding(
+    path: @[u8],
+    bytes: @[u8],
+    verbose: bool8
+) -> bool8
+    reaches |process|::StandardError
+{
+    mutable message: [u8; 1152];
+    let valid: bool8 = match |source_tools|::validate_source_encoding(bytes) {
+        |source_tools|::SourceEncoding::Invalid { diagnostic } -> {
+            let length: u64 = |source_tools|::format_parse_diagnostic("", diagnostic, @mutable message[..]);
+            match length <= message.length {
+                true -> write_parse_diagnostic_line(path, @message[0u64..length], verbose),
+                false -> write_parse_diagnostic_line(path, ": invalid source encoding", verbose)
+            };
+            false
+        },
+        |source_tools|::SourceEncoding::Valid -> true
+    };
+    valid
+}
+
+public machine run(
+    path: @[u8],
+    verbose: bool8
+) -> bool8
+    reaches |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap
     crashes? Abort
 {
-    blocks? |parsed|::inspect(|parsed|::Query::Syntax, path)
+    let result: |input|::Result = blocks? |input|::read(path);
+    let accepted: bool8 = match result {
+        |input|::Result::Failed { kind } -> {
+            report_read_error(path, kind, verbose);
+            false
+        },
+        |input|::Result::OutOfMemory -> {
+            write_parse_diagnostic_line("", "omega: cannot allocate source storage", verbose);
+            false
+        },
+        |input|::Result::Loaded { buffer, length } -> {
+            let storage: @[u8] = |input|::as_slice(@buffer);
+            let success: bool8 = match length <= storage.length {
+                true ->
+                    match valid_encoding(path, @storage[0u64..length], verbose) {
+                        true -> parse_valid_source(path, @storage[0u64..length], verbose),
+                        false -> false
+                    },
+                false -> {
+                    write_parse_diagnostic_line("", "omega: invalid source length", verbose);
+                    false
+                }
+            };
+            |input|::release(move buffer);
+            success
+        }
+    };
+    accepted
 }
