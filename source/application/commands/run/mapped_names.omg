@@ -6,7 +6,7 @@ use commands/run/open_files.omg as handles;
 use {interpreter_host_filesystem}/guest_descriptors.omg;
 use {platform_custody}/directories/directory_mappings.omg as mounts;
 use {system}/filesystem/live_directory.omg as live;
-use {system}/virtual_memory/dynamic_buffer.omg;
+use {omega}/language/core/collections/slice.omg as slice_operations;
 use {omega}/language/core/authority/filesystem_authority.omg;
 use {omega_interpreter}/engine/filesystem_io.omg;
 use {omega_interpreter}/memory/storage.omg as interpreter_storage;
@@ -60,7 +60,7 @@ machine select(
             };
             let size: u64 = start + spelling.length;
             guest[0] = 47;
-            match size < 4096 && size <= guest.length && |dynamic_buffer|::copy_bytes_range(spelling, guest, 0, start, spelling.length) {
+            match size < 4096 && size <= guest.length && |slice_operations|::copy_bytes_range(spelling, guest, 0, start, spelling.length) {
                 false -> too_long,
                 true -> {
                     let path: |mounts|::ResolveResult = |roots|::locate(mounted, @guest[..size]);
@@ -77,7 +77,7 @@ machine select(
                 slot.native_descriptor < 0 || parent_path_byte_count == 0 || parent_path_offset > path_pool.length || parent_path_byte_count > path_pool.length - parent_path_offset ->
                     Entry { size: -9, .. },
                 component(spelling, spelling.length) != 0 -> Entry { size: -95, .. },
-                parent_path_byte_count >= 4096 || !|dynamic_buffer|::copy_bytes_range(path_pool, guest, parent_path_offset, 0, parent_path_byte_count) ->
+                parent_path_byte_count >= 4096 || !|slice_operations|::copy_bytes_range(path_pool, guest, parent_path_offset, 0, parent_path_byte_count) ->
                     Entry { size: -36, .. },
                 _ -> blocks? child(mounted, slot.native_descriptor, parent_path_byte_count, spelling, guest)
             }
@@ -107,7 +107,7 @@ machine child(
     let outcome: Entry = match {
         base >= 4096 || spelling.length >= 4096 || guest.length < 4096 -> too_long,
         base + spelling.length + 1 >= 4096 || base >= guest.length -> too_long,
-        !|dynamic_buffer|::copy_bytes_range(spelling, guest, 0, base + 1, spelling.length) -> too_long,
+        !|slice_operations|::copy_bytes_range(spelling, guest, 0, base + 1, spelling.length) -> too_long,
         _ -> {
             guest[base] = 47;
             let size: u64 = base + spelling.length + 1;
@@ -216,7 +216,7 @@ machine pin(
                 false -> denied,
                 true -> {
                     let size: u64 = relative.length - start;
-                    match |dynamic_buffer|::copy_bytes_range(relative, name, start, 0, size) && size < name.length {
+                    match |slice_operations|::copy_bytes_range(relative, name, start, 0, size) && size < name.length {
                         false -> denied,
                         true -> {
                             name[size] = 0;

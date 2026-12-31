@@ -888,19 +888,21 @@ public machine begin_prepared_program(
         false ->
             match !|prepared_syntax_side_table|::is_ok(prepared) {
                 true -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0),
-                false ->
-                    match prepared.record_plans.count > prepared.record_plans.entries.length {
+                false -> {
+                    let source_plans: |record_layouts|::PlansView = |prepared_syntax_side_table|::record_plans_view(@prepared.record_plans);
+                    match source_plans.count > source_plans.entries.length {
                         true -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_CAPACITY, 0, 0, 0),
                         false ->
-                            match !bound_layouts(resolved, @typed.pool, @prepared.record_plans.entries[..prepared.record_plans.count], 0) {
+                            match !bound_layouts(resolved, @typed.pool, @source_plans.entries[..source_plans.count], 0) {
                                 true -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0),
                                 false ->
-                                    match !|record_layouts|::copy_active(@prepared.record_plans, @mutable program.record_plans) {
+                                    match !|lowered_program|::record_plans_copy_from(@mutable program.record_plans, @source_plans) {
                                         true -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_CAPACITY, 0, 0, 0),
                                         false -> {}
                                     }
                             }
                     }
+                }
             }
     };
 }

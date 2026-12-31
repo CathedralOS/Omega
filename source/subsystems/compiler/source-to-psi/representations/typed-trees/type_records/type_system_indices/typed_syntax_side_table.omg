@@ -5255,9 +5255,10 @@ public machine applied_field_type(
         type_kind(@typed.pool, receiver) == TY_KIND_DATA -> sym_types_get(typed, field - 1),
         !valid_data_application(typed, receiver) -> TYPE_NONE,
         type_data_c(@typed.pool, receiver) == 0 -> sym_types_get(typed, field - 1),
+        limit == 0u64 -> TYPE_NONE,
         limit <= MAX_U32_AS_U64 && field_application_index_fresh(typed) ->
             probe(typed, receiver, symbol, limit, field_application_bucket(receiver, symbol, typed.field_application_buckets.length), 0u64),
-        _ -> find(typed, receiver, symbol, 0)
+        _ -> TYPE_NONE
     };
     outcome
 
@@ -5287,24 +5288,6 @@ public machine applied_field_type(
                     }
                 }
             }
-        };
-        outcome
-    }
-
-    machine find(
-        typed: @TypedSyntaxSideTable,
-        receiver: u32,
-        symbol: u32,
-        slot: u64
-    ) -> u32
-        requires slot <= MAX_U32_AS_U64
-        terminates by MAX_U32_AS_U64 - slot
-    {
-        let outcome: u32 = match {
-            slot >= typed.field_application_count || slot >= typed.field_applications.length || slot >= MAX_U32_AS_U64 -> TYPE_NONE,
-            field_applications_get(typed, slot).receiver == receiver && field_applications_get(typed, slot).symbol == symbol ->
-                field_applications_get(typed, slot).type_id,
-            _ -> find(typed, receiver, symbol, slot + 1)
         };
         outcome
     }
@@ -5993,10 +5976,11 @@ public machine find_boundary_application(
     member_arguments: u32
 ) -> u32 {
     let limit: u64 = typed.boundary_count;
-    let outcome: u32 = match limit <= MAX_U32_AS_U64 && boundary_index_fresh(typed) {
-        true ->
+    let outcome: u32 = match {
+        limit == 0u64 -> 0u32,
+        limit <= MAX_U32_AS_U64 && boundary_index_fresh(typed) ->
             probe(typed, symbol, receiver, member_arguments, limit, boundary_bucket(symbol, receiver, member_arguments, typed.boundary_buckets.length), 0u64),
-        false -> scan(typed, symbol, receiver, member_arguments, 0)
+        _ -> 0u32
     };
     outcome
 
@@ -6029,25 +6013,6 @@ public machine find_boundary_application(
                     }
                 }
             }
-        };
-        outcome
-    }
-
-    machine scan(
-        typed: @TypedSyntaxSideTable,
-        symbol: u32,
-        receiver: u32,
-        member_arguments: u32,
-        index: u64
-    ) -> u32
-        requires index <= MAX_U32_AS_U64
-        terminates by MAX_U32_AS_U64 - index
-    {
-        let outcome: u32 = match {
-            index >= typed.boundary_count || index >= typed.boundary_applications.length || index >= MAX_U32_AS_U64 -> 0,
-            boundary_applications_get(typed, index).symbol == symbol && boundary_applications_get(typed, index).receiver == receiver && boundary_applications_get(typed, index).member_arguments == member_arguments ->
-                (index + 1) as u32,
-            _ -> scan(typed, symbol, receiver, member_arguments, index + 1)
         };
         outcome
     }

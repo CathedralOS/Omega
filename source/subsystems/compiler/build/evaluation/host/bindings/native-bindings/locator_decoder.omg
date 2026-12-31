@@ -1,7 +1,7 @@
 // Compiler-owned native import and foreign export locator validation.
 // Mirrors `source-rust/subsystems/compiler/build/evaluation/host/bindings/native_bindings/locator.rs` 1:1.
 
-use {omega_record_storage}/limits.omg;
+use {omega_source_text}/source_text.omg;
 
 public const LOC_OK: u8 = 0u8;
 public const LOC_ERR_UNKNOWN_CASE: u8 = 1u8;
@@ -150,7 +150,7 @@ machine span_valid_utf8(
     let outcome: bool8 = match byte_offset <= pool.length {
         true ->
             match byte_length <= pool.length - byte_offset {
-                true -> |limits|::is_valid_utf8(pool, byte_offset, byte_offset + byte_length),
+                true -> |source_text|::is_valid_utf8_range(pool, byte_offset, byte_offset + byte_length),
                 false -> false
             },
         false -> false

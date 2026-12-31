@@ -525,6 +525,169 @@ machine policy_cleanup_table_clear(
     };
 }
 
+// Dynamic OS-page-backed record-layout storage with zero fixed capacities.
+public data RecordPlans [linear] {
+    count: u64;
+    entries: |dynamic_buffer|::DynamicBuffer<|record_layouts|::Plan>;
+    field_count: u64;
+    fields: |dynamic_buffer|::DynamicBuffer<|record_layouts|::Field>;
+    declaration_order: |dynamic_buffer|::DynamicBuffer<u64>;
+    retired_count: u64;
+    retired: |dynamic_buffer|::DynamicBuffer<u64>;
+    placement_count: u64;
+    placements: |dynamic_buffer|::DynamicBuffer<|record_layouts|::Placement>;
+}
+
+data RecordPlansCreateOutcome {
+    case Ok(plans: RecordPlans);
+    case Failed;
+}
+
+machine record_plans_create(
+) -> RecordPlansCreateOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: RecordPlansCreateOutcome = match |dynamic_buffer|::allocate::<|record_layouts|::Plan>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> RecordPlansCreateOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as entries } ->
+            match |dynamic_buffer|::allocate::<|record_layouts|::Field>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<|record_layouts|::Plan>(move entries);
+                    RecordPlansCreateOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as fields } ->
+                    match |dynamic_buffer|::allocate::<u64>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<|record_layouts|::Field>(move fields);
+                            |dynamic_buffer|::release::<|record_layouts|::Plan>(move entries);
+                            RecordPlansCreateOutcome::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as declaration_order } ->
+                            match |dynamic_buffer|::allocate::<u64>(0u64) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release::<u64>(move declaration_order);
+                                    |dynamic_buffer|::release::<|record_layouts|::Field>(move fields);
+                                    |dynamic_buffer|::release::<|record_layouts|::Plan>(move entries);
+                                    RecordPlansCreateOutcome::Failed
+                                },
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as retired } ->
+                                    match |dynamic_buffer|::allocate::<|record_layouts|::Placement>(0u64) {
+                                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                                            |dynamic_buffer|::release::<u64>(move retired);
+                                            |dynamic_buffer|::release::<u64>(move declaration_order);
+                                            |dynamic_buffer|::release::<|record_layouts|::Field>(move fields);
+                                            |dynamic_buffer|::release::<|record_layouts|::Plan>(move entries);
+                                            RecordPlansCreateOutcome::Failed
+                                        },
+                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as placements } ->
+                                            RecordPlansCreateOutcome::Ok {
+                                                plans: RecordPlans {
+                                                    entries: move entries,
+                                                    fields: move fields,
+                                                    declaration_order: move declaration_order,
+                                                    retired: move retired,
+                                                    placements: move placements,
+                                                    ..
+                                                }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+machine record_plans_release(
+    plans: RecordPlans
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let { entries, fields, declaration_order, retired, placements, .. } = move plans;
+    |dynamic_buffer|::release::<|record_layouts|::Placement>(move placements);
+    |dynamic_buffer|::release::<u64>(move retired);
+    |dynamic_buffer|::release::<u64>(move declaration_order);
+    |dynamic_buffer|::release::<|record_layouts|::Field>(move fields);
+    |dynamic_buffer|::release::<|record_layouts|::Plan>(move entries);
+}
+
+public machine record_plans_reset(
+    plans: @mutable RecordPlans
+)
+    reaches none
+{
+    plans.count = 0u64;
+    plans.field_count = 0u64;
+    plans.retired_count = 0u64;
+    plans.placement_count = 0u64;
+}
+
+public machine record_plans_view<'storage>(
+    plans: @'storage RecordPlans
+) -> |record_layouts|::PlansView<'storage>
+    reaches none
+{
+    |record_layouts|::PlansView {
+        count: plans.count,
+        entries: |dynamic_buffer|::as_slice::<|record_layouts|::Plan>(@plans.entries),
+        field_count: plans.field_count,
+        fields: |dynamic_buffer|::as_slice::<|record_layouts|::Field>(@plans.fields),
+        declaration_order: |dynamic_buffer|::as_slice::<u64>(@plans.declaration_order),
+        retired_count: plans.retired_count,
+        retired: |dynamic_buffer|::as_slice::<u64>(@plans.retired),
+        placement_count: plans.placement_count,
+        placements: |dynamic_buffer|::as_slice::<|record_layouts|::Placement>(@plans.placements)
+    }
+}
+
+public machine record_plans_bind_mut<'storage>(
+    plans: @'storage mutable RecordPlans
+) -> |record_layouts|::PlansMutView<'storage>
+    reaches none
+{
+    |record_layouts|::PlansMutView {
+        count: plans.count,
+        entries: |dynamic_buffer|::as_mut_slice::<|record_layouts|::Plan>(@mutable plans.entries),
+        field_count: plans.field_count,
+        fields: |dynamic_buffer|::as_mut_slice::<|record_layouts|::Field>(@mutable plans.fields),
+        declaration_order: |dynamic_buffer|::as_mut_slice::<u64>(@mutable plans.declaration_order),
+        retired_count: plans.retired_count,
+        retired: |dynamic_buffer|::as_mut_slice::<u64>(@mutable plans.retired),
+        placement_count: plans.placement_count,
+        placements: |dynamic_buffer|::as_mut_slice::<|record_layouts|::Placement>(@mutable plans.placements)
+    }
+}
+
+public machine record_plans_commit_counts(
+    plans: @mutable RecordPlans,
+    counts: |record_layouts|::PlansCounts
+)
+    reaches none
+{
+    plans.count = counts.count;
+    plans.field_count = counts.field_count;
+    plans.retired_count = counts.retired_count;
+    plans.placement_count = counts.placement_count;
+}
+
+public machine record_plans_ensure_capacity(
+    plans: @mutable RecordPlans,
+    entries_len: u64,
+    fields_len: u64,
+    retired_len: u64,
+    placements_len: u64
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    |dynamic_buffer|::ensure_len_zeroed_in_place::<|record_layouts|::Plan>(@mutable plans.entries, entries_len) && |dynamic_buffer|::ensure_len_zeroed_in_place::<|record_layouts|::Field>(
+        @mutable plans.fields,
+        fields_len
+    ) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u64>(@mutable plans.declaration_order, fields_len) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u64>(
+        @mutable plans.retired,
+        retired_len
+    ) && |dynamic_buffer|::ensure_len_zeroed_in_place::<|record_layouts|::Placement>(@mutable plans.placements, placements_len)
+}
+
 public data PreparedSyntaxSideTable [linear] {
     pending_bodies: u64;
     prepared_bodies: u64;
@@ -552,7 +715,7 @@ public data PreparedSyntaxSideTable [linear] {
     calls: |dynamic_buffer|::DynamicBuffer<PreparedCall>;
     prep_work_items: |dynamic_buffer|::DynamicBuffer<PreparedWorkItem>;
     machine_work_items: |dynamic_buffer|::DynamicBuffer<MachineWorkItem>;
-    record_plans: |record_layouts|::Plans;
+    record_plans: RecordPlans;
     bodies: |dynamic_buffer|::DynamicBuffer<BodyDemand>;
     open_calls: |dynamic_buffer|::DynamicBuffer<OpenCall>;
     open_call_first: |dynamic_buffer|::DynamicBuffer<u64>;
@@ -1097,90 +1260,102 @@ public machine prepared_syntax_side_table_create(
                                     release_prepared_lower_columns(move lower_columns);
                                     PreparedCreateOutcome::Failed
                                 },
-                                PolicyCleanupTableOutcome::Ok { table as policy_cleanups } -> {
-                                    let {
-                                        first as domain_issuer_routes,
-                                        second as visitor_type_policies,
-                                        third as open_const_nodes,
-                                        fourth as open_const_children
-                                    } = move policy_quad;
-                                    let { quad0, quad1, quad2 } = move lower_columns;
-                                    let { quad3, quad4, quad5, pair6 } = move upper_columns;
-                                    let {
-                                        first as closed_calls,
-                                        second as expr_const,
-                                        third as calls,
-                                        fourth as prep_work_items
-                                    } = move quad0;
-                                    let {
-                                        first as machine_work_items,
-                                        second as bodies,
-                                        third as open_calls,
-                                        fourth as open_call_first
-                                    } = move quad1;
-                                    let {
-                                        first as open_call_last,
-                                        second as open_call_next,
-                                        third as open_arguments,
-                                        fourth as closed_call_buckets
-                                    } = move quad2;
-                                    let {
-                                        first as sym_const,
-                                        second as aggregate_operands,
-                                        third as sym_field_offset,
-                                        fourth as sym_field_count
-                                    } = move quad3;
-                                    let {
-                                        first as const_eval_state,
-                                        second as sym_param_count,
-                                        third as sym_generic_param_count,
-                                        fourth as runtime_formals
-                                    } = move quad4;
-                                    let {
-                                        first as runtime_value_binder,
-                                        second as forwarded_callback,
-                                        third as sym_enclosing_generic_param_count,
-                                        fourth as sym_lifetime_param_count
-                                    } = move quad5;
-                                    let { first as sym_flags, second as spec_hashes } = move pair6;
-                                    PreparedCreateOutcome::Ok {
-                                        prepared: PreparedSyntaxSideTable {
-                                            closed_calls: move closed_calls,
-                                            expr_const: move expr_const,
-                                            calls: move calls,
-                                            prep_work_items: move prep_work_items,
-                                            machine_work_items: move machine_work_items,
-                                            bodies: move bodies,
-                                            open_calls: move open_calls,
-                                            open_call_first: move open_call_first,
-                                            open_call_last: move open_call_last,
-                                            open_call_next: move open_call_next,
-                                            open_arguments: move open_arguments,
-                                            closed_call_buckets: move closed_call_buckets,
-                                            sym_const: move sym_const,
-                                            aggregate_operands: move aggregate_operands,
-                                            sym_field_offset: move sym_field_offset,
-                                            sym_field_count: move sym_field_count,
-                                            specs: move specs,
-                                            const_eval_state: move const_eval_state,
-                                            sym_param_count: move sym_param_count,
-                                            sym_generic_param_count: move sym_generic_param_count,
-                                            runtime_formals: move runtime_formals,
-                                            runtime_value_binder: move runtime_value_binder,
-                                            forwarded_callback: move forwarded_callback,
-                                            sym_enclosing_generic_param_count: move sym_enclosing_generic_param_count,
-                                            sym_lifetime_param_count: move sym_lifetime_param_count,
-                                            sym_flags: move sym_flags,
-                                            spec_hashes: move spec_hashes,
-                                            domain_issuer_routes: move domain_issuer_routes,
-                                            visitor_type_policies: move visitor_type_policies,
-                                            open_const_nodes: move open_const_nodes,
-                                            open_const_children: move open_const_children,
-                                            policy_cleanups: move policy_cleanups,
-                                            ..
+                                PolicyCleanupTableOutcome::Ok { table as policy_cleanups } ->
+                                    match record_plans_create() {
+                                        RecordPlansCreateOutcome::Failed -> {
+                                            policy_cleanup_table_release(move policy_cleanups);
+                                            release_buffer_quad::<DomainIssuerRoute, VisitorTypePolicy, OpenConstNode, OpenConstChild>(move policy_quad);
+                                            specialization_table_release(move specs);
+                                            release_prepared_upper_columns(move upper_columns);
+                                            release_prepared_lower_columns(move lower_columns);
+                                            PreparedCreateOutcome::Failed
+                                        },
+                                        RecordPlansCreateOutcome::Ok { plans as record_plans } -> {
+                                            let {
+                                                first as domain_issuer_routes,
+                                                second as visitor_type_policies,
+                                                third as open_const_nodes,
+                                                fourth as open_const_children
+                                            } = move policy_quad;
+                                            let { quad0, quad1, quad2 } = move lower_columns;
+                                            let { quad3, quad4, quad5, pair6 } = move upper_columns;
+                                            let {
+                                                first as closed_calls,
+                                                second as expr_const,
+                                                third as calls,
+                                                fourth as prep_work_items
+                                            } = move quad0;
+                                            let {
+                                                first as machine_work_items,
+                                                second as bodies,
+                                                third as open_calls,
+                                                fourth as open_call_first
+                                            } = move quad1;
+                                            let {
+                                                first as open_call_last,
+                                                second as open_call_next,
+                                                third as open_arguments,
+                                                fourth as closed_call_buckets
+                                            } = move quad2;
+                                            let {
+                                                first as sym_const,
+                                                second as aggregate_operands,
+                                                third as sym_field_offset,
+                                                fourth as sym_field_count
+                                            } = move quad3;
+                                            let {
+                                                first as const_eval_state,
+                                                second as sym_param_count,
+                                                third as sym_generic_param_count,
+                                                fourth as runtime_formals
+                                            } = move quad4;
+                                            let {
+                                                first as runtime_value_binder,
+                                                second as forwarded_callback,
+                                                third as sym_enclosing_generic_param_count,
+                                                fourth as sym_lifetime_param_count
+                                            } = move quad5;
+                                            let { first as sym_flags, second as spec_hashes } = move pair6;
+                                            PreparedCreateOutcome::Ok {
+                                                prepared: PreparedSyntaxSideTable {
+                                                    closed_calls: move closed_calls,
+                                                    expr_const: move expr_const,
+                                                    calls: move calls,
+                                                    prep_work_items: move prep_work_items,
+                                                    machine_work_items: move machine_work_items,
+                                                    record_plans: move record_plans,
+                                                    bodies: move bodies,
+                                                    open_calls: move open_calls,
+                                                    open_call_first: move open_call_first,
+                                                    open_call_last: move open_call_last,
+                                                    open_call_next: move open_call_next,
+                                                    open_arguments: move open_arguments,
+                                                    closed_call_buckets: move closed_call_buckets,
+                                                    sym_const: move sym_const,
+                                                    aggregate_operands: move aggregate_operands,
+                                                    sym_field_offset: move sym_field_offset,
+                                                    sym_field_count: move sym_field_count,
+                                                    specs: move specs,
+                                                    const_eval_state: move const_eval_state,
+                                                    sym_param_count: move sym_param_count,
+                                                    sym_generic_param_count: move sym_generic_param_count,
+                                                    runtime_formals: move runtime_formals,
+                                                    runtime_value_binder: move runtime_value_binder,
+                                                    forwarded_callback: move forwarded_callback,
+                                                    sym_enclosing_generic_param_count: move sym_enclosing_generic_param_count,
+                                                    sym_lifetime_param_count: move sym_lifetime_param_count,
+                                                    sym_flags: move sym_flags,
+                                                    spec_hashes: move spec_hashes,
+                                                    domain_issuer_routes: move domain_issuer_routes,
+                                                    visitor_type_policies: move visitor_type_policies,
+                                                    open_const_nodes: move open_const_nodes,
+                                                    open_const_children: move open_const_children,
+                                                    policy_cleanups: move policy_cleanups,
+                                                    ..
+                                                }
+                                            }
                                         }
                                     }
-                                }
                             }
                         }
                     }
@@ -1200,6 +1375,7 @@ public machine prepared_syntax_side_table_release(
         calls,
         prep_work_items,
         machine_work_items,
+        record_plans,
         bodies,
         open_calls,
         open_call_first,
@@ -1230,6 +1406,7 @@ public machine prepared_syntax_side_table_release(
         ..
     } = move prepared;
     policy_cleanup_table_release(move policy_cleanups);
+    record_plans_release(move record_plans);
     specialization_table_release(move specs);
     |dynamic_buffer|::release::<OpenConstChild>(move open_const_children);
     |dynamic_buffer|::release::<OpenConstNode>(move open_const_nodes);
@@ -2126,7 +2303,7 @@ machine init_prepared_side_table_with_extent(
     |dynamic_buffer|::clear::<DomainIssuerRoute>(@mutable prepared.domain_issuer_routes);
     |dynamic_buffer|::clear::<VisitorTypePolicy>(@mutable prepared.visitor_type_policies);
     policy_cleanup_table_clear(@mutable prepared.policy_cleanups);
-    |record_layouts|::reset(@mutable prepared.record_plans);
+    record_plans_reset(@mutable prepared.record_plans);
     prepared.sym_dirty = 0u32;
     prepared.aggregate_operand_count = 0;
     prepared.pending_bodies = 0;
@@ -2455,7 +2632,7 @@ public machine find_monomorphic_spec(
     let providers: @[u32] = |dynamic_buffer|::as_slice::<u32>(@specs.provider);
     let argument_counts: @[u32] = |dynamic_buffer|::as_slice::<u32>(@specs.arg_count);
     let outcome: u32 = match {
-        limit > SPEC_HANDLE_LIMIT || template_sym == 0u32 -> SPEC_NONE,
+        limit == 0u64 || limit > SPEC_HANDLE_LIMIT || template_sym == 0u32 -> SPEC_NONE,
         spec_index_fresh(specs) && mono_buckets.length > 0u64 ->
             probe(
                 mono_buckets,
@@ -2468,7 +2645,7 @@ public machine find_monomorphic_spec(
                 mono_spec_bucket(template_sym, mono_buckets.length),
                 0u64
             ),
-        _ -> scan(template_symbols, providers, argument_counts, template_sym, 0u64, limit)
+        _ -> SPEC_NONE
     };
     outcome
 
@@ -2509,31 +2686,6 @@ public machine find_monomorphic_spec(
                     }
                 }
             }
-        };
-        outcome
-    }
-
-    machine scan(
-        template_symbols: @[u32],
-        providers: @[u32],
-        argument_counts: @[u32],
-        template_sym: u32,
-        slot: u64,
-        limit: u64
-    ) -> u32
-        requires slot <= limit && limit <= SPEC_HANDLE_LIMIT
-        terminates by limit - slot
-    {
-        let outcome: u32 = match slot < limit {
-            true -> {
-                let matched: bool8 = slot < template_symbols.length && slot < providers.length && slot < argument_counts.length && template_symbols[slot] == template_sym
-                    && providers[slot] == 0 && argument_counts[slot] == 0u32;
-                match matched {
-                    true -> (slot + 1u64) as u32,
-                    false -> scan(template_symbols, providers, argument_counts, template_sym, slot + 1u64, limit)
-                }
-            },
-            false -> SPEC_NONE
         };
         outcome
     }
@@ -2891,7 +3043,7 @@ machine find_application(
     let mono_buckets: @[u64] = |dynamic_buffer|::as_slice::<u64>(@specs.mono_buckets);
     let app_buckets: @[u64] = |dynamic_buffer|::as_slice::<u64>(@specs.app_buckets);
     let outcome: u32 = match {
-        limit > SPEC_HANDLE_LIMIT || limit > spec_hashes.length || template.symbol == 0u32 -> SPEC_NONE,
+        limit == 0u64 || limit > SPEC_HANDLE_LIMIT || limit > spec_hashes.length || template.symbol == 0u32 -> SPEC_NONE,
         spec_index_fresh(specs) && type_args.length == 0u64 && mono_buckets.length > 0u64 ->
             probe(
                 mono_buckets,
@@ -2922,7 +3074,7 @@ machine find_application(
                 app_spec_bucket(template.symbol, key_hash, app_buckets.length),
                 0u64
             ),
-        _ -> scan(specs, spec_hashes, template, key_hash, type_args, structures, has_const, const_vals, 0u64, limit)
+        _ -> SPEC_NONE
     };
     outcome
 
@@ -3013,33 +3165,6 @@ machine find_application(
                             }
                         }
                     }
-                }
-            }
-        };
-        outcome
-    }
-
-    machine scan(
-        specs: @SpecializationTable,
-        spec_hashes: @[u64],
-        template: MachineTemplate,
-        key_hash: u64,
-        type_args: @[u32],
-        structures: @[u32],
-        has_const: @[bool8],
-        const_vals: @[u64],
-        slot: u64,
-        limit: u64
-    ) -> u32
-        requires slot <= limit && limit <= SPEC_HANDLE_LIMIT && limit <= spec_hashes.length
-        terminates by limit - slot
-    {
-        let outcome: u32 = match slot < limit {
-            false -> SPEC_NONE,
-            true -> {
-                match slot_matches(specs, spec_hashes, template, key_hash, type_args, structures, has_const, const_vals, slot, limit) {
-                    true -> (slot + 1u64) as u32,
-                    false -> scan(specs, spec_hashes, template, key_hash, type_args, structures, has_const, const_vals, slot + 1u64, limit)
                 }
             }
         };
@@ -3182,7 +3307,7 @@ machine find_application_const_values(
     let mono_buckets: @[u64] = |dynamic_buffer|::as_slice::<u64>(@specs.mono_buckets);
     let app_buckets: @[u64] = |dynamic_buffer|::as_slice::<u64>(@specs.app_buckets);
     let outcome: u32 = match {
-        limit > SPEC_HANDLE_LIMIT || limit > spec_hashes.length || template.symbol == 0u32 -> SPEC_NONE,
+        limit == 0u64 || limit > SPEC_HANDLE_LIMIT || limit > spec_hashes.length || template.symbol == 0u32 -> SPEC_NONE,
         spec_index_fresh(specs) && type_args.length == 0u64 && mono_buckets.length > 0u64 ->
             probe(
                 mono_buckets,
@@ -3211,7 +3336,7 @@ machine find_application_const_values(
                 app_spec_bucket(template.symbol, key_hash, app_buckets.length),
                 0u64
             ),
-        _ -> scan(prepared, spec_hashes, template, key_hash, type_args, structures, const_values, 0u64, limit)
+        _ -> SPEC_NONE
     };
     outcome
 
@@ -3299,32 +3424,6 @@ machine find_application_const_values(
                             }
                         }
                     }
-                }
-            }
-        };
-        outcome
-    }
-
-    machine scan(
-        prepared: @PreparedSyntaxSideTable,
-        spec_hashes: @[u64],
-        template: MachineTemplate,
-        key_hash: u64,
-        type_args: @[u32],
-        structures: @[u32],
-        const_values: @[ConstValue],
-        slot: u64,
-        limit: u64
-    ) -> u32
-        requires slot <= limit && limit <= SPEC_HANDLE_LIMIT && limit <= spec_hashes.length
-        terminates by limit - slot
-    {
-        let outcome: u32 = match slot < limit {
-            false -> SPEC_NONE,
-            true -> {
-                match slot_matches(prepared, spec_hashes, template, key_hash, type_args, structures, const_values, slot, limit) {
-                    true -> (slot + 1u64) as u32,
-                    false -> scan(prepared, spec_hashes, template, key_hash, type_args, structures, const_values, slot + 1u64, limit)
                 }
             }
         };
@@ -3871,6 +3970,17 @@ public machine rebuild_closed_call_index(
     }
 }
 
+public machine sync_closed_call_index(
+    prepared: @mutable PreparedSyntaxSideTable
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    match closed_call_index_fresh(prepared) {
+        true -> {},
+        false -> rebuild_closed_call_index(prepared)
+    };
+}
+
 machine index_appended_closed_call(
     prepared: @mutable PreparedSyntaxSideTable,
     slot: u64,
@@ -3952,6 +4062,7 @@ public machine closed_call_target(
     let outcome: CallTarget = match {
         expr_slot >= |symbols|::EXPRESSION_SLOT_LIMIT -> CallTarget::Missing,
         owner_spec == SPEC_NONE || owner_spec > prepared.specs.count -> CallTarget::Missing,
+        limit == 0u64 -> CallTarget::Missing,
         closed_call_index_fresh(prepared) && buckets.length > 0u64 ->
             probe(
                 buckets,
@@ -3963,7 +4074,7 @@ public machine closed_call_target(
                 closed_call_bucket(owner_spec, expr_slot as u32, buckets.length),
                 0u64
             ),
-        _ -> find(rows, owner_spec, expr_slot, limit, 0u64)
+        _ -> CallTarget::Missing
     };
     outcome
 
@@ -4000,29 +4111,6 @@ public machine closed_call_target(
                             }
                         }
                     }
-                }
-            }
-        };
-        outcome
-    }
-
-    machine find(
-        rows: @[ClosedCall],
-        caller: u32,
-        site: u64,
-        limit: u64,
-        cursor: u64
-    ) -> CallTarget
-        requires cursor <= rows.length
-        terminates by rows.length - cursor
-    {
-        let outcome: CallTarget = match cursor < limit && cursor < rows.length {
-            false -> CallTarget::Missing,
-            true -> {
-                let row: ClosedCall = rows[cursor];
-                match row.caller_spec == caller && (row.site as u64) == site {
-                    true -> row.target,
-                    false -> find(rows, caller, site, limit, cursor + 1u64)
                 }
             }
         };

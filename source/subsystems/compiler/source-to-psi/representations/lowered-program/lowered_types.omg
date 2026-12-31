@@ -4,6 +4,7 @@ use lowered_program_ir.omg as ir;
 // Stage 05 freezes the type IDs used by instructions, their concrete storage
 // and the contracts visible to the checker. No syntax pages survive here.
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
+use {omega}/language/core/collections/slice.omg as slice_operations;
 use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 
@@ -1475,7 +1476,7 @@ public machine append_boundary_bytes(
                 false -> |publication|::Range { start: 0u64, end: 0u64 },
                 true -> {
                     let slice: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable boundary_types.bytes);
-                    match |dynamic_buffer|::copy_bytes_range(text, slice, 0u64, start, text.length) {
+                    match |slice_operations|::copy_bytes_range(text, slice, 0u64, start, text.length) {
                         false -> |publication|::Range { start: 0u64, end: 0u64 },
                         true -> {
                             boundary_types.used = end;

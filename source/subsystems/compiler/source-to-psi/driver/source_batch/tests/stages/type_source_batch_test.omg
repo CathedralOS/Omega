@@ -2805,9 +2805,12 @@ public machine test_stored_members_do_not_depend_on_the_child_index()
     let type_count: u32 = typed.pool.count;
     check_members(@resolved, @typed);
 
-    // Rebuild the same rows through the parent column alone.
+    // Stale symbol index fails closed until sync_symbol_index restores the child index.
     resolved.indexed_symbol_count = 0;
     |test_helpers|::require_true(!|resolved_table|::child_list_ready(@resolved));
+    |test_helpers|::require_true(|resolved_table|::find_child_by_decl_and_kind(@resolved, |resolved_table|::ROOT_SYMBOL, 0, |resolved_table|::KIND_DATA) == |resolved_table|::SYMBOL_NONE);
+    |resolved_table|::sync_symbol_index(@mutable resolved);
+    |test_helpers|::require_true(|resolved_table|::child_list_ready(@resolved));
     |envelope|::type_resolved_file(source, @parsed.roots, @resolved, @mutable typed);
     |test_helpers|::require_true(|types|::is_ok(@typed));
     |test_helpers|::require_true(typed.pool.count == type_count);

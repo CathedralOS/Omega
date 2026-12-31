@@ -1579,22 +1579,36 @@ machine check_returned_layout(
     |test_helpers|::require_true(|lowered_ir|::is_ok(@program));
     |test_helpers|::require_true(program.record_plans.count == 1);
     |test_helpers|::require_true(program.record_plans.field_count == 3);
-    |test_helpers|::require_true(program.record_plans.entries[0].application.record_type == app.record_type);
-    |test_helpers|::require_true(program.record_plans.entries[0].target.name == schema.target.name);
-    |test_helpers|::require_true(program.record_plans.declaration_order[0] == 2);
-    |test_helpers|::require_true(program.record_plans.declaration_order[1] == 0);
-    |test_helpers|::require_true(program.record_plans.declaration_order[2] == 1);
-    |test_helpers|::require_true(program.record_plans.retired_count == 2);
-    |test_helpers|::require_true(program.record_plans.retired[0] == 4);
-    |test_helpers|::require_true(program.record_plans.retired[1] == 7);
-    |test_helpers|::require_true(
-        match program.record_plans.placements[0] {
-            |plans|::Placement::Bits { destination_lsb, width,.. } -> destination_lsb == 1 && width == 3,
-            _ -> false
-        }
-    );
+    verify_lowered_retained_plan(@program.record_plans, app.record_type, schema.target.name);
 
     |lowered_ir|::lowered_program_release(move program);
+
+    machine verify_lowered_retained_plan(
+        plans: @|lowered_ir|::RecordPlans,
+        record_type: u32,
+        target_name: u32
+    )
+        crashes? Trap
+    {
+        let lowered_plans: |plans|::PlansView = |lowered_ir|::record_plans_view(plans);
+        |test_helpers|::require_true(lowered_plans.entries.length >= 1 && lowered_plans.declaration_order.length >= 3 && lowered_plans.retired.length >= 2
+            && lowered_plans.placements.length >= 1);
+        |test_helpers|::require_true(lowered_plans.entries[0].application.record_type == record_type);
+        |test_helpers|::require_true(lowered_plans.entries[0].target.name == target_name);
+        |test_helpers|::require_true(lowered_plans.declaration_order[0] == 2);
+        |test_helpers|::require_true(lowered_plans.declaration_order[1] == 0);
+        |test_helpers|::require_true(lowered_plans.declaration_order[2] == 1);
+        |test_helpers|::require_true(lowered_plans.retired_count == 2);
+        |test_helpers|::require_true(lowered_plans.retired[0] == 4);
+        |test_helpers|::require_true(lowered_plans.retired[1] == 7);
+        let first_placement: |plans|::Placement = lowered_plans.placements[0];
+        |test_helpers|::require_true(
+            match first_placement {
+                |plans|::Placement::Bits { destination_lsb, width,.. } -> destination_lsb == 1 && width == 3,
+                _ -> false
+            }
+        );
+    }
 
     machine mode(
         width: u64
@@ -2008,7 +2022,7 @@ public machine test_populate_record_plans_c_abi_twins()
     |test_helpers|::require_true(|resolved_table|::ensure_file_len(@mutable resolved, 8u64));
     |types|::init_typed_side_table(@mutable typed);
     |test_helpers|::require_true(|types|::ensure_symbol_len(@mutable typed, 64u64));
-    |plans|::reset(@mutable prepared.record_plans);
+    |prepared_table|::record_plans_reset(@mutable prepared.record_plans);
 
     let root_scope: u32 = |resolved_table|::insert_symbol_raw(
         @mutable resolved,
@@ -2258,14 +2272,15 @@ public machine test_populate_record_plans_c_abi_twins()
     machine verify_populated_plans(
         resolved: @|resolved_table|::ResolvedSyntaxSideTable,
         pool: @|types|::TypePool,
-        record_plans: @|plans|::Plans,
+        plans_storage: @|prepared_table|::RecordPlans,
         inner_layout_ty: u32,
         outer_layout_ty: u32,
         bad_layout_ty: u32
     )
         crashes? Trap
     {
-        |test_helpers|::require_true(record_plans.count == 12u64);
+        let record_plans: |plans|::PlansView = |prepared_table|::record_plans_view(plans_storage);
+        |test_helpers|::require_true(record_plans.count == 12u64 && record_plans.entries.length >= 12u64);
         let inner_plan: |plans|::Plan = record_plans.entries[0];
         |test_helpers|::require_true(inner_plan.application.record_type == inner_layout_ty && inner_plan.byte_size == 16u64 && inner_plan.byte_alignment == 8u64
             && inner_plan.field_count == 2u64);
@@ -2276,7 +2291,7 @@ public machine test_populate_record_plans_c_abi_twins()
             && outer_plan.field_count == 3u64);
         |test_helpers|::require_true(|types|::bound_record_layout(resolved, pool, outer_plan.application, outer_plan.target.name));
         let first_f: u64 = outer_plan.first_field;
-        |test_helpers|::require_true(first_f <= 2045u64 && first_f + 2u64 < record_plans.fields.length);
+        |test_helpers|::require_true(first_f <= record_plans.fields.length && record_plans.fields.length - first_f >= 3u64);
         let f0: |plans|::Field = record_plans.fields[first_f];
         let f1: |plans|::Field = record_plans.fields[first_f + 1u64];
         let f2: |plans|::Field = record_plans.fields[first_f + 2u64];
@@ -2287,15 +2302,18 @@ public machine test_populate_record_plans_c_abi_twins()
         let p1: u64 = f1.first_placement;
         let p2: u64 = f2.first_placement;
         |test_helpers|::require_true(p0 < record_plans.placements.length && p1 < record_plans.placements.length && p2 < record_plans.placements.length);
-        let off0_ok: bool8 = match record_plans.placements[p0] {
+        let pl0: |plans|::Placement = record_plans.placements[p0];
+        let pl1: |plans|::Placement = record_plans.placements[p1];
+        let pl2: |plans|::Placement = record_plans.placements[p2];
+        let off0_ok: bool8 = match pl0 {
             |plans|::Placement::Direct { byte_offset } -> byte_offset == 0u64,
             _ -> false
         };
-        let off1_ok: bool8 = match record_plans.placements[p1] {
+        let off1_ok: bool8 = match pl1 {
             |plans|::Placement::Direct { byte_offset } -> byte_offset == 8u64,
             _ -> false
         };
-        let off2_ok: bool8 = match record_plans.placements[p2] {
+        let off2_ok: bool8 = match pl2 {
             |plans|::Placement::Direct { byte_offset } -> byte_offset == 24u64,
             _ -> false
         };

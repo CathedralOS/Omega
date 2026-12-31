@@ -23,6 +23,7 @@ use {admit_native_pipeline}/batch_storage.omg;
 use {select_native_pipeline}/selected_program_storage.omg as selected_storage;
 use {allocate_native_pipeline}/bound_program_storage.omg as bound_storage;
 use {system}/virtual_memory/virtual_memory.omg;
+use {omega}/language/core/collections/slice.omg as slice_operations;
 use {system}/virtual_memory/dynamic_buffer.omg;
 use {native_stack_demand}/model/physical_stack.omg as physical;
 use {native_stack_demand}/stack_demand.omg as demand;
@@ -197,7 +198,7 @@ machine copy_pcc_capture_bytes(
     reaches none
 {
     let remaining: u64 = src.length - idx;
-    _ = |dynamic_buffer|::copy_bytes_range(src, dst, idx, idx, remaining);
+    _ = |slice_operations|::copy_bytes_range(src, dst, idx, idx, remaining);
 }
 
 const ABI_UNKNOWN: u8 = 0u8;

@@ -6716,104 +6716,42 @@ public machine test_prepared_layout_survives_record_lowering()
                                         plan_name: |side|::intern_name(@mutable resolved.names, "Bits::plan")
                                     };
                                     let target: u32 = |side|::intern_name(@mutable resolved.names, "linux_x86_64");
+                                    check(|prep|::record_plans_ensure_capacity(@mutable prepared.record_plans, 1u64, 3u64, 1u64, 2u64));
+                                    check(|lowered_program|::record_plans_ensure_capacity(@mutable output.record_plans, 1u64, 3u64, 1u64, 2u64));
+                                    seed_prepared_plan(@mutable prepared.record_plans, application, target);
                                     prepared.record_plans.count = 1;
-                                    prepared.record_plans.entries[0] = |plans|::Plan {
-                                        application: application,
-                                        target: |plans|::Target {
-                                            name: target,
-                                            pointer_size: 8,
-                                            pointer_alignment: 8,
-                                            case_tag_size: 4,
-                                            case_tag_alignment: 4,
-                                            little_endian: true
-                                        },
-                                        byte_size: 2,
-                                        byte_alignment: 1,
-                                        field_count: 2,
-                                        retired_count: 1,
-                                        ..
-                                    };
-                                    prepared.record_plans.retired[0] = 1;
                                     prepared.record_plans.retired_count = 1;
                                     prepared.record_plans.field_count = 2;
-                                    prepared.record_plans.fields[0] = |plans|::Field {
-                                        key: 21,
-                                        declaration_position: 1,
-                                        has_identity: true,
-                                        identity: 2,
-                                        byte_size: 1,
-                                        byte_alignment: 1,
-                                        layout_source: 1,
-                                        placement_count: 1,
-                                        ..
-                                    };
-                                    prepared.record_plans.fields[1] = |plans|::Field {
-                                        key: 34,
-                                        declaration_position: 0,
-                                        has_identity: true,
-                                        identity: 3,
-                                        byte_size: 1,
-                                        byte_alignment: 1,
-                                        layout_source: 1,
-                                        first_placement: 1,
-                                        placement_count: 1,
-                                        ..
-                                    };
-                                    prepared.record_plans.declaration_order[0] = 1;
-                                    prepared.record_plans.declaration_order[1] = 0;
                                     prepared.record_plans.placement_count = 2;
-                                    prepared.record_plans.placements[0] = |plans|::Placement::Bits {
-                                        container: 1,
-                                        container_width: 8,
-                                        destination_lsb: 7,
-                                        source_lsb: 0,
-                                        width: 1
-                                    };
-                                    prepared.record_plans.placements[1] = |plans|::Placement::Direct { byte_offset: 0 };
                                     // Same spelling, but this application has no installed declaration yet.
                                     |lower|::lower_file_records("", @parsed, @resolved, @typed, @prepared, @mutable output);
                                     check(output.refusal.kind == |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE);
                                     check(output.record_plans.count == 0);
                                     |side|::layout_types_set(@mutable resolved, (storage - 1) as u64, |side|::LAYOUT_STORAGE);
-                                    prepared.record_plans.entries[0].application.record_type = incomplete;
+                                    set_entry_record_type(@mutable prepared.record_plans, incomplete);
                                     |lower|::lower_file_records("", @parsed, @resolved, @typed, @prepared, @mutable output);
                                     check(output.refusal.kind == |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE);
                                     check(output.record_plans.count == 0);
-                                    prepared.record_plans.entries[0].application.record_type = record;
-                                    prepared.record_plans.entries[0].application.schema_type = |types|::TYPE_U8;
+                                    set_entry_record_and_schema(@mutable prepared.record_plans, record, |types|::TYPE_U8);
                                     |lower|::lower_file_records("", @parsed, @resolved, @typed, @prepared, @mutable output);
                                     check(output.refusal.kind == |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE);
                                     check(output.record_plans.count == 0);
-                                    prepared.record_plans.entries[0].application = application;
+                                    set_entry_application(@mutable prepared.record_plans, application);
                                     prepared.record_plans.placement_count = prepared.record_plans.placements.length +| 1;
                                     |lower|::lower_file_records("", @parsed, @resolved, @typed, @prepared, @mutable output);
                                     check(output.refusal.kind == |lowered_program|::LOWER_REFUSAL_CAPACITY);
                                     check(output.record_plans.count == 0);
                                     prepared.record_plans.placement_count = 2;
-                                    prepared.record_plans.fields[2].key = 91;
-                                    output.record_plans.fields[2].key = 99;
+                                    set_prepared_field_key(@mutable prepared.record_plans, 2, 91);
+                                    set_output_field_key(@mutable output.record_plans, 2, 99);
                                     |lower|::lower_file_records("", @parsed, @resolved, @typed, @prepared, @mutable output);
                                     check(|lowered_program|::is_ok(@output));
                                     check(output.record_plans.count == 1);
                                     check(output.record_plans.field_count == 2);
-                                    check(output.record_plans.entries[0].application.record_type == record);
-                                    check(output.record_plans.entries[0].target.name == target);
-                                    check(output.record_plans.fields[2].key == 99);
-                                    check(output.record_plans.declaration_order[0] == 1);
-                                    check(output.record_plans.placement_count == 2);
-                                    check(output.record_plans.retired_count == 1);
-                                    check(output.record_plans.retired[0] == 1);
+                                    verify_copied_plan(@output.record_plans, record, target);
                                     |prep|::init_prepared_side_table(@mutable prepared);
-                                    prepared.record_plans.fields[0].key = 12;
-                                    prepared.record_plans.placements[0] = |plans|::Placement::Direct { byte_offset: 0 };
-                                    check(output.record_plans.fields[0].key == 21);
-                                    check(
-                                        match output.record_plans.placements[0] {
-                                            |plans|::Placement::Bits { container, container_width, destination_lsb, source_lsb, width } ->
-                                                container == 1 && container_width == 8 && destination_lsb == 7 && source_lsb == 0 && width == 1,
-                                            _ -> false
-                                        }
-                                    );
+                                    clobber_prepared_slot0(@mutable prepared.record_plans);
+                                    verify_isolated_slot0(@output.record_plans);
                                     |lower|::lower_file_records("", @parsed, @resolved, @typed, @prepared, @mutable output);
                                     check(|lowered_program|::is_ok(@output));
                                     check(output.record_plans.count == 0);
@@ -6833,6 +6771,173 @@ public machine test_prepared_layout_survives_record_lowering()
             };
         }
     };
+
+    machine seed_prepared_plan(
+        plans: @mutable |prep|::RecordPlans,
+        application: |plans|::Application,
+        target: u32
+    )
+        crashes? Trap
+    {
+        mutable pv: |plans|::PlansMutView = |prep|::record_plans_bind_mut(plans);
+        check(pv.entries.length >= 1 && pv.fields.length >= 3 && pv.declaration_order.length >= 2 && pv.retired.length >= 1 && pv.placements.length >= 2);
+        pv.entries[0] = |plans|::Plan {
+            application: application,
+            target: |plans|::Target {
+                name: target,
+                pointer_size: 8,
+                pointer_alignment: 8,
+                case_tag_size: 4,
+                case_tag_alignment: 4,
+                little_endian: true
+            },
+            byte_size: 2,
+            byte_alignment: 1,
+            field_count: 2,
+            retired_count: 1,
+            ..
+        };
+        pv.retired[0] = 1;
+        pv.fields[0] = |plans|::Field {
+            key: 21,
+            declaration_position: 1,
+            has_identity: true,
+            identity: 2,
+            byte_size: 1,
+            byte_alignment: 1,
+            layout_source: 1,
+            placement_count: 1,
+            ..
+        };
+        pv.fields[1] = |plans|::Field {
+            key: 34,
+            declaration_position: 0,
+            has_identity: true,
+            identity: 3,
+            byte_size: 1,
+            byte_alignment: 1,
+            layout_source: 1,
+            first_placement: 1,
+            placement_count: 1,
+            ..
+        };
+        pv.declaration_order[0] = 1;
+        pv.declaration_order[1] = 0;
+        pv.placements[0] = |plans|::Placement::Bits {
+            container: 1,
+            container_width: 8,
+            destination_lsb: 7,
+            source_lsb: 0,
+            width: 1
+        };
+        pv.placements[1] = |plans|::Placement::Direct { byte_offset: 0 };
+    }
+
+    machine set_entry_record_type(
+        plans: @mutable |prep|::RecordPlans,
+        record_type: u32
+    )
+        crashes? Trap
+    {
+        mutable pv: |plans|::PlansMutView = |prep|::record_plans_bind_mut(plans);
+        check(pv.entries.length >= 1);
+        pv.entries[0].application.record_type = record_type;
+    }
+
+    machine set_entry_record_and_schema(
+        plans: @mutable |prep|::RecordPlans,
+        record_type: u32,
+        schema_type: u32
+    )
+        crashes? Trap
+    {
+        mutable pv: |plans|::PlansMutView = |prep|::record_plans_bind_mut(plans);
+        check(pv.entries.length >= 1);
+        pv.entries[0].application.record_type = record_type;
+        pv.entries[0].application.schema_type = schema_type;
+    }
+
+    machine set_entry_application(
+        plans: @mutable |prep|::RecordPlans,
+        application: |plans|::Application
+    )
+        crashes? Trap
+    {
+        mutable pv: |plans|::PlansMutView = |prep|::record_plans_bind_mut(plans);
+        check(pv.entries.length >= 1);
+        pv.entries[0].application = application;
+    }
+
+    machine set_prepared_field_key(
+        plans: @mutable |prep|::RecordPlans,
+        slot: u64,
+        key: u64
+    )
+        crashes? Trap
+    {
+        mutable pv: |plans|::PlansMutView = |prep|::record_plans_bind_mut(plans);
+        check(slot < pv.fields.length);
+        pv.fields[slot].key = key;
+    }
+
+    machine set_output_field_key(
+        plans: @mutable |lowered_program|::RecordPlans,
+        slot: u64,
+        key: u64
+    )
+        crashes? Trap
+    {
+        mutable ov: |plans|::PlansMutView = |lowered_program|::record_plans_bind_mut(plans);
+        check(slot < ov.fields.length);
+        ov.fields[slot].key = key;
+    }
+
+    machine verify_copied_plan(
+        plans: @|lowered_program|::RecordPlans,
+        record: u32,
+        target: u32
+    )
+        crashes? Trap
+    {
+        let ov: |plans|::PlansView = |lowered_program|::record_plans_view(plans);
+        check(ov.entries.length >= 1 && ov.fields.length >= 3 && ov.declaration_order.length >= 1 && ov.retired.length >= 1);
+        check(ov.entries[0].application.record_type == record);
+        check(ov.entries[0].target.name == target);
+        check(ov.fields[2].key == 99);
+        check(ov.declaration_order[0] == 1);
+        check(ov.placement_count == 2);
+        check(ov.retired_count == 1);
+        check(ov.retired[0] == 1);
+    }
+
+    machine clobber_prepared_slot0(
+        plans: @mutable |prep|::RecordPlans
+    )
+        crashes? Trap
+    {
+        mutable pv: |plans|::PlansMutView = |prep|::record_plans_bind_mut(plans);
+        check(pv.fields.length >= 1 && pv.placements.length >= 1);
+        pv.fields[0].key = 12;
+        pv.placements[0] = |plans|::Placement::Direct { byte_offset: 0 };
+    }
+
+    machine verify_isolated_slot0(
+        plans: @|lowered_program|::RecordPlans
+    )
+        crashes? Trap
+    {
+        let ov: |plans|::PlansView = |lowered_program|::record_plans_view(plans);
+        check(ov.fields.length >= 1 && ov.placements.length >= 1);
+        check(ov.fields[0].key == 21);
+        let first_placement: |plans|::Placement = ov.placements[0];
+        check(
+            match first_placement {
+                |plans|::Placement::Bits { container, container_width, destination_lsb, source_lsb, width } ->
+                    container == 1 && container_width == 8 && destination_lsb == 7 && source_lsb == 0 && width == 1,
+                _ -> false
+            }
+        );
+    }
 }
 
 public trait LocalEstablishmentTests {

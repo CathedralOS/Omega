@@ -47,28 +47,67 @@ public data Placement [copy] {
     case Bits(container: u64, container_width: u64, destination_lsb: u64, source_lsb: u64, width: u64);
 }
 
-// Match the publication pages. Direct placements and bit fragments share
-// one pool here and occupy separate storage and fragment pages in Psi.
-public data Plans {
+// Active prefix counts for a record-plan table.
+public data PlansCounts [copy] {
     count: u64;
-    entries: [Plan; 512];
     field_count: u64;
-    fields: [Field; 2048];
-    // At first_field + declaration position, the relative schema index.
-    declaration_order: [u64; 2048];
     retired_count: u64;
-    retired: [u64; 2048];
     placement_count: u64;
-    placements: [Placement; 4096];
 }
 
-public machine reset(
-    plans: @mutable Plans
-) {
-    plans.count = 0;
-    plans.field_count = 0;
-    plans.retired_count = 0;
-    plans.placement_count = 0;
+// Borrowed read-only view over caller-owned record layout tables (e.g.
+// DynamicBuffer storage in `PreparedSyntaxSideTable` / `LoweredProgram` or
+// stack arrays in unit tests). Direct placements and bit fragments share one
+// pool here and occupy separate storage and fragment pages in Psi.
+public data PlansView<'storage> [copy] {
+    count: u64;
+    entries: @'storage [Plan];
+    field_count: u64;
+    fields: @'storage [Field];
+    // At first_field + declaration position, the relative schema index.
+    declaration_order: @'storage [u64];
+    retired_count: u64;
+    retired: @'storage [u64];
+    placement_count: u64;
+    placements: @'storage [Placement];
+}
+
+// Borrowed mutable view over caller-owned record layout tables.
+public data PlansMutView<'storage> {
+    count: u64;
+    entries: @'storage mutable [Plan];
+    field_count: u64;
+    fields: @'storage mutable [Field];
+    // At first_field + declaration position, the relative schema index.
+    declaration_order: @'storage mutable [u64];
+    retired_count: u64;
+    retired: @'storage mutable [u64];
+    placement_count: u64;
+    placements: @'storage mutable [Placement];
+}
+
+public machine reset_view(
+    plans: @mutable PlansMutView
+)
+    reaches none
+{
+    plans.count = 0u64;
+    plans.field_count = 0u64;
+    plans.retired_count = 0u64;
+    plans.placement_count = 0u64;
+}
+
+public machine view_counts(
+    plans: @PlansMutView
+) -> PlansCounts
+    reaches none
+{
+    PlansCounts {
+        count: plans.count,
+        field_count: plans.field_count,
+        retired_count: plans.retired_count,
+        placement_count: plans.placement_count
+    }
 }
 
 // The prepared module can be reused as soon as lowering returns. Copy
@@ -84,7 +123,9 @@ public machine copy_active_slices(
     destination_declaration_order: @mutable [u64],
     destination_retired: @mutable [u64],
     destination_placements: @mutable [Placement]
-) -> bool8 {
+) -> bool8
+    reaches none
+{
     let outcome: bool8 = match {
         source_entries.length == 0 ->
             source_fields.length == 0 && source_declaration_order.length == 0 && source_retired.length == 0 && source_placements.length == 0,
@@ -104,21 +145,26 @@ public machine copy_active_slices(
     outcome
 }
 
-public machine copy_active(
-    source: @Plans,
-    output: @mutable Plans
-) -> bool8 {
-    reset(output);
+public machine copy_active_view(
+    source: @PlansView,
+    output: @mutable PlansMutView
+) -> bool8
+    reaches none
+{
+    reset_view(output);
     let outcome: bool8 = match {
         source.count == 0 -> source.field_count == 0 && source.retired_count == 0 && source.placement_count == 0,
-        source.count > source.entries.length || source.field_count > source.fields.length || source.field_count > source.declaration_order.length -> false,
-        source.retired_count > source.retired.length || source.placement_count > source.placements.length -> false,
+        source.count > source.entries.length || source.count > output.entries.length -> false,
+        source.field_count > source.fields.length || source.field_count > output.fields.length -> false,
+        source.field_count > source.declaration_order.length || source.field_count > output.declaration_order.length -> false,
+        source.retired_count > source.retired.length || source.retired_count > output.retired.length -> false,
+        source.placement_count > source.placements.length || source.placement_count > output.placements.length -> false,
         _ -> {
-            copy_plans(@source.entries[..source.count], @mutable output.entries[..], 0);
-            copy_fields(@source.fields[..source.field_count], @mutable output.fields[..], 0);
-            copy_indices(@source.declaration_order[..source.field_count], @mutable output.declaration_order[..], 0);
-            copy_indices(@source.retired[..source.retired_count], @mutable output.retired[..], 0);
-            copy_placements(@source.placements[..source.placement_count], @mutable output.placements[..], 0);
+            copy_plans(@source.entries[..source.count], output.entries, 0);
+            copy_fields(@source.fields[..source.field_count], output.fields, 0);
+            copy_indices(@source.declaration_order[..source.field_count], output.declaration_order, 0);
+            copy_indices(@source.retired[..source.retired_count], output.retired, 0);
+            copy_placements(@source.placements[..source.placement_count], output.placements, 0);
             output.field_count = source.field_count;
             output.retired_count = source.retired_count;
             output.placement_count = source.placement_count;
@@ -135,6 +181,7 @@ machine copy_plans(
     index: u64
 )
     requires index <= source.length && source.length <= output.length
+    reaches none
     terminates by source.length - index
 {
     transition index == source.length {
@@ -148,6 +195,7 @@ machine copy_plans(
         index: u64
     )
         requires index <= source.length && source.length <= output.length
+        reaches none
         terminates by source.length - index
         requires index != source.length
     {
@@ -162,6 +210,7 @@ machine copy_fields(
     index: u64
 )
     requires index <= source.length && source.length <= output.length
+    reaches none
     terminates by source.length - index
 {
     transition index == source.length {
@@ -175,6 +224,7 @@ machine copy_fields(
         index: u64
     )
         requires index <= source.length && source.length <= output.length
+        reaches none
         terminates by source.length - index
         requires index != source.length
     {
@@ -189,6 +239,7 @@ machine copy_indices(
     index: u64
 )
     requires index <= source.length && source.length <= output.length
+    reaches none
     terminates by source.length - index
 {
     transition index == source.length {
@@ -202,6 +253,7 @@ machine copy_indices(
         index: u64
     )
         requires index <= source.length && source.length <= output.length
+        reaches none
         terminates by source.length - index
         requires index != source.length
     {
@@ -216,6 +268,7 @@ machine copy_placements(
     index: u64
 )
     requires index <= source.length && source.length <= output.length
+    reaches none
     terminates by source.length - index
 {
     transition index == source.length {
@@ -229,6 +282,7 @@ machine copy_placements(
         index: u64
     )
         requires index <= source.length && source.length <= output.length
+        reaches none
         terminates by source.length - index
         requires index != source.length
     {

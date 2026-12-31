@@ -479,6 +479,14 @@ public machine test_default_specialization_distinguishes_identical_provider_argu
         @actual[..]
     ) == |prepared_syntax_side_table|::SPEC_NONE);
     bufs.side_table.specs.indexed_count = 0;
+    require_ok(|prepared_syntax_side_table|::find_parameterized_spec(
+        @bufs.side_table.specs,
+        |dynamic_buffer|::as_slice::<u64>(@bufs.side_table.spec_hashes),
+        7,
+        5,
+        @actual[..]
+    ) == |prepared_syntax_side_table|::SPEC_NONE);
+    |prepared_syntax_side_table|::rebuild_spec_index(@mutable bufs.side_table);
     require_ok(|prepared_syntax_side_table|::register_specialization(
         @mutable bufs.side_table,
         right,
@@ -595,7 +603,7 @@ public machine test_spec_table_o1_index_collisions_epoch_reset_and_fallback(
         @args_a[..]
     ) == second_parameter);
 
-    // 5. Direct mutation breaks freshness -> transparent linear fallback, then rebuild_spec_index restores O(1).
+    // 5. Direct mutation breaks freshness -> fails closed until rebuild_spec_index restores O(1).
     require_ok(bufs.side_table.specs.count == 5u32);
     require_ok(|prepared_syntax_side_table|::ensure_spec_len(@mutable bufs.side_table, 6u64));
     let mutable_tsyms: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable bufs.side_table.specs.template_sym);
@@ -618,7 +626,7 @@ public machine test_spec_table_o1_index_collisions_epoch_reset_and_fallback(
     };
     bufs.side_table.specs.count = 6u32;
     require_ok(bufs.side_table.specs.indexed_count != bufs.side_table.specs.count);
-    require_ok(|prepared_syntax_side_table|::find_monomorphic_spec(@bufs.side_table.specs, 88u32) == 6u32);
+    require_ok(|prepared_syntax_side_table|::find_monomorphic_spec(@bufs.side_table.specs, 88u32) == |prepared_syntax_side_table|::SPEC_NONE);
     |prepared_syntax_side_table|::rebuild_spec_index(@mutable bufs.side_table);
     require_ok(bufs.side_table.specs.indexed_count == bufs.side_table.specs.count);
     require_ok(|prepared_syntax_side_table|::find_monomorphic_spec(@bufs.side_table.specs, 88u32) == 6u32);
@@ -673,7 +681,7 @@ public machine test_closed_call_o1_index_epoch_and_fallback(
     require_ok(call_target_is_selection(third_call_target, 7u32));
     require_ok(fourth_call_target in |prepared_syntax_side_table|::CallTarget::Missing);
 
-    // Direct mutation falls back to linear scan; rebuild restores O(1).
+    // Direct mutation makes the index stale -> fails closed until rebuild restores O(1).
     require_ok(|dynamic_buffer|::ensure_len_zeroed_in_place::<|prepared_syntax_side_table|::ClosedCall>(@mutable bufs.side_table.closed_calls, 4u64));
     let mutable_cc: @mutable [|prepared_syntax_side_table|::ClosedCall] = |dynamic_buffer|::as_mut_slice::<|prepared_syntax_side_table|::ClosedCall>(@mutable bufs.side_table.closed_calls);
     match mutable_cc.length >= 4u64 {
@@ -691,7 +699,7 @@ public machine test_closed_call_o1_index_epoch_and_fallback(
     bufs.side_table.closed_count = 4u32;
     require_ok(bufs.side_table.closed_call_indexed_count != bufs.side_table.closed_count);
     let fifth_call_target: |prepared_syntax_side_table|::CallTarget = |prepared_syntax_side_table|::closed_call_target(@bufs.side_table, s2, 19u64);
-    require_ok(call_target_is_machine(fifth_call_target, 99u32));
+    require_ok(fifth_call_target in |prepared_syntax_side_table|::CallTarget::Missing);
     |prepared_syntax_side_table|::rebuild_closed_call_index(@mutable bufs.side_table);
     require_ok(bufs.side_table.closed_call_indexed_count == 4u32);
     let sixth_call_target: |prepared_syntax_side_table|::CallTarget = |prepared_syntax_side_table|::closed_call_target(@bufs.side_table, s2, 19u64);

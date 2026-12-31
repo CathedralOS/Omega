@@ -9,6 +9,7 @@
 // dense `file_index`-keyed `FilePool` so repeated helper lookups across dozens
 // of platform bindings files never re-lex or re-parse the helper module.
 
+use {omega}/language/core/collections/slice.omg as slice_operations;
 use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 
@@ -3420,7 +3421,7 @@ machine eval_one_locator_step(
                         match src_start <= src_view.length && byte_len <= src_view.length - src_start && start_offset + byte_len <= dst_view.length {
                             false -> AppendSpanOutcome { ok: false, span: ManifestTextSpan { start: 0u32, len: 0u32 } },
                             true -> {
-                                let copied: bool8 = |dynamic_buffer|::copy_bytes_range(src_view, dst_view, src_start, start_offset, byte_len);
+                                let copied: bool8 = |slice_operations|::copy_bytes_range(src_view, dst_view, src_start, start_offset, byte_len);
                                 AppendSpanOutcome {
                                     ok: copied,
                                     span: ManifestTextSpan { start: start_offset as u32, len: resolved_arg.len }

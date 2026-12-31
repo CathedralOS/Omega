@@ -4,6 +4,7 @@
 // in the self-host Omega subset with zero heap allocations.
 
 use {omega}/language/core/numeric/numeric_policy.omg;
+use {omega_source_text}/source_text.omg;
 use {wire}/codec_bytes.omg;
 use limits.omg;
 
@@ -783,7 +784,7 @@ machine read_text(
                     let taken: TakeResult = rr_take(reader, bytes, length_result.value);
                     match taken.status.code == |limits|::REC_OK {
                         true ->
-                            match |limits|::is_valid_utf8(bytes, taken.start, taken.end) {
+                            match |source_text|::is_valid_utf8_range(bytes, taken.start, taken.end) {
                                 true -> taken,
                                 _ -> TakeResult {
                                         status: |limits|::status_err(|limits|::REC_ERR_INVALID_UTF8, reader.position),

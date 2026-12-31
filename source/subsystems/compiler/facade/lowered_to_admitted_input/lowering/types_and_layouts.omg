@@ -372,7 +372,7 @@ public machine is_implicit_shared_lend(
 
 // Resolves a retained ABI 4 `Plan` index (0-based, or `plans.count` if absent).
 public machine find_record_plan_index(
-    plans: @|record_layouts|::Plans,
+    plans: @|record_layouts|::PlansView,
     type_id: u32
 ) -> u64
     reaches none
@@ -384,7 +384,7 @@ public machine find_record_plan_index(
     scan(plans, type_id, 0u64, limit)
 
     machine scan(
-        plans: @|record_layouts|::Plans,
+        plans: @|record_layouts|::PlansView,
         target_type: u32,
         entry_index: u64,
         limit: u64
@@ -409,10 +409,11 @@ public machine effective_record_type(
     reaches none
 {
     let derefed: u32 = |lowered_types|::reference_carrier(@lowered.types.pool, raw_type_id);
-    let plan_index: u64 = find_record_plan_index(@lowered.record_plans, derefed);
-    let outcome: u32 = match plan_index < lowered.record_plans.count && plan_index < lowered.record_plans.entries.length {
+    let plans_view: |record_layouts|::PlansView = |lowered_ir|::record_plans_view(@lowered.record_plans);
+    let plan_index: u64 = find_record_plan_index(@plans_view, derefed);
+    let outcome: u32 = match plan_index < plans_view.count && plan_index < plans_view.entries.length {
         true -> {
-            let schema_type: u32 = lowered.record_plans.entries[plan_index].application.schema_type;
+            let schema_type: u32 = plans_view.entries[plan_index].application.schema_type;
             match schema_type != 0u32 && schema_type != 4294967295u32 {
                 true -> schema_type,
                 false -> derefed
@@ -726,10 +727,11 @@ public machine compute_type_layout(
                                 }
                             },
                             kind == |lowered_types|::TY_KIND_DATA || kind == |lowered_types|::TY_KIND_GENERIC_INSTANCE -> {
-                                let plan_index: u64 = find_record_plan_index(@lowered.record_plans, type_id);
-                                match plan_index < lowered.record_plans.count && plan_index < lowered.record_plans.entries.length {
+                                let plans_view: |record_layouts|::PlansView = |lowered_ir|::record_plans_view(@lowered.record_plans);
+                                let plan_index: u64 = find_record_plan_index(@plans_view, type_id);
+                                match plan_index < plans_view.count && plan_index < plans_view.entries.length {
                                     true -> {
-                                        let plan: |record_layouts|::Plan = lowered.record_plans.entries[plan_index];
+                                        let plan: |record_layouts|::Plan = plans_view.entries[plan_index];
                                         let align_val: u64 = match plan.byte_alignment == 0u64 {
                                             true -> 1u64,
                                             false -> plan.byte_alignment
@@ -1075,10 +1077,11 @@ public machine compute_struct_field_layout(
                     match field_ordinal >= (count as u64) {
                         true -> failed,
                         false -> {
-                            let plan_index: u64 = find_record_plan_index(@lowered.record_plans, record_type_id);
+                            let plans_view: |record_layouts|::PlansView = |lowered_ir|::record_plans_view(@lowered.record_plans);
+                            let plan_index: u64 = find_record_plan_index(@plans_view, record_type_id);
                             let computed: FieldLayout = walk_struct_fields(lowered, record_type_id, first as u64, field_ordinal, 0u64, 0u64);
-                            match computed.ok && !computed.erased && plan_index < lowered.record_plans.count && plan_index < lowered.record_plans.entries.length {
-                                true -> apply_plan_offset(@lowered.record_plans, plan_index, field_ordinal, computed),
+                            match computed.ok && !computed.erased && plan_index < plans_view.count && plan_index < plans_view.entries.length {
+                                true -> apply_plan_offset(@plans_view, plan_index, field_ordinal, computed),
                                 false -> computed
                             }
                         }
@@ -1089,7 +1092,7 @@ public machine compute_struct_field_layout(
     outcome
 
     machine apply_plan_offset(
-        plans: @|record_layouts|::Plans,
+        plans: @|record_layouts|::PlansView,
         plan_index: u64,
         field_ordinal: u64,
         fallback: FieldLayout

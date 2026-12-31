@@ -581,7 +581,7 @@ data RecordInput {
 }
 
 machine try_plan(
-    plans: @mutable |records|::Plans,
+    plans: @mutable |records|::PlansMutView,
     input: @RecordInput,
     dynamic: bool8,
     length: u64,
@@ -627,7 +627,19 @@ public machine test_retain_checked_record_plan()
 {
     // The numbered Boolean precedes the byte in the schema, but the
     // declaration has the byte first. The caller supplies dirty scratch.
-    mutable plans: |records|::Plans;
+    mutable plan_entries: [|records|::Plan; 8];
+    mutable plan_fields: [|records|::Field; 16];
+    mutable plan_order: [u64; 16];
+    mutable plan_retired: [u64; 8];
+    mutable plan_placements: [|records|::Placement; 16];
+    mutable plans: |records|::PlansMutView = |records|::PlansMutView {
+        entries: @mutable plan_entries[..],
+        fields: @mutable plan_fields[..],
+        declaration_order: @mutable plan_order[..],
+        retired: @mutable plan_retired[..],
+        placements: @mutable plan_placements[..],
+        ..
+    };
     mutable input: RecordInput;
     input.application = |records|::Application {
         record_type: 12,
@@ -741,7 +753,7 @@ public machine test_retain_checked_record_plan()
             _ -> false
         }
     );
-    |records|::reset(@mutable plans);
+    |records|::reset_view(@mutable plans);
     require_true(plans.count == 0 && plans.field_count == 0 && plans.placement_count == 0 && plans.retired_count == 0);
 }
 

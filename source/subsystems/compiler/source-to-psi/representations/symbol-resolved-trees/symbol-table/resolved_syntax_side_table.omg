@@ -7292,30 +7292,9 @@ public machine lookup_name_id(
     let outcome: u32 = match {
         limit == 0u64 || limit > MAX_U32_AS_U64 -> 0u32,
         name_index_fresh(pool) -> probe_name_text(pool, text, hash_name_bytes(text), limit).name_id,
-        _ -> scan(pool, text, 0u64, limit)
+        _ -> 0u32
     };
     outcome
-
-    machine scan(
-        pool: @NamePool,
-        text: @[u8],
-        slot: u64,
-        limit: u64
-    ) -> u32
-        requires slot <= limit && limit <= MAX_U32_AS_U64
-        terminates by limit - slot
-    {
-        let outcome: u32 = match slot < limit {
-            true -> {
-                match name_slot_matches(pool, slot, text) {
-                    true -> (slot + 1u64) as u32,
-                    false -> scan(pool, text, slot + 1u64, limit)
-                }
-            },
-            false -> 0u32
-        };
-        outcome
-    }
 }
 
 public machine intern_name(
@@ -8019,35 +7998,20 @@ public machine next_sibling_symbol(
     outcome
 }
 
-// Children come in declaration order. Zero starts at the first one. Tables
-// built without the child index are scanned from the previous child.
+// Children come in declaration order. Zero starts at the first one.
+// Stale symbol indices fail closed with `SYMBOL_NONE`.
 public machine next_child_symbol(
     resolved: @ResolvedSyntaxSideTable,
     parent_symbol: u32,
     previous: u32
 ) -> u32 {
     let outcome: u32 = match {
-        parent_symbol == SYMBOL_NONE -> SYMBOL_NONE,
-        !symbol_index_fresh(resolved) -> scan(resolved, parent_symbol, previous as u64),
+        parent_symbol == SYMBOL_NONE || resolved.symbol_count == 0u32 -> SYMBOL_NONE,
+        !symbol_index_fresh(resolved) -> SYMBOL_NONE,
         previous == SYMBOL_NONE -> first_child_symbol(resolved, parent_symbol),
         _ -> next_sibling_symbol(resolved, previous)
     };
     outcome
-
-    machine scan(
-        resolved: @ResolvedSyntaxSideTable,
-        parent_symbol: u32,
-        slot: u64
-    ) -> u32
-        terminates by 18446744073709551615 - slot
-    {
-        let outcome: u32 = match {
-            slot >= SYMBOL_HANDLE_LIMIT || slot >= (resolved.symbol_count as u64) -> SYMBOL_NONE,
-            symbol_parent_get(resolved, slot) == parent_symbol -> (slot + 1) as u32,
-            _ -> scan(resolved, parent_symbol, slot + 1)
-        };
-        outcome
-    }
 }
 
 public machine first_parent_name_symbol(
@@ -8470,7 +8434,7 @@ public machine find_direct_child_in_namespace(
                 false -> SYMBOL_NONE
             }
         },
-        _ -> scan(resolved, parent_symbol, name_id, namespace_mask, 0u64, limit)
+        _ -> SYMBOL_NONE
     };
     outcome
 
@@ -8498,32 +8462,6 @@ public machine find_direct_child_in_namespace(
                     }
                 }
             }
-        };
-        outcome
-    }
-
-    machine scan(
-        resolved: @ResolvedSyntaxSideTable,
-        parent_symbol: u32,
-        name_id: u32,
-        namespace_mask: u32,
-        slot: u64,
-        limit: u64
-    ) -> u32
-        requires slot <= limit && limit <= SYMBOL_HANDLE_LIMIT
-        terminates by limit - slot
-    {
-        let outcome: u32 = match slot < limit {
-            true -> {
-                match symbol_parent_get(resolved, slot) == parent_symbol && symbol_name_get(resolved, slot) == name_id && kind_in_namespace(
-                        symbol_kind_get(resolved, slot),
-                        namespace_mask
-                    ) {
-                    true -> (slot + 1u64) as u32,
-                    false -> scan(resolved, parent_symbol, name_id, namespace_mask, slot + 1u64, limit)
-                }
-            },
-            false -> SYMBOL_NONE
         };
         outcome
     }
@@ -8596,20 +8534,14 @@ machine find_lexical_child_in_scope_with_limit(
     namespace_mask: u32,
     allow_runtime: bool8,
     crossed_data_boundary: bool8,
-    limit: u64,
-    index_fresh: bool8
+    limit: u64
 ) -> u32
     requires limit > 0u64 && limit <= SYMBOL_HANDLE_LIMIT && name_id != 0u32
 {
-    let outcome: u32 = match index_fresh {
-        true -> {
-            let bucket: u64 = lookup_parent_name_bucket_with_bloom(resolved, parent_symbol, name_id, bloom_mask);
-            match bucket < SYMBOL_HASH_BUCKETS {
-                true -> walk_reverse(resolved, parent_name_last_get(resolved, bucket), namespace_mask, allow_runtime, crossed_data_boundary, limit, limit),
-                false -> SYMBOL_NONE
-            }
-        },
-        false -> scan_reverse(resolved, parent_symbol, name_id, namespace_mask, allow_runtime, crossed_data_boundary, limit)
+    let bucket: u64 = lookup_parent_name_bucket_with_bloom(resolved, parent_symbol, name_id, bloom_mask);
+    let outcome: u32 = match bucket < SYMBOL_HASH_BUCKETS {
+        true -> walk_reverse(resolved, parent_name_last_get(resolved, bucket), namespace_mask, allow_runtime, crossed_data_boundary, limit, limit),
+        false -> SYMBOL_NONE
     };
     outcome
 
@@ -8653,35 +8585,6 @@ machine find_lexical_child_in_scope_with_limit(
         };
         outcome
     }
-
-    machine scan_reverse(
-        resolved: @ResolvedSyntaxSideTable,
-        parent_symbol: u32,
-        name_id: u32,
-        namespace_mask: u32,
-        allow_runtime: bool8,
-        crossed_data_boundary: bool8,
-        remaining: u64
-    ) -> u32
-        requires remaining <= SYMBOL_HANDLE_LIMIT
-        terminates by remaining
-    {
-        let outcome: u32 = match remaining > 0u64 {
-            true -> {
-                let slot: u64 = remaining - 1u64;
-                let kind: u8 = symbol_kind_get(resolved, slot);
-                let candidate: u32 = (slot + 1u64) as u32;
-                let blocked_by_data: bool8 = crossed_data_boundary && is_non_inheritable_data_value_param(resolved, candidate);
-                match !blocked_by_data && symbol_parent_get(resolved, slot) == parent_symbol && symbol_name_get(resolved, slot) == name_id && (allow_runtime
-                        || !is_runtime_binding(kind)) && kind_in_namespace(kind, namespace_mask) {
-                    true -> candidate,
-                    false -> scan_reverse(resolved, parent_symbol, name_id, namespace_mask, allow_runtime, crossed_data_boundary, slot)
-                }
-            },
-            false -> SYMBOL_NONE
-        };
-        outcome
-    }
 }
 
 // The symbol table is append-only. A block follows all the bindings visible
@@ -8695,9 +8598,9 @@ public machine live_binding(
 ) -> u32 {
     let count: u64 = resolved.symbol_count as u64;
     let outcome: u32 = match {
-        count > SYMBOL_HANDLE_LIMIT || scope == SYMBOL_NONE || scope > resolved.symbol_count -> SYMBOL_NONE,
-        symbol_index_fresh(resolved) && name_id != 0u32 -> walk_blocks(resolved, scope, name_id, name_bloom_mask(name_id), count + 1u64, count, count),
-        _ -> scan(resolved, scope, name_id, count)
+        count == 0u64 || count > SYMBOL_HANDLE_LIMIT || scope == SYMBOL_NONE || scope > resolved.symbol_count || name_id == 0u32 -> SYMBOL_NONE,
+        symbol_index_fresh(resolved) -> walk_blocks(resolved, scope, name_id, name_bloom_mask(name_id), count + 1u64, count, count),
+        _ -> SYMBOL_NONE
     };
     outcome
 
@@ -8731,7 +8634,7 @@ public machine live_binding(
                                 let parent: u32 = symbol_parent_get(resolved, scope_slot);
                                 match parent < cur_scope {
                                     true -> walk_blocks(resolved, parent, name_id, bloom_mask, cur_scope as u64, count, fuel - 1u64),
-                                    false -> scan(resolved, parent, name_id, scope_slot)
+                                    false -> SYMBOL_NONE
                                 }
                             }
                         }
@@ -8766,32 +8669,6 @@ public machine live_binding(
                             false -> walk_chain(resolved, parent_name_prev_get(resolved, slot), lower_exclusive, upper_exclusive, count, fuel - 1u64)
                         }
                     }
-                }
-            }
-        };
-        outcome
-    }
-
-    machine scan(
-        resolved: @ResolvedSyntaxSideTable,
-        scope: u32,
-        name_id: u32,
-        remaining: u64
-    ) -> u32
-        requires remaining <= SYMBOL_HANDLE_LIMIT
-        terminates by remaining
-    {
-        let outcome: u32 = match remaining > 0u64 {
-            false -> SYMBOL_NONE,
-            true -> {
-                let slot: u64 = remaining - 1u64;
-                let kind: u8 = symbol_kind_get(resolved, slot);
-                let parent: u32 = symbol_parent_get(resolved, slot);
-                match {
-                    remaining == (scope as u64) && kind == KIND_BLOCK_SCOPE -> scan(resolved, parent, name_id, slot),
-                    remaining == (scope as u64) -> SYMBOL_NONE,
-                    parent == scope && symbol_name_get(resolved, slot) == name_id && is_live_value_binding(resolved, slot) -> remaining as u32,
-                    _ -> scan(resolved, scope, name_id, slot)
                 }
             }
         };
@@ -8909,7 +8786,7 @@ machine lexical_candidate_with_runtime(
     initial_allow_runtime: bool8
 ) -> u32 {
     let limit: u64 = resolved.symbol_count as u64;
-    let outcome: u32 = match name_id == 0u32 || limit == 0u64 || limit > SYMBOL_HANDLE_LIMIT {
+    let outcome: u32 = match name_id == 0u32 || limit == 0u64 || limit > SYMBOL_HANDLE_LIMIT || !symbol_index_fresh(resolved) {
         true -> SYMBOL_NONE,
         false ->
             walk_scopes(
@@ -8921,7 +8798,6 @@ machine lexical_candidate_with_runtime(
                 initial_allow_runtime,
                 false,
                 limit,
-                symbol_index_fresh(resolved),
                 resolved.symbol_count as u64
             )
     };
@@ -8936,7 +8812,6 @@ machine lexical_candidate_with_runtime(
         allow_runtime: bool8,
         crossed_data_boundary: bool8,
         limit: u64,
-        index_fresh: bool8,
         fuel: u64
     ) -> u32
         requires name_id != 0u32 && limit > 0u64 && limit <= SYMBOL_HANDLE_LIMIT
@@ -8953,8 +8828,7 @@ machine lexical_candidate_with_runtime(
                     namespace_mask,
                     allow_runtime,
                     crossed_data_boundary,
-                    limit,
-                    index_fresh
+                    limit
                 );
                 match found != SYMBOL_NONE {
                     true -> found,
@@ -8990,7 +8864,6 @@ machine lexical_candidate_with_runtime(
                                             inherit_runtime,
                                             next_crossed_data,
                                             limit,
-                                            index_fresh,
                                             fuel - 1u64
                                         )
                                 }
@@ -9248,7 +9121,7 @@ public machine find_child_by_name_and_kind(
                 false -> SYMBOL_NONE
             }
         },
-        _ -> scan(resolved, parent_symbol, name_id, kind, 0u64, limit)
+        _ -> SYMBOL_NONE
     };
     outcome
 
@@ -9276,29 +9149,6 @@ public machine find_child_by_name_and_kind(
                     }
                 }
             }
-        };
-        outcome
-    }
-
-    machine scan(
-        resolved: @ResolvedSyntaxSideTable,
-        parent_symbol: u32,
-        name_id: u32,
-        kind: u8,
-        slot: u64,
-        limit: u64
-    ) -> u32
-        requires slot <= limit && limit <= SYMBOL_HANDLE_LIMIT
-        terminates by limit - slot
-    {
-        let outcome: u32 = match slot < limit {
-            true -> {
-                match symbol_parent_get(resolved, slot) == parent_symbol && symbol_name_get(resolved, slot) == name_id && symbol_kind_get(resolved, slot) == kind {
-                    true -> (slot + 1u64) as u32,
-                    false -> scan(resolved, parent_symbol, name_id, kind, slot + 1u64, limit)
-                }
-            },
-            false -> SYMBOL_NONE
         };
         outcome
     }
@@ -9414,7 +9264,7 @@ public machine find_child_by_decl_and_kind(
             let bucket_cap: u64 = active_symbol_buckets(resolved);
             probe(resolved, parent_symbol, decl_index, kind, want_tag, epoch_u64, mask, bucket_cap, (hash & mask) & SYMBOL_HASH_MASK, 0u64, limit)
         },
-        _ -> scan(resolved, parent_symbol, decl_index, kind, 0u64, limit)
+        _ -> SYMBOL_NONE
     };
     outcome
 
@@ -9471,32 +9321,6 @@ public machine find_child_by_decl_and_kind(
                     }
                 }
             }
-        };
-        outcome
-    }
-
-    machine scan(
-        resolved: @ResolvedSyntaxSideTable,
-        parent_symbol: u32,
-        decl_index: u32,
-        kind: u8,
-        slot: u64,
-        limit: u64
-    ) -> u32
-        requires slot <= limit && limit <= SYMBOL_HANDLE_LIMIT
-        terminates by limit - slot
-    {
-        let outcome: u32 = match slot < limit {
-            true -> {
-                match symbol_parent_get(resolved, slot) == parent_symbol && symbol_decl_index_get(resolved, slot) == decl_index && symbol_kind_get(
-                        resolved,
-                        slot
-                    ) == kind {
-                    true -> (slot + 1u64) as u32,
-                    false -> scan(resolved, parent_symbol, decl_index, kind, slot + 1u64, limit)
-                }
-            },
-            false -> SYMBOL_NONE
         };
         outcome
     }

@@ -7,6 +7,7 @@ use project_build/planning/layout_policy_check.omg as layout_policies;
 use {backend_target}/target_profile.omg as targets;
 use {compiler_foundation}/semantic-records/storage/record_layouts.omg;
 use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
+use {lowered_program_names}/lowered_program_ir.omg as lowered_ir;
 use {prepared_source}/prepared_syntax_side_table.omg as prepared_table;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {system}/virtual_memory/virtual_memory.omg as vmem;
@@ -163,21 +164,7 @@ public machine test_plain_record_zero_and_valid_layout_policy()
             require_true(valid_res.status == |layout_policies|::LAYOUT_CHECK_OK);
             require_true(work.prepared.record_plans.count == 1u64);
             require_true(work.lowered.record_plans.count == 1u64);
-            require_true(work.lowered.record_plans.entries[0u64].byte_size == 16u64);
-            require_true(work.lowered.record_plans.entries[0u64].byte_alignment == 8u64);
-            require_true(work.lowered.record_plans.entries[0u64].field_count == 2u64);
-            require_true(
-                match work.lowered.record_plans.placements[0u64] {
-                    |record_layouts|::Placement::Direct { byte_offset } -> byte_offset == 8u64,
-                    _ -> false
-                }
-            );
-            require_true(
-                match work.lowered.record_plans.placements[1u64] {
-                    |record_layouts|::Placement::Direct { byte_offset } -> byte_offset == 0u64,
-                    _ -> false
-                }
-            );
+            verify_lowered_plan(@work.lowered.record_plans);
             // Idempotent repeat check on the same target leaves count unchanged.
             require_true(|layout_policies|::verify_bound_layout_policies(@mutable work, |targets|::PROFILE_MACOS_ARM64).status == |layout_policies|::LAYOUT_CHECK_OK);
             require_true(work.prepared.record_plans.count == 1u64);
@@ -186,6 +173,32 @@ public machine test_plain_record_zero_and_valid_layout_policy()
             |frontend|::stage06_workspace_release(move work);
         }
     };
+
+    machine verify_lowered_plan(
+        plans: @|lowered_ir|::RecordPlans
+    )
+        crashes? Trap
+    {
+        let lowered_plans: |record_layouts|::PlansView = |lowered_ir|::record_plans_view(plans);
+        require_true(lowered_plans.entries.length >= 1u64 && lowered_plans.placements.length >= 2u64);
+        require_true(lowered_plans.entries[0u64].byte_size == 16u64);
+        require_true(lowered_plans.entries[0u64].byte_alignment == 8u64);
+        require_true(lowered_plans.entries[0u64].field_count == 2u64);
+        let p0: |record_layouts|::Placement = lowered_plans.placements[0u64];
+        require_true(
+            match p0 {
+                |record_layouts|::Placement::Direct { byte_offset } -> byte_offset == 8u64,
+                _ -> false
+            }
+        );
+        let p1: |record_layouts|::Placement = lowered_plans.placements[1u64];
+        require_true(
+            match p1 {
+                |record_layouts|::Placement::Direct { byte_offset } -> byte_offset == 0u64,
+                _ -> false
+            }
+        );
+    }
 }
 
 public machine test_plain_record_overlap_alignment_and_size_refusals()

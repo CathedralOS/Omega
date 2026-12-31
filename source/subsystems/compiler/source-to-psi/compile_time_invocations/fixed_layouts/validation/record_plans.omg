@@ -30,7 +30,7 @@ public data Outcome [copy] {
 // scratch arrays. Callers supply dynamically sized slices covering the active
 // field and entry counts.
 public machine validate_and_retain_with_scratch(
-    plans: @mutable |layouts|::Plans,
+    plans: @mutable |layouts|::PlansMutView,
     application: |layouts|::Application,
     target: |layouts|::Target,
     header: |validation|::ReturnedRecordHeader,
@@ -97,7 +97,7 @@ public machine validate_and_retain_with_scratch(
 }
 
 public machine validate_and_retain(
-    plans: @mutable |layouts|::Plans,
+    plans: @mutable |layouts|::PlansMutView,
     application: |layouts|::Application,
     target: |layouts|::Target,
     header: |validation|::ReturnedRecordHeader,
@@ -198,7 +198,7 @@ public machine matches_field(
 }
 
 machine retain(
-    plans: @mutable |layouts|::Plans,
+    plans: @mutable |layouts|::PlansMutView,
     application: |layouts|::Application,
     target: |layouts|::Target,
     header: |validation|::ReturnedRecordHeader,

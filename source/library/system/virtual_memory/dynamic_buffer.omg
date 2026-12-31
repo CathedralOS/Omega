@@ -299,20 +299,6 @@ machine compute_growth_capacity(
     outcome
 }
 
-// Fast word-at-a-time copy for disjoint byte slices. Validates both extents
-// before writing so a refused copy leaves `output` unchanged.
-public machine copy_bytes_range(
-    input: @[u8],
-    output: @mutable [u8],
-    input_offset: u64,
-    output_offset: u64,
-    byte_count: u64
-) -> bool8
-    reaches none
-{
-    |slice_operations|::copy_bytes_range(input, output, input_offset, output_offset, byte_count)
-}
-
 // Allocates a growable buffer. `initial_capacity == 0` starts unmapped with
 // zero OS page syscalls and allocates its first 4 KiB page on first growth;
 // nonzero requests start at one 4 KiB OS page (or `initial_capacity` rounded
@@ -431,7 +417,7 @@ machine copy_bytes_into_buffer(
     reaches none
 {
     let destination_slice: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable destination.run);
-    count == 0u64 || copy_bytes_range(source, destination_slice, 0u64, 0u64, count)
+    count == 0u64 || |slice_operations|::copy_bytes_range(source, destination_slice, 0u64, 0u64, count)
 }
 
 public machine ensure_capacity<T [copy]>(
@@ -1239,7 +1225,7 @@ public machine extend_bytes_in_place(
                         true -> {
                             let write_offset: u64 = slot.length;
                             let destination_slice: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable slot.run);
-                            let copied: bool8 = copy_bytes_range(bytes, destination_slice, 0u64, write_offset, bytes.length);
+                            let copied: bool8 = |slice_operations|::copy_bytes_range(bytes, destination_slice, 0u64, write_offset, bytes.length);
                             match copied {
                                 false -> false,
                                 true -> {
@@ -1529,7 +1515,7 @@ machine append_bytes_into_grown(
     mutable working: DynamicBuffer<u8> = move grown;
     let write_offset: u64 = working.length;
     let destination_slice: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable working.run);
-    let copied: bool8 = copy_bytes_range(bytes, destination_slice, 0u64, write_offset, bytes.length);
+    let copied: bool8 = |slice_operations|::copy_bytes_range(bytes, destination_slice, 0u64, write_offset, bytes.length);
     transition copied {
         false -> GrowOutcome::<u8>::Failed { buffer: move working },
         true -> finish_append::<u8>(move working, needed_length)

@@ -279,6 +279,7 @@ public machine reset_body_scratch(
     |resolved_syntax_side_table|::sync_symbol_index(resolved);
     |resolved_syntax_side_table|::sync_name_index(@mutable resolved.names);
     prepared.closed_count = checkpoint.closed_call_count;
+    |prepared_syntax_side_table|::sync_closed_call_index(prepared);
     prepared.open_count = checkpoint.open_call_count;
     prepared.open_argument_count = checkpoint.open_argument_count;
 

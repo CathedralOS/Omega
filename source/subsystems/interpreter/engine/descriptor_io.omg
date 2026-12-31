@@ -12,6 +12,7 @@ use instructions/values.omg as scalar_values;
 use {interpreter_host_numerics}/scalar_codec_and_native_word.omg as codec;
 use {psi_declaration_encoding}/declarations/places.omg;
 use {psi_declaration_encoding}/tags.omg;
+use {omega}/language/core/collections/slice.omg as slice_operations;
 use {system}/virtual_memory/dynamic_buffer.omg;
 
 public const WIN_STD_INPUT_HANDLE: i64 = -10i64;
@@ -184,7 +185,7 @@ machine replace_prefix(
     let outcome: bool8 = match {
         start > interpreter.stdin_len || interpreter.stdin_len > input.length || count > input.length - start || count > storage.length -> false,
         count == 0 -> true,
-        !|dynamic_buffer|::copy_bytes_range(input, storage, start, 0, count) -> false,
+        !|slice_operations|::copy_bytes_range(input, storage, start, 0, count) -> false,
         _ -> {
             let decoded: |codec|::CodecDecodeResult = |codec|::decode_scalar_bytes(storage, spec, spec);
             mutable next: |scalar_values|::ScalarVal = value;

@@ -93,7 +93,7 @@ machine scan_types(
 }
 
 machine has_plan_for(
-    plans: @|layouts|::Plans,
+    plans: @|layouts|::PlansView,
     record_type: u32,
     index: u64
 ) -> bool8
@@ -109,19 +109,18 @@ machine has_plan_for(
 }
 
 machine find_plan_for_target(
-    plans: @|layouts|::Plans,
+    entries: @[|layouts|::Plan],
     record_type: u32,
     target_name: u32,
     index: u64
 ) -> u64
-    requires index <= plans.count
-    terminates by plans.count - index
+    requires index <= entries.length
+    terminates by entries.length - index
 {
     transition {
-        index == plans.count -> plans.entries.length,
-        index >= plans.entries.length -> plans.entries.length,
-        plans.entries[index].application.record_type == record_type && plans.entries[index].target.name == target_name -> index,
-        _ -> find_plan_for_target(plans, record_type, target_name, index + 1u64)
+        index == entries.length -> entries.length,
+        entries[index].application.record_type == record_type && entries[index].target.name == target_name -> index,
+        _ -> find_plan_for_target(entries, record_type, target_name, index + 1u64)
     }
 }
 
@@ -198,7 +197,7 @@ machine schema_owner_valid(
 machine inspect_schema_fields(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|types|::TypedSyntaxSideTable,
-    plans: @|layouts|::Plans,
+    plans: @|layouts|::PlansView,
     owner: u32,
     child: u32,
     count: u64,
@@ -320,7 +319,7 @@ machine fold_array_dims(
 
 machine compute_leaf_geometry(
     typed: @|types|::TypedSyntaxSideTable,
-    plans: @|layouts|::Plans,
+    existing_entries: @[|layouts|::Plan],
     target_name: u32,
     subject: u32,
     direct_field: bool8
@@ -350,10 +349,10 @@ machine compute_leaf_geometry(
                 layout_source: LAYOUT_SOURCE_SCALAR
             },
         kind == |types|::TY_KIND_GENERIC_INSTANCE -> {
-            let plan_slot: u64 = find_plan_for_target(plans, unwrapped, target_name, 0u64);
-            match plan_slot < plans.count && plan_slot < plans.entries.length {
+            let plan_slot: u64 = find_plan_for_target(existing_entries, unwrapped, target_name, 0u64);
+            match plan_slot < existing_entries.length {
                 true -> {
-                    let nested: |layouts|::Plan = plans.entries[plan_slot];
+                    let nested: |layouts|::Plan = existing_entries[plan_slot];
                     FieldGeometry {
                         valid: true,
                         byte_size: nested.byte_size,
@@ -384,7 +383,7 @@ machine compute_leaf_geometry(
 
 machine compute_field_geometry(
     typed: @|types|::TypedSyntaxSideTable,
-    plans: @|layouts|::Plans,
+    existing_entries: @[|layouts|::Plan],
     target_name: u32,
     subject: u32
 ) -> FieldGeometry {
@@ -394,7 +393,7 @@ machine compute_field_geometry(
         true -> FieldGeometry { .. },
         false -> {
             let direct: bool8 = peeled.rank == 0u64;
-            let leaf: FieldGeometry = compute_leaf_geometry(typed, plans, target_name, peeled.leaf_type, direct);
+            let leaf: FieldGeometry = compute_leaf_geometry(typed, existing_entries, target_name, peeled.leaf_type, direct);
             fold_array_dims(@dims[..peeled.rank], peeled.rank, leaf)
         }
     };
@@ -508,6 +507,32 @@ machine target_name_for_index(
     }
 }
 
+data EmitPlanResult [copy] {
+    ok: bool8;
+    counts: |layouts|::PlansCounts;
+}
+
+machine has_plan_for_storage(
+    plans: @|prepared_table|::RecordPlans,
+    record_type: u32
+) -> bool8 {
+    let plans_view: |layouts|::PlansView = |prepared_table|::record_plans_view(plans);
+    has_plan_for(@plans_view, record_type, 0u64)
+}
+
+machine inspect_schema_fields_storage(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    plans: @|prepared_table|::RecordPlans,
+    owner: u32,
+    child: u32,
+    count: u64,
+    remaining: u64
+) -> u64 {
+    let plans_view: |layouts|::PlansView = |prepared_table|::record_plans_view(plans);
+    inspect_schema_fields(resolved, typed, @plans_view, owner, child, count, remaining)
+}
+
 machine settle_record_type(
     resolved: @mutable |symbols|::ResolvedSyntaxSideTable,
     typed: @|types|::TypedSyntaxSideTable,
@@ -515,9 +540,10 @@ machine settle_record_type(
     record_type: u32
 ) -> bool8 {
     let sel: |types|::RecordLayoutSelection = |types|::select_record_layout(resolved, @typed.pool, record_type);
+    let already_has_plan: bool8 = has_plan_for_storage(@prepared.record_plans, record_type);
     let outcome: bool8 = match {
         sel.plan_symbol == |symbols|::SYMBOL_NONE -> false,
-        has_plan_for(@prepared.record_plans, record_type, 0u64) -> true,
+        already_has_plan -> true,
         _ -> {
             let policy: PolicyMatch = match_toolchain_policy(resolved, @typed.pool, record_type, sel.policy_name);
             let owner: u32 = schema_owner_valid(resolved, @typed.pool, sel.schema_type);
@@ -525,7 +551,7 @@ machine settle_record_type(
                 true -> false,
                 false -> {
                     let first_child: u32 = |symbols|::first_child_symbol(resolved, owner);
-                    let field_count: u64 = inspect_schema_fields(
+                    let field_count: u64 = inspect_schema_fields_storage(
                         resolved,
                         typed,
                         @prepared.record_plans,
@@ -612,21 +638,55 @@ machine settle_record_type(
         count: u64,
         app: |layouts|::Application,
         target_name: u32,
-        plans: @mutable |layouts|::Plans
+        plans: @mutable |prepared_table|::RecordPlans
     ) -> bool8 {
         let plan_slot: u64 = plans.count;
         let first_field: u64 = plans.field_count;
         let first_placement: u64 = plans.placement_count;
-        let outcome: bool8 = match {
-            plan_slot >= plans.entries.length -> false,
-            first_field > plans.fields.length || count > plans.fields.length - first_field -> false,
-            first_field > plans.declaration_order.length || count > plans.declaration_order.length - first_field -> false,
-            first_placement > plans.placements.length || count > plans.placements.length - first_placement -> false,
+        let can_grow: bool8 = plan_slot < 0xffff_ffff_ffff_ffffu64 && count <= 0xffff_ffff_ffff_ffffu64 - first_field && count <= 0xffff_ffff_ffff_ffffu64 - first_placement;
+        let outcome: bool8 = match !can_grow {
+            true -> false,
+            false ->
+                match |prepared_table|::record_plans_ensure_capacity(plans, plan_slot + 1u64, first_field + count, plans.retired_count, first_placement + count) {
+                    false -> false,
+                    true -> {
+                        let emitted: EmitPlanResult = write_single_target_plan(resolved, typed, owner, first_child, count, app, target_name, plans);
+                        |prepared_table|::record_plans_commit_counts(plans, emitted.counts);
+                        emitted.ok
+                    }
+                }
+        };
+        outcome
+    }
+
+    machine write_single_target_plan(
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        typed: @|types|::TypedSyntaxSideTable,
+        owner: u32,
+        first_child: u32,
+        count: u64,
+        app: |layouts|::Application,
+        target_name: u32,
+        plans: @mutable |prepared_table|::RecordPlans
+    ) -> EmitPlanResult {
+        mutable view: |layouts|::PlansMutView = |prepared_table|::record_plans_bind_mut(plans);
+        let plan_slot: u64 = view.count;
+        let first_field: u64 = view.field_count;
+        let first_placement: u64 = view.placement_count;
+        let ok: bool8 = match {
+            count > 0xffff_ffffu64 -> false,
+            plan_slot >= view.entries.length -> false,
+            first_field > view.fields.length || count > view.fields.length - first_field -> false,
+            first_field > view.declaration_order.length || count > view.declaration_order.length - first_field -> false,
+            first_placement > view.placements.length || count > view.placements.length - first_placement -> false,
             _ -> {
                 let packed: FieldGeometry = lay_out_and_write_fields(
                     resolved,
                     typed,
-                    plans,
+                    @view.entries[..plan_slot],
+                    view.fields,
+                    view.declaration_order,
+                    view.placements,
                     target_name,
                     owner,
                     first_child,
@@ -641,7 +701,7 @@ machine settle_record_type(
                 match !packed.valid {
                     true -> false,
                     false -> {
-                        plans.entries[plan_slot] = |layouts|::Plan {
+                        view.entries[plan_slot] = |layouts|::Plan {
                             application: app,
                             target: |layouts|::Target {
                                 name: target_name,
@@ -655,24 +715,27 @@ machine settle_record_type(
                             byte_alignment: packed.byte_alignment,
                             first_field: first_field,
                             field_count: count,
-                            first_retired: plans.retired_count,
+                            first_retired: view.retired_count,
                             retired_count: 0u64
                         };
-                        plans.count = plan_slot + 1u64;
-                        plans.field_count = first_field + count;
-                        plans.placement_count = first_placement + count;
+                        view.count = plan_slot + 1u64;
+                        view.field_count = first_field + count;
+                        view.placement_count = first_placement + count;
                         true
                     }
                 }
             }
         };
-        outcome
+        EmitPlanResult { ok: ok, counts: |layouts|::view_counts(@view) }
     }
 
     machine lay_out_and_write_fields(
         resolved: @|symbols|::ResolvedSyntaxSideTable,
         typed: @|types|::TypedSyntaxSideTable,
-        plans: @mutable |layouts|::Plans,
+        existing_entries: @[|layouts|::Plan],
+        fields: @mutable [|layouts|::Field],
+        declaration_order: @mutable [u64],
+        placements: @mutable [|layouts|::Placement],
         target_name: u32,
         owner: u32,
         child: u32,
@@ -685,12 +748,13 @@ machine settle_record_type(
         remaining: u64
     ) -> FieldGeometry
         requires index <= count
-            && first_field <= plans.fields.length
-            && count <= plans.fields.length - first_field
-            && first_field <= plans.declaration_order.length
-            && count <= plans.declaration_order.length - first_field
-            && first_placement <= plans.placements.length
-            && count <= plans.placements.length - first_placement
+            && count <= 0xffff_ffffu64
+            && first_field <= fields.length
+            && count <= fields.length - first_field
+            && first_field <= declaration_order.length
+            && count <= declaration_order.length - first_field
+            && first_placement <= placements.length
+            && count <= placements.length - first_placement
         terminates by remaining
     {
         let child_id: u64 = child as u64;
@@ -723,7 +787,10 @@ machine settle_record_type(
                         lay_out_and_write_fields(
                             resolved,
                             typed,
-                            plans,
+                            existing_entries,
+                            fields,
+                            declaration_order,
+                            placements,
                             target_name,
                             owner,
                             next,
@@ -740,7 +807,7 @@ machine settle_record_type(
                             true -> FieldGeometry { .. },
                             false -> {
                                 let field_type: u32 = |types|::sym_types_get(typed, child_id - 1u64);
-                                let fg: FieldGeometry = compute_field_geometry(typed, plans, target_name, field_type);
+                                let fg: FieldGeometry = compute_field_geometry(typed, existing_entries, target_name, field_type);
                                 let field_offset: u64 = align_up_checked(offset, fg.byte_alignment);
                                 let next_align: u64 = match fg.byte_alignment > max_align {
                                     true -> fg.byte_alignment,
@@ -749,7 +816,7 @@ machine settle_record_type(
                                 match !fg.valid || field_offset == 0xffff_ffff_ffff_ffffu64 || fg.byte_size > 0xffff_ffff_ffff_fffeu64 - field_offset {
                                     true -> FieldGeometry { .. },
                                     false -> {
-                                        plans.fields[first_field + index] = |layouts|::Field {
+                                        fields[first_field + index] = |layouts|::Field {
                                             declaration_position: index as u32,
                                             key: index + 1u64,
                                             has_identity: false,
@@ -761,12 +828,15 @@ machine settle_record_type(
                                             first_placement: first_placement + index,
                                             placement_count: 1u64
                                         };
-                                        plans.declaration_order[first_field + index] = index;
-                                        plans.placements[first_placement + index] = |layouts|::Placement::Direct { byte_offset: field_offset };
+                                        declaration_order[first_field + index] = index;
+                                        placements[first_placement + index] = |layouts|::Placement::Direct { byte_offset: field_offset };
                                         lay_out_and_write_fields(
                                             resolved,
                                             typed,
-                                            plans,
+                                            existing_entries,
+                                            fields,
+                                            declaration_order,
+                                            placements,
                                             target_name,
                                             owner,
                                             next,

@@ -2,7 +2,7 @@
 // consumer releases it. Only the prefix ending at EOF is part of the input.
 use {omega}/language/core/authority/filesystem_authority.omg;
 use {omega}/language/core/collections/byte_observation.omg as bytes;
-use {system}/virtual_memory/dynamic_buffer.omg;
+use {omega}/language/core/collections/slice.omg as slice_operations;
 use {system}/virtual_memory/pages.omg as vm_pages;
 use {system}/virtual_memory/virtual_memory.omg;
 use {system}/filesystem/filesystem.omg;
@@ -150,7 +150,7 @@ machine transfer(
     old: @Buffer
 ) -> bool8 {
     let source: @[u8] = as_slice(old);
-    source.length < destination.length && |dynamic_buffer|::copy_bytes_range(source, destination, 0u64, 0u64, source.length)
+    source.length < destination.length && |slice_operations|::copy_bytes_range(source, destination, 0u64, 0u64, source.length)
 }
 
 // A full buffer transfers its prefix and gives up its pages on every exit.

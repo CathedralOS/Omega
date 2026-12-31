@@ -458,16 +458,16 @@ public machine test_indexed_symbol_chains_and_rebuild_parity()
     require_true(|side|::lookup_lexical(@table, |side|::ROOT_SYMBOL, function_name, |side|::NS_VALUE) == newest);
 
     // Negative twin: truncating symbol_count and names.count invalidates the
-    // hash index; fallback scan and post-sync indexed lookups must agree exactly.
+    // hash index; stale lookups fail closed until sync_*_index restores O(1).
     let saved_symbols: u32 = x_local_a;
     let saved_names: u32 = x_name;
     table.symbol_count = saved_symbols;
     table.names.count = saved_names;
-    require_true(|side|::lookup_name_id(@table.names, "x") == x_name);
+    require_true(|side|::lookup_name_id(@table.names, "x") == 0u32);
     require_true(|side|::lookup_name_id(@table.names, "y") == 0u32);
-    require_true(|side|::live_binding(@table, blk_a, x_name) == x_local_a);
+    require_true(|side|::live_binding(@table, blk_a, x_name) == |side|::SYMBOL_NONE);
     require_true(|side|::live_binding(@table, blk_a, y_name) == |side|::SYMBOL_NONE);
-    require_true(|side|::live_binding(@table, function_scope, x_name) == x_param);
+    require_true(|side|::live_binding(@table, function_scope, x_name) == |side|::SYMBOL_NONE);
 
     |side|::sync_symbol_index(@mutable table);
     |side|::sync_name_index(@mutable table.names);
@@ -502,12 +502,15 @@ public machine test_indexed_symbol_chains_and_rebuild_parity()
     require_true(|side|::lookup_lexical(@table, outer_data, const_name, |side|::NS_VALUE) == constant_parameter);
     require_true(|side|::lookup_lexical(@table, inner_data, const_name, |side|::NS_VALUE) == constant_parameter);
     require_true(|side|::lookup_lexical(@table, inner_data, limit_name, |side|::NS_VALUE) == |side|::SYMBOL_NONE);
-    // Fallback scan lookup (force stale indexed_symbol_count) agrees 1:1.
+    // Stale symbol index (indexed_symbol_count mismatch) fails closed until synced.
     table.indexed_symbol_count = 0u32;
+    require_true(|side|::lookup_lexical(@table, outer_data, limit_name, |side|::NS_VALUE) == |side|::SYMBOL_NONE);
+    require_true(|side|::lookup_lexical(@table, inner_data, const_name, |side|::NS_VALUE) == |side|::SYMBOL_NONE);
+    require_true(|side|::lookup_lexical(@table, inner_data, limit_name, |side|::NS_VALUE) == |side|::SYMBOL_NONE);
+    |side|::sync_symbol_index(@mutable table);
     require_true(|side|::lookup_lexical(@table, outer_data, limit_name, |side|::NS_VALUE) == limit_parameter);
     require_true(|side|::lookup_lexical(@table, inner_data, const_name, |side|::NS_VALUE) == constant_parameter);
     require_true(|side|::lookup_lexical(@table, inner_data, limit_name, |side|::NS_VALUE) == |side|::SYMBOL_NONE);
-    |side|::sync_symbol_index(@mutable table);
 
     // Duplicate (parent, decl_index, kind) preserves first-match semantics, and
     // mutation helpers reindex cleanly.

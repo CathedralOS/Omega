@@ -1,3 +1,4 @@
+use {omega}/language/core/collections/slice.omg as slice_operations;
 use virtual_memory/dynamic_buffer.omg;
 use virtual_memory/virtual_memory.omg;
 
@@ -493,8 +494,8 @@ public machine test_u8_word_copy_growth()
     // Negative `copy_bytes_range` out-of-bounds must return false without mutating destination.
     let source: [u8; 4] = [1u8, 2u8, 3u8, 4u8];
     mutable destination: [u8; 4] = [9u8, 9u8, 9u8, 9u8];
-    require(!|dynamic_buffer|::copy_bytes_range(@source[..], @mutable destination[..], 2u64, 0u64, 3u64));
-    require(!|dynamic_buffer|::copy_bytes_range(@source[..], @mutable destination[..], 0u64, 2u64, 3u64));
+    require(!|slice_operations|::copy_bytes_range(@source[..], @mutable destination[..], 2u64, 0u64, 3u64));
+    require(!|slice_operations|::copy_bytes_range(@source[..], @mutable destination[..], 0u64, 2u64, 3u64));
     require(destination[0] == 9u8 && destination[3] == 9u8);
 
     |dynamic_buffer|::release::<u8>(move buffer);
