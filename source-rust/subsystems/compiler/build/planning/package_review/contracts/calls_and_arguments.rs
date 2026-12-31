@@ -86,8 +86,7 @@ impl<'a> Scope<'a> {
             Item::Data(data) => (&data.name, data.is_public),
             Item::Domain(domain) => (&domain.name, domain.is_public),
             Item::TypeAlias(alias) => (&alias.name, alias.is_public),
-            Item::Capability(_)
-            | Item::Conformance(_)
+            Item::Conformance(_)
             | Item::Const(_)
             | Item::Measure(_)
             | Item::Package(_)
@@ -552,8 +551,7 @@ impl<'a> Scope<'a> {
             super::super::declarations::unique_root_item_for_symbol(declarations, symbol.raw())
                 .and_then(|owner| match ast.root_item(owner) {
                     syntax_trees::item::Item::Machine(callee) => Some(callee),
-                    syntax_trees::item::Item::Capability(_)
-                    | syntax_trees::item::Item::Conformance(_)
+                    syntax_trees::item::Item::Conformance(_)
                     | syntax_trees::item::Item::Const(_)
                     | syntax_trees::item::Item::Data(_)
                     | syntax_trees::item::Item::Domain(_)

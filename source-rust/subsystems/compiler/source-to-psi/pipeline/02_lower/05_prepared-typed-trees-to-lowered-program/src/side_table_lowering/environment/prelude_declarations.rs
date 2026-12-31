@@ -320,8 +320,7 @@ impl BuildPreludeDeclarations {
                 }
                 Item::Domain(_) => domain_root_items.push(item_handle),
                 Item::Trait(_) => trait_root_items.push(item_handle),
-                Item::Capability(_)
-                | Item::Conformance(_)
+                Item::Conformance(_)
                 | Item::Const(_)
                 | Item::Data(_)
                 | Item::Measure(_)

@@ -1278,33 +1278,6 @@ public machine index_trait_declaration(
     }
 }
 
-public machine index_capability_declaration(
-    source: @[u8],
-    tables: @|trees|::SyntaxTreeTables,
-    declaration: |decl|::CapabilityDefinition,
-    decl_index: u32,
-    resolved: @mutable |primitives|::ResolvedSyntaxSideTable
-) -> u32 {
-    let module_scope: u32 = resolved.active_module;
-    let name_id: u32 = |primitives|::intern_identifier(source, @tables.type_references.generated_names, declaration.name, resolved);
-    let outcome: u32 = match name_id != 0u32 && |primitives|::is_ok(resolved) {
-        false -> |primitives|::SYMBOL_NONE,
-        true ->
-            |primitives|::insert_unique_symbol(
-                resolved,
-                |primitives|::KIND_CAPABILITY,
-                module_scope,
-                name_id,
-                |primitives|::NS_TYPE,
-                true,
-                decl_index,
-                declaration.name.source_span.span.start as u64,
-                declaration.name.source_span.span.end as u64
-            )
-    };
-    outcome
-}
-
 public machine machine_leaf_identifier(
     path: |relocation|::PageHandleSpan,
     members: @[|identifiers|::Identifier]

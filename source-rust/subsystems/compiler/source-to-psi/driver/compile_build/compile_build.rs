@@ -281,7 +281,6 @@ impl SideTableBuildInterval {
                 }
                 Item::Trait(_)
                 | Item::Conformance(_)
-                | Item::Capability(_)
                 | Item::Const(_)
                 | Item::Data(_)
                 | Item::Domain(_)
@@ -1111,8 +1110,7 @@ fn resolve_build_provider_readiness_backings(
                                 traits.insert(symbol.raw(), handle);
                             }
                         }
-                        Item::Capability(_)
-                        | Item::Conformance(_)
+                        Item::Conformance(_)
                         | Item::Const(_)
                         | Item::Data(_)
                         | Item::Domain(_)
@@ -1456,7 +1454,6 @@ fn root_item_anchor_span(
         Item::Const(item) => item.declaration.name.source_span(),
         Item::TypeAlias(item) => item.name.source_span(),
         Item::Domain(item) => item.name.source_span(),
-        Item::Capability(item) => item.name.source_span(),
         Item::Measure(item) => syntax
             .items
             .identifier_path_members(item.name)

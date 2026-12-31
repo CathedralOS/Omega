@@ -554,8 +554,7 @@ impl<'source> FileQualifiers<'source> {
                             .as_ref()
                             .is_some_and(|name| name.as_str(trees) == "Build");
                     }
-                    Item::Capability(_)
-                    | Item::Conformance(_)
+                    Item::Conformance(_)
                     | Item::Const(_)
                     | Item::Data(_)
                     | Item::Domain(_)

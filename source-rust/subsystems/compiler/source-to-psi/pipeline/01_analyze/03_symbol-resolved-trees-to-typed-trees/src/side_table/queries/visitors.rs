@@ -190,8 +190,7 @@ impl SideTableTyper<'_> {
                 .iter()
                 .find_map(|&handle| match syntax.items.item(handle) {
                     Item::Data(data) if data.name.as_str(syntax) == subject_name => Some(data),
-                    Item::Capability(_)
-                    | Item::Conformance(_)
+                    Item::Conformance(_)
                     | Item::Const(_)
                     | Item::Data(_)
                     | Item::Domain(_)
@@ -395,8 +394,7 @@ impl TypedSyntaxProgram {
                     {
                         Some(machine.name.as_str(&self.ast))
                     }
-                    Item::Capability(_)
-                    | Item::Conformance(_)
+                    Item::Conformance(_)
                     | Item::Const(_)
                     | Item::Data(_)
                     | Item::Domain(_)

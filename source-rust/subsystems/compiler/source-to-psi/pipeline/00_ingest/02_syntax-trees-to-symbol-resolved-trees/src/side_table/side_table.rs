@@ -1113,8 +1113,7 @@ fn resolve_member_dependencies(
                 }
                 alias.type_parameters
             }
-            Item::Capability(_)
-            | Item::Conformance(_)
+            Item::Conformance(_)
             | Item::Const(_)
             | Item::Machine(_)
             | Item::Measure(_)
@@ -1788,8 +1787,7 @@ mod tests {
                     {
                         return program.item_symbol(handle).unwrap();
                     }
-                    syntax_trees::item::Item::Capability(_)
-                    | syntax_trees::item::Item::Conformance(_)
+                    syntax_trees::item::Item::Conformance(_)
                     | syntax_trees::item::Item::Const(_)
                     | syntax_trees::item::Item::Data(_)
                     | syntax_trees::item::Item::Domain(_)

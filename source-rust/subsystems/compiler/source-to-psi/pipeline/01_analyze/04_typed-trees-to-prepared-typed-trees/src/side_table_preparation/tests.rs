@@ -23,11 +23,11 @@ use syntax_trees::expression::{
 };
 use syntax_trees::identifier::Identifier;
 use syntax_trees::item::{
-    CapabilityContract, CapabilityContractKind, CapabilityDefinition, ConformanceItem,
-    ConformanceMember, ConstDefinition, ConstSyntax, DataDefinition, DataField, DataMember,
-    DomainDefinition, Item, ItemHandle, Machine, MachineParameterContract, ProofFact,
-    SatisfiesClause, State, StateHandle, StateParameterNode, StateSignature, StateSignatureHandle,
-    TraitDefinition, TypeParameter, TypeParameterKind,
+    CapabilityContract, CapabilityContractKind, ConformanceItem, ConformanceMember,
+    ConstDefinition, ConstSyntax, DataDefinition, DataField, DataMember, DomainDefinition, Item,
+    ItemHandle, Machine, MachineParameterContract, ProofFact, SatisfiesClause, State, StateHandle,
+    StateParameterNode, StateSignature, StateSignatureHandle, TraitDefinition, TypeParameter,
+    TypeParameterKind,
 };
 use syntax_trees::statement::StatementNode;
 use syntax_trees::types::{FixedArrayLength, TypeReferenceHandle, TypeReferenceNode};
@@ -683,7 +683,7 @@ fn specializes_generic_machine_without_cloning_syntax_trees_and_closes_calls() {
     );
 
     // Monomorphic caller `main` calling `identity::<u32>()`, `identity::<u64>()`,
-    // a provider capability, and a selection route.
+    // a boundary provider trait, and a selection route.
     let argument_u32_ref = syntax.type_references.insert_unit();
     let argument_u64_ref = syntax.type_references.insert_unit();
     let call_u32 = static_call(
@@ -709,9 +709,19 @@ fn specializes_generic_machine_without_cloning_syntax_trees_and_closes_calls() {
         states: main_states,
         ..Default::default()
     }));
-    let capability_item = syntax.push_root_item(Item::Capability(CapabilityDefinition {
+    let boundary_trait_item = syntax.push_root_item(Item::Trait(TraitDefinition {
+        is_boundary: true,
+        is_public: false,
         name: Identifier::generated("Clock"),
-        members: HandleSpan::empty(),
+        lifetime_parameters: Vec::new(),
+        type_parameters: Default::default(),
+        parents: Default::default(),
+        requires: Default::default(),
+        machines: Default::default(),
+        fields: Default::default(),
+        requires_facts: Default::default(),
+        refines: None,
+        refinement_clauses: Vec::new(),
     }));
 
     let expression_count_before = syntax.table_counts().expression_count;
@@ -722,7 +732,7 @@ fn specializes_generic_machine_without_cloning_syntax_trees_and_closes_calls() {
     fixture.bind_items(&[
         (template_item, symbol_template),
         (main_item, symbol_main),
-        (capability_item, symbol_clock),
+        (boundary_trait_item, symbol_clock),
     ]);
     fixture.bind_expression_symbol(call_u32, symbol_template);
     fixture.bind_expression_symbol(call_u64, symbol_template);
@@ -821,7 +831,7 @@ fn specializes_generic_machine_without_cloning_syntax_trees_and_closes_calls() {
         prepared
             .provider_binding(symbol_clock.raw(), None)
             .map(|entry| entry.kind),
-        Some(ProviderBindingKind::Capability)
+        Some(ProviderBindingKind::BoundaryRequirement)
     );
 }
 

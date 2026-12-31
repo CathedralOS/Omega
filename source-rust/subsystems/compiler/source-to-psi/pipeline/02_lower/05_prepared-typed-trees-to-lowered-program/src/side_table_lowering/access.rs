@@ -1915,8 +1915,7 @@ pub(super) fn declarations(
                     Item::Data(data) => Some(data.name.source_span()),
                     Item::Domain(domain) => Some(domain.name.source_span()),
                     Item::TypeAlias(alias) => Some(alias.name.source_span()),
-                    Item::Capability(_)
-                    | Item::Conformance(_)
+                    Item::Conformance(_)
                     | Item::Const(_)
                     | Item::Measure(_)
                     | Item::Package(_)

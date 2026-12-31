@@ -35,7 +35,7 @@ public data RetiredIdentities [linear]
 }
 
 public data SyntaxTreeTables [linear]
-    requires self.data_members.length <= 4294967294u64, self.inline_data_defs.length <= 4294967294u64, self.inline_data_members.length <= 4294967294u64, self.payload_fields.length <= 4294967294u64, self.capability_members.length <= 4294967294u64
+    requires self.data_members.length <= 4294967294u64, self.inline_data_defs.length <= 4294967294u64, self.inline_data_members.length <= 4294967294u64, self.payload_fields.length <= 4294967294u64
 {
     retired_members: RetiredIdentities;
     retired_payload_fields: RetiredIdentities;
@@ -51,8 +51,6 @@ public data SyntaxTreeTables [linear]
     inline_data_member_count: u64;
     payload_fields: |dynamic_buffer|::DynamicBuffer<|declarations|::DataField>;
     payload_field_count: u64;
-    capability_members: |dynamic_buffer|::DynamicBuffer<|declarations|::CapabilityMember>;
-    capability_member_count: u64;
     nested_machines: |machines|::MachinePage;
     expressions: |values|::ExpressionTable;
     statements: |flow|::StatementTable;
@@ -153,7 +151,6 @@ public machine clear(
     tables.inline_data_count = 0;
     tables.inline_data_member_count = 0;
     tables.payload_field_count = 0;
-    tables.capability_member_count = 0;
     tables.nested_machines.used = 0;
     |values|::rewind(@mutable tables.expressions, |values|::ExpressionCheckpoint { .. });
     tables.statements.count = 0;
@@ -558,50 +555,26 @@ machine syntax_tree_tables_create_finish(
             );
             SyntaxTreeTablesCreateOutcome::Failed
         },
-        |dynamic_buffer|::CreateOutcome::Ok { buffer as payload_fields } -> {
-            match |dynamic_buffer|::allocate_zeroed::<|declarations|::CapabilityMember>(128u64) {
-                |dynamic_buffer|::CreateOutcome::Failed -> {
-                    |dynamic_buffer|::release::<|declarations|::DataField>(move payload_fields);
-                    |dynamic_buffer|::release::<|declarations|::DataMember>(move inline_data_members);
-                    |dynamic_buffer|::release::<|declarations|::DataDefinition>(move inline_data_defs);
-                    |dynamic_buffer|::release::<|declarations|::DataMember>(move data_members);
-                    release_syntax_prefix(
-                        move text,
-                        move retired_members,
-                        move retired_payload_fields,
-                        move spellings,
-                        move generics,
-                        move mathematics,
-                        move nested_machines,
-                        move expressions,
-                        move statements,
-                        move type_references
-                    );
-                    SyntaxTreeTablesCreateOutcome::Failed
-                },
-                |dynamic_buffer|::CreateOutcome::Ok { buffer as capability_members } ->
-                    SyntaxTreeTablesCreateOutcome::Ok {
-                        tables: SyntaxTreeTables {
-                            retired_members: move retired_members,
-                            retired_payload_fields: move retired_payload_fields,
-                            text: move text,
-                            spellings: move spellings,
-                            generics: move generics,
-                            mathematics: move mathematics,
-                            nested_machines: move nested_machines,
-                            expressions: move expressions,
-                            statements: move statements,
-                            type_references: move type_references,
-                            data_members: move data_members,
-                            inline_data_defs: move inline_data_defs,
-                            inline_data_members: move inline_data_members,
-                            payload_fields: move payload_fields,
-                            capability_members: move capability_members,
-                            ..
-                        }
-                    }
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as payload_fields } ->
+            SyntaxTreeTablesCreateOutcome::Ok {
+                tables: SyntaxTreeTables {
+                    retired_members: move retired_members,
+                    retired_payload_fields: move retired_payload_fields,
+                    text: move text,
+                    spellings: move spellings,
+                    generics: move generics,
+                    mathematics: move mathematics,
+                    nested_machines: move nested_machines,
+                    expressions: move expressions,
+                    statements: move statements,
+                    type_references: move type_references,
+                    data_members: move data_members,
+                    inline_data_defs: move inline_data_defs,
+                    inline_data_members: move inline_data_members,
+                    payload_fields: move payload_fields,
+                    ..
+                }
             }
-        }
     };
     outcome
 }
@@ -652,10 +625,8 @@ public machine syntax_tree_tables_release(
         inline_data_defs,
         inline_data_members,
         payload_fields,
-        capability_members,
         ..
     } = move value;
-    |dynamic_buffer|::release::<|declarations|::CapabilityMember>(move capability_members);
     |dynamic_buffer|::release::<|declarations|::DataField>(move payload_fields);
     |dynamic_buffer|::release::<|declarations|::DataMember>(move inline_data_members);
     |dynamic_buffer|::release::<|declarations|::DataDefinition>(move inline_data_defs);
@@ -863,53 +834,5 @@ public machine tables_payload_fields_get(
     transition slot < rows.length {
         true -> rows[slot],
         false -> zero_value::<|declarations|::DataField>()
-    }
-}
-
-public machine tables_capability_members_slice(
-    tables: @SyntaxTreeTables
-) -> @[|declarations|::CapabilityMember]
-    ensures result.length == tables.capability_members.length
-    reaches none
-{
-    |dynamic_buffer|::as_slice::<|declarations|::CapabilityMember>(@tables.capability_members)
-}
-
-public machine tables_capability_members_mut_slice(
-    tables: @mutable SyntaxTreeTables
-) -> @mutable [|declarations|::CapabilityMember]
-    ensures result.length == tables.capability_members.length
-    reaches none
-{
-    |dynamic_buffer|::as_mut_slice::<|declarations|::CapabilityMember>(@mutable tables.capability_members)
-}
-
-public machine tables_capability_members_set(
-    tables: @mutable SyntaxTreeTables,
-    slot: u64,
-    value: |declarations|::CapabilityMember
-)
-    ensures tables.capability_members.length == old(tables.capability_members.length)
-    reaches none
-{
-    let rows: @mutable [|declarations|::CapabilityMember] = |dynamic_buffer|::as_mut_slice::<|declarations|::CapabilityMember>(@mutable tables.capability_members);
-    match slot < rows.length {
-        true -> {
-            rows[slot] = value;
-        },
-        false -> {}
-    };
-}
-
-public machine tables_capability_members_get(
-    tables: @SyntaxTreeTables,
-    slot: u64
-) -> |declarations|::CapabilityMember
-    reaches none
-{
-    let rows: @[|declarations|::CapabilityMember] = |dynamic_buffer|::as_slice::<|declarations|::CapabilityMember>(@tables.capability_members);
-    transition slot < rows.length {
-        true -> rows[slot],
-        false -> zero_value::<|declarations|::CapabilityMember>()
     }
 }

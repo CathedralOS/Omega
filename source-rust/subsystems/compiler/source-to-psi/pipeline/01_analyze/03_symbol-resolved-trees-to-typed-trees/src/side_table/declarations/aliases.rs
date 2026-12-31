@@ -112,8 +112,7 @@ impl<'input> SideTableTyper<'input> {
     ) -> Option<&'input syntax_trees::item::Machine> {
         match self.root_declaration(symbol)? {
             Item::Machine(machine) => Some(machine),
-            Item::Capability(_)
-            | Item::Conformance(_)
+            Item::Conformance(_)
             | Item::Const(_)
             | Item::Data(_)
             | Item::Domain(_)

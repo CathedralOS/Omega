@@ -455,8 +455,7 @@ pub(super) fn lower_open_enum_const_and_provider_forms(
                                         | TypeReferenceNode::Unit => None,
                                     }
                                 }
-                                Item::Capability(_)
-                                | Item::Conformance(_)
+                                Item::Conformance(_)
                                 | Item::Const(_)
                                 | Item::Data(_)
                                 | Item::Domain(_)
@@ -1085,7 +1084,6 @@ pub(super) fn lower_const_standing_requires_forms(
                     Some((idx, handle))
                 }
                 Item::Const(_)
-                | Item::Capability(_)
                 | Item::Conformance(_)
                 | Item::Data(_)
                 | Item::Domain(_)
@@ -1107,8 +1105,7 @@ pub(super) fn lower_const_standing_requires_forms(
                     .resolved
                     .item_symbol(input.dense_index, item_handle)
                     .map(|sym| (sym.raw(), item_handle)),
-                Item::Capability(_)
-                | Item::Conformance(_)
+                Item::Conformance(_)
                 | Item::Const(_)
                 | Item::Domain(_)
                 | Item::Machine(_)

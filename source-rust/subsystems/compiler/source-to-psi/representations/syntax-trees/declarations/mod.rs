@@ -29,9 +29,9 @@ pub type MathematicalDefinitionHandle = Handle<MathematicalDefinition>;
 pub type MathematicalParameterHandle = Handle<MathematicalParameterNode>;
 pub type MathematicalTypeHandle = Handle<MathematicalTypeNode>;
 
-pub use capabilities::*;
 pub use conformances::*;
 pub use constants::*;
+pub use contracts::*;
 pub use data::*;
 pub use domains::*;
 pub use machines::*;
@@ -47,7 +47,6 @@ pub use type_aliases::*;
     record_storage::Record,
 )]
 pub enum Item {
-    Capability(CapabilityDefinition),
     Conformance(ConformanceItem),
     Const(ConstDefinition),
     Data(DataDefinition),
@@ -207,7 +206,6 @@ paged_roster! {
         arena conformance_members: ConformanceMember,
         arena satisfies_clauses: SatisfiesClause,
         arena type_parameters: TypeParameter,
-        arena capability_members: CapabilityMember,
         arena capability_contracts: CapabilityContract,
         arena data_members: DataMember,
         arena data_payload_fields: DataField,
@@ -410,12 +408,6 @@ impl ItemTable {
     pub fn satisfies_clauses(&self, span: HandleSpan<SatisfiesClause>) -> &[SatisfiesClause] {
         self.declaration_storage
             .satisfies_clauses
-            .span_or_empty(span)
-    }
-
-    pub fn capability_members(&self, span: HandleSpan<CapabilityMember>) -> &[CapabilityMember] {
-        self.declaration_storage
-            .capability_members
             .span_or_empty(span)
     }
 
@@ -693,13 +685,6 @@ impl ItemTable {
             .append(type_parameter)
     }
 
-    pub fn append_capability_member(
-        &mut self,
-        member: CapabilityMember,
-    ) -> Handle<CapabilityMember> {
-        self.declaration_storage.capability_members.append(member)
-    }
-
     pub fn append_capability_contract(
         &mut self,
         contract: CapabilityContract,
@@ -791,7 +776,7 @@ pub struct NativeCallbackParameterNode {
 
 pub(crate) mod constants;
 
-pub(crate) mod capabilities;
+pub(crate) mod contracts;
 
 pub(crate) mod conformances;
 

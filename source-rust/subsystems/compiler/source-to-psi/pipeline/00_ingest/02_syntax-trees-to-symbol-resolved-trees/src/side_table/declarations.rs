@@ -14,8 +14,7 @@ use symbol_resolved_trees::side_table::{FileAliasEntry, ResolveRefusalKind, Symb
 use syntax_trees::SyntaxTrees;
 use syntax_trees::identifier::Identifier;
 use syntax_trees::item::{
-    CapabilityMember, ConformanceMember, DataMember, Item, ItemHandle, Machine, TypeParameterKind,
-    UseItem,
+    ConformanceMember, DataMember, Item, ItemHandle, Machine, TypeParameterKind, UseItem,
 };
 use syntax_trees::types::TypeReferenceNode;
 
@@ -933,7 +932,6 @@ pub(crate) fn index_all_declarations(
             }
             Item::Machine(_)
             | Item::Const(_)
-            | Item::Capability(_)
             | Item::Conformance(_)
             | Item::Domain(_)
             | Item::Measure(_)
@@ -1622,57 +1620,6 @@ fn index_item(
                 &[],
                 domain.type_parameters,
             );
-        }
-        Item::Capability(capability) => {
-            let source_id = capability.name.source_span().source_id;
-            let name_id = symbols.intern_identifier(ast, &capability.name);
-            if let Some(existing) =
-                symbols.find_direct_child_in_namespace(parent_scope, name_id, NS_TYPE)
-            {
-                SideTableSymbolIndex::record_refusal(
-                    sink.side_table,
-                    ResolveRefusalKind::DuplicateDeclaration,
-                    capability.name.source_span(),
-                    Some(existing),
-                    None,
-                );
-                return;
-            }
-            let capability_symbol = symbols.insert_symbol(
-                SideTableSymbolKind::Capability,
-                Some(parent_scope),
-                name_id,
-                source_id,
-                true,
-                Some(item_handle),
-            );
-            sink.bind_item_symbol(item_handle, capability_symbol);
-            for member in ast.items.capability_members(capability.members) {
-                match member {
-                    CapabilityMember::Field(field) => {
-                        let field_name_id = symbols.intern_identifier(ast, &field.name);
-                        symbols.insert_symbol(
-                            SideTableSymbolKind::Field,
-                            Some(capability_symbol),
-                            field_name_id,
-                            source_id,
-                            true,
-                            None,
-                        );
-                    }
-                    CapabilityMember::State(state) => {
-                        let state_name_id = symbols.intern_identifier(ast, &state.signature.name);
-                        symbols.insert_symbol(
-                            SideTableSymbolKind::State,
-                            Some(capability_symbol),
-                            state_name_id,
-                            source_id,
-                            true,
-                            None,
-                        );
-                    }
-                }
-            }
         }
         Item::Conformance(conformance) => {
             let source_id = conformance.trait_name.source_span().source_id;
@@ -2570,7 +2517,6 @@ pub(crate) fn item_source_id(syntax: &SyntaxTrees, item: &Item) -> SourceId {
         Item::TypeAlias(alias) => alias.name.source_span().source_id,
         Item::Const(constant) => constant.name.source_span().source_id,
         Item::Domain(domain) => domain.name.source_span().source_id,
-        Item::Capability(capability) => capability.name.source_span().source_id,
         Item::Conformance(conformance) => conformance.trait_name.source_span().source_id,
         Item::Measure(measure) => syntax
             .items
@@ -2623,8 +2569,7 @@ fn admitted_intrinsic(
             machine.name.as_str(ast),
             file.source.as_bytes(),
         ),
-        Item::Capability(_)
-        | Item::Conformance(_)
+        Item::Conformance(_)
         | Item::Const(_)
         | Item::Data(_)
         | Item::Domain(_)

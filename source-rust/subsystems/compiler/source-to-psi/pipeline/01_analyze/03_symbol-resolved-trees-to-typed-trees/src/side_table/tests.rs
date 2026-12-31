@@ -1066,8 +1066,7 @@ fn type_fixture(source: &str, layout_fixture: bool) -> TypedSyntaxProgram {
                 {
                     IntrinsicDeclaration::Reflection
                 }
-                Item::Capability(_)
-                | Item::Conformance(_)
+                Item::Conformance(_)
                 | Item::Const(_)
                 | Item::Domain(_)
                 | Item::Measure(_)

@@ -1282,7 +1282,7 @@ public machine test_unexpected_declaration_after_machine()
         "machine f() {}\nbogus",
         15,
         20,
-        "expected one of `use`, `data`, `domain`, `abi`, `machine`, `capability`, `let`, `library`, `measure`, `host`, `package`, `platform`, `public`, `trait`, `boundary let`, `boundary requirement`, `boundary data`, `boundary trait`, found identifier `bogus`"
+        "expected one of `use`, `data`, `domain`, `machine`, `let`, `measure`, `package`, `public`, `trait`, `boundary let`, `boundary data`, `boundary trait`, found identifier `bogus`"
     );
     |source_syntax|::parsed_text_release(move text);
 }

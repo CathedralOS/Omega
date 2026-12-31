@@ -112,8 +112,7 @@ pub(in super::super) fn admit_product_policy_from_side_tables(
                     &machine.name
                 }
                 Item::Const(value) => &value.declaration.name,
-                Item::Capability(_)
-                | Item::Conformance(_)
+                Item::Conformance(_)
                 | Item::Data(_)
                 | Item::Domain(_)
                 | Item::Measure(_)

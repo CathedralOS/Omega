@@ -8,7 +8,6 @@
 // - `data_and_domain_declarations_test.omg`: Psi + native verification suite.
 
 use data_identity_and_members.omg;
-use domain_and_import_rules.omg as rules;
 use imports.omg;
 
 public machine classify_data_member_introducer(
@@ -24,13 +23,6 @@ public machine validate_data_identity_scope(
     retired_end: u64
 ) -> |data_identity_and_members|::Verdict {
     |data_identity_and_members|::validate(scope, retired_end)
-}
-
-public machine classify_capability_contract(
-    code: u8,
-    word: @[u8]
-) -> |rules|::CapabilityContractHead {
-    |rules|::classify_capability_contract(code, word)
 }
 
 public machine is_packed_contract_import_path(

@@ -28,7 +28,6 @@ impl PackageDeclarationIndex {
                 | syntax_trees::item::Item::Data(_)
                 | syntax_trees::item::Item::TypeAlias(_)
                 | syntax_trees::item::Item::Const(_)
-                | syntax_trees::item::Item::Capability(_)
                 | syntax_trees::item::Item::Measure(_)
                 | syntax_trees::item::Item::Use(_)
                 | syntax_trees::item::Item::Package(_) => {}

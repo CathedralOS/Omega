@@ -99,9 +99,6 @@ public machine scan_root_summary(
                     |parser|::Root::Machine { .. } -> {
                         next.has_signature = true;
                     },
-                    |parser|::Root::Capability { .. } -> {
-                        next.has_signature = true;
-                    },
                     |parser|::Root::Package { .. } -> {},
                     |parser|::Root::Use { .. } -> {}
                 };
@@ -507,7 +504,6 @@ public machine type_file_headers(
                     |parser|::Root::Mathematical { .. } -> {},
                     |parser|::Root::Conformance { .. } -> {},
                     |parser|::Root::Trait { .. } -> {},
-                    |parser|::Root::Capability { .. } -> {},
                     |parser|::Root::Package { .. } -> {},
                     |parser|::Root::Machine { .. } -> {},
                     |parser|::Root::Use { .. } -> {}
@@ -978,7 +974,6 @@ machine type_aliases(
                 |parser|::Root::Constant { .. } -> {},
                 |parser|::Root::Conformance { .. } -> {},
                 |parser|::Root::Trait { .. } -> {},
-                |parser|::Root::Capability { .. } -> {},
                 |parser|::Root::Package { .. } -> {},
                 |parser|::Root::Machine { .. } -> {},
                 |parser|::Root::Use { .. } -> {}
@@ -1320,7 +1315,6 @@ machine type_signatures(
                                 }
                             };
                         },
-                        |parser|::Root::Capability { .. } -> {},
                         |parser|::Root::Package { .. } -> {},
                         |parser|::Root::Use { .. } -> {}
                     }
@@ -2206,7 +2200,6 @@ machine type_bodies(
                     };
                 },
                 |parser|::Root::Mathematical { .. } -> {},
-                |parser|::Root::Capability { .. } -> {},
                 |parser|::Root::Package { .. } -> {},
                 |parser|::Root::Use { .. } -> {}
             };
@@ -3661,7 +3654,6 @@ machine retain_policy_operators(
                 |parser|::Root::Constant { .. } -> {},
                 |parser|::Root::Conformance { .. } -> {},
                 |parser|::Root::Trait { .. } -> {},
-                |parser|::Root::Capability { .. } -> {},
                 |parser|::Root::Package { .. } -> {},
                 |parser|::Root::Use { .. } -> {}
             };
@@ -4246,7 +4238,7 @@ public machine type_imports(
                             Pass::Signatures ->
                                 skipped || (!|type_declarations|::installed_numeric_policy(typed, bindings[index].module_scope) && |packed|::lacks_kinds(
                                     summary,
-                                    |packed|::KIND_DATA_DEF | |packed|::KIND_CONSTANT | |packed|::KIND_DOMAIN | |packed|::KIND_MEASURE | |packed|::KIND_MACHINE | |packed|::KIND_CAPABILITY
+                                    |packed|::KIND_DATA_DEF | |packed|::KIND_CONSTANT | |packed|::KIND_DOMAIN | |packed|::KIND_MEASURE | |packed|::KIND_MACHINE
                                 )),
                             Pass::Mathematics -> skipped || |packed|::lacks_kinds(summary, |packed|::KIND_MATHEMATICAL),
                             Pass::Bodies { headers_only } ->

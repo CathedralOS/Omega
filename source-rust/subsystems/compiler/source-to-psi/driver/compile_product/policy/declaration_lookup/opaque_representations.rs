@@ -101,8 +101,7 @@ impl<'syntax> CarrierGraph<'syntax> {
                         }
                     }
                 }
-                Item::Capability(_)
-                | Item::Const(_)
+                Item::Const(_)
                 | Item::Domain(_)
                 | Item::Machine(_)
                 | Item::Measure(_)

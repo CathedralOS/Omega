@@ -155,8 +155,7 @@ pub(super) fn layout_query_operand(
         Item::Data(data) => &data.name,
         Item::Domain(domain) => &domain.name,
         Item::TypeAlias(alias) => &alias.name,
-        Item::Capability(_)
-        | Item::Conformance(_)
+        Item::Conformance(_)
         | Item::Const(_)
         | Item::Measure(_)
         | Item::Package(_)
@@ -843,8 +842,7 @@ pub(super) fn open_type(
                     target_alias.is_public,
                     ast.items.type_parameters(target_alias.type_parameters),
                 ),
-                Item::Capability(_)
-                | Item::Conformance(_)
+                Item::Conformance(_)
                 | Item::Const(_)
                 | Item::Data(_)
                 | Item::Domain(_)

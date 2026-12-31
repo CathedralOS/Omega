@@ -247,7 +247,6 @@ impl<'input> SideTableTyper<'input> {
             }
             Item::TypeAlias(_)
             | Item::Const(_)
-            | Item::Capability(_)
             | Item::Domain(_)
             | Item::Measure(_)
             | Item::Conformance(_)

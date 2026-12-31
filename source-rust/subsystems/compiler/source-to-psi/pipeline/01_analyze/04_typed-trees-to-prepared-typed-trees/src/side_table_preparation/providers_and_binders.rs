@@ -162,19 +162,6 @@ pub(super) fn record_provider_bindings(
         };
         let symbol_id = item_symbol.raw();
         match syntax.items.item(item_handle) {
-            Item::Capability(_) => {
-                if prepared.provider_binding(symbol_id, None).is_none()
-                    && prepared.record_provider_binding(ProviderBindingEntry {
-                        requirement_symbol_id: symbol_id,
-                        specialization: None,
-                        provider_symbol_id: symbol_id,
-                        kind: ProviderBindingKind::Capability,
-                        binding_slot: next_binding_slot,
-                    })
-                {
-                    next_binding_slot = next_binding_slot.saturating_add(1);
-                }
-            }
             Item::Trait(trait_def) if trait_def.is_boundary => {
                 if prepared.provider_binding(symbol_id, None).is_none()
                     && prepared.record_provider_binding(ProviderBindingEntry {

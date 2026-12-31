@@ -63,8 +63,7 @@ impl RootGrantIndex {
                         machines_and_conformances.insert(alias.as_str(syntax), handle);
                     }
                 }
-                Item::Capability(_)
-                | Item::Const(_)
+                Item::Const(_)
                 | Item::Data(_)
                 | Item::Domain(_)
                 | Item::Measure(_)
@@ -148,8 +147,7 @@ fn resolve_root_grant_in_syntax(
                         None,
                     ))
                 }
-                Item::Capability(_)
-                | Item::Const(_)
+                Item::Const(_)
                 | Item::Data(_)
                 | Item::Domain(_)
                 | Item::Measure(_)

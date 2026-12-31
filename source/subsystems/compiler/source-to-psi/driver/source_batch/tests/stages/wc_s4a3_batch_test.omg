@@ -153,7 +153,7 @@ machine run_batch_and_check(
                 @scratch.resolved,
                 |resolved_table|::ROOT_SYMBOL,
                 0u32,
-                |resolved_table|::KIND_CAPABILITY
+                |resolved_table|::KIND_TRAIT
             );
             let boundary_sym: u32 = |resolved_table|::find_child_by_decl_and_kind(
                 @scratch.resolved,
@@ -202,15 +202,15 @@ public machine test_standalone_boundary_requires_and_crashes_twins()
     crashes? Trap
 {
     // Positive twin: caller establishes `x >= 10u64`, relies on `ensures result >= 10u64`, and covers `crashes? Trap`.
-    let valid_source: @[u8] = "capability IoSvc {} boundary machine checked_io(x: u64) -> u64 requires x >= 10u64 ensures result >= 10u64 crashes? Trap reaches none; machine caller(v: u64) -> u64 requires v >= 10u64 ensures result >= 10u64 crashes? Trap { checked_io(v) }";
+    let valid_source: @[u8] = "boundary trait IoSvc {} boundary machine checked_io(x: u64) -> u64 requires x >= 10u64 ensures result >= 10u64 crashes? Trap reaches none; machine caller(v: u64) -> u64 requires v >= 10u64 ensures result >= 10u64 crashes? Trap { checked_io(v) }";
     run_batch_and_check(valid_source, true, true, 0u8, 1u64, 1u64);
 
     // Negative twin 1: caller violates standalone boundary `requires x >= 10u64` -> refused PRECONDITION.
-    let bad_requires: @[u8] = "capability IoSvc {} boundary machine checked_io(x: u64) -> u64 requires x >= 10u64 crashes? Trap reaches none; machine caller(v: u64) -> u64 crashes? Trap { checked_io(v) }";
+    let bad_requires: @[u8] = "boundary trait IoSvc {} boundary machine checked_io(x: u64) -> u64 requires x >= 10u64 crashes? Trap reaches none; machine caller(v: u64) -> u64 crashes? Trap { checked_io(v) }";
     run_batch_and_check(bad_requires, true, false, |verdict|::CHECK_REFUSAL_PRECONDITION, 1u64, 1u64);
 
     // Negative twin 2: caller omits `crashes? Trap` when calling standalone boundary `crashes? Trap` -> refused UNCOVERED_CRASH.
-    let bad_crash: @[u8] = "capability IoSvc {} boundary machine checked_io(x: u64) -> u64 requires x >= 10u64 crashes? Trap reaches none; machine caller(v: u64) -> u64 requires v >= 10u64 { checked_io(v) }";
+    let bad_crash: @[u8] = "boundary trait IoSvc {} boundary machine checked_io(x: u64) -> u64 requires x >= 10u64 crashes? Trap reaches none; machine caller(v: u64) -> u64 requires v >= 10u64 { checked_io(v) }";
     run_batch_and_check(bad_crash, true, false, |verdict|::CHECK_REFUSAL_UNCOVERED_CRASH, 1u64, 1u64);
 }
 

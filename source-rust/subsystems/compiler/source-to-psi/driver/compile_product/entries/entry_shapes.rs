@@ -52,8 +52,7 @@ pub fn bound_program_entry_shapes_from_side_tables(
                     machines_by_symbol.insert(symbol.raw(), handle);
                 }
             }
-            Item::Capability(_)
-            | Item::Conformance(_)
+            Item::Conformance(_)
             | Item::Const(_)
             | Item::Data(_)
             | Item::Domain(_)

@@ -868,8 +868,7 @@ impl<'a> SideTableContext<'a> {
                             );
                         }
                         Item::Machine(_) => return Some(EvaluatedConstArg::Machine(symbol.raw())),
-                        Item::Capability(_)
-                        | Item::Conformance(_)
+                        Item::Conformance(_)
                         | Item::Data(_)
                         | Item::Domain(_)
                         | Item::Measure(_)

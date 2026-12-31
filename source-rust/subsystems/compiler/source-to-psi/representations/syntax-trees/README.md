@@ -7,7 +7,7 @@ checkpoints, page adoption and root publication stay beside those structures.
 
 | Follow the field or operation | Definition |
 | --- | --- |
-| `SyntaxTreeTables.items` | [declarations/mod.rs](declarations/mod.rs): item variants, their table and root handles; adjacent files own machines, data, domains, conformances, generic parameters, capabilities and proof declarations |
+| `SyntaxTreeTables.items` | [declarations/mod.rs](declarations/mod.rs): item variants, their table and root handles; adjacent files own machines, data, domains, conformances, generic parameters, contracts and proof declarations |
 | `SyntaxTreeTables.expressions` | [expressions/values.rs](expressions/values.rs): expression rows and their table; [display.rs](expressions/values/display.rs) formats diagnostic names and [float_spelling.rs](expressions/float_spelling.rs) retains authored floats |
 | `SyntaxTreeTables.statements` | [statements/control_flow.rs](statements/control_flow.rs): executable statements and transitions; [assembly.rs](statements/assembly.rs) owns assembly records |
 | `SyntaxTreeTables.type_references` | [types/mod.rs](types/mod.rs): type syntax and constraints |

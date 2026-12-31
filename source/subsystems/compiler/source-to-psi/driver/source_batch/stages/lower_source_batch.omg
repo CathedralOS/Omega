@@ -227,7 +227,6 @@ machine emit(
                         |parser|::Root::Constant { .. } -> {},
                         |parser|::Root::Conformance { .. } -> {},
                         |parser|::Root::Trait { .. } -> {},
-                        |parser|::Root::Capability { .. } -> {},
                         |parser|::Root::Package { .. } -> {},
                         |parser|::Root::Use { .. } -> {}
                     },
@@ -491,7 +490,6 @@ machine emit(
                         |parser|::Root::Mathematical { .. } -> {},
                         |parser|::Root::Constant { .. } -> record_root_const_string(roots, decoded, resolved, prepared, symbols, index, program),
                         |parser|::Root::Conformance { .. } -> {},
-                        |parser|::Root::Capability { .. } -> {},
                         |parser|::Root::Package { .. } -> {},
                         |parser|::Root::Use { .. } -> {}
                     },
@@ -589,7 +587,6 @@ machine emit(
                         |parser|::Root::Mathematical { .. } -> {},
                         |parser|::Root::Domain { .. } -> {},
                         |parser|::Root::Constant { .. } -> {},
-                        |parser|::Root::Capability { .. } -> {},
                         |parser|::Root::Package { .. } -> {},
                         |parser|::Root::Use { .. } -> {}
                     }

@@ -27,8 +27,6 @@ public const KIND_TYPE_ALIAS: u8 = |resolved_syntax_side_table|::KIND_TYPE_ALIAS
 
 public const KIND_CONSTANT: u8 = |resolved_syntax_side_table|::KIND_CONSTANT;
 
-public const KIND_CAPABILITY: u8 = |resolved_syntax_side_table|::KIND_CAPABILITY;
-
 public const KIND_GENERIC_PARAM: u8 = |resolved_syntax_side_table|::KIND_GENERIC_PARAM;
 
 public const KIND_PARAMETER: u8 = |resolved_syntax_side_table|::KIND_PARAMETER;

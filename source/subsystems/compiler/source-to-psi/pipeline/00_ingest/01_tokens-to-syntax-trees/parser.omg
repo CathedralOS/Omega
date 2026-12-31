@@ -46,7 +46,6 @@ public data Root [copy] {
     case Constant(declaration: |declarations|::ConstSyntax);
     case Conformance(declaration: |machine_declarations|::ConformanceItem);
     case Trait(declaration: |machine_declarations|::TraitDefinition);
-    case Capability(declaration: |declarations|::CapabilityDefinition);
     case Package(declaration: |declarations|::PackageDeclaration);
     case Machine(declaration: |machine_declarations|::Machine);
     case Use(index: u64);
@@ -820,26 +819,6 @@ machine parse_definition(
                 |bindings|::Result::Incomplete -> DefinitionResult::Incomplete
             }
         },
-        word == |items|::ITEM_WORD_CAPABILITY -> {
-            match |traits_and_capabilities|::parse_capability(
-                    source,
-                    stream,
-                    cursor,
-                    generation,
-                    @mutable roots.parameters,
-                    @mutable roots.clauses,
-                    @mutable roots.tables,
-                    ref_stack
-                ) {
-                |traits_and_capabilities|::CapabilityResult::Parsed { declaration, rest } ->
-                    DefinitionResult::Parsed {
-                        root: Root::Capability { declaration: declaration },
-                        rest: rest
-                    },
-                |traits_and_capabilities|::CapabilityResult::Refused { error } -> DefinitionResult::Refused { error: error },
-                |traits_and_capabilities|::CapabilityResult::Incomplete -> DefinitionResult::Incomplete
-            }
-        },
         word == |items|::ITEM_WORD_DOMAIN -> {
             match |domains|::parse_domain_definition(source, stream, cursor, generation, visible, @mutable roots.clauses, @mutable roots.tables, ref_stack) {
                 |domains|::Result::Parsed { declaration, rest } -> DefinitionResult::Parsed { root: Root::Domain { declaration: declaration }, rest: rest },
@@ -990,7 +969,7 @@ machine parse_input_items(
                             }
                     }
                 },
-                boundary_let || word == |items|::ITEM_WORD_LET || boundary_data || word == |items|::ITEM_WORD_DATA || word == |items|::ITEM_WORD_DOMAIN || word == |items|::ITEM_WORD_CONST || word == |items|::ITEM_WORD_CAPABILITY || word == |items|::ITEM_WORD_MEASURE -> {
+                boundary_let || word == |items|::ITEM_WORD_LET || boundary_data || word == |items|::ITEM_WORD_DATA || word == |items|::ITEM_WORD_DOMAIN || word == |items|::ITEM_WORD_CONST || word == |items|::ITEM_WORD_MEASURE -> {
                     let first: |qualifiers|::Start = |qualifiers|::begin_declaration(@roots.tables);
                     let parsed: DefinitionResult = parse_definition(
                         source,
@@ -1008,7 +987,7 @@ machine parse_input_items(
                             let region: |input|::SourceSpan = |input|::cursor_source_span_until(stream, cursor, rest);
                             let owner: |spans|::SyntaxSpan = |spans|::SyntaxSpan { start: region.start as u32, end: region.end as u32 };
                             match {
-                                visible && (word == |items|::ITEM_WORD_CAPABILITY || word == |items|::ITEM_WORD_MEASURE) -> refuse_visibility(stream, rest),
+                                visible && word == |items|::ITEM_WORD_MEASURE -> refuse_visibility(stream, rest),
                                 !|qualifiers|::close_declaration(pending, @roots.tables, first, owner, owner, |spans|::SyntaxSpan { .. }, |identifiers|::ident_missing()) ->
                                     ParseResult::Incomplete,
                                 _ -> {
@@ -1138,6 +1117,7 @@ machine parse_input_items(
                     },
                 boundary -> ParseResult::Incomplete,
                 word == |items|::ITEM_WORD_RETIRED_ABI -> ParseResult::Refused { error: |expected|::retired_abi(start, end) },
+                word == |items|::ITEM_WORD_RETIRED_CAPABILITY -> ParseResult::Refused { error: |expected|::retired_capability(start, end) },
                 word == |items|::ITEM_WORD_RETIRED_TARGET -> ParseResult::Refused { error: |expected|::retired_target(start, end) },
                 word == |items|::ITEM_WORD_RETIRED_INVARIANT -> ParseResult::Refused { error: |expected|::retired_invariant(start, end) },
                 word == |items|::ITEM_WORD_RETIRED_LIBRARY -> ParseResult::Refused { error: |expected|::retired_library(start, end) },

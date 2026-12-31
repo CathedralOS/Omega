@@ -48,7 +48,6 @@ public const KIND_DOMAIN: u8 = 7u8;
 public const KIND_BUILTIN_TYPE: u8 = 8u8;
 public const KIND_TYPE_ALIAS: u8 = 9u8;
 public const KIND_CONSTANT: u8 = 10u8;
-public const KIND_CAPABILITY: u8 = 11u8;
 public const KIND_GENERIC_PARAM: u8 = 12u8;
 public const KIND_PARAMETER: u8 = 13u8;
 public const KIND_LOCAL: u8 = 14u8;
@@ -7353,7 +7352,7 @@ public machine intern_name(
     outcome
 }
 
-const KIND_BITS_TYPE: u32 = 6960u32;
+const KIND_BITS_TYPE: u32 = 4912u32;
 const KIND_BITS_VALUE: u32 = 586780u32;
 const KIND_BITS_VALUE_OR_TYPE: u32 = KIND_BITS_VALUE | KIND_BITS_TYPE;
 
@@ -7371,7 +7370,7 @@ public machine kind_in_namespace(
                 namespace_mask == NS_TYPE -> (bit & KIND_BITS_TYPE) != 0u32,
                 _ -> {
                     let allowed_type: u32 = match (namespace_mask & NS_TYPE) != 0u32 {
-                        true -> 6960u32,
+                        true -> KIND_BITS_TYPE,
                         false -> 0u32
                     };
                     let allowed_value: u32 = match (namespace_mask & NS_VALUE) != 0u32 {

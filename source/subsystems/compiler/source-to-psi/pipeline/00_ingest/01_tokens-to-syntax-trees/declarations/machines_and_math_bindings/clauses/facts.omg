@@ -229,7 +229,6 @@ data FactOwner [copy] {
     case DefaultDomain;
     case Machine(assembly: bool8, allows_outcome_group: bool8);
     case Refinement;
-    case Capability;
     case OutcomeGroup;
 }
 
@@ -289,17 +288,6 @@ machine boundary_at(
                         word,
                         "access"
                     ))
-                }
-            },
-        FactOwner::Capability ->
-            match cursor.pos >= cursor.end {
-                true -> true,
-                false -> {
-                    let word: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, (cursor.pos as u64)));
-                    cursor.end <= |tokens|::stream_kinds_len(stream) && |rules|::capability_contract_terminator(
-                        |tokens|::stream_kinds_range(stream, (cursor.pos as u64), (cursor.end as u64)),
-                        word
-                    )
                 }
             },
         FactOwner::OutcomeGroup -> cursor.pos >= cursor.end || code == |input|::PUNCT_RIGHT_BRACE || code == |input|::PUNCT_SEMICOLON,
@@ -395,26 +383,6 @@ public machine parse_default_domain_facts(
         true -> Result::MissingTerminator,
         false -> parse_fact_list(FactOwner::DefaultDomain, source, stream, cursor, generation, page, table, stack, capacity)
     }
-}
-
-// Capability clauses allow an empty fact list and have no selectors.
-public machine parse_capability_facts(
-    source: @[u8],
-    stream: @|tokens|::CompactTokenStream,
-    cursor: |input|::ParserCursor,
-    generation: u32,
-    page: @mutable |syntax|::ClausePage,
-    table: @mutable |trees|::SyntaxTreeTables,
-    stack: @mutable |references|::Stack
-) -> Result
-    crashes? Trap
-{
-    let capacity: u64 = page.facts.length;
-    let outcome: Result = match boundary_at(FactOwner::Capability, source, stream, cursor) {
-        true -> Result::Parsed { rest: cursor },
-        false -> parse_fact_list(FactOwner::Capability, source, stream, cursor, generation, page, table, stack, capacity)
-    };
-    outcome
 }
 
 public machine parse_machine_facts(
@@ -542,7 +510,7 @@ machine starts_following_item(
     let next: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
     let tail: u8 = |input|::cursor_code(stream, next);
     let outcome: bool8 = match {
-        item_keyword(code) || item == |items|::ITEM_WORD_CAPABILITY || item == |items|::ITEM_WORD_LET || item == |items|::ITEM_WORD_PUBLIC -> true,
+        item_keyword(code) || item == |items|::ITEM_WORD_LET || item == |items|::ITEM_WORD_PUBLIC -> true,
         stream.finished && cursor.pos <= cursor.end && cursor.end <= stream.token_len && cursor.end <= |tokens|::stream_kinds_len(stream) && stream.token_len <= |tokens|::COMPACT_MAX_TOKENS && |items|::named_implementation_prefix(source, stream, (cursor.pos as u64), (cursor.end as u64)) ->
             true,
         item == |items|::ITEM_WORD_BOUNDARY ->
@@ -604,7 +572,6 @@ machine parse_fact_list(
                             FactOwner::Machine { .. } -> starts_following_item(source, stream, next, generation, table, stack),
                             FactOwner::Refinement -> starts_following_item(source, stream, next, generation, table, stack),
                             FactOwner::DefaultDomain -> false,
-                            FactOwner::Capability -> false,
                             FactOwner::OutcomeGroup -> false
                         }
                     );
@@ -613,7 +580,6 @@ machine parse_fact_list(
                         FactOwner::DefaultDomain -> boundary_at(owner, source, stream, next),
                         FactOwner::Machine { .. } -> boundary_at(owner, source, stream, next),
                         FactOwner::Refinement -> boundary_at(owner, source, stream, next),
-                        FactOwner::Capability -> boundary_at(owner, source, stream, next),
                         FactOwner::OutcomeGroup -> boundary_at(owner, source, stream, next)
                     };
                     match {
@@ -641,7 +607,6 @@ machine owner_allows_outcome_group(
         FactOwner::Domain -> false,
         FactOwner::DefaultDomain -> false,
         FactOwner::Refinement -> false,
-        FactOwner::Capability -> false,
         FactOwner::OutcomeGroup -> false
     }
 }

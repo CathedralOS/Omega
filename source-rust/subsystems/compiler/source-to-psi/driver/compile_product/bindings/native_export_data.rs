@@ -297,8 +297,7 @@ pub fn partition_root_and_callback_bindings_from_side_tables(
                     traits_by_symbol.insert(symbol.raw(), handle);
                 }
             }
-            Item::Capability(_)
-            | Item::Const(_)
+            Item::Const(_)
             | Item::Data(_)
             | Item::Domain(_)
             | Item::Measure(_)

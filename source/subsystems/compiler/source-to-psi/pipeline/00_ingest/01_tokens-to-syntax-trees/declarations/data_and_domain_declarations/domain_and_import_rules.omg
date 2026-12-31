@@ -4,7 +4,6 @@ use {psi_tokens}/keywords.omg;
 use {psi_tokens}/punctuation.omg;
 
 const SEMICOLON: u8 = |tokens|::PUNCT_BASE + |punctuation|::PUNCT_SEMICOLON;
-const STATE: u8 = |tokens|::KEYWORD_BASE + |keywords|::KW_STATE;
 
 public data DomainAccess [copy] {
     case Semicolon;
@@ -13,13 +12,6 @@ public data DomainAccess [copy] {
     case LateSatisfies;
     case BodyBlock;
     case ExpectedSemicolon;
-}
-
-public data CapabilityContractHead [copy] {
-    case Requires;
-    case Ensures;
-    case RetiredBoundary;
-    case Unexpected;
 }
 
 // The item parser supplies the result of its named implementation lookahead.
@@ -89,51 +81,6 @@ public machine classify_domain_access_policy(
         identifier && |keywords|::lexeme_equals(word, "satisfies") -> DomainAccess::LateSatisfies,
         requires_consumed && (head == kinds.length || starts_domain_successor(code, word, named_implementation)) -> DomainAccess::NextDeclaration,
         _ -> DomainAccess::ExpectedSemicolon
-    };
-    outcome
-}
-
-public machine classify_capability_contract(
-    code: u8,
-    word: @[u8]
-) -> CapabilityContractHead {
-    let outcome: CapabilityContractHead = match {
-        code != |tokens|::KIND_IDENTIFIER -> CapabilityContractHead::Unexpected,
-        |keywords|::lexeme_equals(word, "requires") -> CapabilityContractHead::Requires,
-        |keywords|::lexeme_equals(word, "ensures") -> CapabilityContractHead::Ensures,
-        |keywords|::lexeme_equals(word, "boundary") -> CapabilityContractHead::RetiredBoundary,
-        _ -> CapabilityContractHead::Unexpected
-    };
-    outcome
-}
-
-machine next_capability_member(
-    code: u8,
-    word: @[u8]
-) -> bool8 {
-    code == STATE || (code == |tokens|::KIND_IDENTIFIER && |keywords|::lexeme_equals(word, "entry"))
-}
-
-public machine stops_capability_state(
-    kinds: @[u8],
-    word: @[u8],
-    braced: bool8
-) -> bool8 {
-    let head: u64 = |tokens|::next_semantic(kinds, 0u64);
-    let code: u8 = |tokens|::code_at(kinds, head);
-    code == |delimiters|::RIGHT_BRACE || (!braced && (head == kinds.length || next_capability_member(code, word)))
-}
-
-public machine capability_contract_terminator(
-    kinds: @[u8],
-    word: @[u8]
-) -> bool8 {
-    let head: u64 = |tokens|::next_semantic(kinds, 0u64);
-    let code: u8 = |tokens|::code_at(kinds, head);
-    let outcome: bool8 = match {
-        head == kinds.length || code == SEMICOLON || code == |delimiters|::RIGHT_BRACE -> true,
-        next_capability_member(code, word) -> true,
-        _ -> !(classify_capability_contract(code, word) in CapabilityContractHead::Unexpected)
     };
     outcome
 }

@@ -651,8 +651,7 @@ pub(super) fn enclosing_conf_params_for<'a>(
                 Item::Conformance(conformance) => {
                     syntax.items.type_parameters(conformance.type_parameters)
                 }
-                Item::Capability(_)
-                | Item::Const(_)
+                Item::Const(_)
                 | Item::Data(_)
                 | Item::Domain(_)
                 | Item::Measure(_)
@@ -667,8 +666,7 @@ pub(super) fn enclosing_conf_params_for<'a>(
                     Item::Trait(definition) => {
                         syntax.items.type_parameters(definition.type_parameters)
                     }
-                    Item::Capability(_)
-                    | Item::Conformance(_)
+                    Item::Conformance(_)
                     | Item::Const(_)
                     | Item::Data(_)
                     | Item::Domain(_)
@@ -3183,8 +3181,7 @@ fn close_call_site(
                         .items
                         .type_parameters(conformance.type_parameters)
                         .len(),
-                    Item::Capability(_)
-                    | Item::Const(_)
+                    Item::Const(_)
                     | Item::Data(_)
                     | Item::Domain(_)
                     | Item::Measure(_)

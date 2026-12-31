@@ -47,8 +47,7 @@ fn resolve_callback_bound_signature_handle_read_only(
                 Item::Data(data) => data.generic_instance?,
                 Item::TypeAlias(alias) if alias.expansion.is_valid() => alias.expansion,
                 Item::TypeAlias(alias) => alias.authored_expansion,
-                Item::Capability(_)
-                | Item::Conformance(_)
+                Item::Conformance(_)
                 | Item::Const(_)
                 | Item::Domain(_)
                 | Item::Machine(_)

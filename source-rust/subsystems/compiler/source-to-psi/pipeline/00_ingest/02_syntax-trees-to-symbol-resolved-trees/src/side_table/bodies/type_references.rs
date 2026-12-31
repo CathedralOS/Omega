@@ -743,8 +743,7 @@ fn validate_package_type_application(
     let type_parameters = match ast.root_item(item_handle) {
         Item::Data(data) => ast.items.type_parameters(data.type_parameters),
         Item::TypeAlias(alias) => ast.items.type_parameters(alias.type_parameters),
-        Item::Capability(_)
-        | Item::Conformance(_)
+        Item::Conformance(_)
         | Item::Const(_)
         | Item::Domain(_)
         | Item::Measure(_)
@@ -1046,7 +1045,6 @@ pub(super) fn resolve_static_machine_argument(
                         | SideTableSymbolKind::BuiltinType
                         | SideTableSymbolKind::TypeAlias
                         | SideTableSymbolKind::Constant
-                        | SideTableSymbolKind::Capability
                         | SideTableSymbolKind::GenericParam
                         | SideTableSymbolKind::Parameter
                         | SideTableSymbolKind::Local

@@ -131,7 +131,6 @@ pub(in super::super) fn validate_side_table_declaration_scope(
                 conformance.is_public,
             ),
             Item::TypeAlias(alias) => (alias.name.source_span().source_id, alias.is_public),
-            Item::Capability(capability) => (capability.name.source_span().source_id, true),
             Item::Measure(measure) => {
                 let Some(leaf) = resolved
                     .ast
@@ -225,7 +224,6 @@ pub(in super::super) fn validate_side_table_declaration_scope(
             Item::Domain(domain_def) => domain_def.name.as_str(&resolved.ast),
             Item::Conformance(conformance) => conformance.trait_name.as_str(&resolved.ast),
             Item::TypeAlias(alias) => alias.name.as_str(&resolved.ast),
-            Item::Capability(capability) => capability.name.as_str(&resolved.ast),
             Item::Measure(measure) => resolved
                 .ast
                 .items

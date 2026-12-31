@@ -43,7 +43,6 @@ public const KIND_DATA_ALIAS: u32 = 1u32 << 7u32;
 public const KIND_DATA_DEF: u32 = 1u32 << 8u32;
 public const KIND_DOMAIN: u32 = 1u32 << 9u32;
 public const KIND_MEASURE: u32 = 1u32 << 10u32;
-public const KIND_CAPABILITY: u32 = 1u32 << 11u32;
 public const KIND_UNANNOTATED_CONSTANT: u32 = 1u32 << 12u32;
 public const KIND_GENERIC_FORWARDER: u32 = 1u32 << 13u32;
 public const KIND_HEADER_EXPRS: u32 = 1u32 << 14u32;
@@ -137,7 +136,6 @@ public data DirectoryEntry [copy] {
     trees_inline_data_defs: Range;
     trees_inline_data_members: Range;
     trees_payload_fields: Range;
-    trees_capability_members: Range;
     trees_nested_machines_items: Range;
     expr_subjects: Range;
     expr_patterns: Range;
@@ -623,7 +621,6 @@ machine colgroup2_release(
 
 data ColGroup3 [linear] {
     trees_payload_fields: |dynamic_buffer|::DynamicBuffer<|declarations|::DataField>;
-    trees_capability_members: |dynamic_buffer|::DynamicBuffer<|declarations|::CapabilityMember>;
     trees_nested_machines_items: |dynamic_buffer|::DynamicBuffer<|machines|::Machine>;
     expr_subjects: |dynamic_buffer|::DynamicBuffer<|values|::MatchSubjectCapture>;
     expr_patterns: |dynamic_buffer|::DynamicBuffer<|values|::MatchPattern>;
@@ -645,81 +642,66 @@ machine colgroup3_create(
             ColGroup3CreateOutcome::Failed
         },
         |dynamic_buffer|::CreateOutcome::Ok { buffer as trees_payload_fields } -> {
-            match |dynamic_buffer|::allocate::<|declarations|::CapabilityMember>(0u64) {
+            match |dynamic_buffer|::allocate::<|machines|::Machine>(0u64) {
                 |dynamic_buffer|::CreateOutcome::Failed -> {
                     |dynamic_buffer|::release::<|declarations|::DataField>(move trees_payload_fields);
                     ColGroup3CreateOutcome::Failed
                 },
-                |dynamic_buffer|::CreateOutcome::Ok { buffer as trees_capability_members } -> {
-                    match |dynamic_buffer|::allocate::<|machines|::Machine>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as trees_nested_machines_items } -> {
+                    match |dynamic_buffer|::allocate::<|values|::MatchSubjectCapture>(0u64) {
                         |dynamic_buffer|::CreateOutcome::Failed -> {
-                            |dynamic_buffer|::release::<|declarations|::CapabilityMember>(move trees_capability_members);
+                            |dynamic_buffer|::release::<|machines|::Machine>(move trees_nested_machines_items);
                             |dynamic_buffer|::release::<|declarations|::DataField>(move trees_payload_fields);
                             ColGroup3CreateOutcome::Failed
                         },
-                        |dynamic_buffer|::CreateOutcome::Ok { buffer as trees_nested_machines_items } -> {
-                            match |dynamic_buffer|::allocate::<|values|::MatchSubjectCapture>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as expr_subjects } -> {
+                            match |dynamic_buffer|::allocate::<|values|::MatchPattern>(0u64) {
                                 |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release::<|values|::MatchSubjectCapture>(move expr_subjects);
                                     |dynamic_buffer|::release::<|machines|::Machine>(move trees_nested_machines_items);
-                                    |dynamic_buffer|::release::<|declarations|::CapabilityMember>(move trees_capability_members);
                                     |dynamic_buffer|::release::<|declarations|::DataField>(move trees_payload_fields);
                                     ColGroup3CreateOutcome::Failed
                                 },
-                                |dynamic_buffer|::CreateOutcome::Ok { buffer as expr_subjects } -> {
-                                    match |dynamic_buffer|::allocate::<|values|::MatchPattern>(0u64) {
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as expr_patterns } -> {
+                                    match |dynamic_buffer|::allocate::<|values|::TableMatchField>(0u64) {
                                         |dynamic_buffer|::CreateOutcome::Failed -> {
+                                            |dynamic_buffer|::release::<|values|::MatchPattern>(move expr_patterns);
                                             |dynamic_buffer|::release::<|values|::MatchSubjectCapture>(move expr_subjects);
                                             |dynamic_buffer|::release::<|machines|::Machine>(move trees_nested_machines_items);
-                                            |dynamic_buffer|::release::<|declarations|::CapabilityMember>(move trees_capability_members);
                                             |dynamic_buffer|::release::<|declarations|::DataField>(move trees_payload_fields);
                                             ColGroup3CreateOutcome::Failed
                                         },
-                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as expr_patterns } -> {
-                                            match |dynamic_buffer|::allocate::<|values|::TableMatchField>(0u64) {
+                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as expr_match_fields } -> {
+                                            match |dynamic_buffer|::allocate::<|values|::TableMatchArm>(0u64) {
                                                 |dynamic_buffer|::CreateOutcome::Failed -> {
+                                                    |dynamic_buffer|::release::<|values|::TableMatchField>(move expr_match_fields);
                                                     |dynamic_buffer|::release::<|values|::MatchPattern>(move expr_patterns);
                                                     |dynamic_buffer|::release::<|values|::MatchSubjectCapture>(move expr_subjects);
                                                     |dynamic_buffer|::release::<|machines|::Machine>(move trees_nested_machines_items);
-                                                    |dynamic_buffer|::release::<|declarations|::CapabilityMember>(move trees_capability_members);
                                                     |dynamic_buffer|::release::<|declarations|::DataField>(move trees_payload_fields);
                                                     ColGroup3CreateOutcome::Failed
                                                 },
-                                                |dynamic_buffer|::CreateOutcome::Ok { buffer as expr_match_fields } -> {
-                                                    match |dynamic_buffer|::allocate::<|values|::TableMatchArm>(0u64) {
+                                                |dynamic_buffer|::CreateOutcome::Ok { buffer as expr_arms } -> {
+                                                    match |dynamic_buffer|::allocate::<|values|::ExpressionQualifier>(0u64) {
                                                         |dynamic_buffer|::CreateOutcome::Failed -> {
+                                                            |dynamic_buffer|::release::<|values|::TableMatchArm>(move expr_arms);
                                                             |dynamic_buffer|::release::<|values|::TableMatchField>(move expr_match_fields);
                                                             |dynamic_buffer|::release::<|values|::MatchPattern>(move expr_patterns);
                                                             |dynamic_buffer|::release::<|values|::MatchSubjectCapture>(move expr_subjects);
                                                             |dynamic_buffer|::release::<|machines|::Machine>(move trees_nested_machines_items);
-                                                            |dynamic_buffer|::release::<|declarations|::CapabilityMember>(move trees_capability_members);
                                                             |dynamic_buffer|::release::<|declarations|::DataField>(move trees_payload_fields);
                                                             ColGroup3CreateOutcome::Failed
                                                         },
-                                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as expr_arms } -> {
-                                                            match |dynamic_buffer|::allocate::<|values|::ExpressionQualifier>(0u64) {
-                                                                |dynamic_buffer|::CreateOutcome::Failed -> {
-                                                                    |dynamic_buffer|::release::<|values|::TableMatchArm>(move expr_arms);
-                                                                    |dynamic_buffer|::release::<|values|::TableMatchField>(move expr_match_fields);
-                                                                    |dynamic_buffer|::release::<|values|::MatchPattern>(move expr_patterns);
-                                                                    |dynamic_buffer|::release::<|values|::MatchSubjectCapture>(move expr_subjects);
-                                                                    |dynamic_buffer|::release::<|machines|::Machine>(move trees_nested_machines_items);
-                                                                    |dynamic_buffer|::release::<|declarations|::CapabilityMember>(move trees_capability_members);
-                                                                    |dynamic_buffer|::release::<|declarations|::DataField>(move trees_payload_fields);
-                                                                    ColGroup3CreateOutcome::Failed
-                                                                },
-                                                                |dynamic_buffer|::CreateOutcome::Ok { buffer as expr_qualifiers } -> {
-                                                                    ColGroup3CreateOutcome::Ok {
-                                                                        value: ColGroup3 {
-                                                                            trees_payload_fields: move trees_payload_fields,
-                                                                            trees_capability_members: move trees_capability_members,
-                                                                            trees_nested_machines_items: move trees_nested_machines_items,
-                                                                            expr_subjects: move expr_subjects,
-                                                                            expr_patterns: move expr_patterns,
-                                                                            expr_match_fields: move expr_match_fields,
-                                                                            expr_arms: move expr_arms,
-                                                                            expr_qualifiers: move expr_qualifiers
-                                                                        }
-                                                                    }
+                                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as expr_qualifiers } -> {
+                                                            ColGroup3CreateOutcome::Ok {
+                                                                value: ColGroup3 {
+                                                                    trees_payload_fields: move trees_payload_fields,
+                                                                    trees_nested_machines_items: move trees_nested_machines_items,
+                                                                    expr_subjects: move expr_subjects,
+                                                                    expr_patterns: move expr_patterns,
+                                                                    expr_match_fields: move expr_match_fields,
+                                                                    expr_arms: move expr_arms,
+                                                                    expr_qualifiers: move expr_qualifiers
                                                                 }
                                                             }
                                                         }
@@ -746,7 +728,6 @@ machine colgroup3_release(
 {
     let {
         trees_payload_fields,
-        trees_capability_members,
         trees_nested_machines_items,
         expr_subjects,
         expr_patterns,
@@ -760,7 +741,6 @@ machine colgroup3_release(
     |dynamic_buffer|::release::<|values|::MatchPattern>(move expr_patterns);
     |dynamic_buffer|::release::<|values|::MatchSubjectCapture>(move expr_subjects);
     |dynamic_buffer|::release::<|machines|::Machine>(move trees_nested_machines_items);
-    |dynamic_buffer|::release::<|declarations|::CapabilityMember>(move trees_capability_members);
     |dynamic_buffer|::release::<|declarations|::DataField>(move trees_payload_fields);
 }
 
@@ -1579,7 +1559,6 @@ public data Block [linear] {
     trees_inline_data_defs: |dynamic_buffer|::DynamicBuffer<|declarations|::DataDefinition>;
     trees_inline_data_members: |dynamic_buffer|::DynamicBuffer<|declarations|::DataMember>;
     trees_payload_fields: |dynamic_buffer|::DynamicBuffer<|declarations|::DataField>;
-    trees_capability_members: |dynamic_buffer|::DynamicBuffer<|declarations|::CapabilityMember>;
     trees_nested_machines_items: |dynamic_buffer|::DynamicBuffer<|machines|::Machine>;
     expr_subjects: |dynamic_buffer|::DynamicBuffer<|values|::MatchSubjectCapture>;
     expr_patterns: |dynamic_buffer|::DynamicBuffer<|values|::MatchPattern>;
@@ -1881,7 +1860,6 @@ machine assemble_block(
     } = move g2;
     let {
         trees_payload_fields,
-        trees_capability_members,
         trees_nested_machines_items,
         expr_subjects,
         expr_patterns,
@@ -1968,7 +1946,6 @@ machine assemble_block(
         trees_inline_data_defs: move trees_inline_data_defs,
         trees_inline_data_members: move trees_inline_data_members,
         trees_payload_fields: move trees_payload_fields,
-        trees_capability_members: move trees_capability_members,
         trees_nested_machines_items: move trees_nested_machines_items,
         expr_subjects: move expr_subjects,
         expr_patterns: move expr_patterns,
@@ -2055,7 +2032,6 @@ public machine block_release(
         trees_inline_data_defs,
         trees_inline_data_members,
         trees_payload_fields,
-        trees_capability_members,
         trees_nested_machines_items,
         expr_subjects,
         expr_patterns,
@@ -2157,7 +2133,6 @@ public machine block_release(
     |dynamic_buffer|::release::<|values|::MatchPattern>(move expr_patterns);
     |dynamic_buffer|::release::<|values|::MatchSubjectCapture>(move expr_subjects);
     |dynamic_buffer|::release::<|machines|::Machine>(move trees_nested_machines_items);
-    |dynamic_buffer|::release::<|declarations|::CapabilityMember>(move trees_capability_members);
     |dynamic_buffer|::release::<|declarations|::DataField>(move trees_payload_fields);
     |dynamic_buffer|::release::<|declarations|::DataMember>(move trees_inline_data_members);
     |dynamic_buffer|::release::<|declarations|::DataDefinition>(move trees_inline_data_defs);
@@ -2325,7 +2300,6 @@ machine describe(
         trees_inline_data_defs: append_range(prior.trees_inline_data_defs, parsed.roots.tables.inline_data_count as u64),
         trees_inline_data_members: append_range(prior.trees_inline_data_members, parsed.roots.tables.inline_data_member_count as u64),
         trees_payload_fields: append_range(prior.trees_payload_fields, parsed.roots.tables.payload_field_count as u64),
-        trees_capability_members: append_range(prior.trees_capability_members, parsed.roots.tables.capability_member_count as u64),
         trees_nested_machines_items: append_range(prior.trees_nested_machines_items, parsed.roots.tables.nested_machines.used as u64),
         expr_subjects: append_range(prior.expr_subjects, parsed.roots.tables.expressions.subject_count as u64),
         expr_patterns: append_range(prior.expr_patterns, parsed.roots.tables.expressions.pattern_count as u64),
@@ -2406,7 +2380,7 @@ machine compute_non_empty_groups(
         true -> GROUP_BIT_2,
         false -> 0u16
     };
-    let g3: u16 = match parsed.roots.tables.payload_field_count > 0 || parsed.roots.tables.capability_member_count > 0 || parsed.roots.tables.nested_machines.used > 0u32 {
+    let g3: u16 = match parsed.roots.tables.payload_field_count > 0 || parsed.roots.tables.nested_machines.used > 0u32 {
         true -> GROUP_BIT_3,
         false -> 0u16
     };
@@ -2775,7 +2749,6 @@ machine root_kinds(
                 |parser|::Root::Machine { declaration } -> KIND_MACHINE | machine_header_kinds(declaration),
                 |parser|::Root::Domain { .. } -> KIND_OTHER | KIND_DOMAIN | KIND_HEADER_EXPRS,
                 |parser|::Root::Measure { .. } -> KIND_OTHER | KIND_MEASURE | KIND_HEADER_EXPRS,
-                |parser|::Root::Capability { .. } -> KIND_OTHER | KIND_CAPABILITY,
                 |parser|::Root::Package { .. } -> KIND_OTHER,
                 |parser|::Root::Use { .. } -> KIND_OTHER
             };
@@ -3223,11 +3196,6 @@ machine store_group_3(
             false,
         entry.trees_payload_fields.len > 0 && !|slice|::copy_range::<|declarations|::DataField>(|trees|::tables_payload_fields_slice(@page.roots.tables), |dynamic_buffer|::as_mut_slice::<|declarations|::DataField>(@mutable block.trees_payload_fields), 0u64, entry.trees_payload_fields.start, entry.trees_payload_fields.len) ->
             false,
-        entry.trees_capability_members.start > 18446744073709551615u64 - entry.trees_capability_members.len -> false,
-        entry.trees_capability_members.len > 0 && !|dynamic_buffer|::ensure_len_zeroed_in_place::<|declarations|::CapabilityMember>(@mutable block.trees_capability_members, entry.trees_capability_members.start + entry.trees_capability_members.len) ->
-            false,
-        entry.trees_capability_members.len > 0 && !|slice|::copy_range::<|declarations|::CapabilityMember>(|trees|::tables_capability_members_slice(@page.roots.tables), |dynamic_buffer|::as_mut_slice::<|declarations|::CapabilityMember>(@mutable block.trees_capability_members), 0u64, entry.trees_capability_members.start, entry.trees_capability_members.len) ->
-            false,
         entry.trees_nested_machines_items.start > 18446744073709551615u64 - entry.trees_nested_machines_items.len -> false,
         entry.trees_nested_machines_items.len > 0 && !|dynamic_buffer|::ensure_len_zeroed_in_place::<|machines|::Machine>(@mutable block.trees_nested_machines_items, entry.trees_nested_machines_items.start + entry.trees_nested_machines_items.len) ->
             false,
@@ -3274,8 +3242,6 @@ machine load_group_3(
 {
     let outcome: bool8 = match {
         entry.trees_payload_fields.len > 0 && !|slice|::copy_range::<|declarations|::DataField>(|dynamic_buffer|::as_slice::<|declarations|::DataField>(@block.trees_payload_fields), |trees|::tables_payload_fields_mut_slice(@mutable page.roots.tables), entry.trees_payload_fields.start, 0u64, entry.trees_payload_fields.len) ->
-            false,
-        entry.trees_capability_members.len > 0 && !|slice|::copy_range::<|declarations|::CapabilityMember>(|dynamic_buffer|::as_slice::<|declarations|::CapabilityMember>(@block.trees_capability_members), |trees|::tables_capability_members_mut_slice(@mutable page.roots.tables), entry.trees_capability_members.start, 0u64, entry.trees_capability_members.len) ->
             false,
         entry.trees_nested_machines_items.len > 0 && !|slice|::copy_range::<|machines|::Machine>(|dynamic_buffer|::as_slice::<|machines|::Machine>(@block.trees_nested_machines_items), |machines|::mach_items_mut_slice(@mutable page.roots.tables.nested_machines), entry.trees_nested_machines_items.start, 0u64, entry.trees_nested_machines_items.len) ->
             false,
@@ -4195,7 +4161,6 @@ machine restore(
             page.roots.tables.inline_data_count = entry.trees_inline_data_defs.len;
             page.roots.tables.inline_data_member_count = entry.trees_inline_data_members.len;
             page.roots.tables.payload_field_count = entry.trees_payload_fields.len;
-            page.roots.tables.capability_member_count = entry.trees_capability_members.len;
             page.roots.tables.nested_machines.used = entry.trees_nested_machines_items.len as u32;
             page.roots.tables.expressions.subject_count = entry.expr_subjects.len as u32;
             page.roots.tables.expressions.pattern_count = entry.expr_patterns.len as u32;

@@ -111,7 +111,6 @@ public machine prepare_file_headers(
                     |parser|::Root::Constant { .. } -> {},
                     |parser|::Root::Conformance { .. } -> {},
                     |parser|::Root::Trait { .. } -> {},
-                    |parser|::Root::Capability { .. } -> {},
                     |parser|::Root::Package { .. } -> {},
                     |parser|::Root::Machine { .. } -> {},
                     |parser|::Root::Use { .. } -> {}
@@ -508,7 +507,6 @@ machine prepare_roots(
                 },
                 |parser|::Root::Mathematical { .. } -> {},
                 |parser|::Root::Constant { .. } -> {},
-                |parser|::Root::Capability { .. } -> {},
                 |parser|::Root::Package { .. } -> {},
                 |parser|::Root::Use { .. } -> {}
             };

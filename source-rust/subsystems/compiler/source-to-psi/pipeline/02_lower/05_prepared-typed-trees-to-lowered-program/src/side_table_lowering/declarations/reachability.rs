@@ -2081,8 +2081,7 @@ pub(super) fn collect_array_extent_machine_symbols_in_root_items(
             | Item::Const(_)
             | Item::Trait(_)
             | Item::Conformance(_)
-            | Item::Domain(_)
-            | Item::Capability(_) => {}
+            | Item::Domain(_) => {}
         }
     }
     out
