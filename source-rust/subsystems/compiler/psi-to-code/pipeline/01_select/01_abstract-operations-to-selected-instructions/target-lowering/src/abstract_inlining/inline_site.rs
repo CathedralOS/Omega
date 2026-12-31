@@ -502,6 +502,7 @@ pub(super) fn inline_call_site_with_scratch(
                 | AbstractOperation::PortWrite { .. }
                 | AbstractOperation::RegisterAccess { .. }
                 | AbstractOperation::IntegerConstant { .. }
+                | AbstractOperation::WideIntegerConstant { .. }
                 | AbstractOperation::IeeeFloatConstant { .. }
                 | AbstractOperation::FloatResultPolicy { .. }
                 | AbstractOperation::NearestIeeeFloatFusedMultiplyAdd { .. }
@@ -982,6 +983,7 @@ pub(super) fn inline_call_site_with_scratch(
                 | AbstractOperation::PortWrite { .. }
                 | AbstractOperation::RegisterAccess { .. }
                 | AbstractOperation::IntegerConstant { .. }
+                | AbstractOperation::WideIntegerConstant { .. }
                 | AbstractOperation::IeeeFloatConstant { .. }
                 | AbstractOperation::FloatResultPolicy { .. }
                 | AbstractOperation::NearestIeeeFloatFusedMultiplyAdd { .. }
@@ -1342,6 +1344,7 @@ fn substitute_caller_producers_with_map(
                 | AbstractOperation::PortWrite { .. }
                 | AbstractOperation::RegisterAccess { .. }
                 | AbstractOperation::IntegerConstant { .. }
+                | AbstractOperation::WideIntegerConstant { .. }
                 | AbstractOperation::IeeeFloatConstant { .. }
                 | AbstractOperation::FloatResultPolicy { .. }
                 | AbstractOperation::NearestIeeeFloatFusedMultiplyAdd { .. }
@@ -1816,6 +1819,7 @@ fn substitute_caller_values_with_map(
                         sub_arg(arg);
                     }
                 }
+                AbstractOperation::WideIntegerConstant { .. } => {}
                 AbstractOperation::FloatResultPolicy { policy, .. } => {
                     policy.map_operands(&mut |value| resolve_pending_value(pending_values, value));
                 }
@@ -2042,6 +2046,7 @@ fn operation_introduced_places(operation: &AbstractOperation, out: &mut Vec<Plac
         | AbstractOperation::ExternalCompletion { .. }
         | AbstractOperation::PrivilegeExit { .. }
         | AbstractOperation::IntegerConstant { .. }
+        | AbstractOperation::WideIntegerConstant { .. }
         | AbstractOperation::IeeeFloatConstant { .. }
         | AbstractOperation::FloatResultPolicy { .. }
         | AbstractOperation::NearestIeeeFloatFusedMultiplyAdd { .. }
@@ -2275,6 +2280,7 @@ pub(super) fn fold_impossible_cpu_feature_probes_with_scratch(
                             | AbstractOperation::PortWrite { .. }
                             | AbstractOperation::RegisterAccess { .. }
                             | AbstractOperation::IntegerConstant { .. }
+                            | AbstractOperation::WideIntegerConstant { .. }
                             | AbstractOperation::IeeeFloatConstant { .. }
                             | AbstractOperation::FloatResultPolicy { .. }
                             | AbstractOperation::NearestIeeeFloatFusedMultiplyAdd { .. }
@@ -2639,6 +2645,7 @@ pub(super) fn merge_trivial_jump_blocks_with_scratch(
                 | AbstractOperation::PortWrite { .. }
                 | AbstractOperation::RegisterAccess { .. }
                 | AbstractOperation::IntegerConstant { .. }
+                | AbstractOperation::WideIntegerConstant { .. }
                 | AbstractOperation::IeeeFloatConstant { .. }
                 | AbstractOperation::FloatResultPolicy { .. }
                 | AbstractOperation::NearestIeeeFloatFusedMultiplyAdd { .. }

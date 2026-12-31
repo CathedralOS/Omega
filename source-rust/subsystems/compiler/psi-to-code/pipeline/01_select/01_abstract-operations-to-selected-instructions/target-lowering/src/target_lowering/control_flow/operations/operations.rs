@@ -1387,6 +1387,23 @@ pub(crate) fn lower_operation<'a>(
             site.operations,
             site.provenance,
         ),
+        AbstractOperation::WideIntegerConstant {
+            psi_operation,
+            result,
+            scalar_type: ScalarType::Integer(scalar_type),
+            limbs,
+        } => crate::target_lowering::unit::scalar_definitions::lower_wide_integer_constant(
+            function.machine,
+            *psi_operation,
+            *result,
+            *scalar_type,
+            std::sync::Arc::clone(limbs),
+            false,
+            &mut site.live.integers,
+            site.operations,
+            site.provenance,
+            structural_types,
+        ),
         AbstractOperation::BooleanConstant {
             result_type,
             psi_operation,
@@ -1429,6 +1446,14 @@ pub(crate) fn lower_operation<'a>(
             )
         }
         abstract_operations::AbstractOperation::IntegerConstant {
+            scalar_type:
+                semantic_vocabulary::ScalarType::UnsizedBoolean
+                | semantic_vocabulary::ScalarType::BooleanBits(_)
+                | semantic_vocabulary::ScalarType::IeeeFloat(_)
+                | semantic_vocabulary::ScalarType::Callable(_),
+            ..
+        }
+        | abstract_operations::AbstractOperation::WideIntegerConstant {
             scalar_type:
                 semantic_vocabulary::ScalarType::UnsizedBoolean
                 | semantic_vocabulary::ScalarType::BooleanBits(_)

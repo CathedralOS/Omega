@@ -1204,6 +1204,7 @@ fn classify_callable_flow_requirement(
                 | O::PortWrite { .. }
                 | O::RegisterAccess { .. }
                 | O::IntegerConstant { .. }
+                | O::WideIntegerConstant { .. }
                 | O::IeeeFloatConstant { .. }
                 | O::FloatResultPolicy { .. }
                 | O::NearestIeeeFloatFusedMultiplyAdd { .. }

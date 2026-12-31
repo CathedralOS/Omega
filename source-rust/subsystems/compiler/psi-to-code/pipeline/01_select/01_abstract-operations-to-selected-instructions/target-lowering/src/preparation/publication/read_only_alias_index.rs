@@ -118,7 +118,8 @@ impl<'a> ReadOnlyAliasIndex<'a> {
                 | Operation::StructuralByteSequenceFieldRead { .. }
                 | Operation::ReleaseReference { .. }
                 | Operation::EliminateEmpty { .. }
-                | Operation::StructuralCase { .. } => {}
+                | Operation::StructuralCase { .. }
+                | Operation::WideIntegerConstant { .. } => {}
                 Operation::ObserveStorageLocation { source, .. } => {
                     intern_and_touch(
                         &mut slot_by_id,
@@ -944,7 +945,8 @@ impl<'a> ReadOnlyAliasIndex<'a> {
                 | Operation::StructuralByteSequenceFieldRead { .. }
                 | Operation::ReleaseReference { .. }
                 | Operation::EliminateEmpty { .. }
-                | Operation::StructuralCase { .. } => {}
+                | Operation::StructuralCase { .. }
+                | Operation::WideIntegerConstant { .. } => {}
                 Operation::ObserveStorageLocation { source, .. } => {
                     if is_alias(source) {
                         return false;

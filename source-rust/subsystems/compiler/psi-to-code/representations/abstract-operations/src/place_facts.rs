@@ -622,6 +622,7 @@ fn compute_function_place_facts_inner(
                 | AbstractOperation::SelectMachine { .. }
                 | AbstractOperation::PortWrite { .. }
                 | AbstractOperation::IntegerConstant { .. }
+                | AbstractOperation::WideIntegerConstant { .. }
                 | AbstractOperation::IeeeFloatConstant { .. }
                 | AbstractOperation::FloatResultPolicy { .. }
                 | AbstractOperation::NearestIeeeFloatFusedMultiplyAdd { .. }

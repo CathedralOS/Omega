@@ -520,6 +520,7 @@ pub(crate) fn resolve_byte_view(
             | AbstractOperation::PortWrite { .. }
             | AbstractOperation::RegisterAccess { .. }
             | AbstractOperation::IntegerConstant { .. }
+            | AbstractOperation::WideIntegerConstant { .. }
             | AbstractOperation::IeeeFloatConstant { .. }
             | AbstractOperation::FloatResultPolicy { .. }
             | AbstractOperation::NearestIeeeFloatFusedMultiplyAdd { .. }

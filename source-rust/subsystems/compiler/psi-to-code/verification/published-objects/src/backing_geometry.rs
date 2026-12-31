@@ -154,6 +154,7 @@ mod incoming_calls {
                                 | AbstractOperation::PortWrite { .. }
                                 | AbstractOperation::RegisterAccess { .. }
                                 | AbstractOperation::IntegerConstant { .. }
+                                | AbstractOperation::WideIntegerConstant { .. }
                                 | AbstractOperation::IeeeFloatConstant { .. }
                                 | AbstractOperation::FloatResultPolicy { .. }
                                 | AbstractOperation::NearestIeeeFloatFusedMultiplyAdd { .. }
@@ -844,6 +845,7 @@ mod incoming_calls {
                         | TargetUnitOperation::EstablishByteSequenceConcatenation { .. }
                         | TargetUnitOperation::EstablishByteSequenceLiteral { .. }
                         | TargetUnitOperation::IntegerConstant { .. }
+                        | TargetUnitOperation::WideIntegerConstant { .. }
                         | TargetUnitOperation::BooleanConstant { .. }
                         | TargetUnitOperation::WriteOnlyPrimitiveStore { .. }
                         | TargetUnitOperation::StructuralScalarFieldStore { .. }

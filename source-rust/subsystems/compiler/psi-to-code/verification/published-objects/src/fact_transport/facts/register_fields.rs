@@ -189,6 +189,7 @@ fn instruction_preserves_place(
     match instruction.kind().as_ref() {
         // Pure scalar operations cannot mutate any structural place.
         Kind::Constant(_)
+        | Kind::WideIntegerConstant { .. }
         | Kind::BooleanNot { .. }
         | Kind::IntegerWiden { .. }
         | Kind::ScalarRepresentationView { .. }
@@ -543,6 +544,7 @@ fn matching_full_word_field_read(
         | LegalizedScalarInstructionKind::ElementViewRead { .. }
         | LegalizedScalarInstructionKind::ElementViewLength { .. }
         | LegalizedScalarInstructionKind::Constant(_)
+        | LegalizedScalarInstructionKind::WideIntegerConstant { .. }
         | LegalizedScalarInstructionKind::BooleanNot { .. }
         | LegalizedScalarInstructionKind::IntegerWiden { .. }
         | LegalizedScalarInstructionKind::ScalarRepresentationView { .. }

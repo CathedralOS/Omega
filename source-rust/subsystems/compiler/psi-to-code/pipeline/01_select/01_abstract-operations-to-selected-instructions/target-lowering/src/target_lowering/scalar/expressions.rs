@@ -123,7 +123,7 @@ impl KnownScalar {
             Self::BooleanRuntime(expression) => TargetScalarExpression::Boolean(expression),
             Self::Integer { scalar_type, value } => TargetScalarExpression::Integer {
                 scalar_type,
-                expression: value.into_expression(source_value),
+                expression: value.into_expression(source_value)?,
             },
         })
     }
@@ -332,17 +332,22 @@ pub(crate) fn order_integer(
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum KnownInteger {
     Immediate(IntegerValue),
+    WideImmediate(std::sync::Arc<[u64]>),
     Runtime(TargetIntegerExpression),
 }
 
 impl KnownInteger {
-    pub(crate) fn into_expression(self, source_value: ValueId) -> TargetIntegerExpression {
+    pub(crate) fn into_expression(
+        self,
+        source_value: ValueId,
+    ) -> Result<TargetIntegerExpression, LoweringError> {
         match self {
-            Self::Immediate(value) => TargetIntegerExpression::Immediate {
+            Self::Immediate(value) => Ok(TargetIntegerExpression::Immediate {
                 source_value,
                 value,
-            },
-            Self::Runtime(expression) => expression,
+            }),
+            Self::WideImmediate(_) => Err(LoweringError::ValueTypeMismatch(source_value)),
+            Self::Runtime(expression) => Ok(expression),
         }
     }
 
@@ -355,6 +360,7 @@ impl KnownInteger {
                 source_value,
                 value,
             }),
+            Self::WideImmediate(_) => Err(LoweringError::ValueTypeMismatch(source_value)),
             Self::Runtime(expression) => expression
                 .as_operand()
                 .ok_or(LoweringError::ValueTypeMismatch(source_value)),

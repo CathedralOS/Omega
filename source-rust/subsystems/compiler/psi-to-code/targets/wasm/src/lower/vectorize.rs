@@ -678,6 +678,7 @@ impl Expression {
             | Operation::PortWrite { .. }
             | Operation::RegisterAccess { .. }
             | Operation::IntegerConstant { .. }
+            | Operation::WideIntegerConstant { .. }
             | Operation::IeeeFloatConstant { .. }
             | Operation::FloatResultPolicy { .. }
             | Operation::NearestIeeeFloatFusedMultiplyAdd { .. }

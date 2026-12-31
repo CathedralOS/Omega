@@ -1202,6 +1202,7 @@ impl VectorSsaPlan {
                     | LegalizedScalarInstructionKind::BitwiseXor { .. }
                     | LegalizedScalarInstructionKind::BitwiseNot { .. }
                     | LegalizedScalarInstructionKind::BitOp { .. }
+                    | LegalizedScalarInstructionKind::WideIntegerConstant { .. }
                     | LegalizedScalarInstructionKind::Compare { .. } => {}
                 }
                     }
@@ -2408,6 +2409,7 @@ impl VectorSsaPlan {
                     | LegalizedScalarInstructionKind::BitwiseXor { .. }
                     | LegalizedScalarInstructionKind::BitwiseNot { .. }
                     | LegalizedScalarInstructionKind::BitOp { .. }
+                    | LegalizedScalarInstructionKind::WideIntegerConstant { .. }
                     | LegalizedScalarInstructionKind::Compare { .. } => {}
                 }
             }

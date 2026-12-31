@@ -71,6 +71,7 @@ semantic-vocabulary = { path = "../foundation/semantic-records" }
 
 [dev-dependencies]
 psi-publication-records = { path = "../psi/artifact/publication" }
+psi-target-layouts = { path = "../psi/execution-inputs/target-layouts" }
 entry-planning = { path = "pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/entry-planning", features = ["test-support"] }
 iced-x86 = { version = "1.21", default-features = false, features = ["std", "decoder"] }
 isa-aarch64 = { path = "targets/isa-aarch64" }

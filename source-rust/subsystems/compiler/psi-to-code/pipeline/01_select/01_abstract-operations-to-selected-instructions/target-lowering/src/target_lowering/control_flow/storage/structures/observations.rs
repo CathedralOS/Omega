@@ -194,6 +194,7 @@ pub(crate) fn lower<'a>(
         | AbstractOperation::PortWrite { .. }
         | AbstractOperation::RegisterAccess { .. }
         | AbstractOperation::IntegerConstant { .. }
+        | AbstractOperation::WideIntegerConstant { .. }
         | AbstractOperation::IeeeFloatConstant { .. }
         | AbstractOperation::FloatResultPolicy { .. }
         | AbstractOperation::NearestIeeeFloatFusedMultiplyAdd { .. }
@@ -265,7 +266,7 @@ pub(crate) fn lower<'a>(
                 ScalarType::Integer(*scalar_type),
                 TargetScalarExpression::Integer {
                     scalar_type: *scalar_type,
-                    expression: known.into_expression(*result),
+                    expression: known.into_expression(*result)?,
                 },
             )
         }
@@ -633,6 +634,7 @@ pub(crate) fn lower<'a>(
         | abstract_operations::AbstractOperation::PortWrite { .. }
         | abstract_operations::AbstractOperation::RegisterAccess { .. }
         | abstract_operations::AbstractOperation::IntegerConstant { .. }
+        | abstract_operations::AbstractOperation::WideIntegerConstant { .. }
         | abstract_operations::AbstractOperation::IeeeFloatConstant { .. }
         | abstract_operations::AbstractOperation::FloatResultPolicy { .. }
         | abstract_operations::AbstractOperation::NearestIeeeFloatFusedMultiplyAdd { .. }

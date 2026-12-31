@@ -764,6 +764,7 @@ fn source_checked_obligation_facts<
                     | abstract_operations::AbstractOperation::PortWrite { .. }
                     | abstract_operations::AbstractOperation::RegisterAccess { .. }
                     | abstract_operations::AbstractOperation::IntegerConstant { .. }
+                    | abstract_operations::AbstractOperation::WideIntegerConstant { .. }
                     | abstract_operations::AbstractOperation::IeeeFloatConstant { .. }
                     | abstract_operations::AbstractOperation::FloatResultPolicy { .. }
                     | abstract_operations::AbstractOperation::NearestIeeeFloatFusedMultiplyAdd { .. }
@@ -1050,6 +1051,7 @@ fn source_checked_obligation_facts<
                             | abstract_operations::AbstractOperation::PortWrite { .. }
                             | abstract_operations::AbstractOperation::RegisterAccess { .. }
                             | abstract_operations::AbstractOperation::IntegerConstant { .. }
+                            | abstract_operations::AbstractOperation::WideIntegerConstant { .. }
                             | abstract_operations::AbstractOperation::IeeeFloatConstant { .. }
                             | abstract_operations::AbstractOperation::FloatResultPolicy { .. }
                             | abstract_operations::AbstractOperation::NearestIeeeFloatFusedMultiplyAdd { .. }
@@ -1182,6 +1184,7 @@ fn source_checked_obligation_facts<
                     | abstract_operations::AbstractOperation::PortWrite { .. }
                     | abstract_operations::AbstractOperation::RegisterAccess { .. }
                     | abstract_operations::AbstractOperation::IntegerConstant { .. }
+                    | abstract_operations::AbstractOperation::WideIntegerConstant { .. }
                     | abstract_operations::AbstractOperation::IeeeFloatConstant { .. }
                     | abstract_operations::AbstractOperation::FloatResultPolicy { .. }
                     | abstract_operations::AbstractOperation::NearestIeeeFloatFusedMultiplyAdd { .. }

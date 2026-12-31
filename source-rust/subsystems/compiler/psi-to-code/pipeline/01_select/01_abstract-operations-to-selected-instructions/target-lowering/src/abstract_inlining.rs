@@ -1547,6 +1547,7 @@ fn collect_referenced_machine_indices(
         | AbstractOperation::EstablishRecord { .. }
         | AbstractOperation::PortWrite { .. }
         | AbstractOperation::IntegerConstant { .. }
+        | AbstractOperation::WideIntegerConstant { .. }
         | AbstractOperation::IeeeFloatConstant { .. }
         | AbstractOperation::FloatResultPolicy { .. }
         | AbstractOperation::NearestIeeeFloatFusedMultiplyAdd { .. }
@@ -1656,6 +1657,7 @@ fn direct_callee_machine(operation: &AbstractOperation) -> Option<MachineId> {
         | AbstractOperation::PortWrite { .. }
         | AbstractOperation::RegisterAccess { .. }
         | AbstractOperation::IntegerConstant { .. }
+        | AbstractOperation::WideIntegerConstant { .. }
         | AbstractOperation::IeeeFloatConstant { .. }
         | AbstractOperation::FloatResultPolicy { .. }
         | AbstractOperation::NearestIeeeFloatFusedMultiplyAdd { .. }
@@ -1854,6 +1856,7 @@ fn is_read_accessor(function: &AbstractFunction) -> bool {
         } else if !matches!(
             operation,
             AbstractOperation::IntegerConstant { .. }
+                | AbstractOperation::WideIntegerConstant { .. }
                 | AbstractOperation::BooleanConstant { .. }
                 | AbstractOperation::IntegerWiden { .. }
                 | AbstractOperation::IntegerEqual { .. }
@@ -2097,6 +2100,7 @@ fn scan_callee_body_facts(
                 | AbstractOperation::SelectMachine { .. }
                 | AbstractOperation::PortWrite { .. }
                 | AbstractOperation::IntegerConstant { .. }
+                | AbstractOperation::WideIntegerConstant { .. }
                 | AbstractOperation::IeeeFloatConstant { .. }
                 | AbstractOperation::FloatResultPolicy { .. }
                 | AbstractOperation::NearestIeeeFloatFusedMultiplyAdd { .. }

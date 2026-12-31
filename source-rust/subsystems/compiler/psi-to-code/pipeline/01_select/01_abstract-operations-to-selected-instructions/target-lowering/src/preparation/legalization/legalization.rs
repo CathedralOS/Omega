@@ -1082,6 +1082,23 @@ fn verify_target_source_correspondence(
                             && *source_type == ScalarType::Integer(*scalar_type)
                             && source_value == value
                     ),
+                    TargetUnitOperation::WideIntegerConstant {
+                        psi_operation,
+                        result,
+                        scalar_type,
+                        limbs,
+                    } => !matches!(
+                        node.operation,
+                        AbstractOperation::WideIntegerConstant {
+                            psi_operation: source_op,
+                            result: source_result,
+                            scalar_type: source_type,
+                            limbs: source_limbs,
+                        } if source_op == psi_operation
+                            && source_result == result
+                            && *source_type == ScalarType::Integer(*scalar_type)
+                            && source_limbs == limbs
+                    ),
                     TargetUnitOperation::BooleanConstant {
                         result_type,
                         psi_operation,

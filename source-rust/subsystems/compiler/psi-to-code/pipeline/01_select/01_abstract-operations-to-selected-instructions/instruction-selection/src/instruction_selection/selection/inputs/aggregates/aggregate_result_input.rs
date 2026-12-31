@@ -497,6 +497,7 @@ pub(crate) fn parameter_homes(
                 | LegalizedScalarInstructionKind::AlphaConsoleWriteByte { .. }
                 | LegalizedScalarInstructionKind::EstablishByteSequenceLiteral { .. }
                 | LegalizedScalarInstructionKind::Constant(_)
+                | LegalizedScalarInstructionKind::WideIntegerConstant { .. }
                 | LegalizedScalarInstructionKind::BoundarySettlement(_)
                 | LegalizedScalarInstructionKind::BooleanNot { .. }
                 | LegalizedScalarInstructionKind::IntegerWiden { .. }

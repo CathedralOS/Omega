@@ -119,7 +119,7 @@ pub use operation_operands::structural_stores::{
 };
 pub use operations::{
     AbstractOperation, ModuleInvocation, OpenedPackageCall, StructuralResultMetadata,
-    StructuralResultRole,
+    StructuralResultRole, wide_integer_limbs_valid,
 };
 
 mod storage_mutations;

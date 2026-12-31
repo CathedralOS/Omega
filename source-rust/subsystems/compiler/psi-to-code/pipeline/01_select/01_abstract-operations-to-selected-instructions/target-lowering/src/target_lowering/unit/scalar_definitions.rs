@@ -175,6 +175,47 @@ pub(crate) fn lower_integer_constant(
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn lower_wide_integer_constant(
+    machine: MachineId,
+    psi_operation: OperationId,
+    result: ValueId,
+    scalar_type: IntegerType,
+    limbs: std::sync::Arc<[u64]>,
+    nonreturning_boundary: bool,
+    scalar_values: &mut ScopedDenseIdMap<ValueId, KnownUnitInteger>,
+    operations: &mut PendingInstructions,
+    provenance: &mut crate::target_lowering::control_flow::row::ProvenanceBuilder,
+    types: &crate::target_lowering::structural_type_lookup::StructuralTypeLookup<'_>,
+) -> Result<(), LoweringError> {
+    if nonreturning_boundary {
+        return Err(LoweringError::UnsupportedOperationInUnitFunction(machine));
+    }
+    if !abstract_operations::wide_integer_limbs_valid(scalar_type, &limbs)
+        || types.closed_integer(scalar_type).is_none()
+    {
+        return Err(LoweringError::IntegerConstantOutsideType(result));
+    }
+    let shape =
+        calling_conventions::ValueShape::for_internal_scalar(ScalarType::Integer(scalar_type))
+            .ok_or(LoweringError::IntegerConstantOutsideType(result))?;
+    let home = TargetUnitScalarHomeRequirement {
+        defining_operation: psi_operation,
+        source_value: result,
+        scalar_type: ScalarType::Integer(scalar_type),
+        shape,
+    };
+    insert_known_unit_integer(scalar_values, result, KnownUnitInteger::Home(home))?;
+    operations.push(TargetUnitOperation::WideIntegerConstant {
+        psi_operation,
+        result,
+        scalar_type,
+        limbs,
+    });
+    provenance.operations.push(psi_operation);
+    Ok(())
+}
+
 pub(crate) fn lower_boolean_constant(
     machine: MachineId,
     psi_operation: OperationId,

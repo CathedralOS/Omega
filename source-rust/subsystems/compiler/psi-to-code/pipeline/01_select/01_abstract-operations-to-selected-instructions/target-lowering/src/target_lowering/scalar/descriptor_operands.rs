@@ -244,7 +244,9 @@ pub(crate) fn observes_measured_length(
                     .get(&length)
                     .is_some_and(|observed| matches_descriptor(observed, source, bytes))
         }
-        super::KnownInteger::Immediate(_) | super::KnownInteger::Runtime(_) => false,
+        super::KnownInteger::Immediate(_)
+        | super::KnownInteger::WideImmediate(_)
+        | super::KnownInteger::Runtime(_) => false,
     }
 }
 

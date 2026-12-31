@@ -158,6 +158,7 @@ impl AbstractOperation {
             | Self::PortWrite { .. }
             | Self::RegisterAccess { .. }
             | Self::IntegerConstant { .. }
+            | Self::WideIntegerConstant { .. }
             | Self::IeeeFloatConstant { .. }
             | Self::FloatResultPolicy { .. }
             | Self::NearestIeeeFloatFusedMultiplyAdd { .. }

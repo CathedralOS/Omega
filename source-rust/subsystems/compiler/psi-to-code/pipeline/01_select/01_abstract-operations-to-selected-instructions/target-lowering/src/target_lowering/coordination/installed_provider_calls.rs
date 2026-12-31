@@ -161,6 +161,7 @@ pub(crate) fn scan_fma_and_boundary_calls<
                 | AbstractOperation::PortWrite { .. }
                 | AbstractOperation::RegisterAccess { .. }
                 | AbstractOperation::IntegerConstant { .. }
+                | AbstractOperation::WideIntegerConstant { .. }
                 | AbstractOperation::IeeeFloatConstant { .. }
                 | AbstractOperation::FloatResultPolicy { .. }
                 | AbstractOperation::IeeeFloatCompare { .. }

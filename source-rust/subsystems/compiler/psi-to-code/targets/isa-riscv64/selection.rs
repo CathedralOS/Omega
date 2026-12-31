@@ -474,6 +474,7 @@ impl<'a> Selector<'a> {
                 | Kind::ElementViewRead { .. }
                 | Kind::ElementViewLength { .. }
                 | Kind::Constant(_)
+                | Kind::WideIntegerConstant { .. }
                 | Kind::BooleanNot { .. }
                 | Kind::IntegerWiden { .. }
                 | Kind::ScalarRepresentationView { .. }
@@ -950,6 +951,7 @@ impl<'a> Selector<'a> {
             | kind @ Kind::ElementViewRead { .. }
             | kind @ Kind::ElementViewLength { .. }
             | kind @ Kind::Constant(_)
+            | kind @ Kind::WideIntegerConstant { .. }
             | kind @ Kind::BooleanNot { .. }
             | kind @ Kind::IntegerWiden { .. }
             | kind @ Kind::ScalarRepresentationView { .. }

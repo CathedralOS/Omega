@@ -381,6 +381,7 @@ fn record_entry_structural_root(
         | Kind::BitwiseXor { .. }
         | Kind::BitwiseNot { .. }
         | Kind::BitOp { .. }
+        | Kind::WideIntegerConstant { .. }
         | Kind::Compare { .. } => {}
     }
 }

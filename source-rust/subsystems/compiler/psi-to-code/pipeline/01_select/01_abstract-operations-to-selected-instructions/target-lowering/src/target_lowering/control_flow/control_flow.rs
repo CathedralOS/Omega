@@ -1135,6 +1135,7 @@ pub(crate) fn lower_pending(
         )]
         let result = match operation {
             abstract_operations::constant_value_triple_pattern!(result, ..)
+            | AbstractOperation::WideIntegerConstant { result, .. }
             | AbstractOperation::IeeeFloatCompare { result, .. }
             | AbstractOperation::FloatResultPolicy { result, .. }
             | abstract_operations::integer_widen_or_exact_cast_pattern!(result, ..)

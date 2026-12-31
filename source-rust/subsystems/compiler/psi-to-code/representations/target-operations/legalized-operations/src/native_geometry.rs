@@ -1366,6 +1366,7 @@ impl<'a> NativeFunction<'a> {
                         | crate::LegalizedScalarInstructionKind::ElementViewWrite { .. }
                         | crate::LegalizedScalarInstructionKind::ElementViewRead { .. }
                         | crate::LegalizedScalarInstructionKind::Constant(_)
+                        | crate::LegalizedScalarInstructionKind::WideIntegerConstant { .. }
                         | crate::LegalizedScalarInstructionKind::BooleanNot { .. }
                         | crate::LegalizedScalarInstructionKind::IntegerWiden { .. }
                         | crate::LegalizedScalarInstructionKind::ScalarRepresentationView { .. }

@@ -247,6 +247,7 @@ pub(crate) fn scan_plan_streaming_facts_in<
                         | LegalizedScalarInstructionKind::ElementViewRead { .. }
                         | LegalizedScalarInstructionKind::ElementViewLength { .. }
                         | LegalizedScalarInstructionKind::Constant(_)
+                        | LegalizedScalarInstructionKind::WideIntegerConstant { .. }
                         | LegalizedScalarInstructionKind::BooleanNot { .. }
                         | LegalizedScalarInstructionKind::IntegerWiden { .. }
                         | LegalizedScalarInstructionKind::ScalarRepresentationView { .. }

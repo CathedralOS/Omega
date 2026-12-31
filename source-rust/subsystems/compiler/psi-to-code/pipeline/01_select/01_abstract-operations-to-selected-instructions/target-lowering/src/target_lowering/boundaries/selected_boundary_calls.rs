@@ -119,6 +119,7 @@ pub(crate) fn index(
                     | AbstractOperation::PortWrite { .. }
                     | AbstractOperation::RegisterAccess { .. }
                     | AbstractOperation::IntegerConstant { .. }
+                    | AbstractOperation::WideIntegerConstant { .. }
                     | AbstractOperation::IeeeFloatConstant { .. }
                     | AbstractOperation::FloatResultPolicy { .. }
                     | AbstractOperation::NearestIeeeFloatFusedMultiplyAdd { .. }

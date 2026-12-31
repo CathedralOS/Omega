@@ -1532,6 +1532,7 @@ pub(in crate::wasm::lower) fn collect_sorted_worker_machines(
                     | AbstractOperation::PortWrite { .. }
                     | AbstractOperation::RegisterAccess { .. }
                     | AbstractOperation::IntegerConstant { .. }
+                    | AbstractOperation::WideIntegerConstant { .. }
                     | AbstractOperation::IeeeFloatConstant { .. }
                     | AbstractOperation::FloatResultPolicy { .. }
                     | AbstractOperation::NearestIeeeFloatFusedMultiplyAdd { .. }
@@ -1690,6 +1691,7 @@ pub(in crate::wasm::lower) fn collect_sorted_worker_machines(
                         | AbstractOperation::PortWrite { .. }
                         | AbstractOperation::RegisterAccess { .. }
                         | AbstractOperation::IntegerConstant { .. }
+                        | AbstractOperation::WideIntegerConstant { .. }
                         | AbstractOperation::IeeeFloatConstant { .. }
                         | AbstractOperation::FloatResultPolicy { .. }
                         | AbstractOperation::NearestIeeeFloatFusedMultiplyAdd { .. }

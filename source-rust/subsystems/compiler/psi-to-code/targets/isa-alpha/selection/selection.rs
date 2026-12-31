@@ -1438,6 +1438,7 @@ pub(crate) fn select_with_descriptors(
             | Operation::ElementViewRead { .. }
             | Operation::ElementViewLength { .. }
             | Operation::Constant(_)
+            | Operation::WideIntegerConstant { .. }
             | Operation::BooleanNot { .. }
             | Operation::IntegerWiden { .. }
             | Operation::ScalarRepresentationView { .. }

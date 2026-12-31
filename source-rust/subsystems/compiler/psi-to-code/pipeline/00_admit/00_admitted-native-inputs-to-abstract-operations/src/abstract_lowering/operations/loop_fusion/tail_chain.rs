@@ -1029,6 +1029,7 @@ fn set_operation_id(operation: &mut AbstractOperation, id: OperationId) -> Optio
     )]
     match operation {
         AbstractOperation::IntegerConstant { psi_operation, .. }
+        | AbstractOperation::WideIntegerConstant { psi_operation, .. }
         | AbstractOperation::BooleanConstant { psi_operation, .. }
         | AbstractOperation::IeeeFloatConstant { psi_operation, .. }
         | AbstractOperation::ByteSequenceLength { psi_operation, .. }
@@ -1064,6 +1065,7 @@ fn set_defined_scalar_value(operation: &mut AbstractOperation, new_val: ValueId)
     )]
     match operation {
         AbstractOperation::IntegerConstant { result, .. }
+        | AbstractOperation::WideIntegerConstant { result, .. }
         | AbstractOperation::BooleanConstant { result, .. }
         | AbstractOperation::IeeeFloatConstant { result, .. }
         | AbstractOperation::IntegerEqual { result, .. }

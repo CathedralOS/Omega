@@ -835,6 +835,7 @@ pub(crate) fn try_emit(
         | LegalizedScalarInstructionKind::ElementViewSubslice { .. }
         | LegalizedScalarInstructionKind::ElementViewLength { .. }
         | LegalizedScalarInstructionKind::Constant(_)
+        | LegalizedScalarInstructionKind::WideIntegerConstant { .. }
         | LegalizedScalarInstructionKind::BooleanNot { .. }
         | LegalizedScalarInstructionKind::ScalarRepresentationView { .. }
         | LegalizedScalarInstructionKind::BoundarySettlement(_)
@@ -865,6 +866,9 @@ pub(crate) fn try_emit(
     match operation.payload() {
         LegalizedScalarInstructionKind::Constant(value) => {
             arithmetic::emit_constant(operation, *value, result, integer, builder)?;
+        }
+        LegalizedScalarInstructionKind::WideIntegerConstant { limbs } => {
+            arithmetic::emit_wide_constant(operation, limbs, result, integer, builder)?;
         }
         LegalizedScalarInstructionKind::BitwiseAnd { left, right } => {
             arithmetic::emit_bitwise_binary(

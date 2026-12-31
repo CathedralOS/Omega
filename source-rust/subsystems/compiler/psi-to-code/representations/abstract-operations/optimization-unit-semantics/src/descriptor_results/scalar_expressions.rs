@@ -524,6 +524,7 @@ impl<'function> ScalarExpressions<'function> {
                 | O::PortWrite { .. }
                 | O::RegisterAccess { .. }
                 | O::IntegerConstant { .. }
+                | O::WideIntegerConstant { .. }
                 | O::IeeeFloatConstant { .. }
                 | O::FloatResultPolicy { .. }
                 | O::NearestIeeeFloatFusedMultiplyAdd { .. }
@@ -724,6 +725,7 @@ impl<'function> ScalarExpressions<'function> {
                         | O::PortWrite { .. }
                         | O::RegisterAccess { .. }
                         | O::IntegerConstant { .. }
+                        | O::WideIntegerConstant { .. }
                         | O::IeeeFloatConstant { .. }
                         | O::FloatResultPolicy { .. }
                         | O::NearestIeeeFloatFusedMultiplyAdd { .. }

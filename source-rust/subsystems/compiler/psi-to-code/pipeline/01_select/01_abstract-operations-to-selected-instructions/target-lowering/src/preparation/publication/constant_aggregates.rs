@@ -85,6 +85,7 @@ fn scalar_constant_definitions<'a>(
             | Operation::PortWrite { .. }
             | Operation::RegisterAccess { .. }
             | Operation::IntegerConstant { .. }
+            | Operation::WideIntegerConstant { .. }
             | Operation::FloatResultPolicy { .. }
             | Operation::NearestIeeeFloatFusedMultiplyAdd { .. }
             | Operation::IeeeFloatCompare { .. }
@@ -245,6 +246,7 @@ pub(super) fn analyze_shared_borrow_escapes<
                 | Operation::PortWrite { .. }
                 | Operation::RegisterAccess { .. }
                 | Operation::IntegerConstant { .. }
+                | Operation::WideIntegerConstant { .. }
                 | Operation::IeeeFloatConstant { .. }
                 | Operation::FloatResultPolicy { .. }
                 | Operation::NearestIeeeFloatFusedMultiplyAdd { .. }
@@ -510,6 +512,7 @@ pub(super) fn collect_constant_aggregate_literals(
         | Operation::PortWrite { .. }
         | Operation::RegisterAccess { .. }
         | Operation::IntegerConstant { .. }
+        | Operation::WideIntegerConstant { .. }
         | Operation::IeeeFloatConstant { .. }
         | Operation::FloatResultPolicy { .. }
         | Operation::NearestIeeeFloatFusedMultiplyAdd { .. }
@@ -630,6 +633,7 @@ pub(super) fn collect_constant_aggregate_literals(
             | Operation::PortWrite { .. }
             | Operation::RegisterAccess { .. }
             | Operation::IntegerConstant { .. }
+            | Operation::WideIntegerConstant { .. }
             | Operation::IeeeFloatConstant { .. }
             | Operation::FloatResultPolicy { .. }
             | Operation::NearestIeeeFloatFusedMultiplyAdd { .. }
@@ -789,6 +793,7 @@ pub(super) fn collect_constant_aggregate_literals(
             | Operation::PortWrite { .. }
             | Operation::RegisterAccess { .. }
             | Operation::IntegerConstant { .. }
+            | Operation::WideIntegerConstant { .. }
             | Operation::IeeeFloatConstant { .. }
             | Operation::FloatResultPolicy { .. }
             | Operation::NearestIeeeFloatFusedMultiplyAdd { .. }
@@ -981,6 +986,7 @@ pub(super) fn collect_constant_aggregate_literals(
             | Operation::PortWrite { .. }
             | Operation::RegisterAccess { .. }
             | Operation::IntegerConstant { .. }
+            | Operation::WideIntegerConstant { .. }
             | Operation::IeeeFloatConstant { .. }
             | Operation::FloatResultPolicy { .. }
             | Operation::NearestIeeeFloatFusedMultiplyAdd { .. }

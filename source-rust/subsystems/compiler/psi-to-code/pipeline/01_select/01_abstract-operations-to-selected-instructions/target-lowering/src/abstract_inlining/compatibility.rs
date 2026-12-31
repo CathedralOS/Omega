@@ -355,6 +355,7 @@ pub(super) fn callee_is_sound_to_inline(
                 | AbstractOperation::EstablishRecord { .. }
                 | AbstractOperation::SelectMachine { .. }
                 | AbstractOperation::IntegerConstant { .. }
+                | AbstractOperation::WideIntegerConstant { .. }
                 | AbstractOperation::IeeeFloatConstant { .. }
                 | AbstractOperation::FloatResultPolicy { .. }
                 | AbstractOperation::NearestIeeeFloatFusedMultiplyAdd { .. }
@@ -627,6 +628,7 @@ pub(super) fn find_next_inline_site(
                     | AbstractOperation::PortWrite { .. }
                     | AbstractOperation::RegisterAccess { .. }
                     | AbstractOperation::IntegerConstant { .. }
+                    | AbstractOperation::WideIntegerConstant { .. }
                     | AbstractOperation::IeeeFloatConstant { .. }
                     | AbstractOperation::FloatResultPolicy { .. }
                     | AbstractOperation::NearestIeeeFloatFusedMultiplyAdd { .. }
@@ -1508,6 +1510,7 @@ fn callee_param_materialization_eligibility(
                 | AbstractOperation::SelectMachine { .. }
                 | AbstractOperation::PortWrite { .. }
                 | AbstractOperation::IntegerConstant { .. }
+                | AbstractOperation::WideIntegerConstant { .. }
                 | AbstractOperation::IeeeFloatConstant { .. }
                 | AbstractOperation::FloatResultPolicy { .. }
                 | AbstractOperation::NearestIeeeFloatFusedMultiplyAdd { .. }
@@ -2186,6 +2189,7 @@ pub(super) fn call_site_arguments_compatible_with_scratch(
                 | AbstractOperation::PortWrite { .. }
                 | AbstractOperation::RegisterAccess { .. }
                 | AbstractOperation::IntegerConstant { .. }
+                | AbstractOperation::WideIntegerConstant { .. }
                 | AbstractOperation::IeeeFloatConstant { .. }
                 | AbstractOperation::FloatResultPolicy { .. }
                 | AbstractOperation::NearestIeeeFloatFusedMultiplyAdd { .. }
@@ -2624,6 +2628,7 @@ pub(super) fn operation_structural_result(
         | AbstractOperation::PortWrite { .. }
         | AbstractOperation::RegisterAccess { .. }
         | AbstractOperation::IntegerConstant { .. }
+        | AbstractOperation::WideIntegerConstant { .. }
         | AbstractOperation::IeeeFloatConstant { .. }
         | AbstractOperation::FloatResultPolicy { .. }
         | AbstractOperation::NearestIeeeFloatFusedMultiplyAdd { .. }

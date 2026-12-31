@@ -241,6 +241,7 @@ impl crate::LegalizedSlab {
                     | LegalizedScalarInstructionKind::ElementViewRead { .. }
                     | LegalizedScalarInstructionKind::ElementViewLength { .. }
                     | LegalizedScalarInstructionKind::Constant(_)
+                    | LegalizedScalarInstructionKind::WideIntegerConstant { .. }
                     | LegalizedScalarInstructionKind::BooleanNot { .. }
                     | LegalizedScalarInstructionKind::Call(_)
                     | LegalizedScalarInstructionKind::BoundarySettlement(_)
@@ -708,6 +709,7 @@ impl LegalizedScalarInstruction {
             | LegalizedScalarInstructionKind::MachineAddress { .. }
             | LegalizedScalarInstructionKind::SelectMachine { .. }
             | LegalizedScalarInstructionKind::Constant(_)
+            | LegalizedScalarInstructionKind::WideIntegerConstant { .. }
             | LegalizedScalarInstructionKind::EstablishTrivialAffineLocal { .. }
             | LegalizedScalarInstructionKind::EstablishZeroedStructural { .. }
             | LegalizedScalarInstructionKind::EstablishStructuralLocal { .. }
@@ -1426,6 +1428,9 @@ pub enum LegalizedScalarInstructionKind {
         length_byte_offset: u32,
     },
     Constant(IntegerValue),
+    WideIntegerConstant {
+        limbs: std::sync::Arc<[u64]>,
+    },
     BooleanNot {
         operand: ValueId,
     },
@@ -1637,6 +1642,7 @@ impl LegalizedScalarInstructionKind {
             | Self::ElementViewRead { .. }
             | Self::ElementViewLength { .. }
             | Self::Constant(_)
+            | Self::WideIntegerConstant { .. }
             | Self::BooleanNot { .. }
             | Self::IntegerWiden { .. }
             | Self::ScalarRepresentationView { .. }

@@ -63,6 +63,70 @@ pub(crate) fn emit_constant(
     Ok(())
 }
 
+pub(crate) fn emit_wide_constant(
+    row: &EmissionRow<'_>,
+    constant_limbs: &[u64],
+    result: LegalizedValueDefinition,
+    integer: ClosedIntegerType,
+    builder: &mut Builder<'_>,
+) -> Result<(), SelectedInstructionError> {
+    let limb_count = limbs(integer);
+    if constant_limbs.len() != limb_count as usize {
+        return Err(SelectedInstructionError::custody());
+    }
+    let remainder_bits = integer.bits() % 64;
+    if remainder_bits != 0 {
+        let Some(&top_limb) = constant_limbs.last() else {
+            return Err(SelectedInstructionError::custody());
+        };
+        let top_valid = match integer.sign() {
+            IntegerSign::Unsigned => (top_limb >> remainder_bits) == 0,
+            IntegerSign::Signed => {
+                let shift = 64 - remainder_bits;
+                (((top_limb as i64) << shift) >> shift) == (top_limb as i64)
+            }
+        };
+        if !top_valid {
+            return Err(SelectedInstructionError::custody());
+        }
+    }
+    let slot = ensure_wide_slot(builder, result.value, integer);
+    let mut emitter = WideEmitter::new(builder, row, vec![result.value]);
+    let destination_pointer = emitter.slot_addr(slot)?;
+    let mut low_register = None;
+    let mut high_register = None;
+    for (limb_index, &limb_word) in constant_limbs.iter().enumerate() {
+        let word_register = emitter.const_u64(limb_word)?;
+        let byte_offset = u32::try_from(limb_index)
+            .ok()
+            .and_then(|index| index.checked_mul(8))
+            .ok_or_else(SelectedInstructionError::custody)?;
+        emitter.store_u64(destination_pointer, byte_offset, word_register)?;
+        if limb_index == 0 {
+            low_register = Some(word_register);
+        } else if limb_index == 1 {
+            high_register = Some(word_register);
+        }
+    }
+    if integer.bits() == 128
+        && let (Some(low_word), Some(high_word)) = (low_register, high_register)
+    {
+        let extension = if constant_limbs[1] == 0 {
+            Some(IntegerSign::Unsigned)
+        } else if constant_limbs[1] == u64::MAX && constant_limbs[0] >> 63 == 1 {
+            Some(IntegerSign::Signed)
+        } else {
+            None
+        };
+        emitter.remember_pair(result.value, [low_word, high_word], extension);
+    }
+    emitter.canonicalize_top_limb(destination_pointer, integer)?;
+    builder
+        .wide_definitions
+        .push((result.value, slot, result.definition_site, integer));
+    Ok(())
+}
+
 pub(crate) fn emit_bitwise_binary(
     row: &EmissionRow<'_>,
     kind: SelectedInstructionKind,

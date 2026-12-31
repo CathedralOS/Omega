@@ -129,6 +129,9 @@ impl Selector<'_> {
                 }
                 return Ok(());
             }
+            Kind::WideIntegerConstant { .. } => {
+                return Err("linux_riscv64 wide integer constant exceeds XLEN".into());
+            }
             Kind::BooleanNot { operand } => {
                 self.unary(Operation::XorImmediate(1), destination, Value(*operand));
                 return Ok(());

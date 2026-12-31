@@ -1448,6 +1448,7 @@ fn stored_sources(
             | I::BitwiseXor { .. }
             | I::BitwiseNot { .. }
             | I::BitOp { .. }
+            | I::WideIntegerConstant { .. }
             | I::Compare { .. } => continue,
         };
         let target = field_coordinate(geometry, &destination, field)?.path;

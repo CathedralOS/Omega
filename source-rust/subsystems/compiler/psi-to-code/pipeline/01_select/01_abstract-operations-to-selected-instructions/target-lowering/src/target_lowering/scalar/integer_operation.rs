@@ -77,6 +77,25 @@ pub(crate) fn try_lower_integer_operation(
                 KnownInteger::Immediate(*value),
             ))
         }
+        AbstractOperation::WideIntegerConstant {
+            psi_operation,
+            result,
+            scalar_type,
+            limbs,
+        } => {
+            let Some(integer_type) = scalar_type.as_integer() else {
+                return Err(LoweringError::IntegerConstantHasNonIntegerType(*result));
+            };
+            if !abstract_operations::wide_integer_limbs_valid(integer_type, limbs) {
+                return Err(LoweringError::IntegerConstantOutsideType(*result));
+            }
+            Some((
+                *psi_operation,
+                *result,
+                integer_type,
+                KnownInteger::WideImmediate(std::sync::Arc::clone(limbs)),
+            ))
+        }
         AbstractOperation::IntegerArithmetic {
             psi_operation,
             result,
@@ -128,6 +147,7 @@ pub(crate) fn try_lower_integer_operation(
                     )?)
                 }
                 operand_value @ KnownInteger::Immediate(_)
+                | operand_value @ KnownInteger::WideImmediate(_)
                 | operand_value @ KnownInteger::Runtime(_) => {
                     KnownInteger::Runtime(TargetIntegerExpression::BitwiseNot {
                         psi_operation: *psi_operation,
@@ -161,6 +181,7 @@ pub(crate) fn try_lower_integer_operation(
                     fold_bit_op(*bit_op, *scalar_type, value).ok_or_else(mismatch)?,
                 ),
                 operand_value @ KnownInteger::Immediate(_)
+                | operand_value @ KnownInteger::WideImmediate(_)
                 | operand_value @ KnownInteger::Runtime(_) => {
                     KnownInteger::Runtime(TargetIntegerExpression::BitOp {
                         psi_operation: *psi_operation,
@@ -203,7 +224,9 @@ pub(crate) fn try_lower_integer_operation(
                         operand: operand_value.into_operand(*operand)?,
                     })
                 }
-                KnownInteger::Immediate(_) | KnownInteger::Runtime(_) => return Err(mismatch()),
+                KnownInteger::Immediate(_)
+                | KnownInteger::WideImmediate(_)
+                | KnownInteger::Runtime(_) => return Err(mismatch()),
             };
             Some((*psi_operation, *result, *target_type, value))
         }

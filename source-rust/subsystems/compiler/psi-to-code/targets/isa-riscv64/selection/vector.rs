@@ -621,6 +621,7 @@ fn try_analyze_header(
             | Kind::ElementViewRead { .. }
             | Kind::ElementViewLength { .. }
             | Kind::Constant(_)
+            | Kind::WideIntegerConstant { .. }
             | Kind::BooleanNot { .. }
             | Kind::IntegerWiden { .. }
             | Kind::ScalarRepresentationView { .. }
@@ -795,6 +796,7 @@ fn try_analyze_header(
                 | Kind::ElementViewRead { .. }
                 | Kind::ElementViewLength { .. }
                 | Kind::Constant(_)
+                | Kind::WideIntegerConstant { .. }
                 | Kind::BooleanNot { .. }
                 | Kind::IntegerWiden { .. }
                 | Kind::ScalarRepresentationView { .. }
@@ -905,6 +907,7 @@ fn try_analyze_header(
         | Kind::ElementViewRead { .. }
         | Kind::ElementViewLength { .. }
         | Kind::Constant(_)
+        | Kind::WideIntegerConstant { .. }
         | Kind::BooleanNot { .. }
         | Kind::IntegerWiden { .. }
         | Kind::ScalarRepresentationView { .. }
@@ -1127,6 +1130,7 @@ fn try_analyze_header(
             | Kind::ElementViewRead { .. }
             | Kind::ElementViewLength { .. }
             | Kind::Constant(_)
+            | Kind::WideIntegerConstant { .. }
             | Kind::BooleanNot { .. }
             | Kind::IntegerWiden { .. }
             | Kind::ScalarRepresentationView { .. }
@@ -1451,6 +1455,7 @@ fn try_analyze_header(
                     | Kind::ElementViewRead { .. }
                     | Kind::ElementViewLength { .. }
                     | Kind::Constant(_)
+                    | Kind::WideIntegerConstant { .. }
                     | Kind::BooleanNot { .. }
                     | Kind::IntegerWiden { .. }
                     | Kind::ScalarRepresentationView { .. }
@@ -1631,6 +1636,7 @@ fn try_analyze_header(
             | Kind::ElementViewWrite { .. }
             | Kind::ElementViewSubslice { .. }
             | Kind::ElementViewLength { .. }
+            | Kind::WideIntegerConstant { .. }
             | Kind::BooleanNot { .. }
             | Kind::IntegerWiden { .. }
             | Kind::ScalarRepresentationView { .. }
