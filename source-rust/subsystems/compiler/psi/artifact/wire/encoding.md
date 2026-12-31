@@ -33,18 +33,18 @@ their declared order. Recursive terms are encoded as flat tables whose entries
 refer only to earlier entries, so nesting depth is unbounded: only the encoded
 size and count limits stated for each section bound a term.
 
-### Flat tables in format 334
+### Flat tables in format 335
 
 Repeated structural rows and proof terms occupy most of a large artifact.
-Format 334 stores six independent tables after the magic and little-endian
-`u16` format and vocabulary markers. It adds the portable `ByteContents`
+Format 335 stores six independent tables after the magic and little-endian
+`u16` format and vocabulary markers. Format 334 added the portable `ByteContents`
 Identity carrier (tag 4) and operand (tag 9) to proposition tag 23 so
 byte-sequence content equality preserves observations, projections, and storage
 versions through publication. Scalar tag 40 carries the same
 content place version as scalar fields. Its selectors are separate terms,
 each with its own observations.
 It shares repeated byte sequences within each page, including repeated parts
-of otherwise distinct records. Marker 333 and older payloads must be
+of otherwise distinct records. Marker 334 and older payloads must be
 regenerated. Rust and Omega both use the flat layout and the same scalar tags.
 
 1. Identities start with a `u32` count including the required empty string
@@ -877,7 +877,7 @@ and literals, independently of the bytes in program storage.
 | value declaration | value id + scalar type + `u64` qualification-set identity |
 | erased proof formal | `u8` source kind (1 value parameter, 2 generic parameter) + `u32` source position + `u32` type identity-table index |
 | projected qualification | structural path + domain id |
-| structural operation result | place id + structural type id + multiplicity + counted domain ids + counted projected qualifications + counted additional input qualifications + counted qualification establishments (domain id + `u32` route index) + counted claims (claim id + structural path) |
+| structural operation result | [Compact column encoding](#operation-rows); interleaved proof record: place id + structural type id + multiplicity + counted domain ids + counted projected qualifications + counted additional input qualifications + counted qualification establishments (domain id + `u32` route index) + counted claims (claim id + structural path) |
 | structural parameter | place id + `u32` position + structural type id + multiplicity + access + counted domain ids + counted projected qualifications + counted additional input qualifications |
 | scalar term list | counted scalar terms |
 | proof term list | counted proof terms |
@@ -1875,10 +1875,10 @@ An empty path denotes the scalar element itself. The path is part of semantic
 identity and independently selects the destination leaf; its bounded carrier
 contributes range clauses to the operation's index obligation.
 
-Module bytes are `PSITERM\0` + `u16` format marker + `u16` vocabulary
-marker (see [Section identities](#section-identities)) + a Boolean default-entry
-presence flag, followed by the entry
-callable when present and module tables in the declaration order below.
+Module bytes start with `PSITERM\0`, the `u16` format and vocabulary
+markers (see [Section identities](#section-identities)), then
+[six packed tables](#flat-tables-in-format-335). The declarations table
+begins with a Boolean presence flag and, when present, the entry callable.
 The entry callable uses its ordinary machine-or-boundary tag and identifier
 encoding. An absent default entry requires empty root-service reach; it does
 not authorize implicit selection of another retained machine.
@@ -2035,7 +2035,7 @@ Older markers are rejected before their payload is read.
 | 58 | per-value packages | counted schemas, counted openings, counted operation sites (`DECLARATIONS`) |
 | 59 | assembly linear disposals | counted `(machine_id, parameter_id)` rows (`PROOFS`) |
 
-Format 334 partitions these tables across the six-table flat header (`IDENTITIES`, `DECLARATIONS`, `PROOFS`, plus `MACHINES`, `BLOCKS`, and `OPERATIONS` for machines). Legacy dynamic dispatch was retired at marker 319 and has no wire table.
+Format 335 partitions these tables across the six-table flat header (`IDENTITIES`, `DECLARATIONS`, `PROOFS`, plus `MACHINES`, `BLOCKS`, and `OPERATIONS` for machines). Legacy dynamic dispatch was retired at marker 319 and has no wire table.
 
 A schema holds its public record storage ID and a counted list of abstract
 storage type IDs in hidden-parameter order. Schemas are sorted by record ID.
@@ -2634,7 +2634,7 @@ record whose geometry remains target dependent uses structural shape tag `13`,
 a nonzero layout-application `u32`, and its counted structural fields. It has
 no packed or host-selected geometry in the portable artifact.
 
-A record's or sum's invariant must survive its chosen physical layout. In Format 334,
+A record's or sum's invariant must survive its chosen physical layout. In Format 335,
 structural shape tags `1` (packed record), `3` (sum), `10` (authored record), `13` (target
 layout record), `14` (access view), `15` (accessor), and `22` (pending sum) unconditionally
 carry their counted `requires` clauses as canonical propositions in authored order immediately
@@ -3963,7 +3963,7 @@ domain digest includes the `u64` byte length followed by the bytes being hashed.
 
 ### Modular proof ledger
 
-Format 334 permits one optional trailing Section 6 after the last declared
+Format 335 permits one optional trailing Section 6 after the last declared
 section of a marker 4 artifact. The six packed semantic tables, program
 fingerprint, manifest and execution authority are unchanged. By default
 `--emit-psi` includes the ledger. With `--omit-proof-certificates`, the file
@@ -4169,7 +4169,7 @@ outside this codec.
 <!-- envelope-markers -->
 | Envelope | Magic | `u16` marker | Vocabulary field |
 | --- | --- | --- | --- |
-| semantic module | `PSITERM\0` | 334 | yes |
+| semantic module | `PSITERM\0` | 335 | yes |
 | canonical artifact | `PSIART\0\0` | 4 | no |
 | operation evidence | `PSIOEVD\0` | 3 | yes |
 | debug map | `PSIDBG\0\0` | 1 | yes |
