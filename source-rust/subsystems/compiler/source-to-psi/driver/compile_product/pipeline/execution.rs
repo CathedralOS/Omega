@@ -83,7 +83,6 @@ pub(in super::super) fn compile_product_for_extent_target(
     review_declarations: Option<&mut Option<PackageDeclarations>>,
     test_bindings: &[crate::registered_tests::TestBinding],
     extent_target_override: Option<&str>,
-    imported_interfaces: &[symbol_resolved_trees::side_table::ImportedInterfaceSummary],
     admission: DependencyAdmission,
     compact_remainder: bool,
 ) -> Result<SideTableCompiledProduct, Vec<Diagnostic>> {
@@ -152,7 +151,6 @@ pub(in super::super) fn compile_product_for_extent_target(
         request.resolution,
         source,
         test_bindings,
-        imported_interfaces,
         allow_deferred_stdlib,
         timings,
         &mut stats,
@@ -405,7 +403,6 @@ pub(in super::super) fn compile_product_for_extent_target(
                     },
                     test_bindings,
                     Some(cohort_target),
-                    imported_interfaces,
                     if cohort_index == last_index {
                         admission
                     } else {

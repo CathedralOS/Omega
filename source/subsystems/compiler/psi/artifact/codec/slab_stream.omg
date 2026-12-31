@@ -1,30 +1,22 @@
-// Zero-copy `AlignedSlabCursor` reader for streamed `PSISECT\0` frames and
-// naturally aligned `PSIALN\0\0` machine-summary slabs.
+// Zero-copy `AlignedSlabCursor` reader for streamed `PSISECT\0` frames carrying
+// Section 4 (`publication` / `PSIOEVD\0`) and Section 6 (`PSIALN\0\0` rev 4
+// proof ledger) payloads.
 //
-// Wire contracts:
+// Wire contract:
 // - `PSISECT\0` frame layout matches `build/publication/psi_section_stream.omg`:
 //     0..16   : SlabHeader (`magic = "PSISECT\0"`, `format_marker = 1`, `vocabulary_marker != 0`, `row_count = section_id`)
 //     16..24  : payload_len (u64 LE)
 //     24..32  : stream_offset (u64 LE, 8-byte aligned)
 //     32..64  : payload_blake3 ([u8; 32], domain `"psi-streamed-section.v1\0"`)
 //     64..    : payload bytes + zero padding to 8-byte alignment
-// - `PSIALN\0\0` slab layout matches `psi/artifact/wire/interface_summary.omg`:
-//     0..128  : SlabHeader + program_fingerprint + abi_hash + content_sha256 + table_byte_len + reserved(0)
-//     128..   : N * 64-byte naturally aligned `MachineSummary` records
-//
-// Callers validate headers and BLAKE3 commitments once, then stream or
-// random-access individual 64-byte rows directly from the immutable frame
-// without materializing a whole-program `MachineSummary[]` array.
 
 use proof_ledger.omg as ledger;
 use publication/closed_module.omg as closed;
 use {omega_arena}/flat_slab.omg as slab;
-use {psi_artifact_wire}/interface_summary.omg as sec6;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 use {psi_artifact_wire}/loading_and_sections.omg as loading;
 use {psi_artifact_wire}/verification/oracle_bitstream/oracle_codec.omg as oracle;
 use {psi_artifact_wire}/verification/oracle_bitstream/prop_pool.omg;
-use {wire}/codec_bytes.omg;
 use {wire}/hashes/digest_encoder.omg;
 
 public const PSI_SECTION_STREAM_MAGIC: [u8; 8] = [80u8, 83u8, 73u8, 83u8, 69u8, 67u8, 84u8, 0u8];
@@ -69,19 +61,6 @@ public data SectionFrameView [copy] {
     payload_end: u64;
 }
 
-public data AlignedMachineSlabView [copy] {
-    status: u8;
-    header: |sec6|::AlignedMachineSummaryHeader;
-    section: SectionDirectoryEntry;
-    table_start: u64;
-    table_end: u64;
-}
-
-public data AlignedMachineRowRead [copy] {
-    status: u8;
-    record: |sec6|::MachineSummary;
-}
-
 machine empty_entry(
 ) -> SectionDirectoryEntry {
     SectionDirectoryEntry {
@@ -104,24 +83,6 @@ machine failed_frame(
         payload_start: 0u64,
         payload_end: 0u64
     }
-}
-
-machine failed_slab(
-    status: u8
-) -> AlignedMachineSlabView {
-    AlignedMachineSlabView {
-        status: status,
-        header: |sec6|::aligned_machine_summary_header_empty(),
-        section: empty_entry(),
-        table_start: 0u64,
-        table_end: 0u64
-    }
-}
-
-machine failed_row(
-    status: u8
-) -> AlignedMachineRowRead {
-    AlignedMachineRowRead { status: status, record: |sec6|::machine_summary_zero() }
 }
 
 machine padding_for_payload(
@@ -267,242 +228,6 @@ public machine open_section_frame(
         }
     };
     outcome
-}
-
-// Opens and verifies a `PSIALN\0\0` slab header and table commitment via
-// `AlignedSlabCursor` without copying or decoding any machine row array.
-public machine open_aligned_machine_slab(
-    domain_digest_encoder: @mutable |digest_encoder|::DomainDigestEncoder,
-    encoded: @[u8]
-) -> AlignedMachineSlabView {
-    mutable cursor: |slab|::AlignedSlabCursor = |slab|::slab_cursor_open(encoded.length);
-    let header_read: |slab|::SlabHeaderRead = |slab|::slab_cursor_header(@mutable cursor, encoded, @|sec6|::ALIGNED_MACHINE_SUMMARY_MAGIC);
-    let outcome: AlignedMachineSlabView = match header_read.status.code != |slab|::SLAB_OK {
-        true ->
-            failed_slab(
-                match header_read.status.code == |slab|::SLAB_ERR_WRONG_MAGIC {
-                    true -> STREAM_ERR_BAD_MAGIC,
-                    false -> STREAM_ERR_TRUNCATED
-                }
-            ),
-        false -> {
-            let format_marker: u16 = header_read.header.format_marker;
-            let vocabulary_marker: u16 = header_read.header.vocabulary_marker;
-            let machine_count_u32: u32 = header_read.header.row_count;
-            let fp_span: |slab|::SlabSpanRead = |slab|::slab_cursor_take(@mutable cursor, 32u64);
-            let abi_span: |slab|::SlabSpanRead = |slab|::slab_cursor_take(@mutable cursor, 32u64);
-            let content_span: |slab|::SlabSpanRead = |slab|::slab_cursor_take(@mutable cursor, 32u64);
-            let table_length_read: |slab|::SlabU64Read = |slab|::slab_cursor_u64(@mutable cursor, encoded);
-            let reserved_read: |slab|::SlabU64Read = |slab|::slab_cursor_u64(@mutable cursor, encoded);
-            match fp_span.status.code != |slab|::SLAB_OK || abi_span.status.code != |slab|::SLAB_OK || content_span.status.code != |slab|::SLAB_OK
-                    || table_length_read.status.code != |slab|::SLAB_OK || reserved_read.status.code != |slab|::SLAB_OK || fp_span.start != 16u64
-                    || abi_span.start != 48u64 || content_span.start != 80u64 || cursor.offset != |sec6|::ALIGNED_MACHINE_SUMMARY_HEADER_BYTES
-                    || encoded.length < |sec6|::ALIGNED_MACHINE_SUMMARY_HEADER_BYTES {
-                true -> failed_slab(STREAM_ERR_TRUNCATED),
-                false -> {
-                    let program_fingerprint: [u8; 32] = |loading|::read_bytes32_from(@encoded[16u64..48u64]);
-                    let abi_hash: [u8; 32] = |loading|::read_bytes32_from(@encoded[48u64..80u64]);
-                    let content_sha256: [u8; 32] = |loading|::read_bytes32_from(@encoded[80u64..112u64]);
-                    let zero32: [u8; 32] = |loading|::bytes32_zero();
-                    let expected_table_bytes: u64 = (machine_count_u32 as u64) * |sec6|::MACHINE_RECORD_BYTES;
-                    let expected_total: u64 = |sec6|::ALIGNED_MACHINE_SUMMARY_HEADER_BYTES + expected_table_bytes;
-                    match {
-                        format_marker != |sec6|::ALIGNED_MACHINE_SUMMARY_FORMAT_MARKER -> failed_slab(STREAM_ERR_BAD_FORMAT),
-                        vocabulary_marker != |loading|::CURRENT_VOCABULARY_MARKER -> failed_slab(STREAM_ERR_BAD_VOCABULARY),
-                        |loading|::bytes32_eq(program_fingerprint, zero32) || |loading|::bytes32_eq(abi_hash, zero32) || |loading|::bytes32_eq(content_sha256, zero32) ->
-                            failed_slab(STREAM_ERR_ZERO_IDENTITY),
-                        reserved_read.value != 0u64 || table_length_read.value != expected_table_bytes -> failed_slab(STREAM_ERR_INVALID_HEADER),
-                        encoded.length < expected_total -> failed_slab(STREAM_ERR_TRUNCATED),
-                        encoded.length > expected_total -> failed_slab(STREAM_ERR_TRAILING_BYTES),
-                        _ -> {
-                            let table_span: |slab|::SlabSpanRead = |slab|::slab_cursor_take(@mutable cursor, expected_table_bytes);
-                            match table_span.status.code != |slab|::SLAB_OK || |slab|::slab_cursor_remaining(@cursor) != 0u64 || table_span.start != |sec6|::ALIGNED_MACHINE_SUMMARY_HEADER_BYTES
-                                    || table_span.end != expected_total || table_span.start > table_span.end || table_span.end > encoded.length {
-                                true -> failed_slab(STREAM_ERR_TRUNCATED),
-                                false -> {
-                                    let recomputed_abi: [u8; 32] = |sec6|::compute_aligned_table_abi_hash(
-                                        domain_digest_encoder,
-                                        @encoded[table_span.start..table_span.end]
-                                    );
-                                    match !|loading|::bytes32_eq(abi_hash, recomputed_abi) {
-                                        true -> failed_slab(STREAM_ERR_DIGEST_MISMATCH),
-                                        false ->
-                                            AlignedMachineSlabView {
-                                                status: STREAM_OK,
-                                                header: |sec6|::AlignedMachineSummaryHeader {
-                                                    format_marker: format_marker,
-                                                    semantic: |loading|::TerminalPsiIdentity {
-                                                        vocabulary_marker: vocabulary_marker,
-                                                        program_fingerprint: program_fingerprint
-                                                    },
-                                                    abi_hash: abi_hash,
-                                                    content_sha256: content_sha256,
-                                                    machine_count: machine_count_u32,
-                                                    table_byte_len: table_length_read.value
-                                                },
-                                                section: empty_entry(),
-                                                table_start: table_span.start,
-                                                table_end: table_span.end
-                                            }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    };
-    outcome
-}
-
-// Opens a `PSIALN\0\0` machine-summary slab embedded inside a `PSISECT\0` frame
-// with zero copies. `table_start` and `table_end` are offsets into `frame`.
-public machine open_streamed_aligned_machines(
-    domain_digest_encoder: @mutable |digest_encoder|::DomainDigestEncoder,
-    expected_stream_offset: u64,
-    expected_section_id: u32,
-    frame: @[u8]
-) -> AlignedMachineSlabView {
-    let frame_view: SectionFrameView = open_section_frame(domain_digest_encoder, expected_stream_offset, expected_section_id, frame);
-    let outcome: AlignedMachineSlabView = match frame_view.status != STREAM_OK {
-        true -> failed_slab(frame_view.status),
-        false -> {
-            match frame_view.payload_start > frame_view.payload_end || frame_view.payload_end > frame.length {
-                true -> failed_slab(STREAM_ERR_TRUNCATED),
-                false -> {
-                    let slab_view: AlignedMachineSlabView = open_aligned_machine_slab(
-                        domain_digest_encoder,
-                        @frame[frame_view.payload_start..frame_view.payload_end]
-                    );
-                    match slab_view.status != STREAM_OK {
-                        true -> failed_slab(slab_view.status),
-                        false -> {
-                            let max_u64: u64 = |loading|::U64_MAX;
-                            match slab_view.table_start > max_u64 - frame_view.payload_start || slab_view.table_end > max_u64 - frame_view.payload_start {
-                                true -> failed_slab(STREAM_ERR_TRUNCATED),
-                                false ->
-                                    AlignedMachineSlabView {
-                                        status: STREAM_OK,
-                                        header: slab_view.header,
-                                        section: frame_view.entry,
-                                        table_start: frame_view.payload_start + slab_view.table_start,
-                                        table_end: frame_view.payload_start + slab_view.table_end
-                                    }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    };
-    outcome
-}
-
-// Reads and validates a single naturally aligned 64-byte `MachineSummary` row
-// directly from `bytes` via `AlignedSlabCursor` with zero heap materialization.
-public machine read_aligned_machine_row_at(
-    bytes: @[u8],
-    view: @AlignedMachineSlabView,
-    machine_index: u64
-) -> AlignedMachineRowRead {
-    let max_u64: u64 = |loading|::U64_MAX;
-    let machine_count: u64 = view.header.machine_count as u64;
-    let outcome: AlignedMachineRowRead = match {
-        view.status != STREAM_OK -> failed_row(view.status),
-        machine_index >= machine_count -> failed_row(STREAM_ERR_INDEX_OUT_OF_RANGE),
-        _ -> {
-            let relative_offset: u64 = machine_index * |sec6|::MACHINE_RECORD_BYTES;
-            match relative_offset > max_u64 - view.table_start {
-                true -> failed_row(STREAM_ERR_TRUNCATED),
-                false -> {
-                    let row_offset: u64 = view.table_start + relative_offset;
-                    match {
-                        (row_offset & 7u64) != 0u64 -> failed_row(STREAM_ERR_UNALIGNED_OFFSET),
-                        row_offset > max_u64 - |sec6|::MACHINE_RECORD_BYTES || row_offset > view.table_end || view.table_end - row_offset < |sec6|::MACHINE_RECORD_BYTES || row_offset > bytes.length || bytes.length - row_offset < |sec6|::MACHINE_RECORD_BYTES ->
-                            failed_row(STREAM_ERR_TRUNCATED),
-                        _ -> {
-                            mutable cursor: |slab|::AlignedSlabCursor = |slab|::slab_cursor_open(row_offset + |sec6|::MACHINE_RECORD_BYTES);
-                            cursor.offset = row_offset;
-                            let decl_id: |slab|::SlabU64Read = |slab|::slab_cursor_u64(@mutable cursor, bytes);
-                            let reaches_mask: |slab|::SlabU64Read = |slab|::slab_cursor_u64(@mutable cursor, bytes);
-                            let write_frame: |slab|::SlabU64Read = |slab|::slab_cursor_u64(@mutable cursor, bytes);
-                            let ret_lo: |slab|::SlabU64Read = |slab|::slab_cursor_u64(@mutable cursor, bytes);
-                            let ret_hi: |slab|::SlabU64Read = |slab|::slab_cursor_u64(@mutable cursor, bytes);
-                            let abi_hash: |slab|::SlabU64Read = |slab|::slab_cursor_u64(@mutable cursor, bytes);
-                            let crashes_mask: |slab|::SlabU32Read = |slab|::slab_cursor_u32(@mutable cursor, bytes);
-                            let flags: |slab|::SlabU32Read = |slab|::slab_cursor_u32(@mutable cursor, bytes);
-                            let frame_bytes: |slab|::SlabU32Read = |slab|::slab_cursor_u32(@mutable cursor, bytes);
-                            let code_offset: |slab|::SlabU32Read = |slab|::slab_cursor_u32(@mutable cursor, bytes);
-                            let all_ok: bool8 = decl_id.status.code == |slab|::SLAB_OK && reaches_mask.status.code == |slab|::SLAB_OK && write_frame.status.code == |slab|::SLAB_OK
-                                && ret_lo.status.code == |slab|::SLAB_OK && ret_hi.status.code == |slab|::SLAB_OK && abi_hash.status.code == |slab|::SLAB_OK
-                                && crashes_mask.status.code == |slab|::SLAB_OK && flags.status.code == |slab|::SLAB_OK && frame_bytes.status.code == |slab|::SLAB_OK
-                                && code_offset.status.code == |slab|::SLAB_OK && |slab|::slab_cursor_remaining(@cursor) == 0u64;
-                            match !all_ok {
-                                true -> failed_row(STREAM_ERR_TRUNCATED),
-                                false -> {
-                                    let record: |sec6|::MachineSummary = |sec6|::MachineSummary {
-                                        decl_id: decl_id.value,
-                                        reaches_mask: reaches_mask.value,
-                                        write_frame: write_frame.value,
-                                        ret_lo: |codec_bytes|::i64_from_u64_bits(ret_lo.value),
-                                        ret_hi: |codec_bytes|::i64_from_u64_bits(ret_hi.value),
-                                        abi_hash: abi_hash.value,
-                                        crashes_mask: crashes_mask.value,
-                                        flags: flags.value,
-                                        frame_bytes: frame_bytes.value,
-                                        code_offset: code_offset.value
-                                    };
-                                    match {
-                                        record.decl_id == 0u64 -> failed_row(STREAM_ERR_ZERO_IDENTITY),
-                                        !|sec6|::machine_summary_valid(record) -> failed_row(STREAM_ERR_INVALID_RECORD),
-                                        _ -> AlignedMachineRowRead { status: STREAM_OK, record: record }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    };
-    outcome
-}
-
-// Streams through every 64-byte row in O(1) stack space, verifying non-zero
-// strictly increasing `decl_id` and per-row validity via `AlignedSlabCursor`.
-public machine verify_aligned_machine_slab_order(
-    bytes: @[u8],
-    view: @AlignedMachineSlabView
-) -> u8 {
-    transition view.status != STREAM_OK {
-        true -> view.status,
-        false -> scan_rows(bytes, view, 0u64, view.header.machine_count as u64, 0u64)
-    }
-
-    machine scan_rows(
-        bytes: @[u8],
-        view: @AlignedMachineSlabView,
-        row_index: u64,
-        row_count: u64,
-        previous_id: u64
-    ) -> u8
-        requires row_index <= row_count
-        terminates by row_count - row_index
-    {
-        let outcome: u8 = match row_index < row_count {
-            false -> STREAM_OK,
-            true -> {
-                let read: AlignedMachineRowRead = read_aligned_machine_row_at(bytes, view, row_index);
-                match {
-                    read.status != STREAM_OK -> read.status,
-                    row_index > 0u64 && read.record.decl_id <= previous_id -> STREAM_ERR_ORDER_OR_DUPLICATE,
-                    _ -> scan_rows(bytes, view, row_index + 1u64, row_count, read.record.decl_id)
-                }
-            }
-        };
-        outcome
-    }
 }
 
 // Validates a Section 4 `PSISECT\0` frame and slices its trailing non-empty

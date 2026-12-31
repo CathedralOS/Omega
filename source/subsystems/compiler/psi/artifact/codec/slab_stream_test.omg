@@ -4,7 +4,6 @@ use slab_stream.omg as stream;
 use {omega_arena}/flat_slab.omg as slab;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 use {psi_artifact_wire}/delta_admission.omg as delta;
-use {psi_artifact_wire}/interface_summary.omg as sec6;
 use {psi_artifact_wire}/loading_and_sections.omg as loading;
 use {psi_artifact_wire}/verification/operation_evidence.omg as oevd;
 use {psi_artifact_wire}/verification/oracle_bitstream/compact_terms.omg as terms;
@@ -96,53 +95,6 @@ machine write_section_frame(
     }
 }
 
-machine sample_machines(
-) -> [|sec6|::MachineSummary; 2] {
-    [
-        |sec6|::MachineSummary {
-            decl_id: 3u64,
-            reaches_mask: 5u64,
-            write_frame: 12u64,
-            ret_lo: -4i64,
-            ret_hi: 9i64,
-            abi_hash: 101u64,
-            crashes_mask: |sec6|::CRASH_ROUTE_TRAP,
-            flags: |sec6|::MACHINE_FLAG_CAN_RETURN_NORMALLY | |sec6|::MACHINE_FLAG_IS_PUBLIC,
-            frame_bytes: 64u32,
-            code_offset: 16u32
-        },
-        |sec6|::MachineSummary {
-            decl_id: 11u64,
-            reaches_mask: 1u64,
-            write_frame: 0u64,
-            ret_lo: 0i64,
-            ret_hi: 42i64,
-            abi_hash: 202u64,
-            crashes_mask: 0u32,
-            flags: |sec6|::MACHINE_FLAG_SUMMARIZED,
-            frame_bytes: 32u32,
-            code_offset: 80u32
-        }
-    ]
-}
-
-machine sample_semantic(
-) -> |loading|::TerminalPsiIdentity {
-    mutable fp: [u8; 32];
-    fp[0u64] = 9u8;
-    |loading|::TerminalPsiIdentity {
-        vocabulary_marker: |loading|::CURRENT_VOCABULARY_MARKER,
-        program_fingerprint: fp
-    }
-}
-
-machine sample_content_sha(
-) -> [u8; 32] {
-    mutable sha: [u8; 32];
-    sha[0u64] = 7u8;
-    sha
-}
-
 machine digest_tag(
     tag: u8
 ) -> [u8; 32] {
@@ -152,70 +104,46 @@ machine digest_tag(
     d
 }
 
-public machine test_streamed_aligned_machines_round_trip_and_refusals()
+public machine test_section_frame_round_trip_and_refusals()
     satisfies SlabStreamTests::run
     crashes? Trap
 {
     mutable enc: |digest_encoder|::DomainDigestEncoder;
-    let machines: [|sec6|::MachineSummary; 2] = sample_machines();
-    let semantic: |loading|::TerminalPsiIdentity = sample_semantic();
-    let content_sha: [u8; 32] = sample_content_sha();
-    mutable slab_buf: [u8; 320];
-    let encoded: |sec6|::AlignedMachineSummaryEncodeResult = |sec6|::encode_aligned_machine_summaries(
-        @mutable enc,
-        semantic,
-        content_sha,
-        @machines[..],
-        @mutable slab_buf[..]
-    );
-    require_ok(encoded.status == |sec6|::SUMMARY_OK && encoded.written_bytes == 256u64);
-    let slab_length: u64 = encoded.written_bytes;
+    mutable frame: [u8; 128];
+    let payload: [u8; 8] = [1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8];
+    let frame_length: u64 = write_section_frame(@mutable enc, 6u32, |loading|::CURRENT_VOCABULARY_MARKER, 64u64, @payload[..], @mutable frame[..]);
+    require_ok(frame_length == 72u64);
+    let padded_length: u64 = 73u64;
 
-    // Wrap the 256-byte PSIALN\0\0 slab inside a PSISECT\0 frame at offset 64.
-    mutable frame: [u8; 384];
-    let frame_length: u64 = write_section_frame(@mutable enc, 6u32, |loading|::CURRENT_VOCABULARY_MARKER, 64u64, @slab_buf[..slab_length], @mutable frame[..]);
-    require_ok(frame_length == 320u64);
-    let padded_length: u64 = 321u64;
-
-    // Positive: open zero-copy, read individual rows, verify order.
-    let view: |stream|::AlignedMachineSlabView = |stream|::open_streamed_aligned_machines(@mutable enc, 64u64, 6u32, @frame[..frame_length]);
+    let view: |stream|::SectionFrameView = |stream|::open_section_frame(@mutable enc, 64u64, 6u32, @frame[..frame_length]);
     require_ok(view.status == |stream|::STREAM_OK);
-    require_ok(view.header.machine_count == 2u32);
-    require_ok(view.table_start == 192u64 && view.table_end == 320u64);
-    require_ok(view.section.section_id == 6u32 && view.section.stream_offset == 64u64);
-    let aligned_machine_row_at_read: |stream|::AlignedMachineRowRead = |stream|::read_aligned_machine_row_at(@frame[..frame_length], @view, 0u64);
-    let aligned_machine_row_at_read_2: |stream|::AlignedMachineRowRead = |stream|::read_aligned_machine_row_at(@frame[..frame_length], @view, 1u64);
-    require_ok(aligned_machine_row_at_read.status == |stream|::STREAM_OK && aligned_machine_row_at_read.record.decl_id == 3u64 && aligned_machine_row_at_read.record.ret_lo == -4i64
-        && aligned_machine_row_at_read.record.ret_hi == 9i64);
-    require_ok(aligned_machine_row_at_read_2.status == |stream|::STREAM_OK && aligned_machine_row_at_read_2.record.decl_id == 11u64 && aligned_machine_row_at_read_2.record.ret_lo == 0i64
-        && aligned_machine_row_at_read_2.record.ret_hi == 42i64);
-    require_ok(|stream|::verify_aligned_machine_slab_order(@frame[..frame_length], @view) == |stream|::STREAM_OK);
-    require_ok(|stream|::read_aligned_machine_row_at(@frame[..frame_length], @view, 2u64).status == |stream|::STREAM_ERR_INDEX_OUT_OF_RANGE);
+    require_ok(view.payload_start == 64u64 && view.payload_end == 72u64);
+    require_ok(view.entry.section_id == 6u32 && view.entry.stream_offset == 64u64);
 
     // Negative: wrong section ID, wrong offset, trailing byte, corrupted magic,
-    // corrupted format, zero vocabulary, corrupted BLAKE3 digest, corrupted ABI hash.
-    require_ok(|stream|::open_streamed_aligned_machines(@mutable enc, 64u64, 5u32, @frame[..frame_length]).status == |stream|::STREAM_ERR_SECTION_MISMATCH);
-    require_ok(|stream|::open_streamed_aligned_machines(@mutable enc, 72u64, 6u32, @frame[..frame_length]).status == |stream|::STREAM_ERR_OFFSET_MISMATCH);
-    require_ok(|stream|::open_streamed_aligned_machines(@mutable enc, 64u64, 6u32, @frame[..padded_length]).status == |stream|::STREAM_ERR_TRAILING_BYTES);
+    // corrupted format, zero vocabulary, corrupted BLAKE3 digest.
+    require_ok(|stream|::open_section_frame(@mutable enc, 64u64, 5u32, @frame[..frame_length]).status == |stream|::STREAM_ERR_SECTION_MISMATCH);
+    require_ok(|stream|::open_section_frame(@mutable enc, 72u64, 6u32, @frame[..frame_length]).status == |stream|::STREAM_ERR_OFFSET_MISMATCH);
+    require_ok(|stream|::open_section_frame(@mutable enc, 64u64, 6u32, @frame[..padded_length]).status == |stream|::STREAM_ERR_TRAILING_BYTES);
 
     frame[0u64] = 88u8;
-    require_ok(|stream|::open_streamed_aligned_machines(@mutable enc, 64u64, 6u32, @frame[..frame_length]).status == |stream|::STREAM_ERR_BAD_MAGIC);
+    require_ok(|stream|::open_section_frame(@mutable enc, 64u64, 6u32, @frame[..frame_length]).status == |stream|::STREAM_ERR_BAD_MAGIC);
     frame[0u64] = 80u8;
 
     frame[8u64] = 2u8;
-    require_ok(|stream|::open_streamed_aligned_machines(@mutable enc, 64u64, 6u32, @frame[..frame_length]).status == |stream|::STREAM_ERR_BAD_FORMAT);
+    require_ok(|stream|::open_section_frame(@mutable enc, 64u64, 6u32, @frame[..frame_length]).status == |stream|::STREAM_ERR_BAD_FORMAT);
     frame[8u64] = 1u8;
 
     let saved_vocab: u8 = frame[10u64];
     let saved_vocab_hi: u8 = frame[11u64];
     frame[10u64] = 0u8;
     frame[11u64] = 0u8;
-    require_ok(|stream|::open_streamed_aligned_machines(@mutable enc, 64u64, 6u32, @frame[..frame_length]).status == |stream|::STREAM_ERR_BAD_VOCABULARY);
+    require_ok(|stream|::open_section_frame(@mutable enc, 64u64, 6u32, @frame[..frame_length]).status == |stream|::STREAM_ERR_BAD_VOCABULARY);
     frame[10u64] = saved_vocab;
     frame[11u64] = saved_vocab_hi;
 
     frame[32u64] = frame[32u64] ^ 1u8;
-    require_ok(|stream|::open_streamed_aligned_machines(@mutable enc, 64u64, 6u32, @frame[..frame_length]).status == |stream|::STREAM_ERR_DIGEST_MISMATCH);
+    require_ok(|stream|::open_section_frame(@mutable enc, 64u64, 6u32, @frame[..frame_length]).status == |stream|::STREAM_ERR_DIGEST_MISMATCH);
     frame[32u64] = frame[32u64] ^ 1u8;
 
     // Non-zero padding refusal on unaligned payload length.
@@ -225,38 +153,6 @@ public machine test_streamed_aligned_machines_round_trip_and_refusals()
     require_ok(|stream|::open_section_frame(@mutable enc, 0u64, 7u32, @frame[..odd_length]).status == |stream|::STREAM_OK);
     frame[odd_length - 1u64] = 1u8;
     require_ok(|stream|::open_section_frame(@mutable enc, 0u64, 7u32, @frame[..odd_length]).status == |stream|::STREAM_ERR_BAD_PADDING);
-
-    // Corrupt PSIALN\0\0 ABI hash and out-of-order decl_id refusal.
-    slab_buf[48u64] = slab_buf[48u64] ^ 1u8;
-    require_ok(|stream|::open_aligned_machine_slab(@mutable enc, @slab_buf[..slab_length]).status == |stream|::STREAM_ERR_DIGEST_MISMATCH);
-    slab_buf[48u64] = slab_buf[48u64] ^ 1u8;
-
-    let mut_view: |stream|::AlignedMachineSlabView = |stream|::open_aligned_machine_slab(@mutable enc, @slab_buf[..slab_length]);
-    require_ok(mut_view.status == |stream|::STREAM_OK);
-    // Rewrite second row decl_id to equal first row (3) via forged ABI hash.
-    slab_buf[192u64] = 3u8;
-    let new_abi: [u8; 32] = |sec6|::compute_aligned_table_abi_hash(@mutable enc, @slab_buf[128u64..256u64]);
-    copy_digest(@mutable slab_buf[48u64..80u64], @new_abi, 0u64);
-    let dup_view: |stream|::AlignedMachineSlabView = |stream|::open_aligned_machine_slab(@mutable enc, @slab_buf[..slab_length]);
-    require_ok(dup_view.status == |stream|::STREAM_OK);
-    require_ok(|stream|::verify_aligned_machine_slab_order(@slab_buf[..slab_length], @dup_view) == |stream|::STREAM_ERR_ORDER_OR_DUPLICATE);
-
-    machine copy_digest(
-        destination: @mutable [u8],
-        source: @[u8; 32],
-        index: u64
-    )
-        requires destination.length == 32u64 && index <= 32u64
-        terminates by 32u64 - index
-    {
-        match index < 32u64 {
-            true -> {
-                destination[index] = source[index];
-                copy_digest(destination, source, index + 1u64)
-            },
-            false -> {}
-        };
-    }
 }
 
 public machine encode_truth_raw_seal(

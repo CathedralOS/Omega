@@ -59,7 +59,6 @@ pub(crate) use crate::driver::frontend_pipeline::{lowering_diagnostics, resoluti
 /// side-table frontend (`Stages 02 -> 06`).
 pub struct SideTablePipelineRequest {
     pub resolution: ResolutionRequest,
-    pub imported_interfaces: Vec<symbol_resolved_trees::side_table::ImportedInterfaceSummary>,
     pub specialization_requests: Vec<SpecializationRequest>,
     pub compile_time_requests:
         Vec<crate::compile_time_invocations::side_table::SideTableExecutionRequest>,
@@ -521,7 +520,6 @@ impl SideTablePipelineRequest {
                 sources: None,
                 top_level_bindings: Vec::new(),
             },
-            imported_interfaces: Vec::new(),
             specialization_requests: Vec::new(),
             compile_time_requests: Vec::new(),
             entry_specialization: None,
@@ -540,16 +538,6 @@ impl SideTablePipelineRequest {
         requests: Vec<crate::compile_time_invocations::side_table::SideTableExecutionRequest>,
     ) -> Self {
         self.compile_time_requests = requests;
-        self
-    }
-
-    /// Attaches verified upstream Section 6 `.psi` interface summaries for O(interface size)
-    /// Stage 02 resolution without lexing or parsing upstream bodies.
-    pub fn with_imported_interfaces(
-        mut self,
-        interfaces: Vec<symbol_resolved_trees::side_table::ImportedInterfaceSummary>,
-    ) -> Self {
-        self.imported_interfaces = interfaces;
         self
     }
 
@@ -655,7 +643,6 @@ pub(crate) fn lower_syntax_with_pipeline(
     let (resolved_program, resolved_symbols) = pipeline.stage02_resolve(
         request.resolution,
         syntax_trees_to_symbol_resolved_trees::ResolutionOptions {
-            imported_interfaces: &request.imported_interfaces,
             deferred_test_groups: None,
             deferred_stdlib_sources: None,
         },

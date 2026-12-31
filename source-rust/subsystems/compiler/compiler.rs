@@ -83,11 +83,10 @@ pub use source_compiler::compile_product::{
 pub use source_compiler::registered_tests::TestSelection;
 pub use source_compiler::{
     DeclarationUsageAdvisories, PublishedPsi, RewriteSourceId, RewriteSpan,
-    Section6InterfaceBundle, SideTableCheckedProgram, SideTablePipelineRequest,
-    SourceRewriteAnalysis, SourceRewriteFinding, SourceRewriteFindingKind, SourceRewriteQuery,
-    SourceRewriteSnapshot, StageSource, StagedSourceOverride, analyze_source_rewrites,
-    check_syntax_via_side_tables, inspect, publish_syntax_via_side_tables,
-    recheck_staged_source_rewrites,
+    SideTableCheckedProgram, SideTablePipelineRequest, SourceRewriteAnalysis, SourceRewriteFinding,
+    SourceRewriteFindingKind, SourceRewriteQuery, SourceRewriteSnapshot, StageSource,
+    StagedSourceOverride, analyze_source_rewrites, check_syntax_via_side_tables, inspect,
+    publish_syntax_via_side_tables, recheck_staged_source_rewrites,
 };
 pub use source_compiler::{InspectionLocation, SourceInspection, inspect_with_origins};
 
@@ -1033,20 +1032,6 @@ machine main() -> u64 { double(21u64) }
         )
         .expect("check_with_declaration_usage succeeds via side tables");
         assert!(check_advisories.is_empty());
-
-        // Modular output packages this exact accepted program without compiling again.
-        let (bytes, modular) = Section6InterfaceBundle::emit_modular_psi(&psi)
-            .expect("emit the accepted portable program and aligned summary");
-        assert!(bytes.starts_with(terminal_codec::MODULAR_PSI_MAGIC));
-        assert!(bytes.ends_with(psi.semantic_bytes()));
-        assert_eq!(modular.summary.semantic, psi.view().identity());
-        let aligned_policy = terminal_codec::InterfaceSummaryTrustPolicy::authorize_exact(
-            modular.aligned_summaries.trusted_artifact(),
-        );
-        let aligned = modular
-            .open_aligned_view(&aligned_policy)
-            .expect("open aligned summary view");
-        assert!(aligned.len() >= 2);
     }
 
     #[test]

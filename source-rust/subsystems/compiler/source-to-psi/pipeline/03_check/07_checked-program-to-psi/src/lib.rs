@@ -1,13 +1,11 @@
 // Stage 07 (checked-program-to-psi) turns Stage 06's `CheckedProgram` into a
 // published `ProducedTerminalProgram` — either a portable `PSITERM\0` artifact
-// or an invocation-local executable program — and seals its Build companions,
-// Section 6 interface summaries, and target provider supply to the exact
-// custody identity of that program.
+// or an invocation-local executable program — and seals its Build companions
+// and target provider supply to the exact custody identity of that program.
 //
 // The crate is organized around four private submodules:
 // - `production`: extracts Build companions from `Elaboration`, prepares and
-//   publishes `CheckedProgram`, and packages `ProducedTerminalProgram` and
-//   `Section6InterfaceBundle`.
+//   publishes `CheckedProgram`, and packages `ProducedTerminalProgram`.
 // - `build`: defines the Build companion record shapes (`TerminalBuildBindings`,
 //   requests, queries, filesystem calls), publishes lowered declaration
 //   operands, checks the host `BuildPlan` receiver, and recovers owned value
@@ -97,10 +95,7 @@ pub use build_queries::{TerminalBuildQueryCall, TerminalBuildQueryOperation};
 pub use build_requests::{
     BuildCallSite, TerminalBuildRequestCall, TerminalBuildRequestOperation, TerminalBuildRequests,
 };
-pub use production::custody::{
-    ProducedTerminalProgram, Section6InterfaceBundle,
-    emit_section6_interface_bundle_from_checked_program,
-};
+pub use production::custody::ProducedTerminalProgram;
 pub use provider_supply::{PublishedTargetProviders, SourceProviderDemand};
 
 #[cfg(test)]

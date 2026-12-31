@@ -10,8 +10,7 @@
 // SparseKeyIndex owns the rows and derived buckets for sparse facts. Only
 // rows are serialized. Decoding reconstructs buckets in declaration order.
 // Sorted tables (`variant_owners`, `intrinsics`, `attached_owners`,
-// `domain_names`, `imported_symbol_bindings`, `imported_machine_summaries`)
-// use binary search directly with no auxiliary index.
+// `domain_names`) use binary search directly with no auxiliary index.
 //
 // Scope boundary: this module owns Stage 02 resolution facts and fail-closed
 // refusal records only. It never mutates the frozen AST, never performs type
@@ -396,81 +395,7 @@ pub enum ResolveRefusalKind {
     InvalidRootBinding = 17,
     InvalidComputedMeasure = 18,
     InvalidCompilerMachineDeclaration = 19,
-    InvalidImportedInterface = 20,
     PrivateInterface = 21,
-}
-
-/// Strongly-typed public declaration kind projected from a verified Section 6
-/// `.psi` (`PSISUM\0\0`) interface summary into Stage 02.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
-#[repr(u8)]
-pub enum ImportedDeclarationKind {
-    Data = 1,
-    Machine = 2,
-    Trait = 3,
-    Conformance = 4,
-    Domain = 5,
-    Const = 6,
-    Proposition = 7,
-}
-
-/// One verified public declaration row from an upstream Section 6 `.psi` interface summary.
-#[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
-pub struct ImportedPublicDeclaration {
-    pub decl_id: u64,
-    pub kind: ImportedDeclarationKind,
-    pub name: Box<str>,
-    pub flags: u32,
-    pub abi_hash: u64,
-}
-
-/// Verified 64-byte `MachineSummary` fields plus per-machine `content_sha256` projected
-/// from an admitted Section 6 `.psi` (`PSISUM\0\0` / `PSIALN\0\0`) artifact.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
-pub struct ImportedMachineSummary {
-    pub decl_id: u64,
-    pub reaches_mask: u64,
-    pub write_frame: u64,
-    pub ret_lo: i64,
-    pub ret_hi: i64,
-    pub abi_hash: u64,
-    pub crashes_mask: u32,
-    pub flags: u32,
-    pub frame_bytes: u32,
-    pub code_offset: u32,
-    pub content_sha256: [u8; 32],
-}
-
-/// Verified upstream package interface summary admitted for O(interface size) Stage 02
-/// resolution without lexing, parsing, or body-resolving upstream source files.
-#[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
-pub struct ImportedInterfaceSummary {
-    pub package_name: Box<str>,
-    pub program_fingerprint: [u8; 32],
-    pub abi_hash: [u8; 32],
-    pub content_sha256: [u8; 32],
-    pub declarations: Vec<ImportedPublicDeclaration>,
-    pub machines: Vec<ImportedMachineSummary>,
-}
-
-/// Stage 02 symbol binding linking an allocated [`SymbolId`] to an imported Section 6
-/// public declaration row.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
-pub struct ImportedSymbolBinding {
-    pub symbol: SymbolId,
-    pub interface_index: u32,
-    pub decl_id: u64,
-    pub kind: ImportedDeclarationKind,
-    pub abi_hash: u64,
-}
-
-/// Stage 02 binding linking an allocated [`SymbolId`] to its verified upstream
-/// 64-byte [`ImportedMachineSummary`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, record_storage::Record)]
-pub struct ResolvedImportedMachine {
-    pub symbol: SymbolId,
-    pub interface_index: u32,
-    pub summary: ImportedMachineSummary,
 }
 
 /// The written name and its enclosing declaration survive the resolver's
@@ -1064,12 +989,6 @@ pub struct ResolvedSideTable {
     )>,
     /// Candidate natural-order proof-law machine symbols resolved by Stage 02.
     pub natural_order_lemmas: Vec<(NaturalOrderLemmaKind, SymbolId)>,
-    /// Verified upstream Section 6 `.psi` interfaces loaded without parsing upstream bodies.
-    pub imported_interfaces: Vec<ImportedInterfaceSummary>,
-    /// Sorted by `symbol` for O(log K) lookup of imported public declarations.
-    pub imported_symbol_bindings: Vec<ImportedSymbolBinding>,
-    /// Sorted by `symbol` for O(log K) lookup of imported 64-byte machine summaries.
-    pub imported_machine_summaries: Vec<ResolvedImportedMachine>,
     pub resolve_refusals: Vec<ResolveRefusal>,
 
     /// Machine symbols whose bodies were deferred (e.g. disabled registered test groups) and never referenced.
@@ -1139,9 +1058,6 @@ impl PartialEq for ResolvedSideTable {
             && self.sealed_boundary_intrinsics == other.sealed_boundary_intrinsics
             && self.bundled_file_aliases == other.bundled_file_aliases
             && self.natural_order_lemmas == other.natural_order_lemmas
-            && self.imported_interfaces == other.imported_interfaces
-            && self.imported_symbol_bindings == other.imported_symbol_bindings
-            && self.imported_machine_summaries == other.imported_machine_summaries
             && self.resolve_refusals == other.resolve_refusals
     }
 }
@@ -1229,9 +1145,6 @@ impl ResolvedSideTable {
             sealed_boundary_intrinsics: Vec::new(),
             bundled_file_aliases: Vec::new(),
             natural_order_lemmas: Vec::new(),
-            imported_interfaces: Vec::new(),
-            imported_symbol_bindings: Vec::new(),
-            imported_machine_summaries: Vec::new(),
             resolve_refusals: Vec::new(),
             deferred_body_symbols: Vec::new(),
             registered_test_machines: Vec::new(),
@@ -1276,34 +1189,6 @@ impl ResolvedSideTable {
         self.natural_order_lemmas
             .iter()
             .filter_map(move |&(entry_kind, symbol)| (entry_kind == kind).then_some(symbol))
-    }
-
-    #[inline]
-    pub fn imported_interface_count(&self) -> usize {
-        self.imported_interfaces.len()
-    }
-
-    /// O(log K) lookup of an imported Section 6 public declaration binding by Stage 02 [`SymbolId`].
-    #[inline]
-    pub fn lookup_imported_symbol(&self, symbol: SymbolId) -> Option<&ImportedSymbolBinding> {
-        let index = self
-            .imported_symbol_bindings
-            .binary_search_by_key(&symbol, |binding| binding.symbol)
-            .ok()?;
-        Some(&self.imported_symbol_bindings[index])
-    }
-
-    /// O(log K) lookup of an imported 64-byte [`ImportedMachineSummary`] by Stage 02 [`SymbolId`].
-    #[inline]
-    pub fn lookup_imported_machine_summary(
-        &self,
-        symbol: SymbolId,
-    ) -> Option<&ResolvedImportedMachine> {
-        let index = self
-            .imported_machine_summaries
-            .binary_search_by_key(&symbol, |entry| entry.symbol)
-            .ok()?;
-        Some(&self.imported_machine_summaries[index])
     }
 
     /// Pre-sizes all dense sentinel tables directly from a frozen [`DenseSyntaxIndex`].

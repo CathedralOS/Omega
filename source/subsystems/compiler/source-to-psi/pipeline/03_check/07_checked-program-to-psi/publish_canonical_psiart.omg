@@ -34,11 +34,8 @@ use {psi_artifact_codec}/inspection/module_psi_report.omg as report;
 use {psi_artifact_codec}/inspection/scalar_inspection.omg;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg;
-use {psi_artifact_wire}/machine_summary_v2.omg as summary_v2;
-use {psi_artifact_wire}/interface_summary.omg as sec6;
 use {psi_artifact_wire}/loading_and_sections.omg as wire_loading;
 use {psi_artifact_wire}/verification/operation_evidence.omg as oevd;
-use {wire}/hashes/digest_encoder.omg as digest_enc;
 use {lowered_program_names}/publication_facts.omg as resolved_table;
 use {lowered_program_names}/lowered_types.omg as typed_table;
 use {lowered_program_names}/lowered_program_ir.omg as lowered_ir;
@@ -166,7 +163,6 @@ public data CanonicalPsiPublishWorkspace<'storage> {
     published_native_bytes: @'storage mutable [u8];
     published_native_bytes_used: u64;
     reopen: @'storage mutable [|report|::ReopenWorkspace];
-    reopen_large: @'storage mutable [|report|::ReopenLargeScratch];
     input: |canonical_publish|::CanonicalPublishInput<'storage>;
     boundaries: |boundary_calls|::Catalog<'storage>;
     providers: |selected_providers|::Workspace<'storage>;
@@ -338,7 +334,6 @@ public machine bind_workspace<'storage>(
         published_native_bytes: |dynamic_buffer|::as_mut_slice::<u8>(@mutable arena.aux.pub_aux.published_native_bytes),
         published_native_bytes_used: arena.published_native_bytes_used,
         reopen: |vm_pages|::as_mut_slice::<|report|::ReopenWorkspace>(@mutable arena.aux.reopen),
-        reopen_large: |vm_pages|::as_mut_slice::<|report|::ReopenLargeScratch>(@mutable arena.aux.reopen_large),
         input: |publish_arena|::bind_input(@mutable arena.input),
         boundaries: |boundary_calls|::Catalog {
             exit_requirement: aux_st.boundary_exit_requirement,
@@ -3218,8 +3213,7 @@ machine encode_admitted(
         output,
         true
     );
-    let outcome: CanonicalPsiCustodyPublishResult = match !published.ok || published.written == 0u64 || published.written > output.length || workspace.reopen.length == 0u64
-            || workspace.reopen_large.length == 0u64 {
+    let outcome: CanonicalPsiCustodyPublishResult = match !published.ok || published.written == 0u64 || published.written > output.length || workspace.reopen.length == 0u64 {
         true -> {
             workspace.diagnostic_step = 9u8;
             workspace.diagnostic_code = CANONICAL_PUB_ENCODE_FAILED;
@@ -3230,7 +3224,7 @@ machine encode_admitted(
                 vocabulary_marker: VOCABULARY_MARKER_V4,
                 program_fingerprint: published.fingerprint
             };
-            match |report|::reopen_publication_in_with_large(
+            match |report|::reopen_publication_in(
                     @output[..published.written],
                     @expected,
                     entry_id,
@@ -3239,8 +3233,7 @@ machine encode_admitted(
                     workspace.input.boundary_machine_count,
                     workspace.input.candidate_count,
                     workspace.input.interfaces.provider_count,
-                    @mutable workspace.reopen[0],
-                    @mutable workspace.reopen_large[0]
+                    @mutable workspace.reopen[0]
                 ) {
                 |report|::ReopenedPublication::Refused -> {
                     workspace.diagnostic_step = 10u8;
@@ -3511,29 +3504,6 @@ public machine encode_saved_targets(
         };
         NativeResultSnap { result: res, snap: snapshot_workspace(@ws) }
     }
-}
-
-// Section 6 `MachineSummary` v2 row digest emission and aligned `PSIALN\0\0`
-// slab verification backed by `{psi_artifact_wire}/interface_summary.omg`.
-public machine emit_canonical_machine_summaries_v2(
-    enc: @mutable |digest_enc|::DomainDigestEncoder,
-    semantic: |wire_loading|::TerminalPsiIdentity,
-    inputs: @[|summary_v2|::MachineSummaryV2Input],
-    machine_wire_bytes: @[u8],
-    out_rows: @mutable [|sec6|::MachineSummary],
-    out_content_digests: @mutable [[u8; 32]],
-    out_slab: @mutable [u8]
-) -> |summary_v2|::MachineSummaryV2EmitResult {
-    |summary_v2|::emit_machine_summaries_v2_slab(enc, semantic, inputs, machine_wire_bytes, out_rows, out_content_digests, out_slab)
-}
-
-public machine verify_canonical_machine_summaries_v2(
-    enc: @mutable |digest_enc|::DomainDigestEncoder,
-    encoded: @[u8],
-    account: @mutable |wire_loading|::LoadAccount,
-    out_rows: @mutable [|sec6|::MachineSummary]
-) -> |sec6|::AlignedMachineSummaryDecodeResult {
-    |summary_v2|::verify_machine_summaries_v2_slab(enc, encoded, account, out_rows)
 }
 
 // Section 6 `PSIALN\0\0` revision 4 modular columnar suffix emission (appended

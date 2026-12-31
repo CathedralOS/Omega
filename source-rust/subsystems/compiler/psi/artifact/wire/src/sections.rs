@@ -1,8 +1,7 @@
 // Companion artifact section codecs alongside the core `semantic_module` wire format.
 //
-// We group the four auxiliary artifact sections here — `artifact_manifest`
+// We group the three auxiliary artifact sections here — `artifact_manifest`
 // (`TerminalArtifactManifest`), `debug_map` (`PSIDBG\0\0` / `TerminalDebugMap`),
-// `interface_summary` (`PSISUM\0\0`, `PSIMOD\0\0`, `PSIALN\0\0` / `InterfaceSummarySection`),
 // and `optimization_execution` (`PSIOEXE\0` / `PsiOptimizationExecutionRecord`) —
 // re-export `semantic_module`, and share the stack-allocated `write_hex_32`
 // formatter used by every 32-byte section digest type.
@@ -17,7 +16,6 @@ pub(crate) use crate::semantic_module;
 pub(crate) mod artifact_manifest;
 pub(crate) mod debug_map;
 mod debug_map_records;
-pub(crate) mod interface_summary;
 pub(crate) mod optimization_execution;
 
 pub(crate) fn write_hex_32(

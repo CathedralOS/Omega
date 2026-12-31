@@ -6,9 +6,8 @@
 // - `accepted`: extracts Build companions and machine provenance from
 //   `Elaboration`, prepares and publishes `CheckedProgram`, and exposes
 //   `AcceptedTerminalSummary` for source-free boundary/provider queries.
-// - `custody`: owns `ProducedTerminalProgram`, seals portable publications with
-//   `PSIOEVD\0` evidence and entry custody, and emits Section 6 interface
-//   bundles (`PSISUM\0\0` + 64-byte-aligned `PSIALN\0\0`) and modular `.psi`.
+// - `custody`: owns `ProducedTerminalProgram` and seals portable publications with
+//   `PSIOEVD\0` evidence and entry custody.
 // - `shape`: validates and publishes plain record storage shapes for Build
 //   declaration-description queries.
 

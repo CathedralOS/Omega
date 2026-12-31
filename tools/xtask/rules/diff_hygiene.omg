@@ -854,7 +854,7 @@ machine is_retired_compat_path(
 ) -> bool8
     reaches none
 {
-    let retired: [@[u8]; 37] = [
+    let retired: [@[u8]; 46] = [
         "tools/xtask/foundation/",
         "source-rust/subsystems/compiler/build/inputs/build_execution/build_value/",
         "source/subsystems/compiler/build/inputs/build_execution/build-value/",
@@ -891,7 +891,16 @@ machine is_retired_compat_path(
         "source/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/symbol-table/tests/module_path_and_scope_index_test.omg",
         "source/subsystems/package-manager/review/compare/review-fingerprints-and-rendering/comparison_fingerprints.omg",
         "source/foundation/wire/codec.omg",
-        "source/subsystems/compiler/source-to-psi/pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees/names/symbol_table_extension.omg"
+        "source/subsystems/compiler/source-to-psi/pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees/names/symbol_table_extension.omg",
+        "source-rust/subsystems/compiler/psi/artifact/wire/src/sections/interface_summary.rs",
+        "source/subsystems/compiler/psi/artifact/wire/interface_summary.omg",
+        "source/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/symbol-table/imported_interfaces.omg",
+        "source/subsystems/compiler/source-to-psi/pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees/prelude/imported_interface_loader.omg",
+        "source/subsystems/compiler/source-to-psi/pipeline/01_analyze/03_symbol-resolved-trees-to-typed-trees/types/values/imported_interface_types.omg",
+        "source-rust/subsystems/compiler/source-to-psi/representations/published-source-invocation/",
+        "source-rust/subsystems/compiler/psi-to-code/driver/register/tier3_trial.rs",
+        "source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/src/aegraph/bytes/",
+        "tools/allocation-replay/"
     ];
     scan(path, @retired[..], 0u64)
 

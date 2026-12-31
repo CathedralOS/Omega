@@ -1,6 +1,5 @@
 use {omega}/build/dependency.omg;
 use {system}/virtual_memory/virtual_memory.omg as vm;
-use imported_interface_loader_test.omg as imported_interface_tests;
 use resolve_syntax_test.omg as resolve_tests;
 use wc_s2p2_stage02_test.omg as wc_s2p2_tests;
 
@@ -28,7 +27,6 @@ machine build(
     );
     _ = builder.tests.group::<|resolve_tests|::ResolveSyntaxTests::run>();
     _ = builder.tests.group::<|resolve_tests|::BlockTailShadowingTests::run>();
-    _ = builder.tests.group::<|imported_interface_tests|::ImportedInterfaceLoaderTests::run>();
     _ = builder.tests.group::<|resolve_tests|::NestedGenericStateResolveTests::run>();
     _ = builder.tests.group::<|wc_s2p2_tests|::WcS2p2Stage02Tests::run>();
 }
