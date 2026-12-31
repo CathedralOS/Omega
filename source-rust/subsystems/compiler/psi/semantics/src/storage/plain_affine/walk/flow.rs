@@ -14,31 +14,62 @@ pub(super) struct BlockWalkInput<'a> {
 /// crashes, divergence and external process exit their abandonment semantics.
 fn reaches_privilege_exit(
     module: &terminal_psi::TerminalModule,
+    module_bodies: ModuleBodies<'_>,
     callee: semantic_vocabulary::MachineId,
 ) -> bool {
     use terminal_psi::Terminator;
+    use terminal_psi::machines::body_slab::TermTag;
     let mut pending = vec![callee];
     let mut visited = IdSet::default();
     while let Some(id) = pending.pop() {
-        let Some(body) = module.machine(id) else {
+        let Some((_, body)) = module_bodies.for_machine_id(module, id) else {
             continue;
         };
         if !visited.insert(id) {
             continue;
         }
-        for block in &body.blocks {
-            match block.terminator {
-                Terminator::PrivilegeExit { .. } => return true,
-                Terminator::InvokeNoNormal { callee, .. } => pending.push(callee),
-                Terminator::EliminateEmpty { .. }
-                | Terminator::ExternalCompletion { .. }
-                | Terminator::Jump { .. }
-                | Terminator::Conditional { .. }
-                | Terminator::StructuralCase { .. }
-                | Terminator::Return { .. }
-                | Terminator::ReturnUnit { .. }
-                | Terminator::ReturnStructural { .. }
-                | Terminator::Crash { .. } => {}
+        match body {
+            BodyView::Blocks(blocks) => {
+                for block in blocks {
+                    match block.terminator {
+                        Terminator::PrivilegeExit { .. } => return true,
+                        Terminator::InvokeNoNormal { callee, .. } => pending.push(callee),
+                        Terminator::EliminateEmpty { .. }
+                        | Terminator::ExternalCompletion { .. }
+                        | Terminator::Jump { .. }
+                        | Terminator::Conditional { .. }
+                        | Terminator::StructuralCase { .. }
+                        | Terminator::Return { .. }
+                        | Terminator::ReturnUnit { .. }
+                        | Terminator::ReturnStructural { .. }
+                        | Terminator::Crash { .. } => {}
+                    }
+                }
+            }
+            BodyView::Slab { slab, span } => {
+                for block_row in slab.blocks(span) {
+                    let term_row = slab.terminator(block_row);
+                    let Some(tag) = term_row.term_tag() else {
+                        continue;
+                    };
+                    match tag {
+                        TermTag::PrivilegeExit => return true,
+                        TermTag::InvokeNoNormal => {
+                            if let Some(next_callee) = term_row.direct_callee(slab) {
+                                pending.push(next_callee);
+                            }
+                        }
+                        TermTag::EliminateEmpty
+                        | TermTag::ExternalCompletion
+                        | TermTag::Jump
+                        | TermTag::Conditional
+                        | TermTag::StructuralCase
+                        | TermTag::Return
+                        | TermTag::ReturnUnit
+                        | TermTag::ReturnStructural
+                        | TermTag::Crash => {}
+                    }
+                }
             }
         }
     }
@@ -60,11 +91,22 @@ impl<'a> Analysis<'a> {
             .references
             .as_mut()
             .ok_or(Error::malformed("a residence has no reference analysis"))?;
-        let mut rules = crate::descriptor_results::terminal_residence_rules(
-            module,
-            references.type_index(),
-            body,
-        )
+        let mut rules = match self.body_view {
+            BodyView::Blocks(_) => crate::descriptor_results::terminal_residence_rules(
+                module,
+                references.type_index(),
+                body,
+            ),
+            BodyView::Slab { slab, span } => {
+                crate::descriptor_results::terminal_flow::residence_rules_slab(
+                    module,
+                    references.type_index(),
+                    body,
+                    slab,
+                    span,
+                )
+            }
+        }
         .ok_or(Error::unsupported(
             "captured storage has no complete residence rules",
         ))?;
@@ -75,7 +117,11 @@ impl<'a> Analysis<'a> {
                     .detail()
                     .unwrap_or("captured storage has no complete residence flow");
                 let site = (failure.machine() == body.id)
-                    .then(|| failure.operation(module))
+                    .then(|| {
+                        failure
+                            .position()
+                            .and_then(|pos| self.body_view.operation_id_at(pos))
+                    })
                     .flatten()
                     .map(Site::Operation);
                 if matches!(
@@ -100,38 +146,47 @@ impl<'a> Analysis<'a> {
         for parameter in &body.structural_parameters {
             births[index(parameter.place.get())?] = Some(((body.entry, 0), true));
         }
-        for block in &body.blocks {
-            for parameter in &block.structural_parameters {
-                births[index(parameter.place.get())?] = Some(((block.id, 0), true));
+        for block_slot in 0..self.body_view.block_count() {
+            let block_id = self.body_view.block_id_at(block_slot);
+            for parameter in self.body_view.block_structural_parameters(block_slot) {
+                births[index(parameter.place.get())?] = Some(((block_id, 0), true));
             }
-            if matches!(
-                block.terminator,
-                terminal_psi::Terminator::ReturnStructural { .. }
-            ) {
+            let op_count = self.body_view.block_op_count(block_slot);
+            if body_view::return_structural_edge(self.body_view, block_slot)?.is_some() {
                 dispositions.push((
-                    block.id,
-                    u32::try_from(block.operations.len())
+                    block_id,
+                    u32::try_from(op_count)
                         .map_err(|_| Error::malformed("residence terminal position overflows"))?,
                 ));
             }
-            for (ordinal, operation) in block.operations.iter().enumerate() {
-                if matches!(
-                    operation.kind,
-                    terminal_psi::OperationKind::ReleaseReference { .. }
-                ) {
+            for ordinal in 0..op_count {
+                let is_release = match self.body_view.slab_op_row(block_slot, ordinal) {
+                    Some((_, row)) => {
+                        let Some(tag) = row.op_tag() else {
+                            return Err(Error::malformed("corrupt wave slab operation tag"));
+                        };
+                        tag == terminal_psi::machines::body_slab::OpTag::ReleaseReference
+                    }
+                    None => matches!(
+                        self.body_view.op_ref_at(block_slot, ordinal)?.kind,
+                        terminal_psi::OperationKind::ReleaseReference { .. }
+                    ),
+                };
+                if is_release {
                     dispositions.push((
-                        block.id,
+                        block_id,
                         u32::try_from(ordinal).map_err(|_| {
                             Error::malformed("residence release position overflows")
                         })?,
                     ));
                 }
-                if let Some(result) = operation.result.as_structural() {
+                if let Some(result) = self.body_view.op_structural_result_at(block_slot, ordinal) {
                     births[index(result.place.get())?] = Some((
                         (
-                            block.id,
-                            u32::try_from(ordinal)
-                                .map_err(|_| Error::malformed("residence position overflows"))?,
+                            block_id,
+                            u32::try_from(ordinal).map_err(|_| {
+                                Error::malformed("residence birth position overflows")
+                            })?,
                         ),
                         false,
                     ));
@@ -393,8 +448,13 @@ impl<'a> Analysis<'a> {
             // still has to pass the reference checker's restoration rules.
             let available = if inline {
                 let block = self.position.map(|(block, _)| block);
-                let mut rel =
-                    Self::relation_fn(&mut self.index_relations, self.body, self.module, block);
+                let mut rel = Self::relation_fn(
+                    &mut self.index_relations,
+                    self.body,
+                    self.body_view,
+                    self.module,
+                    block,
+                );
                 let stored = state.regions[index(root.get())?];
                 stored.is_some() && self.regions.available_with(stored, &captured, &mut rel)
             } else {
@@ -507,8 +567,13 @@ impl<'a> Analysis<'a> {
             for (root, path) in backing.targets() {
                 let (region, _) = self.observed(*root, path)?;
                 let block = self.position.map(|(block, _)| block);
-                let mut rel =
-                    Self::relation_fn(&mut self.index_relations, self.body, self.module, block);
+                let mut rel = Self::relation_fn(
+                    &mut self.index_relations,
+                    self.body,
+                    self.body_view,
+                    self.module,
+                    block,
+                );
                 let stored = state.regions[index(root.get())?];
                 if !(stored.is_some() && self.regions.available_with(stored, &region, &mut rel)) {
                     self.plan.unavailable.push(Unavailable {
@@ -577,6 +642,17 @@ impl<'a> Analysis<'a> {
         Ok(arrivals)
     }
 
+    #[inline]
+    fn body_view_for<'b>(&self, machine: &'b TerminalMachine) -> BodyView<'b>
+    where
+        'a: 'b,
+    {
+        match self.body_view {
+            BodyView::Slab { slab, span } => BodyView::Slab { slab, span },
+            BodyView::Blocks(_) => BodyView::Blocks(&machine.blocks),
+        }
+    }
+
     pub(super) fn walk_into(
         &mut self,
         machine: &TerminalMachine,
@@ -592,21 +668,35 @@ impl<'a> Analysis<'a> {
         } = input;
         use terminal_psi::Terminator;
         self.successor = None;
-        let block = machine
-            .blocks
-            .get(index(block_id.get())?)
-            .filter(|block| block.id == block_id)
+        let active_body = self.body_view_for(machine);
+        let block_slot = active_body
+            .block_at_identity(block_id)
             .ok_or(Error::malformed("block is not at its identity"))?;
-        for (ordinal, operation) in block.operations.iter().enumerate() {
+        let op_count = active_body.block_op_count(block_slot);
+        for ordinal in 0..op_count {
             let at = (
-                block.id,
+                block_id,
                 u32::try_from(ordinal)
                     .map_err(|_| Error::malformed("operation position overflows"))?,
             );
             self.position = Some(at);
-            let site = Site::Operation(operation.id);
+            let op_id = active_body.op_id_at(block_slot, ordinal);
+            let site = Site::Operation(op_id);
             self.end_references(state, at, site)
                 .map_err(|error| error.at(site))?;
+            if let Some((slab, row)) = active_body.slab_op_row(block_slot, ordinal) {
+                let Some(tag) = row.op_tag() else {
+                    return Err(Error::malformed("corrupt wave slab operation tag").at(site));
+                };
+                if body_view::op_tag_is_plain_affine_scalar_noop(tag)
+                    && row.result_kind != 2
+                    && row.header(slab).suspension_crossing.is_none()
+                    && self.claim_flow.is_none()
+                {
+                    continue;
+                }
+            }
+            let operation = active_body.op_ref_at(block_slot, ordinal)?;
             // "Suspension must retain the exclusive loan, exact hole,
             // removed-value custody, and restoration obligation without
             // exposing the incomplete owner. Its resume and cancellation
@@ -634,7 +724,7 @@ impl<'a> Analysis<'a> {
                 fences::operation(&operation.kind)
             };
             let fenced = self.fenced(state, fence, site)?;
-            self.operation_with_accessor(state, operation, stable_accessor, pass.settled())
+            self.operation_with_accessor(state, &operation, stable_accessor, pass.settled())
                 .map_err(|error| error.at(site))?;
             if let Some(flow) = &mut self.claim_flow
                 && !state.residents.is_empty()
@@ -647,22 +737,21 @@ impl<'a> Analysis<'a> {
             self.plan.unavailable.extend(fenced);
         }
         let at = (
-            block.id,
-            u32::try_from(block.operations.len())
-                .map_err(|_| Error::malformed("terminal position overflows"))?,
+            block_id,
+            u32::try_from(op_count).map_err(|_| Error::malformed("terminal position overflows"))?,
         );
         self.position = Some(at);
+        let block_terminator = active_body.term_ref_at(block_slot)?;
         let site = Site::Edge(
-            block
-                .terminator
+            block_terminator
                 .edges()
                 .next()
                 .ok_or(Error::malformed("terminator has no edge"))?,
         );
-        let fenced = self.fenced(state, fences::terminator(&block.terminator), site)?;
+        let fenced = self.fenced(state, fences::terminator(&block_terminator), site)?;
         self.plan.unavailable.extend(fenced);
         if matches!(
-            block.terminator,
+            *block_terminator,
             Terminator::Return { .. }
                 | Terminator::ReturnUnit { .. }
                 | Terminator::ReturnStructural { .. }
@@ -675,14 +764,14 @@ impl<'a> Analysis<'a> {
             }));
         }
         if let Some(flow) = &mut self.claim_flow {
-            flow.terminal(&mut state.claims, &block.terminator, pass.settled())
+            flow.terminal(&mut state.claims, &block_terminator, pass.settled())
                 .map_err(|error| error.at(site))?;
         }
         // End dead descriptors before a successor or non-returning call borrows
         // their lenders. The flow observes every edge argument here, so a
         // descriptor transferred or used on any successor stays available.
         if matches!(
-            block.terminator,
+            *block_terminator,
             Terminator::Jump { .. }
                 | Terminator::Conditional { .. }
                 | Terminator::Return { .. }
@@ -695,10 +784,10 @@ impl<'a> Analysis<'a> {
         ) {
             self.end_references(state, at, site)?;
         }
-        if let Some(call) = block.terminator.module_invocation() {
+        if let Some(call) = block_terminator.module_invocation() {
             self.erased_observations(state, call.erased_arguments, site)?;
         }
-        match &block.terminator {
+        match &*block_terminator {
             Terminator::StructuralCase {
                 source,
                 path,
@@ -716,6 +805,7 @@ impl<'a> Analysis<'a> {
                             let mut rel = Self::relation_fn(
                                 &mut self.index_relations,
                                 self.body,
+                                self.body_view,
                                 self.module,
                                 block,
                             );
@@ -820,12 +910,12 @@ impl<'a> Analysis<'a> {
                 ..
             } => {}
         }
-        let privilege_exit = match block.terminator {
+        let privilege_exit = match *block_terminator {
             Terminator::PrivilegeExit { edge, .. } => Some(edge),
             Terminator::InvokeNoNormal { edge, callee, .. }
-                if self
-                    .module
-                    .is_some_and(|module| reaches_privilege_exit(module, callee)) =>
+                if self.module.is_some_and(|module| {
+                    reaches_privilege_exit(module, self.module_bodies, callee)
+                }) =>
             {
                 Some(edge)
             }
@@ -914,7 +1004,7 @@ impl<'a> Analysis<'a> {
             return Ok(());
         }
         if matches!(
-            block.terminator,
+            *block_terminator,
             Terminator::Crash { .. }
                 | Terminator::EliminateEmpty { .. }
                 | Terminator::InvokeNoNormal { .. }
@@ -925,7 +1015,7 @@ impl<'a> Analysis<'a> {
         }
         // Edge IDs are machine-wide and untrusted here. Index only the
         // actual local successors, never allocate up to a serialized raw ID.
-        let mut target_iter = block.terminator.successor_edge_transfers();
+        let mut target_iter = block_terminator.successor_edge_transfers();
         let mut inline_targets: [Option<(EdgeId, BlockId, &[StructuralArgument])>; 2] =
             [None, None];
         let mut inline_target_len = 0usize;
@@ -958,7 +1048,7 @@ impl<'a> Analysis<'a> {
                 return Err(Error::malformed("successor edge has two binding rosters"));
             }
         }
-        let mut roster_iter = block.terminator.cleanup_rosters();
+        let mut roster_iter = block_terminator.cleanup_rosters();
         let mut inline_rosters: [Option<(EdgeId, &[TerminalAffineCleanupAction])>; 2] =
             [None, None];
         let mut inline_len = 0usize;
@@ -1022,7 +1112,7 @@ impl<'a> Analysis<'a> {
             let actions_start = actions.len();
             let borrowed_ends_start = borrowed_header_ends.len();
             if let Some(flow) = &self.claim_flow {
-                flow.select_case(&mut outgoing.claims, &block.terminator, edge)?;
+                flow.select_case(&mut outgoing.claims, &block_terminator, edge)?;
             }
             let successor = if many_targets.is_empty() {
                 inline_targets[..inline_target_len]
@@ -1039,7 +1129,7 @@ impl<'a> Analysis<'a> {
             self.successor = successor.map(|_| (ordinal, edge));
             let target = successor.map(|(_, target, _)| target);
             if let Some((_, target, arguments)) = successor {
-                let erased = match &block.terminator {
+                let erased = match &*block_terminator {
                     Terminator::Jump {
                         erased_arguments, ..
                     } => erased_arguments.as_slice(),
@@ -1219,9 +1309,9 @@ impl<'a> Analysis<'a> {
                     }
                 }
                 if !self.scratch_selectors.is_empty() {
-                    let relations = self
-                        .index_relations
-                        .get_or_insert_with(|| IndexRelations::with_module(machine, self.module));
+                    let relations = self.index_relations.get_or_insert_with(|| {
+                        IndexRelations::with_module_body(machine, self.body_view, self.module)
+                    });
                     for &selector in &self.scratch_selectors {
                         if !relations.survives_into(selector, target) {
                             return Err(Error::unsupported(
@@ -1305,7 +1395,7 @@ impl<'a> Analysis<'a> {
             }
             let block_index = index(block_id.get())?;
             let can_assembly_dispose = target.is_none()
-                && matches!(block.terminator, Terminator::ReturnUnit { .. })
+                && matches!(*block_terminator, Terminator::ReturnUnit { .. })
                 && self
                     .must_effect_out
                     .get(block_index)
@@ -1546,15 +1636,17 @@ impl<'a> Analysis<'a> {
         target: semantic_vocabulary::BlockId,
         arguments: &[StructuralArgument],
     ) -> Result<(), Error> {
+        let active_body = self.body_view_for(machine);
         if let Some(flow) = &mut self.claim_flow {
-            flow.successor(&mut state.claims, machine, target, arguments)?;
+            flow.successor_body(&mut state.claims, active_body, target, arguments)?;
         }
-        let target = machine
-            .blocks
-            .get(index(target.get())?)
-            .filter(|block| block.id == target)
+        let target_slot = active_body
+            .block_at_identity(target)
             .ok_or(Error::malformed("successor target is outside the machine"))?;
-        for (argument, parameter) in arguments.iter().zip(&target.structural_parameters) {
+        for (argument, parameter) in arguments
+            .iter()
+            .zip(active_body.block_structural_parameters(target_slot))
+        {
             self.argument(
                 state,
                 argument,
@@ -1572,14 +1664,14 @@ impl<'a> Analysis<'a> {
         target: semantic_vocabulary::BlockId,
         site: Site,
     ) -> Result<(), Error> {
-        let target = machine
-            .blocks
-            .get(index(target.get())?)
-            .filter(|block| block.id == target)
+        let active_body = self.body_view_for(machine);
+        let target_slot = active_body
+            .block_at_identity(target)
             .ok_or(Error::malformed("successor target is outside the machine"))?;
+        let target_parameters = active_body.block_structural_parameters(target_slot);
         // No surviving obligation may be overwritten by a destination name.
         // Check the whole telescope before installing any of its values.
-        for parameter in &target.structural_parameters {
+        for parameter in target_parameters {
             if self
                 .root(parameter.place)?
                 .is_some_and(|root| root.owned && root.affine)
@@ -1590,7 +1682,7 @@ impl<'a> Analysis<'a> {
                 ));
             }
         }
-        for parameter in &target.structural_parameters {
+        for parameter in target_parameters {
             self.establish(state, parameter.place, true, site)?;
         }
         Ok(())

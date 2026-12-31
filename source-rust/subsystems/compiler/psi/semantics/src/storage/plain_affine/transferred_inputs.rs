@@ -1,20 +1,22 @@
 // Diagnoses a second move from private owned storage via dominance when a
 // failed loan replay hides the earlier move.
 
+use super::body_view::{BodyView, PlainDominators};
 use super::{Site, Unavailable, UnavailableReason, index};
-use crate::control_graph::{DominatorTree, checked_dominators};
 use semantic_vocabulary::{BlockId, OperationId, PlaceId, StructuralPlaceKind};
+use std::borrow::Cow;
+use terminal_psi::machines::body_slab::{MachineBodySpan, OpTag, WaveBodySlab};
 use terminal_psi::{
     OperationKind, StructuralAccess, StructuralArgument, TerminalMachine, TerminalModule,
 };
 
 type Position = (BlockId, usize);
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct Move<'a> {
     at: Position,
     operation: OperationId,
-    input: &'a StructuralArgument,
+    input: Cow<'a, StructuralArgument>,
     output: PlaceId,
 }
 
@@ -86,7 +88,7 @@ impl<T: Copy> MoveBuckets<T> {
     }
 }
 
-fn before(dominators: &DominatorTree, earlier: Position, later: Position) -> bool {
+fn before(dominators: &PlainDominators, earlier: Position, later: Position) -> bool {
     if earlier.0 == later.0 {
         earlier.1 < later.1
     } else {
@@ -98,10 +100,11 @@ fn before(dominators: &DominatorTree, earlier: Position, later: Position) -> boo
 /// an exposed address could put a new value there before the second move.
 fn stays_moved(
     machine: &TerminalMachine,
+    body: BodyView<'_>,
     root: PlaceId,
     kind: StructuralPlaceKind,
     first: Position,
-    dominators: &DominatorTree,
+    dominators: &PlainDominators,
 ) -> bool {
     let definition = match kind {
         StructuralPlaceKind::OperationResult { producer, .. } => Some(producer),
@@ -114,9 +117,12 @@ fn stays_moved(
         }
         StructuralPlaceKind::BlockParameter { block, position }
             if dominators.dominates(block, first.0)
-                && machine
-                    .block(&block)
-                    .and_then(|block| block.structural_parameters.get(position as usize))
+                && body
+                    .block_slot(block)
+                    .and_then(|slot| {
+                        body.block_structural_parameters(slot)
+                            .get(position as usize)
+                    })
                     .is_some_and(|arg| {
                         arg.place == root && arg.access == StructuralAccess::Owned
                     }) =>
@@ -126,21 +132,25 @@ fn stays_moved(
         _ => return false,
     };
     let mut defined = definition.is_none();
-    for block in &machine.blocks {
-        for (position, operation) in block.operations.iter().enumerate() {
-            if operation
-                .result
-                .as_structural()
+    for block_slot in 0..body.block_count() {
+        let block_id = body.block_id_at(block_slot);
+        let op_count = body.block_op_count(block_slot);
+        for position in 0..op_count {
+            if body
+                .op_structural_result_at(block_slot, position)
                 .is_some_and(|result| result.place == root)
             {
                 if defined
-                    || Some(operation.id) != definition
-                    || !before(dominators, (block.id, position), first)
+                    || Some(body.op_id_at(block_slot, position)) != definition
+                    || !before(dominators, (block_id, position), first)
                 {
                     return false;
                 }
                 defined = true;
             }
+            let Ok(operation) = body.op_ref_at(block_slot, position) else {
+                return false;
+            };
             match &operation.kind {
                 OperationKind::ScalarStructuralField { .. }
                 | OperationKind::PrimitiveScalarRead { .. } => continue,
@@ -153,7 +163,7 @@ fn stays_moved(
                     destination, value, ..
                 } if *destination == root
                     && value.place != root
-                    && before(dominators, (block.id, position), first) =>
+                    && before(dominators, (block_id, position), first) =>
                 {
                     continue;
                 }
@@ -290,13 +300,14 @@ fn stays_moved(
         // the sum tag or a cleanup action cannot give the home a new value.
         let borrows =
             |arg: &StructuralArgument| arg.place == root && arg.access != StructuralAccess::Owned;
-        if block
-            .terminator
+        let Ok(term) = body.term_ref_at(block_slot) else {
+            return false;
+        };
+        if term
             .successor_storage_transfers()
             .flat_map(|(_, arguments)| arguments)
             .any(borrows)
-            || block
-                .terminator
+            || term
                 .declared_invocation()
                 .is_some_and(|(_, call)| call.structural_arguments.iter().any(borrows))
         {
@@ -313,21 +324,73 @@ pub fn transferred_input_at(
     machine: &TerminalMachine,
     requested: Option<OperationId>,
 ) -> Option<Unavailable> {
+    transferred_input_at_body(
+        module,
+        machine,
+        BodyView::Blocks(&machine.blocks),
+        requested,
+    )
+}
+
+/// Slab-backed twin of [`transferred_input_at`] reading directly from `(slab, span)`.
+pub fn transferred_input_at_slab(
+    module: &TerminalModule,
+    machine: &TerminalMachine,
+    slab: &WaveBodySlab,
+    span: MachineBodySpan,
+    requested: Option<OperationId>,
+) -> Option<Unavailable> {
+    transferred_input_at_body(module, machine, BodyView::Slab { slab, span }, requested)
+}
+
+pub(super) fn transferred_input_at_body<'a>(
+    module: &TerminalModule,
+    machine: &'a TerminalMachine,
+    body: BodyView<'a>,
+    requested: Option<OperationId>,
+) -> Option<Unavailable> {
     let consumer = match requested {
-        Some(operation_id) => Some(machine.operation(operation_id)?),
+        Some(operation_id) => Some(body.operation_by_id(operation_id)?),
         None => None,
     };
-    let mut moves: MoveBuckets<Move<'_>> = MoveBuckets::new(machine.structural_places.len());
+    let mut moves_arena: Vec<Move<'a>> = Vec::new();
+    let mut moves: MoveBuckets<u32> = MoveBuckets::new(machine.structural_places.len());
     let types = std::cell::LazyCell::new(|| {
         crate::descriptor_lifetimes::StructuralTypeIndex::new(&module.types.structural_types)
     });
-    for block in &machine.blocks {
-        for (position, operation) in block.operations.iter().enumerate() {
-            let OperationKind::MoveStructuralValue { source } = &operation.kind else {
-                continue;
-            };
-            let Some(result) = operation.result.as_structural() else {
-                continue;
+    for block_slot in 0..body.block_count() {
+        let block_id = body.block_id_at(block_slot);
+        let op_count = body.block_op_count(block_slot);
+        for position in 0..op_count {
+            let (op_id, result, source): (
+                OperationId,
+                &terminal_psi::StructuralOperationResult,
+                Cow<'a, StructuralArgument>,
+            ) = match body {
+                BodyView::Blocks(blocks) => {
+                    let operation = &blocks[block_slot].operations[position];
+                    let OperationKind::MoveStructuralValue { source } = &operation.kind else {
+                        continue;
+                    };
+                    let Some(result) = operation.result.as_structural() else {
+                        continue;
+                    };
+                    (operation.id, result, Cow::Borrowed(source))
+                }
+                BodyView::Slab { slab, span } => {
+                    let row = &slab.block_ops(&slab.blocks(span)[block_slot])[position];
+                    if row.result_kind != 2 || row.op_tag() != Some(OpTag::MoveStructuralValue) {
+                        continue;
+                    }
+                    let Some(result) = row.structural_result(slab) else {
+                        continue;
+                    };
+                    let OperationKind::MoveStructuralValue { source } = row.decode_kind(slab)
+                    else {
+                        continue;
+                    };
+                    (row.header(slab).id, result, Cow::Owned(source))
+                }
             };
             if source.access != StructuralAccess::Owned
                 || source.path.iter().any(|step| {
@@ -348,15 +411,14 @@ pub fn transferred_input_at(
             };
             if ty.id == result.structural_type && !ty.is_copyable() {
                 let slot = index(source.place.get()).ok()?;
-                if !moves.push(
-                    slot,
-                    Move {
-                        at: (block.id, position),
-                        operation: operation.id,
-                        input: source,
-                        output: result.place,
-                    },
-                ) {
+                let move_idx = u32::try_from(moves_arena.len()).ok()?;
+                moves_arena.push(Move {
+                    at: (block_id, position),
+                    operation: op_id,
+                    input: source,
+                    output: result.place,
+                });
+                if !moves.push(slot, move_idx) {
                     return None;
                 }
             }
@@ -366,12 +428,13 @@ pub fn transferred_input_at(
         return None;
     }
     moves.multi_slots.sort_unstable();
-    let dom = checked_dominators(machine).ok()?;
-    let mut uses: Vec<Move<'_>> = Vec::new();
+    let dom = body.checked_dominators(machine.entry).ok()?;
+    let mut uses: Vec<u32> = Vec::new();
     for &slot in &moves.multi_slots {
         moves.collect_slot_into(slot as usize, &mut uses);
-        for later in &uses {
-            if let Some(consumer_operation) = consumer
+        for &later_idx in &uses {
+            let later = &moves_arena[later_idx as usize];
+            if let Some(consumer_operation) = consumer.as_deref()
                 && consumer_operation.id != later.operation
                 && !consumer_operation
                     .kind
@@ -380,8 +443,8 @@ pub fn transferred_input_at(
                     .any(|arg| {
                         arg.place == later.output
                             && arg.access == StructuralAccess::Owned
-                            && machine
-                                .producing_operation(arg.place)
+                            && body
+                                .producing_operation(machine, arg.place)
                                 .is_some_and(|(producer, _)| producer.id == later.operation)
                     })
             {
@@ -389,11 +452,12 @@ pub fn transferred_input_at(
             }
             let root = later.input.place;
             let kind = machine.structural_places.get(index(root.get()).ok()?)?.kind;
-            if uses.iter().any(|first| {
+            if uses.iter().any(|&first_idx| {
+                let first = &moves_arena[first_idx as usize];
                 (first.input.path.starts_with(&later.input.path)
                     || later.input.path.starts_with(&first.input.path))
                     && before(&dom, first.at, later.at)
-                    && stays_moved(machine, root, kind, first.at, &dom)
+                    && stays_moved(machine, body, root, kind, first.at, &dom)
             }) {
                 return Some(Unavailable {
                     site: Site::Operation(later.operation),

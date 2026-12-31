@@ -98,6 +98,7 @@ pub(crate) fn adapt(
         machines,
         machine,
         MachineBody::Blocks(&machine.blocks),
+        None,
         purpose.into(),
         selected_calls,
         summary,
@@ -133,6 +134,43 @@ pub(crate) fn adapt_slab(
         machines,
         machine,
         MachineBody::Slab { slab, span },
+        None,
+        purpose.into(),
+        selected_calls,
+        summary,
+        generic_calls,
+        zeroed_cases,
+        machine_slots,
+        unsafe_write_services,
+        boundary_providers,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn adapt_slab_with_callee_spans(
+    tracks_native_addresses: bool,
+    module: &TerminalModule,
+    machines: &[&TerminalMachine],
+    machine: &TerminalMachine,
+    slab: &WaveBodySlab,
+    span: MachineBodySpan,
+    callee_spans: &[MachineBodySpan],
+    purpose: impl Into<RowPurpose>,
+    selected_calls: &[(semantic_vocabulary::BoundaryMachineId, MachineId)],
+    summary: Option<&crate::module_analyses::MachineSummary>,
+    generic_calls: super::GenericCallInputs<'_>,
+    zeroed_cases: &crate::module_analyses::ZeroedCases<'_>,
+    machine_slots: Option<&crate::module_analyses::MachineSlots>,
+    unsafe_write_services: Option<[Option<semantic_vocabulary::ServiceId>; 2]>,
+    boundary_providers: Option<&crate::module_analyses::BoundaryProviderIndex>,
+) -> Result<DescriptorMachine, super::DescriptorGraphError> {
+    adapt_with_body(
+        tracks_native_addresses,
+        module,
+        machines,
+        machine,
+        MachineBody::Slab { slab, span },
+        Some(callee_spans),
         purpose.into(),
         selected_calls,
         summary,
@@ -151,6 +189,7 @@ fn adapt_with_body(
     machines: &[&TerminalMachine],
     machine: &TerminalMachine,
     body: MachineBody<'_>,
+    callee_spans: Option<&[MachineBodySpan]>,
     purpose: RowPurpose,
     selected_calls: &[(semantic_vocabulary::BoundaryMachineId, MachineId)],
     summary: Option<&crate::module_analyses::MachineSummary>,
@@ -174,6 +213,7 @@ fn adapt_with_body(
         machines,
         machine,
         body,
+        callee_spans,
         purpose,
         summary,
         selected_calls,
@@ -462,6 +502,7 @@ struct FlowAdapter<'a> {
     generic_calls: super::GenericCallInputs<'a>,
     zeroed_cases: &'a crate::module_analyses::ZeroedCases<'a>,
     machine_slots: Option<&'a crate::module_analyses::MachineSlots>,
+    callee_spans: Option<&'a [MachineBodySpan]>,
     unsafe_write_services: [Option<semantic_vocabulary::ServiceId>; 2],
     boundary_providers: Option<&'a crate::module_analyses::BoundaryProviderIndex>,
     blocks_by_id: BlockHeaderLookup<'a>,
@@ -486,6 +527,23 @@ impl<'a> FlowAdapter<'a> {
             return slots.slot(callee).map(|slot| &self.module.machines[slot]);
         }
         terminal_graph_machine(self.machines, callee)
+    }
+
+    pub(super) fn callee_has_body(&self, callee: MachineId) -> bool {
+        let Some(callee_machine) = self.callee_machine(callee) else {
+            return false;
+        };
+        if let Some(callee_spans) = self.callee_spans {
+            let slot = match self.machine_slots {
+                Some(slots) => slots.slot(callee),
+                None => self.module.machine_position(callee),
+            };
+            return match slot.and_then(|slot| callee_spans.get(slot)) {
+                Some(span) => span.blocks_len != 0,
+                None => false,
+            };
+        }
+        !callee_machine.blocks.is_empty()
     }
 
     pub(super) fn unique_block_header(
@@ -549,6 +607,7 @@ fn adapt_flow(
     machines: &[&TerminalMachine],
     machine: &TerminalMachine,
     body: MachineBody<'_>,
+    callee_spans: Option<&[MachineBodySpan]>,
     purpose: RowPurpose,
     summary: Option<&crate::module_analyses::MachineSummary>,
     selected_calls: &[(semantic_vocabulary::BoundaryMachineId, MachineId)],
@@ -695,6 +754,7 @@ fn adapt_flow(
         generic_calls,
         zeroed_cases,
         machine_slots,
+        callee_spans,
         unsafe_write_services: resolved_unsafe_write_services,
         boundary_providers,
         blocks_by_id,

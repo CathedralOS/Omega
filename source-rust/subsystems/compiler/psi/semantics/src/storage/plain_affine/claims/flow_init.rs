@@ -31,6 +31,7 @@ impl<'shared, 'types> Flow<'shared, 'types> {
         Self::new_indexed_with_shared(machine, &index, None, mode, stable_field)
     }
 
+    #[cfg(test)]
     pub(crate) fn new_indexed_with_shared(
         machine: &TerminalMachine,
         types: &crate::descriptor_lifetimes::StructuralTypeIndex<'types>,
@@ -38,6 +39,28 @@ impl<'shared, 'types> Flow<'shared, 'types> {
         mode: Mode,
         stable_field: impl Fn(&Op) -> Option<(Kind, Option<StructuralTypeId>)>,
     ) -> Result<(Self, ClaimsState), Error> {
+        Self::new_indexed_with_shared_body(
+            machine,
+            super::super::body_view::BodyView::Blocks(&machine.blocks),
+            types,
+            shared_catalogue,
+            mode,
+            stable_field,
+        )
+    }
+
+    pub(in crate::storage::plain_affine) fn new_indexed_with_shared_body(
+        machine: &TerminalMachine,
+        body: super::super::body_view::BodyView<'_>,
+        types: &crate::descriptor_lifetimes::StructuralTypeIndex<'types>,
+        shared_catalogue: Option<&'shared SharedClaimCatalogue>,
+        mode: Mode,
+        stable_field: impl Fn(&Op) -> Option<(Kind, Option<StructuralTypeId>)>,
+    ) -> Result<(Self, ClaimsState), Error> {
+        use super::super::body_view::{
+            op_tag_declares_fresh_verified_claims, op_tag_is_call,
+            op_tag_is_structural_call_result, return_structural_edge,
+        };
         let mut catalogue = match shared_catalogue {
             Some(shared) => CatalogueLedger::Shared {
                 shared,
@@ -141,8 +164,8 @@ impl<'shared, 'types> Flow<'shared, 'types> {
                 None
             };
         let mut block_claims = Vec::new();
-        for block in &machine.blocks {
-            for formal in &block.structural_parameters {
+        for block_slot in 0..body.block_count() {
+            for formal in body.block_structural_parameters(block_slot) {
                 let expected = if formal.access == StructuralAccess::Owned {
                     catalogue.paths(formal.structural_type)?
                 } else {
@@ -205,59 +228,78 @@ impl<'shared, 'types> Flow<'shared, 'types> {
         let mut fresh_results = BindingTable::default();
         let mut last_structural_op: Option<OperationId> = None;
         let mut needs_op_dup_check = false;
-        for operation in machine.operations() {
-            let Some(result) = operation.result.as_structural() else {
-                continue;
-            };
-            if let Some(previous) = last_structural_op
-                && operation.id <= previous
-            {
-                needs_op_dup_check = true;
-            }
-            last_structural_op = Some(operation.id);
-            let expected = catalogue.paths(result.structural_type)?;
-            let is_call_result = matches!(
-                operation.kind,
-                Op::CallStructural { .. }
-                    | Op::CallStructuralWithScalarArguments { .. }
-                    | Op::CallMachine { .. }
-                    | Op::BoundaryCall { .. }
-            );
-            if mode == Mode::Publish {
-                if !expected.is_empty() {
-                    let rows = expected
-                        .iter()
-                        .map(|path| {
-                            Ok(Binding {
-                                claim: fresh(&mut next)?,
-                                path: path.clone(),
+        for block_slot in 0..body.block_count() {
+            for op_index in 0..body.block_op_count(block_slot) {
+                let Some(result) = body.op_structural_result_at(block_slot, op_index) else {
+                    continue;
+                };
+                let op_id = body.op_id_at(block_slot, op_index);
+                if let Some(previous) = last_structural_op
+                    && op_id <= previous
+                {
+                    needs_op_dup_check = true;
+                }
+                last_structural_op = Some(op_id);
+                let expected = catalogue.paths(result.structural_type)?;
+                let is_call_result = match body.slab_op_row(block_slot, op_index) {
+                    Some((_, row)) => {
+                        let Some(tag) = row.op_tag() else {
+                            return Err(Error::malformed("corrupt wave slab operation tag"));
+                        };
+                        op_tag_is_structural_call_result(tag)
+                    }
+                    None => {
+                        let operation = body.op_ref_at(block_slot, op_index)?;
+                        matches!(
+                            operation.kind,
+                            Op::CallStructural { .. }
+                                | Op::CallStructuralWithScalarArguments { .. }
+                                | Op::CallMachine { .. }
+                                | Op::BoundaryCall { .. }
+                        )
+                    }
+                };
+                if mode == Mode::Publish {
+                    if !expected.is_empty() {
+                        let rows = expected
+                            .iter()
+                            .map(|path| {
+                                Ok(Binding {
+                                    claim: fresh(&mut next)?,
+                                    path: path.clone(),
+                                })
                             })
-                        })
-                        .collect::<Result<Vec<_>, Error>>()?;
+                            .collect::<Result<Vec<_>, Error>>()?;
+                        if is_call_result {
+                            let operation = body.op_ref_at(block_slot, op_index)?;
+                            let transports_result = stable_field(&operation.kind)
+                                .is_some_and(|(kind, _)| matches!(kind, Kind::Take | Kind::Swap));
+                            validate_binding_paths(expected, &rows, !transports_result)?;
+                        }
+                        fresh_results.push(op_id, &rows);
+                    }
+                } else {
                     if is_call_result {
+                        let operation = body.op_ref_at(block_slot, op_index)?;
                         let transports_result = stable_field(&operation.kind)
                             .is_some_and(|(kind, _)| matches!(kind, Kind::Take | Kind::Swap));
-                        validate_binding_paths(expected, &rows, !transports_result)?;
+                        validate_binding_paths(expected, &result.claims, !transports_result)?;
                     }
-                    fresh_results.push(operation.id, &rows);
-                }
-            } else {
-                if is_call_result {
-                    let transports_result = stable_field(&operation.kind)
-                        .is_some_and(|(kind, _)| matches!(kind, Kind::Take | Kind::Swap));
-                    validate_binding_paths(expected, &result.claims, !transports_result)?;
-                }
-                if !result.claims.is_empty() {
-                    fresh_results.push(operation.id, &result.claims);
+                    if !result.claims.is_empty() {
+                        fresh_results.push(op_id, &result.claims);
+                    }
                 }
             }
         }
         if needs_op_dup_check {
-            let mut structural_op_ids: Vec<OperationId> = machine
-                .operations()
-                .filter(|operation| operation.result.as_structural().is_some())
-                .map(|operation| operation.id)
-                .collect();
+            let mut structural_op_ids: Vec<OperationId> = Vec::new();
+            for block_slot in 0..body.block_count() {
+                for op_index in 0..body.block_op_count(block_slot) {
+                    if body.op_structural_result_at(block_slot, op_index).is_some() {
+                        structural_op_ids.push(body.op_id_at(block_slot, op_index));
+                    }
+                }
+            }
             structural_op_ids.sort_unstable();
             if structural_op_ids.windows(2).any(|pair| pair[0] == pair[1]) {
                 return Err(Error::malformed("claim results repeat an operation"));
@@ -273,9 +315,20 @@ impl<'shared, 'types> Flow<'shared, 'types> {
                 (Vec::new(), Vec::new())
             } else {
                 let mut stable_ops: arena::FlatFnvMap<u64, ()> = arena::FlatFnvMap::default();
-                for operation in machine.operations() {
-                    if stable_field(&operation.kind).is_some() {
-                        stable_ops.insert(operation.id.get(), ());
+                for block_slot in 0..body.block_count() {
+                    for op_index in 0..body.block_op_count(block_slot) {
+                        if let Some((_, row)) = body.slab_op_row(block_slot, op_index) {
+                            let Some(tag) = row.op_tag() else {
+                                return Err(Error::malformed("corrupt wave slab operation tag"));
+                            };
+                            if !op_tag_is_call(tag) {
+                                continue;
+                            }
+                        }
+                        let operation = body.op_ref_at(block_slot, op_index)?;
+                        if stable_field(&operation.kind).is_some() {
+                            stable_ops.insert(operation.id.get(), ());
+                        }
                     }
                 }
                 machine
@@ -284,23 +337,35 @@ impl<'shared, 'types> Flow<'shared, 'types> {
                     .partition(|row| stable_ops.contains_key(row.operation.get()))
             };
         if mode == Mode::Publish {
-            for operation in machine.operations() {
-                let Some((Kind::Write | Kind::Swap, Some(field))) = stable_field(&operation.kind)
-                else {
-                    continue;
-                };
-                let rows = catalogue
-                    .paths(field)?
-                    .iter()
-                    .map(|path| {
-                        Ok(Binding {
-                            claim: fresh(&mut next)?,
-                            path: path.clone(),
+            for block_slot in 0..body.block_count() {
+                for op_index in 0..body.block_op_count(block_slot) {
+                    if let Some((_, row)) = body.slab_op_row(block_slot, op_index) {
+                        let Some(tag) = row.op_tag() else {
+                            return Err(Error::malformed("corrupt wave slab operation tag"));
+                        };
+                        if !op_tag_is_call(tag) {
+                            continue;
+                        }
+                    }
+                    let operation = body.op_ref_at(block_slot, op_index)?;
+                    let Some((Kind::Write | Kind::Swap, Some(field))) =
+                        stable_field(&operation.kind)
+                    else {
+                        continue;
+                    };
+                    let rows = catalogue
+                        .paths(field)?
+                        .iter()
+                        .map(|path| {
+                            Ok(Binding {
+                                claim: fresh(&mut next)?,
+                                path: path.clone(),
+                            })
                         })
-                    })
-                    .collect::<Result<Vec<_>, Error>>()?;
-                if !rows.is_empty() {
-                    indexed_reserved.push(operation.id, &rows);
+                        .collect::<Result<Vec<_>, Error>>()?;
+                    if !rows.is_empty() {
+                        indexed_reserved.push(operation.id, &rows);
+                    }
                 }
             }
             indexed_reserved.sort_unique("indexed claim reservations repeat an operation")?;
@@ -313,8 +378,9 @@ impl<'shared, 'types> Flow<'shared, 'types> {
                 ));
             }
         }
-        let loan_completions = prepare_loan_completions(
+        let loan_completions = prepare_loan_completions_body(
             machine,
+            body,
             types,
             &mut catalogue,
             mode,
@@ -325,149 +391,163 @@ impl<'shared, 'types> Flow<'shared, 'types> {
             // A handback creates caller-local names, even when the callee
             // restores the same tag. Transport operations reuse names and
             // therefore do not declare new identities here.
-            for operation in machine.operations() {
-                let Some(result) = operation.result.as_structural() else {
-                    continue;
-                };
-                match &operation.kind {
-                    Op::CallStructural { .. }
-                    | Op::CallStructuralWithScalarArguments { .. }
-                    | Op::CallMachine { .. }
-                    | Op::BoundaryCall { .. } => {
-                        assigned.extend(result.claims.iter().map(|binding| binding.claim));
+            for block_slot in 0..body.block_count() {
+                for op_index in 0..body.block_op_count(block_slot) {
+                    if let Some((_, row)) = body.slab_op_row(block_slot, op_index) {
+                        if row.result_kind != 2 {
+                            continue;
+                        }
+                        let Some(tag) = row.op_tag() else {
+                            return Err(Error::malformed("corrupt wave slab operation tag"));
+                        };
+                        if !op_tag_declares_fresh_verified_claims(tag) {
+                            continue;
+                        }
                     }
-                    Op::MoveStructuralField { source, path, .. }
-                        if path.contains(&Path::Referent)
-                            || machine.signature_structural_parameter(*source).is_some_and(
-                                |parameter| parameter.access == StructuralAccess::MutableBorrow,
-                            ) =>
-                    {
-                        assigned.extend(result.claims.iter().map(|binding| binding.claim));
+                    let operation = body.op_ref_at(block_slot, op_index)?;
+                    let Some(result) = operation.result.as_structural() else {
+                        continue;
+                    };
+                    match &operation.kind {
+                        Op::CallStructural { .. }
+                        | Op::CallStructuralWithScalarArguments { .. }
+                        | Op::CallMachine { .. }
+                        | Op::BoundaryCall { .. } => {
+                            assigned.extend(result.claims.iter().map(|binding| binding.claim));
+                        }
+                        Op::MoveStructuralField { source, path, .. }
+                            if path.contains(&Path::Referent)
+                                || machine.signature_structural_parameter(*source).is_some_and(
+                                    |parameter| parameter.access == StructuralAccess::MutableBorrow,
+                                ) =>
+                        {
+                            assigned.extend(result.claims.iter().map(|binding| binding.claim));
+                        }
+                        Op::EstablishRecord { .. } | Op::EstablishStructuralCase { .. } => {
+                            assigned.extend(
+                                result
+                                    .claims
+                                    .iter()
+                                    .filter(|binding| binding.path.is_empty())
+                                    .map(|binding| binding.claim),
+                            );
+                        }
+                        Op::CpuSupports { .. }
+                        | Op::ActivateTaskRegister { .. }
+                        | Op::PackedIntegerUnary { .. }
+                        | Op::PackedIntegerBinary { .. }
+                        | Op::PackedIntegerTernary { .. }
+                        | Op::PackedFloatUnary { .. }
+                        | Op::PackedFloatBinary { .. }
+                        | Op::PackedFloatTernary { .. }
+                        | Op::ReadTaskRegister { .. }
+                        | Op::ReloadSegmentDescriptors { .. }
+                        | Op::ReadSegmentSelector { .. }
+                        | Op::ReadScalarApplication { .. }
+                        | Op::EstablishNativeCodeLayout { .. }
+                        | Op::MachineAddress { .. }
+                        | Op::BorrowAt { .. }
+                        | Op::UpgradeMutability { .. }
+                        | Op::StorageAddress { .. }
+                        | Op::StorageAlignment { .. }
+                        | Op::FixedArrayLength { .. }
+                        | Op::GlobalDescriptorTable { .. }
+                        | Op::FxState { .. }
+                        | Op::EstablishAccessReference { .. }
+                        | Op::EstablishReference { .. }
+                        | Op::ReleaseReference { .. }
+                        | Op::EstablishScalarArray { .. }
+                        | Op::EstablishActivationClaim { .. }
+                        | Op::ReleaseActivationClaim { .. }
+                        | Op::SplitActivationClaim { .. }
+                        | Op::MergeActivationClaim { .. }
+                        | Op::EstablishStructuralArray { .. }
+                        | Op::EstablishZeroedStructural { .. }
+                        | Op::EstablishStructuralLocal { .. }
+                        | Op::EstablishPrimitiveLocal { .. }
+                        | Op::PrimitiveScalarRead { .. }
+                        | Op::StructuralByteSequenceFieldLength { .. }
+                        | Op::StructuralByteSequenceFieldByteStore { .. }
+                        | Op::WriteOnlyPrimitiveStore { .. }
+                        | Op::ByteSequenceStore { .. }
+                        | Op::StructuralByteSequenceFieldStore { .. }
+                        | Op::StructuralByteViewFieldStore { .. }
+                        | Op::StructuralByteSequenceFieldRead { .. }
+                        | Op::StructuralScalarFieldStore { .. }
+                        | Op::MoveStructuralField { .. }
+                        | Op::StoreStructuralField { .. }
+                        | Op::EstablishScalarCase { .. }
+                        | Op::StructuralCaseMembership { .. }
+                        | Op::MoveStructuralValue { .. }
+                        | Op::DecomposeStructuralValue { .. }
+                        | Op::TransformContent { .. }
+                        | Op::StructuralLeafCopy { .. }
+                        | Op::StructuralCaseLeafCopy { .. }
+                        | Op::EstablishByteSequenceConcatenation { .. }
+                        | Op::EstablishByteSequenceLiteral { .. }
+                        | Op::ByteSequenceLength { .. }
+                        | Op::ByteSequenceRead { .. }
+                        | Op::ByteSequenceWrite { .. }
+                        | Op::ByteSequenceSubslice { .. }
+                        | Op::ByteSequencePredicate { .. }
+                        | Op::ByteSequenceEqual { .. }
+                        | Op::EstablishElementView { .. }
+                        | Op::EstablishMutableElementView { .. }
+                        | Op::ElementViewLength { .. }
+                        | Op::ElementViewRead { .. }
+                        | Op::ElementViewSubslice { .. }
+                        | Op::ElementViewFixedArray { .. }
+                        | Op::ElementViewWrite { .. }
+                        | Op::EstablishTrivialAffineLocal { .. }
+                        | Op::SelectMachine { .. }
+                        | Op::Call { .. }
+                        | Op::CallUnit { .. }
+                        | Op::CallStructuralScalar { .. }
+                        | Op::PortWrite { .. }
+                        | Op::RegisterAccess { .. }
+                        | Op::IntegerConstant { .. }
+                        | Op::BooleanConstant { .. }
+                        | Op::IeeeFloatConstant { .. }
+                        | Op::FloatResultPolicy { .. }
+                        | Op::IeeeFloatCompare { .. }
+                        | Op::ScalarRepresentationView { .. }
+                        | Op::NearestIeeeFloatFusedMultiplyAdd { .. }
+                        | Op::ScalarStructuralField { .. }
+                        | Op::BooleanNot { .. }
+                        | Op::BooleanEqual { .. }
+                        | Op::IntegerEqual { .. }
+                        | Op::IntegerLessThan { .. }
+                        | Op::IntegerLessOrEqual { .. }
+                        | Op::IntegerBitwiseNot { .. }
+                        | Op::IntegerBitOp { .. }
+                        | Op::IntegerWiden { .. }
+                        | Op::IntegerExactCast { .. }
+                        | Op::IntegerBitwiseAnd { .. }
+                        | Op::IntegerBitwiseOr { .. }
+                        | Op::IntegerBitwiseXor { .. }
+                        | Op::WrappingIntegerShiftLeft { .. }
+                        | Op::WrappingIntegerShiftRight { .. }
+                        | Op::ExactIntegerShiftLeft { .. }
+                        | Op::ExactIntegerShiftRight { .. }
+                        | Op::ExactIntegerAdd { .. }
+                        | Op::ExactIntegerSubtract { .. }
+                        | Op::ExactIntegerMultiply { .. }
+                        | Op::ExactIntegerDivide { .. }
+                        | Op::ExactIntegerRemainder { .. }
+                        | Op::WrappingIntegerDivide { .. }
+                        | Op::WrappingIntegerRemainder { .. }
+                        | Op::SaturatingIntegerDivide { .. }
+                        | Op::SaturatingIntegerRemainder { .. }
+                        | Op::WrappingIntegerAdd { .. }
+                        | Op::SaturatingIntegerAdd { .. }
+                        | Op::WrappingIntegerSubtract { .. }
+                        | Op::SaturatingIntegerSubtract { .. }
+                        | Op::WrappingIntegerMultiply { .. }
+                        | Op::SaturatingIntegerMultiply { .. }
+                        | Op::TrappingInteger { .. }
+                        | Op::AtomicAccess { .. }
+                        | Op::AtomicFence { .. } => {}
                     }
-                    Op::EstablishRecord { .. } | Op::EstablishStructuralCase { .. } => {
-                        assigned.extend(
-                            result
-                                .claims
-                                .iter()
-                                .filter(|binding| binding.path.is_empty())
-                                .map(|binding| binding.claim),
-                        );
-                    }
-                    Op::CpuSupports { .. }
-                    | Op::ActivateTaskRegister { .. }
-                    | Op::PackedIntegerUnary { .. }
-                    | Op::PackedIntegerBinary { .. }
-                    | Op::PackedIntegerTernary { .. }
-                    | Op::PackedFloatUnary { .. }
-                    | Op::PackedFloatBinary { .. }
-                    | Op::PackedFloatTernary { .. }
-                    | Op::ReadTaskRegister { .. }
-                    | Op::ReloadSegmentDescriptors { .. }
-                    | Op::ReadSegmentSelector { .. }
-                    | Op::ReadScalarApplication { .. }
-                    | Op::EstablishNativeCodeLayout { .. }
-                    | Op::MachineAddress { .. }
-                    | Op::BorrowAt { .. }
-                    | Op::UpgradeMutability { .. }
-                    | Op::StorageAddress { .. }
-                    | Op::StorageAlignment { .. }
-                    | Op::FixedArrayLength { .. }
-                    | Op::GlobalDescriptorTable { .. }
-                    | Op::FxState { .. }
-                    | Op::EstablishAccessReference { .. }
-                    | Op::EstablishReference { .. }
-                    | Op::ReleaseReference { .. }
-                    | Op::EstablishScalarArray { .. }
-                    | Op::EstablishActivationClaim { .. }
-                    | Op::ReleaseActivationClaim { .. }
-                    | Op::SplitActivationClaim { .. }
-                    | Op::MergeActivationClaim { .. }
-                    | Op::EstablishStructuralArray { .. }
-                    | Op::EstablishZeroedStructural { .. }
-                    | Op::EstablishStructuralLocal { .. }
-                    | Op::EstablishPrimitiveLocal { .. }
-                    | Op::PrimitiveScalarRead { .. }
-                    | Op::StructuralByteSequenceFieldLength { .. }
-                    | Op::StructuralByteSequenceFieldByteStore { .. }
-                    | Op::WriteOnlyPrimitiveStore { .. }
-                    | Op::ByteSequenceStore { .. }
-                    | Op::StructuralByteSequenceFieldStore { .. }
-                    | Op::StructuralByteViewFieldStore { .. }
-                    | Op::StructuralByteSequenceFieldRead { .. }
-                    | Op::StructuralScalarFieldStore { .. }
-                    | Op::MoveStructuralField { .. }
-                    | Op::StoreStructuralField { .. }
-                    | Op::EstablishScalarCase { .. }
-                    | Op::StructuralCaseMembership { .. }
-                    | Op::MoveStructuralValue { .. }
-                    | Op::DecomposeStructuralValue { .. }
-                    | Op::TransformContent { .. }
-                    | Op::StructuralLeafCopy { .. }
-                    | Op::StructuralCaseLeafCopy { .. }
-                    | Op::EstablishByteSequenceConcatenation { .. }
-                    | Op::EstablishByteSequenceLiteral { .. }
-                    | Op::ByteSequenceLength { .. }
-                    | Op::ByteSequenceRead { .. }
-                    | Op::ByteSequenceWrite { .. }
-                    | Op::ByteSequenceSubslice { .. }
-                    | Op::ByteSequencePredicate { .. }
-                    | Op::ByteSequenceEqual { .. }
-                    | Op::EstablishElementView { .. }
-                    | Op::EstablishMutableElementView { .. }
-                    | Op::ElementViewLength { .. }
-                    | Op::ElementViewRead { .. }
-                    | Op::ElementViewSubslice { .. }
-                    | Op::ElementViewFixedArray { .. }
-                    | Op::ElementViewWrite { .. }
-                    | Op::EstablishTrivialAffineLocal { .. }
-                    | Op::SelectMachine { .. }
-                    | Op::Call { .. }
-                    | Op::CallUnit { .. }
-                    | Op::CallStructuralScalar { .. }
-                    | Op::PortWrite { .. }
-                    | Op::RegisterAccess { .. }
-                    | Op::IntegerConstant { .. }
-                    | Op::BooleanConstant { .. }
-                    | Op::IeeeFloatConstant { .. }
-                    | Op::FloatResultPolicy { .. }
-                    | Op::IeeeFloatCompare { .. }
-                    | Op::ScalarRepresentationView { .. }
-                    | Op::NearestIeeeFloatFusedMultiplyAdd { .. }
-                    | Op::ScalarStructuralField { .. }
-                    | Op::BooleanNot { .. }
-                    | Op::BooleanEqual { .. }
-                    | Op::IntegerEqual { .. }
-                    | Op::IntegerLessThan { .. }
-                    | Op::IntegerLessOrEqual { .. }
-                    | Op::IntegerBitwiseNot { .. }
-                    | Op::IntegerBitOp { .. }
-                    | Op::IntegerWiden { .. }
-                    | Op::IntegerExactCast { .. }
-                    | Op::IntegerBitwiseAnd { .. }
-                    | Op::IntegerBitwiseOr { .. }
-                    | Op::IntegerBitwiseXor { .. }
-                    | Op::WrappingIntegerShiftLeft { .. }
-                    | Op::WrappingIntegerShiftRight { .. }
-                    | Op::ExactIntegerShiftLeft { .. }
-                    | Op::ExactIntegerShiftRight { .. }
-                    | Op::ExactIntegerAdd { .. }
-                    | Op::ExactIntegerSubtract { .. }
-                    | Op::ExactIntegerMultiply { .. }
-                    | Op::ExactIntegerDivide { .. }
-                    | Op::ExactIntegerRemainder { .. }
-                    | Op::WrappingIntegerDivide { .. }
-                    | Op::WrappingIntegerRemainder { .. }
-                    | Op::SaturatingIntegerDivide { .. }
-                    | Op::SaturatingIntegerRemainder { .. }
-                    | Op::WrappingIntegerAdd { .. }
-                    | Op::SaturatingIntegerAdd { .. }
-                    | Op::WrappingIntegerSubtract { .. }
-                    | Op::SaturatingIntegerSubtract { .. }
-                    | Op::WrappingIntegerMultiply { .. }
-                    | Op::SaturatingIntegerMultiply { .. }
-                    | Op::TrappingInteger { .. }
-                    | Op::AtomicAccess { .. }
-                    | Op::AtomicFence { .. } => {}
                 }
             }
             if loan_completions
@@ -508,14 +588,13 @@ impl<'shared, 'types> Flow<'shared, 'types> {
             state.put(claim)?;
         }
         let operation_results = BindingTable::default();
-        let mut returned_claims =
-            BindingTable::from_keys(machine.blocks.iter().filter_map(|block| {
-                if let Terminator::ReturnStructural { edge, .. } = &block.terminator {
-                    Some(*edge)
-                } else {
-                    None
-                }
-            }));
+        let mut return_edges = Vec::new();
+        for block_slot in 0..body.block_count() {
+            if let Some(edge) = return_structural_edge(body, block_slot)? {
+                return_edges.push(edge);
+            }
+        }
+        let mut returned_claims = BindingTable::from_keys(return_edges);
         returned_claims.sort_unique("claim returns repeat an edge")?;
         let mut disposable_type_parameters = Vec::new();
         let is_disposable_param =
@@ -527,8 +606,8 @@ impl<'shared, 'types> Flow<'shared, 'types> {
                 disposable_type_parameters.push(formal.place);
             }
         }
-        for block in &machine.blocks {
-            for formal in &block.structural_parameters {
+        for block_slot in 0..body.block_count() {
+            for formal in body.block_structural_parameters(block_slot) {
                 if formal.access == StructuralAccess::Owned
                     && is_disposable_param(formal.structural_type)
                 {
@@ -536,11 +615,13 @@ impl<'shared, 'types> Flow<'shared, 'types> {
                 }
             }
         }
-        for operation in machine.operations() {
-            if let Some(result) = operation.result.as_structural()
-                && is_disposable_param(result.structural_type)
-            {
-                disposable_type_parameters.push(result.place);
+        for block_slot in 0..body.block_count() {
+            for op_index in 0..body.block_op_count(block_slot) {
+                if let Some(result) = body.op_structural_result_at(block_slot, op_index)
+                    && is_disposable_param(result.structural_type)
+                {
+                    disposable_type_parameters.push(result.place);
+                }
             }
         }
         sort_dedup_if_needed(&mut disposable_type_parameters);

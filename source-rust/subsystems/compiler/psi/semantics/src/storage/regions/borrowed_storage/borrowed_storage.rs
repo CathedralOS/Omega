@@ -30,11 +30,15 @@ mod projection_composition;
 mod write_frames;
 pub use write_frames::{
     DirectWriteFrameDependency, DirectWriteFrameRequest, ForwardedWriteFrameSite, WriteFrameError,
-    bottom_up_slot_waves, direct_write_frame_dependencies, inferred_published_write_frames,
-    inferred_published_write_frames_for_in, inferred_published_write_frames_in,
-    inferred_write_frames, portable_write_frame, portable_write_frame_dependency,
-    portable_write_path, validate_write_frames, validate_write_frames_for_machines_with_analyses,
-    validate_write_frames_with_analyses,
+    bottom_up_slot_waves, bottom_up_slot_waves_slab, direct_write_frame_dependencies,
+    direct_write_frame_dependencies_slab, inferred_published_write_frames,
+    inferred_published_write_frames_for_in, inferred_published_write_frames_for_in_slab,
+    inferred_published_write_frames_in, inferred_published_write_frames_in_slab,
+    inferred_published_write_frames_slab, inferred_write_frames, inferred_write_frames_slab,
+    portable_write_frame, portable_write_frame_dependency, portable_write_path,
+    validate_write_frames, validate_write_frames_for_machines_with_analyses,
+    validate_write_frames_for_machines_with_analyses_slab, validate_write_frames_slab,
+    validate_write_frames_with_analyses, validate_write_frames_with_analyses_slab,
 };
 
 use semantic_vocabulary::{BlockId, PlaceId, StructuralTypeId, ValueId};
@@ -852,6 +856,44 @@ pub fn precise_call_write_regions(
     operation: &terminal_psi::Operation,
     analysis: &mut crate::descriptors::dataflow::DescriptorAnalysis<'_>,
 ) -> Result<Option<Vec<CallWriteRegion>>, String> {
+    precise_call_write_regions_with_body_check(module, caller, operation, analysis, |callee| {
+        !callee.blocks.is_empty()
+    })
+}
+
+/// Slab-backed twin of [`precise_call_write_regions`] checking callee body
+/// presence from `(slab, spans)` instead of `callee.blocks`.
+pub fn precise_call_write_regions_slab(
+    module: &terminal_psi::TerminalModule,
+    caller: &terminal_psi::TerminalMachine,
+    operation: &terminal_psi::Operation,
+    _slab: &terminal_psi::machines::body_slab::WaveBodySlab,
+    spans: &[terminal_psi::machines::body_slab::MachineBodySpan],
+    analysis: &mut crate::descriptors::dataflow::DescriptorAnalysis<'_>,
+) -> Result<Option<Vec<CallWriteRegion>>, String> {
+    precise_call_write_regions_with_body_check(module, caller, operation, analysis, |callee| {
+        usize::try_from(callee.id.get().wrapping_sub(1))
+            .ok()
+            .and_then(|slot| {
+                module
+                    .machines
+                    .get(slot)
+                    .filter(|machine| machine.id == callee.id)
+                    .map(|_| slot)
+            })
+            .or_else(|| module.machine_position(callee.id))
+            .and_then(|slot| spans.get(slot))
+            .is_some_and(|span| span.blocks_len != 0)
+    })
+}
+
+fn precise_call_write_regions_with_body_check(
+    module: &terminal_psi::TerminalModule,
+    caller: &terminal_psi::TerminalMachine,
+    operation: &terminal_psi::Operation,
+    analysis: &mut crate::descriptors::dataflow::DescriptorAnalysis<'_>,
+    callee_has_body: impl Fn(&terminal_psi::TerminalMachine) -> bool,
+) -> Result<Option<Vec<CallWriteRegion>>, String> {
     use crate::descriptors::dataflow::StorageWriteTarget;
     use crate::descriptors::descriptor_lifetimes::DescriptorPathSegment;
     use semantic_vocabulary::CanonicalStructuralPathSegment;
@@ -881,7 +923,7 @@ pub fn precise_call_write_regions(
         .published_writes
         .as_ref()
         .is_some_and(|value| !Vec::is_empty(value))
-        || callee.blocks.is_empty()
+        || !callee_has_body(callee)
         || !published_writes_may_reach_sum(analysis.type_index(), callee)
     {
         return call_write_regions_indexed(module, caller, operation, analysis.type_index());

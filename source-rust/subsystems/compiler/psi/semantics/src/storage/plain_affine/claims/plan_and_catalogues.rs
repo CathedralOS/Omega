@@ -652,8 +652,9 @@ fn publish_claims(
 
 /// A normal call can replace the contents of an exclusive argument. Bind the
 /// possible new claims to the exact region of the caller that it borrowed.
-pub(super) fn prepare_loan_completions(
+pub(super) fn prepare_loan_completions_body(
     machine: &TerminalMachine,
+    body: super::super::body_view::BodyView<'_>,
     types: &crate::descriptor_lifetimes::StructuralTypeIndex<'_>,
     catalogue: &mut CatalogueLedger<'_, '_>,
     mode: Mode,
@@ -661,47 +662,51 @@ pub(super) fn prepare_loan_completions(
     published: &[&terminal_psi::LoanCompletion],
 ) -> Result<Vec<terminal_psi::LoanCompletion>, Error> {
     let mut requests = Vec::new();
-    for operation in machine.operations() {
-        for argument in terminal_psi::call_structural_arguments(&operation.kind) {
-            if argument.access != StructuralAccess::MutableBorrow
-                || machine
-                    .structural_parameter(argument.place)
-                    .is_some_and(|parameter| parameter.access != StructuralAccess::Owned)
-            {
-                continue;
+    for block_slot in 0..body.block_count() {
+        for op_index in 0..body.block_op_count(block_slot) {
+            let op_id = body.op_id_at(block_slot, op_index);
+            for argument in body.op_call_arguments_at(block_slot, op_index) {
+                if argument.access != StructuralAccess::MutableBorrow
+                    || body
+                        .structural_parameter(machine, argument.place)
+                        .is_some_and(|parameter| parameter.access != StructuralAccess::Owned)
+                {
+                    continue;
+                }
+                let root =
+                    machine
+                        .structural_place_type(argument.place)
+                        .ok_or(Error::malformed(
+                            "exclusive call argument has no storage type",
+                        ))?;
+                if !crate::projection_stays_in_inline_storage(types, root, &argument.path) {
+                    continue;
+                }
+                let Some(subject) = crate::runtime_structural_path_tip(types, root, &argument.path)
+                else {
+                    continue;
+                };
+                let children = catalogue.paths(subject.id)?;
+                if children.is_empty() {
+                    continue;
+                }
+                let paths = children
+                    .iter()
+                    .map(|child| {
+                        let mut path = Vec::with_capacity(argument.path.len() + child.len());
+                        path.extend_from_slice(&argument.path);
+                        path.extend_from_slice(child);
+                        path
+                    })
+                    .collect::<Vec<_>>();
+                requests.push((
+                    op_id,
+                    argument.place,
+                    argument.path.clone(),
+                    subject.multiplicity,
+                    paths,
+                ));
             }
-            let root = machine
-                .structural_place_type(argument.place)
-                .ok_or(Error::malformed(
-                    "exclusive call argument has no storage type",
-                ))?;
-            if !crate::projection_stays_in_inline_storage(types, root, &argument.path) {
-                continue;
-            }
-            let Some(subject) = crate::runtime_structural_path_tip(types, root, &argument.path)
-            else {
-                continue;
-            };
-            let children = catalogue.paths(subject.id)?;
-            if children.is_empty() {
-                continue;
-            }
-            let paths = children
-                .iter()
-                .map(|child| {
-                    let mut path = Vec::with_capacity(argument.path.len() + child.len());
-                    path.extend_from_slice(&argument.path);
-                    path.extend_from_slice(child);
-                    path
-                })
-                .collect::<Vec<_>>();
-            requests.push((
-                operation.id,
-                argument.place,
-                argument.path.clone(),
-                subject.multiplicity,
-                paths,
-            ));
         }
     }
     if requests.len() > 1

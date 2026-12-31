@@ -1,8 +1,10 @@
 // Computes and propagates call fences deciding which callees and boundary
 // requirements may run while an owned value is moved out of borrowed storage.
 
+use super::body_view::{BodyView, ModuleBodies, OpExternalReachTag, op_tag_external_reach};
 use semantic_vocabulary::{BoundaryMachineId, MachineId, ScalarType};
 use std::sync::OnceLock;
+use terminal_psi::machines::body_slab::{MachineBodySpan, TermTag, WaveBodySlab};
 use terminal_psi::{
     BoundaryMachineDeclaration, ExternalReach, OperationKind, StructuralFieldType,
     StructuralTypeDeclaration, StructuralTypeShape, TerminalAffineCleanupAction, TerminalMachine,
@@ -100,6 +102,7 @@ fn reach(reach: Option<ExternalReach>) -> Reach {
 /// every walk over that module.
 pub(crate) struct CallFences<'m> {
     module: &'m TerminalModule,
+    bodies: ModuleBodies<'m>,
     tables: OnceLock<Tables>,
 }
 
@@ -126,6 +129,19 @@ impl<'m> CallFences<'m> {
     pub(crate) const fn new(module: &'m TerminalModule) -> Self {
         Self {
             module,
+            bodies: ModuleBodies::Blocks,
+            tables: OnceLock::new(),
+        }
+    }
+
+    pub(crate) const fn new_slab(
+        module: &'m TerminalModule,
+        slab: &'m WaveBodySlab,
+        spans: &'m [MachineBodySpan],
+    ) -> Self {
+        Self {
+            module,
+            bodies: ModuleBodies::Slab { slab, spans },
             tables: OnceLock::new(),
         }
     }
@@ -145,17 +161,31 @@ impl<'m> CallFences<'m> {
         carried: ReusableCallFences,
         mutated_slots: &[usize],
     ) -> Self {
+        Self::from_reusable_bodies(module, ModuleBodies::Blocks, carried, mutated_slots)
+    }
+
+    fn from_reusable_bodies(
+        module: &'m TerminalModule,
+        bodies: ModuleBodies<'m>,
+        carried: ReusableCallFences,
+        mutated_slots: &[usize],
+    ) -> Self {
+        let fresh = || Self {
+            module,
+            bodies,
+            tables: OnceLock::new(),
+        };
         let Some(tables) = carried.tables else {
-            return Self::new(module);
+            return fresh();
         };
         if tables.summaries.len() != module.machines.len() {
-            return Self::new(module);
+            return fresh();
         }
         let unchanged = mutated_slots.iter().all(|&slot| {
             let Some(machine) = module.machines.get(slot) else {
                 return false;
             };
-            let current = machine_summary(module, slot, machine, &tables.boundaries);
+            let current = machine_summary(module, bodies, slot, machine, &tables.boundaries);
             let prev = &tables.summaries[slot];
             current.local_fence == prev.local_fence && current.callees == prev.callees
         });
@@ -164,17 +194,18 @@ impl<'m> CallFences<'m> {
             let _ = cell.set(tables);
             Self {
                 module,
+                bodies,
                 tables: cell,
             }
         } else {
-            Self::new(module)
+            fresh()
         }
     }
 
     fn tables(&self) -> &Tables {
         self.tables.get_or_init(|| {
             let boundaries = boundary_fences(self.module);
-            let (machines, summaries) = machine_fences(self.module, &boundaries);
+            let (machines, summaries) = machine_fences(self.module, self.bodies, &boundaries);
             Tables {
                 machines,
                 boundaries,
@@ -388,15 +419,22 @@ fn slot(machines: &[TerminalMachine], machine: MachineId) -> Option<usize> {
 
 fn machine_summary(
     module: &TerminalModule,
+    bodies: ModuleBodies<'_>,
     caller: usize,
     machine: &TerminalMachine,
     boundaries: &[(BoundaryMachineId, Option<CallFence>)],
 ) -> MachineSummary {
     let machines = &module.machines;
     let contract = &machine.contract;
+    let Some(body) = bodies.for_slot(module, caller) else {
+        return MachineSummary {
+            local_fence: Some(CallFence::UnknownAccess),
+            callees: Vec::new(),
+        };
+    };
     let mut fence = if slot(machines, machine.id) != Some(caller) {
         Some(CallFence::UnknownAccess)
-    } else if machine.blocks.is_empty() {
+    } else if body.is_empty() {
         bodyless(module, machine)
     } else if contract
         .declared_synchronous_entries
@@ -422,31 +460,85 @@ fn machine_summary(
             fence.get_or_insert(CallFence::UnknownAccess);
         }
     };
-    for block in &machine.blocks {
-        let reached = block
-            .operations
-            .iter()
-            .map(|operation| self::operation(&operation.kind))
-            .chain([terminator(&block.terminator)]);
-        for reach in reached {
-            match reach {
-                Reach::Plain => {}
-                Reach::Calls(callee) => call(callee, &mut fence),
-                Reach::Boundary(boundary) => {
-                    if let Some(found) = boundary_fence(boundaries, boundary) {
-                        fence.get_or_insert(found);
-                    }
+    let mut apply_reach = |reach: Reach, fence: &mut Option<CallFence>| match reach {
+        Reach::Plain => {}
+        Reach::Calls(callee) => call(callee, fence),
+        Reach::Boundary(boundary) => {
+            if let Some(found) = boundary_fence(boundaries, boundary) {
+                fence.get_or_insert(found);
+            }
+        }
+        Reach::Fenced(found) => {
+            fence.get_or_insert(found);
+        }
+    };
+    match body {
+        BodyView::Blocks(blocks) => {
+            for block in blocks {
+                for operation in &block.operations {
+                    apply_reach(self::operation(&operation.kind), &mut fence);
                 }
-                Reach::Fenced(found) => {
-                    fence.get_or_insert(found);
+                apply_reach(terminator(&block.terminator), &mut fence);
+                for (_, actions) in block.terminator.cleanup_rosters() {
+                    for action in actions {
+                        if let TerminalAffineCleanupAction::InvokeOwned(cleanup) = action {
+                            apply_reach(Reach::Calls(cleanup.cleanup_machine), &mut fence);
+                        }
+                    }
                 }
             }
         }
-        for (_, actions) in block.terminator.cleanup_rosters() {
-            for action in actions {
-                if let TerminalAffineCleanupAction::InvokeOwned(cleanup) = action {
-                    call(cleanup.cleanup_machine, &mut fence);
+        BodyView::Slab { slab, span } => {
+            for block_row in slab.blocks(span) {
+                for op_row in slab.block_ops(block_row) {
+                    let Some(tag) = op_row.op_tag() else {
+                        fence.get_or_insert(CallFence::UnknownAccess);
+                        continue;
+                    };
+                    let reach = match op_tag_external_reach(tag) {
+                        OpExternalReachTag::Plain => Reach::Plain,
+                        OpExternalReachTag::DirectMachine => match op_row.direct_callee(slab) {
+                            Some(callee) => Reach::Calls(callee),
+                            None => Reach::Fenced(CallFence::UnknownAccess),
+                        },
+                        OpExternalReachTag::Boundary => match op_row.boundary_callee(slab) {
+                            Some(boundary) => Reach::Boundary(boundary),
+                            None => Reach::Fenced(CallFence::UnknownAccess),
+                        },
+                        OpExternalReachTag::InstructionService => {
+                            Reach::Fenced(CallFence::ServiceReach)
+                        }
+                        OpExternalReachTag::ComputedCall => Reach::Fenced(CallFence::UnknownAccess),
+                    };
+                    apply_reach(reach, &mut fence);
                 }
+                let term_row = slab.terminator(block_row);
+                let Some(term_tag) = term_row.term_tag() else {
+                    fence.get_or_insert(CallFence::UnknownAccess);
+                    continue;
+                };
+                match term_tag {
+                    TermTag::InvokeNoNormal => match term_row.direct_callee(slab) {
+                        Some(callee) => apply_reach(Reach::Calls(callee), &mut fence),
+                        None => apply_reach(Reach::Fenced(CallFence::UnknownAccess), &mut fence),
+                    },
+                    TermTag::ExternalCompletion => {
+                        let decoded = term_row.decode_terminator(slab);
+                        apply_reach(terminator(&decoded), &mut fence);
+                    }
+                    TermTag::EliminateEmpty
+                    | TermTag::Jump
+                    | TermTag::Conditional
+                    | TermTag::StructuralCase
+                    | TermTag::Return
+                    | TermTag::ReturnUnit
+                    | TermTag::ReturnStructural
+                    | TermTag::Crash
+                    | TermTag::PrivilegeExit => {}
+                }
+                term_row.visit_cleanup_callees(slab, |callee| {
+                    apply_reach(Reach::Calls(callee), &mut fence);
+                });
             }
         }
     }
@@ -466,6 +558,7 @@ fn machine_summary(
 /// CSR reverse call graph; each caller keeps the first fence that reaches it.
 fn machine_fences(
     module: &TerminalModule,
+    bodies: ModuleBodies<'_>,
     boundaries: &[(BoundaryMachineId, Option<CallFence>)],
 ) -> (Vec<Option<CallFence>>, Vec<MachineSummary>) {
     let machines = &module.machines;
@@ -476,7 +569,7 @@ fn machine_fences(
     let mut pending = Vec::new();
     let mut total_edges = 0usize;
     for (caller, machine) in machines.iter().enumerate() {
-        let summary = machine_summary(module, caller, machine, boundaries);
+        let summary = machine_summary(module, bodies, caller, machine, boundaries);
         if let Some(fence) = summary.local_fence {
             fences[caller] = Some(fence);
             pending.push(caller);

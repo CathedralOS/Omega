@@ -618,6 +618,7 @@ impl<'shared, 'types> Flow<'shared, 'types> {
         });
         Ok(())
     }
+    #[cfg(test)]
     pub fn successor(
         &mut self,
         state: &mut ClaimsState,
@@ -625,12 +626,28 @@ impl<'shared, 'types> Flow<'shared, 'types> {
         target: BlockId,
         arguments: &[StructuralArgument],
     ) -> Result<(), Error> {
-        let block = machine
-            .block(&target)
+        self.successor_body(
+            state,
+            super::super::body_view::BodyView::Blocks(&machine.blocks),
+            target,
+            arguments,
+        )
+    }
+
+    pub(in crate::storage::plain_affine) fn successor_body(
+        &mut self,
+        state: &mut ClaimsState,
+        body: super::super::body_view::BodyView<'_>,
+        target: BlockId,
+        arguments: &[StructuralArgument],
+    ) -> Result<(), Error> {
+        let block_slot = body
+            .block_slot(target)
             .ok_or_else(|| Error::malformed("claim successor block is absent"))?;
+        let parameters = body.block_structural_parameters(block_slot);
         let captured = arguments
             .iter()
-            .zip(&block.structural_parameters)
+            .zip(parameters)
             .map(|(argument, formal)| {
                 // An owned argument may lend to a borrowed destination. That
                 // attenuation preserves its owner's custody at the source.
@@ -641,7 +658,7 @@ impl<'shared, 'types> Flow<'shared, 'types> {
                 }
             })
             .collect::<Result<Vec<_>, _>>()?;
-        for (formal, claims) in block.structural_parameters.iter().zip(captured) {
+        for (formal, claims) in parameters.iter().zip(captured) {
             for mut claim in claims {
                 let binding = self
                     .plan
@@ -799,30 +816,58 @@ impl<'shared, 'types> Flow<'shared, 'types> {
         }
         Ok(())
     }
-    pub(crate) fn unreachable_block(&mut self, block: &terminal_psi::Block) {
-        for operation in &block.operations {
+    pub(in crate::storage::plain_affine) fn unreachable_block_body(
+        &mut self,
+        body: super::super::body_view::BodyView<'_>,
+        block_slot: usize,
+    ) {
+        use super::super::body_view::op_tag_is_call;
+        use terminal_psi::machines::body_slab::TermTag;
+        for op_index in 0..body.block_op_count(block_slot) {
+            let op_id = body.op_id_at(block_slot, op_index);
             if !self.fresh_results.is_empty()
-                && let Some(fresh) = self.fresh_results.get(operation.id)
+                && let Some(fresh) = self.fresh_results.get(op_id)
             {
-                self.plan
-                    .operation_results
-                    .set_or_insert(operation.id, fresh);
+                self.plan.operation_results.set_or_insert(op_id, fresh);
             }
-            if matches!(
-                operation.kind,
-                Op::Call { .. }
-                    | Op::CallUnit { .. }
-                    | Op::CallStructuralScalar { .. }
-                    | Op::CallStructural { .. }
-                    | Op::CallStructuralWithScalarArguments { .. }
-                    | Op::CallMachine { .. }
-                    | Op::BoundaryCall { .. }
-            ) {
-                self.plan
-                    .mark_unreachable(InvocationSite::Operation(operation.id));
+            let is_call = match body.slab_op_row(block_slot, op_index) {
+                Some((_, row)) => row.op_tag().is_some_and(op_tag_is_call),
+                None => body.op_ref_at(block_slot, op_index).is_ok_and(|operation| {
+                    matches!(
+                        operation.kind,
+                        Op::Call { .. }
+                            | Op::CallUnit { .. }
+                            | Op::CallStructuralScalar { .. }
+                            | Op::CallStructural { .. }
+                            | Op::CallStructuralWithScalarArguments { .. }
+                            | Op::CallMachine { .. }
+                            | Op::BoundaryCall { .. }
+                    )
+                }),
+            };
+            if is_call {
+                self.plan.mark_unreachable(InvocationSite::Operation(op_id));
             }
         }
-        match &block.terminator {
+        if let Some((slab, term_row)) = body.slab_term_row(block_slot) {
+            let is_terminal_call = matches!(
+                term_row.term_tag(),
+                Some(TermTag::InvokeNoNormal | TermTag::ExternalCompletion)
+            );
+            let mut has_owned_cleanup = false;
+            if term_row.term_tag().is_some() {
+                term_row.visit_cleanup_callees(slab, |_| {
+                    has_owned_cleanup = true;
+                });
+            }
+            if !is_terminal_call && !has_owned_cleanup {
+                return;
+            }
+        }
+        let Ok(term) = body.term_ref_at(block_slot) else {
+            return;
+        };
+        match &*term {
             Terminator::InvokeNoNormal { edge, .. } => {
                 self.plan
                     .mark_unreachable(InvocationSite::InvokeNoNormal(*edge));
@@ -841,7 +886,7 @@ impl<'shared, 'types> Flow<'shared, 'types> {
             | Terminator::Crash { .. }
             | Terminator::PrivilegeExit { .. } => {}
         }
-        for (edge, actions) in block.terminator.cleanup_rosters() {
+        for (edge, actions) in term.cleanup_rosters() {
             for (ordinal, action) in actions.iter().enumerate() {
                 if matches!(action, TerminalAffineCleanupAction::InvokeOwned(_))
                     && let Ok(action_ordinal) = u32::try_from(ordinal)

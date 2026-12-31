@@ -29,8 +29,9 @@
 // caching (`machine.rs`), and fallback double-move diagnosis
 // (`transferred_inputs.rs`). Unit tests live in `tests.rs`.
 
+mod body_view;
 mod transferred_inputs;
-pub use transferred_inputs::transferred_input_at;
+pub use transferred_inputs::{transferred_input_at, transferred_input_at_slab};
 
 mod claims;
 pub(crate) use claims::SharedClaimCatalogue;
@@ -44,10 +45,12 @@ pub(crate) use fences::{CallFences, ReusableCallFences};
 pub use index_relations::{IndexRelation, IndexRelations, IndexSelector};
 
 use arena::IdSet;
+use body_view::{BodyView, ModuleBodies};
 use semantic_vocabulary::{
     BlockId, CanonicalStructuralPathSegment as Segment, EdgeId, OperationId, PlaceId,
     StructuralTypeId,
 };
+use terminal_psi::machines::body_slab::{MachineBodySpan, WaveBodySlab};
 use terminal_psi::{
     StructuralAccess, StructuralArgument, StructuralPathSegment, StructuralStoreDisposition,
     StructuralTypeDeclaration, StructuralTypeShape, TerminalAffineCleanupAction, TerminalMachine,
@@ -59,12 +62,40 @@ pub fn plan(machine: &TerminalMachine, types: &[StructuralTypeDeclaration]) -> R
     analyze(machine, types, false, None, None, None)
 }
 
+/// Slab-backed twin of [`plan`] reading directly from `(slab, span)`.
+pub fn plan_slab(
+    machine: &TerminalMachine,
+    types: &[StructuralTypeDeclaration],
+    slab: &WaveBodySlab,
+    span: MachineBodySpan,
+) -> Result<Plan, Error> {
+    analyze_body(
+        machine,
+        BodyView::Slab { slab, span },
+        types,
+        false,
+        None,
+        None,
+        None,
+    )
+}
+
 /// `MachineAffine::plan` for one walk.
 pub fn plan_in(
     module: &terminal_psi::TerminalModule,
     identity: semantic_vocabulary::MachineId,
 ) -> Result<Plan, Error> {
     MachineAffine::new(module, identity)?.plan()
+}
+
+/// Slab-backed twin of [`plan_in`] reading directly from `(slab, spans)`.
+pub fn plan_in_slab(
+    module: &terminal_psi::TerminalModule,
+    identity: semantic_vocabulary::MachineId,
+    slab: &WaveBodySlab,
+    spans: &[MachineBodySpan],
+) -> Result<Plan, Error> {
+    MachineAffine::new_slab(module, identity, slab, spans)?.plan()
 }
 
 /// `MachineAffine::plan_reference_ends` for one walk.
@@ -76,13 +107,44 @@ pub fn plan_reference_ends(
     MachineAffine::new(module, identity)?.plan_reference_ends(candidates)
 }
 
+/// Slab-backed twin of [`plan_reference_ends`] reading directly from `(slab, spans)`.
+pub fn plan_reference_ends_slab(
+    module: &terminal_psi::TerminalModule,
+    identity: semantic_vocabulary::MachineId,
+    slab: &WaveBodySlab,
+    spans: &[MachineBodySpan],
+    candidates: &crate::reference_ends::Candidates,
+) -> Result<Plan, Error> {
+    MachineAffine::new_slab(module, identity, slab, spans)?.plan_reference_ends(candidates)
+}
+
 /// Reconstructs and verifies the canonical cleanup schedule without trusting the
 /// supplied actions, checking root/path/type identity, maximality, and order.
 pub fn verify(
     machine: &TerminalMachine,
     types: &[StructuralTypeDeclaration],
 ) -> Result<Plan, Error> {
-    verify_schedule(machine, analyze(machine, types, true, None, None, None)?)
+    let body = BodyView::Blocks(&machine.blocks);
+    verify_schedule(
+        machine,
+        body,
+        analyze_body(machine, body, types, true, None, None, None)?,
+    )
+}
+
+/// Slab-backed twin of [`verify`] reading directly from `(slab, span)`.
+pub fn verify_slab(
+    machine: &TerminalMachine,
+    types: &[StructuralTypeDeclaration],
+    slab: &WaveBodySlab,
+    span: MachineBodySpan,
+) -> Result<Plan, Error> {
+    let body = BodyView::Slab { slab, span };
+    verify_schedule(
+        machine,
+        body,
+        analyze_body(machine, body, types, true, None, None, None)?,
+    )
 }
 
 /// `MachineAffine::verify` for one walk.
@@ -93,6 +155,16 @@ pub fn verify_in(
     MachineAffine::new(module, identity)?.verify()
 }
 
+/// Slab-backed twin of [`verify_in`] reading directly from `(slab, spans)`.
+pub fn verify_in_slab(
+    module: &terminal_psi::TerminalModule,
+    identity: semantic_vocabulary::MachineId,
+    slab: &WaveBodySlab,
+    spans: &[MachineBodySpan],
+) -> Result<Plan, Error> {
+    MachineAffine::new_slab(module, identity, slab, spans)?.verify()
+}
+
 /// `MachineAffine::plan_claims` for one walk.
 pub fn plan_claims_in(
     module: &terminal_psi::TerminalModule,
@@ -101,12 +173,32 @@ pub fn plan_claims_in(
     MachineAffine::new(module, identity)?.plan_claims()
 }
 
+/// Slab-backed twin of [`plan_claims_in`] reading directly from `(slab, spans)`.
+pub fn plan_claims_in_slab(
+    module: &terminal_psi::TerminalModule,
+    identity: semantic_vocabulary::MachineId,
+    slab: &WaveBodySlab,
+    spans: &[MachineBodySpan],
+) -> Result<ClaimsPlan, Error> {
+    MachineAffine::new_slab(module, identity, slab, spans)?.plan_claims()
+}
+
 /// `MachineAffine::verify_claims` for one walk.
 pub fn verify_claims_in(
     module: &terminal_psi::TerminalModule,
     identity: semantic_vocabulary::MachineId,
 ) -> Result<ClaimsPlan, Error> {
     MachineAffine::new(module, identity)?.verify_claims()
+}
+
+/// Slab-backed twin of [`verify_claims_in`] reading directly from `(slab, spans)`.
+pub fn verify_claims_in_slab(
+    module: &terminal_psi::TerminalModule,
+    identity: semantic_vocabulary::MachineId,
+    slab: &WaveBodySlab,
+    spans: &[MachineBodySpan],
+) -> Result<ClaimsPlan, Error> {
+    MachineAffine::new_slab(module, identity, slab, spans)?.verify_claims()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -504,6 +596,8 @@ struct Analysis<'a> {
     verify_stores: bool,
     references: Option<crate::descriptor_results::DescriptorAnalysis<'a>>,
     body: Option<&'a TerminalMachine>,
+    body_view: BodyView<'a>,
+    module_bodies: ModuleBodies<'a>,
     /// Keeps captured homes allocated for live descriptors; `WorkState::regions` tracks availability.
     /// Flat table of `(raw_place, Residence)` sorted by `raw_place`.
     residences: Vec<(usize, Residence)>,
@@ -544,7 +638,9 @@ mod walk;
 #[cfg(test)]
 use liveness::live_entries;
 pub(crate) use liveness::runtime_array_region;
-pub use liveness::{BorrowedAddressLiveness, borrowed_address_liveness};
+pub use liveness::{
+    BorrowedAddressLiveness, borrowed_address_liveness, borrowed_address_liveness_slab,
+};
 use liveness::{LiveBits, index, populate_live_entries, populate_reference_backing_uses};
 pub use machine::MachineAffine;
 pub(crate) use machine::TypePermissions;
@@ -556,7 +652,7 @@ pub(crate) use permissions::{
     SharedDispositions, required_parameter_multiplicity, required_result_multiplicity,
     validate_carried_permissions,
 };
-use permissions::{analyze, prepare_disposition_sparse, validate_type_permissions};
+use permissions::{analyze, analyze_body, prepare_disposition_sparse, validate_type_permissions};
 use region_arena::{
     ArrivalHeader, ArrivalPool, EnteringTable, PLAIN_AFFINE_POOL, PlainAffineArena, RegionHandle,
     RegionPool, WorkState,
@@ -565,9 +661,9 @@ use regions::{
     affine_path_tip, canonical_affine_inline_region, classify_store, owned_qualification_region,
     vacant_region_with,
 };
+use walk::Walked;
 #[cfg(test)]
-use walk::validate_successor;
-use walk::{Walked, walk};
+use walk::{validate_successor, walk};
 
 pub(crate) fn purge_thread_local_scratch() {
     region_arena::purge_thread_local_scratch();

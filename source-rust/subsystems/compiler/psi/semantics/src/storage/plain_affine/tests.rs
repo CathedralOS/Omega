@@ -2325,6 +2325,8 @@ pub(super) fn owned_analysis<'a>(
         verify_stores: false,
         references: None,
         body: None,
+        body_view: BodyView::Blocks(&[]),
+        module_bodies: ModuleBodies::Blocks,
         residences: Vec::new(),
         position: None,
         successor: None,
@@ -4035,7 +4037,7 @@ fn cleanup_checks_every_root_before_reporting_an_edge_mismatch() {
         plan.copyable_owned_roots.insert(id(3));
         plan.cleanup
             .push((id(1), vec![RetireHome(id(2)), RetireHome(id(1))]));
-        verify_schedule(&machine, plan)
+        verify_schedule(&machine, BodyView::Blocks(&machine.blocks), plan)
     };
 
     verify_roster(&[2, 3, 1]).expect("copyable retirement does not consume a scheduled action");
@@ -5145,5 +5147,512 @@ fn bitset_work_state_matches_sparse_table_across_large_place_set_and_joins() {
             )
             .is_err(),
         "mismatched active order at join must refuse"
+    );
+}
+
+fn pack_module_into_cleared_slab(
+    module: &terminal_psi::TerminalModule,
+) -> (
+    WaveBodySlab,
+    Vec<MachineBodySpan>,
+    terminal_psi::TerminalModule,
+) {
+    let mut builder = terminal_psi::machines::body_slab::WaveBodyBuilder::new(0);
+    let spans: Vec<MachineBodySpan> = module
+        .machines
+        .iter()
+        .map(|machine| builder.push_blocks(&machine.blocks))
+        .collect();
+    let slab = builder.finish();
+    let mut cleared = module.clone();
+    for machine in &mut cleared.machines {
+        machine.blocks.clear();
+    }
+    assert!(cleared.machines.iter().all(|m| m.blocks.is_empty()));
+    (slab, spans, cleared)
+}
+
+fn pack_machine_into_cleared_slab(
+    machine: &TerminalMachine,
+) -> (WaveBodySlab, MachineBodySpan, TerminalMachine) {
+    let mut builder = terminal_psi::machines::body_slab::WaveBodyBuilder::new(0);
+    let span = builder.push_blocks(&machine.blocks);
+    let slab = builder.finish();
+    let mut cleared = machine.clone();
+    cleared.blocks.clear();
+    assert!(cleared.blocks.is_empty());
+    (slab, span, cleared)
+}
+
+fn assert_unavailable_eq(left: &Unavailable, right: &Unavailable) {
+    assert_eq!(left.site, right.site);
+    assert_eq!(left.place, right.place);
+    assert_eq!(left.reason, right.reason);
+}
+
+fn assert_plan_eq(left: &Plan, right: &Plan) {
+    assert_eq!(left.affine_roots, right.affine_roots);
+    assert_eq!(left.scheduled_roots, right.scheduled_roots);
+    assert_eq!(left.copyable_owned_roots, right.copyable_owned_roots);
+    assert_eq!(left.cleanup, right.cleanup);
+    assert_eq!(left.stores, right.stores);
+    assert_eq!(left.unavailable.len(), right.unavailable.len());
+    for (l, r) in left.unavailable.iter().zip(&right.unavailable) {
+        assert_unavailable_eq(l, r);
+    }
+    assert_eq!(left.reference_ends.len(), right.reference_ends.len());
+    for (l, r) in left.reference_ends.iter().zip(&right.reference_ends) {
+        assert_eq!(l.at, r.at);
+        assert_eq!(l.source, r.source);
+        assert_eq!(l.structural_type, r.structural_type);
+    }
+    assert_eq!(left.borrowed_header_ends, right.borrowed_header_ends);
+    assert_eq!(left.claims, right.claims);
+    assert_eq!(left.graphed_machines, right.graphed_machines);
+}
+
+fn assert_error_matches(left: &Error, right: &Error) {
+    assert_eq!(format!("{left:?}"), format!("{right:?}"));
+}
+
+#[test]
+fn slab_plan_verify_claims_and_fences_match_blocks_with_cleared_machine_blocks() {
+    use semantic_vocabulary::{ContractId, EdgeId, MachineId, OperationId};
+    use terminal_psi::{
+        Block, MachineContract, Operation, OperationKind, OperationResult,
+        RegisterTargetApplicability, TerminalModule, Terminator,
+    };
+
+    // 1. Standalone + module-backed owned relay with affine & linear transfers and claims.
+    for linear in [false, true] {
+        let types = transfer_only_types(linear);
+        let machine = returning_relay(linear);
+        let (slab, span, cleared_machine) = pack_machine_into_cleared_slab(&machine);
+
+        let expected_plan = plan(&machine, &types).expect("block plan");
+        let actual_plan = plan_slab(&cleared_machine, &types, &slab, span).expect("slab plan");
+        assert_plan_eq(&expected_plan, &actual_plan);
+
+        let expected_verify = verify(&machine, &types).expect("block verify");
+        let actual_verify =
+            verify_slab(&cleared_machine, &types, &slab, span).expect("slab verify");
+        assert_plan_eq(&expected_verify, &actual_verify);
+
+        let mut module = TerminalModule::for_entry(machine.id);
+        module.types.structural_types = types.to_vec();
+        module.machines.push(machine.clone());
+        let (mod_slab, spans, cleared_module) = pack_module_into_cleared_slab(&module);
+
+        let p_blk = plan_in(&module, machine.id).expect("plan_in");
+        let p_slb =
+            plan_in_slab(&cleared_module, machine.id, &mod_slab, &spans).expect("plan_in_slab");
+        assert_plan_eq(&p_blk, &p_slb);
+
+        let v_blk = verify_in(&module, machine.id).expect("verify_in");
+        let v_slb =
+            verify_in_slab(&cleared_module, machine.id, &mod_slab, &spans).expect("verify_in_slab");
+        assert_plan_eq(&v_blk, &v_slb);
+
+        let pc_blk = plan_claims_in(&module, machine.id).expect("plan_claims_in");
+        let pc_slb = plan_claims_in_slab(&cleared_module, machine.id, &mod_slab, &spans)
+            .expect("plan_claims_in_slab");
+        assert_eq!(pc_blk, pc_slb);
+
+        // Install published claims, verify both ways with cleared blocks.
+        let mut verified_module = module.clone();
+        pc_blk
+            .install(&mut verified_module.machines[0])
+            .expect("install claims");
+        let (ver_slab, ver_spans, cleared_verified) =
+            pack_module_into_cleared_slab(&verified_module);
+
+        let vc_blk = verify_claims_in(&verified_module, machine.id).expect("verify_claims_in");
+        let vc_slb = verify_claims_in_slab(&cleared_verified, machine.id, &ver_slab, &ver_spans)
+            .expect("verify_claims_in_slab");
+        assert_eq!(vc_blk, vc_slb);
+
+        // MachineAffine::new_slab, from_analyses_slab, and with_body_slab parity.
+        let ma_blk = MachineAffine::new(&verified_module, machine.id).unwrap();
+        let ma_slb =
+            MachineAffine::new_slab(&cleared_verified, machine.id, &ver_slab, &ver_spans).unwrap();
+        let analyses = crate::ModuleAnalyses::new(&cleared_verified).unwrap();
+        let ma_anl =
+            MachineAffine::from_analyses_slab(&analyses, machine.id, &ver_slab, &ver_spans)
+                .unwrap();
+        let ma_reb = MachineAffine::new(&cleared_verified, machine.id)
+            .unwrap()
+            .with_body_slab(&ver_slab, &ver_spans)
+            .unwrap();
+
+        assert_plan_eq(
+            &ma_blk.plan_with_claims().unwrap(),
+            &ma_slb.plan_with_claims().unwrap(),
+        );
+        assert_plan_eq(
+            &ma_blk.plan_for_publication(true).unwrap(),
+            &ma_anl.plan_for_publication(true).unwrap(),
+        );
+        let (vp_blk, vc_res_blk) = ma_blk.verify_with_claims().unwrap();
+        let (vp_slb, vc_res_slb) = ma_slb.verify_with_claims().unwrap();
+        let (vp_reb, vc_res_reb) = ma_reb.verify_with_claims().unwrap();
+        assert_plan_eq(&vp_blk, &vp_slb);
+        assert_plan_eq(&vp_blk, &vp_reb);
+        assert_eq!(vc_res_blk.unwrap(), vc_res_slb.unwrap());
+        assert_eq!(vc_res_reb.unwrap(), vc_blk);
+
+        // plan_reference_ends_slab parity with empty candidate table.
+        let candidates = crate::reference_ends::Candidates::default();
+        let re_blk = plan_reference_ends(&verified_module, machine.id, &candidates).unwrap();
+        let re_slb = plan_reference_ends_slab(
+            &cleared_verified,
+            machine.id,
+            &ver_slab,
+            &ver_spans,
+            &candidates,
+        )
+        .unwrap();
+        assert_plan_eq(&re_blk, &re_slb);
+    }
+
+    // 2. Call-fence propagation parity across caller -> callee with cleared blocks on both.
+    let mut fence_module = TerminalModule::for_entry(MachineId::new(1).unwrap());
+    let mut callee_contract = MachineContract::empty(ContractId::new(2).unwrap());
+    callee_contract.published_service_ceiling = vec![id(1)];
+    let callee = TerminalMachine {
+        assembly_target_requirement: RegisterTargetApplicability::Any,
+        assembly_verbatim: false,
+        id: MachineId::new(2).unwrap(),
+        attachment: None,
+        ranked_scc: None,
+        structural_places: Default::default(),
+        block_entry_claims: Default::default(),
+        call_formations: Default::default(),
+        loan_completions: Default::default(),
+        content_identity_reshuffles: Default::default(),
+        content_partition_compositions: Default::default(),
+        entry: id(1),
+        blocks: vec![Block::plain(
+            id(1),
+            Vec::new(),
+            Terminator::ReturnUnit {
+                edge: EdgeId::new(1).unwrap(),
+                cleanup_actions: Vec::new().into(),
+            },
+        )]
+        .into(),
+        contract: callee_contract,
+    };
+    let mut caller_block = Block::plain(
+        id(1),
+        Vec::new(),
+        Terminator::ReturnUnit {
+            edge: EdgeId::new(1).unwrap(),
+            cleanup_actions: Vec::new().into(),
+        },
+    );
+    caller_block.operations = vec![Operation::unsuspended(
+        OperationId::new(1).unwrap(),
+        OperationResult::Unit,
+        OperationKind::CallUnit {
+            callee: MachineId::new(2).unwrap(),
+            arguments: Default::default(),
+            erased_arguments: Default::default(),
+            erased_proof_arguments: Default::default(),
+            structural_arguments: Default::default(),
+            claim_transfers: Default::default(),
+            requirement_obligations: Default::default(),
+            crash_continuations: Default::default(),
+        },
+    )]
+    .into();
+    let caller = TerminalMachine {
+        assembly_target_requirement: RegisterTargetApplicability::Any,
+        assembly_verbatim: false,
+        id: MachineId::new(1).unwrap(),
+        attachment: None,
+        ranked_scc: None,
+        structural_places: Default::default(),
+        block_entry_claims: Default::default(),
+        call_formations: Default::default(),
+        loan_completions: Default::default(),
+        content_identity_reshuffles: Default::default(),
+        content_partition_compositions: Default::default(),
+        entry: id(1),
+        blocks: vec![caller_block].into(),
+        contract: MachineContract::empty(ContractId::new(1).unwrap()),
+    };
+    fence_module.machines.push(caller);
+    fence_module.machines.push(callee);
+    let (fence_slab, fence_spans, cleared_fence_mod) = pack_module_into_cleared_slab(&fence_module);
+    let fences_blk = fences::CallFences::new(&fence_module);
+    let fences_slb = fences::CallFences::new_slab(&cleared_fence_mod, &fence_slab, &fence_spans);
+    assert_eq!(
+        fences_blk.machine(MachineId::new(1).unwrap()),
+        Some(CallFence::ServiceReach)
+    );
+    assert_eq!(
+        fences_blk.machine(MachineId::new(1).unwrap()),
+        fences_slb.machine(MachineId::new(1).unwrap())
+    );
+    assert_eq!(
+        fences_blk.machine(MachineId::new(2).unwrap()),
+        fences_slb.machine(MachineId::new(2).unwrap())
+    );
+
+    // 3. Negative twin: missing span refuses cleanly (fail-closed, no panic).
+    let err = MachineAffine::new_slab(
+        &cleared_fence_mod,
+        MachineId::new(2).unwrap(),
+        &fence_slab,
+        &fence_spans[..1],
+    );
+    assert!(matches!(err, Err(Error::Malformed { .. })));
+
+    // 4. Negative twin: tampered cleanup schedule refuses identically on slab with cleared blocks.
+    let types = transfer_only_types(false);
+    let mut bad_machine = returning_relay(false);
+    bad_machine.blocks[1].terminator = Terminator::ReturnUnit {
+        edge: EdgeId::new(2).unwrap(),
+        cleanup_actions: Vec::new().into(),
+    };
+    let (bad_slab, bad_span, cleared_bad) = pack_machine_into_cleared_slab(&bad_machine);
+    let blk_err = verify(&bad_machine, &types).unwrap_err();
+    let slb_err = verify_slab(&cleared_bad, &types, &bad_slab, bad_span).unwrap_err();
+    assert_error_matches(&blk_err, &slb_err);
+}
+
+#[test]
+fn slab_transferred_input_liveness_and_index_relations_match_blocks_with_cleared_machine_blocks() {
+    use semantic_vocabulary::{
+        BlockId, BooleanWidth, ContractId, EdgeId, IntegerSign, IntegerType, IntegerValue,
+        MachineId, OperationId, PlaceId, ScalarType, StructuralPlaceKind, ValueId,
+    };
+    use terminal_psi::{
+        Block, MachineContract, Operation, OperationKind, OperationResult,
+        RegisterTargetApplicability, StructuralPlaceDeclaration, SuccessorEdge, TerminalModule,
+        Terminator, ValueDeclaration,
+    };
+
+    // 1. Double-move `transferred_input_at_slab` parity with cleared `machine.blocks`.
+    let types = transfer_only_types(false);
+    let mut dbl = transferring(
+        &[id(3)],
+        &[id(3)],
+        vec![StructuralArgument::whole(id(1), StructuralAccess::Owned)],
+    );
+    dbl.structural_places.push(StructuralPlaceDeclaration {
+        id: PlaceId::new(3).unwrap(),
+        kind: StructuralPlaceKind::OperationResult {
+            producer: OperationId::new(1).unwrap(),
+            structural_type: id(3),
+        },
+    });
+    dbl.structural_places.push(StructuralPlaceDeclaration {
+        id: PlaceId::new(4).unwrap(),
+        kind: StructuralPlaceKind::OperationResult {
+            producer: OperationId::new(2).unwrap(),
+            structural_type: id(3),
+        },
+    });
+    let mk_move = |op_id: u64, dst: u64| {
+        Operation::unsuspended(
+            OperationId::new(op_id).unwrap(),
+            OperationResult::Structural(
+                terminal_psi::StructuralOperationResult {
+                    place: PlaceId::new(dst).unwrap(),
+                    structural_type: id(3),
+                    multiplicity: terminal_psi::StructuralMultiplicity::Affine,
+                    qualifications: Default::default(),
+                    projected_qualifications: Default::default(),
+                    additional_input_qualifications: Default::default(),
+                    qualification_establishments: Default::default(),
+                    claims: Default::default(),
+                }
+                .into(),
+            ),
+            OperationKind::MoveStructuralValue {
+                source: StructuralArgument::whole(id(1), StructuralAccess::Owned),
+            },
+        )
+    };
+    dbl.blocks[0].operations = vec![mk_move(1, 3), mk_move(2, 4)].into();
+    let mut module = TerminalModule::for_entry(dbl.id);
+    module.types.structural_types = types.to_vec();
+    module.machines.push(dbl.clone());
+    let (dbl_slab, dbl_span, cleared_dbl) = pack_machine_into_cleared_slab(&dbl);
+    let expected_moved = transferred_input_at(&module, &dbl, None).expect("double move detected");
+    let actual_moved = transferred_input_at_slab(&module, &cleared_dbl, &dbl_slab, dbl_span, None)
+        .expect("slab double move detected");
+    assert_unavailable_eq(&expected_moved, &actual_moved);
+    let expected_req =
+        transferred_input_at(&module, &dbl, Some(OperationId::new(2).unwrap())).unwrap();
+    let actual_req = transferred_input_at_slab(
+        &module,
+        &cleared_dbl,
+        &dbl_slab,
+        dbl_span,
+        Some(OperationId::new(2).unwrap()),
+    )
+    .unwrap();
+    assert_unavailable_eq(&expected_req, &actual_req);
+
+    // 2. `borrowed_address_liveness_slab` parity on a borrowed backedge loop with cleared blocks.
+    let backedge = borrowed_backedge(StructuralAccess::MutableBorrow);
+    let (be_slab, be_span, cleared_be) = pack_machine_into_cleared_slab(&backedge);
+    let live_blk = borrowed_address_liveness(&backedge, &types).expect("block liveness");
+    let live_slb = borrowed_address_liveness_slab(&cleared_be, &types, &be_slab, be_span)
+        .expect("slab liveness");
+    for blk_raw in 1..=2u64 {
+        for pos in 0..=2u32 {
+            let at = (BlockId::new(blk_raw).unwrap(), pos);
+            assert_eq!(
+                live_blk.is_live(PlaceId::new(2).unwrap(), at),
+                live_slb.is_live(PlaceId::new(2).unwrap(), at),
+                "mismatch at {at:?}"
+            );
+        }
+    }
+
+    // 3. `IndexRelations` slab parity (`new_slab`, `with_module_slab`, `with_arrival_obligations_slab`).
+    let u64_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+    let bool_ty = ScalarType::BooleanBits(BooleanWidth::BYTE);
+    let mut idx_contract = MachineContract::empty(ContractId::new(1).unwrap());
+    idx_contract.parameters = vec![
+        ValueDeclaration {
+            id: ValueId::new(1).unwrap(),
+            scalar_type: u64_ty,
+            qualifications: Default::default(),
+        },
+        ValueDeclaration {
+            id: ValueId::new(2).unwrap(),
+            scalar_type: u64_ty,
+            qualifications: Default::default(),
+        },
+    ];
+    let mut entry_block = Block::plain(
+        BlockId::new(1).unwrap(),
+        Vec::new(),
+        Terminator::Conditional {
+            condition: ValueId::new(4).unwrap(),
+            when_true: SuccessorEdge {
+                edge: EdgeId::new(1).unwrap(),
+                target: BlockId::new(2).unwrap(),
+                arguments: Vec::new().into(),
+                erased_arguments: Vec::new().into(),
+                erased_proof_arguments: Vec::new().into(),
+                structural_arguments: Vec::new().into(),
+                cleanup_actions: Vec::new().into(),
+            }
+            .into(),
+            when_false: SuccessorEdge {
+                edge: EdgeId::new(2).unwrap(),
+                target: BlockId::new(3).unwrap(),
+                arguments: Vec::new().into(),
+                erased_arguments: Vec::new().into(),
+                erased_proof_arguments: Vec::new().into(),
+                structural_arguments: Vec::new().into(),
+                cleanup_actions: Vec::new().into(),
+            }
+            .into(),
+        },
+    );
+    entry_block.operations = vec![
+        Operation::unsuspended(
+            OperationId::new(1).unwrap(),
+            OperationResult::Scalar(ValueDeclaration {
+                id: ValueId::new(3).unwrap(),
+                scalar_type: u64_ty,
+                qualifications: Default::default(),
+            }),
+            OperationKind::IntegerConstant {
+                value: IntegerValue::Unsigned(5),
+            },
+        ),
+        Operation::unsuspended(
+            OperationId::new(2).unwrap(),
+            OperationResult::Scalar(ValueDeclaration {
+                id: ValueId::new(4).unwrap(),
+                scalar_type: bool_ty,
+                qualifications: Default::default(),
+            }),
+            OperationKind::IntegerLessThan {
+                left: ValueId::new(1).unwrap(),
+                right: ValueId::new(2).unwrap(),
+            },
+        ),
+    ]
+    .into();
+    let idx_machine = TerminalMachine {
+        assembly_target_requirement: RegisterTargetApplicability::Any,
+        assembly_verbatim: false,
+        id: MachineId::new(1).unwrap(),
+        attachment: None,
+        ranked_scc: None,
+        structural_places: Default::default(),
+        block_entry_claims: Default::default(),
+        call_formations: Default::default(),
+        loan_completions: Default::default(),
+        content_identity_reshuffles: Default::default(),
+        content_partition_compositions: Default::default(),
+        entry: BlockId::new(1).unwrap(),
+        blocks: vec![
+            entry_block,
+            Block::plain(
+                BlockId::new(2).unwrap(),
+                Vec::new(),
+                Terminator::ReturnUnit {
+                    edge: EdgeId::new(3).unwrap(),
+                    cleanup_actions: Vec::new().into(),
+                },
+            ),
+            Block::plain(
+                BlockId::new(3).unwrap(),
+                Vec::new(),
+                Terminator::ReturnUnit {
+                    edge: EdgeId::new(4).unwrap(),
+                    cleanup_actions: Vec::new().into(),
+                },
+            ),
+        ]
+        .into(),
+        contract: idx_contract,
+    };
+    let mut idx_module = TerminalModule::for_entry(idx_machine.id);
+    idx_module.machines.push(idx_machine.clone());
+    let (idx_slab, idx_span, cleared_idx) = pack_machine_into_cleared_slab(&idx_machine);
+
+    let rel_blk = IndexRelations::new(&idx_machine);
+    let rel_slb = IndexRelations::new_slab(&cleared_idx, &idx_slab, idx_span);
+    let rel_arr_blk = IndexRelations::with_arrival_obligations(&idx_machine, &idx_module);
+    let rel_arr_slb = IndexRelations::with_arrival_obligations_slab(
+        &cleared_idx,
+        &idx_slab,
+        idx_span,
+        &idx_module,
+    );
+
+    let s1 = IndexSelector::Runtime(ValueId::new(1).unwrap());
+    let s2 = IndexSelector::Runtime(ValueId::new(2).unwrap());
+    let s3 = ValueId::new(3).unwrap();
+    for blk in [
+        BlockId::new(1).unwrap(),
+        BlockId::new(2).unwrap(),
+        BlockId::new(3).unwrap(),
+    ] {
+        assert_eq!(rel_blk.relation(blk, s1, s2), rel_slb.relation(blk, s1, s2));
+        assert_eq!(
+            rel_arr_blk.relation(blk, s1, s2),
+            rel_arr_slb.relation(blk, s1, s2)
+        );
+        assert_eq!(rel_blk.fixed_value(blk, s3), rel_slb.fixed_value(blk, s3));
+        assert_eq!(rel_blk.fixed_value(blk, s3), Some(5));
+        assert_eq!(
+            rel_blk.survives_into(ValueId::new(1).unwrap(), blk),
+            rel_slb.survives_into(ValueId::new(1).unwrap(), blk)
+        );
+    }
+    assert_eq!(
+        rel_slb.relation(BlockId::new(2).unwrap(), s1, s2),
+        IndexRelation::NotEqual
     );
 }

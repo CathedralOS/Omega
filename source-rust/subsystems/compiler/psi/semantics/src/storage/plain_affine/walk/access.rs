@@ -138,21 +138,54 @@ impl<'a> Analysis<'a> {
                 else {
                     return Err(unresolved());
                 };
-                let Some((block, at, source)) = body.blocks.iter().find_map(|block| {
-                    block
-                        .operations
-                        .iter()
-                        .enumerate()
-                        .find_map(|(at, candidate)| match &candidate.kind {
-                            terminal_psi::OperationKind::EstablishAccessReference {
-                                source,
-                                resident: None,
-                            } if origin_machine == machine && candidate.id == operation => {
-                                Some((block.id, at, source))
+                let mut found: Option<(BlockId, usize, std::borrow::Cow<'_, StructuralArgument>)> =
+                    None;
+                if origin_machine == machine {
+                    'find_access: for block_slot in 0..self.body_view.block_count() {
+                        let block_id = self.body_view.block_id_at(block_slot);
+                        for at in 0..self.body_view.block_op_count(block_slot) {
+                            match self.body_view {
+                                BodyView::Blocks(blocks) => {
+                                    let candidate = &blocks[block_slot].operations[at];
+                                    if let terminal_psi::OperationKind::EstablishAccessReference {
+                                        source,
+                                        resident: None,
+                                    } = &candidate.kind
+                                        && candidate.id == operation
+                                    {
+                                        found = Some((
+                                            block_id,
+                                            at,
+                                            std::borrow::Cow::Borrowed(source),
+                                        ));
+                                        break 'find_access;
+                                    }
+                                }
+                                BodyView::Slab { slab, span } => {
+                                    let row = &slab.block_ops(&slab.blocks(span)[block_slot])[at];
+                                    if row.op_tag()
+                                        != Some(
+                                            terminal_psi::machines::body_slab::OpTag::EstablishAccessReference,
+                                        )
+                                        || row.header(slab).id != operation
+                                    {
+                                        continue;
+                                    }
+                                    if let terminal_psi::OperationKind::EstablishAccessReference {
+                                        source,
+                                        resident: None,
+                                    } = row.decode_kind(slab)
+                                    {
+                                        found =
+                                            Some((block_id, at, std::borrow::Cow::Owned(source)));
+                                        break 'find_access;
+                                    }
+                                }
                             }
-                            _ => None,
-                        })
-                }) else {
+                        }
+                    }
+                }
+                let Some((block, at, source)) = found else {
                     // Resident extents name remote storage, never local fields or vacancies.
                     if restoring_reference.is_some() {
                         continue;
@@ -256,6 +289,7 @@ impl<'a> Analysis<'a> {
     pub(super) fn relation_fn<'b>(
         index_relations: &'b mut Option<IndexRelations>,
         body: Option<&'b TerminalMachine>,
+        body_view: BodyView<'b>,
         module: Option<&'b terminal_psi::TerminalModule>,
         block: Option<BlockId>,
     ) -> impl FnMut(IndexSelector, IndexSelector) -> IndexRelation + 'b {
@@ -275,8 +309,8 @@ impl<'a> Analysis<'a> {
             let (Some(body), Some(block)) = (body, block) else {
                 return IndexRelation::Unknown;
             };
-            let relations =
-                index_relations.get_or_insert_with(|| IndexRelations::with_module(body, module));
+            let relations = index_relations
+                .get_or_insert_with(|| IndexRelations::with_module_body(body, body_view, module));
             relations.relation(block, left, right)
         }
     }
@@ -359,7 +393,13 @@ impl<'a> Analysis<'a> {
             .find(root_type)
             .ok_or(Error::malformed("nominal projection has no root type"))?;
         let block = self.position.map(|(block, _)| block);
-        let mut rel = Self::relation_fn(&mut self.index_relations, self.body, self.module, block);
+        let mut rel = Self::relation_fn(
+            &mut self.index_relations,
+            self.body,
+            self.body_view,
+            self.module,
+            block,
+        );
         while !path.is_empty() {
             if declaration.nominal_cleanup.is_some()
                 && !(region.is_some() && self.regions.mode(region) == Mode::Components)
@@ -535,6 +575,7 @@ impl<'a> Analysis<'a> {
         let mut relation = Self::relation_fn(
             &mut self.index_relations,
             self.body,
+            self.body_view,
             self.module,
             self.position.map(|(block, _)| block),
         );
@@ -625,8 +666,13 @@ impl<'a> Analysis<'a> {
             let block = self.position.map(|(block, _)| block);
             let region = state.regions[index(argument.place.get())?];
             let partitioned = if region.is_some() {
-                let mut rel =
-                    Self::relation_fn(&mut self.index_relations, self.body, self.module, block);
+                let mut rel = Self::relation_fn(
+                    &mut self.index_relations,
+                    self.body,
+                    self.body_view,
+                    self.module,
+                    block,
+                );
                 self.regions
                     .contains_partition_with(region, &path, &mut rel)
             } else {
@@ -691,9 +737,9 @@ impl<'a> Analysis<'a> {
         {
             return std::borrow::Cow::Borrowed(path);
         }
-        let relations = self
-            .index_relations
-            .get_or_insert_with(|| IndexRelations::with_module(body, self.module));
+        let relations = self.index_relations.get_or_insert_with(|| {
+            IndexRelations::with_module_body(body, self.body_view, self.module)
+        });
         std::borrow::Cow::Owned(
             path.iter()
                 .map(|segment| match segment {
@@ -715,7 +761,13 @@ impl<'a> Analysis<'a> {
     ) -> Result<(), Error> {
         let resolved = self.resolve_affine_indices(path);
         let block = self.position.map(|(block, _)| block);
-        let mut rel = Self::relation_fn(&mut self.index_relations, self.body, self.module, block);
+        let mut rel = Self::relation_fn(
+            &mut self.index_relations,
+            self.body,
+            self.body_view,
+            self.module,
+            block,
+        );
         let raw = index(place.get())?;
         let region = *state
             .regions

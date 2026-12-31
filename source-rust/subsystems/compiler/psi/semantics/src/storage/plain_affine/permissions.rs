@@ -56,27 +56,42 @@ pub(crate) fn validate_carried_permissions(
         StructuralAccess,
     )>,
 ) -> Result<(), &'static str> {
+    validate_carried_permissions_body(BodyView::Blocks(&machine.blocks), carried, source_contract)
+}
+
+pub(super) fn validate_carried_permissions_body(
+    body: BodyView<'_>,
+    carried: &[PlaceId],
+    source_contract: impl Fn(
+        PlaceId,
+    ) -> Option<(
+        StructuralTypeId,
+        terminal_psi::StructuralMultiplicity,
+        StructuralAccess,
+    )>,
+) -> Result<(), &'static str> {
     if carried.is_empty() {
         return Ok(());
     }
     if carried.windows(2).any(|pair| pair[0] >= pair[1]) {
         return Err("carried permission bindings are not strictly ordered");
     }
-    for block in &machine.blocks {
-        for (_, target, arguments) in block.terminator.successor_edge_transfers() {
-            let target = machine
-                .blocks
-                .binary_search_by_key(&target, |block| block.id)
-                .ok()
-                .map(|index| &machine.blocks[index])
+    for block_slot in 0..body.block_count() {
+        let term = body
+            .term_ref_at(block_slot)
+            .map_err(|_| "corrupt wave slab terminator tag")?;
+        for (_, target, arguments) in term.successor_edge_transfers() {
+            let target_slot = body
+                .block_at_binary_search(target)
                 .ok_or("a structural successor names an absent block")?;
-            if arguments.len() != target.structural_parameters.len() {
+            let target_params = body.block_structural_parameters(target_slot);
+            if arguments.len() != target_params.len() {
                 return Err("a structural successor has no complete argument roster");
             }
-            if target.structural_parameters.is_empty() {
+            if target_params.is_empty() {
                 continue;
             }
-            for (argument, parameter) in arguments.iter().zip(&target.structural_parameters) {
+            for (argument, parameter) in arguments.iter().zip(target_params) {
                 if carried.binary_search(&parameter.place).is_err() {
                     continue;
                 }
@@ -657,13 +672,38 @@ pub(super) fn analyze(
     reference_candidates: Option<&crate::reference_ends::Candidates>,
     claim_mode: Option<claims::Mode>,
 ) -> Result<Plan, Error> {
-    walk(
+    let body = walks.map_or(BodyView::Blocks(&machine.blocks), |walks| walks.body);
+    analyze_body(
         machine,
+        body,
         types,
         bound_output,
         walks,
         reference_candidates,
         claim_mode,
+    )
+}
+
+pub(super) fn analyze_body(
+    machine: &TerminalMachine,
+    body: BodyView<'_>,
+    types: &[StructuralTypeDeclaration],
+    bound_output: bool,
+    walks: Option<&MachineAffine<'_>>,
+    reference_candidates: Option<&crate::reference_ends::Candidates>,
+    claim_mode: Option<claims::Mode>,
+) -> Result<Plan, Error> {
+    let module_bodies = walks.map_or(ModuleBodies::Blocks, |walks| walks.module_bodies);
+    walk::walk_with_publication_body(
+        machine,
+        body,
+        module_bodies,
+        types,
+        bound_output,
+        walks,
+        reference_candidates,
+        claim_mode,
+        false,
     )
     .map(|walked| walked.plan)
 }

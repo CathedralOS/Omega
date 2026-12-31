@@ -175,6 +175,7 @@ impl<'a> Analysis<'a> {
         };
         if let Some(flow) = &mut self.claim_flow {
             let body = self.body;
+            let body_view = self.body_view;
             let module = self.module;
             let block = self.position.map(|(block, _)| block);
             let index_relations = &mut self.index_relations;
@@ -189,8 +190,9 @@ impl<'a> Analysis<'a> {
                     let (Some(body), Some(block)) = (body, block) else {
                         return None;
                     };
-                    let relations = index_relations
-                        .get_or_insert_with(|| IndexRelations::with_module(body, module));
+                    let relations = index_relations.get_or_insert_with(|| {
+                        IndexRelations::with_module_body(body, body_view, module)
+                    });
                     relations.fixed_value(block, selector)
                 },
             )?;
@@ -223,8 +225,12 @@ impl<'a> Analysis<'a> {
             && let Some((block, position)) = self.position
             && self
                 .body
-                .and_then(|body| {
-                    body.direct_partial_initializer(block, usize::try_from(position).ok()?, value)
+                .and_then(|_| {
+                    self.body_view.direct_partial_initializer(
+                        block,
+                        usize::try_from(position).ok()?,
+                        value,
+                    )
                 })
                 .is_some()
         {
@@ -393,6 +399,7 @@ impl<'a> Analysis<'a> {
                         let mut rel = Self::relation_fn(
                             &mut self.index_relations,
                             self.body,
+                            self.body_view,
                             self.module,
                             block,
                         );
@@ -642,6 +649,7 @@ impl<'a> Analysis<'a> {
                         let mut rel = Self::relation_fn(
                             &mut self.index_relations,
                             self.body,
+                            self.body_view,
                             self.module,
                             block,
                         );

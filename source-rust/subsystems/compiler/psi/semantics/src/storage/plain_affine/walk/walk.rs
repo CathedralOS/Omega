@@ -80,6 +80,7 @@ fn whole_memberships_allow_restoration(
     })
 }
 
+#[cfg(test)]
 pub(super) fn walk(
     machine: &TerminalMachine,
     types: &[StructuralTypeDeclaration],
@@ -101,6 +102,33 @@ pub(super) fn walk(
 
 pub(super) fn walk_with_publication(
     machine: &TerminalMachine,
+    types: &[StructuralTypeDeclaration],
+    bound_output: bool,
+    walks: Option<&MachineAffine<'_>>,
+    reference_candidates: Option<&crate::reference_ends::Candidates>,
+    claim_mode: Option<claims::Mode>,
+    warm_write_frame: bool,
+) -> Result<Walked, Error> {
+    let body = walks.map_or(BodyView::Blocks(&machine.blocks), |walks| walks.body);
+    let module_bodies = walks.map_or(ModuleBodies::Blocks, |walks| walks.module_bodies);
+    walk_with_publication_body(
+        machine,
+        body,
+        module_bodies,
+        types,
+        bound_output,
+        walks,
+        reference_candidates,
+        claim_mode,
+        warm_write_frame,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn walk_with_publication_body(
+    machine: &TerminalMachine,
+    body: BodyView<'_>,
+    module_bodies: ModuleBodies<'_>,
     types: &[StructuralTypeDeclaration],
     bound_output: bool,
     walks: Option<&MachineAffine<'_>>,
@@ -153,7 +181,7 @@ pub(super) fn walk_with_publication(
             }
             Ok(walked)
         };
-    if machine.blocks.is_empty() && claim_mode.is_none() {
+    if body.is_empty() && claim_mode.is_none() {
         return finish(
             Walked {
                 plan: Plan::default(),
@@ -188,15 +216,16 @@ pub(super) fn walk_with_publication(
     };
     use terminal_psi::TerminalMachineResult;
     // Requirements have no body to walk, but still need their signature claim rows checked.
-    if machine.blocks.is_empty() {
+    if body.is_empty() {
         let claims = claim_mode
             .map(|mode| {
                 let shared_catalogue = match walks {
                     Some(walks) => walks.claim_catalogue()?,
                     None => None,
                 };
-                let (flow, _) = claims::Flow::new_indexed_with_shared(
+                let (flow, _) = claims::Flow::new_indexed_with_shared_body(
                     machine,
+                    body,
                     type_index,
                     shared_catalogue,
                     mode,
@@ -285,10 +314,11 @@ pub(super) fn walk_with_publication(
     // Block parameters can keep a producer's stricter multiplicity (e.g. an affine shared
     // reference while it owns its loan); every arrival must pass it whole
     // (`validate_carried_permissions`).
+    let block_count = body.block_count();
     for parameter in machine
         .structural_parameters
         .iter()
-        .chain(machine.block_structural_parameters())
+        .chain((0..block_count).flat_map(|slot| body.block_structural_parameters(slot).iter()))
     {
         if parameter.access != StructuralAccess::Owned
             || parameter.multiplicity == terminal_psi::StructuralMultiplicity::Linear
@@ -354,12 +384,21 @@ pub(super) fn walk_with_publication(
     // Include copyable storage in the region walk when explicitly released,
     // and track explicit retirements per edge since a copyable home may exist on only one branch.
     let mut has_eliminate_empty = false;
-    for block in &machine.blocks {
-        has_eliminate_empty |= matches!(
-            block.terminator,
-            terminal_psi::Terminator::EliminateEmpty { .. }
-        );
-        for (edge, actions) in block.terminator.cleanup_rosters() {
+    for block_slot in 0..block_count {
+        if let Some((_, term_row)) = body.slab_term_row(block_slot) {
+            let Some(zero_cleanup) = body_view::term_row_has_zero_cleanup(term_row) else {
+                return Err(Error::malformed("corrupt wave slab terminator tag"));
+            };
+            let is_elim = term_row.term_tag()
+                == Some(terminal_psi::machines::body_slab::TermTag::EliminateEmpty);
+            has_eliminate_empty |= is_elim;
+            if zero_cleanup {
+                continue;
+            }
+        }
+        let term = body.term_ref_at(block_slot)?;
+        has_eliminate_empty |= matches!(*term, terminal_psi::Terminator::EliminateEmpty { .. });
+        for (edge, actions) in term.cleanup_rosters() {
             for action in actions {
                 if let terminal_psi::TerminalAffineCleanupAction::RetireHome(place) = action {
                     let slot = index(place.get())?;
@@ -386,123 +425,145 @@ pub(super) fn walk_with_publication(
     let mut placed_transfers = false;
     let mut has_referent_field_move = false;
     let mut decomposes = false;
-    for operation in machine.operations() {
-        if !placed_transfers
-            && let Some(module) = module
-            && placed::needs_custody(module, operation)
-        {
-            placed_transfers = true;
-        }
-        if let terminal_psi::OperationKind::ReleaseReference { source, .. } = operation.kind
-            && let Ok(slot) = index(source.get())
-            && slot < place_count
-        {
-            descriptor_releases.mark(slot as u32);
-        }
-        if !has_partial_construction
-            && let terminal_psi::OperationKind::EstablishRecord { fields }
-            | terminal_psi::OperationKind::EstablishStructuralCase { fields, .. } =
-                &operation.kind
-        {
-            has_partial_construction = fields
-                .iter()
-                .any(|field| field.value == terminal_psi::RecordFieldValue::Uninitialized);
-        }
-        if let terminal_psi::OperationKind::MoveStructuralField { path, .. } = &operation.kind {
-            has_borrowed_windows = true;
-            if !has_referent_field_move && path.contains(&StructuralPathSegment::Referent) {
-                has_referent_field_move = true;
+    for block_slot in 0..block_count {
+        for op_index in 0..body.block_op_count(block_slot) {
+            if let Some((_, row)) = body.slab_op_row(block_slot, op_index) {
+                let Some(tag) = row.op_tag() else {
+                    return Err(Error::malformed("corrupt wave slab operation tag"));
+                };
+                if row.result_kind != 2
+                    && !body_view::op_tag_needs_prescan_without_structural_result(tag)
+                {
+                    continue;
+                }
             }
-        }
-        decomposes |= matches!(
-            operation.kind,
-            terminal_psi::OperationKind::DecomposeStructuralValue { .. }
-        );
-        if let Some(result) = operation.result.as_structural() {
-            if matches!(
-                operation.kind,
-                terminal_psi::OperationKind::EstablishStructuralLocal {}
-            ) && let Ok(slot) = index(result.place.get())
+            let operation = body.op_ref_at(block_slot, op_index)?;
+            if !placed_transfers
+                && let Some(module) = module
+                && placed::needs_custody(module, &operation)
+            {
+                placed_transfers = true;
+            }
+            if let terminal_psi::OperationKind::ReleaseReference { source, .. } = operation.kind
+                && let Ok(slot) = index(source.get())
                 && slot < place_count
             {
-                local_homes.mark(slot as u32);
+                descriptor_releases.mark(slot as u32);
             }
-            if !result.qualifications.is_empty()
-                || !result.additional_input_qualifications.is_empty()
-                || !result.qualification_establishments.is_empty()
+            if !has_partial_construction
+                && let terminal_psi::OperationKind::EstablishRecord { fields }
+                | terminal_psi::OperationKind::EstablishStructuralCase { fields, .. } =
+                    &operation.kind
             {
-                protect(result.place, None)?;
-            } else {
-                for row in &result.projected_qualifications {
-                    if let Some(path) =
-                        owned_qualification_region(type_index, result.structural_type, &row.path)
-                    {
-                        protect(result.place, path)?;
+                has_partial_construction = fields
+                    .iter()
+                    .any(|field| field.value == terminal_psi::RecordFieldValue::Uninitialized);
+            }
+            if let terminal_psi::OperationKind::MoveStructuralField { path, .. } = &operation.kind {
+                has_borrowed_windows = true;
+                if !has_referent_field_move && path.contains(&StructuralPathSegment::Referent) {
+                    has_referent_field_move = true;
+                }
+            }
+            decomposes |= matches!(
+                operation.kind,
+                terminal_psi::OperationKind::DecomposeStructuralValue { .. }
+            );
+            if let Some(result) = operation.result.as_structural() {
+                if matches!(
+                    operation.kind,
+                    terminal_psi::OperationKind::EstablishStructuralLocal {}
+                ) && let Ok(slot) = index(result.place.get())
+                    && slot < place_count
+                {
+                    local_homes.mark(slot as u32);
+                }
+                if !result.qualifications.is_empty()
+                    || !result.additional_input_qualifications.is_empty()
+                    || !result.qualification_establishments.is_empty()
+                {
+                    protect(result.place, None)?;
+                } else {
+                    for row in &result.projected_qualifications {
+                        if let Some(path) = owned_qualification_region(
+                            type_index,
+                            result.structural_type,
+                            &row.path,
+                        ) {
+                            protect(result.place, path)?;
+                        }
                     }
                 }
-            }
-            if result.multiplicity == terminal_psi::StructuralMultiplicity::Linear
-                || !whole_memberships_allow_restoration(
-                    module,
-                    whole_restoration_domains,
-                    &result.qualifications,
-                )
-                || !result.projected_qualifications.is_empty()
-                || !result.claims.is_empty()
-                || !result.additional_input_qualifications.is_empty()
-                || !result.qualification_establishments.is_empty()
-            {
-                exclude_whole(result.place)?;
-            }
-            let required_result = required_result_multiplicity(operation);
-            if required_result.is_some() {
-                // Operation-owned permissions require an exact reference producer and
-                // declaration, never an arbitrary affine mark on copyable storage.
-                let place = machine.structural_places.get(index(result.place.get())?);
-                let declaration = types.get(index(result.structural_type.get())?);
-                if !place.is_some_and(|place| matches!(place.kind,
-                    StructuralPlaceKind::OperationResult { producer, structural_type }
-                        if producer == operation.id && structural_type == result.structural_type))
-                    || !declaration.is_some_and(|declaration| match &operation.kind {
-                        terminal_psi::OperationKind::BorrowAt { element_count: Some(_), .. } => {
-                            match declaration.shape.native_slice_access() {
-                                Some(StructuralAccess::SharedBorrow) => true,
-                                Some(StructuralAccess::MutableBorrow) => !declaration.is_copyable(),
-                                _ => false,
-                            }
-                        }
-                        terminal_psi::OperationKind::UpgradeMutability { source } => {
-                            crate::mutability_upgrade_source(machine, types, source, &declaration.shape).is_some()
-                                && !declaration.is_copyable()
-                        }
-                        _ => matches!(declaration.shape,
-                        terminal_psi::StructuralTypeShape::Reference { access, .. }
-                            if access != StructuralAccess::Owned
-                                    && (!declaration.is_copyable() || access == StructuralAccess::SharedBorrow)),
-                    })
+                if result.multiplicity == terminal_psi::StructuralMultiplicity::Linear
+                    || !whole_memberships_allow_restoration(
+                        module,
+                        whole_restoration_domains,
+                        &result.qualifications,
+                    )
+                    || !result.projected_qualifications.is_empty()
+                    || !result.claims.is_empty()
+                    || !result.additional_input_qualifications.is_empty()
+                    || !result.qualification_establishments.is_empty()
                 {
-                    return Err(Error::malformed(
-                        "permission result has no exact reference producer declaration",
-                    ));
+                    exclude_whole(result.place)?;
                 }
+                let required_result = required_result_multiplicity(&operation);
+                if required_result.is_some() {
+                    // Operation-owned permissions require an exact reference producer and
+                    // declaration, never an arbitrary affine mark on copyable storage.
+                    let place = machine.structural_places.get(index(result.place.get())?);
+                    let declaration = types.get(index(result.structural_type.get())?);
+                    if !place.is_some_and(|place| matches!(place.kind,
+                        StructuralPlaceKind::OperationResult { producer, structural_type }
+                            if producer == operation.id && structural_type == result.structural_type))
+                        || !declaration.is_some_and(|declaration| match &operation.kind {
+                            terminal_psi::OperationKind::BorrowAt { element_count: Some(_), .. } => {
+                                match declaration.shape.native_slice_access() {
+                                    Some(StructuralAccess::SharedBorrow) => true,
+                                    Some(StructuralAccess::MutableBorrow) => !declaration.is_copyable(),
+                                    _ => false,
+                                }
+                            }
+                            terminal_psi::OperationKind::UpgradeMutability { source } => {
+                                body_view::mutability_upgrade_source_body(
+                                    body,
+                                    machine,
+                                    types,
+                                    source,
+                                    &declaration.shape,
+                                )
+                                .is_some()
+                                    && !declaration.is_copyable()
+                            }
+                            _ => matches!(declaration.shape,
+                            terminal_psi::StructuralTypeShape::Reference { access, .. }
+                                if access != StructuralAccess::Owned
+                                        && (!declaration.is_copyable() || access == StructuralAccess::SharedBorrow)),
+                        })
+                    {
+                        return Err(Error::malformed(
+                            "permission result has no exact reference producer declaration",
+                        ));
+                    }
+                }
+                insert_contract(
+                    result.place,
+                    result.structural_type,
+                    result.multiplicity,
+                    StructuralAccess::Owned,
+                    required_result,
+                )?;
             }
-            insert_contract(
-                result.place,
-                result.structural_type,
-                result.multiplicity,
-                StructuralAccess::Owned,
-                required_result,
-            )?;
-        }
-        if let terminal_psi::OperationKind::EstablishByteSequenceLiteral {
-            destination,
-            qualifications,
-            ..
-        } = &operation.kind
-            && !qualifications.is_empty()
-        {
-            exclude_whole(*destination)?;
-            protect(*destination, None)?;
+            if let terminal_psi::OperationKind::EstablishByteSequenceLiteral {
+                destination,
+                qualifications,
+                ..
+            } = &operation.kind
+                && !qualifications.is_empty()
+            {
+                exclude_whole(*destination)?;
+                protect(*destination, None)?;
+            }
         }
     }
     for claim in machine
@@ -515,8 +576,8 @@ pub(super) fn walk_with_publication(
     for claim in &machine.content_entry_claims {
         exclude_whole(claim.input.root)?;
         let path = walks.and_then(|walks| {
-            let ty = machine
-                .structural_parameter(claim.input.root)?
+            let ty = body
+                .structural_parameter(machine, claim.input.root)?
                 .structural_type;
             let authored = crate::content_transformations::structural_path(
                 types.iter(),
@@ -540,7 +601,7 @@ pub(super) fn walk_with_publication(
     if carried.len() > 1 && !carried.is_sorted() {
         carried.sort_unstable();
     }
-    validate_carried_permissions(machine, carried, |place| {
+    permissions::validate_carried_permissions_body(body, carried, |place| {
         contracts
             .get(index(place.get()).ok()?)
             .copied()
@@ -585,14 +646,12 @@ pub(super) fn walk_with_publication(
                 (result.structural_type, false, false)
             }
             StructuralPlaceKind::BlockParameter { block, position } => {
-                let parameter = machine
-                    .blocks
-                    .get(index(block.get())?)
-                    .filter(|candidate| candidate.id == block)
-                    .and_then(|block| {
-                        usize::try_from(position)
-                            .ok()
-                            .and_then(|position| block.structural_parameters.get(position))
+                let parameter = body
+                    .block_at_identity(block)
+                    .and_then(|slot| {
+                        usize::try_from(position).ok().and_then(|position| {
+                            body.block_structural_parameters(slot).get(position)
+                        })
                     })
                     .filter(|parameter| parameter.place == place.id)
                     .ok_or(Error::malformed(
@@ -730,10 +789,24 @@ pub(super) fn walk_with_publication(
         local
     };
     // Validate every successor edge's access and types before the copyable-storage fast path.
-    for block in &machine.blocks {
-        for (edge, target, arguments) in block.terminator.successor_edge_transfers() {
-            validate_successor(
-                machine,
+    for block_slot in 0..block_count {
+        if let Some((_, term_row)) = body.slab_term_row(block_slot) {
+            let Some(tag) = term_row.term_tag() else {
+                return Err(Error::malformed("corrupt wave slab terminator tag"));
+            };
+            if !matches!(
+                tag,
+                terminal_psi::machines::body_slab::TermTag::Jump
+                    | terminal_psi::machines::body_slab::TermTag::Conditional
+                    | terminal_psi::machines::body_slab::TermTag::StructuralCase
+            ) {
+                continue;
+            }
+        }
+        let term = body.term_ref_at(block_slot)?;
+        for (edge, target, arguments) in term.successor_edge_transfers() {
+            validate_successor_body(
+                body,
                 type_index,
                 contracts,
                 target,
@@ -745,7 +818,7 @@ pub(super) fn walk_with_publication(
                             caller: machine,
                             rows: walk.nominal_calls,
                         },
-                        &block.terminator,
+                        &*term,
                     )
                 }),
             )
@@ -785,8 +858,9 @@ pub(super) fn walk_with_publication(
                 Some(walks) => walks.claim_catalogue()?,
                 None => None,
             };
-            let (flow, state) = claims::Flow::new_indexed_with_shared(
+            let (flow, state) = claims::Flow::new_indexed_with_shared_body(
                 machine,
+                body,
                 type_index,
                 shared_catalogue,
                 mode,
@@ -797,65 +871,102 @@ pub(super) fn walk_with_publication(
         None => (None, claims::ClaimsState::default()),
     };
     let first = index(machine.entry.get())?;
-    if first >= machine.blocks.len() {
+    if first >= block_count {
         return Err(Error::malformed("entry block is outside the machine"));
     }
     // Copyable/scalar-only machines with zero logical claims skip liveness,
     // EnteringTable, and FindJoins completely in one reachable-block pass.
     let mut claim_flow = claim_flow;
+    let has_activation_claim = || -> bool {
+        for slot in 0..block_count {
+            for op_index in 0..body.block_op_count(slot) {
+                match body.slab_op_row(slot, op_index) {
+                    Some((_, row)) => {
+                        if matches!(
+                            row.op_tag(),
+                            Some(
+                                terminal_psi::machines::body_slab::OpTag::EstablishActivationClaim
+                                    | terminal_psi::machines::body_slab::OpTag::ReleaseActivationClaim
+                            )
+                        ) {
+                            return true;
+                        }
+                    }
+                    None => {
+                        if body.op_ref_at(slot, op_index).is_ok_and(|operation| {
+                            matches!(
+                                operation.kind,
+                                terminal_psi::OperationKind::EstablishActivationClaim { .. }
+                                    | terminal_psi::OperationKind::ReleaseActivationClaim { .. }
+                            )
+                        }) {
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+        false
+    };
     if stops_without_claims
         && initial_claims.is_default_empty()
         && claim_flow.as_ref().is_some_and(claims::Flow::is_claim_free)
-        && !machine.operations().any(|operation| {
-            matches!(
-                operation.kind,
-                terminal_psi::OperationKind::EstablishActivationClaim { .. }
-                    | terminal_psi::OperationKind::ReleaseActivationClaim { .. }
-            )
-        })
-        && !machine.blocks.iter().any(|block| {
-            block.terminator.cleanup_rosters().any(|(_, actions)| {
-                actions
-                    .iter()
-                    .any(|action| matches!(action, TerminalAffineCleanupAction::InvokeOwned(_)))
-            })
-        })
+        && !has_activation_claim()
+        && !body.has_owned_cleanup()
     {
         let mut flow = claim_flow.take().expect("checked Some");
-        let block_count = machine.blocks.len();
         arena.seen.clear();
         arena.seen.resize(block_count, 0);
         arena.dfs.clear();
         arena.dfs.push((first, false));
         arena.seen[first] = 1;
         while let Some((slot, _)) = arena.dfs.pop() {
-            let block = &machine.blocks[slot];
-            if block.id.get() != slot as u64 + 1 {
+            if body.block_id_at(slot).get() != slot as u64 + 1 {
                 return Err(Error::malformed("block is not at its identity"));
             }
-            for target in block.terminator.successor_target_iter() {
-                let target_slot = index(target.get())?;
-                if target_slot >= block_count {
-                    return Err(Error::malformed("successor block is outside the machine"));
+            let mut target_outcome = Ok(());
+            body.visit_successor_targets_at(slot, |target| {
+                if target_outcome.is_err() {
+                    return;
                 }
-                if arena.seen[target_slot] == 0 {
-                    arena.seen[target_slot] = 1;
-                    arena.dfs.push((target_slot, false));
+                match index(target.get()) {
+                    Ok(target_slot) if target_slot < block_count => {
+                        if arena.seen[target_slot] == 0 {
+                            arena.seen[target_slot] = 1;
+                            arena.dfs.push((target_slot, false));
+                        }
+                    }
+                    Ok(_) => {
+                        target_outcome =
+                            Err(Error::malformed("successor block is outside the machine"));
+                    }
+                    Err(error) => target_outcome = Err(error),
                 }
-            }
+            })?;
+            target_outcome?;
         }
         let mut empty_claims = initial_claims;
         let empty_roots: &[Option<Root>] = arena.roots.as_slice();
-        for (slot, block) in machine.blocks.iter().enumerate() {
-            if arena.seen[slot] == 0 {
-                flow.unreachable_block(block);
+        for (slot, &seen) in arena.seen.iter().enumerate().take(block_count) {
+            if seen == 0 {
+                flow.unreachable_block_body(body, slot);
                 continue;
             }
-            for operation in &block.operations {
-                let site = Site::Operation(operation.id);
+            for op_index in 0..body.block_op_count(slot) {
+                let op_id = body.op_id_at(slot, op_index);
+                let site = Site::Operation(op_id);
+                if let Some((_, row)) = body.slab_op_row(slot, op_index) {
+                    let Some(tag) = row.op_tag() else {
+                        return Err(Error::malformed("corrupt wave slab operation tag").at(site));
+                    };
+                    if body_view::op_tag_is_plain_affine_scalar_noop(tag) && row.result_kind != 2 {
+                        continue;
+                    }
+                }
+                let operation = body.op_ref_at(slot, op_index)?;
                 flow.operation_with_indices(
                     &mut empty_claims,
-                    operation,
+                    &operation,
                     type_index,
                     empty_roots,
                     None,
@@ -864,23 +975,22 @@ pub(super) fn walk_with_publication(
                 )
                 .map_err(|error| error.at(site))?;
             }
+            let term = body.term_ref_at(slot)?;
             let site = Site::Edge(
-                block
-                    .terminator
-                    .edges()
+                term.edges()
                     .next()
                     .ok_or(Error::malformed("terminator has no edge"))?,
             );
-            flow.terminal(&mut empty_claims, &block.terminator, true)
+            flow.terminal(&mut empty_claims, &term, true)
                 .map_err(|error| error.at(site))?;
-            for (edge, actions) in block.terminator.cleanup_rosters() {
+            for (edge, actions) in term.cleanup_rosters() {
                 flow.cleanup(&mut empty_claims, edge, actions, true)
                     .map_err(|error| error.at(Site::Edge(edge)))?;
             }
-            for (edge, target, arguments) in block.terminator.successor_edge_transfers() {
-                flow.select_case(&mut empty_claims, &block.terminator, edge)
+            for (edge, target, arguments) in term.successor_edge_transfers() {
+                flow.select_case(&mut empty_claims, &term, edge)
                     .map_err(|error| error.at(Site::Edge(edge)))?;
-                flow.successor(&mut empty_claims, machine, target, arguments)
+                flow.successor_body(&mut empty_claims, body, target, arguments)
                     .map_err(|error| error.at(Site::Edge(edge)))?;
             }
         }
@@ -952,7 +1062,7 @@ pub(super) fn walk_with_publication(
                         .detail()
                         .unwrap_or("reference storage has no complete closure"),
                     site: (failure.machine() == machine.id)
-                        .then(|| failure.operation(walks.module))
+                        .then(|| failure.position().and_then(|pos| body.operation_id_at(pos)))
                         .flatten()
                         .map(Site::Operation),
                 });
@@ -984,6 +1094,7 @@ pub(super) fn walk_with_publication(
             .ok_or(Error::malformed("reference storage lost its machine graph"))?;
         populate_reference_backing_uses(
             machine,
+            body,
             graph,
             type_index,
             references,
@@ -996,6 +1107,7 @@ pub(super) fn walk_with_publication(
     }
     populate_live_entries(
         machine,
+        body,
         type_index,
         reference_candidates,
         &arena.backing,
@@ -1006,8 +1118,8 @@ pub(super) fn walk_with_publication(
     arena.borrowed_headers.clear();
     arena.borrowed_headers_bits.clear();
     arena.borrowed_headers_bits.resize(place_words, 0);
-    for parameter in machine
-        .block_structural_parameters()
+    for parameter in (0..block_count)
+        .flat_map(|slot| body.block_structural_parameters(slot).iter())
         .filter(|parameter| parameter.access != StructuralAccess::Owned)
     {
         arena.borrowed_headers.push(parameter.place);
@@ -1027,7 +1139,7 @@ pub(super) fn walk_with_publication(
                     "assembly linear disposal requires a unit-returning machine",
                 ));
             }
-            let Some(param) = machine.structural_parameter(row.parameter) else {
+            let Some(param) = body.structural_parameter(machine, row.parameter) else {
                 return Err(Error::malformed(
                     "assembly linear disposal names no declared machine parameter",
                 ));
@@ -1074,7 +1186,7 @@ pub(super) fn walk_with_publication(
     let must_effect_out = if !has_assembly_disposed {
         Vec::new()
     } else {
-        compute_must_execute_completion_effect(machine, first)?
+        compute_must_execute_completion_effect(body, first)?
     };
     arena.borrowed_roots.clear();
     arena.lent_window_roots.clear();
@@ -1095,7 +1207,7 @@ pub(super) fn walk_with_publication(
         }
     }
     arena.work_state.clear();
-    erased::sources_into(machine, &mut arena.work_state.erased_sources)?;
+    erased::sources_into(machine, body, &mut arena.work_state.erased_sources)?;
     arena.work_state.init_regions_from_roots(&arena.roots);
     for (slot, root) in arena.roots.iter().enumerate() {
         if root
@@ -1135,6 +1247,8 @@ pub(super) fn walk_with_publication(
         verify_stores: bound_output,
         references,
         body: Some(machine),
+        body_view: body,
+        module_bodies,
         residences: std::mem::take(&mut arena.residences),
         position: None,
         successor: None,
@@ -1157,39 +1271,64 @@ pub(super) fn walk_with_publication(
             )?;
         }
         // Straight-line bodies have one arrival per block and forward frontiers in one pass.
-        let straight_line = machine
-            .blocks
-            .first()
-            .is_some_and(|first_block| first_block.id == machine.entry)
-            && machine.block_structural_parameters().next().is_none()
-            && machine
-                .blocks
-                .iter()
-                .enumerate()
-                .all(|(block_index, block)| {
-                    block.id.get() == block_index as u64 + 1
-                        && match (&block.terminator, machine.blocks.get(block_index + 1)) {
+        let straight_line = block_count > 0
+            && body.block_id_at(0) == machine.entry
+            && !body.has_any_block_structural_parameters()
+            && (0..block_count).all(|block_index| {
+                if body.block_id_at(block_index).get() != block_index as u64 + 1 {
+                    return false;
+                }
+                let next_id =
+                    (block_index + 1 < block_count).then(|| body.block_id_at(block_index + 1));
+                match (next_id, body.slab_term_row(block_index)) {
+                    (Some(next), Some((slab, term_row))) => {
+                        if term_row.term_tag()
+                            != Some(terminal_psi::machines::body_slab::TermTag::Jump)
+                        {
+                            return false;
+                        }
+                        let mut target_ok = false;
+                        term_row.visit_successor_targets(slab, |target| {
+                            target_ok = target == next;
+                        });
+                        target_ok
+                    }
+                    (None, Some((slab, term_row))) => {
+                        if term_row.term_tag().is_none() {
+                            return false;
+                        }
+                        let mut has_succ = false;
+                        term_row.visit_successor_targets(slab, |_| has_succ = true);
+                        !has_succ
+                    }
+                    (_, None) => {
+                        let Ok(term) = body.term_ref_at(block_index) else {
+                            return false;
+                        };
+                        match (&*term, next_id) {
                             (terminal_psi::Terminator::Jump { target, .. }, Some(next)) => {
-                                *target == next.id
+                                *target == next
                             }
-                            (_, None) => block.terminator.successor_edge_iter().next().is_none(),
+                            (_, None) => term.successor_edge_iter().next().is_none(),
                             _ => false,
                         }
-                });
-        let block_count = machine.blocks.len();
+                    }
+                }
+            });
         arena.arrivals.reset_states_for_machine();
         if straight_line {
             let mut has_state = true;
-            for (block_index, block) in machine.blocks.iter().enumerate() {
+            for block_index in 0..block_count {
                 if !has_state {
                     if let Some(flow) = &mut analysis.claim_flow {
-                        flow.unreachable_block(block);
+                        flow.unreachable_block_body(body, block_index);
                     }
                     continue;
                 }
+                let block_id = body.block_id_at(block_index);
                 analysis.walk_into(
                     machine,
-                    block.id,
+                    block_id,
                     &mut arena.work_state,
                     BlockWalkInput {
                         live: &arena.live,
@@ -1199,7 +1338,8 @@ pub(super) fn walk_with_publication(
                     &mut arena.arrivals,
                 )?;
                 has_state = false;
-                let next_block_id = machine.blocks.get(block_index + 1).map(|next| next.id);
+                let next_block_id =
+                    (block_index + 1 < block_count).then(|| body.block_id_at(block_index + 1));
                 let mut action_iter = arena.arrivals.actions.drain(..);
                 for (header_index, &header) in arena.arrivals.headers.iter().enumerate() {
                     if let Some(target) = header.target
@@ -1264,14 +1404,14 @@ pub(super) fn walk_with_publication(
             }
             arena.seen[slot] = 1;
             arena.dfs.push((slot, true));
-            for target in machine.blocks[slot].terminator.successor_target_iter() {
+            body.visit_successor_targets_at(slot, |target| {
                 if let Ok(succ) = index(target.get())
                     && succ < block_count
                     && arena.seen[succ] == 0
                 {
                     arena.dfs.push((succ, false));
                 }
-            }
+            })?;
         }
         arena.rpo_blocks.reverse();
         for (rank, &slot) in arena.rpo_blocks.iter().enumerate() {
@@ -1293,7 +1433,7 @@ pub(super) fn walk_with_publication(
             };
             arena.queued[slot] = 0;
             pending_count -= 1;
-            let block_id = machine.blocks[slot].id;
+            let block_id = body.block_id_at(slot);
             if !arena.entering.is_present(slot) {
                 return Err(Error::malformed("block has no incoming frontier"));
             }
@@ -1364,11 +1504,12 @@ pub(super) fn walk_with_publication(
         }
         analysis.plan.unavailable.clear();
         analysis.plan.reference_ends.clear();
-        for block in &machine.blocks {
-            let block_slot = index(block.id.get())?;
+        for raw_slot in 0..block_count {
+            let block_id = body.block_id_at(raw_slot);
+            let block_slot = index(block_id.get())?;
             if !arena.entering.is_present(block_slot) {
                 if let Some(flow) = &mut analysis.claim_flow {
-                    flow.unreachable_block(block);
+                    flow.unreachable_block_body(body, raw_slot);
                 }
                 continue;
             }
@@ -1379,7 +1520,7 @@ pub(super) fn walk_with_publication(
             );
             analysis.walk_into(
                 machine,
-                block.id,
+                block_id,
                 &mut arena.work_state,
                 BlockWalkInput {
                     live: &arena.live,
@@ -1475,6 +1616,7 @@ pub(super) fn walk_with_publication(
 }
 
 /// Checks that a successor edge only narrows (never widens) source access and ownership.
+#[cfg(test)]
 pub(super) fn validate_successor(
     machine: &TerminalMachine,
     types: &crate::descriptor_lifetimes::StructuralTypeIndex<'_>,
@@ -1491,21 +1633,42 @@ pub(super) fn validate_successor(
         &terminal_psi::Terminator,
     )>,
 ) -> Result<(), Error> {
-    let target = machine
-        .blocks
-        .get(index(target.get())?)
-        .filter(|block| block.id == target)
+    validate_successor_body(
+        BodyView::Blocks(&machine.blocks),
+        types,
+        contracts,
+        target,
+        arguments,
+        tail,
+    )
+}
+
+fn validate_successor_body(
+    body: BodyView<'_>,
+    types: &crate::descriptor_lifetimes::StructuralTypeIndex<'_>,
+    contracts: &[Option<(
+        StructuralTypeId,
+        terminal_psi::StructuralMultiplicity,
+        StructuralAccess,
+        Option<terminal_psi::StructuralMultiplicity>,
+    )>],
+    target: semantic_vocabulary::BlockId,
+    arguments: &[StructuralArgument],
+    tail: Option<(
+        crate::calls::NominalTailCalls<'_>,
+        &terminal_psi::Terminator,
+    )>,
+) -> Result<(), Error> {
+    let target_slot = body
+        .block_at_identity(target)
         .ok_or(Error::malformed("successor target is outside the machine"))?;
-    if target.structural_parameters.len() != arguments.len() {
+    let target_parameters = body.block_structural_parameters(target_slot);
+    if target_parameters.len() != arguments.len() {
         return Err(Error::malformed(
             "structural successor arguments differ from the target telescope",
         ));
     }
-    for (position, (argument, parameter)) in arguments
-        .iter()
-        .zip(&target.structural_parameters)
-        .enumerate()
-    {
+    for (position, (argument, parameter)) in arguments.iter().zip(target_parameters).enumerate() {
         if usize::try_from(parameter.position).ok() != Some(position)
             || !terminal_psi::structural_access_covers(argument.access, parameter.access)
         {
@@ -1558,15 +1721,30 @@ pub(super) fn validate_successor(
 /// Forward must-execute analysis: `out[b]` is true iff every path from `entry` through `b`
 /// runs at least one hardware completion write (`PortWrite` or `ModelSpecificWrite`).
 fn compute_must_execute_completion_effect(
-    machine: &TerminalMachine,
+    body: BodyView<'_>,
     entry: usize,
 ) -> Result<Vec<bool>, Error> {
-    let count = machine.blocks.len();
+    use terminal_psi::machines::body_slab::OpTag;
+    let count = body.block_count();
     let mut has_effect = Vec::with_capacity(count);
     let mut any_effect = false;
-    for block in &machine.blocks {
-        let block_has_effect = block.operations.iter().any(|operation| {
-            matches!(
+    for block_slot in 0..count {
+        let mut block_has_effect = false;
+        for op_index in 0..body.block_op_count(block_slot) {
+            if let Some((_, row)) = body.slab_op_row(block_slot, op_index) {
+                let Some(tag) = row.op_tag() else {
+                    return Err(Error::malformed("corrupt wave slab operation tag"));
+                };
+                if tag == OpTag::PortWrite {
+                    block_has_effect = true;
+                    break;
+                }
+                if tag != OpTag::RegisterAccess {
+                    continue;
+                }
+            }
+            let operation = body.op_ref_at(block_slot, op_index)?;
+            if matches!(
                 operation.kind,
                 terminal_psi::OperationKind::PortWrite { .. }
                     | terminal_psi::OperationKind::RegisterAccess {
@@ -1576,36 +1754,56 @@ fn compute_must_execute_completion_effect(
                             | terminal_psi::RegisterAccessEvent::ModelSpecificWrite { .. },
                         ..
                     }
-            )
-        });
+            ) {
+                block_has_effect = true;
+                break;
+            }
+        }
         any_effect |= block_has_effect;
         has_effect.push(block_has_effect);
     }
     if !any_effect {
-        for block in &machine.blocks {
-            for target in block.terminator.successor_target_iter() {
-                let target_idx = index(target.get())?;
-                if target_idx >= count {
-                    return Err(Error::malformed("successor block is outside the machine"));
+        for block_slot in 0..count {
+            let mut outcome = Ok(());
+            body.visit_successor_targets_at(block_slot, |target| {
+                if outcome.is_err() {
+                    return;
                 }
-            }
+                match index(target.get()) {
+                    Ok(target_idx) if target_idx < count => {}
+                    Ok(_) => {
+                        outcome = Err(Error::malformed("successor block is outside the machine"));
+                    }
+                    Err(error) => outcome = Err(error),
+                }
+            })?;
+            outcome?;
         }
         return Ok(has_effect);
     }
     let mut succ_offsets: Vec<usize> = Vec::with_capacity(count + 1);
     let mut succ_targets: Vec<usize> = Vec::new();
     succ_offsets.push(0);
-    for block in &machine.blocks {
+    for block_slot in 0..count {
         let row_start = succ_targets.len();
-        for target in block.terminator.successor_target_iter() {
-            let target_idx = index(target.get())?;
-            if target_idx >= count {
-                return Err(Error::malformed("successor block is outside the machine"));
+        let mut outcome = Ok(());
+        body.visit_successor_targets_at(block_slot, |target| {
+            if outcome.is_err() {
+                return;
             }
-            if !succ_targets[row_start..].contains(&target_idx) {
-                succ_targets.push(target_idx);
+            match index(target.get()) {
+                Ok(target_idx) if target_idx < count => {
+                    if !succ_targets[row_start..].contains(&target_idx) {
+                        succ_targets.push(target_idx);
+                    }
+                }
+                Ok(_) => {
+                    outcome = Err(Error::malformed("successor block is outside the machine"));
+                }
+                Err(error) => outcome = Err(error),
             }
-        }
+        })?;
+        outcome?;
         succ_offsets.push(succ_targets.len());
     }
     let mut reachable = vec![false; count];

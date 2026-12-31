@@ -321,21 +321,55 @@ impl Analysis<'_> {
         if machine != body.id {
             return Ok(None);
         }
-        let Some((block, position, source)) =
-            body.blocks.iter().find_map(|block| {
-                block.operations.iter().enumerate().find_map(
-                    |(operation_index, entry_operation)| match &entry_operation.kind {
-                        terminal_psi::OperationKind::EstablishAccessReference {
+        let mut found: Option<(
+            semantic_vocabulary::BlockId,
+            usize,
+            std::borrow::Cow<'_, StructuralArgument>,
+        )> = None;
+        'find_resident: for block_slot in 0..self.body_view.block_count() {
+            let block_id = self.body_view.block_id_at(block_slot);
+            for operation_index in 0..self.body_view.block_op_count(block_slot) {
+                match self.body_view {
+                    BodyView::Blocks(blocks) => {
+                        let entry_operation = &blocks[block_slot].operations[operation_index];
+                        if let terminal_psi::OperationKind::EstablishAccessReference {
                             source,
                             resident: Some(_),
-                        } if entry_operation.id == operation => {
-                            Some((block.id, operation_index, source))
+                        } = &entry_operation.kind
+                            && entry_operation.id == operation
+                        {
+                            found = Some((
+                                block_id,
+                                operation_index,
+                                std::borrow::Cow::Borrowed(source),
+                            ));
+                            break 'find_resident;
                         }
-                        _ => None,
-                    },
-                )
-            })
-        else {
+                    }
+                    BodyView::Slab { slab, span } => {
+                        let row = &slab.block_ops(&slab.blocks(span)[block_slot])[operation_index];
+                        if row.op_tag()
+                            != Some(
+                                terminal_psi::machines::body_slab::OpTag::EstablishAccessReference,
+                            )
+                            || row.header(slab).id != operation
+                        {
+                            continue;
+                        }
+                        if let terminal_psi::OperationKind::EstablishAccessReference {
+                            source,
+                            resident: Some(_),
+                        } = row.decode_kind(slab)
+                        {
+                            found =
+                                Some((block_id, operation_index, std::borrow::Cow::Owned(source)));
+                            break 'find_resident;
+                        }
+                    }
+                }
+            }
+        }
+        let Some((block, position, source)) = found else {
             return Ok(None);
         };
         let Some(mut path) = projection.captured_storage_path() else {
