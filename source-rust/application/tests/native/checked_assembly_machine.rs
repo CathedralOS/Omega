@@ -672,25 +672,35 @@ asm machine sum(seed: u32) -> u32 {
     ret;
 }
 machine main() crashes? Trap {
+    let entry: address = address_of::<sum>();
     let value: u32 = sum(5);
-    transition value == 4108 { true -> ok(), false -> bad() }
+    transition entry != 0 && value == 4108 { true -> ok(), false -> bad() }
     machine ok() {}
     machine bad() crashes Trap { crash Trap; }
 }
 "#;
     let directory = stage_source(source);
     let target = "linux_arm64";
-    project::assert_omega_succeeds(&directory, &["run", "--target", target, "main.omg"]);
-    emit_and_decode_psi(&directory, target, "main.omg", "sum.psi");
-    project::assert_omega_succeeds(&directory, &["build", "--target", target, "main.omg"]);
-    for replacement in ["adds w0, w0", "adds w0, w0, 4097", "adds w0, eax, 1"] {
+    project::assert_omega_succeeds(
+        directory.path(),
+        &["--check", "--target", target, "main.omg"],
+    );
+    project::assert_omega_succeeds(directory.path(), &["run", "--target", target, "main.omg"]);
+    let _artifact = emit_and_decode_psi(directory.path(), target, "main.omg", "sum.psi");
+    project::assert_omega_succeeds(directory.path(), &["run", "--target", target, "sum.psi"]);
+    project::assert_omega_succeeds(directory.path(), &["build", "--target", target, "main.omg"]);
+    for (replacement, reason) in [
+        ("adds w0, w0", "requires three operands"),
+        ("adds w0, w0, 4097", "immediate source"),
+        ("adds w0, eax, 1", "incompatible target architectures"),
+    ] {
         let invalid = source.replace("adds w0, w0, 4096", replacement);
-        let (output, report) = observations::run(
+        let (output, _) = observations::run(
             &stage_source(&invalid),
             &["--check", "--target", target],
             &["main.omg"],
         );
-        assert!(!output.status.success(), "{replacement}: {report}");
+        project::assert_output_refused(&output, &[reason], replacement);
     }
 }
 
