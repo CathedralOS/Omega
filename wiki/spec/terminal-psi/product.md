@@ -36,6 +36,20 @@ Callable declaration headers record source supply and remaining type-parameter a
 
 Under [selected-provider cycle policy](../language/effects.md#direct-synchronous-invocation), requirement dependencies are not edges to every eligible supplier. Composition resolves each provider-controlled call for its exact application and target while preserving direct calls and conservative callback or native alternatives; unselected suppliers add no hypothetical edges. Keep these distinctions through checking, lowering, publication, and replacement, and never turn an abstract or unavailable target into an empty call set.
 
+## Secret data
+
+The checked product preserves [classification](../language/secret_data.md),
+the data dependencies of comparisons and eager selection, and the exact
+sites and reach of explicit releases. Preserve those facts across calls,
+storage versions, joins and serialization even where public and secret
+carriers have identical layout. Reject inconsistent or missing evidence
+for a protected flow. Release applies only to its result. No later pass
+may reinterpret a secret source or another use of it as public.
+
+Interpretation and native publication each require a compliant realization
+for the protected flows they execute. Containment alone supplies no timing
+guarantee. Ordinary trust rules still govern separately supplied artifacts.
+
 ## Publication and separate consumption
 
 Compilation may stop at Psi, allowing a later interpreter or native lowerer to consume the exact artifact under host-supplied authority. Trust attaches to the exact artifact and its producing process (including an accepted separately built library) and comes from the receiving host; an artifact's digest, producer name, or self-reported checked flag never authorizes execution by itself.

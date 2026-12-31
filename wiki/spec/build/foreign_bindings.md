@@ -324,6 +324,14 @@ metadata language.
 
 ## Operational coherence
 
+Passing [secret data](../language/secret_data.md#execution-guarantee) across
+an opaque boundary requires an admitted contract for the exact binding
+covering classified inputs, results, writes, execution behavior and any
+releases. Refuse an unaccounted flow. A public result or public write
+derived from secret contents requires explicit release in that contract
+and [Declassification reach](../language/effects.md#declassification).
+Existing foreign execution reach, trust and authority checks still apply.
+
 The satisfied requirement sets public reach, suspension, blocking,
 guarded-crash, and synchronous-entry ceilings. Checked realizations derive their
 behavior; opaque realizations supply admitted facts refining every ceiling.

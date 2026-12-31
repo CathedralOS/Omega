@@ -98,6 +98,11 @@ zero-sized element nor a nonzero remainder can determine length. A runtime byte
 offset needs proved alignment congruence before supporting multi-byte elements;
 bounds alone prove neither alignment nor tiling.
 
+For [classified elements](../language/secret_data.md#expressions-and-storage),
+equal representation cannot authorize removing secrecy. A shared view can
+add protection. A mutable public loan cannot become a mutable secret loan
+because handback would expose newly written secret values as public.
+
 ## Deferred establishment on exclusive storage casts
 
 An exclusive storage recast may open an

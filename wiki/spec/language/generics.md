@@ -126,6 +126,11 @@ annotations remain independent store obligations, while inferred call results
 use the selected application's substituted result. See
 [Inferring operand types from a generic result](#inferring-operand-types-from-a-generic-result).
 
+The [classified scalar family](secret_data.md#one-algorithm-for-both-classifications)
+uses a static `Secrecy` argument. Apply its public-case reduction in the same
+normalizer used for type equality, inference and specialization. Refining
+the argument also refines dependent scalar types within the chosen arm.
+
 ## Transparent type aliases
 
 A `data` declaration written with `=` and a type expression is a transparent

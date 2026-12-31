@@ -107,6 +107,11 @@ making that later representation the sole legal source.
 
 ## Critical service audit policy
 
+Report [Declassification](../language/effects.md#declassification) through
+the ordinary reach inventory and deltas, including releases in dependencies
+and declared opaque ceilings. Keep inferred release reach distinct from
+a wider declared ceiling. This adds no implicit entry to the critical set.
+
 The full report propagates and lists every explicit service reach. Criticality
 governs mandatory highlighting and acceptance obligations, not which effects
 exist. A provider interface is not critical just because it is a boundary trait
