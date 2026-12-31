@@ -37,6 +37,14 @@ pub struct PackageReviewExternalCallableParameter {
 }
 
 impl PackageReviewExternalCallableParameter {
+    pub fn new(type_identity: PackageReviewTypeIdentity, is_const: bool, is_mutable: bool) -> Self {
+        Self {
+            type_identity,
+            is_const,
+            is_mutable,
+        }
+    }
+
     field_projection_accessors!(borrowed type_identity: &PackageReviewTypeIdentity);
     field_projection_accessors!(copied is_const: bool, is_mutable: bool);
 }

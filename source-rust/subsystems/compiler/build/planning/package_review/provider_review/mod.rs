@@ -7,5 +7,6 @@ mod calling {
     mod physical;
     pub(super) use physical::project;
 }
+pub(in crate::planning::package_review) mod external_supplies;
 pub(in crate::planning::package_review) mod native_bindings;
 pub(in crate::planning::package_review) mod providers;

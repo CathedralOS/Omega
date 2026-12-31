@@ -459,3 +459,221 @@ public machine test_critical_audit_service_policy()
     expect(|policy_and_preparations|::audit_policy_invalidated_by_removal(@output_ids[0u64..2u64], @shrunk[..]));
     expect(!|policy_and_preparations|::audit_policy_invalidated_by_removal(@shrunk[..], @output_ids[0u64..2u64]));
 }
+
+public machine test_external_provider_plan_and_numeric_retention()
+    satisfies PackageReviewTests::run
+    crashes? Trap
+{
+    let retained_wasm_toolchain: |policy_and_preparations|::ExternalProviderRetentionEntry = |policy_and_preparations|::ExternalProviderRetentionEntry {
+        has_declared_target: false,
+        declared_target_matches: false,
+        sealed_intrinsic_family: |policy_and_preparations|::SEALED_FAMILY_WASM,
+        has_numeric_intrinsic: false,
+        owner_kind: |policy_and_preparations|::EXTERNAL_PROVIDER_OWNER_TOOLCHAIN,
+        binding_kind: |policy_and_preparations|::EXTERNAL_BINDING_COMPILER_INTRINSIC,
+        is_valid_declaration: true,
+        canonical_execution_valid: true,
+        has_matching_plan_row: true,
+        has_matching_external_supply: false,
+        has_matching_external_callable: false,
+        locator_and_binding_consistent: true
+    };
+    let retained_local_package: |policy_and_preparations|::ExternalProviderRetentionEntry = |policy_and_preparations|::ExternalProviderRetentionEntry {
+        has_declared_target: true,
+        declared_target_matches: true,
+        sealed_intrinsic_family: |policy_and_preparations|::SEALED_FAMILY_NONE,
+        has_numeric_intrinsic: false,
+        owner_kind: |policy_and_preparations|::EXTERNAL_PROVIDER_OWNER_LOCAL_PACKAGE,
+        binding_kind: |policy_and_preparations|::EXTERNAL_BINDING_SYSCALL,
+        is_valid_declaration: true,
+        canonical_execution_valid: true,
+        has_matching_plan_row: false,
+        has_matching_external_supply: true,
+        has_matching_external_callable: true,
+        locator_and_binding_consistent: true
+    };
+    let retained_dependency: |policy_and_preparations|::ExternalProviderRetentionEntry = |policy_and_preparations|::ExternalProviderRetentionEntry {
+        has_declared_target: false,
+        declared_target_matches: false,
+        sealed_intrinsic_family: |policy_and_preparations|::SEALED_FAMILY_NONE,
+        has_numeric_intrinsic: false,
+        owner_kind: |policy_and_preparations|::EXTERNAL_PROVIDER_OWNER_DEPENDENCY_PACKAGE,
+        binding_kind: |policy_and_preparations|::EXTERNAL_BINDING_SYSCALL,
+        is_valid_declaration: true,
+        canonical_execution_valid: true,
+        has_matching_plan_row: false,
+        has_matching_external_supply: false,
+        has_matching_external_callable: false,
+        locator_and_binding_consistent: true
+    };
+    let retained_entries: [|policy_and_preparations|::ExternalProviderRetentionEntry; 3] = [
+        retained_wasm_toolchain,
+        retained_local_package,
+        retained_dependency
+    ];
+    expect(|policy_and_preparations|::validate_module_authority_inventory_with_external_providers(
+        false,
+        false,
+        false,
+        false,
+        @retained_entries[..],
+        true,
+        false,
+        false,
+        false
+    ) == |policy_and_preparations|::MODULE_INVENTORY_OK);
+
+    // Negative twin: local package external provider missing its ExternalRealization callable fails closed.
+    mutable missing_callable_local: |policy_and_preparations|::ExternalProviderRetentionEntry = retained_local_package;
+    missing_callable_local.has_matching_external_callable = false;
+    let missing_callable_entries: [|policy_and_preparations|::ExternalProviderRetentionEntry; 1] = [missing_callable_local];
+    expect(|policy_and_preparations|::validate_module_authority_inventory_with_external_providers(
+        false,
+        false,
+        false,
+        false,
+        @missing_callable_entries[..],
+        false,
+        false,
+        false,
+        false
+    ) == |policy_and_preparations|::MODULE_INVENTORY_REFUSED_BOUNDARY_AUTHORITY);
+
+    // Negative twin: toolchain sealed intrinsic missing its projected plan row fails closed on its target family,
+    // while being skipped cleanly off-target.
+    mutable unprojected_wasm_toolchain: |policy_and_preparations|::ExternalProviderRetentionEntry = retained_wasm_toolchain;
+    unprojected_wasm_toolchain.has_matching_plan_row = false;
+    let unprojected_wasm_entries: [|policy_and_preparations|::ExternalProviderRetentionEntry; 1] = [unprojected_wasm_toolchain];
+    expect(|policy_and_preparations|::validate_module_authority_inventory_with_external_providers(
+        false,
+        false,
+        false,
+        false,
+        @unprojected_wasm_entries[..],
+        true,
+        false,
+        false,
+        false
+    ) == |policy_and_preparations|::MODULE_INVENTORY_REFUSED_BOUNDARY_AUTHORITY);
+    expect(|policy_and_preparations|::validate_module_authority_inventory_with_external_providers(
+        false,
+        false,
+        false,
+        false,
+        @unprojected_wasm_entries[..],
+        false,
+        false,
+        false,
+        false
+    ) == |policy_and_preparations|::MODULE_INVENTORY_OK);
+
+    // Negative twin: unknown owner tag or Arms 12-16 flags still fail closed.
+    mutable unknown_owner_entry: |policy_and_preparations|::ExternalProviderRetentionEntry = retained_local_package;
+    unknown_owner_entry.owner_kind = 99u8;
+    expect(!|policy_and_preparations|::is_retained_external_provider(unknown_owner_entry, false, false));
+    expect(|policy_and_preparations|::validate_module_authority_inventory_with_external_providers(
+        false,
+        true,
+        false,
+        false,
+        @retained_entries[..],
+        true,
+        false,
+        false,
+        false
+    ) == |policy_and_preparations|::MODULE_INVENTORY_REFUSED_BOUNDARY_AUTHORITY);
+    expect(|policy_and_preparations|::validate_module_authority_inventory_with_external_providers(
+        false,
+        false,
+        false,
+        true,
+        @retained_entries[..],
+        true,
+        false,
+        false,
+        false
+    ) == |policy_and_preparations|::MODULE_INVENTORY_REFUSED_BOUNDARY_AUTHORITY);
+
+    // All 5 v82 provider binding variants validate positively and fail closed on mismatches / unknown tags.
+    let checked_adapter_row: |policy_and_preparations|::ProviderPlanRowRetention = |policy_and_preparations|::ProviderPlanRowRetention {
+        binding_kind: |policy_and_preparations|::PROVIDER_BINDING_CHECKED_ADAPTER,
+        has_realizing_package: true,
+        has_realization: true,
+        has_native_build: false,
+        native_build_matches_binding: false,
+        has_compiler_intrinsic_execution: false,
+        lifetime_partition_normalized: true,
+        lifetime_partition_empty: false,
+        requirement_owner_matches_requirement: true
+    };
+    let native_function_field_row: |policy_and_preparations|::ProviderPlanRowRetention = |policy_and_preparations|::ProviderPlanRowRetention {
+        binding_kind: |policy_and_preparations|::PROVIDER_BINDING_FUNCTION_FIELD,
+        has_realizing_package: true,
+        has_realization: false,
+        has_native_build: true,
+        native_build_matches_binding: true,
+        has_compiler_intrinsic_execution: false,
+        lifetime_partition_normalized: true,
+        lifetime_partition_empty: true,
+        requirement_owner_matches_requirement: true
+    };
+    let toolchain_intrinsic_row: |policy_and_preparations|::ProviderPlanRowRetention = |policy_and_preparations|::ProviderPlanRowRetention {
+        binding_kind: |policy_and_preparations|::PROVIDER_BINDING_COMPILER_INTRINSIC,
+        has_realizing_package: false,
+        has_realization: false,
+        has_native_build: false,
+        native_build_matches_binding: false,
+        has_compiler_intrinsic_execution: true,
+        lifetime_partition_normalized: true,
+        lifetime_partition_empty: true,
+        requirement_owner_matches_requirement: true
+    };
+    expect(|policy_and_preparations|::validate_provider_plan_row_retention(checked_adapter_row));
+    expect(|policy_and_preparations|::validate_provider_plan_row_retention(native_function_field_row));
+    expect(|policy_and_preparations|::validate_provider_plan_row_retention(toolchain_intrinsic_row));
+    mutable mismatched_native_row: |policy_and_preparations|::ProviderPlanRowRetention = native_function_field_row;
+    mismatched_native_row.native_build_matches_binding = false;
+    expect(!|policy_and_preparations|::validate_provider_plan_row_retention(mismatched_native_row));
+    mutable unknown_binding_row: |policy_and_preparations|::ProviderPlanRowRetention = checked_adapter_row;
+    unknown_binding_row.binding_kind = 99u8;
+    expect(!|policy_and_preparations|::validate_provider_plan_row_retention(unknown_binding_row));
+    mutable unnormalized_lifetime_row: |policy_and_preparations|::ProviderPlanRowRetention = checked_adapter_row;
+    unnormalized_lifetime_row.lifetime_partition_normalized = false;
+    expect(!|policy_and_preparations|::validate_provider_plan_row_retention(unnormalized_lifetime_row));
+
+    // Arm 1 numeric binding retention: mapped entries pass; unmapped or unrecorded fail closed.
+    let valid_numeric: [|policy_and_preparations|::NumericBindingRetentionEntry; 4] = [
+        |policy_and_preparations|::NumericBindingRetentionEntry {
+            execution_kind: |policy_and_preparations|::NUMERIC_INTRINSIC_FLOAT_BINARY,
+            has_boundary_declaration: true,
+            projected_to_plan: true,
+            boundary_recorded: true
+        },
+        |policy_and_preparations|::NumericBindingRetentionEntry {
+            execution_kind: |policy_and_preparations|::NUMERIC_INTRINSIC_INTEGER_COMPARISON,
+            has_boundary_declaration: true,
+            projected_to_plan: true,
+            boundary_recorded: true
+        },
+        |policy_and_preparations|::NumericBindingRetentionEntry {
+            execution_kind: |policy_and_preparations|::NUMERIC_INTRINSIC_FLOAT_NEGATION,
+            has_boundary_declaration: true,
+            projected_to_plan: true,
+            boundary_recorded: true
+        },
+        |policy_and_preparations|::NumericBindingRetentionEntry {
+            execution_kind: |policy_and_preparations|::NUMERIC_INTRINSIC_FLOAT_CONVERSION,
+            has_boundary_declaration: true,
+            projected_to_plan: true,
+            boundary_recorded: true
+        }
+    ];
+    let unmapped_numeric: [|policy_and_preparations|::NumericBindingRetentionEntry; 1] = [|policy_and_preparations|::NumericBindingRetentionEntry { execution_kind: |policy_and_preparations|::NUMERIC_INTRINSIC_UNMAPPED, has_boundary_declaration: true, projected_to_plan: true, boundary_recorded: true }];
+    expect(|policy_and_preparations|::validate_numeric_bindings_retention(@valid_numeric[..]));
+    expect(!|policy_and_preparations|::validate_numeric_bindings_retention(@unmapped_numeric[..]));
+
+    // Build config keeps wire compatibility demands strictly fail-closed.
+    expect(|policy_and_preparations|::validate_build_config_inventory_with_provider_plans(false, false, false, false));
+    expect(!|policy_and_preparations|::validate_build_config_inventory_with_provider_plans(false, true, false, false));
+    expect(!|policy_and_preparations|::validate_build_config_inventory_with_provider_plans(true, false, false, false));
+}

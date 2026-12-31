@@ -1354,3 +1354,290 @@ public machine audit_policy_invalidated_by_removal(
 ) -> bool8 {
     any_removed_loop(prior_root_ids, current_root_ids, 0u64)
 }
+
+// ---------------------------------------------------------------------------
+// Provider plans, target numeric intrinsics, and external supplies (v82)
+// Mirrors `provider_review/{providers.rs, external_supplies.rs}` and
+// `policy.rs` Arms 1, 2, 3, 4, 9, 11 while keeping Arms 12-16 and
+// `has_wire_compatibility_demands` fail-closed.
+// ---------------------------------------------------------------------------
+
+public const EXTERNAL_PROVIDER_OWNER_TOOLCHAIN: u8 = 0u8;
+public const EXTERNAL_PROVIDER_OWNER_LOCAL_PACKAGE: u8 = 1u8;
+public const EXTERNAL_PROVIDER_OWNER_DEPENDENCY_PACKAGE: u8 = 2u8;
+
+public const EXTERNAL_BINDING_COMPILER_INTRINSIC: u8 = 0u8;
+public const EXTERNAL_BINDING_SYSCALL: u8 = 1u8;
+
+public const PROVIDER_BINDING_CHECKED_ADAPTER: u8 = 0u8;
+public const PROVIDER_BINDING_IMPORT: u8 = 1u8;
+public const PROVIDER_BINDING_SYSCALL: u8 = 2u8;
+public const PROVIDER_BINDING_FUNCTION_FIELD: u8 = 3u8;
+public const PROVIDER_BINDING_COMPILER_INTRINSIC: u8 = 4u8;
+
+public const NUMERIC_INTRINSIC_UNMAPPED: u8 = 0u8;
+public const NUMERIC_INTRINSIC_FLOAT_BINARY: u8 = 1u8;
+public const NUMERIC_INTRINSIC_INTEGER_COMPARISON: u8 = 2u8;
+public const NUMERIC_INTRINSIC_FLOAT_NEGATION: u8 = 3u8;
+public const NUMERIC_INTRINSIC_FLOAT_CONVERSION: u8 = 4u8;
+public const NUMERIC_INTRINSIC_BUILTIN_FUNCTION: u8 = 5u8;
+public const NUMERIC_INTRINSIC_CHECKED_MACHINE: u8 = 6u8;
+
+public data ExternalProviderRetentionEntry [copy] {
+    has_declared_target: bool8;
+    declared_target_matches: bool8;
+    sealed_intrinsic_family: u8;
+    has_numeric_intrinsic: bool8;
+    owner_kind: u8;
+    binding_kind: u8;
+    is_valid_declaration: bool8;
+    canonical_execution_valid: bool8;
+    has_matching_plan_row: bool8;
+    has_matching_external_supply: bool8;
+    has_matching_external_callable: bool8;
+    locator_and_binding_consistent: bool8;
+}
+
+public data ProviderPlanRowRetention [copy] {
+    binding_kind: u8;
+    has_realizing_package: bool8;
+    has_realization: bool8;
+    has_native_build: bool8;
+    native_build_matches_binding: bool8;
+    has_compiler_intrinsic_execution: bool8;
+    lifetime_partition_normalized: bool8;
+    lifetime_partition_empty: bool8;
+    requirement_owner_matches_requirement: bool8;
+}
+
+public data NumericBindingRetentionEntry [copy] {
+    execution_kind: u8;
+    has_boundary_declaration: bool8;
+    projected_to_plan: bool8;
+    boundary_recorded: bool8;
+}
+
+machine external_binding_kind_valid(
+    binding_kind: u8
+) -> bool8
+    reaches none
+{
+    let outcome: bool8 = match binding_kind {
+        0u8 -> true,
+        1u8 -> true,
+        _ -> false
+    };
+    outcome
+}
+
+machine external_canonical_meaning_valid(
+    entry: ExternalProviderRetentionEntry
+) -> bool8
+    reaches none
+{
+    let has_sealed_intrinsic: bool8 = entry.sealed_intrinsic_family != SEALED_FAMILY_NONE;
+    let has_canonical_intrinsic: bool8 = has_sealed_intrinsic || entry.has_numeric_intrinsic;
+    let conflicting_canonical_meanings: bool8 = has_sealed_intrinsic && entry.has_numeric_intrinsic;
+    let outcome: bool8 = match conflicting_canonical_meanings {
+        true -> false,
+        false ->
+            match has_canonical_intrinsic {
+                false -> true,
+                true -> entry.binding_kind == EXTERNAL_BINDING_COMPILER_INTRINSIC && entry.canonical_execution_valid
+            }
+    };
+    outcome
+}
+
+// Mirrors `provider_review/external_supplies.rs::project`:
+// admits non-applicable target-family rows, validates toolchain sealed/numeric
+// intrinsics projected into `selected_providers.plans`, validates package-owned
+// rows projected into both `external_supplies` and `ExternalRealization`
+// callables, and validates dependency-owned rows without claiming ownership.
+public machine is_retained_external_provider(
+    entry: ExternalProviderRetentionEntry,
+    target_is_wasm: bool8,
+    target_is_fixed_image: bool8
+) -> bool8
+    reaches none
+{
+    let applies: bool8 = external_provider_applies_to_target(
+        entry.has_declared_target,
+        entry.declared_target_matches,
+        entry.sealed_intrinsic_family,
+        target_is_wasm,
+        target_is_fixed_image
+    );
+    let outcome: bool8 = match !applies {
+        true -> true,
+        false ->
+            match !entry.is_valid_declaration || !external_binding_kind_valid(entry.binding_kind) || !external_canonical_meaning_valid(entry) {
+                true -> false,
+                false ->
+                    match entry.owner_kind {
+                        0u8 ->
+                            (entry.sealed_intrinsic_family != SEALED_FAMILY_NONE || entry.has_numeric_intrinsic) && entry.binding_kind == EXTERNAL_BINDING_COMPILER_INTRINSIC
+                                && entry.canonical_execution_valid && entry.has_matching_plan_row,
+                        1u8 -> entry.has_matching_external_supply && entry.has_matching_external_callable && entry.locator_and_binding_consistent,
+                        2u8 -> entry.locator_and_binding_consistent,
+                        _ -> false
+                    }
+            }
+    };
+    outcome
+}
+
+public machine has_unretained_external_provider_entries(
+    entries: @[ExternalProviderRetentionEntry],
+    target_is_wasm: bool8,
+    target_is_fixed_image: bool8
+) -> bool8
+    reaches none
+{
+    scan_entries(entries, target_is_wasm, target_is_fixed_image, 0u64)
+
+    machine scan_entries(
+        rows: @[ExternalProviderRetentionEntry],
+        is_wasm: bool8,
+        is_fixed_image: bool8,
+        index: u64
+    ) -> bool8
+        reaches none
+        requires index <= rows.length
+        terminates by rows.length - index
+    {
+        let outcome: bool8 = match index < rows.length {
+            false -> false,
+            true ->
+                match is_retained_external_provider(rows[index], is_wasm, is_fixed_image) {
+                    true -> scan_entries(rows, is_wasm, is_fixed_image, index + 1u64),
+                    false -> true
+                }
+        };
+        outcome
+    }
+}
+
+// Replaces coarse boolean external-provider screening with exact per-entry
+// retention while keeping Arms 12-16 (provider instance requirements, boundary
+// application candidates/demands, interrupt registrations, unretained
+// callbacks, and service register access) strictly fail-closed.
+public machine validate_module_authority_inventory_with_external_providers(
+    has_provider_instance_requirements: bool8,
+    has_boundary_application_candidates: bool8,
+    has_boundary_application_demands: bool8,
+    has_interrupt_registrations: bool8,
+    external_providers: @[ExternalProviderRetentionEntry],
+    target_is_wasm: bool8,
+    target_is_fixed_image: bool8,
+    has_unretained_callback_applications: bool8,
+    has_service_register_access: bool8
+) -> u8 {
+    let has_unretained_external: bool8 = has_unretained_external_provider_entries(external_providers, target_is_wasm, target_is_fixed_image);
+    validate_module_authority_inventory(
+        has_provider_instance_requirements,
+        has_boundary_application_candidates,
+        has_boundary_application_demands,
+        has_interrupt_registrations,
+        has_unretained_external,
+        has_unretained_callback_applications,
+        has_service_register_access
+    )
+}
+
+// Mirrors `provider_policy/validation.rs` and `provider_review/providers.rs`:
+// verifies all 5 v82 `PackagePolicyProviderBinding` variants, native Build row
+// consistency (`Import`, `Syscall`, `FunctionField`), lifetime partition
+// normalization, and declaring trait ownership.
+public machine validate_provider_plan_row_retention(
+    row: ProviderPlanRowRetention
+) -> bool8
+    reaches none
+{
+    let header_valid: bool8 = row.requirement_owner_matches_requirement && row.lifetime_partition_normalized;
+    let outcome: bool8 = match !header_valid {
+        true -> false,
+        false ->
+            match row.has_native_build {
+                true ->
+                    match row.has_realization || row.has_compiler_intrinsic_execution || !row.lifetime_partition_empty || !row.native_build_matches_binding {
+                        true -> false,
+                        false ->
+                            match row.binding_kind {
+                                1u8 -> true,
+                                2u8 -> true,
+                                3u8 -> true,
+                                _ -> false
+                            }
+                    },
+                false ->
+                    match row.binding_kind {
+                        0u8 -> row.has_realization && !row.has_compiler_intrinsic_execution,
+                        1u8 -> !row.has_compiler_intrinsic_execution && (row.has_realization || !row.has_realizing_package),
+                        2u8 -> !row.has_compiler_intrinsic_execution && (row.has_realization || !row.has_realizing_package),
+                        3u8 -> !row.has_compiler_intrinsic_execution && (row.has_realization || !row.has_realizing_package),
+                        4u8 -> row.has_realization || !row.has_realizing_package,
+                        _ -> false
+                    }
+            }
+    };
+    outcome
+}
+
+// Mirrors `provider_review/providers.rs::project_numeric_bindings` (Arm 1):
+// every reviewed numeric binding must map to a supported v82 intrinsic or
+// checked adapter execution, project into a provider plan, and record its
+// covered boundary; unmapped or unknown tags fail closed.
+public machine validate_numeric_bindings_retention(
+    entries: @[NumericBindingRetentionEntry]
+) -> bool8
+    reaches none
+{
+    scan_numeric(entries, 0u64)
+
+    machine scan_numeric(
+        rows: @[NumericBindingRetentionEntry],
+        index: u64
+    ) -> bool8
+        reaches none
+        requires index <= rows.length
+        terminates by rows.length - index
+    {
+        let outcome: bool8 = match index < rows.length {
+            false -> true,
+            true -> {
+                let row: NumericBindingRetentionEntry = rows[index];
+                let kind_supported: bool8 = match row.execution_kind {
+                    1u8 -> true,
+                    2u8 -> true,
+                    3u8 -> true,
+                    4u8 -> true,
+                    5u8 -> true,
+                    6u8 -> true,
+                    _ -> false
+                };
+                match kind_supported && row.has_boundary_declaration && row.projected_to_plan && row.boundary_recorded {
+                    true -> scan_numeric(rows, index + 1u64),
+                    false -> false
+                }
+            }
+        };
+        outcome
+    }
+}
+
+// Validates Build config inventory while keeping `has_wire_compatibility_demands`
+// strictly fail-closed alongside any unprojected local defaults, grants, or exclusions.
+public machine validate_build_config_inventory_with_provider_plans(
+    has_unprojected_default_provider_selections: bool8,
+    has_wire_compatibility_demands: bool8,
+    has_unprojected_grants: bool8,
+    has_unprojected_behavior_exclusions: bool8
+) -> bool8 {
+    validate_build_config_inventory(
+        has_unprojected_default_provider_selections,
+        has_wire_compatibility_demands,
+        has_unprojected_grants,
+        has_unprojected_behavior_exclusions
+    )
+}

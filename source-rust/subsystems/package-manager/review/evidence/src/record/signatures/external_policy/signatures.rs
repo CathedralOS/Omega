@@ -16,6 +16,22 @@ pub struct PackagePolicyExternalCallableSignature {
 }
 
 impl PackagePolicyExternalCallableSignature {
+    pub fn new(
+        lifetime_parameter_count: usize,
+        static_parameters: Vec<PackagePolicyTypeParameter>,
+        conformance_bounds: Vec<PackageReviewConformanceBound>,
+        parameters: Vec<PackageReviewExternalCallableParameter>,
+        return_type: Option<PackageReviewTypeIdentity>,
+    ) -> Self {
+        Self {
+            lifetime_parameter_count,
+            static_parameters,
+            conformance_bounds,
+            parameters,
+            return_type,
+        }
+    }
+
     field_projection_accessors!(copied lifetime_parameter_count: usize);
     field_projection_accessors!(sliced static_parameters: &[PackagePolicyTypeParameter]);
     field_projection_accessors!(sliced conformance_bounds: &[PackageReviewConformanceBound]);
