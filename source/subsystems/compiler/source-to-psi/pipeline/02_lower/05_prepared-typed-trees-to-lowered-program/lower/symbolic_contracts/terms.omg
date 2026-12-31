@@ -2273,6 +2273,40 @@ machine math_binary_kind(
     }
 }
 
+public machine is_address_bound_symbol(
+    resolved: @|resolved_side|::ResolvedSyntaxSideTable,
+    sym_id: u32
+) -> bool8
+    reaches none
+{
+    let outcome: bool8 = match sym_id == 0u32 {
+        true -> false,
+        false -> {
+            let addr_name: u32 = |resolved_side|::lookup_name_id(@resolved.names, "address");
+            let bound_name: u32 = |resolved_side|::lookup_name_id(@resolved.names, "Bound");
+            match addr_name == 0u32 || bound_name == 0u32 {
+                true -> false,
+                false -> {
+                    let address_sym: u32 = |resolved_side|::lookup_lexical(resolved, |resolved_side|::ROOT_SYMBOL, addr_name, |resolved_side|::NS_TYPE);
+                    match address_sym == 0u32 {
+                        true -> false,
+                        false -> {
+                            let bound_sym: u32 = |resolved_side|::find_direct_child_in_namespace(
+                                resolved,
+                                address_sym,
+                                bound_name,
+                                |resolved_side|::NS_MATHEMATICAL
+                            );
+                            bound_sym != 0u32 && sym_id == bound_sym
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
 public machine intern_const_value_math(
     arena: @mutable |sa|::SymbolicPropArena,
     const_val: |prepared_side|::ConstValue
@@ -2744,6 +2778,14 @@ public machine lower_integer_math_term(
                                                     error_kind: |sc|::SYM_LOWER_OK,
                                                     math_id: subst.entry.term_or_prop_id
                                                 },
+                                            is_address_bound_symbol(resolved, sym_id) -> {
+                                                let bound_limbs: [u64; 2] = [0u64, 1u64];
+                                                let mid: u32 = |sa|::symbolic_arena_intern_math_literal_wide(arena, false, @bound_limbs[..]);
+                                                match mid != |sa|::SYMBOLIC_NONE {
+                                                    true -> MathLowerResult { ok: true, error_kind: |sc|::SYM_LOWER_OK, math_id: mid },
+                                                    false -> math_err(|sc|::SYM_LOWER_ERR_CAPACITY)
+                                                }
+                                            },
                                             expr_const.kind != |prepared_side|::CONST_NONE -> intern_const_value_math(arena, expr_const),
                                             sym_const.kind != |prepared_side|::CONST_NONE -> intern_const_value_math(arena, sym_const),
                                             |sc|::is_math_integer_type(@typed.pool, expr_type) -> {

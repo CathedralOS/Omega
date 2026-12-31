@@ -1664,10 +1664,18 @@ machine eval_pure_decl_app_machine(
                                 let t: u32 = match {
                                     sub == |sa|::SYMBOLIC_NONE -> |sa|::SYMBOLIC_NONE,
                                     src_ty == inst.type_id -> sub,
-                                    |lowered_types|::is_int_type(@program.types.pool, inst.type_id) -> {
-                                        let ity: u32 = intern_int_type_for_lowered_type(work_arena, inst.type_id);
-                                        match ity != |sa|::SYMBOLIC_NONE {
-                                            true -> |sa|::symbolic_arena_intern_scalar_unary(work_arena, |st|::SCALAR_KIND_INTEGER_EXACT_CAST, sub, ity, 0u32),
+                                    |lowered_types|::is_int_type(@program.types.pool, inst.type_id) && |lowered_types|::is_int_type(@program.types.pool, src_ty) -> {
+                                        let src_ity: u32 = intern_int_type_for_lowered_type(work_arena, src_ty);
+                                        let dst_ity: u32 = intern_int_type_for_lowered_type(work_arena, inst.type_id);
+                                        match src_ity != |sa|::SYMBOLIC_NONE && dst_ity != |sa|::SYMBOLIC_NONE {
+                                            true ->
+                                                |sa|::symbolic_arena_intern_scalar_unary(
+                                                    work_arena,
+                                                    |st|::SCALAR_KIND_INTEGER_EXACT_CAST,
+                                                    sub,
+                                                    src_ity,
+                                                    dst_ity
+                                                ),
                                             false -> |sa|::SYMBOLIC_NONE
                                         }
                                     },
