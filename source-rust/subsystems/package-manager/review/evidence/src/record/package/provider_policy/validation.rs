@@ -204,6 +204,10 @@ impl PackagePolicySelectedProviders {
                             evaluated: Some(bound),
                             ..
                         } if &bound.producer == producer => {}
+                        crate::record::PackagePolicyProviderBinding::FunctionField {
+                            producer: bound,
+                            ..
+                        } if bound == producer => {}
                         crate::record::PackagePolicyProviderBinding::FunctionField { .. }
                         | crate::record::PackagePolicyProviderBinding::Import { .. }
                         | crate::record::PackagePolicyProviderBinding::Syscall { .. }
@@ -445,5 +449,162 @@ fn lookup_sorted_by<T>(
                     .map(|offset| 1 + offset)
             })
             .flatten(),
+    }
+}
+
+#[cfg(test)]
+mod function_field_native_build_tests {
+    use crate::record::*;
+    use semantic_vocabulary::{
+        BoundaryCompletion, FieldInfoDescription, FunctionFieldBinding, PackageKeyIdentity,
+        ParameterDescription,
+    };
+    use target::TargetProfile;
+
+    fn sample_selector() -> FunctionFieldBinding {
+        FunctionFieldBinding {
+            table: ParameterDescription {
+                requirement_identity: b"main.omg::TableOps::call".to_vec(),
+                requirement_application: b"main.omg::TableOps::call".to_vec(),
+                parameter_identity: b"table".to_vec(),
+                qualified_type: b"named(name(Table))".to_vec(),
+                declaration_position: 0,
+                source_revision: b"rev1".to_vec(),
+            },
+            field: FieldInfoDescription {
+                member_identity: b"Table::entry".to_vec(),
+                case_identity: Vec::new(),
+                owner_identity: b"Table".to_vec(),
+                owner_application: b"Table".to_vec(),
+                name: b"entry".to_vec(),
+                qualified_type: b"u64".to_vec(),
+                declaration_position: 0,
+                has_stable_number: false,
+                is_erased: false,
+                stable_number: 0,
+                source_revision: b"rev1".to_vec(),
+            },
+        }
+    }
+
+    #[test]
+    fn native_build_function_field_validates_matching_producer_and_refuses_mismatch() {
+        let package = PackageKeyIdentity::from_digest([0x41; 32]).unwrap();
+        let target = TargetProfile::LinuxX64;
+        let producer = PackagePolicyEvaluatedBindingProducer {
+            declaration: PackageReviewNominalIdentity {
+                owner: PackageReviewNominalOwner::Package(package),
+                path: "build.omg::build".into(),
+            },
+            package: Some(package),
+            callable_identity: "build.omg::build".into(),
+        };
+        let other_producer = PackagePolicyEvaluatedBindingProducer {
+            declaration: PackageReviewNominalIdentity {
+                owner: PackageReviewNominalOwner::Package(package),
+                path: "build.omg::other".into(),
+            },
+            package: Some(package),
+            callable_identity: "build.omg::other".into(),
+        };
+        let schema_declaration = PackageReviewNominalIdentity {
+            owner: PackageReviewNominalOwner::Package(package),
+            path: "main.omg::TableOps".into(),
+        };
+        let requirement = PackageReviewNominalIdentity {
+            owner: PackageReviewNominalOwner::Package(package),
+            path: "main.omg::TableOps::call".into(),
+        };
+        let method = PackagePolicyServiceMethod {
+            completion: BoundaryCompletion::NormalReturn,
+            name: "call".into(),
+            requirement_owner: schema_declaration.clone(),
+            requirement: requirement.clone(),
+            signature: PackagePolicyServiceSignature {
+                schema_arguments: Vec::new(),
+                schema_lifetime_parameter_count: 0,
+                schema_lifetime_arguments: Vec::new(),
+                application_lifetime_parameter_count: 0,
+                requirement_arguments: Vec::new(),
+                requirement_lifetime_arguments: Vec::new(),
+                requirement_lifetime_parameter_count: 0,
+                static_parameters: Vec::new(),
+                parameters: vec![PackageReviewSignatureParameter {
+                    name: "table".into(),
+                    type_identity: PackageReviewTypeIdentity {
+                        canonical: "u64".into(),
+                    },
+                    is_const: false,
+                    is_mutable: false,
+                }],
+                result: None,
+            },
+            authority: PackagePolicyServiceAuthority {
+                service_reach: Vec::new(),
+                synchronous_invocations: Vec::new(),
+                progress_premises: Vec::new(),
+            },
+            parameter_count: 1,
+            parameter_type_identities: vec!["u64".into()],
+            entry_claims: Vec::new(),
+            has_result: false,
+            result_type_identity: None,
+            domain_memberships: Vec::new(),
+            result_claims: Vec::new(),
+            service_reach: Vec::new(),
+            synchronous_invocations: Vec::new(),
+            may_suspend: false,
+            may_block: false,
+            admitted_same_stack_bytes: 0,
+            terminates_guarantee: true,
+            termination_premises: Vec::new(),
+            identities: Default::default(),
+            calling: Vec::new(),
+        };
+        let make_selected =
+            |row_producer: PackagePolicyEvaluatedBindingProducer,
+             binding_producer: PackagePolicyEvaluatedBindingProducer| {
+                PackagePolicySelectedProviders {
+                    package,
+                    target,
+                    plans: vec![PackagePolicyProviderPlan {
+                        plan_name: "native-table-plan".into(),
+                        realizing_package: Some(package),
+                        schema_declaration: schema_declaration.clone(),
+                        schema_application: None,
+                        provider_type: String::new(),
+                        provider_type_declaration: None,
+                        provider_application: None,
+                        target: target.target_name().into(),
+                        methods: vec![method.clone()],
+                        rows: vec![PackagePolicyProviderRow {
+                            method: "call".into(),
+                            requirement: requirement.clone(),
+                            requirement_application: None,
+                            realization: None,
+                            native_build: Some(row_producer),
+                            requirement_lifetime_partition: Vec::new(),
+                            admitted_same_stack_bytes: 0,
+                            binding: PackagePolicyProviderBinding::FunctionField {
+                                target: target.identity().as_str().into(),
+                                selector: Box::new(sample_selector()),
+                                producer: binding_producer,
+                            },
+                            compiler_intrinsic_execution: None,
+                            installation_reach: None,
+                        }],
+                        grants: Vec::new(),
+                    }],
+                    families: Vec::new(),
+                    boundary_grants: Vec::new(),
+                    exports: Vec::new(),
+                }
+            };
+
+        let valid = make_selected(producer.clone(), producer.clone());
+        assert_eq!(valid.validate_canonical_structure(), Ok(()));
+
+        let mismatched = make_selected(producer, other_producer);
+        assert!(mismatched.validate_canonical_structure().is_err());
     }
 }

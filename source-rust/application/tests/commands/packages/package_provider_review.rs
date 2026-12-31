@@ -900,3 +900,204 @@ machine build(builder: @mutable BuildPlan) {
         "{report}"
     );
 }
+
+#[test]
+fn review_projects_wasm_and_uefi_sealed_external_providers_and_refuses_wrong_target() {
+    // Positive twin 1: Wasm target sealed external provider (`WasmMemoryNativeProvider`).
+    let wasm_directory = project::stage(
+        "review-wasm-external-provider",
+        &[
+            (
+                "build.omg",
+                r#"use {omega}/language/core/wasm_primitives.omg as wasm;
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Package { name: "wasm_external_review" };
+    Build::select_provider::<|wasm|::WasmMemory, |wasm|::WasmMemoryNativeProvider>(builder, wasm32_wasi);
+}"#,
+            ),
+            (
+                "main.omg",
+                r#"use {omega}/language/core/wasm_primitives.omg as wasm;
+public machine grow_one() -> i64 invokes |wasm|::WasmMemory {
+    |wasm|::WasmMemory::grow_pages(1u64)
+}"#,
+            ),
+        ],
+    );
+    let wasm_report =
+        assert_audit_with_code(wasm_directory.path(), "wasm32_wasi", &["--details"], 0);
+    assert!(
+        wasm_report.contains("fresh-analysis complete")
+            && !wasm_report.contains("fresh-analysis unavailable")
+            && wasm_report.contains("CompilerIntrinsic"),
+        "{wasm_report}"
+    );
+
+    // Positive twin 2: UEFI fixed-image sealed external provider (`ProgramImageNativeProvider`).
+    let uefi_directory = project::stage(
+        "review-uefi-external-provider",
+        &[
+            (
+                "build.omg",
+                r#"use {omega}/language/core/process/program_image.omg as image;
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Package { name: "uefi_external_review" };
+    Build::select_provider::<|image|::ProgramImage, |image|::ProgramImageNativeProvider>(builder, uefi_x86_64);
+}"#,
+            ),
+            (
+                "main.omg",
+                r#"use {omega}/language/core/process/program_image.omg as image;
+public machine suffix_start() -> address invokes |image|::ProgramImage {
+    |image|::ProgramImage::retained_suffix_start()
+}"#,
+            ),
+        ],
+    );
+    let uefi_report =
+        assert_audit_with_code(uefi_directory.path(), "uefi_x86_64", &["--details"], 0);
+    assert!(
+        uefi_report.contains("fresh-analysis complete")
+            && !uefi_report.contains("fresh-analysis unavailable")
+            && uefi_report.contains("CompilerIntrinsic"),
+        "{uefi_report}"
+    );
+
+    // Negative twin 1: auditing the UEFI package for `linux_x86_64` must not leak
+    // the UEFI sealed intrinsic plan onto Linux.
+    let off_target_report =
+        assert_audit_with_code(uefi_directory.path(), "linux_x86_64", &["--details"], 0);
+    assert!(
+        off_target_report.contains("providers 0 families 0")
+            && !off_target_report.contains("ProgramImageNativeProvider"),
+        "{off_target_report}"
+    );
+
+    // Negative twin 2: an Application selecting UEFI `ProgramImageNativeProvider`
+    // on `linux_x86_64` fails closed.
+    let wrong_target_directory = project::stage(
+        "review-uefi-external-provider-wrong-target",
+        &[
+            (
+                "build.omg",
+                r#"use main.omg as app;
+use {omega}/language/core/process/program_image.omg as image;
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Application { name: "uefi_wrong_target" };
+    Build::select_provider::<|image|::ProgramImage, |image|::ProgramImageNativeProvider>(builder, linux_x86_64);
+    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
+}"#,
+            ),
+            (
+                "main.omg",
+                r#"use {omega}/language/core/process/program_image.omg as image;
+public machine main() invokes |image|::ProgramImage {
+    _ = |image|::ProgramImage::retained_suffix_start();
+}"#,
+            ),
+        ],
+    );
+    let output = project::omega(
+        wrong_target_directory.path(),
+        &["packages", "audit", "--offline", "--target", "linux_x86_64"],
+    );
+    assert_ne!(
+        output.status.code(),
+        Some(0),
+        "UEFI sealed intrinsic on linux_x86_64 must fail closed:\nstdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn review_projects_inherited_provider_services_method_lifetimes_and_numeric_intrinsics() {
+    // Positive twin 1: Service inheritance with parent-declared and child-declared methods.
+    let inherited_directory = project::stage(
+        "review-inherited-provider-service",
+        &[
+            (
+                "build.omg",
+                r#"use main.omg as app;
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Package { name: "inherited_provider_review" };
+    Build::select_provider::<|app|::ExtendedClock, |app|::LocalExtendedClock>(builder, linux_x86_64);
+}"#,
+            ),
+            (
+                "main.omg",
+                r#"public boundary trait BaseClock {
+    machine tick() -> u64 reaches none;
+}
+public boundary trait ExtendedClock: BaseClock {
+    machine tock() -> u64 reaches none;
+}
+public LocalExtendedClock satisfies ExtendedClock {
+    machine tick() -> u64 { 10u64 }
+    machine tock() -> u64 { 20u64 }
+}
+public machine read_both() -> u64 invokes ExtendedClock {
+    ExtendedClock::tick() +% ExtendedClock::tock()
+}"#,
+            ),
+        ],
+    );
+    let inherited_report = assert_audit_with_code(
+        inherited_directory.path(),
+        "linux_x86_64",
+        &["--details"],
+        0,
+    );
+    assert!(
+        inherited_report.contains("fresh-analysis complete")
+            && inherited_report.contains("LocalExtendedClock")
+            && inherited_report.contains("BaseClock::tick")
+            && inherited_report.contains("ExtendedClock::tock"),
+        "{inherited_report}"
+    );
+
+    // Positive twin 2: Lifetime-parameterized boundary method + float numeric intrinsics.
+    let lifetime_numeric_directory = project::stage(
+        "review-lifetime-provider-and-numerics",
+        &[
+            (
+                "build.omg",
+                r#"use main.omg as app;
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Package { name: "lifetime_numeric_review" };
+    Build::select_provider::<|app|::Loan, |app|::LocalLoan>(builder, linux_x86_64);
+}"#,
+            ),
+            (
+                "main.omg",
+                r#"public data Cell [copy] { value: u32; }
+public boundary trait Loan {
+    machine read<'storage>(cell: @'storage Cell) -> u32 reaches none;
+}
+public LocalLoan satisfies Loan {
+    machine read<'storage>(cell: @'storage Cell) -> u32 { cell.value }
+}
+public machine read_and_scale(cell: @Cell, factor: f64) -> f64 invokes Loan {
+    let raw: u32 = Loan::read(cell);
+    let scaled: f64 = -(factor * 2.5) + 1.0;
+    transition raw == 0u32 {
+        true -> scaled,
+        false -> scaled + 0.5
+    }
+}"#,
+            ),
+        ],
+    );
+    let lifetime_report = assert_audit_with_code(
+        lifetime_numeric_directory.path(),
+        "linux_x86_64",
+        &["--details"],
+        0,
+    );
+    assert!(
+        lifetime_report.contains("fresh-analysis complete")
+            && lifetime_report.contains("LocalLoan")
+            && lifetime_report.contains("CheckedAdapter"),
+        "{lifetime_report}"
+    );
+}

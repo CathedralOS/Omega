@@ -901,13 +901,37 @@ pub(super) fn project(
         &selected_representations,
         providers,
     )?;
-    let (selected_plans, _provided_services) = super::providers::selected_provider_plans(
+    let (mut selected_plans, _provided_services, extra_provider_boundaries) =
+        super::providers::selected_provider_plans(
+            review_ctx,
+            checked,
+            providers,
+            &projected_native,
+            &selected.callable_identity,
+        )?;
+    let (numeric_plans, numeric_boundaries) =
+        super::providers::project_numeric_bindings(review_ctx, providers)?;
+    merge_canonical_provider_plans(&mut selected_plans, numeric_plans)?;
+    let projected_external = super::provider_review::external_supplies::project(
         review_ctx,
-        checked,
         providers,
         &projected_native,
+        &selected_plans,
         &selected.callable_identity,
     )?;
+    merge_canonical_provider_plans(&mut selected_plans, projected_external.extra_plans)?;
+    if !projected_external.callables.is_empty() {
+        callables.extend(projected_external.callables);
+        callables.sort_by(|left, right| left.identity.cmp(&right.identity));
+        if callables
+            .windows(2)
+            .any(|pair| pair[0].identity == pair[1].identity)
+        {
+            return Err(unavailable(
+                "unique callable identities across external supplies",
+            ));
+        }
+    }
     let exports = provider_exports(
         module,
         checked,
@@ -924,6 +948,9 @@ pub(super) fn project(
         })
         .flat_map(|row| row.candidates.iter().map(|&(boundary, _)| boundary))
         .chain(projected_native.covered_boundaries.iter().copied())
+        .chain(extra_provider_boundaries.iter().copied())
+        .chain(numeric_boundaries.iter().copied())
+        .chain(projected_external.covered_boundaries.iter().copied())
         .collect();
     provided_boundaries.sort_unstable();
     provided_boundaries.dedup();
@@ -946,7 +973,52 @@ pub(super) fn project(
                         && module
                             .identities
                             .text(selection.provider_identity)
-                            .is_some_and(|name| name == plan.provider_type)
+                            .is_some_and(|name| {
+                                let schema_matches = module
+                                    .identities
+                                    .text(selection.schema_application)
+                                    .is_some_and(|schema_text| {
+                                        plan.schema_application
+                                            .as_ref()
+                                            .is_some_and(|app| app.canonical == schema_text)
+                                            || plan.schema_declaration.path == schema_text
+                                            || plan
+                                                .schema_declaration
+                                                .path
+                                                .rsplit("::")
+                                                .next()
+                                                .is_some_and(|short| {
+                                                    short
+                                                        == schema_text
+                                                            .split('<')
+                                                            .next()
+                                                            .unwrap_or(schema_text)
+                                                            .rsplit("::")
+                                                            .next()
+                                                            .unwrap_or(schema_text)
+                                                })
+                                    });
+                                name == plan.provider_type
+                                    || plan
+                                        .provider_type_declaration
+                                        .as_ref()
+                                        .is_some_and(|decl| decl.path == name)
+                                    || (schema_matches
+                                        && !plan.provider_type.is_empty()
+                                        && name
+                                            .split('<')
+                                            .next()
+                                            .unwrap_or(name)
+                                            .rsplit("::")
+                                            .next()
+                                            == plan
+                                                .provider_type
+                                                .split('<')
+                                                .next()
+                                                .unwrap_or(&plan.provider_type)
+                                                .rsplit("::")
+                                                .next())
+                            })
                 })
                 || (!module.interfaces.calling_policy_requests.is_empty()
                     && module
@@ -1032,8 +1104,8 @@ pub(super) fn project(
             (!definition.is_public && !file.origin.is_toolchain()).then_some(service.id)
         })
         .collect();
-    let has_unprojected_provider_candidates = selected_plans.is_empty()
-        && module
+    let has_unprojected_provider_candidates =
+        module
             .interfaces
             .provider_candidates
             .iter()
@@ -1053,59 +1125,113 @@ pub(super) fn project(
                     && !provided_boundaries.contains(&candidate.boundary)
                     && !retained.contains(&candidate.candidate)
             });
-    let has_unprojected_active_providers = selected_plans.is_empty()
-        && checked
-            .prepared
-            .providers
-            .iter()
-            .chain(checked.prepared.default_providers.iter())
-            .any(|selection| {
-                let active_for_target = selection.target.is_none()
-                    || target_product.is_some_and(|selected| selection.target == Some(selected));
-                if !active_for_target {
-                    return false;
-                }
-                let is_local_selection = declarations
-                    .unique_item_for_symbol(selection.provider.symbol)
-                    .is_some_and(|handle| {
-                        matches!(ast.root_item(handle), Item::Conformance(item)
-                            if item.alias.as_ref().and_then(|alias| files.file_at(alias.source_span()))
-                                .is_some_and(|file| file.package_identity == Some(package)))
-                    });
-                if !is_local_selection {
-                    return false;
-                }
-                let boundary_reached = module
-                    .interfaces
-                    .services
-                    .iter()
-                    .zip(declarations.service_owners.iter())
-                    .any(|(service, owner)| {
-                        *owner == Some(selection.subject.symbol.raw())
-                            && reached_boundaries.iter().any(|&boundary| {
-                                module.boundary_machine(boundary).is_some_and(|decl| {
-                                    decl.published_service_ceiling.contains(&service.id)
-                                })
+    let has_unprojected_active_providers = checked
+        .prepared
+        .providers
+        .iter()
+        .chain(checked.prepared.default_providers.iter())
+        .any(|selection| {
+            let active_for_target = selection.target.is_none()
+                || target_product.is_some_and(|selected| selection.target == Some(selected));
+            if !active_for_target {
+                return false;
+            }
+            let is_local_selection = declarations
+                .unique_item_for_symbol(selection.provider.symbol)
+                .is_some_and(|handle| {
+                    matches!(ast.root_item(handle), Item::Conformance(item)
+                        if item.alias.as_ref().and_then(|alias| files.file_at(alias.source_span()))
+                            .is_some_and(|file| file.package_identity == Some(package)))
+                });
+            if !is_local_selection {
+                return false;
+            }
+            let boundary_reached = module
+                .interfaces
+                .services
+                .iter()
+                .zip(declarations.service_owners.iter())
+                .any(|(service, owner)| {
+                    *owner == Some(selection.subject.symbol.raw())
+                        && reached_boundaries.iter().any(|&boundary| {
+                            module.boundary_machine(boundary).is_some_and(|decl| {
+                                decl.published_service_ceiling.contains(&service.id)
                             })
+                        })
+                });
+            if !boundary_reached {
+                return false;
+            }
+            // A generic boundary trait with no local invocations produces no target
+            // provider plans in this package's own TerminalModule; monomorphic
+            // selections must still produce a reviewed plan.
+            let is_generic_boundary_trait = declarations
+                .unique_item_for_symbol(selection.subject.symbol)
+                .is_some_and(|handle| {
+                    matches!(
+                        ast.root_item(handle),
+                        Item::Trait(definition)
+                            if definition.is_boundary
+                                && !definition.type_parameters.is_empty()
+                    )
+                });
+            if is_generic_boundary_trait {
+                return false;
+            }
+            let selection_short_subject = selection
+                .subject
+                .path
+                .split('<')
+                .next()
+                .unwrap_or(&selection.subject.path)
+                .rsplit("::")
+                .next()
+                .unwrap_or(&selection.subject.path);
+            let selection_short_provider = selection
+                .provider
+                .path
+                .split('<')
+                .next()
+                .unwrap_or(&selection.provider.path)
+                .rsplit("::")
+                .next()
+                .unwrap_or(&selection.provider.path);
+            !selected_plans.iter().any(|plan| {
+                let schema_matches = plan.schema_declaration.path.as_str()
+                    == selection.subject.path.as_ref()
+                    || plan
+                        .schema_declaration
+                        .path
+                        .rsplit("::")
+                        .next()
+                        .is_some_and(|short| short == selection_short_subject)
+                    || (selection.subject.application.is_some()
+                        && plan
+                            .schema_application
+                            .as_ref()
+                            .map(|app| app.canonical.as_str())
+                            == selection.subject.application.as_deref());
+                let provider_matches = plan.provider_type.as_str()
+                    == selection.provider.path.as_ref()
+                    || plan
+                        .provider_type
+                        .split('<')
+                        .next()
+                        .unwrap_or(&plan.provider_type)
+                        .rsplit("::")
+                        .next()
+                        .is_some_and(|short| short == selection_short_provider)
+                    || plan.provider_type_declaration.as_ref().is_some_and(|decl| {
+                        decl.path.as_str() == selection.provider.path.as_ref()
+                            || decl
+                                .path
+                                .rsplit("::")
+                                .next()
+                                .is_some_and(|short| short == selection_short_provider)
                     });
-                if !boundary_reached {
-                    return false;
-                }
-                // A generic boundary trait with no local invocations produces no target
-                // provider plans in this package's own TerminalModule; monomorphic
-                // selections must still produce a reviewed plan.
-                let is_generic_boundary_trait = declarations
-                    .unique_item_for_symbol(selection.subject.symbol)
-                    .is_some_and(|handle| {
-                        matches!(
-                            ast.root_item(handle),
-                            Item::Trait(definition)
-                                if definition.is_boundary
-                                    && !definition.type_parameters.is_empty()
-                        )
-                    });
-                !is_generic_boundary_trait
-            });
+                schema_matches && provider_matches
+            })
+        });
     let boundary_implementations: Vec<
         terminal_semantics::callable_values::CallableBoundaryImplementation,
     > = candidates
@@ -1316,8 +1442,17 @@ pub(super) fn project(
         });
     // Fail closed on any inventory category that this side-table policy projection
     // does not yet emit into `PackagePolicyBaseline`, so nothing silently drops out.
+    let target_external_provider_count = module
+        .interfaces
+        .external_providers
+        .iter()
+        .filter(|row| external_provider_applies_to_target(row, target.target_name()))
+        .count();
     let unsupported = [
-        (!numeric.is_empty(), "target numeric bindings"),
+        (
+            numeric_boundaries.len() != numeric.len(),
+            "target numeric bindings",
+        ),
         (!all_candidates_covered, "checked provider candidates"),
         (!all_selections_covered, "published provider selections"),
         (
@@ -1368,11 +1503,7 @@ pub(super) fn project(
         ),
 
         (
-            module
-                .interfaces
-                .external_providers
-                .iter()
-                .any(|row| external_provider_applies_to_target(row, target.target_name())),
+            projected_external.accounted_count != target_external_provider_count,
             "external providers",
         ),
         (
@@ -1558,7 +1689,7 @@ pub(super) fn project(
             demands: projected_native.representation_demands,
         },
         native_bindings: projected_native.bindings,
-        external_supplies: Vec::new(),
+        external_supplies: projected_external.supplies,
         dangerous_capabilities: Vec::new(),
         slack_uses: Vec::new(),
         semantic_dependencies: Vec::new(),
@@ -2882,6 +3013,33 @@ fn mathematical_type_canonical(
     }
 }
 
+fn merge_canonical_provider_plans(
+    selected_plans: &mut Vec<PackagePolicyProviderPlan>,
+    additional_plans: Vec<PackagePolicyProviderPlan>,
+) -> Result<(), Vec<Diagnostic>> {
+    if additional_plans.is_empty() {
+        return Ok(());
+    }
+    selected_plans.extend(additional_plans);
+    selected_plans.sort_by(PackagePolicyProviderPlan::compare_canonical);
+    let mut deduplicated: Vec<PackagePolicyProviderPlan> = Vec::with_capacity(selected_plans.len());
+    for plan in selected_plans.drain(..) {
+        if let Some(previous) = deduplicated.last()
+            && previous.compare_canonical(&plan) == std::cmp::Ordering::Equal
+        {
+            if previous == &plan {
+                continue;
+            }
+            return Err(unavailable(
+                "unique canonical provider plans for each target schema",
+            ));
+        }
+        deduplicated.push(plan);
+    }
+    *selected_plans = deduplicated;
+    Ok(())
+}
+
 // Target-family sealed intrinsics (Wasm and FixedImage) are published for
 // targets outside the reviewed target; skip them here just like native
 // admission (`plan_realization.rs`), while staying fail-closed on their own
@@ -2890,25 +3048,7 @@ fn external_provider_applies_to_target(
     row: &terminal_psi::ExternalProviderConformance,
     target: &str,
 ) -> bool {
-    if row
-        .target
-        .as_deref()
-        .is_some_and(|declared| declared != target)
-    {
-        return false;
-    }
-    let Some(intrinsic) = row.sealed_intrinsic else {
-        return true;
-    };
-    match intrinsic {
-        terminal_psi::TerminalSealedNativeIntrinsic::Wasm(_) => {
-            language_core::sealed_intrinsics::WasmOperation::is_wasm_target(target)
-        }
-        terminal_psi::TerminalSealedNativeIntrinsic::FixedImage(_) => {
-            target == language_core::sealed_intrinsics::FixedImageOperation::TARGET
-        }
-        terminal_psi::TerminalSealedNativeIntrinsic::Hosted(_) => true,
-    }
+    super::provider_review::external_supplies::external_provider_applies_to_target(row, target)
 }
 
 #[cfg(test)]

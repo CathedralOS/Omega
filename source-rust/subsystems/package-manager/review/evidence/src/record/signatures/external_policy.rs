@@ -10,9 +10,7 @@ mod validation;
 use super::{PackageReviewForeignLocator, PackageReviewNominalIdentity};
 use crate::record::accessors::field_projection_accessors;
 use semantic_vocabulary::PackageKeyIdentity;
-pub(crate) use signatures::{
-    PackagePolicyExternalCallableSignature, PackagePolicyExternalRequirement,
-};
+pub use signatures::{PackagePolicyExternalCallableSignature, PackagePolicyExternalRequirement};
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct PackagePolicyEvaluatedBindingProducer {
@@ -58,6 +56,22 @@ pub struct PackagePolicyExternalExecutableSupply {
 }
 
 impl PackagePolicyExternalExecutableSupply {
+    pub fn new(
+        callable: PackageReviewNominalIdentity,
+        target_context: crate::record::PackagePolicyTargetContext,
+        signature: PackagePolicyExternalCallableSignature,
+        requirement: PackagePolicyExternalRequirement,
+        binding: PackagePolicyExternalBinding,
+    ) -> Self {
+        Self {
+            callable,
+            target_context,
+            signature,
+            requirement,
+            binding,
+        }
+    }
+
     field_projection_accessors!(borrowed target_context: &crate::record::PackagePolicyTargetContext);
     field_projection_accessors!(borrowed callable: &PackageReviewNominalIdentity);
     field_projection_accessors!(borrowed signature: &PackagePolicyExternalCallableSignature);

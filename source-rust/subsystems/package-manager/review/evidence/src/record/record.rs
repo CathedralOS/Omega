@@ -137,18 +137,17 @@ pub(crate) use restricted_build::{
 };
 use semantic_vocabulary::PackageKeyIdentity;
 pub use signatures::{
-    PackagePolicyEvaluatedBindingProducer, PackageReviewBorrowOrigin,
-    PackageReviewConformanceBound, PackageReviewForeignLocator,
+    PackagePolicyEvaluatedBindingProducer, PackagePolicyExternalBinding,
+    PackagePolicyExternalCallableSignature, PackagePolicyExternalExecutableSupply,
+    PackagePolicyExternalRequirement, PackageReviewBorrowOrigin, PackageReviewConformanceBound,
+    PackageReviewExternalCallableParameter, PackageReviewForeignLocator,
     PackageReviewNativeCallbackParameter, PackageReviewParameterQualification,
     PackageReviewRequirementRealization, PackageReviewReturnedBorrowOrigin,
     PackageReviewSignatureParameter, PackageReviewTraitCompositionKind, PackageReviewTraitParent,
     PackageReviewTypeIdentity,
 };
 pub(crate) use signatures::{
-    PackagePolicyExternalBinding, PackagePolicyExternalCallableSignature,
-    PackagePolicyExternalExecutableSupply, PackagePolicyExternalRequirement,
-    PackageReviewExternalCallableParameter, PackageReviewPropositionParameterSignature,
-    PackageReviewPropositionParameterValue,
+    PackageReviewPropositionParameterSignature, PackageReviewPropositionParameterValue,
 };
 use source_provenance::PackageSourceConsumptionCommitment;
 mod authority_expressions;

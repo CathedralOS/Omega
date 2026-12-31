@@ -17,14 +17,13 @@ mod traits;
 
 pub use callables::PackageReviewRequirementRealization;
 
-pub use external_policy::PackagePolicyEvaluatedBindingProducer;
-pub(crate) use external_policy::{
-    PackagePolicyExternalBinding, PackagePolicyExternalCallableSignature,
-    PackagePolicyExternalExecutableSupply, PackagePolicyExternalRequirement,
+pub use external_policy::{
+    PackagePolicyEvaluatedBindingProducer, PackagePolicyExternalBinding,
+    PackagePolicyExternalCallableSignature, PackagePolicyExternalExecutableSupply,
+    PackagePolicyExternalRequirement,
 };
 
-pub(crate) use external_supply::PackageReviewExternalCallableParameter;
-pub use external_supply::PackageReviewForeignLocator;
+pub use external_supply::{PackageReviewExternalCallableParameter, PackageReviewForeignLocator};
 
 pub use signature_vocabulary::{
     PackageReviewConformanceBound, PackageReviewNativeCallbackParameter,
