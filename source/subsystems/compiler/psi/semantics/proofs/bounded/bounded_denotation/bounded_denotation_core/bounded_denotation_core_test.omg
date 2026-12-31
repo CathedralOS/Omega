@@ -1712,3 +1712,242 @@ public machine test_unbounded_data_subjects_and_known_divisible_past_legacy_caps
     require_true(insert_many_known_divisible_loop(@mutable tiny_kd, 0u64, 2u64));
     require_true(!|bounds_and_multiple_remainder|::known_divisible_insert_if_absent(@mutable tiny_kd, 1u32, 3u32, 10u32, 102u32));
 }
+
+public machine test_integer_float_exact_witness_plan_and_tier()
+    satisfies BoundedDenotationCoreTests::run
+    crashes? Trap
+{
+    let fmt_f32: u8 = |ieee_and_numerals|::IEEE_FMT_BINARY32;
+    let fmt_f64: u8 = |ieee_and_numerals|::IEEE_FMT_BINARY64;
+
+    // 1. Required theory tier is IntegerTheoryTier::Standard, and joins Order + Standard -> Standard.
+    require_true(|flat_set_and_tier_scan|::tier_eq(
+        |bounded_denotation_core|::bdc_integer_float_exact_required_tier(),
+        |flat_set_and_tier_scan|::IntegerTheoryTier::Standard
+    ));
+    let exact_dag: [|flat_set_and_tier_scan|::ProofDagNode; 2] = [
+        |flat_set_and_tier_scan|::ProofDagNode {
+            node_id: 1u64,
+            tier: |bounded_denotation_core|::bdc_integer_float_exact_required_tier(),
+            child_a: 0u64,
+            has_child_a: false,
+            child_b: 0u64,
+            has_child_b: false
+        },
+        |flat_set_and_tier_scan|::ProofDagNode {
+            node_id: 2u64,
+            tier: |flat_set_and_tier_scan|::IntegerTheoryTier::Order,
+            child_a: 0u64,
+            has_child_a: true,
+            child_b: 0u64,
+            has_child_b: false
+        }
+    ];
+    mutable dag_keys: [u64; 8];
+    mutable dag_buckets: [u64; 16];
+    mutable dag_header: |flat_set_and_tier_scan|::FlatU64SetHeader = |bounded_denotation_core|::bdc_flat_u64_set_header_empty();
+    mutable dag_stack: [u64; 8];
+    let scan_res: |flat_set_and_tier_scan|::DagScanSliceResult = |bounded_denotation_core|::bdc_scan_proof_dag_tier_with_scratch(
+        @exact_dag[..],
+        1u64,
+        @mutable dag_keys[..],
+        @mutable dag_buckets[..],
+        @mutable dag_header,
+        @mutable dag_stack[..]
+    );
+    require_true(scan_res.ok && |flat_set_and_tier_scan|::tier_eq(scan_res.tier, |flat_set_and_tier_scan|::IntegerTheoryTier::Standard));
+
+    // 2. Positive literal twins: 0, -(1 << 24), 1u128 << 100, 1u128 << 127, -(1u128 << 127), f32::MAX, cross-word f64.
+    let plan_zero_32: |ieee_and_numerals|::IntegerFloatExactWitnessPlan = |bounded_denotation_core|::bdc_plan_integer_float_exact_witness(
+        32u16,
+        true,
+        true,
+        false,
+        false,
+        0u64,
+        0u64,
+        fmt_f32
+    );
+    require_true(plan_zero_32.valid && !plan_zero_32.is_carrier_witness && !plan_zero_32.significand_neg && plan_zero_32.significand_lo == 0u64
+        && plan_zero_32.significand_hi == 0u64 && plan_zero_32.exponent == 0u64 && plan_zero_32.bit_bound == 1u64 && plan_zero_32.precision == 24u64
+        && plan_zero_32.max_exponent == 127u64);
+
+    let plan_neg_2p24: |ieee_and_numerals|::IntegerFloatExactWitnessPlan = |bounded_denotation_core|::bdc_plan_integer_float_exact_witness(
+        32u16,
+        true,
+        true,
+        false,
+        true,
+        16777216u64,
+        0u64,
+        fmt_f32
+    );
+    require_true(plan_neg_2p24.valid && !plan_neg_2p24.is_carrier_witness && plan_neg_2p24.significand_neg && plan_neg_2p24.significand_lo == 1u64
+        && plan_neg_2p24.significand_hi == 0u64 && plan_neg_2p24.exponent == 24u64 && plan_neg_2p24.bit_bound == 25u64);
+
+    let pow2_100_hi: u64 = 1u64 << 36u32;
+    let plan_2p100_32: |ieee_and_numerals|::IntegerFloatExactWitnessPlan = |bounded_denotation_core|::bdc_plan_integer_float_exact_witness(
+        128u16,
+        false,
+        true,
+        false,
+        false,
+        0u64,
+        pow2_100_hi,
+        fmt_f32
+    );
+    require_true(plan_2p100_32.valid && !plan_2p100_32.is_carrier_witness && !plan_2p100_32.significand_neg && plan_2p100_32.significand_lo == 1u64
+        && plan_2p100_32.significand_hi == 0u64 && plan_2p100_32.exponent == 100u64 && plan_2p100_32.bit_bound == 101u64);
+
+    let plan_2p100_64: |ieee_and_numerals|::IntegerFloatExactWitnessPlan = |bounded_denotation_core|::bdc_plan_integer_float_exact_witness(
+        128u16,
+        false,
+        true,
+        false,
+        false,
+        0u64,
+        pow2_100_hi,
+        fmt_f64
+    );
+    require_true(plan_2p100_64.valid && plan_2p100_64.significand_lo == 1u64 && plan_2p100_64.exponent == 100u64 && plan_2p100_64.bit_bound == 101u64
+        && plan_2p100_64.precision == 53u64 && plan_2p100_64.max_exponent == 1023u64);
+
+    let pow2_127_hi: u64 = 1u64 << 63u32;
+    let plan_2p127_32: |ieee_and_numerals|::IntegerFloatExactWitnessPlan = |bounded_denotation_core|::bdc_plan_integer_float_exact_witness(
+        128u16,
+        false,
+        true,
+        false,
+        false,
+        0u64,
+        pow2_127_hi,
+        fmt_f32
+    );
+    require_true(plan_2p127_32.valid && plan_2p127_32.significand_lo == 1u64 && plan_2p127_32.exponent == 127u64 && plan_2p127_32.bit_bound == 128u64);
+
+    let plan_i128_min_32: |ieee_and_numerals|::IntegerFloatExactWitnessPlan = |bounded_denotation_core|::bdc_plan_integer_float_exact_witness(
+        128u16,
+        true,
+        true,
+        false,
+        true,
+        0u64,
+        pow2_127_hi,
+        fmt_f32
+    );
+    require_true(plan_i128_min_32.valid && plan_i128_min_32.significand_neg && plan_i128_min_32.significand_lo == 1u64 && plan_i128_min_32.exponent == 127u64
+        && plan_i128_min_32.bit_bound == 128u64);
+
+    let plan_f32_max: |ieee_and_numerals|::IntegerFloatExactWitnessPlan = |bounded_denotation_core|::bdc_plan_integer_float_exact_witness(
+        128u16,
+        false,
+        true,
+        false,
+        false,
+        0u64,
+        0xFFFFFF0000000000u64,
+        fmt_f32
+    );
+    require_true(plan_f32_max.valid && plan_f32_max.significand_lo == 16777215u64 && plan_f32_max.significand_hi == 0u64 && plan_f32_max.exponent == 104u64
+        && plan_f32_max.bit_bound == 128u64);
+
+    let plan_cross_64: |ieee_and_numerals|::IntegerFloatExactWitnessPlan = |bounded_denotation_core|::bdc_plan_integer_float_exact_witness(
+        128u16,
+        false,
+        true,
+        false,
+        false,
+        0xFFFFFF0000000000u64,
+        0x1FFFFFFFu64,
+        fmt_f64
+    );
+    require_true(plan_cross_64.valid && plan_cross_64.significand_lo == 9007199254740991u64 && plan_cross_64.significand_hi == 0u64 && plan_cross_64.exponent == 40u64
+        && plan_cross_64.bit_bound == 93u64);
+
+    // 3. Positive narrow-carrier twins (`width - signed <= p && width - 1 <= e_max`): u8, i16, u24, i25 -> f32; u32, i32, u53, i54 -> f64.
+    let plan_u8_32: |ieee_and_numerals|::IntegerFloatExactWitnessPlan = |bounded_denotation_core|::bdc_plan_integer_float_exact_witness(
+        8u16,
+        false,
+        false,
+        true,
+        false,
+        0u64,
+        0u64,
+        fmt_f32
+    );
+    require_true(plan_u8_32.valid && plan_u8_32.is_carrier_witness && plan_u8_32.exponent == 0u64 && plan_u8_32.bit_bound == 25u64 && plan_u8_32.precision == 24u64
+        && plan_u8_32.max_exponent == 127u64);
+    require_true(|bounded_denotation_core|::bdc_plan_integer_float_exact_witness(16u16, true, false, true, false, 0u64, 0u64, fmt_f32).valid);
+    let plan_u24_32: |ieee_and_numerals|::IntegerFloatExactWitnessPlan = |bounded_denotation_core|::bdc_plan_integer_float_exact_witness(
+        24u16,
+        false,
+        false,
+        true,
+        false,
+        0u64,
+        0u64,
+        fmt_f32
+    );
+    require_true(plan_u24_32.valid && plan_u24_32.is_carrier_witness && plan_u24_32.bit_bound == 25u64);
+    let plan_i25_32: |ieee_and_numerals|::IntegerFloatExactWitnessPlan = |bounded_denotation_core|::bdc_plan_integer_float_exact_witness(
+        25u16,
+        true,
+        false,
+        true,
+        false,
+        0u64,
+        0u64,
+        fmt_f32
+    );
+    require_true(plan_i25_32.valid && plan_i25_32.is_carrier_witness && plan_i25_32.exponent == 0u64 && plan_i25_32.bit_bound == 25u64);
+
+    let plan_u32_64: |ieee_and_numerals|::IntegerFloatExactWitnessPlan = |bounded_denotation_core|::bdc_plan_integer_float_exact_witness(
+        32u16,
+        false,
+        false,
+        true,
+        false,
+        0u64,
+        0u64,
+        fmt_f64
+    );
+    require_true(plan_u32_64.valid && plan_u32_64.is_carrier_witness && plan_u32_64.exponent == 0u64 && plan_u32_64.bit_bound == 54u64 && plan_u32_64.precision == 53u64
+        && plan_u32_64.max_exponent == 1023u64);
+    require_true(|bounded_denotation_core|::bdc_plan_integer_float_exact_witness(32u16, true, false, true, false, 0u64, 0u64, fmt_f64).valid);
+    require_true(|bounded_denotation_core|::bdc_plan_integer_float_exact_witness(53u16, false, false, true, false, 0u64, 0u64, fmt_f64).valid);
+    require_true(|bounded_denotation_core|::bdc_plan_integer_float_exact_witness(54u16, true, false, true, false, 0u64, 0u64, fmt_f64).valid);
+
+    // 4. Negative twins (must all fail closed with valid == false):
+    // Zero-width / unbounded carrier.
+    require_true(!|bounded_denotation_core|::bdc_plan_integer_float_exact_witness(0u16, false, false, true, false, 0u64, 0u64, fmt_f32).valid);
+    require_true(!|bounded_denotation_core|::bdc_plan_integer_float_exact_witness(0u16, true, true, false, false, 0u64, 0u64, fmt_f64).valid);
+    // Invalid format tag.
+    require_true(!|bounded_denotation_core|::bdc_plan_integer_float_exact_witness(16u16, false, false, true, false, 0u64, 0u64, 2u8).valid);
+    require_true(!|bounded_denotation_core|::bdc_plan_integer_float_exact_witness(32u16, true, true, false, false, 0u64, 0u64, 99u8).valid);
+    // Unguarded non-literal non-carried expression (even on narrow u16) and contradictory flags.
+    require_true(!|bounded_denotation_core|::bdc_plan_integer_float_exact_witness(16u16, false, false, false, false, 0u64, 0u64, fmt_f32).valid);
+    require_true(!|bounded_denotation_core|::bdc_plan_integer_float_exact_witness(16u16, false, true, true, false, 1u64, 0u64, fmt_f32).valid);
+    // Non-literal wide carriers: u25, i26 -> f32; u54, i55 -> f64.
+    require_true(!|bounded_denotation_core|::bdc_plan_integer_float_exact_witness(25u16, false, false, true, false, 0u64, 0u64, fmt_f32).valid);
+    require_true(!|bounded_denotation_core|::bdc_plan_integer_float_exact_witness(26u16, true, false, true, false, 0u64, 0u64, fmt_f32).valid);
+    require_true(!|bounded_denotation_core|::bdc_plan_integer_float_exact_witness(54u16, false, false, true, false, 0u64, 0u64, fmt_f64).valid);
+    require_true(!|bounded_denotation_core|::bdc_plan_integer_float_exact_witness(55u16, true, false, true, false, 0u64, 0u64, fmt_f64).valid);
+    // Inexact literals: (1 << 24) + 1 -> f32, ((1 << 25) - 1) << 103 -> f32, (1 << 53) + 1 -> f64, u128::MAX -> f64.
+    require_true(!|bounded_denotation_core|::bdc_plan_integer_float_exact_witness(32u16, false, true, false, false, 16777217u64, 0u64, fmt_f32).valid);
+    require_true(!|bounded_denotation_core|::bdc_plan_integer_float_exact_witness(128u16, false, true, false, false, 0u64, 0xFFFFFF8000000000u64, fmt_f32).valid);
+    require_true(!|bounded_denotation_core|::bdc_plan_integer_float_exact_witness(64u16, false, true, false, false, 9007199254740993u64, 0u64, fmt_f64).valid);
+    require_true(!|bounded_denotation_core|::bdc_plan_integer_float_exact_witness(
+        128u16,
+        false,
+        true,
+        false,
+        false,
+        0xFFFFFFFFFFFFFFFFu64,
+        0xFFFFFFFFFFFFFFFFu64,
+        fmt_f64
+    ).valid);
+    // Out-of-range or ill-signed literals: +2^127 on i128, negative on unsigned u32, negative zero on i32.
+    require_true(!|bounded_denotation_core|::bdc_plan_integer_float_exact_witness(128u16, true, true, false, false, 0u64, pow2_127_hi, fmt_f32).valid);
+    require_true(!|bounded_denotation_core|::bdc_plan_integer_float_exact_witness(32u16, false, true, false, true, 1u64, 0u64, fmt_f32).valid);
+    require_true(!|bounded_denotation_core|::bdc_plan_integer_float_exact_witness(32u16, true, true, false, true, 0u64, 0u64, fmt_f32).valid);
+}

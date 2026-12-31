@@ -218,3 +218,269 @@ public machine adopt_numerals(
     };
     outcome
 }
+
+public const IEEE_FMT_BINARY32: u8 = 0u8;
+public const IEEE_FMT_BINARY64: u8 = 1u8;
+
+public data IntegerFloatExactWitnessPlan [copy] {
+    valid: bool8;
+    is_carrier_witness: bool8;
+    significand_neg: bool8;
+    significand_lo: u64;
+    significand_hi: u64;
+    exponent: u64;
+    bit_bound: u64;
+    precision: u64;
+    max_exponent: u64;
+}
+
+machine invalid_integer_float_exact_witness_plan(
+) -> IntegerFloatExactWitnessPlan
+    ensures result.exponent == 0u64 && result.bit_bound == 0u64
+{
+    IntegerFloatExactWitnessPlan {
+        valid: false,
+        is_carrier_witness: false,
+        significand_neg: false,
+        significand_lo: 0u64,
+        significand_hi: 0u64,
+        exponent: 0u64,
+        bit_bound: 0u64,
+        precision: 0u64,
+        max_exponent: 0u64
+    }
+}
+
+machine count_u64_leading_zeros(
+    input_value: u64
+) -> u64
+    ensures result <= 64u64
+{
+    transition input_value == 0u64 {
+        true -> 64u64,
+        false -> walk(input_value, 0u64)
+    }
+
+    machine walk(
+        word_value: u64,
+        zero_count: u64
+    ) -> u64
+        requires zero_count <= 64u64
+        ensures result <= 64u64
+        terminates by 64u64 - zero_count
+    {
+        let outcome: u64 = match zero_count < 64u64 {
+            true -> {
+                let shift_amount: u32 = (63u64 - zero_count) as u32;
+                match ((word_value >> shift_amount) & 1u64) != 0u64 {
+                    true -> zero_count,
+                    false -> walk(word_value, zero_count + 1u64)
+                }
+            },
+            false -> 64u64
+        };
+        outcome
+    }
+}
+
+machine count_u64_trailing_zeros(
+    input_value: u64
+) -> u64
+    ensures result <= 64u64
+{
+    transition input_value == 0u64 {
+        true -> 64u64,
+        false -> walk(input_value, 0u64)
+    }
+
+    machine walk(
+        word_value: u64,
+        zero_count: u64
+    ) -> u64
+        requires zero_count <= 64u64
+        ensures result <= 64u64
+        terminates by 64u64 - zero_count
+    {
+        let outcome: u64 = match zero_count < 64u64 {
+            true -> {
+                let shift_amount: u32 = zero_count as u32;
+                match ((word_value >> shift_amount) & 1u64) != 0u64 {
+                    true -> zero_count,
+                    false -> walk(word_value, zero_count + 1u64)
+                }
+            },
+            false -> 64u64
+        };
+        outcome
+    }
+}
+
+machine carrier_admits_nonzero_literal(
+    carrier_width: u64,
+    signed: bool8,
+    lit_neg: bool8,
+    bit_bound: u64,
+    trailing_zeros: u64
+) -> bool8
+    requires carrier_width >= 1u64
+{
+    let outcome: bool8 = match signed {
+        false -> !lit_neg && bit_bound <= carrier_width,
+        true -> {
+            let value_bits: u64 = carrier_width - 1u64;
+            match lit_neg {
+                false -> bit_bound <= value_bits,
+                true -> bit_bound <= value_bits || (bit_bound == carrier_width && trailing_zeros == value_bits)
+            }
+        }
+    };
+    outcome
+}
+
+// Plans kernel evidence elaboration for `ProofRule::IntegerFloatExact`,
+// mirroring `arithmetic/bounds/order_cast.rs::integer_float_exact_evidence` 1:1.
+public machine plan_integer_float_exact_witness(
+    carrier_width: u16,
+    signed: bool8,
+    is_literal: bool8,
+    is_carried_value: bool8,
+    lit_neg: bool8,
+    lit_lo: u64,
+    lit_hi: u64,
+    target_fmt: u8
+) -> IntegerFloatExactWitnessPlan
+    ensures result.exponent <= 128u64 && result.bit_bound <= 128u64
+{
+    let outcome: IntegerFloatExactWitnessPlan = match target_fmt != IEEE_FMT_BINARY32 && target_fmt != IEEE_FMT_BINARY64 {
+        true -> invalid_integer_float_exact_witness_plan(),
+        false ->
+            match carrier_width == 0u16 || (is_literal && is_carried_value) {
+                true -> invalid_integer_float_exact_witness_plan(),
+                false -> {
+                    let precision: u64 = match target_fmt == IEEE_FMT_BINARY32 {
+                        true -> 24u64,
+                        false -> 53u64
+                    };
+                    let max_exponent: u64 = match target_fmt == IEEE_FMT_BINARY32 {
+                        true -> 127u64,
+                        false -> 1023u64
+                    };
+                    let precision_limit: u64 = match target_fmt == IEEE_FMT_BINARY32 {
+                        true -> 16777216u64,
+                        false -> 9007199254740992u64
+                    };
+                    let width: u64 = carrier_width as u64;
+                    match is_literal {
+                        true ->
+                            match lit_lo == 0u64 && lit_hi == 0u64 {
+                                true ->
+                                    match lit_neg {
+                                        true -> invalid_integer_float_exact_witness_plan(),
+                                        false ->
+                                            IntegerFloatExactWitnessPlan {
+                                                valid: true,
+                                                is_carrier_witness: false,
+                                                significand_neg: false,
+                                                significand_lo: 0u64,
+                                                significand_hi: 0u64,
+                                                exponent: 0u64,
+                                                bit_bound: 1u64,
+                                                precision: precision,
+                                                max_exponent: max_exponent
+                                            }
+                                    },
+                                false -> {
+                                    let bit_bound: u64 = match lit_hi != 0u64 {
+                                        true -> 128u64 - count_u64_leading_zeros(lit_hi),
+                                        false -> 64u64 - count_u64_leading_zeros(lit_lo)
+                                    };
+                                    let trailing_zeros: u64 = match lit_lo != 0u64 {
+                                        true -> count_u64_trailing_zeros(lit_lo),
+                                        false -> 64u64 + count_u64_trailing_zeros(lit_hi)
+                                    };
+                                    match bit_bound == 0u64 || trailing_zeros >= 128u64 || trailing_zeros >= bit_bound {
+                                        true -> invalid_integer_float_exact_witness_plan(),
+                                        false ->
+                                            match !carrier_admits_nonzero_literal(width, signed, lit_neg, bit_bound, trailing_zeros) {
+                                                true -> invalid_integer_float_exact_witness_plan(),
+                                                false -> {
+                                                    let odd_lo: u64 = match trailing_zeros == 0u64 {
+                                                        true -> lit_lo,
+                                                        false ->
+                                                            match trailing_zeros < 64u64 {
+                                                                true -> {
+                                                                    let shift_right: u32 = trailing_zeros as u32;
+                                                                    let shift_left: u32 = (64u64 - trailing_zeros) as u32;
+                                                                    (lit_lo >> shift_right) | (lit_hi <<% shift_left)
+                                                                },
+                                                                false -> {
+                                                                    let high_shift: u32 = (trailing_zeros - 64u64) as u32;
+                                                                    lit_hi >> high_shift
+                                                                }
+                                                            }
+                                                    };
+                                                    let odd_hi: u64 = match trailing_zeros == 0u64 {
+                                                        true -> lit_hi,
+                                                        false ->
+                                                            match trailing_zeros < 64u64 {
+                                                                true -> {
+                                                                    let shift_right: u32 = trailing_zeros as u32;
+                                                                    lit_hi >> shift_right
+                                                                },
+                                                                false -> 0u64
+                                                            }
+                                                    };
+                                                    let exact_significand: bool8 = odd_hi == 0u64 && odd_lo <= precision_limit;
+                                                    let exact_exponent: bool8 = bit_bound <= max_exponent + 1u64;
+                                                    match exact_significand && exact_exponent {
+                                                        true ->
+                                                            IntegerFloatExactWitnessPlan {
+                                                                valid: true,
+                                                                is_carrier_witness: false,
+                                                                significand_neg: lit_neg,
+                                                                significand_lo: odd_lo,
+                                                                significand_hi: odd_hi,
+                                                                exponent: trailing_zeros,
+                                                                bit_bound: bit_bound,
+                                                                precision: precision,
+                                                                max_exponent: max_exponent
+                                                            },
+                                                        false -> invalid_integer_float_exact_witness_plan()
+                                                    }
+                                                }
+                                            }
+                                    }
+                                }
+                            },
+                        false ->
+                            match is_carried_value {
+                                false -> invalid_integer_float_exact_witness_plan(),
+                                true -> {
+                                    let sign_bit: u64 = match signed {
+                                        true -> 1u64,
+                                        false -> 0u64
+                                    };
+                                    let all_values: bool8 = (width - sign_bit) <= precision && (width - 1u64) <= max_exponent;
+                                    match all_values {
+                                        true ->
+                                            IntegerFloatExactWitnessPlan {
+                                                valid: true,
+                                                is_carrier_witness: true,
+                                                significand_neg: false,
+                                                significand_lo: 0u64,
+                                                significand_hi: 0u64,
+                                                exponent: 0u64,
+                                                bit_bound: precision + 1u64,
+                                                precision: precision,
+                                                max_exponent: max_exponent
+                                            },
+                                        false -> invalid_integer_float_exact_witness_plan()
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+    };
+    outcome
+}

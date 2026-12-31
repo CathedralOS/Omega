@@ -23,6 +23,7 @@ public const PROP_IMPLICATION: u8 = 2u8;
 public const PROP_CONJUNCTION: u8 = 3u8;
 public const PROP_DISJUNCTION: u8 = 4u8;
 public const PROP_INT_MATH_REMAINDER_ZERO: u8 = 5u8;
+public const PROP_INTEGER_FLOAT_EXACT: u8 = 6u8;
 
 public const RULE_ASSUMPTION: u8 = 0u8;
 public const RULE_SEMANTIC_AXIOM: u8 = 1u8;
@@ -36,6 +37,7 @@ public const RULE_IMPLICATION_ELIM: u8 = 8u8;
 public const RULE_EQUALITY_SYMMETRY: u8 = 9u8;
 public const RULE_EQUALITY_TRANSITIVITY: u8 = 10u8;
 public const RULE_INT_MATH_REMAINDER_ZERO: u8 = 11u8;
+public const RULE_INTEGER_FLOAT_EXACT: u8 = 12u8;
 
 public const TERM_VAR: u8 = 0u8;
 public const TERM_TWO_ZERO: u8 = 1u8;
@@ -52,6 +54,15 @@ public const TERM_SYM: u8 = 11u8;
 public const TERM_TRANS: u8 = 12u8;
 public const TERM_SHIFT: u8 = 13u8;
 public const TERM_MATH_REMAINDER_ZERO: u8 = 14u8;
+public const TERM_INTEGER_FLOAT_EXACT: u8 = 15u8;
+
+public const IEEE_FMT_BINARY32: u8 = 0u8;
+public const IEEE_FMT_BINARY64: u8 = 1u8;
+
+public const THEORY_TIER_NONE: u8 = 0u8;
+public const THEORY_TIER_CORE: u8 = 1u8;
+public const THEORY_TIER_ORDER: u8 = 2u8;
+public const THEORY_TIER_STANDARD: u8 = 3u8;
 
 public const ELAB_OK: u8 = 0u8;
 public const ELAB_ERR_DEPTH_LIMIT: u8 = 1u8;
@@ -196,6 +207,461 @@ public data PropsEqualResult [copy] {
     equal: bool8;
 }
 
+public data IntegerFloatExactWitnessPlan [copy] {
+    valid: bool8;
+    is_carrier_witness: bool8;
+    significand_neg: bool8;
+    significand_lo: u64;
+    significand_hi: u64;
+    exponent: u64;
+    bit_bound: u64;
+    precision: u64;
+    max_exponent: u64;
+}
+
+data DecodedIntFloatExactProp [copy] {
+    valid: bool8;
+    carrier_width: u16;
+    signed: bool8;
+    is_literal: bool8;
+    is_carried_value: bool8;
+    lit_neg: bool8;
+    target_fmt: u8;
+    source_id: u32;
+    lit_lo: u64;
+    lit_hi: u64;
+}
+
+public machine pack_integer_float_exact_meta(
+    carrier_width: u16,
+    signed: bool8,
+    is_literal: bool8,
+    is_carried_value: bool8,
+    lit_neg: bool8,
+    target_fmt: u8
+) -> u32
+    reaches none
+{
+    let signed_bit: u32 = match signed {
+        true -> 16777216u32,
+        false -> 0u32
+    };
+    let literal_bit: u32 = match is_literal {
+        true -> 33554432u32,
+        false -> 0u32
+    };
+    let carried_bit: u32 = match is_carried_value {
+        true -> 67108864u32,
+        false -> 0u32
+    };
+    let negative_bit: u32 = match lit_neg {
+        true -> 134217728u32,
+        false -> 0u32
+    };
+    (carrier_width as u32) | ((target_fmt as u32) << 16u32) | signed_bit | literal_bit | carried_bit | negative_bit
+}
+
+// Mirrors `bounded_denotation.rs::required_integer_theory_tier` for proof rules.
+public machine rule_required_theory_tier(
+    rule: u8
+) -> u8
+    reaches none
+{
+    transition rule {
+        0u8 -> THEORY_TIER_NONE,
+        1u8 -> THEORY_TIER_NONE,
+        2u8 -> THEORY_TIER_NONE,
+        3u8 -> THEORY_TIER_NONE,
+        4u8 -> THEORY_TIER_NONE,
+        5u8 -> THEORY_TIER_NONE,
+        6u8 -> THEORY_TIER_NONE,
+        7u8 -> THEORY_TIER_NONE,
+        8u8 -> THEORY_TIER_NONE,
+        9u8 -> THEORY_TIER_NONE,
+        10u8 -> THEORY_TIER_NONE,
+        11u8 -> THEORY_TIER_STANDARD,
+        12u8 -> THEORY_TIER_STANDARD,
+        _ -> THEORY_TIER_NONE
+    }
+}
+
+// Mirrors `bounded_denotation.rs::required_integer_theory_tier` for proposition kinds.
+public machine prop_required_theory_tier(
+    prop_kind: u8
+) -> u8
+    reaches none
+{
+    transition prop_kind {
+        0u8 -> THEORY_TIER_NONE,
+        1u8 -> THEORY_TIER_NONE,
+        2u8 -> THEORY_TIER_NONE,
+        3u8 -> THEORY_TIER_NONE,
+        4u8 -> THEORY_TIER_NONE,
+        5u8 -> THEORY_TIER_CORE,
+        6u8 -> THEORY_TIER_STANDARD,
+        _ -> THEORY_TIER_NONE
+    }
+}
+
+machine invalid_decoded_int_float_exact(
+) -> DecodedIntFloatExactProp
+    reaches none
+{
+    DecodedIntFloatExactProp {
+        valid: false,
+        carrier_width: 0u16,
+        signed: false,
+        is_literal: false,
+        is_carried_value: false,
+        lit_neg: false,
+        target_fmt: 0u8,
+        source_id: 0u32,
+        lit_lo: 0u64,
+        lit_hi: 0u64
+    }
+}
+
+machine decode_integer_float_exact_prop(
+    prop: PropDesc,
+    prop_lists: @[u32]
+) -> DecodedIntFloatExactProp
+    reaches none
+{
+    let outcome: DecodedIntFloatExactProp = match prop.kind != PROP_INTEGER_FLOAT_EXACT || (prop.lhs >> 28u32) != 0u32 {
+        true -> invalid_decoded_int_float_exact(),
+        false -> {
+            let carrier_width: u16 = (prop.lhs & 65535u32) as u16;
+            let target_fmt: u8 = ((prop.lhs >> 16u32) & 255u32) as u8;
+            let signed: bool8 = (prop.lhs & 16777216u32) != 0u32;
+            let is_literal: bool8 = (prop.lhs & 33554432u32) != 0u32;
+            let is_carried_value: bool8 = (prop.lhs & 67108864u32) != 0u32;
+            let lit_neg: bool8 = (prop.lhs & 134217728u32) != 0u32;
+            match prop.slice_len {
+                0u32 ->
+                    match is_literal {
+                        true ->
+                            DecodedIntFloatExactProp {
+                                valid: true,
+                                carrier_width: carrier_width,
+                                signed: signed,
+                                is_literal: true,
+                                is_carried_value: is_carried_value,
+                                lit_neg: lit_neg,
+                                target_fmt: target_fmt,
+                                source_id: 0u32,
+                                lit_lo: prop.rhs as u64,
+                                lit_hi: 0u64
+                            },
+                        false ->
+                            DecodedIntFloatExactProp {
+                                valid: true,
+                                carrier_width: carrier_width,
+                                signed: signed,
+                                is_literal: false,
+                                is_carried_value: is_carried_value,
+                                lit_neg: lit_neg,
+                                target_fmt: target_fmt,
+                                source_id: prop.rhs,
+                                lit_lo: 0u64,
+                                lit_hi: 0u64
+                            }
+                    },
+                4u32 -> {
+                    let start: u64 = prop.slice_start as u64;
+                    match !is_literal || prop.rhs != 0u32 || start + 4u64 > prop_lists.length {
+                        true -> invalid_decoded_int_float_exact(),
+                        false -> {
+                            let lit_lo: u64 = (prop_lists[start] as u64) | ((prop_lists[start + 1u64] as u64) << 32u32);
+                            let lit_hi: u64 = (prop_lists[start + 2u64] as u64) | ((prop_lists[start + 3u64] as u64) << 32u32);
+                            DecodedIntFloatExactProp {
+                                valid: true,
+                                carrier_width: carrier_width,
+                                signed: signed,
+                                is_literal: true,
+                                is_carried_value: is_carried_value,
+                                lit_neg: lit_neg,
+                                target_fmt: target_fmt,
+                                source_id: 0u32,
+                                lit_lo: lit_lo,
+                                lit_hi: lit_hi
+                            }
+                        }
+                    }
+                },
+                _ -> invalid_decoded_int_float_exact()
+            }
+        }
+    };
+    outcome
+}
+
+machine int_float_exact_props_equal(
+    left_prop: PropDesc,
+    right_prop: PropDesc,
+    prop_lists: @[u32]
+) -> bool8
+    reaches none
+{
+    let left_decoded: DecodedIntFloatExactProp = decode_integer_float_exact_prop(left_prop, prop_lists);
+    let right_decoded: DecodedIntFloatExactProp = decode_integer_float_exact_prop(right_prop, prop_lists);
+    left_decoded.valid && right_decoded.valid && left_prop.lhs == right_prop.lhs && left_decoded.source_id == right_decoded.source_id && left_decoded.lit_lo == right_decoded.lit_lo
+        && left_decoded.lit_hi == right_decoded.lit_hi
+}
+
+machine invalid_witness_plan(
+) -> IntegerFloatExactWitnessPlan
+    reaches none
+    ensures result.exponent == 0u64 && result.bit_bound == 0u64
+{
+    IntegerFloatExactWitnessPlan {
+        valid: false,
+        is_carrier_witness: false,
+        significand_neg: false,
+        significand_lo: 0u64,
+        significand_hi: 0u64,
+        exponent: 0u64,
+        bit_bound: 0u64,
+        precision: 0u64,
+        max_exponent: 0u64
+    }
+}
+
+machine count_u64_leading_zeros(
+    input_value: u64
+) -> u64
+    reaches none
+    ensures result <= 64u64
+{
+    transition input_value == 0u64 {
+        true -> 64u64,
+        false -> walk(input_value, 0u64)
+    }
+
+    machine walk(
+        word_value: u64,
+        zero_count: u64
+    ) -> u64
+        requires zero_count <= 64u64
+        reaches none
+        ensures result <= 64u64
+        terminates by 64u64 - zero_count
+    {
+        let outcome: u64 = match zero_count < 64u64 {
+            true -> {
+                let shift_amount: u32 = (63u64 - zero_count) as u32;
+                match ((word_value >> shift_amount) & 1u64) != 0u64 {
+                    true -> zero_count,
+                    false -> walk(word_value, zero_count + 1u64)
+                }
+            },
+            false -> 64u64
+        };
+        outcome
+    }
+}
+
+machine count_u64_trailing_zeros(
+    input_value: u64
+) -> u64
+    reaches none
+    ensures result <= 64u64
+{
+    transition input_value == 0u64 {
+        true -> 64u64,
+        false -> walk(input_value, 0u64)
+    }
+
+    machine walk(
+        word_value: u64,
+        zero_count: u64
+    ) -> u64
+        requires zero_count <= 64u64
+        reaches none
+        ensures result <= 64u64
+        terminates by 64u64 - zero_count
+    {
+        let outcome: u64 = match zero_count < 64u64 {
+            true -> {
+                let shift_amount: u32 = zero_count as u32;
+                match ((word_value >> shift_amount) & 1u64) != 0u64 {
+                    true -> zero_count,
+                    false -> walk(word_value, zero_count + 1u64)
+                }
+            },
+            false -> 64u64
+        };
+        outcome
+    }
+}
+
+machine carrier_admits_nonzero_literal(
+    carrier_width: u64,
+    signed: bool8,
+    lit_neg: bool8,
+    bit_bound: u64,
+    trailing_zeros: u64
+) -> bool8
+    requires carrier_width >= 1u64
+    reaches none
+{
+    let outcome: bool8 = match signed {
+        false -> !lit_neg && bit_bound <= carrier_width,
+        true -> {
+            let value_bits: u64 = carrier_width - 1u64;
+            match lit_neg {
+                false -> bit_bound <= value_bits,
+                true -> bit_bound <= value_bits || (bit_bound == carrier_width && trailing_zeros == value_bits)
+            }
+        }
+    };
+    outcome
+}
+
+// Mirrors `arithmetic/bounds/order_cast.rs::integer_float_exact_evidence` 1:1.
+public machine plan_integer_float_exact_witness(
+    carrier_width: u16,
+    signed: bool8,
+    is_literal: bool8,
+    is_carried_value: bool8,
+    lit_neg: bool8,
+    lit_lo: u64,
+    lit_hi: u64,
+    target_fmt: u8
+) -> IntegerFloatExactWitnessPlan
+    reaches none
+    ensures result.exponent <= 128u64 && result.bit_bound <= 128u64
+{
+    let outcome: IntegerFloatExactWitnessPlan = match target_fmt != IEEE_FMT_BINARY32 && target_fmt != IEEE_FMT_BINARY64 {
+        true -> invalid_witness_plan(),
+        false ->
+            match carrier_width == 0u16 || (is_literal && is_carried_value) {
+                true -> invalid_witness_plan(),
+                false -> {
+                    let precision: u64 = match target_fmt == IEEE_FMT_BINARY32 {
+                        true -> 24u64,
+                        false -> 53u64
+                    };
+                    let max_exponent: u64 = match target_fmt == IEEE_FMT_BINARY32 {
+                        true -> 127u64,
+                        false -> 1023u64
+                    };
+                    let precision_limit: u64 = match target_fmt == IEEE_FMT_BINARY32 {
+                        true -> 16777216u64,
+                        false -> 9007199254740992u64
+                    };
+                    let width: u64 = carrier_width as u64;
+                    match is_literal {
+                        true ->
+                            match lit_lo == 0u64 && lit_hi == 0u64 {
+                                true ->
+                                    match lit_neg {
+                                        true -> invalid_witness_plan(),
+                                        false ->
+                                            IntegerFloatExactWitnessPlan {
+                                                valid: true,
+                                                is_carrier_witness: false,
+                                                significand_neg: false,
+                                                significand_lo: 0u64,
+                                                significand_hi: 0u64,
+                                                exponent: 0u64,
+                                                bit_bound: 1u64,
+                                                precision: precision,
+                                                max_exponent: max_exponent
+                                            }
+                                    },
+                                false -> {
+                                    let bit_bound: u64 = match lit_hi != 0u64 {
+                                        true -> 128u64 - count_u64_leading_zeros(lit_hi),
+                                        false -> 64u64 - count_u64_leading_zeros(lit_lo)
+                                    };
+                                    let trailing_zeros: u64 = match lit_lo != 0u64 {
+                                        true -> count_u64_trailing_zeros(lit_lo),
+                                        false -> 64u64 + count_u64_trailing_zeros(lit_hi)
+                                    };
+                                    match bit_bound == 0u64 || trailing_zeros >= 128u64 || trailing_zeros >= bit_bound {
+                                        true -> invalid_witness_plan(),
+                                        false ->
+                                            match !carrier_admits_nonzero_literal(width, signed, lit_neg, bit_bound, trailing_zeros) {
+                                                true -> invalid_witness_plan(),
+                                                false -> {
+                                                    let odd_lo: u64 = match trailing_zeros == 0u64 {
+                                                        true -> lit_lo,
+                                                        false ->
+                                                            match trailing_zeros < 64u64 {
+                                                                true -> {
+                                                                    let shift_right: u32 = trailing_zeros as u32;
+                                                                    let shift_left: u32 = (64u64 - trailing_zeros) as u32;
+                                                                    (lit_lo >> shift_right) | (lit_hi <<% shift_left)
+                                                                },
+                                                                false -> {
+                                                                    let high_shift: u32 = (trailing_zeros - 64u64) as u32;
+                                                                    lit_hi >> high_shift
+                                                                }
+                                                            }
+                                                    };
+                                                    let odd_hi: u64 = match trailing_zeros == 0u64 {
+                                                        true -> lit_hi,
+                                                        false ->
+                                                            match trailing_zeros < 64u64 {
+                                                                true -> {
+                                                                    let shift_right: u32 = trailing_zeros as u32;
+                                                                    lit_hi >> shift_right
+                                                                },
+                                                                false -> 0u64
+                                                            }
+                                                    };
+                                                    match odd_hi == 0u64 && odd_lo <= precision_limit && bit_bound <= max_exponent + 1u64 {
+                                                        true ->
+                                                            IntegerFloatExactWitnessPlan {
+                                                                valid: true,
+                                                                is_carrier_witness: false,
+                                                                significand_neg: lit_neg,
+                                                                significand_lo: odd_lo,
+                                                                significand_hi: odd_hi,
+                                                                exponent: trailing_zeros,
+                                                                bit_bound: bit_bound,
+                                                                precision: precision,
+                                                                max_exponent: max_exponent
+                                                            },
+                                                        false -> invalid_witness_plan()
+                                                    }
+                                                }
+                                            }
+                                    }
+                                }
+                            },
+                        false ->
+                            match is_carried_value {
+                                false -> invalid_witness_plan(),
+                                true -> {
+                                    let sign_bit: u64 = match signed {
+                                        true -> 1u64,
+                                        false -> 0u64
+                                    };
+                                    match (width - sign_bit) <= precision && (width - 1u64) <= max_exponent {
+                                        true ->
+                                            IntegerFloatExactWitnessPlan {
+                                                valid: true,
+                                                is_carrier_witness: true,
+                                                significand_neg: false,
+                                                significand_lo: 0u64,
+                                                significand_hi: 0u64,
+                                                exponent: 0u64,
+                                                bit_bound: precision + 1u64,
+                                                precision: precision,
+                                                max_exponent: max_exponent
+                                            },
+                                        false -> invalid_witness_plan()
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+    };
+    outcome
+}
+
 machine push_prop_pairs(
     prop_lists: @[u32],
     a_start: u32,
@@ -248,8 +714,12 @@ machine props_equal_loop(
             let right: u32 = stack_b[next_top];
             match left == right {
                 true ->
-                    match (left as u64) < props.length && props[left as u64].kind <= PROP_INT_MATH_REMAINDER_ZERO {
-                        true -> props_equal_loop(props, prop_lists, stack_a, stack_b, next_top, rem_expansions),
+                    match (left as u64) < props.length && props[left as u64].kind <= PROP_INTEGER_FLOAT_EXACT {
+                        true ->
+                            match props[left as u64].kind == PROP_INTEGER_FLOAT_EXACT && !decode_integer_float_exact_prop(props[left as u64], prop_lists).valid {
+                                true -> PropsEqualResult { ok: true, equal: false },
+                                false -> props_equal_loop(props, prop_lists, stack_a, stack_b, next_top, rem_expansions)
+                            },
                         false -> PropsEqualResult { ok: true, equal: false }
                     },
                 false -> {
@@ -276,6 +746,11 @@ machine props_equal_loop(
                                             },
                                         5u8 ->
                                             match pa.lhs == pb.lhs && pa.rhs == pb.rhs && pa.slice_start == pb.slice_start {
+                                                true -> props_equal_loop(props, prop_lists, stack_a, stack_b, next_top, rem_expansions),
+                                                false -> PropsEqualResult { ok: true, equal: false }
+                                            },
+                                        6u8 ->
+                                            match int_float_exact_props_equal(pa, pb, prop_lists) {
                                                 true -> props_equal_loop(props, prop_lists, stack_a, stack_b, next_top, rem_expansions),
                                                 false -> PropsEqualResult { ok: true, equal: false }
                                             },
@@ -344,9 +819,11 @@ public machine props_equal_slice(
     reaches none
 {
     let outcome: PropsEqualResult = match left == right {
-        true -> PropsEqualResult {
+        true ->
+            PropsEqualResult {
                 ok: true,
-                equal: (left as u64) < props.length && props[left as u64].kind <= PROP_INT_MATH_REMAINDER_ZERO
+                equal: (left as u64) < props.length && props[left as u64].kind <= PROP_INTEGER_FLOAT_EXACT && (props[left as u64].kind != PROP_INTEGER_FLOAT_EXACT
+                    || decode_integer_float_exact_prop(props[left as u64], prop_lists).valid)
             },
         false ->
             match stack_a.length == 0u64 || stack_b.length == 0u64 {
@@ -702,6 +1179,7 @@ machine regular_child_count(
         9u8 -> 1u32,
         10u8 -> 2u32,
         11u8 -> node.child_slice_len,
+        12u8 -> 0u32,
         _ -> 0u32
     }
 }
@@ -1018,6 +1496,65 @@ machine finish_math_remainder_zero_node(
                                     a: node.conclusion,
                                     b: node.child_slice_len,
                                     c: ev0
+                                }
+                            );
+                            match built == INVALID_TERM {
+                                true -> ELAB_ERR_POOL_OVERFLOW,
+                                false -> {
+                                    out_term[0u64] = built;
+                                    ELAB_OK
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine finish_integer_float_exact_node(
+    props: @[PropDesc],
+    prop_lists: @[u32],
+    terms: @mutable [TermNode],
+    term_count: @mutable [u32],
+    node: ProofNodeDesc,
+    out_term: @mutable [u32]
+) -> u8
+    requires term_count.length >= 1u64 && out_term.length >= 1u64
+    reaches none
+{
+    let conclusion_slot: u64 = node.conclusion as u64;
+    let outcome: u8 = match {
+        node.child_slice_len != 0u32 || node.index_param != 0u32 -> ELAB_ERR_RULE_PREMISE_MISMATCH,
+        conclusion_slot >= props.length -> ELAB_ERR_RULE_CONCLUSION_MISMATCH,
+        _ -> {
+            let decoded: DecodedIntFloatExactProp = decode_integer_float_exact_prop(props[conclusion_slot], prop_lists);
+            match !decoded.valid {
+                true -> ELAB_ERR_RULE_CONCLUSION_MISMATCH,
+                false -> {
+                    let witness_plan: IntegerFloatExactWitnessPlan = plan_integer_float_exact_witness(
+                        decoded.carrier_width,
+                        decoded.signed,
+                        decoded.is_literal,
+                        decoded.is_carried_value,
+                        decoded.lit_neg,
+                        decoded.lit_lo,
+                        decoded.lit_hi,
+                        decoded.target_fmt
+                    );
+                    match !witness_plan.valid {
+                        true -> ELAB_ERR_RULE_CONCLUSION_MISMATCH,
+                        false -> {
+                            let built: u32 = alloc_term(
+                                terms,
+                                term_count,
+                                TermNode {
+                                    kind: TERM_INTEGER_FLOAT_EXACT,
+                                    a: node.conclusion,
+                                    b: witness_plan.exponent as u32,
+                                    c: witness_plan.bit_bound as u32
                                 }
                             );
                             match built == INVALID_TERM {
@@ -1473,6 +2010,7 @@ machine finish_regular_node(
             }
         },
         11u8 -> finish_math_remainder_zero_node(props, nodes, child_lists, terms, term_count, node, ev0, out_term),
+        12u8 -> finish_integer_float_exact_node(props, prop_lists, terms, term_count, node, out_term),
         _ -> ELAB_ERR_RULE_CONCLUSION_MISMATCH
     };
     outcome

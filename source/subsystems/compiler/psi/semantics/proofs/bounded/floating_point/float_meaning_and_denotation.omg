@@ -133,21 +133,78 @@ machine u64_trailing_zeros(
     }
 }
 
+// Mirrors `floating_point/integer_conversion/integer_conversion.rs::integer_magnitude_exact`
+// across full 128-bit unsigned magnitudes `(magnitude_hi << 64) | magnitude_lo`.
+public machine integer_magnitude_exact_u128(
+    magnitude_lo: u64,
+    magnitude_hi: u64,
+    precision: u64,
+    maximum_exponent: u64
+) -> bool8 {
+    let outcome: bool8 = match magnitude_lo == 0u64 && magnitude_hi == 0u64 {
+        true -> true,
+        false -> {
+            let bit_length: u64 = match magnitude_hi != 0u64 {
+                true -> 128u64 - u64_leading_zeros(magnitude_hi),
+                false -> 64u64 - u64_leading_zeros(magnitude_lo)
+            };
+            let trailing_zero_count: u64 = match magnitude_lo != 0u64 {
+                true -> u64_trailing_zeros(magnitude_lo),
+                false -> 64u64 + u64_trailing_zeros(magnitude_hi)
+            };
+            match bit_length == 0u64 || trailing_zero_count > bit_length {
+                true -> false,
+                false -> (bit_length - trailing_zero_count) <= precision && (bit_length - 1u64) <= maximum_exponent
+            }
+        }
+    };
+    outcome
+}
+
 // Mirrors `floating_point/integer_conversion/integer_conversion.rs::integer_magnitude_exact`.
 public machine integer_magnitude_exact(
     magnitude: u64,
     precision: u64,
     maximum_exponent: u64
 ) -> bool8 {
-    let outcome: bool8 = match magnitude == 0u64 {
-        true -> true,
+    integer_magnitude_exact_u128(magnitude, 0u64, precision, maximum_exponent)
+}
+
+// Mirrors `floating_point/integer_conversion/integer_conversion.rs::check_integer_float_exact`
+// across full 128-bit literal magnitudes `(literal_magnitude_hi << 64) | literal_magnitude_lo`.
+public machine check_integer_to_float_exact_u128(
+    carrier_width: u16,
+    signed: bool8,
+    is_literal: bool8,
+    literal_magnitude_lo: u64,
+    literal_magnitude_hi: u64,
+    target_fmt: u8
+) -> bool8 {
+    let outcome: bool8 = match target_fmt != FMT_F32 && target_fmt != FMT_F64 {
+        true -> false,
         false -> {
-            let lz: u64 = u64_leading_zeros(magnitude);
-            let tz: u64 = u64_trailing_zeros(magnitude);
-            let bits: u64 = 64u64 - lz;
-            match bits == 0u64 || tz > bits {
+            let precision: u64 = match target_fmt == FMT_F32 {
+                true -> 24u64,
+                false -> 53u64
+            };
+            let max_exponent: u64 = match target_fmt == FMT_F32 {
+                true -> 127u64,
+                false -> 1023u64
+            };
+            match carrier_width == 0u16 {
                 true -> false,
-                false -> (bits - tz) <= precision && (bits - 1u64) <= maximum_exponent
+                false ->
+                    match is_literal {
+                        true -> integer_magnitude_exact_u128(literal_magnitude_lo, literal_magnitude_hi, precision, max_exponent),
+                        false -> {
+                            let sign_bit: u64 = match signed {
+                                true -> 1u64,
+                                false -> 0u64
+                            };
+                            let width: u64 = carrier_width as u64;
+                            (width - sign_bit) <= precision && (width - 1u64) <= max_exponent
+                        }
+                    }
             }
         }
     };
@@ -162,39 +219,7 @@ public machine check_integer_to_float_exact(
     literal_magnitude: u64,
     target_fmt: u8
 ) -> bool8 {
-    let outcome: bool8 = match target_fmt != FMT_F32 && target_fmt != FMT_F64 {
-        true -> false,
-        false -> {
-            let precision: u64 = match target_fmt == FMT_F32 {
-                true -> 24u64,
-                false -> 53u64
-            };
-            let max_exp: u64 = match target_fmt == FMT_F32 {
-                true -> 127u64,
-                false -> 1023u64
-            };
-            match carrier_width == 0u16 {
-                true -> false,
-                false -> {
-                    let sign_bit: u64 = match signed {
-                        true -> 1u64,
-                        false -> 0u64
-                    };
-                    let width: u64 = carrier_width as u64;
-                    let all_values: bool8 = (width - sign_bit) <= precision && (width - 1u64) <= max_exp;
-                    match all_values {
-                        true -> true,
-                        false ->
-                            match is_literal {
-                                true -> integer_magnitude_exact(literal_magnitude, precision, max_exp),
-                                false -> false
-                            }
-                    }
-                }
-            }
-        }
-    };
-    outcome
+    check_integer_to_float_exact_u128(carrier_width, signed, is_literal, literal_magnitude, 0u64, target_fmt)
 }
 
 // Finite nonzero checks for IEEE equality transport (rejects NaN, Inf, +0.0, -0.0).
