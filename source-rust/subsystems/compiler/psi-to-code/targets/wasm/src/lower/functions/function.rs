@@ -246,7 +246,7 @@ pub(crate) fn lower_plan_functions(
 }
 
 pub(in crate::wasm::lower) fn machine_for_descriptor(
-    body_plan: &target_lowering::stack::StackBodyPlan<'_>,
+    body_plan: &AbstractOperationPlan,
     descriptor: semantic_vocabulary::MachineDescriptorId,
 ) -> Option<MachineId> {
     body_plan
@@ -323,7 +323,7 @@ pub(in crate::wasm::lower) fn compute_function_meta(
 pub(in crate::wasm::lower) struct FnLowerCtx<'a> {
     // Module-level inputs shared across the function being lowered.
     pub(in crate::wasm::lower) meta: &'a CompiledFunctionMeta,
-    pub(in crate::wasm::lower) body_plan: &'a target_lowering::stack::StackBodyPlan<'a>,
+    pub(in crate::wasm::lower) body_plan: &'a AbstractOperationPlan,
     pub(in crate::wasm::lower) import_plan: &'a WasmImportPlan,
     pub(in crate::wasm::lower) fixed_activations:
         &'a FlatIdMap<BoundaryMachineId, target_vocabulary::FixedActivationCall>,
@@ -982,7 +982,7 @@ pub(in crate::wasm::lower) fn lower_single_function(
     function: &AbstractFunction,
     vector_plan: Option<&AbstractOperationPlan>,
     meta: &CompiledFunctionMeta,
-    body_plan: &target_lowering::stack::StackBodyPlan<'_>,
+    body_plan: &AbstractOperationPlan,
     import_plan: &WasmImportPlan,
     fixed_activations: &FlatIdMap<BoundaryMachineId, target_vocabulary::FixedActivationCall>,
     compiler_builtins: &FlatIdMap<BoundaryMachineId, target_vocabulary::CompilerBuiltinExecution>,

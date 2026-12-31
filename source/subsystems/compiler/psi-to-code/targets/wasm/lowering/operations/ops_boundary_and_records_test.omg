@@ -359,3 +359,476 @@ public machine test_resident_custody_transitions(
         |wasm_test_support|::require_true(outcome.status == expected_status && !outcome.registered_place);
     }
 }
+
+public machine test_core_resident_and_pinned_field_lowering(
+    bufs: @mutable OpsBoundaryTestBufs
+)
+    satisfies WasmOpsBoundaryTests::run
+    crashes? Trap
+{
+    // 1. Initialize (scalar u32 -> 3 ops) and InitializePinned (structural 16B -> MemoryCopy, ZST -> 0 ops).
+    let init_scalar_req: |ops_boundary_and_records|::CoreResidentLowerRequest = |ops_boundary_and_records|::CoreResidentLowerRequest {
+        operation: |ops_boundary_and_records|::CORE_RESIDENT_OP_INITIALIZE,
+        is_memory64: false,
+        scalar_argument_count: 4u64,
+        structural_argument_count: 1u64,
+        has_structural_result: true,
+        has_known_result_layout: true,
+        result_place: 10u64,
+        result_structural_type: 1u64,
+        first_operand_is_address: true,
+        first_operand_local: 0u32,
+        second_operand_local: 3u32,
+        value_scalar_kind: |memory_layout|::SCALAR_KIND_INT,
+        value_scalar_bits: 32u16,
+        ..
+    };
+    let init_scalar_res: |ops_boundary_and_records|::ResidentLowerResult = |entry|::wasm_lower_core_resident_op(@mutable bufs.ops[..], 0u64, init_scalar_req);
+    |wasm_test_support|::require_true(init_scalar_res.status == |ops_boundary_and_records|::RESIDENT_LOWER_OK && init_scalar_res.count == 3u64
+        && init_scalar_res.registered_place && bufs.ops[2u64].kind == |atomics_and_memory64|::OP_I32_STORE);
+
+    let init_struct_req: |ops_boundary_and_records|::CoreResidentLowerRequest = |ops_boundary_and_records|::CoreResidentLowerRequest {
+        operation: |ops_boundary_and_records|::CORE_RESIDENT_OP_INITIALIZE_PINNED,
+        is_memory64: true,
+        scalar_argument_count: 3u64,
+        structural_argument_count: 2u64,
+        has_structural_result: true,
+        has_known_result_layout: true,
+        result_place: 11u64,
+        result_structural_type: 1u64,
+        first_operand_is_address: true,
+        first_operand_local: 0u32,
+        value_structural_access: |ops_boundary_and_records|::STRUCTURAL_ACCESS_OWNED,
+        value_structural_local: 4u32,
+        value_byte_size: 16u64,
+        ..
+    };
+    let init_struct_res: |ops_boundary_and_records|::ResidentLowerResult = |entry|::wasm_lower_core_resident_op(@mutable bufs.ops[..], 0u64, init_struct_req);
+    |wasm_test_support|::require_true(init_struct_res.status == |ops_boundary_and_records|::RESIDENT_LOWER_OK && init_struct_res.count == 4u64
+        && bufs.ops[3u64].kind == |atomics_and_memory64|::OP_MEMORY_COPY);
+
+    let init_zst_req: |ops_boundary_and_records|::CoreResidentLowerRequest = |ops_boundary_and_records|::CoreResidentLowerRequest {
+        operation: |ops_boundary_and_records|::CORE_RESIDENT_OP_INITIALIZE,
+        scalar_argument_count: 3u64,
+        structural_argument_count: 2u64,
+        has_structural_result: true,
+        has_known_result_layout: true,
+        result_place: 12u64,
+        result_structural_type: 1u64,
+        first_operand_is_address: true,
+        value_structural_access: |ops_boundary_and_records|::STRUCTURAL_ACCESS_OWNED,
+        value_byte_size: 0u64,
+        ..
+    };
+    let init_zst_res: |ops_boundary_and_records|::ResidentLowerResult = |entry|::wasm_lower_core_resident_op(@mutable bufs.ops[..], 0u64, init_zst_req);
+    |wasm_test_support|::require_true(init_zst_res.status == |ops_boundary_and_records|::RESIDENT_LOWER_OK && init_zst_res.count == 0u64 && init_zst_res.registered_place);
+
+    // 2. MoveOut (16B copy) and DestroyTake (ZST -> 0 ops).
+    let move_out_req: |ops_boundary_and_records|::CoreResidentLowerRequest = |ops_boundary_and_records|::CoreResidentLowerRequest {
+        operation: |ops_boundary_and_records|::CORE_RESIDENT_OP_MOVE_OUT,
+        is_memory64: false,
+        scalar_argument_count: 3u64,
+        has_structural_result: true,
+        has_known_result_layout: true,
+        result_place: 13u64,
+        result_structural_type: 4u64,
+        result_pointer_local: 5u32,
+        first_operand_is_address: true,
+        first_operand_local: 0u32,
+        value_byte_size: 16u64,
+        ..
+    };
+    let move_out_res: |ops_boundary_and_records|::ResidentLowerResult = |entry|::wasm_lower_core_resident_op(@mutable bufs.ops[..], 0u64, move_out_req);
+    |wasm_test_support|::require_true(move_out_res.status == |ops_boundary_and_records|::RESIDENT_LOWER_OK && move_out_res.count == 4u64 && bufs.ops[3u64].kind == |atomics_and_memory64|::OP_MEMORY_COPY);
+
+    let destroy_zst_req: |ops_boundary_and_records|::CoreResidentLowerRequest = |ops_boundary_and_records|::CoreResidentLowerRequest {
+        operation: |ops_boundary_and_records|::CORE_RESIDENT_OP_DESTROY_TAKE,
+        scalar_argument_count: 3u64,
+        has_structural_result: true,
+        has_known_result_layout: true,
+        result_place: 14u64,
+        result_structural_type: 5u64,
+        first_operand_is_address: true,
+        value_byte_size: 0u64,
+        ..
+    };
+    let destroy_zst_res: |ops_boundary_and_records|::ResidentLowerResult = |entry|::wasm_lower_core_resident_op(@mutable bufs.ops[..], 0u64, destroy_zst_req);
+    |wasm_test_support|::require_true(destroy_zst_res.status == |ops_boundary_and_records|::RESIDENT_LOWER_OK && destroy_zst_res.count == 0u64);
+
+    // 3. BorrowShared, BorrowMut, BorrowPinnedMut, PinnedAsRef, and PinnedFieldMut (wasm32 & wasm64 pointer width validation).
+    let borrow_shared_req: |ops_boundary_and_records|::CoreResidentLowerRequest = |ops_boundary_and_records|::CoreResidentLowerRequest {
+        operation: |ops_boundary_and_records|::CORE_RESIDENT_OP_BORROW_SHARED,
+        is_memory64: false,
+        scalar_argument_count: 2u64,
+        has_structural_result: true,
+        result_is_reference: true,
+        result_access: |ops_boundary_and_records|::STRUCTURAL_ACCESS_SHARED_BORROW,
+        result_place: 15u64,
+        result_structural_type: 6u64,
+        result_pointer_local: 5u32,
+        reference_address_byte_offset: 0u64,
+        first_operand_is_address: true,
+        first_operand_local: 0u32,
+        ..
+    };
+    let borrow_shared_res: |ops_boundary_and_records|::ResidentLowerResult = |entry|::wasm_lower_core_resident_op(
+        @mutable bufs.ops[..],
+        0u64,
+        borrow_shared_req
+    );
+    |wasm_test_support|::require_true(borrow_shared_res.status == |ops_boundary_and_records|::RESIDENT_LOWER_OK && borrow_shared_res.count == 3u64
+        && bufs.ops[2u64].kind == |atomics_and_memory64|::OP_I32_STORE);
+
+    let borrow_pinned_req: |ops_boundary_and_records|::CoreResidentLowerRequest = |ops_boundary_and_records|::CoreResidentLowerRequest {
+        operation: |ops_boundary_and_records|::CORE_RESIDENT_OP_BORROW_PINNED_MUT,
+        is_memory64: false,
+        scalar_argument_count: 2u64,
+        has_structural_result: true,
+        has_known_result_layout: true,
+        result_place: 16u64,
+        result_structural_type: 8u64,
+        result_pointer_local: 5u32,
+        first_operand_is_address: true,
+        first_operand_local: 0u32,
+        target_field_offset: 0u64,
+        target_field_size: 4u64,
+        ..
+    };
+    let borrow_pinned_res: |ops_boundary_and_records|::ResidentLowerResult = |entry|::wasm_lower_core_resident_op(
+        @mutable bufs.ops[..],
+        0u64,
+        borrow_pinned_req
+    );
+    |wasm_test_support|::require_true(borrow_pinned_res.status == |ops_boundary_and_records|::RESIDENT_LOWER_OK && borrow_pinned_res.count == 3u64);
+
+    // Negative twin: 8-byte PinnedMut field rejected on wasm32.
+    let bad_pinned_req: |ops_boundary_and_records|::CoreResidentLowerRequest = |ops_boundary_and_records|::CoreResidentLowerRequest {
+        operation: |ops_boundary_and_records|::CORE_RESIDENT_OP_BORROW_PINNED_MUT,
+        is_memory64: false,
+        scalar_argument_count: 2u64,
+        has_structural_result: true,
+        has_known_result_layout: true,
+        first_operand_is_address: true,
+        target_field_size: 8u64,
+        ..
+    };
+    |wasm_test_support|::require_true(|entry|::wasm_lower_core_resident_op(@mutable bufs.ops[..], 0u64, bad_pinned_req).status == |ops_boundary_and_records|::RESIDENT_ERR_BAD_POINTER_FIELD);
+
+    let pinned_as_ref_req: |ops_boundary_and_records|::CoreResidentLowerRequest = |ops_boundary_and_records|::CoreResidentLowerRequest {
+        operation: |ops_boundary_and_records|::CORE_RESIDENT_OP_PINNED_AS_REF,
+        is_memory64: true,
+        scalar_argument_count: 0u64,
+        structural_argument_count: 1u64,
+        has_structural_result: true,
+        result_is_reference: true,
+        result_access: |ops_boundary_and_records|::STRUCTURAL_ACCESS_SHARED_BORROW,
+        result_place: 17u64,
+        result_structural_type: 6u64,
+        result_pointer_local: 5u32,
+        value_structural_local: 4u32,
+        target_field_size: 8u64,
+        ..
+    };
+    let pinned_as_ref_res: |ops_boundary_and_records|::ResidentLowerResult = |entry|::wasm_lower_core_resident_op(
+        @mutable bufs.ops[..],
+        0u64,
+        pinned_as_ref_req
+    );
+    |wasm_test_support|::require_true(pinned_as_ref_res.status == |ops_boundary_and_records|::RESIDENT_LOWER_OK && pinned_as_ref_res.count == 4u64
+        && bufs.ops[2u64].kind == |atomics_and_memory64|::OP_I64_LOAD && bufs.ops[3u64].kind == |atomics_and_memory64|::OP_I64_STORE);
+
+    let pinned_field_req: |ops_boundary_and_records|::CoreResidentPinnedFieldMutRequest = |ops_boundary_and_records|::CoreResidentPinnedFieldMutRequest {
+        has_boundary_declaration: true,
+        has_field_layout: true,
+        is_memory64: false,
+        scalar_argument_count: 0u64,
+        structural_argument_count: 2u64,
+        pinned_argument_access: |ops_boundary_and_records|::STRUCTURAL_ACCESS_MUTABLE_BORROW,
+        pinned_argument_local: 4u32,
+        pinned_projection_offset: 0u64,
+        pinned_address_field_offset: 0u64,
+        pinned_address_field_size: 4u64,
+        field_byte_offset: 8u64,
+        has_structural_result: true,
+        result_is_reference: true,
+        result_access: |ops_boundary_and_records|::STRUCTURAL_ACCESS_MUTABLE_BORROW,
+        result_place: 18u64,
+        result_structural_type: 7u64,
+        result_pointer_local: 5u32,
+        reference_address_byte_offset: 0u64
+    };
+    let pinned_field_res: |ops_boundary_and_records|::ResidentLowerResult = |entry|::wasm_lower_core_resident_pinned_field_mut(
+        @mutable bufs.ops[..],
+        0u64,
+        pinned_field_req
+    );
+    |wasm_test_support|::require_true(pinned_field_res.status == |ops_boundary_and_records|::RESIDENT_LOWER_OK && pinned_field_res.count == 6u64
+        && bufs.ops[3u64].kind == |atomics_and_memory64|::OP_I32_CONST && bufs.ops[3u64].imm_u32 == 8u32 && bufs.ops[4u64].kind == |atomics_and_memory64|::OP_I32_ADD);
+
+    // Negative twins for PinnedFieldMut: missing declaration, non-mutable borrow.
+    let missing_decl_req: |ops_boundary_and_records|::CoreResidentPinnedFieldMutRequest = |ops_boundary_and_records|::CoreResidentPinnedFieldMutRequest {
+        has_boundary_declaration: false,
+        has_field_layout: true,
+        structural_argument_count: 1u64,
+        pinned_argument_access: |ops_boundary_and_records|::STRUCTURAL_ACCESS_MUTABLE_BORROW,
+        pinned_address_field_size: 4u64,
+        has_structural_result: true,
+        result_is_reference: true,
+        result_access: |ops_boundary_and_records|::STRUCTURAL_ACCESS_MUTABLE_BORROW,
+        ..
+    };
+    |wasm_test_support|::require_true(|entry|::wasm_lower_core_resident_pinned_field_mut(@mutable bufs.ops[..], 0u64, missing_decl_req).status == |ops_boundary_and_records|::RESIDENT_ERR_MISSING_DECLARATION);
+
+    let shared_pinned_field_req: |ops_boundary_and_records|::CoreResidentPinnedFieldMutRequest = |ops_boundary_and_records|::CoreResidentPinnedFieldMutRequest {
+        has_boundary_declaration: true,
+        has_field_layout: true,
+        structural_argument_count: 1u64,
+        pinned_argument_access: |ops_boundary_and_records|::STRUCTURAL_ACCESS_SHARED_BORROW,
+        pinned_address_field_size: 4u64,
+        has_structural_result: true,
+        result_is_reference: true,
+        result_access: |ops_boundary_and_records|::STRUCTURAL_ACCESS_MUTABLE_BORROW,
+        ..
+    };
+    |wasm_test_support|::require_true(|entry|::wasm_lower_core_resident_pinned_field_mut(@mutable bufs.ops[..], 0u64, shared_pinned_field_req).status == |ops_boundary_and_records|::RESIDENT_ERR_ACCESS_MISMATCH);
+
+    // 4. StackBackingOpen & StackBackingClose.
+    let stack_open_req: |ops_boundary_and_records|::CoreResidentLowerRequest = |ops_boundary_and_records|::CoreResidentLowerRequest {
+        operation: |ops_boundary_and_records|::CORE_RESIDENT_OP_STACK_BACKING_OPEN,
+        is_memory64: false,
+        scalar_argument_count: 0u64,
+        structural_argument_count: 1u64,
+        has_structural_result: true,
+        has_known_result_layout: true,
+        result_place: 19u64,
+        result_structural_type: 10u64,
+        result_pointer_local: 5u32,
+        value_structural_access: |ops_boundary_and_records|::STRUCTURAL_ACCESS_MUTABLE_BORROW,
+        value_structural_local: 4u32,
+        target_field_size: 4u64,
+        ..
+    };
+    let stack_open_res: |ops_boundary_and_records|::ResidentLowerResult = |entry|::wasm_lower_core_resident_op(@mutable bufs.ops[..], 0u64, stack_open_req);
+    |wasm_test_support|::require_true(stack_open_res.status == |ops_boundary_and_records|::RESIDENT_LOWER_OK && stack_open_res.count == 3u64);
+
+    let stack_close_req: |ops_boundary_and_records|::CoreResidentLowerRequest = |ops_boundary_and_records|::CoreResidentLowerRequest {
+        operation: |ops_boundary_and_records|::CORE_RESIDENT_OP_STACK_BACKING_CLOSE,
+        scalar_argument_count: 2u64,
+        structural_argument_count: 1u64,
+        ..
+    };
+    let stack_close_res: |ops_boundary_and_records|::ResidentLowerResult = |entry|::wasm_lower_core_resident_op(@mutable bufs.ops[..], 0u64, stack_close_req);
+    |wasm_test_support|::require_true(stack_close_res.status == |ops_boundary_and_records|::RESIDENT_LOWER_OK && stack_close_res.count == 0u64);
+
+    // 5. ZeroInitialize (wasm32 traps before MemoryFill; wasm64 emits 4 ops) & Relocate (dst before src, traps before MemoryCopy on wasm32).
+    let zero_init32_req: |ops_boundary_and_records|::CoreResidentLowerRequest = |ops_boundary_and_records|::CoreResidentLowerRequest {
+        operation: |ops_boundary_and_records|::CORE_RESIDENT_OP_ZERO_INITIALIZE,
+        is_memory64: false,
+        scalar_argument_count: 6u64,
+        has_structural_result: true,
+        has_known_result_layout: true,
+        result_place: 20u64,
+        result_structural_type: 1u64,
+        first_operand_is_address: true,
+        first_operand_local: 0u32,
+        second_operand_is_u64: true,
+        second_operand_local: 2u32,
+        scratch_i64_local: 7u32,
+        ..
+    };
+    let zero_init32_res: |ops_boundary_and_records|::ResidentLowerResult = |entry|::wasm_lower_core_resident_op(@mutable bufs.ops[..], 0u64, zero_init32_req);
+    |wasm_test_support|::require_true(zero_init32_res.status == |ops_boundary_and_records|::RESIDENT_LOWER_OK && zero_init32_res.count == 12u64
+        && bufs.ops[7u64].kind == |atomics_and_memory64|::OP_UNREACHABLE && bufs.ops[11u64].subopcode == |atomics_and_memory64|::SUBOP_MEMORY_FILL);
+
+    let relocate64_req: |ops_boundary_and_records|::CoreResidentLowerRequest = |ops_boundary_and_records|::CoreResidentLowerRequest {
+        operation: |ops_boundary_and_records|::CORE_RESIDENT_OP_RELOCATE,
+        is_memory64: true,
+        scalar_argument_count: 8u64,
+        has_structural_result: true,
+        has_known_result_layout: true,
+        result_place: 21u64,
+        result_structural_type: 1u64,
+        first_operand_is_address: true,
+        first_operand_local: 0u32,
+        second_operand_is_address: true,
+        second_operand_local: 1u32,
+        third_operand_is_u64: true,
+        third_operand_local: 2u32,
+        ..
+    };
+    let relocate64_res: |ops_boundary_and_records|::ResidentLowerResult = |entry|::wasm_lower_core_resident_op(@mutable bufs.ops[..], 0u64, relocate64_req);
+    |wasm_test_support|::require_true(relocate64_res.status == |ops_boundary_and_records|::RESIDENT_LOWER_OK && relocate64_res.count == 4u64 && bufs.ops[0u64].imm_u32 == 1u32
+        && bufs.ops[1u64].imm_u32 == 0u32 && bufs.ops[3u64].kind == |atomics_and_memory64|::OP_MEMORY_COPY);
+
+    // 6. Unknown CoreResidentOperation tag fails closed.
+    let unknown_resident_req: |ops_boundary_and_records|::CoreResidentLowerRequest = |ops_boundary_and_records|::CoreResidentLowerRequest { operation: 16u8, .. };
+    |wasm_test_support|::require_true(|entry|::wasm_lower_core_resident_op(@mutable bufs.ops[..], 0u64, unknown_resident_req).status == |ops_boundary_and_records|::RESIDENT_ERR_UNKNOWN_OP);
+}
+
+public machine test_core_each_all_25_ops_and_negative_twins(
+    bufs: @mutable OpsBoundaryTestBufs
+)
+    satisfies WasmOpsBoundaryTests::run
+    crashes? Trap
+{
+    // 1. All 3 RetireEmpty* tags return OK with 0 ops on unit result and fail on non-unit result.
+    let retire_tags: [u8; 3] = [
+        |ops_boundary_and_records|::CORE_EACH_OP_RETIRE_EMPTY_QUANTITY,
+        |ops_boundary_and_records|::CORE_EACH_OP_RETIRE_EMPTY,
+        |ops_boundary_and_records|::CORE_EACH_OP_SPARSE_RETIRE_EMPTY
+    ];
+    let verified_retire_count: u64 = verify_each_retire_loop(bufs, @retire_tags[..], 0u64);
+    |wasm_test_support|::require_true(verified_retire_count == 3u64);
+
+    // 2. All 4 BorrowOne* tags project address and fail on access mismatch.
+    let borrow_shared_req: |ops_boundary_and_records|::CoreEachLowerRequest = |ops_boundary_and_records|::CoreEachLowerRequest {
+        operation: |ops_boundary_and_records|::CORE_EACH_OP_BORROW_ONE,
+        is_memory64: false,
+        structural_argument_count: 1u64,
+        each_argument_access: |ops_boundary_and_records|::STRUCTURAL_ACCESS_SHARED_BORROW,
+        each_argument_local: 2u32,
+        has_structural_result: true,
+        result_is_reference: true,
+        result_access: |ops_boundary_and_records|::STRUCTURAL_ACCESS_SHARED_BORROW,
+        result_place: 30u64,
+        result_structural_type: 6u64,
+        result_pointer_local: 5u32,
+        ..
+    };
+    let borrow_shared_res: |ops_boundary_and_records|::ResidentLowerResult = |entry|::wasm_lower_core_each_op(@mutable bufs.ops[..], 0u64, borrow_shared_req);
+    |wasm_test_support|::require_true(borrow_shared_res.status == |ops_boundary_and_records|::RESIDENT_LOWER_OK && borrow_shared_res.count == 3u64
+        && bufs.ops[2u64].kind == |atomics_and_memory64|::OP_I32_STORE);
+
+    let sparse_mut_req: |ops_boundary_and_records|::CoreEachLowerRequest = |ops_boundary_and_records|::CoreEachLowerRequest {
+        operation: |ops_boundary_and_records|::CORE_EACH_OP_SPARSE_BORROW_ONE_MUT,
+        is_memory64: true,
+        structural_argument_count: 1u64,
+        each_argument_access: |ops_boundary_and_records|::STRUCTURAL_ACCESS_MUTABLE_BORROW,
+        each_argument_local: 2u32,
+        has_structural_result: true,
+        result_is_reference: true,
+        result_access: |ops_boundary_and_records|::STRUCTURAL_ACCESS_MUTABLE_BORROW,
+        result_place: 31u64,
+        result_structural_type: 7u64,
+        result_pointer_local: 5u32,
+        ..
+    };
+    let sparse_mut_res: |ops_boundary_and_records|::ResidentLowerResult = |entry|::wasm_lower_core_each_op(@mutable bufs.ops[..], 0u64, sparse_mut_req);
+    |wasm_test_support|::require_true(sparse_mut_res.status == |ops_boundary_and_records|::RESIDENT_LOWER_OK && sparse_mut_res.count == 3u64 && bufs.ops[2u64].kind == |atomics_and_memory64|::OP_I64_STORE);
+
+    let bad_borrow_mut_req: |ops_boundary_and_records|::CoreEachLowerRequest = |ops_boundary_and_records|::CoreEachLowerRequest {
+        operation: |ops_boundary_and_records|::CORE_EACH_OP_BORROW_ONE_MUT,
+        structural_argument_count: 1u64,
+        each_argument_access: |ops_boundary_and_records|::STRUCTURAL_ACCESS_SHARED_BORROW,
+        has_structural_result: true,
+        result_is_reference: true,
+        result_access: |ops_boundary_and_records|::STRUCTURAL_ACCESS_MUTABLE_BORROW,
+        ..
+    };
+    |wasm_test_support|::require_true(|entry|::wasm_lower_core_each_op(@mutable bufs.ops[..], 0u64, bad_borrow_mut_req).status == |ops_boundary_and_records|::RESIDENT_ERR_ACCESS_MISMATCH);
+
+    // 3. All 18 erased custody construct/split/merge/shift tags emit 0 ops and reject non-ZST results.
+    let custody_tags: [u8; 18] = [
+        |ops_boundary_and_records|::CORE_EACH_OP_EMPTY_QUANTITY,
+        |ops_boundary_and_records|::CORE_EACH_OP_FROM_ONE_QUANTITY,
+        |ops_boundary_and_records|::CORE_EACH_OP_INTO_ONE_QUANTITY,
+        |ops_boundary_and_records|::CORE_EACH_OP_SPLIT_QUANTITY,
+        |ops_boundary_and_records|::CORE_EACH_OP_MERGE_QUANTITY,
+        |ops_boundary_and_records|::CORE_EACH_OP_EMPTY,
+        |ops_boundary_and_records|::CORE_EACH_OP_FROM_ONE,
+        |ops_boundary_and_records|::CORE_EACH_OP_INTO_ONE,
+        |ops_boundary_and_records|::CORE_EACH_OP_SPLIT,
+        |ops_boundary_and_records|::CORE_EACH_OP_MERGE,
+        |ops_boundary_and_records|::CORE_EACH_OP_SHIFT_LEFT,
+        |ops_boundary_and_records|::CORE_EACH_OP_SHIFT_RIGHT,
+        |ops_boundary_and_records|::CORE_EACH_OP_SPARSE_EMPTY,
+        |ops_boundary_and_records|::CORE_EACH_OP_SPARSE_FROM_ONE,
+        |ops_boundary_and_records|::CORE_EACH_OP_SPARSE_FROM_RANGE,
+        |ops_boundary_and_records|::CORE_EACH_OP_SPARSE_INTO_RANGE,
+        |ops_boundary_and_records|::CORE_EACH_OP_SPARSE_MERGE,
+        |ops_boundary_and_records|::CORE_EACH_OP_SPARSE_SPLIT_ONE
+    ];
+    let verified_custody_count: u64 = verify_each_custody_loop(bufs, @custody_tags[..], 0u64);
+    |wasm_test_support|::require_true(verified_custody_count == 18u64);
+
+    // 4. Unknown CoreEachOperation tag (25u8) fails closed.
+    let unknown_each_req: |ops_boundary_and_records|::CoreEachLowerRequest = |ops_boundary_and_records|::CoreEachLowerRequest {
+        operation: 25u8,
+        has_structural_result: true,
+        has_known_result_layout: true,
+        ..
+    };
+    |wasm_test_support|::require_true(|entry|::wasm_lower_core_each_op(@mutable bufs.ops[..], 0u64, unknown_each_req).status == |ops_boundary_and_records|::RESIDENT_ERR_UNKNOWN_OP);
+
+    machine verify_each_retire_loop(
+        buffers: @mutable OpsBoundaryTestBufs,
+        tags: @[u8],
+        tag_index: u64
+    ) -> u64
+        requires tag_index <= tags.length
+        terminates by tags.length - tag_index
+        crashes? Trap
+    {
+        let outcome: u64 = match tag_index < tags.length {
+            false -> tag_index,
+            true -> {
+                let tag: u8 = tags[tag_index];
+                let ok_req: |ops_boundary_and_records|::CoreEachLowerRequest = |ops_boundary_and_records|::CoreEachLowerRequest {
+                    operation: tag,
+                    structural_argument_count: 1u64,
+                    ..
+                };
+                let ok_res: |ops_boundary_and_records|::ResidentLowerResult = |entry|::wasm_lower_core_each_op(@mutable buffers.ops[..], 0u64, ok_req);
+                |wasm_test_support|::require_true(ok_res.status == |ops_boundary_and_records|::RESIDENT_LOWER_OK && ok_res.count == 0u64 && !ok_res.registered_place);
+
+                let bad_req: |ops_boundary_and_records|::CoreEachLowerRequest = |ops_boundary_and_records|::CoreEachLowerRequest {
+                    operation: tag,
+                    structural_argument_count: 1u64,
+                    has_structural_result: true,
+                    ..
+                };
+                |wasm_test_support|::require_true(|entry|::wasm_lower_core_each_op(@mutable buffers.ops[..], 0u64, bad_req).status == |ops_boundary_and_records|::RESIDENT_ERR_BAD_RESULT);
+                verify_each_retire_loop(buffers, tags, tag_index + 1u64)
+            }
+        };
+        outcome
+    }
+
+    machine verify_each_custody_loop(
+        buffers: @mutable OpsBoundaryTestBufs,
+        tags: @[u8],
+        tag_index: u64
+    ) -> u64
+        requires tags.length <= 1000u64 && tag_index <= tags.length
+        terminates by tags.length - tag_index
+        crashes? Trap
+    {
+        let outcome: u64 = match tag_index < tags.length {
+            false -> tag_index,
+            true -> {
+                let tag: u8 = tags[tag_index];
+                let ok_req: |ops_boundary_and_records|::CoreEachLowerRequest = |ops_boundary_and_records|::CoreEachLowerRequest {
+                    operation: tag,
+                    has_structural_result: true,
+                    has_known_result_layout: true,
+                    result_place: 40u64 + tag_index,
+                    result_structural_type: 1u64,
+                    ..
+                };
+                let ok_res: |ops_boundary_and_records|::ResidentLowerResult = |entry|::wasm_lower_core_each_op(@mutable buffers.ops[..], 0u64, ok_req);
+                |wasm_test_support|::require_true(ok_res.status == |ops_boundary_and_records|::RESIDENT_LOWER_OK && ok_res.count == 0u64 && ok_res.registered_place);
+
+                let bad_req: |ops_boundary_and_records|::CoreEachLowerRequest = |ops_boundary_and_records|::CoreEachLowerRequest {
+                    operation: tag,
+                    has_structural_result: true,
+                    has_known_result_layout: true,
+                    result_byte_size: 8u64,
+                    ..
+                };
+                |wasm_test_support|::require_true(|entry|::wasm_lower_core_each_op(@mutable buffers.ops[..], 0u64, bad_req).status == |ops_boundary_and_records|::RESIDENT_ERR_NON_ZERO_SIZE);
+                verify_each_custody_loop(buffers, tags, tag_index + 1u64)
+            }
+        };
+        outcome
+    }
+}

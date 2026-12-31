@@ -7,7 +7,6 @@ use abstract_operations::{
     AbstractFunction, AbstractOperation, AbstractOperationPlan,
 };
 use diagnostics::Diagnostic;
-use language_core::sealed_intrinsics::CoreResidentOperation;
 use semantic_vocabulary::{
     BoundaryMachineId, IeeeFloatComparisonOperation, IeeeFloatFormat, IntegerSign, InvocationSite,
     MachineId, PlaceId, ScalarType, StructuralCaseId, StructuralTypeId, ValueId,
@@ -201,46 +200,34 @@ pub(in crate::wasm::lower) fn lower_boundary_call_inner(
                 )?;
                 return Ok(());
             }
-            target_vocabulary::CompilerBuiltinExecution::CoreResident(
-                CoreResidentOperation::AdoptZeroed | CoreResidentOperation::RetirePlain,
-            ) => {
-                // These transitions change only the erased custody of existing
-                // storage. ZeroInitialize and Relocate have runtime effects.
-                let Some(AbstractBoundaryResult::Structural(proof)) = result else {
-                    return diag_err("resident proof transition requires a structural result");
-                };
-                let Some(layout) = context.layouts.get(proof.structural_type) else {
-                    return diag_err("resident proof transition requires a known layout");
-                };
-                if layout.size != 0 {
-                    return diag_err("resident proof transition must occupy zero runtime bytes");
-                }
-                context
-                    .place_types
-                    .insert(proof.place, proof.structural_type);
-                context.record_place_ptr(proof.place, output_instructions);
-                return Ok(());
-            }
-            target_vocabulary::CompilerBuiltinExecution::CoreResident(
-                operation @ (CoreResidentOperation::BorrowSlice
-                | CoreResidentOperation::BorrowSliceMut),
-            ) => {
-                return emit_resident_slice(
-                    context,
+            target_vocabulary::CompilerBuiltinExecution::CoreResident(operation) => {
+                return super::ops_resident_each::lower_core_resident(
                     operation,
                     arguments,
+                    structural_arguments,
                     result,
+                    context,
                     output_instructions,
                 );
             }
-            target_vocabulary::CompilerBuiltinExecution::CoreResident(_)
-            | target_vocabulary::CompilerBuiltinExecution::CoreResidentPinnedFieldMut => {
-                return diag_err(
-                    "wasm target does not yet lower this core::memory::resident operation",
+            target_vocabulary::CompilerBuiltinExecution::CoreResidentPinnedFieldMut => {
+                return super::ops_resident_each::lower_core_resident_pinned_field_mut(
+                    boundary,
+                    arguments,
+                    structural_arguments,
+                    result,
+                    context,
+                    output_instructions,
                 );
             }
-            target_vocabulary::CompilerBuiltinExecution::CoreEach(_) => {
-                return diag_err("wasm target does not yet lower core::memory::each operations");
+            target_vocabulary::CompilerBuiltinExecution::CoreEach(operation) => {
+                return super::ops_resident_each::lower_core_each(
+                    operation,
+                    structural_arguments,
+                    result,
+                    context,
+                    output_instructions,
+                );
             }
             target_vocabulary::CompilerBuiltinExecution::FixedActivation(_)
                 if context.fixed_activations.contains_key(&boundary) => {}
@@ -357,88 +344,6 @@ pub(in crate::wasm::lower) fn lower_boundary_call_inner(
             "wasm target cannot emit unadmitted boundary call {boundary:?} (zero ambient imports): decl={bm:?}"
         ));
     }
-    Ok(())
-}
-
-// The last three scalar operands describe the checked region. Only the
-// runtime base and element count belong in the two-word view descriptor.
-fn emit_resident_slice(
-    context: &mut FnLowerCtx<'_>,
-    operation: CoreResidentOperation,
-    arguments: &[ValueId],
-    result: Option<&AbstractBoundaryResult>,
-    output_instructions: &mut Vec<Instruction>,
-) -> Result<(), Vec<Diagnostic>> {
-    use terminal_psi::{ByteSequenceCarrier, StructuralAccess, StructuralTypeShape};
-
-    let ([base, count, _, _, _], Some(AbstractBoundaryResult::Structural(view))) =
-        (arguments, result)
-    else {
-        return diag_err(
-            "resident slice requires a base, count, three region operands and a slice result",
-        );
-    };
-    let address = matches!(context.value_scalars.get(base),
-        Some(ScalarType::Integer(ty)) if ty.is_address());
-    let length = matches!(context.value_scalars.get(count),
-        Some(ScalarType::Integer(ty)) if ty.sign() == IntegerSign::Unsigned && ty.bits() == Some(64));
-    let (Some(&(pointer, address_ty)), Some(&(count_local, ValType::I64))) = (
-        context.value_locals.get(base),
-        context.value_locals.get(count),
-    ) else {
-        return diag_err("resident slice operands have no compatible locals");
-    };
-    if !address || address_ty != context.addr_ty || !length {
-        return diag_err("resident slice requires an address and a u64 element count");
-    }
-    let shape = terminal_psi::find_structural_type(
-        &context.body_plan.structural_types,
-        view.structural_type,
-    )
-    .map(|decl| &decl.shape);
-    let access = match shape {
-        Some(
-            StructuralTypeShape::ElementView { access, .. }
-            | StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BorrowedView { access }),
-        ) => *access,
-        _ => {
-            return diag_err("resident slice requires a borrowed view result");
-        }
-    };
-    if !matches!(
-        (operation, access),
-        (
-            CoreResidentOperation::BorrowSlice,
-            None | Some(StructuralAccess::SharedBorrow)
-        ) | (
-            CoreResidentOperation::BorrowSliceMut,
-            Some(StructuralAccess::MutableBorrow)
-        )
-    ) {
-        return diag_err("resident slice result has incompatible borrowing access");
-    }
-
-    context.place_types.insert(view.place, view.structural_type);
-    let descriptor = context.alloc_local(context.addr_ty);
-    context.record_place_ptr(view.place, output_instructions);
-    output_instructions.push(Instruction::LocalSet(descriptor));
-    let elements = if context.is_memory64 {
-        count_local
-    } else {
-        // Trap on an oversized count before either descriptor store.
-        let local = context.alloc_local(context.addr_ty);
-        context.push_value_as_addr(*count, output_instructions);
-        output_instructions.push(Instruction::LocalSet(local));
-        local
-    };
-    crate::wasm::lower::activation::emit_store_slice_field(
-        descriptor,
-        0,
-        pointer,
-        elements,
-        context.is_memory64,
-        output_instructions,
-    );
     Ok(())
 }
 
