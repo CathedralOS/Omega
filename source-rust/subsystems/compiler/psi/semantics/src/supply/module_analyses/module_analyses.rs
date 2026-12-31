@@ -2642,6 +2642,108 @@ impl<'m> ModuleAnalyses<'m> {
         }
     }
 
+    /// Pre-seeds call edges, published summaries, and write-frame metadata for
+    /// every `pure_scalar_tile` slot into the shared `BorrowedStorage` family
+    /// and `ModuleSummaries` table without adapting any `DescriptorMachine`.
+    ///
+    /// Fails closed (does nothing) if the module contains dynamic calls, is in
+    /// write-frames-only validation mode, or does not have prepared tiles.
+    pub fn seed_pure_scalar_tile_summaries(&self) {
+        if !self.has_no_dynamic_calls() || self.write_frames_only() || self.tiles.get(0).is_none() {
+            return;
+        }
+        let has_any = (0..self.module.machines.len()).any(|slot| {
+            self.tiles
+                .get(slot)
+                .is_some_and(MachineSummary::is_pure_scalar_tile)
+        });
+        if !has_any {
+            return;
+        }
+        use crate::descriptors::dataflow::engine::{
+            EffectObservations, ResultObservations, StorageFrame, Summary,
+        };
+        use crate::descriptors::dataflow::module_summaries::{
+            CalleeWriteFrameMeta, PublishedSummary,
+        };
+        let family = self.family(DescriptorSlotKind::BorrowedStorage);
+        let summaries = self
+            .descriptor_summaries
+            .get_or_init(|| ModuleSummaries::for_family(self.module, family.identity));
+        let empty_callees: Arc<[MachineId]> = Arc::from([]);
+        let empty_frame = Arc::new(Some(Vec::new()));
+        let empty_summary = Arc::new(Summary {
+            result: ResultObservations::Observed {
+                slots: None,
+                contents: Vec::new(),
+                unknown: Vec::new(),
+            },
+            result_cases: Default::default(),
+            effects: EffectObservations::Observed(Vec::new()),
+            invalidates_contents: false,
+            storage_frame: StorageFrame::default(),
+        });
+        let unsafe_write_services = self.unsafe_write_services();
+        for (slot, machine) in self.module.machines.iter().enumerate() {
+            if !self
+                .tiles
+                .get(slot)
+                .is_some_and(MachineSummary::is_pure_scalar_tile)
+            {
+                continue;
+            }
+            if let Some(cell) = family.callees_by_slot.get(slot) {
+                let _ = cell.set(Ok(Arc::clone(&empty_callees)));
+            }
+            let reach = machine.contract.published_service_ceiling.as_slice();
+            let no_native_write_reach = if reach.is_empty() {
+                true
+            } else {
+                !unsafe_write_services
+                    .into_iter()
+                    .flatten()
+                    .any(|service_id| reach.binary_search(&service_id).is_ok())
+            };
+            summaries.publish_precise_write_frame(
+                machine.id,
+                Arc::clone(&empty_frame),
+                CalleeWriteFrameMeta {
+                    typed_memory: true,
+                    no_native_write_reach,
+                    parameters: Box::default(),
+                },
+            );
+            summaries.record_typed_storage_status(machine.id, true);
+            summaries.record_empty_interface_body_status(machine.id, true);
+            summaries.seed_published(
+                machine.id,
+                PublishedSummary {
+                    summary: Arc::clone(&empty_summary),
+                    callees: Arc::clone(&empty_callees),
+                    height: None,
+                },
+            );
+        }
+    }
+
+    /// Checks once whether the module's structural type permissions are valid
+    /// so Stage 05b storage planning can pre-settle `pure_scalar_tile` slots
+    /// without masking a module-level `StructuralTypeDeclaration` error.
+    pub fn pure_scalar_type_permissions_ok(&self, probe_slot: usize) -> bool {
+        if self.module.types.structural_types.is_empty() {
+            return true;
+        }
+        if let Some(cached) = self.type_permissions.get() {
+            return cached.is_ok();
+        }
+        let Some(machine) = self.module.machines.get(probe_slot) else {
+            return false;
+        };
+        self.affine(machine.id)
+            .and_then(|walk| walk.plan_for_publication(false))
+            .is_ok()
+    }
+
     /// Drops heavy adapted `DescriptorMachine` rows and `ValidatedGraph`s
     /// between waves while keeping `ModuleSummaries`, `callees_by_slot`,
     /// `CallFences`, `ClaimCatalogue`, and all module indices intact.

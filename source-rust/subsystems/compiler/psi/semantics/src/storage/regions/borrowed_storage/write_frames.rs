@@ -464,6 +464,31 @@ fn derive_write_frames(
     }
     let stale_count = analyses.mark_stale_write_frame_slots(&mut checked_provider_slots);
     checked_provider_count += stale_count;
+    if !analyses.write_frames_only()
+        && analyses.has_no_dynamic_calls()
+        && analyses.tiles().get(0).is_some()
+    {
+        analyses.seed_pure_scalar_tile_summaries();
+        let mut remaining_slots = Vec::with_capacity(included_slots.len());
+        for slot in included_slots {
+            if !checked_provider_slots.get(slot).copied().unwrap_or(false)
+                && analyses
+                    .tile_summary(slot)
+                    .is_some_and(crate::module_analyses::MachineSummary::is_pure_scalar_tile)
+            {
+                let identity = module.machines[slot].id;
+                *frames.get_mut(identity).ok_or_else(|| {
+                    WriteFrameError::at(identity, "write-frame owner disappeared")
+                })? = Some(Vec::new());
+            } else {
+                remaining_slots.push(slot);
+            }
+        }
+        included_slots = remaining_slots;
+        if included_slots.is_empty() {
+            return Ok(frames);
+        }
+    }
     let waves = if analyses.tiles().get(0).is_some() {
         analyses
             .tiles()
@@ -2524,5 +2549,211 @@ mod tests {
             validate_write_frames_for_machines_with_analyses(&mut analyses, None).unwrap_err();
         assert_eq!(error.machine, Some(MachineId::new(600).unwrap()));
         assert_eq!(error.detail, "published write frame differs from its body");
+    }
+
+    #[test]
+    fn pure_scalar_tile_write_frames_avoid_descriptor_adaptation_and_match_oracle() {
+        use semantic_vocabulary::{
+            BlockId, ContractId, EdgeId, IntegerSign, IntegerType, IntegerValue, OperationId,
+            ScalarType, ValueId,
+        };
+        use terminal_psi::{
+            Block, MachineContract, Operation, OperationKind, OperationResult,
+            RegisterTargetApplicability, SuccessorEdge, TerminalMachine, TerminalMachineResult,
+            TerminalModule, Terminator, ValueDeclaration,
+        };
+
+        let u64_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+        let bool_ty = ScalarType::boolean_storage_type(1).unwrap();
+        let scalar_decl = |id: u64, scalar_type: ScalarType| ValueDeclaration {
+            id: ValueId::new(id).unwrap(),
+            scalar_type,
+            qualifications: Default::default(),
+        };
+
+        // Machine 1: multi-block pure scalar CFG (accepted as `pure_scalar_tile`).
+        let mut pure_contract = MachineContract::empty(ContractId::new(1).unwrap());
+        pure_contract.parameters = vec![scalar_decl(1, u64_ty), scalar_decl(2, u64_ty)];
+        pure_contract.result = TerminalMachineResult::Scalar(scalar_decl(1, u64_ty));
+        let pure_machine = TerminalMachine {
+            assembly_target_requirement: RegisterTargetApplicability::Any,
+            assembly_verbatim: false,
+            id: MachineId::new(1).unwrap(),
+            attachment: None,
+            ranked_scc: None,
+            structural_places: Default::default(),
+            block_entry_claims: Default::default(),
+            call_formations: Default::default(),
+            loan_completions: Default::default(),
+            content_identity_reshuffles: Default::default(),
+            content_partition_compositions: Default::default(),
+            entry: BlockId::new(1).unwrap(),
+            blocks: vec![
+                {
+                    let mut block = Block::plain(
+                        BlockId::new(1).unwrap(),
+                        Vec::new(),
+                        Terminator::Conditional {
+                            condition: ValueId::new(3).unwrap(),
+                            when_true: SuccessorEdge {
+                                edge: EdgeId::new(1).unwrap(),
+                                target: BlockId::new(2).unwrap(),
+                                arguments: Vec::new().into(),
+                                erased_arguments: Vec::new().into(),
+                                erased_proof_arguments: Vec::new().into(),
+                                structural_arguments: Vec::new().into(),
+                                cleanup_actions: Vec::new().into(),
+                            }
+                            .into(),
+                            when_false: SuccessorEdge {
+                                edge: EdgeId::new(2).unwrap(),
+                                target: BlockId::new(3).unwrap(),
+                                arguments: Vec::new().into(),
+                                erased_arguments: Vec::new().into(),
+                                erased_proof_arguments: Vec::new().into(),
+                                structural_arguments: Vec::new().into(),
+                                cleanup_actions: Vec::new().into(),
+                            }
+                            .into(),
+                        },
+                    );
+                    block.operations = vec![Operation::unsuspended(
+                        OperationId::new(1).unwrap(),
+                        OperationResult::Scalar(scalar_decl(3, bool_ty)),
+                        OperationKind::IntegerLessThan {
+                            left: ValueId::new(1).unwrap(),
+                            right: ValueId::new(2).unwrap(),
+                        },
+                    )]
+                    .into();
+                    block
+                },
+                Block::plain(
+                    BlockId::new(2).unwrap(),
+                    Vec::new(),
+                    Terminator::Return {
+                        edge: EdgeId::new(3).unwrap(),
+                        value: ValueId::new(1).unwrap(),
+                        cleanup_actions: Vec::new().into(),
+                    },
+                ),
+                Block::plain(
+                    BlockId::new(3).unwrap(),
+                    Vec::new(),
+                    Terminator::Return {
+                        edge: EdgeId::new(4).unwrap(),
+                        value: ValueId::new(2).unwrap(),
+                        cleanup_actions: Vec::new().into(),
+                    },
+                ),
+            ]
+            .into(),
+            contract: pure_contract,
+        };
+
+        // Machine 2: contains `IntegerBitOp` (like `resolve_u64_diff`), must fail closed
+        // out of `pure_scalar_tile` and agree with unmodified `derive_write_frames` (`None`).
+        let mut bitop_contract = MachineContract::empty(ContractId::new(2).unwrap());
+        bitop_contract.parameters = vec![scalar_decl(1, u64_ty)];
+        bitop_contract.result = TerminalMachineResult::Scalar(scalar_decl(1, u64_ty));
+        let mut bitop_entry = Block::plain(
+            BlockId::new(1).unwrap(),
+            Vec::new(),
+            Terminator::Jump {
+                edge: EdgeId::new(1).unwrap(),
+                target: BlockId::new(2).unwrap(),
+                arguments: Vec::new().into(),
+                erased_arguments: Vec::new().into(),
+                erased_proof_arguments: Vec::new().into(),
+                structural_arguments: Vec::new().into(),
+                cleanup_actions: Vec::new().into(),
+            },
+        );
+        bitop_entry.operations = vec![
+            Operation::unsuspended(
+                OperationId::new(1).unwrap(),
+                OperationResult::Scalar(scalar_decl(2, u64_ty)),
+                OperationKind::IntegerBitOp {
+                    operation: semantic_vocabulary::ScalarBitOperation::TrailingZeros,
+                    operand: ValueId::new(1).unwrap(),
+                },
+            ),
+            Operation::unsuspended(
+                OperationId::new(2).unwrap(),
+                OperationResult::Scalar(scalar_decl(3, u64_ty)),
+                OperationKind::IntegerConstant {
+                    value: IntegerValue::Unsigned(0),
+                },
+            ),
+        ]
+        .into();
+        let bitop_exit = Block::plain(
+            BlockId::new(2).unwrap(),
+            Vec::new(),
+            Terminator::Return {
+                edge: EdgeId::new(2).unwrap(),
+                value: ValueId::new(2).unwrap(),
+                cleanup_actions: Vec::new().into(),
+            },
+        );
+        let bitop_machine = TerminalMachine {
+            assembly_target_requirement: RegisterTargetApplicability::Any,
+            assembly_verbatim: false,
+            id: MachineId::new(2).unwrap(),
+            attachment: None,
+            ranked_scc: None,
+            structural_places: Default::default(),
+            block_entry_claims: Default::default(),
+            call_formations: Default::default(),
+            loan_completions: Default::default(),
+            content_identity_reshuffles: Default::default(),
+            content_partition_compositions: Default::default(),
+            entry: BlockId::new(1).unwrap(),
+            blocks: vec![bitop_entry, bitop_exit].into(),
+            contract: bitop_contract,
+        };
+
+        let mut module = TerminalModule::for_entry(MachineId::new(1).unwrap());
+        module.machines.push(pure_machine);
+        module.machines.push(bitop_machine);
+
+        let mut analyses = crate::module_analyses::ModuleAnalyses::new_for_storage(&module, false)
+            .expect("analyses with tiles");
+        assert!(
+            analyses
+                .tile_summary(0)
+                .is_some_and(crate::module_analyses::MachineSummary::is_pure_scalar_tile)
+        );
+        assert!(
+            !analyses
+                .tile_summary(1)
+                .is_some_and(crate::module_analyses::MachineSummary::is_pure_scalar_tile)
+        );
+
+        let tiled_frames =
+            inferred_published_write_frames_in(&mut analyses, std::iter::empty()).expect("tiled");
+        // Slot 0 settled via pure-scalar tile without adapting a `DescriptorMachine`.
+        assert!(!analyses.warm_borrowed_storage_slots()[0]);
+
+        let oracle_frames =
+            inferred_published_write_frames(&module, std::iter::empty()).expect("oracle");
+        assert_eq!(
+            tiled_frames.get(MachineId::new(1).unwrap()),
+            oracle_frames.get(MachineId::new(1).unwrap())
+        );
+        assert_eq!(
+            tiled_frames.get(MachineId::new(1).unwrap()),
+            Some(&Some(Vec::new()))
+        );
+        assert_eq!(
+            tiled_frames.get(MachineId::new(2).unwrap()),
+            oracle_frames.get(MachineId::new(2).unwrap())
+        );
+        assert_eq!(tiled_frames.get(MachineId::new(2).unwrap()), Some(&None));
+
+        // Published frame round-trips through tile-less Stage 06 `validate_write_frames`.
+        module.machines[0].contract.published_writes = Some(Vec::new());
+        module.machines[1].contract.published_writes = None;
+        assert!(validate_write_frames(&module).is_ok());
     }
 }

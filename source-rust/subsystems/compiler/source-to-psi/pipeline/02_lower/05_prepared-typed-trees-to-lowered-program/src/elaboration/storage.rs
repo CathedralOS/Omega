@@ -246,23 +246,47 @@ fn finish_storage_inner(
     let pure_literal_or_input_machines =
         compute_pure_literal_or_input_machines(module, tiles, parallel);
     let plain_cleanups = plain_cleanup_targets(module, &type_id_has_borrowed);
-    let mut carried = Some(analyses.into_reusable());
-    let mut settled: IdTable<MachineId, Option<Vec<MachineId>>> = if has_finished {
-        let mut table = IdTable::default();
-        for (slot, _) in module.machines.iter().enumerate() {
-            table.push(
-                finished_slots
-                    .get(slot)
-                    .copied()
-                    .unwrap_or(false)
-                    .then(Vec::new),
-            );
+    analyses.seed_pure_scalar_tile_summaries();
+    let pure_scalar_settled: Vec<bool> = if analyses.has_no_dynamic_calls() {
+        let first_pure_slot = (0..module.machines.len()).find(|&slot| {
+            !finished_slots.get(slot).copied().unwrap_or(false)
+                && tiles.get(slot).is_some_and(
+                    terminal_semantics::module_analyses::MachineSummary::is_pure_scalar_tile,
+                )
+        });
+        if first_pure_slot.is_some_and(|slot| analyses.pure_scalar_type_permissions_ok(slot)) {
+            (0..module.machines.len())
+                .map(|slot| {
+                    tiles.get(slot).is_some_and(
+                        terminal_semantics::module_analyses::MachineSummary::is_pure_scalar_tile,
+                    )
+                })
+                .collect()
+        } else {
+            Vec::new()
         }
-        table
     } else {
-        IdTable::default()
+        Vec::new()
     };
-    let mut claims_installed: Vec<bool> = vec![false; module.machines.len()];
+    let has_pure_scalar_settled = !pure_scalar_settled.is_empty();
+    let mut carried = Some(analyses.into_reusable());
+    let mut settled: IdTable<MachineId, Option<Vec<MachineId>>> =
+        if has_finished || has_pure_scalar_settled {
+            let mut table = IdTable::default();
+            for (slot, _) in module.machines.iter().enumerate() {
+                let already_settled = finished_slots.get(slot).copied().unwrap_or(false)
+                    || pure_scalar_settled.get(slot).copied().unwrap_or(false);
+                table.push(already_settled.then(Vec::new));
+            }
+            table
+        } else {
+            IdTable::default()
+        };
+    let mut claims_installed: Vec<bool> = if has_pure_scalar_settled {
+        pure_scalar_settled.clone()
+    } else {
+        vec![false; module.machines.len()]
+    };
     let mut claims_touching_walk: Vec<usize> = Vec::new();
     for (slot, machine) in module.machines.iter().enumerate() {
         if machine.id.get() != slot as u64 + 1 {
@@ -354,13 +378,15 @@ fn finish_storage_inner(
                     _ => None,
                 },
                 |machine, plan| {
-                    if has_finished && finished_machine_ids.contains(machine.id) {
+                    let slot = slot_of(machine.id);
+                    if (has_finished && finished_machine_ids.contains(machine.id))
+                        || pure_scalar_settled.get(slot).copied().unwrap_or(false)
+                    {
                         if let Some(reads) = unchanged.get_mut(machine.id) {
                             *reads = Some(Vec::new());
                         }
                         return Ok(lower::machine_order::ApplyOutcome::Unchanged);
                     }
-                    let slot = slot_of(machine.id);
                     match plan? {
                         StorageStepPlan::Ready { mut plan, effects } => {
                             let allow_dead_successor_invariant =

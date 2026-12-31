@@ -287,7 +287,7 @@ pub(crate) fn install(
                     } => walks.reference_end_affected_machines(local_only, summary_changed),
                 }
             };
-            let target_slots: Vec<usize> = if let Some(slots) = override_slots.take() {
+            let mut target_slots: Vec<usize> = if let Some(slots) = override_slots.take() {
                 slots
             } else {
                 match &only_machines {
@@ -306,6 +306,20 @@ pub(crate) fn install(
                     None => (0..module.machines.len()).collect(),
                 }
             };
+            if let Some(tiles) = walks.tiles()
+                && tiles.get(0).is_some()
+                && (0..module.machines.len()).all(|slot| {
+                    tiles
+                        .get(slot)
+                        .is_some_and(|summary| !summary.has_dynamic_call())
+                })
+            {
+                target_slots.retain(|&slot| {
+                    !tiles.get(slot).is_some_and(
+                        terminal_semantics::module_analyses::MachineSummary::is_pure_scalar_tile,
+                    )
+                });
+            }
             if target_slots.is_empty() {
                 carried = walks.into_reusable();
                 break;

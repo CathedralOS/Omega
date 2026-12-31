@@ -289,6 +289,13 @@ pub(crate) fn publish(
         return Ok((carried_out, dirty));
     }
     for ordinal in 0..module.machines.len() {
+        if carried_out
+            .as_ref()
+            .and_then(|bundle| bundle.tiles().get(ordinal))
+            .is_some_and(terminal_semantics::module_analyses::MachineSummary::is_pure_scalar_tile)
+        {
+            continue;
+        }
         let caller = &module.machines[ordinal];
         let mut rows = Vec::new();
         for operation in caller.operations() {
