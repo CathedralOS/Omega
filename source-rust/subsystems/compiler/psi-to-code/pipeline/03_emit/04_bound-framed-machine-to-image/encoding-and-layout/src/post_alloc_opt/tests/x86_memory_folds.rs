@@ -196,21 +196,16 @@ fn folds_stop_at_target_block_entries() {
         );
         jump.alternative.family = selected_instructions::MachineAlternativeFamily::Jump;
         jump.branch = Some(std::sync::Arc::new(
-            machine_code::FunctionFragmentBranchEvidence::Jump(
-                machine_code::ResolvedJumpEvidence {
-                    source_block: super::SelectedBlockId(1),
-                    target_edge: None,
-                    target_block: super::SelectedBlockId(1),
-                    target_offset: offset,
-                    byte_displacement: displacement,
-                    decoded_effects: std::sync::Arc::new(
-                        selected_instructions::MachineEncodedEffects::fallthrough_v1(
-                            vec![],
-                            vec![],
-                        ),
-                    ),
-                },
-            ),
+            machine_code::ResolvedBranchEvidence::Jump(machine_code::ResolvedJumpEvidence {
+                source_block: super::SelectedBlockId(1),
+                target_edge: None,
+                target_block: super::SelectedBlockId(1),
+                target_offset: offset,
+                byte_displacement: displacement,
+                decoded_effects: std::sync::Arc::new(
+                    selected_instructions::MachineEncodedEffects::fallthrough_v1(vec![], vec![]),
+                ),
+            }),
         ));
         fragment.bytes.extend_from_slice(&jump.bytes);
         fragment.byte_count += 2;

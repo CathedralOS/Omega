@@ -166,7 +166,7 @@ pub struct NativeFunctionPublication {
     /// Ordered by operation. Empty literals still have an explicit row.
     pub byte_literals: Vec<NativeByteLiteral>,
     /// The exact evaluated target of each source structural call, by operation.
-    pub call_targets: Vec<(OperationId, crate::NativeCallTarget)>,
+    pub call_targets: Vec<(OperationId, crate::AbstractCallTarget)>,
 }
 
 impl NativeFunctionPublication {
@@ -184,7 +184,7 @@ impl NativeFunctionPublication {
             .map(|position| &self.byte_literals[position])
     }
 
-    pub fn call_target(&self, operation: OperationId) -> Option<crate::NativeCallTarget> {
+    pub fn call_target(&self, operation: OperationId) -> Option<crate::AbstractCallTarget> {
         self.call_targets
             .binary_search_by_key(&operation, |row| row.0)
             .ok()
@@ -349,8 +349,8 @@ fn encoded_len(
         }
         for (_, target) in &function.call_targets {
             total += 8 + match target {
-                crate::NativeCallTarget::Machine(_) => 9,
-                crate::NativeCallTarget::Callable { .. } => 17,
+                crate::AbstractCallTarget::Machine(_) => 9,
+                crate::AbstractCallTarget::Callable { .. } => 17,
             };
         }
     }

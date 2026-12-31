@@ -1,7 +1,9 @@
 // Relocation-free object plans and fail-closed structural validation over dense text-section symbols, imports, and patch fields.
 
 use crate::object_target_policy;
-use machine_code::{NormalizedForeignCallResolutionKind, PlacedNormalizedForeignCallResolution};
+use machine_code::{
+    PlacedNormalizedForeignCallResolution, SelectedFormNormalizedForeignCallFixupKind,
+};
 use optimization_core::OptimizationSelectionIdentity;
 use semantic_vocabulary::{BoundaryMachineId, MachineId, WorkScheduleIdentity};
 use target::NativeTarget;
@@ -223,10 +225,10 @@ fn matches_canonical_normalized_foreign_import_symbol_name(
 }
 
 #[inline]
-const fn foreign_field_byte_width(kind: NormalizedForeignCallResolutionKind) -> u8 {
+const fn foreign_field_byte_width(kind: SelectedFormNormalizedForeignCallFixupKind) -> u8 {
     match kind {
-        NormalizedForeignCallResolutionKind::X86Relative32FromNextInstructionToNormalizedForeignImportV1 => 4,
-        NormalizedForeignCallResolutionKind::Aarch64BranchLinkImmediate26FromInstructionToNormalizedForeignImportV1 => 4,
+        SelectedFormNormalizedForeignCallFixupKind::X86Relative32FromNextInstructionToNormalizedForeignImportV1 => 4,
+        SelectedFormNormalizedForeignCallFixupKind::Aarch64BranchLinkImmediate26FromInstructionToNormalizedForeignImportV1 => 4,
     }
 }
 
@@ -530,10 +532,10 @@ pub fn validate_relocation_free_object(
     if !object.unresolved_fixed_activation_calls.is_empty() {
         let expected_fixed_kind = match object.target.architecture {
             target::Architecture::X86_64 => {
-                NormalizedForeignCallResolutionKind::X86Relative32FromNextInstructionToNormalizedForeignImportV1
+                SelectedFormNormalizedForeignCallFixupKind::X86Relative32FromNextInstructionToNormalizedForeignImportV1
             }
             target::Architecture::Aarch64 => {
-                NormalizedForeignCallResolutionKind::Aarch64BranchLinkImmediate26FromInstructionToNormalizedForeignImportV1
+                SelectedFormNormalizedForeignCallFixupKind::Aarch64BranchLinkImmediate26FromInstructionToNormalizedForeignImportV1
             }
             target::Architecture::Riscv64 | target::Architecture::Alpha | target::Architecture::Wasm32 | target::Architecture::Wasm64 => {
                 return Err(RelocationFreeObjectError::InvalidFixedActivationField);
@@ -617,15 +619,16 @@ mod tests {
     use terminal_psi::{SemanticFingerprint, VocabularyMarker};
 
     use super::{
-        BoundaryMachineId, MachineId, NativeTarget, NormalizedForeignCallResolutionKind,
-        ObjectLocalSymbolId, OptimizationSelectionIdentity, PlacedNormalizedForeignCallResolution,
+        BoundaryMachineId, MachineId, NativeTarget, ObjectLocalSymbolId,
+        OptimizationSelectionIdentity, PlacedNormalizedForeignCallResolution,
         RelocationFreeFunctionSymbol, RelocationFreeObjectError,
         RelocationFreeObjectNormalizedImport, RelocationFreeObjectPlan,
         RelocationFreeObjectRelocationRequirements, RelocationFreeObjectSymbolLinkage,
         RelocationFreeObjectSymbolPolicy, RelocationFreeObjectSymbolRole,
         RelocationFreeObjectTextSection, RelocationFreeObjectUnresolvedForeignCall,
-        TerminalPsiIdentity, WorkScheduleIdentity, canonical_normalized_foreign_import_symbol_name,
-        canonical_private_machine_symbol_name, validate_relocation_free_object,
+        SelectedFormNormalizedForeignCallFixupKind, TerminalPsiIdentity, WorkScheduleIdentity,
+        canonical_normalized_foreign_import_symbol_name, canonical_private_machine_symbol_name,
+        validate_relocation_free_object,
     };
 
     use machine_code::{
@@ -868,7 +871,7 @@ mod tests {
             RelocationFreeObjectUnresolvedForeignCall {
                 symbol: ObjectLocalSymbolId::new(symbol).unwrap(),
                 resolution: PlacedNormalizedForeignCallResolution {
-                    kind: NormalizedForeignCallResolutionKind::X86Relative32FromNextInstructionToNormalizedForeignImportV1,
+                    kind: SelectedFormNormalizedForeignCallFixupKind::X86Relative32FromNextInstructionToNormalizedForeignImportV1,
                     state: NormalizedForeignCallResolutionState::UnresolvedImportFieldV1,
                     caller: MachineId::new(7).unwrap(),
                     block: SelectedBlockId(0),
@@ -1026,7 +1029,7 @@ mod tests {
             .map(|index| RelocationFreeObjectUnresolvedForeignCall {
                 symbol: ObjectLocalSymbolId::at(function_count, index).unwrap(),
                 resolution: PlacedNormalizedForeignCallResolution {
-                    kind: NormalizedForeignCallResolutionKind::X86Relative32FromNextInstructionToNormalizedForeignImportV1,
+                    kind: SelectedFormNormalizedForeignCallFixupKind::X86Relative32FromNextInstructionToNormalizedForeignImportV1,
                     state: NormalizedForeignCallResolutionState::UnresolvedImportFieldV1,
                     caller: MachineId::new(1).unwrap(),
                     block: SelectedBlockId(0),

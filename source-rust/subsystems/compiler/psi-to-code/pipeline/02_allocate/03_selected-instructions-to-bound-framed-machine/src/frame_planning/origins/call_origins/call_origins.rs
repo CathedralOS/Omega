@@ -23,7 +23,9 @@ pub fn capture(
     PhysicalCallOrigins {
         psi: program.psi,
         target: program.target,
-        physical_identity: program.identity,
+        post_allocation_machine: post_allocation_machine::PostAllocationMachinePlanHandle::of(
+            &program.machine,
+        ),
         functions: program.functions.iter().map(capture_function).collect(),
     }
 }

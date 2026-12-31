@@ -1,8 +1,8 @@
 // Support module projecting source-correspondence and control-flow provenance (`FragmentOrigins`) before the instruction graph is retired.
 use machine_code::fragment_origins::*;
 use machine_code::{
-    FunctionFragmentConditionalBranchPredicate, FunctionFragmentControlProvenance,
-    FunctionFragmentSuccessorProvenance,
+    FunctionFragmentControlProvenance, FunctionFragmentSuccessorProvenance,
+    ResolvedConditionalBranchPredicate,
 };
 use selected_instructions::{
     SelectedBlock, SelectedFunction, SelectedInstruction, SelectedInstructionKind,
@@ -454,9 +454,9 @@ fn control_provenance(
             predicate: if branch.kind
                 == selected_instructions::SelectedInstructionKind::BranchIfNonZeroI64
             {
-                FunctionFragmentConditionalBranchPredicate::BranchIfNonZeroI64V1
+                ResolvedConditionalBranchPredicate::BranchIfNonZeroI64V1
             } else {
-                FunctionFragmentConditionalBranchPredicate::NonZeroV1
+                ResolvedConditionalBranchPredicate::NonZeroV1
             },
             when_taken: std::sync::Arc::new(successor_provenance(when_nonzero)?),
             when_fallthrough: std::sync::Arc::new(successor_provenance(when_zero)?),
@@ -469,9 +469,9 @@ fn control_provenance(
             predicate: if branch.kind
                 == selected_instructions::SelectedInstructionKind::BranchIfZeroI64
             {
-                FunctionFragmentConditionalBranchPredicate::BranchIfZeroI64V1
+                ResolvedConditionalBranchPredicate::BranchIfZeroI64V1
             } else {
-                FunctionFragmentConditionalBranchPredicate::ZeroV1
+                ResolvedConditionalBranchPredicate::ZeroV1
             },
             when_taken: std::sync::Arc::new(successor_provenance(when_zero)?),
             when_fallthrough: std::sync::Arc::new(successor_provenance(when_nonzero)?),
@@ -481,7 +481,7 @@ fn control_provenance(
             when_not_less,
             ..
         } => FunctionFragmentControlProvenance::ConditionalBranch {
-            predicate: FunctionFragmentConditionalBranchPredicate::U64LessThanV1,
+            predicate: ResolvedConditionalBranchPredicate::U64LessThanV1,
             when_taken: std::sync::Arc::new(successor_provenance(when_less)?),
             when_fallthrough: std::sync::Arc::new(successor_provenance(when_not_less)?),
         },
@@ -490,7 +490,7 @@ fn control_provenance(
             when_not_less,
             ..
         } => FunctionFragmentControlProvenance::ConditionalBranch {
-            predicate: FunctionFragmentConditionalBranchPredicate::I64LessThanV1,
+            predicate: ResolvedConditionalBranchPredicate::I64LessThanV1,
             when_taken: std::sync::Arc::new(successor_provenance(when_less)?),
             when_fallthrough: std::sync::Arc::new(successor_provenance(when_not_less)?),
         },
@@ -499,7 +499,7 @@ fn control_provenance(
             when_less,
             ..
         } => FunctionFragmentControlProvenance::ConditionalBranch {
-            predicate: FunctionFragmentConditionalBranchPredicate::U64GreaterOrEqualV1,
+            predicate: ResolvedConditionalBranchPredicate::U64GreaterOrEqualV1,
             when_taken: std::sync::Arc::new(successor_provenance(when_not_less)?),
             when_fallthrough: std::sync::Arc::new(successor_provenance(when_less)?),
         },
@@ -508,7 +508,7 @@ fn control_provenance(
             when_less,
             ..
         } => FunctionFragmentControlProvenance::ConditionalBranch {
-            predicate: FunctionFragmentConditionalBranchPredicate::I64GreaterOrEqualV1,
+            predicate: ResolvedConditionalBranchPredicate::I64GreaterOrEqualV1,
             when_taken: std::sync::Arc::new(successor_provenance(when_not_less)?),
             when_fallthrough: std::sync::Arc::new(successor_provenance(when_less)?),
         },
@@ -517,7 +517,7 @@ fn control_provenance(
             when_greater,
             ..
         } => FunctionFragmentControlProvenance::ConditionalBranch {
-            predicate: FunctionFragmentConditionalBranchPredicate::U64LessOrEqualV1,
+            predicate: ResolvedConditionalBranchPredicate::U64LessOrEqualV1,
             when_taken: std::sync::Arc::new(successor_provenance(when_less_or_equal)?),
             when_fallthrough: std::sync::Arc::new(successor_provenance(when_greater)?),
         },
@@ -526,7 +526,7 @@ fn control_provenance(
             when_less_or_equal,
             ..
         } => FunctionFragmentControlProvenance::ConditionalBranch {
-            predicate: FunctionFragmentConditionalBranchPredicate::U64GreaterThanV1,
+            predicate: ResolvedConditionalBranchPredicate::U64GreaterThanV1,
             when_taken: std::sync::Arc::new(successor_provenance(when_greater)?),
             when_fallthrough: std::sync::Arc::new(successor_provenance(when_less_or_equal)?),
         },

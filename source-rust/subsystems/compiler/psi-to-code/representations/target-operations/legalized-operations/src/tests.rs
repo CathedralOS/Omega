@@ -234,7 +234,7 @@ pub(super) fn call_aware_fixture() -> FunctionFixture {
                         call_plan,
                         result_placement: None,
                         source: NativeCallOrigin::Authored,
-                        target: target_vocabulary::NativeCallTarget::Machine(id(2)),
+                        target: target_vocabulary::AbstractCallTarget::Machine(id(2)),
                         arguments: arguments.into(),
                         claim_transfers: vec![
                             ClaimTransfer {
@@ -448,7 +448,7 @@ pub(super) fn scalar_call_unit_fixture() -> FunctionFixture {
             structural_result: None,
             source: NativeCallOrigin::Authored,
             claim_transfers: std::sync::Arc::from([]),
-            target: target_vocabulary::NativeCallTarget::Machine(callee),
+            target: target_vocabulary::AbstractCallTarget::Machine(callee),
             call_plan: call_plan.clone(),
             result_placement: call_plan.result.clone(),
             arguments: sources

@@ -128,8 +128,8 @@ impl BoundBodyContracts {
             || (facts.semantic.program.psi, facts.semantic.program.entry)
                 != (entry.psi, entry.machine)
             || facts.physical.foreign_calls.as_ref().is_ok_and(|foreign| {
-                (foreign.psi, foreign.target, foreign.physical_identity)
-                    != (entry.psi, entry.target, calls.physical_identity)
+                (foreign.psi, foreign.target) != (entry.psi, entry.target)
+                    || foreign.post_allocation_machine != calls.post_allocation_machine
             })
             || !self.installations.matches_admission(
                 facts.semantic.admission.installed_interrupts(),
@@ -137,14 +137,14 @@ impl BoundBodyContracts {
             )
             || !self
                 .installations
-                .matches_frame(calls.physical_identity, &frame)
+                .matches_frame(&calls.post_allocation_machine, &frame)
         {
             return Err("bound body contracts differ from the encoded program or its frame");
         }
         Ok(machine_code::program_context::BoundEncodingSubject {
             contracts: contracts.identity_bytes(),
             target: entry.target,
-            physical: calls.physical_identity,
+            post_allocation_machine: calls.post_allocation_machine.clone(),
             frame,
         })
     }

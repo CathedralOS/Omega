@@ -8,9 +8,9 @@ use crate::post_alloc_opt::aarch64::control::{flags_unused, guard};
 use crate::post_alloc_opt::aarch64::decode::{decode_aarch64, read_u32_le};
 use crate::post_alloc_opt::spill_reload::SuccessorGraph;
 use machine_code::{
-    FunctionFragment, FunctionFragmentBlockSpan as Block, FunctionFragmentBranchEvidence as Branch,
-    FunctionFragmentConditionalBranchPredicate as Predicate,
-    FunctionFragmentControlProvenance as Control,
+    FunctionFragment, FunctionFragmentBlockSpan as Block,
+    FunctionFragmentControlProvenance as Control, ResolvedBranchEvidence as Branch,
+    ResolvedConditionalBranchPredicate as Predicate,
 };
 
 pub(in crate::post_alloc_opt) fn prune_redundant_bounds(
@@ -250,9 +250,8 @@ mod tests {
     fn entry_bound_rejects_degenerate_same_target_branch() {
         use super::entry_bound;
         use machine_code::{
-            FunctionFragmentBranchEvidence as Branch,
-            FunctionFragmentConditionalBranchEvidence as Conditional,
-            FunctionFragmentConditionalBranchPredicate as Predicate,
+            ResolvedBranchEvidence as Branch, ResolvedConditionalBranchEvidence as Conditional,
+            ResolvedConditionalBranchPredicate as Predicate,
         };
         use selected_instructions::MachineEncodedEffects;
         use semantic_vocabulary::EdgeId;

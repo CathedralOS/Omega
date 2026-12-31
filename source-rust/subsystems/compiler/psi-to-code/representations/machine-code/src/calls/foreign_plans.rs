@@ -9,7 +9,7 @@ use semantic_vocabulary::MachineId;
 pub struct PhysicalForeignCallPlans {
     pub psi: terminal_psi::TerminalPsiIdentity,
     pub target: target::NativeTarget,
-    pub physical_identity: [u8; 32], // Binds these foreign-call obligations to one physical plan digest.
+    pub post_allocation_machine: post_allocation_machine::PostAllocationMachinePlanHandle, // Binds these foreign-call obligations to one physical plan.
     pub calls: Vec<PhysicalForeignCallPlan>,
 }
 

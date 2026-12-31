@@ -28,13 +28,12 @@ use crate::frame_application::{
 };
 use machine_code::{
     FunctionFragment, FunctionFragmentControlProvenance, FunctionFragmentEmissionPlan,
-    FunctionFragmentInternalMachineFixup, FunctionFragmentInternalMachineFixupKind,
-    FunctionFragmentInternalMachineFixupState, FunctionFragmentNormalizedForeignCallFixup,
-    FunctionFragmentNormalizedForeignCallFixupKind,
-    FunctionFragmentNormalizedForeignCallFixupState, InternalMachineCallResolutionState,
-    NormalizedForeignCallResolutionKind, NormalizedForeignCallResolutionState, PlacedBlockSpan,
+    FunctionFragmentInternalMachineFixup, FunctionFragmentInternalMachineFixupState,
+    FunctionFragmentNormalizedForeignCallFixup, FunctionFragmentNormalizedForeignCallFixupState,
+    InternalMachineCallResolutionState, NormalizedForeignCallResolutionState, PlacedBlockSpan,
     PlacedFunctionFragment, PlacedInstructionSpan, PlacedInternalMachineCallResolution,
     PlacedNormalizedForeignCallResolution, RelocationFreeTextSectionPlacement,
+    SelectedFormInternalMachineFixupKind, SelectedFormNormalizedForeignCallFixupKind,
     TextSectionPlacementPolicy, TextSectionRelocationRequirements,
 };
 use published_object::placed_body::{PlacedFunctionText, RetainedFrameApplication};
@@ -344,14 +343,14 @@ pub(crate) fn pure_tail_call_trampoline_target(
     let valid_encoding = match architecture {
         Architecture::Aarch64 => {
             fixup.kind
-                == FunctionFragmentInternalMachineFixupKind::Aarch64BranchImmediate26FromInstructionToInternalMachineV1
+                == SelectedFormInternalMachineFixupKind::Aarch64BranchImmediate26FromInstructionToInternalMachineV1
                 && instruction.bytes == 0x1400_0000_u32.to_le_bytes()
                 && fixup.patch_function_offset == 0
                 && fixup.reference_function_offset == 0
         }
         Architecture::X86_64 => {
             fixup.kind
-                == FunctionFragmentInternalMachineFixupKind::X86JumpRelative32FromNextInstructionToInternalMachineV1
+                == SelectedFormInternalMachineFixupKind::X86JumpRelative32FromNextInstructionToInternalMachineV1
                 && instruction.bytes == [0xe9, 0, 0, 0, 0]
                 && fixup.patch_function_offset == 1
                 && fixup.reference_function_offset == 5

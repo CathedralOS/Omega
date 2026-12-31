@@ -1,8 +1,6 @@
-// Semantic control-flow provenance and branch-evidence aliases attached to function-fragment instructions.
+// Semantic control-flow provenance attached to function-fragment instructions.
 
 use super::*;
-
-pub type FunctionFragmentBranchEvidence = ResolvedBranchEvidence;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FunctionFragmentControlProvenance {
@@ -41,7 +39,7 @@ pub enum FunctionFragmentControlProvenance {
         ordinal: u32,
     },
     ConditionalBranch {
-        predicate: FunctionFragmentConditionalBranchPredicate,
+        predicate: ResolvedConditionalBranchPredicate,
         when_taken: std::sync::Arc<FunctionFragmentSuccessorProvenance>,
         when_fallthrough: std::sync::Arc<FunctionFragmentSuccessorProvenance>,
     },
@@ -49,8 +47,6 @@ pub enum FunctionFragmentControlProvenance {
         psi_return_edge: EdgeId,
     },
 }
-
-pub type FunctionFragmentConditionalBranchPredicate = ResolvedConditionalBranchPredicate;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FunctionFragmentSuccessorProvenance {
@@ -61,5 +57,3 @@ pub struct FunctionFragmentSuccessorProvenance {
     pub bindings: Vec<ValueBinding>,
     pub work: Vec<WorkSettlement>,
 }
-
-pub type FunctionFragmentConditionalBranchEvidence = ResolvedConditionalBranchEvidence;

@@ -120,6 +120,7 @@ pub(super) fn derive(body: &ObjectArtifact) -> Result<Option<InstalledBodyFaultP
     if origins.psi != body.psi()
         || origins.entry != body.compiled_root_entry()
         || origins.target != body.target()
+        || origins.post_allocation_machine != body.call_origins().post_allocation_machine
     {
         return Err(Error::Mismatch(
             "installed fault analysis changed its body or target",
@@ -283,9 +284,7 @@ pub(super) fn derive(body: &ObjectArtifact) -> Result<Option<InstalledBodyFaultP
             "installed physical closure omits a selected instruction",
         ));
     }
-    Ok(Some(InstalledBodyFaultPremises {
-        physical_program_identity: origins.physical_identity,
-    }))
+    Ok(Some(InstalledBodyFaultPremises))
 }
 
 // Ordinary instructions carry their decoded effects in `instruction_effects`,

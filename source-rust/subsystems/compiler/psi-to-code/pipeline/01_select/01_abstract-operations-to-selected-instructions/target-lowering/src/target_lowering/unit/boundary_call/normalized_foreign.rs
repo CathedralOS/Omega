@@ -433,7 +433,7 @@ pub(crate) fn lower_normalized_foreign_scalar_arguments_with_result(
     result_shape: Option<ValueShape>,
     native_callbacks: &[target_operations::TargetNativeCallbackArgument],
     structural_parameter_shapes: &[ValueShape],
-) -> Result<Vec<target_operations::NormalizedForeignScalarArgument>, LoweringError> {
+) -> Result<Vec<target_operations::TargetUnitScalarCallArgument>, LoweringError> {
     let boundary_entry_plan = &binding.boundary_entry_plan;
     let operands = binding.operand_placements();
     if !declaration.has_valid_parameter_order()
@@ -565,7 +565,7 @@ pub(crate) fn lower_normalized_foreign_scalar_arguments_with_result(
                 {
                     return Err(LoweringError::BoundaryRealizationMismatch(boundary));
                 }
-                Ok(target_operations::NormalizedForeignScalarArgument {
+                Ok(target_operations::TargetUnitScalarCallArgument {
                     parameter_index: u32::try_from(parameter_index)
                         .map_err(|_| LoweringError::BoundaryRealizationMismatch(boundary))?,
                     source,

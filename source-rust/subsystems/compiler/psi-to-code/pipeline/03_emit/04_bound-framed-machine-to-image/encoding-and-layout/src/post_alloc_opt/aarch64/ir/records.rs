@@ -7,9 +7,7 @@ use crate::post_alloc_opt::aarch64::decode::{
 use crate::post_alloc_opt::aarch64::ramp::registers;
 use crate::post_alloc_opt::spill_reload::SuccessorGraph;
 use crate::post_alloc_opt::{ForeignSiteSet, has_instruction_boundary};
-use machine_code::{
-    FunctionFragment, FunctionFragmentBranchEvidence as Branch, FunctionTargetFrameLayout,
-};
+use machine_code::{FunctionFragment, FunctionTargetFrameLayout, ResolvedBranchEvidence as Branch};
 type Id = usize;
 type Location = (usize, usize);
 const ZERO: Id = 31;
@@ -733,8 +731,7 @@ pub(in crate::post_alloc_opt) fn lower(
         return None;
     }
     if header_block > 0
-        && cond.predicate
-            == machine_code::FunctionFragmentConditionalBranchPredicate::U64GreaterOrEqualV1
+        && cond.predicate == machine_code::ResolvedConditionalBranchPredicate::U64GreaterOrEqualV1
         && let Some(slot) = fragment.blocks[header_block - 1]
             .instructions
             .iter_mut()
@@ -971,9 +968,9 @@ mod tests {
     fn lower_rejects_loop_body_fixup_or_misaligned_bytes_and_accepts_clean_loop() {
         use crate::post_alloc_opt::tests::make_row;
         use machine_code::{
-            FrameUnwindPlan, FunctionFragmentBlockSpan, FunctionFragmentConditionalBranchEvidence,
-            FunctionFragmentConditionalBranchPredicate, FunctionFragmentControlProvenance,
+            FrameUnwindPlan, FunctionFragmentBlockSpan, FunctionFragmentControlProvenance,
             FunctionFragmentImageAddressFixup, ImageAddressFields, OutgoingAbiFrameArea,
+            ResolvedConditionalBranchEvidence, ResolvedConditionalBranchPredicate,
             ResolvedJumpEvidence, ReturnAddressFrameCustody, StackProbePlan,
         };
         use register_model::RegisterViewId;
@@ -1004,21 +1001,19 @@ mod tests {
                     decoded_effects: std::sync::Arc::new(empty_effects()),
                 }))
             };
-            let cond = Some(Branch::Conditional(
-                FunctionFragmentConditionalBranchEvidence {
-                    predicate: FunctionFragmentConditionalBranchPredicate::U64GreaterOrEqualV1,
-                    source_block: SelectedBlockId(1),
-                    when_taken_edge: None,
-                    when_taken_block: SelectedBlockId(3),
-                    when_taken_offset: 0,
-                    when_fallthrough_edge: None,
-                    when_fallthrough_block: SelectedBlockId(2),
-                    when_fallthrough_offset: 0,
-                    byte_displacement: 0,
-                    decoded_register_reads: std::sync::Arc::from([]),
-                    decoded_effects: std::sync::Arc::new(empty_effects()),
-                },
-            ));
+            let cond = Some(Branch::Conditional(ResolvedConditionalBranchEvidence {
+                predicate: ResolvedConditionalBranchPredicate::U64GreaterOrEqualV1,
+                source_block: SelectedBlockId(1),
+                when_taken_edge: None,
+                when_taken_block: SelectedBlockId(3),
+                when_taken_offset: 0,
+                when_fallthrough_edge: None,
+                when_fallthrough_block: SelectedBlockId(2),
+                when_fallthrough_offset: 0,
+                byte_displacement: 0,
+                decoded_register_reads: std::sync::Arc::from([]),
+                decoded_effects: std::sync::Arc::new(empty_effects()),
+            }));
             // b[0]: preheader (elided fallthrough jump to b[1])
             // b[1]: CMP X0, #16; B.HS b[3]
             // b[2]: LDR Q0, [X1, #0]; STR Q0, [SP, #0]; LDR X2, [SP, #0];

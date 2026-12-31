@@ -461,8 +461,8 @@ impl Selector<'_> {
         next: Option<&Terminator>,
     ) -> Result<(), String> {
         let (direct_callee, indirect_callee) = match call.target {
-            NativeCallTarget::Machine(callee) => (Some(callee), None),
-            NativeCallTarget::Callable { callee, .. } => {
+            AbstractCallTarget::Machine(callee) => (Some(callee), None),
+            AbstractCallTarget::Callable { callee, .. } => {
                 self.uses_indirect_dispatch = true;
                 (None, Some(callee))
             }

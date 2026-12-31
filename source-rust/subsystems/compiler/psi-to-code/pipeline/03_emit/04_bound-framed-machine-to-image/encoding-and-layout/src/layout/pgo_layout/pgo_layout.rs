@@ -31,7 +31,7 @@ use crate::frame_application::FunctionFragmentFrameApplicationError;
 use branch_flip::{family_for_predicate, invert_control_alternatives, invert_predicate};
 use machine_code::{
     EncodedControlAlternatives, EncodedControlIndex, FunctionAppliedFrameEpilogue,
-    FunctionFragment, FunctionFragmentBranchEvidence,
+    FunctionFragment, ResolvedBranchEvidence,
 };
 use profile::WEIGHT_HOT;
 use selected_instructions::{SelectedBlockId, SelectedInstructionId};
@@ -184,14 +184,14 @@ fn compute_block_order_into(
             continue;
         };
         match branch {
-            FunctionFragmentBranchEvidence::Jump(jump) => {
+            ResolvedBranchEvidence::Jump(jump) => {
                 let Some(destination) = index_of(jump.target_block) else {
                     set_identity(plan);
                     return;
                 };
                 jumps.push((source, destination));
             }
-            FunctionFragmentBranchEvidence::Conditional(cond) => {
+            ResolvedBranchEvidence::Conditional(cond) => {
                 let Some(taken) = index_of(cond.when_taken_block) else {
                     set_identity(plan);
                     return;
@@ -540,7 +540,7 @@ fn reorder_fragment_into<'controls>(
         let Some(row) = fragment.blocks[block_idx].instructions.last() else {
             return false;
         };
-        let Some(FunctionFragmentBranchEvidence::Conditional(cond)) = row.branch.as_deref() else {
+        let Some(ResolvedBranchEvidence::Conditional(cond)) = row.branch.as_deref() else {
             return false;
         };
         let Some(orig_forms) = controls.get(row.instruction) else {
@@ -582,7 +582,7 @@ fn reorder_fragment_into<'controls>(
             let Some(row) = block.instructions.last() else {
                 continue;
             };
-            let Some(FunctionFragmentBranchEvidence::Jump(jump)) = row.branch.as_deref() else {
+            let Some(ResolvedBranchEvidence::Jump(jump)) = row.branch.as_deref() else {
                 continue;
             };
             let next_block = fragment
@@ -611,7 +611,7 @@ fn reorder_fragment_into<'controls>(
             .instructions
             .last_mut()
             .ok_or(FunctionFragmentFrameApplicationError::ArtifactMismatch)?;
-        let Some(FunctionFragmentBranchEvidence::Conditional(cond)) =
+        let Some(ResolvedBranchEvidence::Conditional(cond)) =
             row.branch.as_mut().map(std::sync::Arc::make_mut)
         else {
             return Err(FunctionFragmentFrameApplicationError::ArtifactMismatch);
@@ -664,7 +664,7 @@ fn reorder_fragment_into<'controls>(
         let Some(row) = block.instructions.last_mut() else {
             continue;
         };
-        let Some(FunctionFragmentBranchEvidence::Jump(jump)) = row.branch.as_deref() else {
+        let Some(ResolvedBranchEvidence::Jump(jump)) = row.branch.as_deref() else {
             continue;
         };
         let next_block = block_ids.get(block_index + 1).copied();

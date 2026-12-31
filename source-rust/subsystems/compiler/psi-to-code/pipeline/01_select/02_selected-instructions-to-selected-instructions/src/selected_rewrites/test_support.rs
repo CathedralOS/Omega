@@ -16,7 +16,7 @@ use selected_instructions::{
 use semantic_vocabulary::{BlockId, EdgeId, MachineId, OperationId, ScalarType, ValueId};
 use std::sync::Arc;
 use target_vocabulary::{
-    CallSiteOwner, LegalizedScalarCall, NativeCallOrigin, NativeCallTarget, TerminalPsiProvenance,
+    AbstractCallTarget, CallSiteOwner, LegalizedScalarCall, NativeCallOrigin, TerminalPsiProvenance,
 };
 
 fn i64_type() -> ScalarType {
@@ -103,7 +103,7 @@ pub(crate) fn caller_and_callee(
                 call: std::sync::Arc::new(LegalizedScalarCall {
                     suspension_crossing: None,
                     source: NativeCallOrigin::Authored,
-                    target: NativeCallTarget::Machine(callee_machine),
+                    target: AbstractCallTarget::Machine(callee_machine),
                     arguments: std::sync::Arc::from([]),
                     result_placement: None,
                     structural_result: None,

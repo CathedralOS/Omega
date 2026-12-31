@@ -2,7 +2,7 @@
 
 use machine_code::{
     BranchDisplacementField, EncodedBranchAlternative, EncodedControlAlternatives,
-    EncodedControlIndex, FunctionFragmentConditionalBranchPredicate as Predicate,
+    EncodedControlIndex, ResolvedConditionalBranchPredicate as Predicate,
 };
 use selected_instructions::{MachineAlternativeFamily as Family, SelectedInstructionId};
 use target::Architecture;

@@ -102,7 +102,7 @@ impl LegalizedScalarCall {
                 };
                 next_position = position + 1;
                 if binding.argument_index != binding.input.runtime_position
-                    || self.target != crate::NativeCallTarget::Machine(binding.input.machine)
+                    || self.target != crate::AbstractCallTarget::Machine(binding.input.machine)
                     || argument.access != binding.input.access
                     || argument.access == terminal_psi::StructuralAccess::Owned
                     || match &binding.association {

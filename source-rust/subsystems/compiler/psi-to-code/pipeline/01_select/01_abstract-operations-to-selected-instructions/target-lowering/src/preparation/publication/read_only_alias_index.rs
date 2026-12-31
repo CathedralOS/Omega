@@ -1042,10 +1042,10 @@ impl<'a> ReadOnlyAliasIndex<'a> {
                     ..
                 } => {
                     let callee_escapes = match callee {
-                        target_vocabulary::NativeCallTarget::Machine(target) => {
+                        target_vocabulary::AbstractCallTarget::Machine(target) => {
                             self.escape_facts.escaping_machines.contains(target)
                         }
-                        target_vocabulary::NativeCallTarget::Callable { .. } => true,
+                        target_vocabulary::AbstractCallTarget::Callable { .. } => true,
                     };
                     if !structural_arguments
                         .iter()

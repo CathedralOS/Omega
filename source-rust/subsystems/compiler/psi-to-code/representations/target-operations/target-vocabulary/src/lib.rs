@@ -37,16 +37,16 @@ pub use boundary::{
     IeeeFloatIntegerCarrier, IeeeFloatRoundingDirection, IeeeFloatToIntegerDomain,
     LinuxWriteLineRealization, MetadataOnlyPortRealization, NativeBindingExecution,
     NativeBindingStack, NearestIeeeFloatArithmeticRealization, NormalizedForeignCallBinding,
-    NormalizedForeignCallMechanism, NormalizedForeignExecution, NormalizedForeignScalarArgument,
-    NormalizedSystemCallBinding, ProviderExecutionBinding, ProviderPlanReportIdentity,
-    TableBindingSource, conventional_atomic_once_layout_closed, conventional_float_class_layout,
+    NormalizedForeignCallMechanism, NormalizedForeignExecution, NormalizedSystemCallBinding,
+    ProviderExecutionBinding, ProviderPlanReportIdentity, TableBindingSource,
+    conventional_atomic_once_layout_closed, conventional_float_class_layout,
 };
 pub use calling::fixed_activation::{
     FixedActivationAction, FixedActivationBinding, FixedActivationCall, FixedCallFrame, FixedCase,
     FixedField,
 };
 pub use calls::{
-    MixedStructuralScalarFunctionAbi, NativeCallTarget, ScalarAbiValue, ScalarFunctionAbi,
+    AbstractCallTarget, MixedStructuralScalarFunctionAbi, ScalarAbiValue, ScalarFunctionAbi,
     TargetAccessCallAssociation, TargetAccessCallBinding, TargetAccessInterpretation,
     TargetAccessViewInput, TargetBoundaryResult, TargetCallResult, TargetDescriptorOrigin,
     TargetNativeCallbackArgument, TargetStructuralCallResult, TargetStructuralResultContract,
@@ -62,7 +62,6 @@ pub use provenance::{CallSiteOwner, InstallationCallRole, TerminalPsiProvenance}
 pub use storage::{
     ScalarParameterLocation, TargetStructuralHomeLayout, TargetStructuralHomeOrigin,
     TargetStructuralHomeRequirement, TargetUnitScalarHomeRequirement,
-    TargetUnitWriteOnlyPrimitiveStoreSource,
 };
 pub use values::{
     CoreResidentAddressSource, CoreResidentValueSource, PointerSlot, ReferenceRoot,

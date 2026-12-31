@@ -32,7 +32,7 @@ fn callable_cpu_targets_need_the_exact_source_occurrence_and_resolved_context() 
         byte_literals: Vec::new(),
         call_targets: vec![(
             operation,
-            target_vocabulary::NativeCallTarget::Callable { callee, contract },
+            target_vocabulary::AbstractCallTarget::Callable { callee, contract },
         )],
     };
     let context = ReachableCallableInvocations {
@@ -66,7 +66,7 @@ fn callable_cpu_targets_need_the_exact_source_occurrence_and_resolved_context() 
     };
     assert_eq!(query(&body, &context).unwrap(), Some(vec![target]));
     let mut foreign = body.clone();
-    foreign.call_targets[0].1 = target_vocabulary::NativeCallTarget::Callable {
+    foreign.call_targets[0].1 = target_vocabulary::AbstractCallTarget::Callable {
         callee: ValueId::new(6).unwrap(),
         contract,
     };

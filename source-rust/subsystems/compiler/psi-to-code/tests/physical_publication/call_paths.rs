@@ -32,7 +32,7 @@ use selected_instructions::{
 };
 use semantic_vocabulary::ObligationId;
 use target_vocabulary::{
-    CallSiteOwner, LegalizedScalarArgument, NativeCallOrigin, NativeCallTarget,
+    AbstractCallTarget, CallSiteOwner, LegalizedScalarArgument, NativeCallOrigin,
 };
 use terminal_semantics::callable_values::{
     reachable_callable_invocations, terminal_callable_values,
@@ -209,7 +209,7 @@ impl ExpectedCall {
             return Err("invocation path");
         }
         let call = &origin.call;
-        if call.target != NativeCallTarget::Machine(self.target)
+        if call.target != AbstractCallTarget::Machine(self.target)
             || !matches!(call.source, NativeCallOrigin::Authored)
             || call.arguments.len() != self.inputs.len()
             || !call
@@ -475,15 +475,19 @@ fn check_calls(bytes: &[u8]) {
                     .trace(entry, &origins_ref, target, program, selected, &bindings)
                     .unwrap();
                 expected.challenge_trace(entry, &origins_ref, target, program, selected, &bindings);
-                observed = Some((selected.clone(), sites, program.identity));
+                observed = Some((
+                    selected.clone(),
+                    sites,
+                    post_allocation_machine::PostAllocationMachinePlanHandle::of(&program.machine),
+                ));
             },
         );
         let inlined_origins = inlined_origins.into_inner();
-        let (selected, sites, identity) = observed.unwrap();
+        let (selected, sites, post_allocation_machine) = observed.unwrap();
         let object = body.projection.object();
         let origins = object.call_origins();
         assert_eq!(origins.psi, artifact.manifest().semantic());
-        assert_eq!(origins.physical_identity, identity);
+        assert_eq!(origins.post_allocation_machine, post_allocation_machine);
         assert_eq!(origins.target, profile.native_target());
         let rows = &origins.function(entry).unwrap().calls;
         expected

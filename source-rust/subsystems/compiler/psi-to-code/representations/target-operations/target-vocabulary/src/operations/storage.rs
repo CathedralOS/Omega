@@ -1,6 +1,6 @@
 // Durable scalar and structural storage-home requirements, accessor transfers, and ABI scalar parameter locations before physical residence assignment.
 
-use crate::{TargetStructuralArgumentSource, TargetUnitScalarArgumentSource};
+use crate::TargetStructuralArgumentSource;
 use calling_conventions::MachineRegister;
 use calling_conventions::{ConventionalSumLayout, ValueShape};
 use semantic_vocabulary::{
@@ -195,8 +195,6 @@ impl TargetStructuralHomeRequirement {
         }
     }
 }
-
-pub type TargetUnitWriteOnlyPrimitiveStoreSource = TargetUnitScalarArgumentSource;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ScalarParameterLocation {

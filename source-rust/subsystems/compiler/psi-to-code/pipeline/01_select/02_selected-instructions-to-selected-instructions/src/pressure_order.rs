@@ -338,7 +338,7 @@ fn direct_calls(function: &SelectedFunction) -> bool {
                     contract.owner,
                     target_vocabulary::CallSiteOwner::Operation(_)
                 )
-                || !matches!(call.target,target_vocabulary::NativeCallTarget::Machine(callee) if callee==machine)
+                || !matches!(call.target,target_vocabulary::AbstractCallTarget::Machine(callee) if callee==machine)
                 || !contract.ownership.is_empty()
                 || !contract.inline_path.is_empty()
                 || !call.access_bindings.is_empty()

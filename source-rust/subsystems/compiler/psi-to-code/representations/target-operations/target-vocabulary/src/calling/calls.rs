@@ -245,7 +245,7 @@ pub fn selector_carrier_type() -> semantic_vocabulary::ScalarType {
     )
 }
 
-pub type NativeCallTarget = operation_operands::calls::AbstractCallTarget;
+pub use operation_operands::calls::AbstractCallTarget;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TargetAccessCallBinding {

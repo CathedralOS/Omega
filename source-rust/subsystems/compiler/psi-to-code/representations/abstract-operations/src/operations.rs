@@ -377,7 +377,7 @@ define_abstract_operations! {
     MoveStructuralField {
         psi_operation: OperationId,
         result: OperationResult,
-        source: super::StructuralWindowRoot,
+        source: super::StructuralScalarStoreDestination,
         path: Vec<StructuralPathSegment>,
         field: Option<semantic_vocabulary::StructuralFieldId>,
     },
@@ -453,7 +453,7 @@ define_abstract_operations! {
         streaming: bool,
         disposition: terminal_psi::StructuralStoreDisposition,
         psi_operation: OperationId,
-        destination: super::StructuralWindowRoot,
+        destination: super::StructuralScalarStoreDestination,
         path: Vec<StructuralPathSegment>,
         field: Option<semantic_vocabulary::StructuralFieldId>,
         value: StructuralArgument,

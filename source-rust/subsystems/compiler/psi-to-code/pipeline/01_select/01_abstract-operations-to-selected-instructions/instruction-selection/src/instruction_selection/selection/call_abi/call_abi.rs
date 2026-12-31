@@ -633,7 +633,7 @@ pub(crate) fn validate_with_resolved_key(
                         || !matches!(call.source, target_vocabulary::NativeCallOrigin::Authored)
                         || !matches!(
                             call.target,
-                            target_vocabulary::NativeCallTarget::Callable { .. }
+                            target_vocabulary::AbstractCallTarget::Callable { .. }
                         )
                         || semantic.access == StructuralAccess::Owned
                         || semantic.path.last()

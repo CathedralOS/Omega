@@ -846,14 +846,9 @@ impl LoweringRefusalKind {
     }
 }
 
-/// Structured checking refusals produced in Stage 06 (`lowered-program-to-checked-program`)
-/// and callable-formation diagnostics in `terminal-check-tables`.
+/// Structured checking refusals produced in Stage 06 (`lowered-program-to-checked-program`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, record_storage::Record)]
 pub enum CheckingRefusalKind {
-    /// A bound callable implementation had no executable entry state.
-    CallableFormationNoEntry,
-    /// A bound callable implementation did not match its requirement's calling shape.
-    CallableFormationShapeMismatch,
     /// Could not prove domain membership.
     UnprovedDomainMembership,
     /// Could not prove positive integer width.
@@ -922,8 +917,6 @@ impl CheckingRefusalKind {
     /// Machine-readable ID for this checking refusal kind.
     pub const fn identity(self) -> &'static str {
         match self {
-            Self::CallableFormationNoEntry => "checking:callable_formation_no_entry",
-            Self::CallableFormationShapeMismatch => "checking:callable_formation_shape_mismatch",
             Self::UnprovedDomainMembership => "checking:unproved_domain_membership",
             Self::UnprovedIntegerWidthPositive => "checking:unproved_integer_width_positive",
             Self::UnprovedOperationSafety => "checking:unproved_operation_safety",

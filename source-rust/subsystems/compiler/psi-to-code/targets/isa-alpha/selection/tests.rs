@@ -250,7 +250,7 @@ fn empty_alpha_call(callee: MachineId) -> legalized_operations::LegalizedScalarC
         descriptor_origins: std::sync::Arc::from([]),
         access_bindings: std::sync::Arc::from([]),
         source: target_vocabulary::NativeCallOrigin::Authored,
-        target: NativeCallTarget::Machine(callee),
+        target: AbstractCallTarget::Machine(callee),
         call_plan,
         arguments: std::sync::Arc::from([]),
         result_placement: None,

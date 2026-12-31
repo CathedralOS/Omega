@@ -418,16 +418,16 @@ impl<'a> Remapper<'a> {
 
     pub(super) fn map_window_root_and_path(
         &self,
-        destination: &StructuralWindowRoot,
+        destination: &StructuralScalarStoreDestination,
         path: &[StructuralPathSegment],
-    ) -> (StructuralWindowRoot, Vec<StructuralPathSegment>) {
+    ) -> (StructuralScalarStoreDestination, Vec<StructuralPathSegment>) {
         let mapped_tail = self.map_path_segments(path);
         let orig_place = destination.place();
         match self.place_map.get(&orig_place) {
             Some(PlaceSubst::CallerArg { arg, root }) => {
                 let caller_root = root
                     .as_ref()
-                    .expect("prechecked caller StructuralWindowRoot")
+                    .expect("prechecked caller StructuralScalarStoreDestination")
                     .clone();
                 let mut out = Vec::with_capacity(arg.path.len() + mapped_tail.len());
                 self.push_caller_arg_path(&mut out, &arg.path);
@@ -439,23 +439,23 @@ impl<'a> Remapper<'a> {
                     return (remapped_root.clone(), mapped_tail);
                 }
                 let remapped_root = match destination {
-                    StructuralWindowRoot::Parameter(param) => {
+                    StructuralScalarStoreDestination::Parameter(param) => {
                         let mut mapped_param = param.clone();
                         mapped_param.place = *fresh;
-                        StructuralWindowRoot::Parameter(mapped_param)
+                        StructuralScalarStoreDestination::Parameter(mapped_param)
                     }
-                    StructuralWindowRoot::OwnedResult { producer, result } => {
+                    StructuralScalarStoreDestination::OwnedResult { producer, result } => {
                         let mut mapped_result = result.clone();
                         mapped_result.place = *fresh;
-                        StructuralWindowRoot::OwnedResult {
+                        StructuralScalarStoreDestination::OwnedResult {
                             producer: self.map_op(*producer),
                             result: mapped_result,
                         }
                     }
-                    StructuralWindowRoot::OwnedBlockParameter { block, parameter } => {
+                    StructuralScalarStoreDestination::OwnedBlockParameter { block, parameter } => {
                         let mut mapped_param = parameter.clone();
                         mapped_param.place = *fresh;
-                        StructuralWindowRoot::OwnedBlockParameter {
+                        StructuralScalarStoreDestination::OwnedBlockParameter {
                             block: self.map_block(*block),
                             parameter: mapped_param,
                         }

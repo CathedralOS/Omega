@@ -1,12 +1,11 @@
 // Captures source coordinates and result carrier types for indexed `ImageAddress` instructions before encoding drops physical instruction columns.
 
 use machine_code::image_origins::{ImageAddressOrigin, ImageAddressOrigins};
-use post_allocation_machine::PhysicalFunction;
 use register_model::RegisterOperandAccess;
-use selected_instructions::SelectedInstructionKind;
+use selected_instructions::{SelectedFunction, SelectedInstructionKind};
 
 pub fn capture<'input>(
-    functions: impl IntoIterator<Item = &'input PhysicalFunction>,
+    functions: impl IntoIterator<Item = &'input SelectedFunction>,
 ) -> Result<ImageAddressOrigins, &'static str> {
     let mut rows = Vec::new();
     for function in functions {
@@ -17,7 +16,7 @@ pub fn capture<'input>(
 
 #[inline]
 pub(crate) fn record_instruction(
-    function: &PhysicalFunction,
+    function: &SelectedFunction,
     block: selected_instructions::SelectedBlockId,
     instruction: &selected_instructions::SelectedInstruction,
     rows: &mut Vec<ImageAddressOrigin>,
@@ -62,7 +61,7 @@ pub(crate) fn record_instruction(
 }
 
 pub(crate) fn capture_function(
-    function: &PhysicalFunction,
+    function: &SelectedFunction,
     rows: &mut Vec<ImageAddressOrigin>,
 ) -> Result<(), &'static str> {
     for block in &function.blocks {

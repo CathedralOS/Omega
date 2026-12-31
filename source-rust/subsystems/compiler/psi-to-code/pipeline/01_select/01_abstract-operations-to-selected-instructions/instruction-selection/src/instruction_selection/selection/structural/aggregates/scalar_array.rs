@@ -2439,7 +2439,7 @@ SelectedInstructionKind::ImageAddress {reference} if builder.payloads.image(refe
                     operation: OperationId::new(22).unwrap(),
                     kind: LegalizedScalarInstructionKind::StoreStructuralField {
                         streaming: false,
-                        destination: operation_operands::structural_stores::StructuralWindowRoot::OwnedResult { producer, result },
+                        destination: operation_operands::structural_stores::StructuralScalarStoreDestination::OwnedResult { producer, result },
                         path: Vec::new().into(),
                         field: None,
                         value: array_place,

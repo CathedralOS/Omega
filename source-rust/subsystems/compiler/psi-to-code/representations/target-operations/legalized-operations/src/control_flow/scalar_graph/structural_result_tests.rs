@@ -60,7 +60,7 @@ fn structural_call_result_lookup_preserves_absence_and_presence() {
         descriptor_origins: std::sync::Arc::from([]),
         access_bindings: std::sync::Arc::from([]),
         source: target_vocabulary::NativeCallOrigin::Authored,
-        target: target_vocabulary::NativeCallTarget::Machine(MachineId::new(1).unwrap()),
+        target: target_vocabulary::AbstractCallTarget::Machine(MachineId::new(1).unwrap()),
         call_plan: evaluate_call_plan(
             CallingPolicy::Aapcs64,
             &CallSignature {

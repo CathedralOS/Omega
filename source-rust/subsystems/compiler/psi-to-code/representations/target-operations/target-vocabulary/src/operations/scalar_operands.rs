@@ -30,7 +30,7 @@ pub struct LegalizedScalarCall {
     pub descriptor_origins: std::sync::Arc<[LegalizedDescriptorOrigin]>, // Conservative backing union for returned descriptors.
     pub access_bindings: std::sync::Arc<[crate::TargetAccessCallBinding]>,
     pub source: crate::NativeCallOrigin,
-    pub target: crate::NativeCallTarget,
+    pub target: crate::AbstractCallTarget,
     pub call_plan: CallPlan,
     pub arguments: std::sync::Arc<[LegalizedScalarArgument]>,
     pub result_placement: Option<ValuePlacement>,
@@ -59,7 +59,7 @@ pub struct LegalizedNormalizedForeignCall {
     pub boundary: BoundaryMachineId,
     pub provider_execution: crate::ExternalExecutionBinding,
     pub binding: crate::NormalizedForeignCallBinding,
-    pub scalar_arguments: std::sync::Arc<[crate::NormalizedForeignScalarArgument]>,
+    pub scalar_arguments: std::sync::Arc<[crate::TargetUnitScalarCallArgument]>,
     pub structural_arguments: std::sync::Arc<[crate::TargetStructuralArgument]>,
     pub structural_indices: std::sync::Arc<[std::sync::Arc<[LegalizedRuntimeIndexOperand]>]>, // Exact bound operands, in structural argument order and then path order.
     pub result: crate::TargetBoundaryResult,

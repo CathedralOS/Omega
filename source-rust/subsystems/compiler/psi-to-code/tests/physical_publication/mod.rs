@@ -163,10 +163,18 @@ fn emit_body_with_target<'execution>(
         }
     });
     inspect_physical(&physical);
-    // A physical program whose identity or machine plan differs from the one
-    // the frame was planned for cannot take the installation resources.
+    // A physical program whose machine plan differs from the one the frame was
+    // planned for cannot take the installation resources.
     let mut other_physical = physical.stage.program().frame.instructions.clone();
-    other_physical.identity[0] ^= 1;
+    other_physical.machine = Arc::new({
+        let mut plan = (*other_physical.machine).clone();
+        plan.target = if plan.target == target::TargetProfile::LinuxArm64.native_target() {
+            target::TargetProfile::LinuxX64.native_target()
+        } else {
+            target::TargetProfile::LinuxArm64.native_target()
+        };
+        plan
+    });
     assert_eq!(
         installation_admission::BoundInstallationAuthority::verify(
             &other_physical,
@@ -188,29 +196,50 @@ fn emit_body_with_target<'execution>(
             None,
         )
         .unwrap();
-    let mut other_program = bound.stage.bound.program().frame.instructions.identity;
-    other_program[0] ^= 1;
+    let machine_handle = post_allocation_machine::PostAllocationMachinePlanHandle::of(
+        &bound.stage.bound.program().frame.instructions.machine,
+    );
+    let other_machine = Arc::new({
+        let mut plan = (*bound.stage.bound.program().frame.instructions.machine).clone();
+        plan.target = if plan.target == target::TargetProfile::LinuxArm64.native_target() {
+            target::TargetProfile::LinuxX64.native_target()
+        } else {
+            target::TargetProfile::LinuxArm64.native_target()
+        };
+        plan
+    });
+    let other_machine_handle =
+        post_allocation_machine::PostAllocationMachinePlanHandle::of(&other_machine);
     let frame_plan = bound.stage.bound.program().frame.frame.shared_plan();
-    assert!(bound.stage.bound.installations().matches_frame(
-        bound.stage.bound.program().frame.instructions.identity,
-        &frame_plan
-    ));
+    assert!(
+        bound
+            .stage
+            .bound
+            .installations()
+            .matches_frame(&machine_handle, &frame_plan)
+    );
     assert!(
         !bound
             .stage
             .bound
             .installations()
-            .matches_frame(other_program, &frame_plan)
+            .matches_frame(&other_machine_handle, &frame_plan)
     );
     // A separately built copy of the same plan still matches; a changed plan does not.
-    assert!(bound.stage.bound.installations().matches_frame(
-        bound.stage.bound.program().frame.instructions.identity,
-        &Arc::new((*frame_plan).clone())
-    ));
-    assert!(!bound.stage.bound.installations().matches_frame(
-        bound.stage.bound.program().frame.instructions.identity,
-        &other_frame_plan(&frame_plan),
-    ));
+    assert!(
+        bound
+            .stage
+            .bound
+            .installations()
+            .matches_frame(&machine_handle, &Arc::new((*frame_plan).clone()))
+    );
+    assert!(
+        !bound
+            .stage
+            .bound
+            .installations()
+            .matches_frame(&machine_handle, &other_frame_plan(&frame_plan))
+    );
     let audit_frame =
         retain_native_stage_inputs.then(|| bound.stage.bound.program().frame.frame.clone());
     let projection = crate::driver::register::compile_body::publish_streamed_body_for_unit_fixture(
@@ -369,7 +398,7 @@ fn reject_substituted_provider_record(
                 };
                 let candidate = MachineId::new(provider.candidate.get() + 1).unwrap();
                 provider.candidate = candidate;
-                *target = target_operations::NativeCallTarget::Machine(candidate);
+                *target = target_operations::AbstractCallTarget::Machine(candidate);
                 substitute_candidate = Some(candidate);
                 break;
             }
@@ -443,7 +472,7 @@ fn reject_substituted_provider_record(
         panic!("expected InstalledProvider call source");
     };
     provider.candidate = substitute_candidate;
-    call.target = target_operations::NativeCallTarget::Machine(substitute_candidate);
+    call.target = target_operations::AbstractCallTarget::Machine(substitute_candidate);
     let substituted_prepared = legalized_operations::PreparedExecutionPlan::seal_with_slabs(
         substituted_plan,
         target.execution_plan().receipt().validator(),
@@ -932,7 +961,13 @@ fn object_publication_rejects_placed_code_from_a_different_program() {
         Ok(observed.clone())
     );
     let mut other = (*encoding.context).clone();
-    other.identity[0] ^= 1;
+    Arc::make_mut(&mut other.machine).plan = boundary_archive
+        .root()
+        .unwrap()
+        .encoding
+        .context
+        .plan
+        .clone();
     assert_ne!(
         identify(&other, Arc::clone(&encoding.frame)).unwrap(),
         observed

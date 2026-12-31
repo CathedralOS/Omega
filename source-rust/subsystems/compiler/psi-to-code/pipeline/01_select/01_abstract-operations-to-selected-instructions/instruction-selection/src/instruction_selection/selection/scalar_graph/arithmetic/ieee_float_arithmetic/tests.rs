@@ -335,7 +335,7 @@ fn scalar_float_plan_rejects_entry_param_used_after_barrier() {
         kind: LegalizedScalarInstructionKind::Call(std::sync::Arc::new(LegalizedScalarCall {
             suspension_crossing: None,
             source: target_vocabulary::NativeCallOrigin::Authored,
-            target: target_vocabulary::NativeCallTarget::Machine(MachineId::new(2).unwrap()),
+            target: target_vocabulary::AbstractCallTarget::Machine(MachineId::new(2).unwrap()),
             call_plan: call_plan.clone(),
             arguments: vec![LegalizedScalarArgument::Scalar {
                 source: operation_operands::values::AbstractResult {
@@ -643,7 +643,7 @@ fn scalar_float_plan_promotes_loop_header_and_cross_call_floats_where_callee_sav
                                 descriptor_origins: std::sync::Arc::from([]),
                                 access_bindings: std::sync::Arc::from([]),
                                 source: target_vocabulary::NativeCallOrigin::Authored,
-                                target: target_vocabulary::NativeCallTarget::Machine(
+                                target: target_vocabulary::AbstractCallTarget::Machine(
                                     MachineId::new(2).unwrap(),
                                 ),
                                 call_plan: callee_plan.clone(),
@@ -947,7 +947,7 @@ fn scalar_float_plan_treats_edge_cleanup_calls_as_barriers_escapes_and_xmm_clobb
                                 descriptor_origins: std::sync::Arc::from([]),
                                 access_bindings: std::sync::Arc::from([]),
                                 source: target_vocabulary::NativeCallOrigin::Authored,
-                                target: target_vocabulary::NativeCallTarget::Machine(
+                                target: target_vocabulary::AbstractCallTarget::Machine(
                                     MachineId::new(2).unwrap(),
                                 ),
                                 call_plan: cleanup_plan.clone(),

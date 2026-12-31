@@ -14,8 +14,7 @@
 // instruction rows alive) and compare pointer-first, then structurally.
 // `PostAllocationMachineProgram` wraps the plan with its shared immutable
 // selected-function contracts, register environment, callee-saved requirements,
-// allocation publication facts, phase receipt, and a settled 32-byte root
-// identity (`omega.physical-machine-program.v5\0`).
+// allocation publication facts, and phase receipt without a content hash.
 //
 // Scope boundary: this crate owns the post-allocation physical representation,
 // adapter operation effect summaries (`adapters`), and integrity/replay
@@ -23,12 +22,9 @@
 // emit machine bytes, or retain earlier pre-selection program graphs.
 //
 // Provenance: integrity and replay tests live in `program_validation.rs`,
-// adapter effect tests in `adapters.rs`, identity-encoding tests in
-// `program.rs`, and the synthetic fixture in `test_support.rs` (behind
-// `feature = "test-support"`).
+// adapter effect tests in `adapters.rs`, and the synthetic fixture in
+// `test_support.rs` (behind `feature = "test-support"`).
 #![forbid(unsafe_code)]
-
-pub(crate) use ::wire::digest_encoder;
 
 pub mod control_flow;
 #[cfg(any(test, feature = "test-support"))]
@@ -41,7 +37,7 @@ pub mod program_validation;
 pub mod rows;
 #[cfg(feature = "test-support")]
 pub mod test_support;
-pub use program::{PhysicalFunction, PostAllocationMachineProgram};
+pub use program::PostAllocationMachineProgram;
 
 pub use control_flow::{
     MachineBlocks, MachineFunctions, MachineInstructions, PostAllocationMachineBlock,

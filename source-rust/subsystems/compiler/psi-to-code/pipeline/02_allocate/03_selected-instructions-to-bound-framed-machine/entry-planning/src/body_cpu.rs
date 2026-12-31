@@ -5,7 +5,7 @@ use semantic_vocabulary::MachineId;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlannedBodyCpuState {
     effects: BodyCpuEffects, // Aggregated register, machine-state, and frame-protocol effects.
-    physical: [u8; 32],      // Post-allocation program identity verified in `require_body`.
+    post_allocation_machine: post_allocation_machine::PostAllocationMachinePlanHandle, // Post-allocation plan verified in `require_body`.
     frame: std::sync::Arc<machine_code::TargetFrameLayoutPlan>, // Exact frame layout plan this measurement was derived from.
     entry: MachineId,       // Entry machine whose call closure was walked.
     preemption: Preemption, // Preemption regime (e.g. Masked) checked against register-access ops and callees.
@@ -23,7 +23,9 @@ impl PlannedBodyCpuState {
         entry: MachineId,
         preemption: Preemption,
     ) -> Result<(), Error> {
-        if self.physical != frame.instructions.identity
+        if !self
+            .post_allocation_machine
+            .names(&frame.instructions.machine)
             || !frame.frame.has_plan(&self.frame)
             || self.entry != entry
             || self.preemption != preemption
@@ -51,7 +53,9 @@ pub(crate) fn plan_from_measurement(
     let effects = measurement.require(entry, preemption)?.clone();
     Ok(PlannedBodyCpuState {
         effects,
-        physical: frame_program.instructions.identity,
+        post_allocation_machine: post_allocation_machine::PostAllocationMachinePlanHandle::of(
+            &frame_program.instructions.machine,
+        ),
         frame: frame_program.frame.shared_plan(),
         entry,
         preemption,
@@ -79,7 +83,9 @@ pub fn plan(
     let effects = measurement.require(entry, preemption)?.clone();
     Ok(PlannedBodyCpuState {
         effects,
-        physical: source.identity,
+        post_allocation_machine: post_allocation_machine::PostAllocationMachinePlanHandle::of(
+            &source.machine,
+        ),
         frame: frame_program.frame.shared_plan(),
         entry,
         preemption,

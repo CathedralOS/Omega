@@ -619,7 +619,7 @@ fn remap_arc_runtime_indices(
 }
 
 fn remap_call_scalars(call: &mut LegalizedScalarCall, map: &DenseIdMap<ValueId, ValueId>) {
-    if let target_vocabulary::NativeCallTarget::Callable { callee, .. } = &mut call.target {
+    if let target_vocabulary::AbstractCallTarget::Callable { callee, .. } = &mut call.target {
         remap_val(callee, map);
     }
     mutate_arc_slice(&mut call.arguments, |arguments| {

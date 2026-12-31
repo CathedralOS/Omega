@@ -4161,7 +4161,7 @@ fn immediate_constants_retains_invoke_no_normal_selector_and_boolean_guard_opera
                     descriptor_origins: std::sync::Arc::from([]),
                     access_bindings: std::sync::Arc::from([]),
                     source: target_vocabulary::NativeCallOrigin::Authored,
-                    target: target_vocabulary::NativeCallTarget::Callable {
+                    target: target_vocabulary::AbstractCallTarget::Callable {
                         callee: v_sel,
                         contract: semantic_vocabulary::CallableContractId::new(1).unwrap(),
                     },

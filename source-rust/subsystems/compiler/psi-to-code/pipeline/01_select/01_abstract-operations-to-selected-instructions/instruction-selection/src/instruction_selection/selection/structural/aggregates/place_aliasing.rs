@@ -1228,7 +1228,7 @@ impl PlaceAliasingFacts {
                             {
                                 let is_full_overwrite = matches!(
                                     destination,
-                                    operation_operands::structural_stores::StructuralWindowRoot::OwnedResult { .. }
+                                    operation_operands::structural_stores::StructuralScalarStoreDestination::OwnedResult { .. }
                                 ) && path.is_empty()
                                     && field.is_none()
                                     && indices.is_empty()

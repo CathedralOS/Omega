@@ -411,10 +411,10 @@ fn lower_call_inner<'a>(
         suspension_crossing: call.suspension_crossing,
         target: match call.target {
             AbstractCallTarget::Machine(machine) => {
-                target_operations::NativeCallTarget::Machine(machine)
+                target_operations::AbstractCallTarget::Machine(machine)
             }
             AbstractCallTarget::Callable { callee, contract } => {
-                target_operations::NativeCallTarget::Callable { callee, contract }
+                target_operations::AbstractCallTarget::Callable { callee, contract }
             }
         },
         call_plan: signature.call_plan.clone().into_call_plan(),

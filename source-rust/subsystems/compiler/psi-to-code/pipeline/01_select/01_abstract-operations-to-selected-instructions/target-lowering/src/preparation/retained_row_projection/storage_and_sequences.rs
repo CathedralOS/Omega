@@ -198,7 +198,9 @@ fn retained_storage_copies_stores_and_tag_tests_project_without_bodies() {
     let store = TargetUnitOperation::StoreStructuralField {
         streaming: false,
         psi_operation: op(2),
-        destination: abstract_operations::StructuralWindowRoot::Parameter(parameter(ty(1))),
+        destination: abstract_operations::StructuralScalarStoreDestination::Parameter(parameter(
+            ty(1),
+        )),
         path: path.into(),
         field: None,
         value: place(3),

@@ -26,9 +26,8 @@ use target::NativeTarget;
 use target_vocabulary::TerminalPsiProvenance;
 use terminal_psi::TerminalPsiIdentity;
 
-use crate::layout::{
-    ResolvedBranchEvidence, ResolvedConditionalBranchEvidence, ResolvedConditionalBranchPredicate,
-};
+use crate::layout::ResolvedBranchEvidence;
+use crate::layout::ResolvedConditionalBranchPredicate;
 use crate::{SelectedFormInternalMachineFixupKind, SelectedFormNormalizedForeignCallFixupKind};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -72,16 +71,10 @@ pub mod fixups;
 
 pub mod functions;
 
-pub use control_flow::{
-    FunctionFragmentBranchEvidence, FunctionFragmentConditionalBranchEvidence,
-    FunctionFragmentConditionalBranchPredicate, FunctionFragmentControlProvenance,
-    FunctionFragmentSuccessorProvenance,
-};
+pub use control_flow::{FunctionFragmentControlProvenance, FunctionFragmentSuccessorProvenance};
 pub use fixups::{
     FunctionFragmentCallbackMaterialization, FunctionFragmentCallbackMaterializationEncoding,
-    FunctionFragmentInternalMachineFixup, FunctionFragmentInternalMachineFixupKind,
-    FunctionFragmentInternalMachineFixupState, FunctionFragmentNormalizedForeignCallFixup,
-    FunctionFragmentNormalizedForeignCallFixupKind,
-    FunctionFragmentNormalizedForeignCallFixupState,
+    FunctionFragmentInternalMachineFixup, FunctionFragmentInternalMachineFixupState,
+    FunctionFragmentNormalizedForeignCallFixup, FunctionFragmentNormalizedForeignCallFixupState,
 };
 pub use functions::{FunctionFragment, FunctionFragmentBlockSpan, FunctionFragmentInstructionSpan};

@@ -143,7 +143,10 @@ pub(crate) fn emit(
         .unwrap_or_else(|| {
             // Direct calls to internal Omega machines always return integers and
             // Booleans already normalized to their 64-bit register carrier.
-            if matches!(call.target, target_vocabulary::NativeCallTarget::Machine(_)) {
+            if matches!(
+                call.target,
+                target_vocabulary::AbstractCallTarget::Machine(_)
+            ) {
                 (
                     SelectedInstructionKind::CopyI64,
                     builder.constraints.copy_i64,

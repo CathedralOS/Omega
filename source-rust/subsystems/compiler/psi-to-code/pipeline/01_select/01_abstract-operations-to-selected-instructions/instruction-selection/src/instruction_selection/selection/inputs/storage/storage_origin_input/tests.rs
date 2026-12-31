@@ -197,7 +197,7 @@ fn origins(
     )
     .unwrap();
     scalar_storage_origins(
-        &crate::instruction_selection::native_geometry::NativeInput::new(
+        &crate::instruction_selection::native_geometry::NativeFunction::new(
             &crate::test_support::fixture_slab(function.clone()),
             &geometry,
         ),
@@ -592,7 +592,7 @@ fn reference_backing_coordinate_resolves_borrowed_element_view_parameter() {
     .unwrap();
     let fixture = crate::test_support::fixture_slab(function.clone());
     let input =
-        crate::instruction_selection::native_geometry::NativeInput::new(&fixture, &geometry);
+        crate::instruction_selection::native_geometry::NativeFunction::new(&fixture, &geometry);
     let rebased_coordinate =
         reference_backing_coordinate(&input, reference_id, &parent, &suffix).unwrap();
     assert_eq!(rebased_coordinate.place, parameter_place);
@@ -607,7 +607,7 @@ fn reference_backing_coordinate_resolves_borrowed_element_view_parameter() {
     .unwrap();
     let fixture = crate::test_support::fixture_slab(function.clone());
     let input =
-        crate::instruction_selection::native_geometry::NativeInput::new(&fixture, &geometry);
+        crate::instruction_selection::native_geometry::NativeFunction::new(&fixture, &geometry);
     assert!(matches!(
         reference_backing_coordinate(&input, reference_id, &parent, &suffix),
         Err(SelectedInstructionError::SourceCustodyMismatch { .. })

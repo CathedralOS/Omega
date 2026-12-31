@@ -17,10 +17,9 @@ use isa_aarch64::{
 use machine_code::{
     BranchDisplacementField as Field, DeferredControlEncodingReason, EncodedBranchAlternative,
     EncodedControlAlternatives, EncodedControlIndex, FunctionFragment, FunctionFragmentBlockSpan,
-    FunctionFragmentBranchEvidence as Branch,
-    FunctionFragmentConditionalBranchEvidence as Conditional,
-    FunctionFragmentConditionalBranchPredicate as Predicate,
-    FunctionFragmentControlProvenance as Control, ResolvedJumpEvidence,
+    FunctionFragmentControlProvenance as Control, ResolvedBranchEvidence as Branch,
+    ResolvedConditionalBranchEvidence as Conditional,
+    ResolvedConditionalBranchPredicate as Predicate, ResolvedJumpEvidence,
     SelectedFormDecodedFootprint, SelectedFormEncodingRow, SelectedFormEncodingState,
     SelectedFormMachineDisposition,
 };

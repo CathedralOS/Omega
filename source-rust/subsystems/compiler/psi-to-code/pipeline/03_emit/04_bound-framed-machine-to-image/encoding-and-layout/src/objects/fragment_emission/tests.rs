@@ -267,7 +267,7 @@ fn emit_ordinary_function(
     selected: &SelectedFunction,
     layout: &ResolvedSelectedFunctionLayout,
 ) -> Result<machine_code::FunctionFragment, crate::FunctionTextLayoutError> {
-    let current = post_allocation_machine::PhysicalFunction {
+    let current = SelectedFunction {
         contracts: std::sync::Arc::clone(&selected.contracts),
         entry_block: selected.entry_block,
         blocks: selected.blocks.clone(),

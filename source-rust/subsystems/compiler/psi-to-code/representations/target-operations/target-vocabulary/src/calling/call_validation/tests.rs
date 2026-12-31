@@ -26,7 +26,7 @@ fn scalar_float_call_result_retains_exact_direct_width() {
                 structural_result: None,
                 source: crate::NativeCallOrigin::Authored,
                 claim_transfers: std::sync::Arc::from([]),
-                target: crate::NativeCallTarget::Machine(
+                target: crate::AbstractCallTarget::Machine(
                     semantic_vocabulary::MachineId::new(1).unwrap(),
                 ),
                 arguments: std::sync::Arc::from([]),

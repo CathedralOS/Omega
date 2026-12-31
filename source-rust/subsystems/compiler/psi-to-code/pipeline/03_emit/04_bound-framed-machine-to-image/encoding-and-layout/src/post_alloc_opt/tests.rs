@@ -246,15 +246,15 @@ impl BlockRowBuilder<'_> {
     pub(super) fn cond_branch(
         &mut self,
         bytes: &[u8],
-        predicate: machine_code::FunctionFragmentConditionalBranchPredicate,
+        predicate: machine_code::ResolvedConditionalBranchPredicate,
         taken_block: u32,
         fallthrough_block: u32,
     ) -> &mut FunctionFragmentInstructionSpan {
         let source_block = self.block_id;
         let row = self.insn(bytes);
         row.branch = Some(std::sync::Arc::new(
-            machine_code::FunctionFragmentBranchEvidence::Conditional(
-                machine_code::FunctionFragmentConditionalBranchEvidence {
+            machine_code::ResolvedBranchEvidence::Conditional(
+                machine_code::ResolvedConditionalBranchEvidence {
                     predicate,
                     source_block,
                     when_taken_edge: None,
@@ -282,7 +282,7 @@ pub(super) fn cond_branch_row(
     instruction_id: u32,
     offset: u64,
     bytes: &[u8],
-    predicate: machine_code::FunctionFragmentConditionalBranchPredicate,
+    predicate: machine_code::ResolvedConditionalBranchPredicate,
     source_block: u32,
     taken_block: u32,
     fallthrough_block: u32,
@@ -294,8 +294,8 @@ pub(super) fn cond_branch_row(
         FunctionFragmentControlProvenance::None,
     );
     row.branch = Some(std::sync::Arc::new(
-        machine_code::FunctionFragmentBranchEvidence::Conditional(
-            machine_code::FunctionFragmentConditionalBranchEvidence {
+        machine_code::ResolvedBranchEvidence::Conditional(
+            machine_code::ResolvedConditionalBranchEvidence {
                 predicate,
                 source_block: SelectedBlockId(source_block),
                 when_taken_edge: None,
@@ -1063,7 +1063,7 @@ fn x86_64_spill_reload_call_clobbers_caller_saved_and_preserves_callee_saved() {
 
 #[test]
 fn x86_64_spill_reload_propagates_across_switch_chain_blocks() {
-    use machine_code::FunctionFragmentConditionalBranchPredicate;
+    use machine_code::ResolvedConditionalBranchPredicate;
 
     let ld_rcx: &[u8] = &[0x48, 0x8b, 0x4c, 0x24, 0x10];
     let cmp5: &[u8] = &[0x48, 0x83, 0xf9, 0x05];
@@ -1075,21 +1075,11 @@ fn x86_64_spill_reload_propagates_across_switch_chain_blocks() {
     builder
         .block(0, |block| {
             block.insns(&[ld_rcx, cmp5]);
-            block.cond_branch(
-                je_stub,
-                FunctionFragmentConditionalBranchPredicate::ZeroV1,
-                2,
-                1,
-            );
+            block.cond_branch(je_stub, ResolvedConditionalBranchPredicate::ZeroV1, 2, 1);
         })
         .block(1, |block| {
             block.insns(&[ld_rcx, cmp7]);
-            block.cond_branch(
-                je_stub,
-                FunctionFragmentConditionalBranchPredicate::ZeroV1,
-                2,
-                2,
-            );
+            block.cond_branch(je_stub, ResolvedConditionalBranchPredicate::ZeroV1, 2, 2);
         })
         .block(2, |block| {
             block.ret(ret, 1);
@@ -1113,7 +1103,7 @@ fn x86_64_spill_reload_propagates_across_switch_chain_blocks() {
         1,
         5,
         je_stub,
-        FunctionFragmentConditionalBranchPredicate::ZeroV1,
+        ResolvedConditionalBranchPredicate::ZeroV1,
         0,
         2,
         1,
@@ -1482,7 +1472,7 @@ fn x86_64_spill_reload_disjoint_spill_slot_survives_non_sp_stores_and_vex_ops_wh
 
 #[test]
 fn x86_peephole_cfg_live_out_gprs_unlocks_rule_c_and_rule_a_before_conditional_branch() {
-    use machine_code::FunctionFragmentConditionalBranchPredicate;
+    use machine_code::ResolvedConditionalBranchPredicate;
 
     let build_branch = |b0_insns: &[&[u8]], b1_insns: &[&[u8]], b2_insns: &[&[u8]], join: bool| {
         let mut builder = FragmentBuilder::new(1);
@@ -1490,7 +1480,7 @@ fn x86_peephole_cfg_live_out_gprs_unlocks_rule_c_and_rule_a_before_conditional_b
             block.insns(b0_insns);
             block.cond_branch(
                 &[0x0f, 0x82, 0, 0, 0, 0],
-                FunctionFragmentConditionalBranchPredicate::ZeroV1,
+                ResolvedConditionalBranchPredicate::ZeroV1,
                 1,
                 2,
             );
@@ -3278,8 +3268,8 @@ fn aarch64_decode_and_ramp_registers_harden_bitmasks_and_partial_vector_ins() {
 #[test]
 fn x86_64_loop_reload_promotion_preserves_header_live_in_and_foreign_call_inputs() {
     use machine_code::{
-        FunctionFragmentBranchEvidence, FunctionFragmentConditionalBranchEvidence,
-        FunctionFragmentConditionalBranchPredicate,
+        ResolvedBranchEvidence, ResolvedConditionalBranchEvidence,
+        ResolvedConditionalBranchPredicate,
     };
     use semantic_vocabulary::{BoundaryMachineId, InvocationSite, OperationId};
     use target_vocabulary::CallSiteOwner;
@@ -3291,28 +3281,23 @@ fn x86_64_loop_reload_promotion_preserves_header_live_in_and_foreign_call_inputs
             vec![0x75, 0x00],
             FunctionFragmentControlProvenance::None,
         );
-        row.branch = Some(std::sync::Arc::new(
-            FunctionFragmentBranchEvidence::Conditional(
-                FunctionFragmentConditionalBranchEvidence {
-                    predicate: FunctionFragmentConditionalBranchPredicate::NonZeroV1,
-                    source_block: SelectedBlockId(src),
-                    when_taken_edge: None,
-                    when_taken_block: SelectedBlockId(taken),
-                    when_taken_offset: 0,
-                    when_fallthrough_edge: None,
-                    when_fallthrough_block: SelectedBlockId(fall),
-                    when_fallthrough_offset: 0,
-                    byte_displacement: 0,
-                    decoded_effects: std::sync::Arc::new(
-                        selected_instructions::MachineEncodedEffects::fallthrough_v1(
-                            vec![],
-                            vec![],
-                        ),
-                    ),
-                    decoded_register_reads: std::sync::Arc::from([]),
-                },
-            ),
-        ));
+        row.branch = Some(std::sync::Arc::new(ResolvedBranchEvidence::Conditional(
+            ResolvedConditionalBranchEvidence {
+                predicate: ResolvedConditionalBranchPredicate::NonZeroV1,
+                source_block: SelectedBlockId(src),
+                when_taken_edge: None,
+                when_taken_block: SelectedBlockId(taken),
+                when_taken_offset: 0,
+                when_fallthrough_edge: None,
+                when_fallthrough_block: SelectedBlockId(fall),
+                when_fallthrough_offset: 0,
+                byte_displacement: 0,
+                decoded_effects: std::sync::Arc::new(
+                    selected_instructions::MachineEncodedEffects::fallthrough_v1(vec![], vec![]),
+                ),
+                decoded_register_reads: std::sync::Arc::from([]),
+            },
+        )));
         row
     };
 
@@ -3801,7 +3786,7 @@ fn post_alloc_opt_resolves_and_replays_selected_microarch_profile() {
 
 #[test]
 fn cfg_dead_stack_store_elimination_and_write_once_slot_dedup() {
-    use machine_code::FunctionFragmentConditionalBranchPredicate;
+    use machine_code::ResolvedConditionalBranchPredicate;
 
     let store_slot0_rax: &[u8] = &[0x48, 0x89, 0x44, 0x24, 0x10]; // movq %rax, 0x10(%rsp)
     let store_slot0_rdx: &[u8] = &[0x48, 0x89, 0x54, 0x24, 0x10]; // movq %rdx, 0x10(%rsp)
@@ -3820,12 +3805,7 @@ fn cfg_dead_stack_store_elimination_and_write_once_slot_dedup() {
         builder.block(0, |block| {
             block.family(store_slot0_rax, MachineAlternativeFamily::Store64);
             block.insn(test_rax);
-            block.cond_branch(
-                jz_rel8,
-                FunctionFragmentConditionalBranchPredicate::ZeroV1,
-                1,
-                2,
-            );
+            block.cond_branch(jz_rel8, ResolvedConditionalBranchPredicate::ZeroV1, 1, 2);
         });
         builder.block(1, |block| {
             block.ret(ret_bytes, 1);

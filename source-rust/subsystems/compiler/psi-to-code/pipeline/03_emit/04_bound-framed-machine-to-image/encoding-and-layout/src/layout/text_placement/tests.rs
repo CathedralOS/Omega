@@ -13,7 +13,7 @@ fn foreign_call_replay_keeps_the_callback_placement() {
     let bytes = [0x48, 0x8d, 0x0d, 0, 0, 0, 0, 0xe8, 0, 0, 0, 0];
     let section_offset = 64;
     let fixup = FunctionFragmentNormalizedForeignCallFixup {
-        kind: FunctionFragmentNormalizedForeignCallFixupKind::X86Relative32FromNextInstructionToNormalizedForeignImportV1,
+        kind: SelectedFormNormalizedForeignCallFixupKind::X86Relative32FromNextInstructionToNormalizedForeignImportV1,
         state: FunctionFragmentNormalizedForeignCallFixupState::UnresolvedImportFieldV1,
         boundary: semantic_vocabulary::BoundaryMachineId::new(1).unwrap(),
         ordinal: 0,
@@ -147,25 +147,25 @@ fn make_call_inst(
     let (bytes, kind, patch_off, ref_off) = match (architecture, tail) {
         (Architecture::Aarch64, false) => (
             0x9400_0000_u32.to_le_bytes().to_vec(),
-            FunctionFragmentInternalMachineFixupKind::Aarch64BranchLinkImmediate26FromInstructionToInternalMachineV1,
+            SelectedFormInternalMachineFixupKind::Aarch64BranchLinkImmediate26FromInstructionToInternalMachineV1,
             offset,
             offset,
         ),
         (Architecture::Aarch64, true) => (
             0x1400_0000_u32.to_le_bytes().to_vec(),
-            FunctionFragmentInternalMachineFixupKind::Aarch64BranchImmediate26FromInstructionToInternalMachineV1,
+            SelectedFormInternalMachineFixupKind::Aarch64BranchImmediate26FromInstructionToInternalMachineV1,
             offset,
             offset,
         ),
         (Architecture::X86_64, false) => (
             vec![0xe8, 0, 0, 0, 0],
-            FunctionFragmentInternalMachineFixupKind::X86Relative32FromNextInstructionToInternalMachineV1,
+            SelectedFormInternalMachineFixupKind::X86Relative32FromNextInstructionToInternalMachineV1,
             offset + 1,
             offset + 5,
         ),
         (Architecture::X86_64, true) => (
             vec![0xe9, 0, 0, 0, 0],
-            FunctionFragmentInternalMachineFixupKind::X86JumpRelative32FromNextInstructionToInternalMachineV1,
+            SelectedFormInternalMachineFixupKind::X86JumpRelative32FromNextInstructionToInternalMachineV1,
             offset + 1,
             offset + 5,
         ),
@@ -729,7 +729,7 @@ fn fixed_activation_plan_disables_trampoline_threading() {
     };
     fixed_call.normalized_foreign_call_fixup = Some(std::sync::Arc::new(
         FunctionFragmentNormalizedForeignCallFixup {
-            kind: FunctionFragmentNormalizedForeignCallFixupKind::Aarch64BranchLinkImmediate26FromInstructionToNormalizedForeignImportV1,
+            kind: SelectedFormNormalizedForeignCallFixupKind::Aarch64BranchLinkImmediate26FromInstructionToNormalizedForeignImportV1,
             state: FunctionFragmentNormalizedForeignCallFixupState::UnresolvedFixedActivationFieldV1,
             boundary: semantic_vocabulary::BoundaryMachineId::new(1).unwrap(),
             ordinal: 0,

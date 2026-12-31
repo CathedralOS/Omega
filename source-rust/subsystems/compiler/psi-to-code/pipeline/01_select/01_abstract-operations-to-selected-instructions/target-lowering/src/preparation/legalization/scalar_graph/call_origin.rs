@@ -133,7 +133,9 @@ impl BoundaryOriginValidation {
                 if expected.provider != *provider
                     || provider.boundary != *boundary
                     || *target
-                        != target_operations::NativeCallTarget::Machine(expected.provider.candidate)
+                        != target_operations::AbstractCallTarget::Machine(
+                            expected.provider.candidate,
+                        )
                     || expected.completion_claim_sources != *completion_claim_sources
                     || expected.completion_receipts != *completion_receipts
                 {

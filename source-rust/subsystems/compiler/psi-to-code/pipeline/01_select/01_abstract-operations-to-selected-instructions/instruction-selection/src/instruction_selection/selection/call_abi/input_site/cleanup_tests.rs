@@ -6,7 +6,7 @@ use legalized_operations::{
     LegalizedScalarCall, LegalizedScalarReturn, LegalizedScalarReturnValue,
 };
 use semantic_vocabulary::{EdgeId, MachineId, ObligationId};
-use target_vocabulary::{CallSiteOwner, NativeCallOrigin, NativeCallTarget};
+use target_vocabulary::{AbstractCallTarget, CallSiteOwner, NativeCallOrigin};
 
 #[test]
 fn cleanup_lookup_keeps_action_requirements_and_rejects_duplicate_owners() {
@@ -21,7 +21,7 @@ fn cleanup_lookup_keeps_action_requirements_and_rejects_duplicate_owners() {
     let call = |requirement| LegalizedScalarCall {
         suspension_crossing: None,
         source: NativeCallOrigin::Authored,
-        target: NativeCallTarget::Machine(MachineId::new(2).unwrap()),
+        target: AbstractCallTarget::Machine(MachineId::new(2).unwrap()),
         call_plan: call_plan.clone(),
         arguments: std::sync::Arc::from([]),
         result_placement: None,
@@ -90,7 +90,7 @@ fn cleanup_lookup_keeps_action_requirements_and_rejects_duplicate_owners() {
     {
         let fixture = crate::test_support::fixture_slab(function.clone());
         let source =
-            crate::instruction_selection::native_geometry::NativeInput::new(&fixture, &geometry);
+            crate::instruction_selection::native_geometry::NativeFunction::new(&fixture, &geometry);
         for index in [1, 2] {
             for action_ordinal in [0, 1] {
                 let site = InvocationSite::Cleanup {
@@ -145,7 +145,7 @@ fn cleanup_lookup_keeps_action_requirements_and_rejects_duplicate_owners() {
     *calls = std::sync::Arc::from([calls[0].clone(), calls[0].clone()]);
     let fixture = crate::test_support::fixture_slab(function.clone());
     let source =
-        crate::instruction_selection::native_geometry::NativeInput::new(&fixture, &geometry);
+        crate::instruction_selection::native_geometry::NativeFunction::new(&fixture, &geometry);
     assert!(
         cleanup_call(
             &source,

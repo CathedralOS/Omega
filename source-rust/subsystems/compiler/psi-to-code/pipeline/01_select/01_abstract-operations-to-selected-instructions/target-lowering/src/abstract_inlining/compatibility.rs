@@ -492,7 +492,7 @@ pub(super) fn find_next_inline_site(
     caller: &AbstractFunction,
     context: InlineSearchContext<'_>,
     scan: CallerScanState,
-    caller_roots: &mut Option<DenseIdMap<PlaceId, StructuralWindowRoot>>,
+    caller_roots: &mut Option<DenseIdMap<PlaceId, StructuralScalarStoreDestination>>,
     analysis_cache: &mut CallerInlineAnalysisCache,
 ) -> Option<InlineSite> {
     let InlineSearchContext {
@@ -835,28 +835,34 @@ pub(super) fn try_convert_path_to_canonical(
     Some(result)
 }
 
-fn root_multiplicity(root: &StructuralWindowRoot) -> terminal_psi::StructuralMultiplicity {
+fn root_multiplicity(
+    root: &StructuralScalarStoreDestination,
+) -> terminal_psi::StructuralMultiplicity {
     match root {
-        StructuralWindowRoot::Parameter(param) => param.multiplicity,
-        StructuralWindowRoot::OwnedResult { result, .. } => result.multiplicity,
-        StructuralWindowRoot::OwnedBlockParameter { parameter, .. } => parameter.multiplicity,
+        StructuralScalarStoreDestination::Parameter(param) => param.multiplicity,
+        StructuralScalarStoreDestination::OwnedResult { result, .. } => result.multiplicity,
+        StructuralScalarStoreDestination::OwnedBlockParameter { parameter, .. } => {
+            parameter.multiplicity
+        }
     }
 }
 
 fn root_access(
-    root: &StructuralWindowRoot,
+    root: &StructuralScalarStoreDestination,
     type_index: &terminal_semantics::descriptor_lifetimes::StructuralTypeIndex<'_>,
 ) -> Option<StructuralAccess> {
     match root {
-        StructuralWindowRoot::Parameter(param) => Some(param.access),
-        StructuralWindowRoot::OwnedResult { result, .. } => {
+        StructuralScalarStoreDestination::Parameter(param) => Some(param.access),
+        StructuralScalarStoreDestination::OwnedResult { result, .. } => {
             terminal_semantics::descriptor_results::descriptor_value_access_in(
                 type_index,
                 result.structural_type,
                 result.multiplicity,
             )
         }
-        StructuralWindowRoot::OwnedBlockParameter { parameter, .. } => Some(parameter.access),
+        StructuralScalarStoreDestination::OwnedBlockParameter { parameter, .. } => {
+            Some(parameter.access)
+        }
     }
 }
 
@@ -986,7 +992,7 @@ fn plain_copyable_value_bytes(
 
 fn is_materializable_shared_borrow_path(
     structural_types: &[StructuralTypeDeclaration],
-    caller_root: &StructuralWindowRoot,
+    caller_root: &StructuralScalarStoreDestination,
     path: &[StructuralPathSegment],
     expected_type: StructuralTypeId,
 ) -> bool {
@@ -994,17 +1000,17 @@ fn is_materializable_shared_borrow_path(
         return false;
     }
     match caller_root {
-        StructuralWindowRoot::Parameter(parameter) => {
+        StructuralScalarStoreDestination::Parameter(parameter) => {
             if parameter.access == StructuralAccess::WriteOnlyBorrow {
                 return false;
             }
         }
-        StructuralWindowRoot::OwnedResult { result, .. } => {
+        StructuralScalarStoreDestination::OwnedResult { result, .. } => {
             if !result.claims.is_empty() {
                 return false;
             }
         }
-        StructuralWindowRoot::OwnedBlockParameter { parameter, .. } => {
+        StructuralScalarStoreDestination::OwnedBlockParameter { parameter, .. } => {
             if parameter.access == StructuralAccess::WriteOnlyBorrow {
                 return false;
             }
@@ -1045,7 +1051,7 @@ fn is_materializable_shared_borrow_path(
                                 position == 0
                                     && matches!(
                                         caller_root,
-                                        StructuralWindowRoot::Parameter(parameter)
+                                        StructuralScalarStoreDestination::Parameter(parameter)
                                             if matches!(
                                                 parameter.access,
                                                 StructuralAccess::SharedBorrow
@@ -1566,7 +1572,7 @@ impl BorrowCopies {
 pub(super) fn plan_borrow_copies(
     callee: &AbstractFunction,
     structural_arguments: &[StructuralArgument],
-    caller_roots: &DenseIdMap<PlaceId, StructuralWindowRoot>,
+    caller_roots: &DenseIdMap<PlaceId, StructuralScalarStoreDestination>,
     structural_types: &[StructuralTypeDeclaration],
     layouts: &StructuralLayouts<'_>,
 ) -> Option<BorrowCopies> {
@@ -1638,7 +1644,7 @@ pub(super) fn call_site_arguments_compatible(
     callee: &AbstractFunction,
     structural_arguments: &[StructuralArgument],
     call_result_multiplicity: Option<terminal_psi::StructuralMultiplicity>,
-    caller_roots: &DenseIdMap<PlaceId, StructuralWindowRoot>,
+    caller_roots: &DenseIdMap<PlaceId, StructuralScalarStoreDestination>,
     structural_types: &[StructuralTypeDeclaration],
     type_index: &terminal_semantics::descriptor_lifetimes::StructuralTypeIndex<'_>,
     copies: &BorrowCopies,
@@ -2139,7 +2145,7 @@ fn structural_binding_compatible(
         PlaceId,
         (&StructuralParameterDeclaration, &StructuralArgument),
     >,
-    caller_roots: &DenseIdMap<PlaceId, StructuralWindowRoot>,
+    caller_roots: &DenseIdMap<PlaceId, StructuralScalarStoreDestination>,
     structural_types: &[StructuralTypeDeclaration],
 ) -> bool {
     let Some((param, arg)) = parameter_argument_by_place.get(&binding.argument.place) else {
@@ -2163,7 +2169,7 @@ fn structural_binding_compatible(
         StructuralAccess::MutableBorrow | StructuralAccess::WriteOnlyBorrow
     ) {
         match root {
-            StructuralWindowRoot::OwnedResult { result, .. } => {
+            StructuralScalarStoreDestination::OwnedResult { result, .. } => {
                 if !matches!(
                     result.multiplicity,
                     terminal_psi::StructuralMultiplicity::Affine
@@ -2185,7 +2191,7 @@ fn structural_binding_compatible(
                     return false;
                 }
             }
-            StructuralWindowRoot::OwnedBlockParameter { parameter, .. } => {
+            StructuralScalarStoreDestination::OwnedBlockParameter { parameter, .. } => {
                 if !matches!(
                     parameter.multiplicity,
                     terminal_psi::StructuralMultiplicity::Affine
@@ -2194,7 +2200,7 @@ fn structural_binding_compatible(
                     return false;
                 }
             }
-            StructuralWindowRoot::Parameter(caller_param) => {
+            StructuralScalarStoreDestination::Parameter(caller_param) => {
                 if caller_param.access == StructuralAccess::SharedBorrow {
                     return false;
                 }
@@ -2239,23 +2245,23 @@ fn cleanup_actions_compatible(
 
 fn collect_caller_window_roots(
     caller: &AbstractFunction,
-) -> DenseIdMap<PlaceId, StructuralWindowRoot> {
+) -> DenseIdMap<PlaceId, StructuralScalarStoreDestination> {
     let mut roots = DenseIdMap::new();
     for structural_parameter in caller.structural_parameters.iter() {
         roots.insert(
             structural_parameter.place,
-            StructuralWindowRoot::Parameter(structural_parameter.clone()),
+            StructuralScalarStoreDestination::Parameter(structural_parameter.clone()),
         );
     }
     for block in &caller.blocks {
         for structural_parameter in &block.structural_parameters {
             let root = if structural_parameter.access == StructuralAccess::Owned {
-                StructuralWindowRoot::OwnedBlockParameter {
+                StructuralScalarStoreDestination::OwnedBlockParameter {
                     block: block.block,
                     parameter: structural_parameter.clone(),
                 }
             } else {
-                StructuralWindowRoot::Parameter(structural_parameter.clone())
+                StructuralScalarStoreDestination::Parameter(structural_parameter.clone())
             };
             roots.insert(structural_parameter.place, root);
         }
@@ -2263,7 +2269,7 @@ fn collect_caller_window_roots(
             if let Some((op_id, result)) = operation_structural_result(operation) {
                 roots.insert(
                     result.place,
-                    StructuralWindowRoot::OwnedResult {
+                    StructuralScalarStoreDestination::OwnedResult {
                         producer: op_id,
                         result: result.clone(),
                     },

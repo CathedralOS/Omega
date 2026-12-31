@@ -256,7 +256,7 @@ pub struct StreamedFunctionCpuSummary {
     direct_callees: Vec<MachineId>,
     callable_sites: Vec<(
         target_vocabulary::CallSiteOwner,
-        target_vocabulary::NativeCallTarget,
+        target_vocabulary::AbstractCallTarget,
     )>,
     // Order tag: `false` = direct callee at index, `true` = callable site at index; preserves exact LIFO DFS order!
     edge_order: Vec<(bool, u32)>,
@@ -271,7 +271,7 @@ pub(crate) struct StreamedCpuAcc<'a> {
     direct_callees: Vec<MachineId>,
     callable_sites: Vec<(
         target_vocabulary::CallSiteOwner,
-        target_vocabulary::NativeCallTarget,
+        target_vocabulary::AbstractCallTarget,
     )>,
     edge_order: Vec<(bool, u32)>,
     footprint: LocalCpuFootprint,

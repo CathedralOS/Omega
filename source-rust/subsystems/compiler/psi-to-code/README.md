@@ -211,12 +211,12 @@ Use the XOR feedback fixture's `--profile baseline` to reproduce the first case.
 
 Stages 04–14 used to hash their in-memory plans with SHA-256 and hand the
 hashes on. Because both sides run in the same compile, these hashes only let
-the compiler check its own output, which default compilation does not do. Most
-have been removed: records share the plans they were built from through an
-`Arc`, and checks compare those plans (pointer first, then structure). A hash
-stays only where an explicit validator, a published artifact, a catalog or a
-foreign-package boundary reads it; the rows marked "kept for now" are the
-in-process digests still left.
+the compiler check its own output, which default compilation does not do. All
+12 in-process plan hashes have now been removed: records share the plans they
+were built from through an `Arc` (or weak handle), and checks compare those
+plans (pointer first, then structure). A hash stays only where an explicit
+validator, a published artifact, a catalog or a foreign-package boundary reads
+it.
 
 | Identity | Readers that matter | Decision |
 | --- | --- | --- |
@@ -232,7 +232,7 @@ in-process digests still left.
 | `RegisterHomeIdentity`, `PostAllocationOptimizationManifestIdentity`, `AllocatedCalleeSavedRequirementIdentity`, the allocation publication digest (07–13) | custody receipts; machine plan, preservation, frame demands, exit contract and `published-objects` root checks | deleted; the manifest, machine plan, preservation requirements and callee-save storage share `Arc<RegisterHomePlan>` and `Arc<PostAllocationOptimizationManifest>`, and checks compare them; records that already share the machine plan drop their own copies |
 | `NonAuthoritativeCalleeSaveStorageIdentity`, `TargetFrameProtocolEncodingIdentity` (09–13) | frame layout and frame-application roots; exit contract frame disposition | deleted; the frame layout shares the requirements and storage plans, the exit contract shares the protocol plan, and frame application is checked against the protocol its source carries |
 | `SelectedFormEncodingIdentity`, `WholeFunctionExitContractIdentity` (11–13) | layout, relaxation record, exit requirements and encoded-program context; the contract's own recheck | deleted; those records hold a weak `SelectedFormEncodingHandle` and checks compare it so ordinary placement still releases the encoding before object construction; the footprint interning bucket key stays as a storage key |
-| Physical-program digest (`PostAllocationMachineProgram::identity`, 08–13) | stage 09 call origins, installed handlers and body CPU facts; bound encoding subject | kept for now; it no longer hashes the preservation requirements or the allocation publication, which records share and compare |
+| Physical-program digest (`PostAllocationMachineProgram::identity`, 08–13) | stage 09 call origins, foreign-call plans, fault origins, installed handlers and body CPU facts; bound encoding subject | deleted; those records share a weak `PostAllocationMachinePlanHandle` (and `TargetFrameLayoutPlan`) and compare them directly, while installed fault premises carry no plan digest |
 | `X86BranchRelaxationIdentity`, `X86BranchRelaxationRevisionIdentity` (12–13) | requested relaxation replay | Stage 12 hashes the function rows and records attempts and actions only for an audit. Stage 13 checks the issued layout directly and records the relaxation policy in the exit contract. |
 | `OptimizationUnitIdentity` (04) | the unoptimized program record, custody, the post-allocation manifest, execution facts, fact keys | bind the Psi fingerprint, work schedule, entry, target, admitted scalar values, selected machines and boundaries, provider candidates, target geometry, sequence bounds, module attachment and accepted facts. Stage 02 lowers each selected body in Psi order. The seed API also accepts independently constructed functions. It hashes their complete operands once and retains the digest with the read-only graph, so attaching proof facts reuses the same function identity |
 | `MachineFunctionIdentity` | sort key in validator replay; program fingerprint plus placement, not a plan hash | keep |

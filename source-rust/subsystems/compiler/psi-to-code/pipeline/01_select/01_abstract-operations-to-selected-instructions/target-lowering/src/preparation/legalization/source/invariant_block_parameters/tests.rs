@@ -16,7 +16,7 @@ use semantic_vocabulary::{
 };
 use structural_storage::structural_type_catalog::StructuralTypeCatalog;
 use target_vocabulary::{
-    NativeCallOrigin, NativeCallTarget, TargetStructuralArgument, TargetStructuralParameter,
+    AbstractCallTarget, NativeCallOrigin, TargetStructuralArgument, TargetStructuralParameter,
     TerminalPsiProvenance,
 };
 use terminal_psi::{
@@ -259,7 +259,7 @@ fn make_structural_call(
             descriptor_origins: descriptor_origins.into(),
             access_bindings: std::sync::Arc::from([]),
             source: NativeCallOrigin::Authored,
-            target: NativeCallTarget::Machine(id::<MachineId>(99)),
+            target: AbstractCallTarget::Machine(id::<MachineId>(99)),
             call_plan,
             arguments: vec![LegalizedScalarArgument::Structural {
                 semantic: StructuralArgument {
@@ -2198,7 +2198,7 @@ fn rejects_scalar_candidates_in_static_interrupt_calls_external_completion_and_c
         descriptor_origins: std::sync::Arc::from([]),
         access_bindings: std::sync::Arc::from([]),
         source: NativeCallOrigin::Authored,
-        target: NativeCallTarget::Callable {
+        target: AbstractCallTarget::Callable {
             callee: callee_val,
             contract: id(1),
         },

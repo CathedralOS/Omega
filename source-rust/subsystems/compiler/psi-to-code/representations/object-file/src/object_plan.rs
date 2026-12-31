@@ -557,12 +557,12 @@ pub enum RelocationKind {
     X86_64Relative32,
 }
 
-impl From<machine_code::NormalizedForeignCallResolutionKind> for RelocationKind {
-    fn from(kind: machine_code::NormalizedForeignCallResolutionKind) -> Self {
-        use machine_code::NormalizedForeignCallResolutionKind;
+impl From<machine_code::SelectedFormNormalizedForeignCallFixupKind> for RelocationKind {
+    fn from(kind: machine_code::SelectedFormNormalizedForeignCallFixupKind) -> Self {
+        use machine_code::SelectedFormNormalizedForeignCallFixupKind;
         match kind {
-            NormalizedForeignCallResolutionKind::X86Relative32FromNextInstructionToNormalizedForeignImportV1 => RelocationKind::X86_64Relative32,
-            NormalizedForeignCallResolutionKind::Aarch64BranchLinkImmediate26FromInstructionToNormalizedForeignImportV1 => RelocationKind::Aarch64Branch26,
+            SelectedFormNormalizedForeignCallFixupKind::X86Relative32FromNextInstructionToNormalizedForeignImportV1 => RelocationKind::X86_64Relative32,
+            SelectedFormNormalizedForeignCallFixupKind::Aarch64BranchLinkImmediate26FromInstructionToNormalizedForeignImportV1 => RelocationKind::Aarch64Branch26,
         }
     }
 }

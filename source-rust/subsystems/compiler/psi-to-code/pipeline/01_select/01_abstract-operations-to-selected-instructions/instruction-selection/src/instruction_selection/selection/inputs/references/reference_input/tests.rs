@@ -839,7 +839,7 @@ fn read_product_checks_the_joined_reference_against_its_source_and_call_plan() {
         block_id, case_id, op, parameter_at, place, reference_type, sum_type, ty,
     };
     use target_vocabulary::{
-        CallSiteOwner, NativeCallOrigin, NativeCallTarget, TargetStructuralArgument,
+        AbstractCallTarget, CallSiteOwner, NativeCallOrigin, TargetStructuralArgument,
         TargetStructuralArgumentSource,
     };
     use terminal_psi::{StructuralPlaceDeclaration, TerminalIdentityTableBuilder};
@@ -942,7 +942,7 @@ fn read_product_checks_the_joined_reference_against_its_source_and_call_plan() {
         let call_plan = plan(argument.destination.shape);
         let call = LegalizedScalarCall {
             source: NativeCallOrigin::Authored,
-            target: NativeCallTarget::Machine(MachineId::new(3).unwrap()),
+            target: AbstractCallTarget::Machine(MachineId::new(3).unwrap()),
             call_plan,
             arguments: vec![LegalizedScalarArgument::Structural {
                 semantic: semantic.clone(),

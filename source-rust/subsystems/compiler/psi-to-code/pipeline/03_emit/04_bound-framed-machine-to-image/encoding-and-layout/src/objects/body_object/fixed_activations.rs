@@ -202,7 +202,7 @@ pub fn resolved_text<'a>(
             .any(|&index| &calls[index].binding == routine.binding())
             || !source
                 .installation_authority()
-                .matches_frame(routine.physical_identity(), routine.frame())
+                .matches_frame(&routine.frame().post_allocation_machine, routine.frame())
             || routine.bytes().is_empty()
             || routine.binding().fixed_activation_stack_bytes()
                 != Some(routine.caller_stack_bytes())

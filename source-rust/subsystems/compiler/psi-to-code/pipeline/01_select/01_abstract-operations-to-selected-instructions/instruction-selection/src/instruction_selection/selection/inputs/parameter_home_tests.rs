@@ -10,7 +10,7 @@ use target_lowering::test_support::{
     HOST, block_id, case_id, edge, machine, op, parameter_at, place, sum_type, ty,
 };
 use target_vocabulary::{
-    CallSiteOwner, NativeCallOrigin, NativeCallTarget, TargetStructuralArgument,
+    AbstractCallTarget, CallSiteOwner, NativeCallOrigin, TargetStructuralArgument,
     TargetStructuralArgumentSource, TargetStructuralParameter,
 };
 use terminal_psi::{
@@ -129,7 +129,7 @@ fn entry_and_dispatch_agree_on_which_parameter_uses_need_storage() {
         arguments,
         call_plan: call_plan.clone(),
         source: NativeCallOrigin::Authored,
-        target: NativeCallTarget::Machine(machine()),
+        target: AbstractCallTarget::Machine(machine()),
         result_placement: None,
         structural_result: None,
         claim_transfers: std::sync::Arc::from([]),

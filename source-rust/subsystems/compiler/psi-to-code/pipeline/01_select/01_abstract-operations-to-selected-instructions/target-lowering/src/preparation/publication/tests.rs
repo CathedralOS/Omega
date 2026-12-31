@@ -77,7 +77,7 @@ fn a_resealed_call_at_a_noncall_operation_is_not_a_source_invocation() {
     let mut functions = original.functions().to_vec();
     functions[0].call_targets.push((
         OperationId::new(1).unwrap(),
-        target_vocabulary::NativeCallTarget::Machine(source.entry),
+        target_vocabulary::AbstractCallTarget::Machine(source.entry),
     ));
     let forged = NativePublicationFacts::seal(functions, original.code_catalogs().clone()).unwrap();
     assert_ne!(forged.identity_bytes(), original.identity_bytes());
@@ -529,7 +529,7 @@ fn element_view_passed_to_non_escaping_callee_joins_literal_pool_despite_unrelat
     operations.push(Operation::CallStructural {
         psi_operation: OperationId::new(7).unwrap(),
         suspension_crossing: None,
-        callee: target_vocabulary::NativeCallTarget::Machine(helper),
+        callee: target_vocabulary::AbstractCallTarget::Machine(helper),
         opening: None,
         arguments: Vec::new(),
         structural_arguments: vec![terminal_psi::StructuralArgument::whole(
@@ -551,7 +551,7 @@ fn element_view_passed_to_non_escaping_callee_joins_literal_pool_despite_unrelat
     if let Operation::CallStructural { callee, .. } =
         &mut plan.functions[0].blocks[0].operations[call_index]
     {
-        *callee = target_vocabulary::NativeCallTarget::Machine(unrelated);
+        *callee = target_vocabulary::AbstractCallTarget::Machine(unrelated);
     }
     let facts = capture_source_publication(&plan).unwrap();
     verify_source_publication(&plan, &facts).unwrap();

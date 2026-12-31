@@ -17,14 +17,14 @@ use semantic_vocabulary::{
     BlockId, CallableContractId, EdgeId, MachineId, OperationId, ValueId, WorkScheduleIdentity,
 };
 use target::NativeTarget;
-use target_vocabulary::NativeCallTarget;
+use target_vocabulary::AbstractCallTarget;
 
 use super::{MachineEffectError, prepared_machine_effect_catalog};
 
 pub(crate) fn selected_call(
     environment: &ValidatedTargetRegisterEnvironment,
     target: NativeTarget,
-    callee: NativeCallTarget,
+    callee: AbstractCallTarget,
 ) -> SelectedProgram {
     let keys = environment.allocation_constraint_keys();
     let base = register_model::find_register_constraint(
@@ -197,8 +197,8 @@ fn changed(
     selected
 }
 
-fn indirect_targets() -> [NativeCallTarget; 1] {
-    [NativeCallTarget::Callable {
+fn indirect_targets() -> [AbstractCallTarget; 1] {
+    [AbstractCallTarget::Callable {
         callee: ValueId::new(1).unwrap(),
         contract: CallableContractId::new(1).unwrap(),
     }]
@@ -291,7 +291,7 @@ fn indirect_calls_retain_selector_and_pointer_effects() {
         let ordinary = selected_call(
             &environment,
             target,
-            NativeCallTarget::Machine(MachineId::new(2).unwrap()),
+            AbstractCallTarget::Machine(MachineId::new(2).unwrap()),
         );
         let effects = analyze(&ordinary, &environment).unwrap();
         let call = &effects.plan().functions[0].blocks[0].instructions[0];
@@ -368,7 +368,7 @@ fn indirect_calls_refuse_inexact_selector_receipt_and_register_effects() {
             });
             let wrong_receipt = changed(&selected, |function| {
                 std::sync::Arc::make_mut(&mut function.calls[0].call).target =
-                    NativeCallTarget::Machine(MachineId::new(2).unwrap());
+                    AbstractCallTarget::Machine(MachineId::new(2).unwrap());
             });
             let missing_effects = changed(&selected, |function| {
                 let call = &mut function.blocks[0].instructions[0];

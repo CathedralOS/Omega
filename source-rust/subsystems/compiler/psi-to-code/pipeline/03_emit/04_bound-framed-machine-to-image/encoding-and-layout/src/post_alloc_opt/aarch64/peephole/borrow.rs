@@ -12,8 +12,8 @@ use calling_conventions::{
     IndirectPointerLocation, MachineRegister::Aarch64X, ValueClass, ValueLocation,
 };
 use machine_code::{
-    FunctionFragment, FunctionFragmentBranchEvidence as Branch,
-    FunctionFragmentControlProvenance as Control,
+    FunctionFragment, FunctionFragmentControlProvenance as Control,
+    ResolvedBranchEvidence as Branch,
 };
 use selected_instructions::SelectedProgramContracts;
 
@@ -912,8 +912,8 @@ mod tests {
     fn diamond_rejects_self_loop_taken_arm_and_accepts_distinct_join() {
         use crate::post_alloc_opt::tests::make_row;
         use machine_code::{
-            FunctionFragmentBlockSpan, FunctionFragmentConditionalBranchEvidence,
-            FunctionFragmentConditionalBranchPredicate, ResolvedJumpEvidence,
+            FunctionFragmentBlockSpan, ResolvedConditionalBranchEvidence,
+            ResolvedConditionalBranchPredicate, ResolvedJumpEvidence,
         };
         use selected_instructions::{MachineEncodedEffects, SelectedBlockId};
         use semantic_vocabulary::{EdgeId, MachineId};
@@ -953,21 +953,19 @@ mod tests {
                     decoded_effects: std::sync::Arc::new(empty_effects()),
                 }))
             };
-            let cond = Some(Branch::Conditional(
-                FunctionFragmentConditionalBranchEvidence {
-                    predicate: FunctionFragmentConditionalBranchPredicate::ZeroV1,
-                    source_block: SelectedBlockId(1),
-                    when_taken_edge: None,
-                    when_taken_block: SelectedBlockId(3),
-                    when_taken_offset: 0,
-                    when_fallthrough_edge: None,
-                    when_fallthrough_block: SelectedBlockId(2),
-                    when_fallthrough_offset: 0,
-                    byte_displacement: 0,
-                    decoded_register_reads: std::sync::Arc::from([]),
-                    decoded_effects: std::sync::Arc::new(empty_effects()),
-                },
-            ));
+            let cond = Some(Branch::Conditional(ResolvedConditionalBranchEvidence {
+                predicate: ResolvedConditionalBranchPredicate::ZeroV1,
+                source_block: SelectedBlockId(1),
+                when_taken_edge: None,
+                when_taken_block: SelectedBlockId(3),
+                when_taken_offset: 0,
+                when_fallthrough_edge: None,
+                when_fallthrough_block: SelectedBlockId(2),
+                when_fallthrough_offset: 0,
+                byte_displacement: 0,
+                decoded_register_reads: std::sync::Arc::from([]),
+                decoded_effects: std::sync::Arc::new(empty_effects()),
+            }));
 
             let blocks = vec![
                 FunctionFragmentBlockSpan {

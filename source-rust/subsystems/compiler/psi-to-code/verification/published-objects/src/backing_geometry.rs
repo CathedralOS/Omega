@@ -1451,7 +1451,7 @@ pub(crate) fn record_selected_formation_calls(
         for operation in function.graph.operations() {
             let target_operations::TargetUnitOperation::Call {
                 psi_operation,
-                target: target_operations::NativeCallTarget::Machine(callee),
+                target: target_operations::AbstractCallTarget::Machine(callee),
                 scalar_arguments: targeted_scalars,
                 ..
             } = operation

@@ -62,7 +62,7 @@ pub(crate) fn elide_adjacent_tail(
         || block.byte_count < 4
         || fragment.bytes.len() as u64 != fragment.byte_count
         || fixup.kind
-            != FunctionFragmentInternalMachineFixupKind::Aarch64BranchImmediate26FromInstructionToInternalMachineV1
+            != SelectedFormInternalMachineFixupKind::Aarch64BranchImmediate26FromInstructionToInternalMachineV1
         || fixup.callee != callee
         || fixup.state != FunctionFragmentInternalMachineFixupState::UnresolvedZeroFieldV1
         || fixup.patch_byte_width != 4

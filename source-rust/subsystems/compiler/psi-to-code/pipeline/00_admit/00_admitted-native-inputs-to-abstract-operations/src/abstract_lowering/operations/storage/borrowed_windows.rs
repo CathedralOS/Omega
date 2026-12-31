@@ -1,8 +1,6 @@
 // Support module in `operations::storage` that lowers `MoveStructuralField` and `StoreStructuralField` borrowed-window operations and resolves structural place signatures.
 
-use abstract_operations::{
-    AbstractOperation, StructuralScalarStoreDestination, StructuralWindowRoot,
-};
+use abstract_operations::{AbstractOperation, StructuralScalarStoreDestination};
 use semantic_vocabulary::{PlaceId, StructuralFieldId, StructuralPlaceKind, StructuralTypeId};
 use terminal_psi::{
     Operation, OperationKind, OperationResult, StructuralAccess, StructuralArgument,
@@ -269,7 +267,7 @@ fn borrowed_window_root(
     value_types: &crate::abstract_lowering::operations::ValueTypeTable,
     place: PlaceId,
     required_access: StructuralAccess,
-) -> Option<StructuralWindowRoot> {
+) -> Option<StructuralScalarStoreDestination> {
     let parameter_candidate = exact_parameter_ref(machine, place)
         .map(|parameter| (true, parameter))
         .or_else(|| block_parameter(machine, place).map(|parameter| (false, parameter)));
@@ -289,7 +287,9 @@ fn borrowed_window_root(
                     .iter()
                     .any(|claim| claim.input.root == place)))
     {
-        return Some(StructuralWindowRoot::Parameter(parameter.clone()));
+        return Some(StructuralScalarStoreDestination::Parameter(
+            parameter.clone(),
+        ));
     }
     if let Some((block, parameter)) =
         super::primitive_storage::owned_state_storage_parameter(machine, place)
@@ -299,7 +299,7 @@ fn borrowed_window_root(
             .iter()
             .any(|claim| claim.input.root == place)
     {
-        return Some(StructuralWindowRoot::OwnedBlockParameter {
+        return Some(StructuralScalarStoreDestination::OwnedBlockParameter {
             block,
             parameter: parameter.clone(),
         });
@@ -309,11 +309,11 @@ fn borrowed_window_root(
     else {
         return None;
     };
-    Some(StructuralWindowRoot::OwnedResult { producer, result })
+    Some(StructuralScalarStoreDestination::OwnedResult { producer, result })
 }
 
 fn root_window_loan(
-    root: &StructuralWindowRoot,
+    root: &StructuralScalarStoreDestination,
     path: &[StructuralPathSegment],
     field: Option<StructuralFieldId>,
 ) -> bool {
@@ -324,7 +324,7 @@ fn root_window_loan(
 
 fn declared_window_projection(
     type_index: &terminal_semantics::descriptor_lifetimes::StructuralTypeIndex<'_>,
-    root: &StructuralWindowRoot,
+    root: &StructuralScalarStoreDestination,
     path: &[StructuralPathSegment],
     field: Option<StructuralFieldId>,
     required_access: StructuralAccess,
@@ -348,7 +348,7 @@ fn declared_window_projection(
             return None;
         };
         if !required_access.admits_referent(access)
-            || matches!(root, StructuralWindowRoot::OwnedResult { result, .. } if !result.qualification_establishments.is_empty())
+            || matches!(root, StructuralScalarStoreDestination::OwnedResult { result, .. } if !result.qualification_establishments.is_empty())
         {
             return None;
         }

@@ -399,7 +399,7 @@ mod tests {
         BlockId, CallableContractId, ClosedIntegerType, ClosedScalarType, EdgeId, IntegerSign,
         IntegerValue, MachineId, OperationId, ValueId,
     };
-    use target_vocabulary::{CallSiteOwner, NativeCallOrigin, NativeCallTarget};
+    use target_vocabulary::{AbstractCallTarget, CallSiteOwner, NativeCallOrigin};
 
     #[test]
     fn demand_marks_each_value_once_across_dense_and_sparse_cycles() {
@@ -452,7 +452,7 @@ mod tests {
         }
     }
 
-    fn mk_call(target: NativeCallTarget, argument: Option<ValueId>) -> LegalizedScalarCall {
+    fn mk_call(target: AbstractCallTarget, argument: Option<ValueId>) -> LegalizedScalarCall {
         let shape = calling_conventions::ValueShape::for_closed_scalar(u64_ty()).unwrap();
         let call_plan = evaluate_call_plan(
             CallingPolicy::Aapcs64,
@@ -531,7 +531,7 @@ mod tests {
             LegalizedScalarTerminator::InvokeNoNormal {
                 psi_edge: EdgeId::new(1).unwrap(),
                 call: std::sync::Arc::new(mk_call(
-                    NativeCallTarget::Callable {
+                    AbstractCallTarget::Callable {
                         callee: selector_val,
                         contract: CallableContractId::new(1).unwrap(),
                     },
@@ -587,7 +587,7 @@ mod tests {
                         action_ordinal: 0,
                     },
                     mk_call(
-                        NativeCallTarget::Callable {
+                        AbstractCallTarget::Callable {
                             callee: cleanup_selector,
                             contract: CallableContractId::new(2).unwrap(),
                         },

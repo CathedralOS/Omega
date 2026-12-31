@@ -16,7 +16,6 @@ pub struct EncodedSplitSwitchStub {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EncodedFixedActivationCall<Origin> {
-    physical_identity: [u8; 32],
     frame: std::sync::Arc<crate::TargetFrameLayoutPlan>,
     binding: NormalizedForeignCallBinding,
     bytes: Vec<u8>,
@@ -30,7 +29,6 @@ pub struct EncodedFixedActivationCall<Origin> {
 impl<Origin> EncodedFixedActivationCall<Origin> {
     pub fn from_encoder(
         _origin: Origin,
-        physical_identity: [u8; 32],
         frame: std::sync::Arc<crate::TargetFrameLayoutPlan>,
         binding: NormalizedForeignCallBinding,
         bytes: Vec<u8>,
@@ -39,7 +37,6 @@ impl<Origin> EncodedFixedActivationCall<Origin> {
         caller_stack_bytes: u64,
     ) -> Self {
         Self {
-            physical_identity,
             frame,
             binding,
             bytes,
@@ -48,9 +45,6 @@ impl<Origin> EncodedFixedActivationCall<Origin> {
             caller_stack_bytes,
             origin: std::marker::PhantomData,
         }
-    }
-    pub fn physical_identity(&self) -> [u8; 32] {
-        self.physical_identity
     }
     pub fn frame(&self) -> &std::sync::Arc<crate::TargetFrameLayoutPlan> {
         &self.frame

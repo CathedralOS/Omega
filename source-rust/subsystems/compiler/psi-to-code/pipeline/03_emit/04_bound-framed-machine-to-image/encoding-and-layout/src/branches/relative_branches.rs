@@ -1,8 +1,8 @@
 // We verify every placed relative branch in a framed function against its
 // admitted instruction template and decode its target directly from the final bytes.
 use machine_code::{
-    FunctionFragmentBranchEvidence, FunctionFragmentConditionalBranchPredicate,
-    FunctionFragmentEmissionPlan, FunctionFragmentInstructionSpan,
+    FunctionFragmentEmissionPlan, FunctionFragmentInstructionSpan, ResolvedBranchEvidence,
+    ResolvedConditionalBranchPredicate,
 };
 use selected_instructions::{MachineAlternativeFamily, SelectedBlockId, SelectedInstructionId};
 use semantic_vocabulary::MachineId;
@@ -17,7 +17,7 @@ pub(super) struct FunctionFrameBranchOrigins {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct FrameBranchOrigin {
     pub(super) instruction: SelectedInstructionId,
-    pub(super) branch: FunctionFragmentBranchEvidence,
+    pub(super) branch: ResolvedBranchEvidence,
     pub(super) elided: bool, // True when the branch emitted zero bytes (x86-64 fallthrough jump or AArch64 fallthrough guard).
 }
 
@@ -320,8 +320,8 @@ fn validate_rows<'a, 'bytes>(
         let branch = candidate.branch.as_deref().ok_or(Error::ArtifactMismatch)?;
         let inside = |offset| offset < current.byte_count;
         let targets_inside = match branch {
-            FunctionFragmentBranchEvidence::Jump(row) => inside(row.target_offset),
-            FunctionFragmentBranchEvidence::Conditional(row) => {
+            ResolvedBranchEvidence::Jump(row) => inside(row.target_offset),
+            ResolvedBranchEvidence::Conditional(row) => {
                 inside(row.when_taken_offset) && inside(row.when_fallthrough_offset)
             }
         };
@@ -347,44 +347,44 @@ fn validate_rows<'a, 'bytes>(
 }
 
 const fn conditional_branch_family(
-    predicate: FunctionFragmentConditionalBranchPredicate,
+    predicate: ResolvedConditionalBranchPredicate,
 ) -> MachineAlternativeFamily {
     match predicate {
-        FunctionFragmentConditionalBranchPredicate::NonZeroV1 => {
+        ResolvedConditionalBranchPredicate::NonZeroV1 => {
             MachineAlternativeFamily::ConditionalBranchNonZero
         }
-        FunctionFragmentConditionalBranchPredicate::ZeroV1 => {
+        ResolvedConditionalBranchPredicate::ZeroV1 => {
             MachineAlternativeFamily::ConditionalBranchZero
         }
-        FunctionFragmentConditionalBranchPredicate::BranchIfNonZeroI64V1 => {
+        ResolvedConditionalBranchPredicate::BranchIfNonZeroI64V1 => {
             MachineAlternativeFamily::BranchIfNonZeroI64
         }
-        FunctionFragmentConditionalBranchPredicate::BranchIfZeroI64V1 => {
+        ResolvedConditionalBranchPredicate::BranchIfZeroI64V1 => {
             MachineAlternativeFamily::BranchIfZeroI64
         }
-        FunctionFragmentConditionalBranchPredicate::U64LessThanV1 => {
+        ResolvedConditionalBranchPredicate::U64LessThanV1 => {
             MachineAlternativeFamily::ConditionalBranchU64LessThan
         }
-        FunctionFragmentConditionalBranchPredicate::I64LessThanV1 => {
+        ResolvedConditionalBranchPredicate::I64LessThanV1 => {
             MachineAlternativeFamily::ConditionalBranchI64LessThan
         }
-        FunctionFragmentConditionalBranchPredicate::U64GreaterOrEqualV1 => {
+        ResolvedConditionalBranchPredicate::U64GreaterOrEqualV1 => {
             MachineAlternativeFamily::ConditionalBranchU64GreaterOrEqual
         }
-        FunctionFragmentConditionalBranchPredicate::I64GreaterOrEqualV1 => {
+        ResolvedConditionalBranchPredicate::I64GreaterOrEqualV1 => {
             MachineAlternativeFamily::ConditionalBranchI64GreaterOrEqual
         }
-        FunctionFragmentConditionalBranchPredicate::U64LessOrEqualV1 => {
+        ResolvedConditionalBranchPredicate::U64LessOrEqualV1 => {
             MachineAlternativeFamily::ConditionalBranchU64LessOrEqual
         }
-        FunctionFragmentConditionalBranchPredicate::U64GreaterThanV1 => {
+        ResolvedConditionalBranchPredicate::U64GreaterThanV1 => {
             MachineAlternativeFamily::ConditionalBranchU64GreaterThan
         }
     }
 }
 
 pub(super) fn validate_branch_row(
-    source_branch: &FunctionFragmentBranchEvidence,
+    source_branch: &ResolvedBranchEvidence,
     source_elided: bool,
     candidate: &FunctionFragmentInstructionSpan,
     bytes: &[u8],
@@ -392,7 +392,7 @@ pub(super) fn validate_branch_row(
     controls: &crate::pgo_layout::ResolvedControls<'_>,
     block_offset: impl Fn(SelectedBlockId) -> Option<u64>,
 ) -> Result<(), RelativeBranchError> {
-    use FunctionFragmentBranchEvidence as Branch;
+    use ResolvedBranchEvidence as Branch;
     let Some(branch) = candidate.branch.as_deref() else {
         return Err(RelativeBranchError::ArtifactMismatch);
     };

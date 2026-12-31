@@ -3,13 +3,13 @@
 
 use super::*;
 use machine_code::PlacedImageAddress;
-use post_allocation_machine::PhysicalFunction;
 use register_model::RegisterOperandAccess;
 use selected_instructions::{
-    SelectedBlockId, SelectedImageAddressReference, SelectedInstructionId, SelectedInstructionKind,
+    SelectedBlockId, SelectedFunction, SelectedImageAddressReference, SelectedInstructionId,
+    SelectedInstructionKind,
 };
 use semantic_vocabulary::{MachineId, OperationId, ScalarType};
-fn current(functions: &[PhysicalFunction]) -> Result<CurrentImageSelections, &'static str> {
+fn current(functions: &[SelectedFunction]) -> Result<CurrentImageSelections, &'static str> {
     frame_planning::test_support::capture_image_origins(functions).map(CurrentImageSelections)
 }
 use selected_instructions::{
@@ -21,7 +21,7 @@ use semantic_vocabulary::{BlockId, CallableContractId, EdgeId, MachineDescriptor
 use std::sync::Arc;
 
 // These are instruction-column fixtures, not executable admission inputs.
-fn fixture() -> (PhysicalFunction, PlacedImageAddress, ScalarType) {
+fn fixture() -> (SelectedFunction, PlacedImageAddress, ScalarType) {
     let machine = MachineId::new(1).unwrap();
     let operation = OperationId::new(1).unwrap();
     let result = ScalarType::Callable(CallableContractId::new(1).unwrap());
@@ -33,7 +33,7 @@ fn fixture() -> (PhysicalFunction, PlacedImageAddress, ScalarType) {
     let class = register_model::RegisterClassId(0);
     let mut payloads = selected_instructions::SelectedPayloads::default();
     let handle = payloads.push_image(reference);
-    let function = PhysicalFunction {
+    let function = SelectedFunction {
         contracts: Arc::new(SelectedFunctionContracts {
             payloads,
             structural_block_parameters: Vec::new(),

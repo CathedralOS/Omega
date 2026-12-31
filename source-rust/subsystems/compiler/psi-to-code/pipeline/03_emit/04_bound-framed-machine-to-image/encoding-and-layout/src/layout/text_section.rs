@@ -335,7 +335,7 @@ mod tests {
         text.functions[0].byte_count = 10;
         text.unresolved_normalized_foreign_calls = vec![
             machine_code::PlacedNormalizedForeignCallResolution {
-                kind: machine_code::NormalizedForeignCallResolutionKind::X86Relative32FromNextInstructionToNormalizedForeignImportV1,
+                kind: machine_code::SelectedFormNormalizedForeignCallFixupKind::X86Relative32FromNextInstructionToNormalizedForeignImportV1,
                 state: machine_code::NormalizedForeignCallResolutionState::UnresolvedImportFieldV1,
                 caller: machine,
                 block: selected_instructions::SelectedBlockId(0),
@@ -359,7 +359,7 @@ mod tests {
                 callback_materializations: Vec::new(),
             },
             machine_code::PlacedNormalizedForeignCallResolution {
-                kind: machine_code::NormalizedForeignCallResolutionKind::X86Relative32FromNextInstructionToNormalizedForeignImportV1,
+                kind: machine_code::SelectedFormNormalizedForeignCallFixupKind::X86Relative32FromNextInstructionToNormalizedForeignImportV1,
                 state: machine_code::NormalizedForeignCallResolutionState::UnresolvedImportFieldV1,
                 caller: machine,
                 block: selected_instructions::SelectedBlockId(0),
@@ -441,7 +441,7 @@ mod tests {
         base.functions[0].byte_count = 15;
         base.unresolved_normalized_foreign_calls = vec![
             machine_code::PlacedNormalizedForeignCallResolution {
-                kind: machine_code::NormalizedForeignCallResolutionKind::X86Relative32FromNextInstructionToNormalizedForeignImportV1,
+                kind: machine_code::SelectedFormNormalizedForeignCallFixupKind::X86Relative32FromNextInstructionToNormalizedForeignImportV1,
                 state: machine_code::NormalizedForeignCallResolutionState::UnresolvedImportFieldV1,
                 caller: machine,
                 block: selected_instructions::SelectedBlockId(0),
@@ -465,7 +465,7 @@ mod tests {
                 callback_materializations: Vec::new(),
             },
             machine_code::PlacedNormalizedForeignCallResolution {
-                kind: machine_code::NormalizedForeignCallResolutionKind::X86Relative32FromNextInstructionToNormalizedForeignImportV1,
+                kind: machine_code::SelectedFormNormalizedForeignCallFixupKind::X86Relative32FromNextInstructionToNormalizedForeignImportV1,
                 state: machine_code::NormalizedForeignCallResolutionState::UnresolvedFixedActivationFieldV1,
                 caller: machine,
                 block: selected_instructions::SelectedBlockId(0),

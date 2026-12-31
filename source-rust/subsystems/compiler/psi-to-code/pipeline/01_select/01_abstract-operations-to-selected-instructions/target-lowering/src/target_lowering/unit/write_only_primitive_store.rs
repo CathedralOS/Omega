@@ -10,7 +10,7 @@ use abstract_operations::AbstractOperation;
 use semantic_vocabulary::IeeeFloatValue;
 use semantic_vocabulary::{OperationId, PlaceId, ScalarType, ValueId};
 use target_operations::TargetStructuralArgumentSource;
-use target_operations::TargetUnitWriteOnlyPrimitiveStoreSource;
+use target_operations::TargetUnitScalarArgumentSource;
 use target_operations::{
     TargetStructuralParameter, TargetUnitOperation, TargetUnitScalarHomeRequirement,
 };
@@ -171,7 +171,7 @@ pub(crate) fn lower_write_only_primitive_store(
         if block_value.value != value.value || block_value.scalar_type != value.scalar_type {
             return Err(invalid());
         }
-        TargetUnitWriteOnlyPrimitiveStoreSource::BlockParameter(block_value)
+        TargetUnitScalarArgumentSource::BlockParameter(block_value)
     } else {
         match value.scalar_type {
             ScalarType::Integer(integer_type) => {
@@ -185,7 +185,7 @@ pub(crate) fn lower_write_only_primitive_store(
                     KnownUnitInteger::Parameter {
                         parameter_index,
                         scalar_type,
-                    } => TargetUnitWriteOnlyPrimitiveStoreSource::Parameter {
+                    } => TargetUnitScalarArgumentSource::Parameter {
                         parameter_index,
                         source_value: value.value,
                         scalar_type: ScalarType::Integer(scalar_type),
@@ -194,15 +194,13 @@ pub(crate) fn lower_write_only_primitive_store(
                         defining_operation,
                         scalar_type,
                         value: immediate,
-                    } => TargetUnitWriteOnlyPrimitiveStoreSource::IntegerImmediate {
+                    } => TargetUnitScalarArgumentSource::IntegerImmediate {
                         defining_operation,
                         source_value: value.value,
                         scalar_type,
                         value: immediate,
                     },
-                    KnownUnitInteger::Home(home) => {
-                        TargetUnitWriteOnlyPrimitiveStoreSource::Home(home)
-                    }
+                    KnownUnitInteger::Home(home) => TargetUnitScalarArgumentSource::Home(home),
                     KnownUnitInteger::BlockParameter {
                         block,
                         value: source_value,
@@ -211,7 +209,7 @@ pub(crate) fn lower_write_only_primitive_store(
                         if source_value != value.value {
                             return Err(invalid());
                         }
-                        TargetUnitWriteOnlyPrimitiveStoreSource::BlockParameter(
+                        TargetUnitScalarArgumentSource::BlockParameter(
                             target_operations::TargetScalarBlockValue {
                                 block,
                                 value: source_value,
@@ -233,7 +231,7 @@ pub(crate) fn lower_write_only_primitive_store(
                             parameter.value == value.value && parameter.scalar_type == scalar_type
                         })
                 {
-                    TargetUnitWriteOnlyPrimitiveStoreSource::Parameter {
+                    TargetUnitScalarArgumentSource::Parameter {
                         parameter_index: u32::try_from(parameter_index).map_err(|_| invalid())?,
                         source_value: value.value,
                         scalar_type,
@@ -246,7 +244,7 @@ pub(crate) fn lower_write_only_primitive_store(
                     {
                         return Err(invalid());
                     }
-                    TargetUnitWriteOnlyPrimitiveStoreSource::Home(*home)
+                    TargetUnitScalarArgumentSource::Home(*home)
                 } else {
                     match scalar_type {
                         ScalarType::BooleanBits(_) => {
@@ -257,7 +255,7 @@ pub(crate) fn lower_write_only_primitive_store(
                             if declared != scalar_type {
                                 return Err(invalid());
                             }
-                            TargetUnitWriteOnlyPrimitiveStoreSource::BooleanImmediate {
+                            TargetUnitScalarArgumentSource::BooleanImmediate {
                                 scalar_type,
                                 defining_operation,
                                 source_value: value.value,
@@ -272,7 +270,7 @@ pub(crate) fn lower_write_only_primitive_store(
                             if immediate.format() != format {
                                 return Err(invalid());
                             }
-                            TargetUnitWriteOnlyPrimitiveStoreSource::IeeeFloatImmediate {
+                            TargetUnitScalarArgumentSource::IeeeFloatImmediate {
                                 defining_operation,
                                 source_value: value.value,
                                 value: immediate,

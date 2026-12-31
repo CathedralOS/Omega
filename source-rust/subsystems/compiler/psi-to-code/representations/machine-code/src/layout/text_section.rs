@@ -128,8 +128,6 @@ pub struct PlacedInternalMachineCallResolution {
     pub displacement: i32,
 }
 
-pub type NormalizedForeignCallResolutionKind = crate::SelectedFormNormalizedForeignCallFixupKind;
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NormalizedForeignCallResolutionState {
     UnresolvedFixedActivationFieldV1,
@@ -161,7 +159,7 @@ pub struct PlacedCallbackAddressMaterialization {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlacedNormalizedForeignCallResolution {
-    pub kind: NormalizedForeignCallResolutionKind,
+    pub kind: crate::SelectedFormNormalizedForeignCallFixupKind,
     pub state: NormalizedForeignCallResolutionState,
     pub caller: MachineId,
     pub block: SelectedBlockId,

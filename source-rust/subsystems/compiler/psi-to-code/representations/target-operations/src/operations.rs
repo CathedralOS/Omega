@@ -4,9 +4,8 @@
 use crate::{
     BoundaryByteSequenceArgument, BoundaryExecutionBinding, BoundaryRealization,
     BoundaryScalarArgument, ExternalExecutionBinding, NormalizedForeignCallBinding,
-    NormalizedForeignScalarArgument, TargetBoundaryResult, TargetStructuralArgument,
-    TargetStructuralHomeRequirement, TargetUnitScalarArgumentSource, TargetUnitScalarCallArgument,
-    TargetUnitScalarHomeRequirement, TargetUnitWriteOnlyPrimitiveStoreSource,
+    TargetBoundaryResult, TargetStructuralArgument, TargetStructuralHomeRequirement,
+    TargetUnitScalarArgumentSource, TargetUnitScalarCallArgument, TargetUnitScalarHomeRequirement,
 };
 use crate::{
     NativeCallOrigin, TargetFloatResultPolicy, TargetInstallationCall, TargetStructuralRuntimeIndex,
@@ -267,7 +266,7 @@ pub enum TargetUnitOperation {
     StoreStructuralField {
         streaming: bool,
         psi_operation: OperationId,
-        destination: operation_operands::structural_stores::StructuralWindowRoot,
+        destination: operation_operands::structural_stores::StructuralScalarStoreDestination,
         path: std::sync::Arc<[StructuralPathSegment]>,
         field: Option<StructuralFieldId>,
         value: PlaceId,
@@ -392,7 +391,7 @@ pub enum TargetUnitOperation {
         path: std::sync::Arc<[StructuralPathSegment]>,
         destination_type: StructuralTypeDeclaration,
         destination_storage: crate::TargetStructuralArgumentSource,
-        source: TargetUnitWriteOnlyPrimitiveStoreSource,
+        source: TargetUnitScalarArgumentSource,
         /// Offset of the leaf in the backing reached by the path.
         byte_offset: u32,
         byte_size: u32,
@@ -495,7 +494,7 @@ pub enum TargetUnitOperation {
         origin: NativeCallOrigin,
         psi_operation: OperationId,
         suspension_crossing: Option<semantic_vocabulary::SuspensionCrossingId>,
-        target: crate::NativeCallTarget,
+        target: crate::AbstractCallTarget,
         call_plan: CallPlan,
         result: crate::TargetCallResult,
         scalar_arguments: std::sync::Arc<[TargetUnitScalarCallArgument]>,
@@ -570,7 +569,7 @@ pub enum TargetUnitOperation {
         boundary: BoundaryMachineId,
         provider_execution: ExternalExecutionBinding,
         binding: std::sync::Arc<NormalizedForeignCallBinding>,
-        scalar_arguments: std::sync::Arc<[NormalizedForeignScalarArgument]>,
+        scalar_arguments: std::sync::Arc<[TargetUnitScalarCallArgument]>,
         structural_arguments: std::sync::Arc<[TargetStructuralArgument]>,
         result: TargetBoundaryResult,
         descriptor_input: Option<crate::DescriptorInputGuard>,

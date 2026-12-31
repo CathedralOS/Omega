@@ -1189,7 +1189,7 @@ mod tests {
                 descriptor_origins: std::sync::Arc::from([]),
                 access_bindings: std::sync::Arc::from([]),
                 source: legalized_operations::NativeCallOrigin::Authored,
-                target: target_operations::NativeCallTarget::Machine(MachineId::new(9).unwrap()),
+                target: target_operations::AbstractCallTarget::Machine(MachineId::new(9).unwrap()),
                 call_plan: calling_conventions::evaluate_call_plan(
                     CallingPolicy::MicrosoftX64,
                     &CallSignature {

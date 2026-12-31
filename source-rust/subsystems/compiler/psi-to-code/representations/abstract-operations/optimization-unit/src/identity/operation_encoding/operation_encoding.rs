@@ -172,9 +172,10 @@ field!(
     terminal_psi::control_flow::ByteSequenceOperand,
     |bytes, value| encode_byte_sequence_operand(bytes, value)
 );
-field!(abstract_operations::StructuralWindowRoot, |bytes, value| {
-    encode_window_root(bytes, value)
-});
+field!(
+    abstract_operations::StructuralScalarStoreDestination,
+    |bytes, value| encode_window_root(bytes, value)
+);
 field!(terminal_psi::RecordFieldInitializer, |bytes, value| {
     encode_record_initializer(bytes, value)
 });

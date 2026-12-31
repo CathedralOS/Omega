@@ -40,10 +40,8 @@ impl InstalledInterruptStackRequirement {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct InstalledBodyFaultPremises {
-    pub physical_program_identity: [u8; 32],
-}
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InstalledBodyFaultPremises;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InstalledArrivalStackDemand {

@@ -273,7 +273,6 @@ pub fn program_context(
         preservation: program.preservation.clone(),
         publication: Arc::clone(&program.publication),
         phase: program.phase,
-        identity: program.identity,
         checked_encoding,
     }
 }
