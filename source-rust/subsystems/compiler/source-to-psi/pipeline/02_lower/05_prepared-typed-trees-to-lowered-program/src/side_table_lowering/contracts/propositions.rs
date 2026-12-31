@@ -169,7 +169,7 @@ pub(super) fn lower_proposition(
                 context
                     .resolved
                     .expression_symbol(context.dense_index, expression_handle),
-            ) {
+            )? {
                 return Ok(prop);
             }
             Err(
@@ -232,6 +232,23 @@ pub(super) fn lower_proposition(
             }
             if let Some(prop) = try_lower_identity_call(context, scope, expression_handle, &call)? {
                 return Ok(prop);
+            }
+            if intrinsic_expression(context, expression_handle) == Some(IntrinsicDeclaration::Old) {
+                if !scope.at_completion {
+                    let mut error =
+                        Unserved::Expression("old(...) is only allowed in ensures clauses")
+                            .at_machine(scope.machine_id);
+                    error.source_span = Some(call.target.source_span());
+                    return Err(error);
+                }
+                let arguments = context
+                    .syntax
+                    .expressions
+                    .expression_handles(call.arguments);
+                if let [inner] = arguments {
+                    let old_scope = scope.with_place_version(ContentPlaceVersion::Entry);
+                    return lower_proposition(context, &old_scope, *inner);
+                }
             }
             if is_mere_call(context, expression_handle, &call) {
                 let arguments = context
@@ -1807,8 +1824,11 @@ pub(super) fn lower_scalar_term(
                             .at_machine(scope.machine_id)
                     })?;
                 Ok((cast_term, ScalarType::Integer(target_int)))
-            } else {
+            } else if operand_ty == target_scalar {
                 Ok((operand, target_scalar))
+            } else {
+                Err(Unserved::Expression("unsupported cast in contract clause")
+                    .at_machine(scope.machine_id))
             }
         }
         ExpressionNode::Call(call) => {
@@ -1866,6 +1886,13 @@ pub(super) fn lower_scalar_term(
                 ));
             }
             if intrinsic_expression(context, expr_handle) == Some(IntrinsicDeclaration::Old) {
+                if !scope.at_completion {
+                    let mut error =
+                        Unserved::Expression("old(...) is only allowed in ensures clauses")
+                            .at_machine(scope.machine_id);
+                    error.source_span = Some(call.target.source_span());
+                    return Err(error);
+                }
                 let args = context
                     .syntax
                     .expressions

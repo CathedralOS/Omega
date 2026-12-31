@@ -1761,9 +1761,13 @@ pub(super) fn lower_membership_fact_into(
     let symbol = domain_members
         .last()
         .and_then(|member| context.proof_symbol(member.source_span()));
-    if let Some(prop) =
-        try_lower_structural_case_membership(context, scope, membership.value, &domain_name, symbol)
-    {
+    if let Some(prop) = try_lower_structural_case_membership(
+        context,
+        scope,
+        membership.value,
+        &domain_name,
+        symbol,
+    )? {
         out.push(prop);
         return Ok(());
     }
@@ -1780,24 +1784,74 @@ pub(super) fn lower_membership_fact_into(
     )
 }
 
+fn expression_uses_old_place(
+    context: &SideTableContext<'_>,
+    expression_handle: ExpressionHandle,
+) -> bool {
+    match context.syntax.expressions.expression(expression_handle) {
+        ExpressionNode::Call(_)
+            if intrinsic_expression(context, expression_handle)
+                == Some(IntrinsicDeclaration::Old) =>
+        {
+            true
+        }
+        ExpressionNode::Member(inner_handle) => {
+            let inner = context.syntax.expressions.member(*inner_handle);
+            expression_uses_old_place(context, inner.receiver)
+        }
+        ExpressionNode::Indexed(indexed) => expression_uses_old_place(context, indexed.collection),
+        ExpressionNode::Borrow(borrow) => expression_uses_old_place(context, borrow.target),
+        ExpressionNode::Unary(unary) if unary.operator == UnaryOperator::Dereference => {
+            expression_uses_old_place(context, unary.operand)
+        }
+        ExpressionNode::SavedSubject(saved) => {
+            let subject_expression = context
+                .syntax
+                .expressions
+                .match_subject(saved.capture)
+                .subject;
+            expression_uses_old_place(context, subject_expression)
+        }
+        _ => false,
+    }
+}
+
 pub(super) fn try_lower_structural_case_membership(
     context: &SideTableContext<'_>,
     scope: &ClauseScope<'_>,
     value_expression: ExpressionHandle,
     case_name: &str,
     symbol: Option<symbol_resolved_trees::side_table::SymbolId>,
-) -> Option<Proposition> {
-    let (root_place, path, record_id) = resolve_structural_place(context, scope, value_expression)?;
-    let case_index = context.case_index(record_id, symbol, case_name)?;
-    let record = context.records.get(record_id)?;
-    let StorageShape::Sum(cases) = &record.shape else {
-        return None;
+) -> Checked<Option<Proposition>> {
+    let Some((root_place, path, record_id)) =
+        resolve_structural_place(context, scope, value_expression)
+    else {
+        return Ok(None);
     };
-    let case = cases.get(case_index)?;
-    Some(Proposition::StructuralCaseMembership {
+    let Some(case_index) = context.case_index(record_id, symbol, case_name) else {
+        return Ok(None);
+    };
+    let Some(record) = context.records.get(record_id) else {
+        return Ok(None);
+    };
+    let StorageShape::Sum(cases) = &record.shape else {
+        return Ok(None);
+    };
+    let Some(case) = cases.get(case_index) else {
+        return Ok(None);
+    };
+    if scope.place_version == ContentPlaceVersion::Entry
+        || expression_uses_old_place(context, value_expression)
+    {
+        return Err(Unserved::Expression(
+            "old(...) is not supported on case membership in contract clause",
+        )
+        .at_machine(scope.machine_id));
+    }
+    Ok(Some(Proposition::StructuralCaseMembership {
         subject: semantic_vocabulary::StructuralCaseSubject::new(root_place, path),
         case: case.id,
-    })
+    }))
 }
 
 pub(super) fn expand_domain_facts_with_args(
