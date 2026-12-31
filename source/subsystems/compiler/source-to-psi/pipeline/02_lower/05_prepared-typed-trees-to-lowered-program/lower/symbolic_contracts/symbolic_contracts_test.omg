@@ -11,6 +11,9 @@
 //   `ensures`/`crashes?`/`terminates by`/`satisfies`, and `clear_wave` survival)
 // - Fail-closed negative twins on every invalid/malformed/non-integer-embed case.
 
+use {compiler_foundation}/declaration-identity/builtin.omg;
+use {compiler_foundation}/language-core/bundled_files.omg;
+use {compiler_foundation}/language-core/core_vocabulary.omg as vocab;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {compiler_foundation}/numerics/arithmetic.omg as arith;
 use {compiler_foundation}/numeric-literals/numeric_literals.omg as num_lit;
@@ -18,6 +21,7 @@ use {compiler_foundation}/semantic-records/scalars/scalar_terms.omg as st;
 use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
 use {lowered_program_names}/proofs/symbolic_arena.omg as sa;
 use {lowered_program_names}/proofs/symbolic_tables.omg as sym_tables;
+use {lowered_program_names}/values/values.omg as lp_val;
 use {prepared_source}/prepared_syntax_side_table.omg as prepared_side;
 use {symbol_table}/resolved_syntax_side_table.omg as resolved_side;
 use {syntax_trees_text}/declarations.omg as syntax_decl;
@@ -26,7 +30,9 @@ use {syntax_trees_text}/mathematics.omg as syntax_math;
 use {syntax_trees_text}/names/identifiers.omg as idents;
 use {syntax_trees_text}/names/machine_declarations.omg as machine_decl;
 use {syntax_trees_text}/storage/relocation.omg as reloc;
+use {syntax_trees_text}/storage/string_pool.omg as str_pool;
 use {syntax_trees_text}/syntax_trees.omg as trees;
+use {syntax_trees_text}/types/float_spelling.omg as float_spell;
 use {syntax_trees_text}/types/types.omg as syntax_types;
 use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/virtual_memory.omg;
@@ -510,6 +516,8 @@ public machine test_scope_substitution_and_place_resolution()
                                                             kind: |sc|::SUBST_KIND_SCALAR_TERM,
                                                             term_or_prop_id: 77u32,
                                                             place_root_id: 0u64,
+                                                            place_path_start: 0u64,
+                                                            place_path_len: 0u64,
                                                             type_id: |typed_side|::TYPE_U64
                                                         }
                                                     ));
@@ -3049,6 +3057,7 @@ machine verify_w3a_p1_cases(
                     let ok_e: bool8 = s_prom.ok && s_prom_lu.found && s_prom_lu.node.kind == |st|::SCALAR_KIND_DECL_APP;
 
                     let p_ci_true: |props|::PropLowerResult = |props|::lower_proposition(
+                        "",
                         tables,
                         resolved,
                         typed,
@@ -3059,6 +3068,7 @@ machine verify_w3a_p1_cases(
                         h_ci_true
                     );
                     let p_ci_false: |props|::PropLowerResult = |props|::lower_proposition(
+                        "",
                         tables,
                         resolved,
                         typed,
@@ -3069,6 +3079,7 @@ machine verify_w3a_p1_cases(
                         h_ci_false
                     );
                     let p_ci_open: |props|::PropLowerResult = |props|::lower_proposition(
+                        "",
                         tables,
                         resolved,
                         typed,
@@ -3079,6 +3090,7 @@ machine verify_w3a_p1_cases(
                         h_ci_open
                     );
                     let p_ci_unauth: |props|::PropLowerResult = |props|::lower_proposition(
+                        "",
                         tables,
                         resolved,
                         typed,
@@ -3096,6 +3108,7 @@ machine verify_w3a_p1_cases(
                         && p_ci_unauth.ok && lu_ci_unauth.found && lu_ci_unauth.node.kind == |sa|::PROP_NODE_EQUAL;
 
                     let p_id_ok: |props|::PropLowerResult = |props|::lower_proposition(
+                        "",
                         tables,
                         resolved,
                         typed,
@@ -3106,6 +3119,7 @@ machine verify_w3a_p1_cases(
                         h_id_ok
                     );
                     let p_id_bad: |props|::PropLowerResult = |props|::lower_proposition(
+                        "",
                         tables,
                         resolved,
                         typed,
@@ -3119,6 +3133,7 @@ machine verify_w3a_p1_cases(
                     let ok_d: bool8 = p_id_ok.ok && lu_id_ok.found && lu_id_ok.node.kind == |sa|::PROP_NODE_EQUAL && !p_id_bad.ok && p_id_bad.error_kind == |sc|::SYM_LOWER_ERR_UNSUPPORTED_EXPR;
 
                     let p_mixed: |props|::PropLowerResult = |props|::lower_proposition(
+                        "",
                         tables,
                         resolved,
                         typed,
@@ -3185,6 +3200,7 @@ machine verify_w3a_p1_cases(
                         ..
                     };
                     let cat_res: |sym_cat|::CatalogLowerOutcome = |sym_cat|::lower_machine_symbolic_contracts(
+                        "",
                         tables,
                         params,
                         @$clauses,
@@ -4433,6 +4449,7 @@ machine run_w3a_p3_suite(
                                 |typed_side|::TYPE_BOOL
                             );
                             let r_eq_i32: |props|::PropLowerResult = |props|::lower_proposition(
+                                src_text,
                                 @$tables,
                                 @$resolved,
                                 @$typed,
@@ -4508,6 +4525,7 @@ machine run_w3a_p3_suite(
                                 |typed_side|::TYPE_BOOL
                             );
                             let r_eq_oor: |props|::PropLowerResult = |props|::lower_proposition(
+                                src_text,
                                 @$tables,
                                 @$resolved,
                                 @$typed,
@@ -4725,6 +4743,7 @@ machine run_w3a_p3_suite(
                             );
                             |typed_side|::call_targets_set(typed, (h_tf_i8.arena_index -| 1u32) as u64, auth_int_sym);
                             let r_tf_i8: |props|::PropLowerResult = |props|::lower_proposition(
+                                src_text,
                                 @$tables,
                                 @$resolved,
                                 @$typed,
@@ -4770,6 +4789,7 @@ machine run_w3a_p3_suite(
                             );
                             |typed_side|::call_targets_set(typed, (h_tf_b.arena_index -| 1u32) as u64, auth_int_sym);
                             let r_tf_b: |props|::PropLowerResult = |props|::lower_proposition(
+                                src_text,
                                 @$tables,
                                 @$resolved,
                                 @$typed,
@@ -4815,6 +4835,7 @@ machine run_w3a_p3_suite(
                             );
                             |typed_side|::call_targets_set(typed, (h_tf_unauth.arena_index -| 1u32) as u64, unauth_int_sym);
                             let r_tf_unauth: |props|::PropLowerResult = |props|::lower_proposition(
+                                src_text,
                                 @$tables,
                                 @$resolved,
                                 @$typed,
@@ -4882,6 +4903,7 @@ machine run_w3a_p3_suite(
                             );
                             |typed_side|::call_targets_set(typed, (h_id_tf.arena_index -| 1u32) as u64, identity_sym);
                             let r_id_tf: |props|::PropLowerResult = |props|::lower_proposition(
+                                src_text,
                                 @$tables,
                                 @$resolved,
                                 @$typed,
@@ -4928,6 +4950,7 @@ machine run_w3a_p3_suite(
                             );
                             |typed_side|::call_targets_set(typed, (h_id_bad.arena_index -| 1u32) as u64, identity_sym);
                             let r_id_bad: |props|::PropLowerResult = |props|::lower_proposition(
+                                src_text,
                                 @$tables,
                                 @$resolved,
                                 @$typed,
@@ -5013,6 +5036,7 @@ machine run_w3a_p3_suite(
                                 |typed_side|::TYPE_NONE
                             );
                             let r_def_ens: |props|::PropLowerResult = |props|::lower_proposition(
+                                src_text,
                                 @$tables,
                                 @$resolved,
                                 @$typed,
@@ -5281,6 +5305,7 @@ machine run_w3a_p3_suite(
                                 |typed_side|::TYPE_BOOL
                             );
                             let r_hi_t: |props|::PropLowerResult = |props|::lower_proposition(
+                                src_text,
                                 @$tables,
                                 @$resolved,
                                 @$typed,
@@ -5315,6 +5340,7 @@ machine run_w3a_p3_suite(
                                 |typed_side|::TYPE_BOOL
                             );
                             let r_hi_f: |props|::PropLowerResult = |props|::lower_proposition(
+                                src_text,
                                 @$tables,
                                 @$resolved,
                                 @$typed,
@@ -5330,6 +5356,7 @@ machine run_w3a_p3_suite(
 
                             // Negative twin: self-recursive `loop()` hits depth cap cleanly (terminates & falls back to DECL_APP == true)
                             let r_loop: |props|::PropLowerResult = |props|::lower_proposition(
+                                src_text,
                                 @$tables,
                                 @$resolved,
                                 @$typed,
