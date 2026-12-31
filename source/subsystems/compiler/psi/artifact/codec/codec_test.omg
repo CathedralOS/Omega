@@ -10334,11 +10334,12 @@ public machine test_conditional_requires_ensures_soundness(
     let weaker: [u8; 32] = |declaration_digest|::compute_contract_digest(@buffers.input, @mutable buffers.scratch, 0, "add");
     buffers.input.contract_ensures[0].right_literal = 100;
     require_ok(!|closed_module|::digest32_eq(@original, @stronger) && !|closed_module|::digest32_eq(@original, @weaker));
-    mutable sum_tables: |catalog|::ModuleCatalogTables;
-    mutable sum_slices: TestCatalogSlices;
-    let _sum_mod: |catalog|::SemanticModuleResult = decode_published_semantic(buffers, sum_length, @mutable sum_tables, @mutable sum_slices);
-    require_ok(sum_slices.machines[0].contract.requires_count == 2u64 && sum_slices.machines[0].contract.ensures_count == 1u64);
-    require_ok(sum_slices.machines[1].contract.requires_count == 2u64 && sum_slices.machines[1].contract.ensures_count == 1u64);
+    // The two decodes are sequential. Reuse the catalog after checking the first result.
+    mutable tables: |catalog|::ModuleCatalogTables;
+    mutable slices: TestCatalogSlices;
+    let _sum_mod: |catalog|::SemanticModuleResult = decode_published_semantic(buffers, sum_length, @mutable tables, @mutable slices);
+    require_ok(slices.machines[0].contract.requires_count == 2u64 && slices.machines[0].contract.ensures_count == 1u64);
+    require_ok(slices.machines[1].contract.requires_count == 2u64 && slices.machines[1].contract.ensures_count == 1u64);
 
     // The callee has only a result obligation. On the wire, both the
     // declaration and the call must carry enough information to prove probe.
@@ -10476,11 +10477,9 @@ public machine test_conditional_requires_ensures_soundness(
     };
     buffers.input.machine_count = 2u64;
     let signed_length: u64 = require_publish_ok(buffers);
-    mutable signed_tables: |catalog|::ModuleCatalogTables;
-    mutable signed_slices: TestCatalogSlices;
-    let _signed_mod: |catalog|::SemanticModuleResult = decode_published_semantic(buffers, signed_length, @mutable signed_tables, @mutable signed_slices);
-    require_ok(signed_slices.machines[0].contract.requires_count == 3u64 && signed_slices.machines[0].contract.ensures_count == 2u64);
-    require_ok(signed_slices.machines[1].contract.requires_count == 1u64 && signed_slices.machines[1].contract.ensures_count == 1u64);
+    let _signed_mod: |catalog|::SemanticModuleResult = decode_published_semantic(buffers, signed_length, @mutable tables, @mutable slices);
+    require_ok(slices.machines[0].contract.requires_count == 3u64 && slices.machines[0].contract.ensures_count == 2u64);
+    require_ok(slices.machines[1].contract.requires_count == 1u64 && slices.machines[1].contract.ensures_count == 1u64);
 
     // Negative twin 2a: unproved signed upper bound (`result <= 14`) must be refused.
     buffers.input.contract_ensures[1].right_literal = 14i128;
