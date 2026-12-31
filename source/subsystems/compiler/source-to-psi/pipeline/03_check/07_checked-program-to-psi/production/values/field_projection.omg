@@ -69,7 +69,7 @@ public machine trace(
                     path.root = slot;
                     true
                 },
-                depth > 0u64 && slot_instruction.op == |lowered_program|::OP_FIELD_READ && slot < values.length && values[slot].id != 0u64 -> {
+                slot_instruction.op == |lowered_program|::OP_FIELD_READ && slot < values.length && values[slot].id != 0u64 -> {
                     path.root = slot;
                     true
                 },
@@ -468,6 +468,40 @@ public machine lend(
         source == 0 || source > slot || loan.imm_u64 != 0 || access == 0 -> invalid,
         |types|::type_kind(@typed.pool, loan.type_id as u32) != |types|::TY_KIND_REFERENCE || |types|::type_data_b(@typed.pool, loan.type_id as u32) != loan.arg_b ->
             invalid,
+        |types|::type_kind(@typed.pool, type_id) == |types|::TY_KIND_SLICE -> {
+            let deref_slot: u64 = source - 1u64;
+            let deref_inst: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, deref_slot);
+            let origin: u64 = deref_inst.arg_a as u64;
+            let position: u64 = origin -| 1u64;
+            let origin_type: u32 = match origin > 0u64 && origin < source && position < program.insts.length {
+                true -> |lowered_program|::insts_at(program, position).type_id as u32,
+                false -> |types|::TYPE_NONE
+            };
+            let origin_ref_access: u32 = |types|::type_data_b(@typed.pool, origin_type);
+            let origin_access: u8 = |storage|::borrow_access(origin_ref_access);
+            let slice_place: Place = match deref_slot < values.length {
+                true -> values[deref_slot],
+                false -> invalid
+            };
+            match {
+                deref_inst.op != |lowered_program|::OP_DEREF || deref_inst.type_id != type_id || source != slot -> invalid,
+                origin == 0u64 || origin >= source || position >= program.insts.length || position >= values.length -> invalid,
+                |types|::type_kind(@typed.pool, origin_type) != |types|::TY_KIND_REFERENCE || |types|::type_data_a(@typed.pool, origin_type) != type_id ->
+                    invalid,
+                origin_access == 0u8 || !reborrow_access_allowed(origin_ref_access, loan.arg_b) || !deref_reborrow(typed, program, deref_slot, type_id, origin_ref_access) ->
+                    invalid,
+                access != |tags|::ACCESS_SHARED_BORROW && access != |tags|::ACCESS_MUTABLE_BORROW -> invalid,
+                slice_place.id == 0u64 || slice_place.storage == 0u64 || slice_place.storage > input.structural_type_count || slice_place.storage > input.structural_types.length ->
+                    invalid,
+                slice_place.access != origin_access && !(access == |tags|::ACCESS_SHARED_BORROW && slice_place.access == |tags|::ACCESS_SHARED_BORROW) ->
+                    invalid,
+                _ -> {
+                    mutable narrowed: Place = slice_place;
+                    narrowed.access = access;
+                    narrowed
+                }
+            }
+        },
         !owned_call_type(@typed.pool, type_id) || type_id != |lowered_program|::insts_at(program, source - 1).type_id || key >= map.ids.length || loan_storage_id == 0 ->
             invalid,
         |lowered_program|::insts_at(program, source - 1).op == |lowered_program|::OP_DEREF && source == slot && (source - 1) < values.length && whole(values[source - 1]) == 0 -> {
@@ -513,7 +547,8 @@ public machine lend(
                     let rvalue_root: bool8 = base.op == |lowered_program|::OP_CALL || base.op == |lowered_program|::OP_BOUNDARY_CALL || base.op == |lowered_program|::OP_INDIRECT_CALL
                         || base.op == |lowered_program|::OP_CASE_INIT || base.op == |lowered_program|::OP_STRUCT_INIT || base.op == |lowered_program|::OP_ARRAY_INIT
                         || base.op == |lowered_program|::OP_ESTABLISH_ZEROED_STRUCTURAL || base.op == |lowered_program|::OP_BLOCK_PARAM || base.op == |lowered_program|::OP_FIELD_READ
-                        || base.op == |lowered_program|::OP_INDEX_READ || base.op == |lowered_program|::OP_DEREF || base.op == |lowered_program|::OP_CAST;
+                        || base.op == |lowered_program|::OP_INDEX_READ || base.op == |lowered_program|::OP_DEREF || base.op == |lowered_program|::OP_CAST
+                        || base.op == |lowered_program|::OP_CONST_BYTES || base.op == |lowered_program|::OP_BORROW;
                     match {
                         place == 0 -> invalid,
                         rvalue_root -> {
@@ -522,9 +557,11 @@ public machine lend(
                             let access_ok: bool8 = match access {
                                 |tags|::ACCESS_SHARED_BORROW ->
                                     root_access == |tags|::ACCESS_OWNED || root_access == |tags|::ACCESS_SHARED_BORROW || root_access == |tags|::ACCESS_MUTABLE_BORROW,
-                                |tags|::ACCESS_MUTABLE_BORROW -> root_access == |tags|::ACCESS_OWNED || root_access == |tags|::ACCESS_MUTABLE_BORROW,
+                                |tags|::ACCESS_MUTABLE_BORROW ->
+                                    base.op != |lowered_program|::OP_CONST_BYTES && (root_access == |tags|::ACCESS_OWNED || root_access == |tags|::ACCESS_MUTABLE_BORROW),
                                 |tags|::ACCESS_WRITE_ONLY_BORROW ->
-                                    root_access == |tags|::ACCESS_OWNED || root_access == |tags|::ACCESS_MUTABLE_BORROW || root_access == |tags|::ACCESS_WRITE_ONLY_BORROW,
+                                    base.op != |lowered_program|::OP_CONST_BYTES && (root_access == |tags|::ACCESS_OWNED || root_access == |tags|::ACCESS_MUTABLE_BORROW
+                                        || root_access == |tags|::ACCESS_WRITE_ONLY_BORROW),
                                 _ -> false
                             };
                             match {

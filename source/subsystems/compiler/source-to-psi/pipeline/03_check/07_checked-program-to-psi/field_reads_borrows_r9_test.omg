@@ -1,0 +1,1490 @@
+// Positive and fail-closed negative twin tests for Stage 07 R9 field reads,
+// borrows, dereferences, and local stores:
+// 1. `@slice[i].field` / `@mutable slice[i].field` / `@mutable slice[i].array`
+//    (`field_projection::trace` at depth 0 + `resident_source` propagation + `view_writes::field_use`).
+// 2. `@CONST_BYTES` array borrow and `OP_BORROW`-rooted field borrows
+//    (`field_projection::lend` `rvalue_root` + fail-closed mutable/write-only refusal on `OP_CONST_BYTES`).
+// 3. `@$queue` / `@mutable $queue` slice deref-reborrow (`place_uses::observes_place` +
+//    `places.omg` non-nominal deref-reborrow + `field_projection::lend` slice arm) and
+//    `$values` plain-storage-view recast fixed-array deref (`places::copyable_array` +
+//    `place_uses::capture_field` `[SEG_REFERENT]`).
+// 4. `OP_FIELD_READ` shared call argument borrow (`lends_shared_argument` via
+//    `place_uses::observes_shared_call_argument`), non-byte `shared_slice_field` (`@[T]`
+//    `OP_STRUCTURAL_LEAF_COPY`), and `mutable_slice_field` read/subslice through shared `@Record`
+//    (`places.omg` downgrade + `view_reads::establish_projected_slice_view`).
+// 5. Affine fixed-array field move (`places::non_unrestricted_nominal` widened to `owned_call_type`)
+//    and `OP_STORE_LOCAL` fixes (discardable affine `@mutable` param replacement, mutable copyable
+//    fixed-array local reassignment, and affine fixed-array init from `OP_CALL`).
+
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+use publish_canonical_psiart.omg as publisher;
+use production/publication/translation_arenas.omg as arenas_mod;
+use production/publication/structure/block_state.omg;
+use production/publication/places/places.omg;
+use production/publication/places/place_uses.omg;
+use production/publication/places/view_writes.omg;
+use production/publication/values/value_bindings.omg;
+use production/storage_types.omg as storage;
+use production/values/field_projection.omg as projection;
+use production/values/returned_borrow.omg;
+use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
+use {psi_artifact_codec}/publication/declaration_tags.omg as decl_tags;
+use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
+use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as structural_op;
+use {psi_wire_storage_operations}/storage_operations.omg as storage_ops;
+use {psi_wire_structural_type_wire}/structural_type_wire.omg as stype;
+use {compiler_foundation}/language-core/source_semantics.omg as semantics;
+use {lowered_program_names}/publication_facts.omg as resolved_table;
+use {lowered_program_names}/lowered_types.omg as typed_table;
+use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
+use {checked_program}/checked_program_verdict.omg as cverdict;
+
+public trait FieldReadsBorrowsR9Tests {
+    machine run()
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap;
+}
+
+machine require_ok(
+    condition: bool8
+)
+    crashes? Trap
+    ensures condition
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine create_types(
+) -> |typed_table|::LoweredTypes
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let outcome: |typed_table|::LoweredTypes = match |typed_table|::lowered_types_create() {
+        |typed_table|::LoweredTypesCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |typed_table|::LoweredTypesCreateOutcome::Ok { types as owned } -> {
+            mutable types: |typed_table|::LoweredTypes = move owned;
+            require_ok(|typed_table|::ensure_type_pool_capacity(@mutable types.pool, 64u64));
+            require_ok(|typed_table|::ensure_sym_types_capacity(@mutable types, 48u64));
+            move types
+        }
+    };
+    outcome
+}
+
+machine create_publication(
+) -> |resolved_table|::Publication
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let outcome: |resolved_table|::Publication = match |resolved_table|::publication_create() {
+        |resolved_table|::PublicationCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |resolved_table|::PublicationCreateOutcome::Ok { publication as owned } -> {
+            mutable publication: |resolved_table|::Publication = move owned;
+            require_ok(|resolved_table|::ensure_publication_symbol_capacity(@mutable publication, 48u64));
+            move publication
+        }
+    };
+    outcome
+}
+
+machine create_program(
+) -> |lowered_program|::LoweredProgram
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let outcome: |lowered_program|::LoweredProgram = match |lowered_program|::lowered_program_create() {
+        |lowered_program|::LoweredProgramCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |lowered_program|::LoweredProgramCreateOutcome::Ok { program as owned } -> {
+            mutable program: |lowered_program|::LoweredProgram = move owned;
+            |lowered_program|::init_lowered_program(@mutable program);
+            move program
+        }
+    };
+    outcome
+}
+
+machine create_verdict(
+) -> |cverdict|::CheckedProgramVerdict
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let outcome: |cverdict|::CheckedProgramVerdict = match |cverdict|::verdict_create() {
+        |cverdict|::VerdictCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |cverdict|::VerdictCreateOutcome::Ok { verdict as owned } -> move owned
+    };
+    outcome
+}
+
+machine create_arena(
+) -> |publisher|::CanonicalPublishArena
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let outcome: |publisher|::CanonicalPublishArena = match |publisher|::create_arena() {
+        |publisher|::CreateArenaOutcome::Failed -> {
+            crash Trap;
+        },
+        |publisher|::CreateArenaOutcome::Ok { arena as owned } -> {
+            mutable arena: |publisher|::CanonicalPublishArena = move owned;
+            require_ok(|publisher|::ensure_test_arena_capacity(@mutable arena));
+            move arena
+        }
+    };
+    outcome
+}
+
+machine create_arenas(
+) -> |arenas_mod|::Stage07TranslationArenas
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let outcome: |arenas_mod|::Stage07TranslationArenas = match |arenas_mod|::create(64u64, 16u64, 64u64, 8u64, 8u64, 4u64) {
+        |arenas_mod|::TranslationArenasCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |arenas_mod|::TranslationArenasCreateOutcome::Ok { arenas as owned } -> {
+            mutable created: |arenas_mod|::Stage07TranslationArenas = move owned;
+            require_ok(|dynamic_buffer|::ensure_len_zeroed_in_place::<u64>(@mutable created.storage_types.ids, 64u64));
+            require_ok(|dynamic_buffer|::ensure_len_zeroed_in_place::<|projection|::Place>(@mutable created.value_places, 32u64));
+            require_ok(|dynamic_buffer|::ensure_len_zeroed_in_place::<|projection|::Place>(@mutable created.local_places, 16u64));
+            require_ok(|dynamic_buffer|::ensure_len_zeroed_in_place::<bool8>(@mutable created.needs_value, 32u64));
+            require_ok(|dynamic_buffer|::ensure_len_zeroed_in_place::<u64>(@mutable created.val_remap, 32u64));
+            require_ok(|dynamic_buffer|::ensure_len_zeroed_in_place::<u16>(@mutable created.val_types, 32u64));
+            require_ok(|dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(@mutable created.block.projections, 32u64));
+            require_ok(|dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable created.last_storage_use, 16u64));
+            require_ok(|arenas_mod|::ensure_changed_homes(@mutable created, 32u64));
+            move created
+        }
+    };
+    outcome
+}
+
+machine fresh_block_state(
+) -> |block_state|::MachineBlockState {
+    |block_state|::MachineBlockState {
+        next_op_id: 1u64,
+        next_value_id: 1u64,
+        next_obligation_id: 1u64,
+        machine_id: 1u64,
+        error_code: |publisher|::CANONICAL_PUB_OK,
+        ..
+    }
+}
+
+machine set_pool_type(
+    types: @mutable |typed_table|::LoweredTypes,
+    type_id: u32,
+    kind: u8,
+    data_a: u32,
+    data_b: u32
+)
+    crashes? Trap
+{
+    require_ok(type_id > 0u32);
+    let slot: u64 = (type_id as u64) - 1u64;
+    let kinds: @mutable [u8] = |typed_table|::pool_kind_mut_slice(@mutable types.pool);
+    require_ok(slot < kinds.length);
+    kinds[slot] = kind;
+    let first_args: @mutable [u32] = |typed_table|::pool_data_a_mut_slice(@mutable types.pool);
+    require_ok(slot < first_args.length);
+    first_args[slot] = data_a;
+    let second_args: @mutable [u32] = |typed_table|::pool_data_b_mut_slice(@mutable types.pool);
+    require_ok(slot < second_args.length);
+    second_args[slot] = data_b;
+    match type_id > types.pool.count {
+        true -> {
+            types.pool.count = type_id;
+        },
+        false -> {}
+    };
+}
+
+machine seed_builtins(
+    types: @mutable |typed_table|::LoweredTypes
+)
+    crashes? Trap
+{
+    set_pool_type(types, |typed_table|::TYPE_UNIT, |typed_table|::TY_KIND_UNIT, 0u32, 0u32);
+    set_pool_type(types, |typed_table|::TYPE_BOOL, |typed_table|::TY_KIND_BOOL, 0u32, 8u32);
+    set_pool_type(types, |typed_table|::TYPE_I64, |typed_table|::TY_KIND_INT, 1u32, 64u32);
+    set_pool_type(types, |typed_table|::TYPE_U8, |typed_table|::TY_KIND_INT, 0u32, 8u32);
+    set_pool_type(types, |typed_table|::TYPE_U32, |typed_table|::TY_KIND_INT, 0u32, 32u32);
+    set_pool_type(types, |typed_table|::TYPE_U64, |typed_table|::TY_KIND_INT, 0u32, 64u32);
+}
+
+machine seed_symbol(
+    resolved: @mutable |resolved_table|::Publication,
+    types: @mutable |typed_table|::LoweredTypes,
+    symbol: u32,
+    parent: u32,
+    kind: u8,
+    label: @[u8],
+    multiplicity: u8
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    require_ok(symbol > 0u32);
+    let slot: u64 = (symbol as u64) - 1u64;
+    let name_id: u32 = |resolved_table|::intern_name(@mutable resolved.names, label);
+    require_ok(name_id != 0u32);
+    let names: @mutable [u32] = |resolved_table|::symbol_name_mut_slice(resolved);
+    require_ok(slot < names.length);
+    names[slot] = name_id;
+    let kinds: @mutable [u8] = |resolved_table|::symbol_kind_mut_slice(resolved);
+    require_ok(slot < kinds.length);
+    kinds[slot] = kind;
+    let parents: @mutable [u32] = |resolved_table|::symbol_parent_mut_slice(resolved);
+    require_ok(slot < parents.length);
+    parents[slot] = parent;
+    let multiplicities: @mutable [u8] = |resolved_table|::multiplicity_mut_slice(resolved);
+    require_ok(slot < multiplicities.length);
+    multiplicities[slot] = multiplicity;
+    match symbol > resolved.symbol_count {
+        true -> {
+            resolved.symbol_count = symbol;
+        },
+        false -> {}
+    };
+    _ = |resolved_table|::set_data_lifetime_count(resolved, slot, 0u32);
+    _ = |typed_table|::set_data_parameters(types, slot, |typed_table|::DataParameters { arguments: 0u32, lifetimes: 0u32 });
+}
+
+machine write_inst(
+    program: @mutable |lowered_program|::LoweredProgram,
+    slot: u64,
+    inst: |lowered_program|::LoweredInst
+)
+    crashes? Trap
+{
+    let insts: @mutable [|lowered_program|::LoweredInst] = |dynamic_buffer|::as_mut_slice::<|lowered_program|::LoweredInst>(@mutable program.insts);
+    require_ok(slot < insts.length);
+    insts[slot] = inst;
+}
+
+machine set_field_row(
+    program: @mutable |lowered_program|::LoweredProgram,
+    slot: u64,
+    symbol: u32,
+    type_id: u32
+)
+    crashes? Trap
+{
+    let fields: @mutable [|lowered_program|::SourceField] = |lowered_program|::fields_mut_slice(program);
+    require_ok(slot < fields.length);
+    fields[slot] = |lowered_program|::SourceField { symbol: symbol, type_id: type_id, .. };
+}
+
+machine set_needs_value(
+    arenas: @mutable |arenas_mod|::Stage07TranslationArenas,
+    slot: u64,
+    flag: bool8
+)
+    crashes? Trap
+{
+    let needed: @mutable [bool8] = |dynamic_buffer|::as_mut_slice::<bool8>(@mutable arenas.needs_value);
+    require_ok(slot < needed.length);
+    needed[slot] = flag;
+}
+
+machine declare_storage_id(
+    resolved: @|resolved_table|::Publication,
+    types: @|typed_table|::LoweredTypes,
+    program: @|lowered_program|::LoweredProgram,
+    type_id: u32,
+    reference: bool8,
+    storage_types: @mutable |storage|::TypeMap,
+    input: @mutable |codec|::CanonicalPublishInput
+) -> u64
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: u64 = match |storage|::declare(resolved, types, program, type_id, reference, storage_types, input) {
+        |storage|::Declaration::Ready { id } -> id,
+        _ -> 0u64
+    };
+    outcome
+}
+
+machine seed_zero_index_constant(
+    verdict: @mutable |cverdict|::CheckedProgramVerdict,
+    workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
+    arenas: @mutable |arenas_mod|::Stage07TranslationArenas,
+    slot: u64
+) -> |block_state|::MachineBlockState
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    require_ok(workspace.input.ops.length >= 2u64);
+    workspace.input.ops[0] = |scalar_body|::integer_constant(
+        1u64,
+        |scalar_body|::ScalarValue { id: 1u64, scalar_type: |scalar_body|::unsigned_type(64u16) },
+        0u64,
+        0u64
+    );
+    workspace.input.op_count = 1u64;
+    |arenas_mod|::set_val_remap(arenas, slot, 1u64);
+    |arenas_mod|::set_val_types(arenas, slot, |value_bindings|::pack_scalar_type(|scalar_body|::unsigned_type(64u16)));
+    |cverdict|::set_value_range_slot(verdict, slot, |cverdict|::Interval { known: true, minimum: 0i128, maximum: 0i128 });
+    |block_state|::MachineBlockState {
+        next_op_id: 2u64,
+        next_value_id: 2u64,
+        next_obligation_id: 1u64,
+        machine_id: 1u64,
+        error_code: |publisher|::CANONICAL_PUB_OK,
+        ..
+    }
+}
+
+// 1. `@slice[i].inner`, `@mutable slice[i].inner`, `@mutable slice[i].bytes`,
+//    resident_source propagation, and fail-closed `@mutable shared_slice[i].inner`.
+public machine test_r9_element_view_field_borrow_twins()
+    satisfies FieldReadsBorrowsR9Tests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable types: |typed_table|::LoweredTypes = create_types();
+    mutable resolved: |resolved_table|::Publication = create_publication();
+    mutable program: |lowered_program|::LoweredProgram = create_program();
+    mutable verdict: |cverdict|::CheckedProgramVerdict = create_verdict();
+    mutable arena: |publisher|::CanonicalPublishArena = create_arena();
+    mutable workspace: |publisher|::CanonicalPsiPublishWorkspace = |publisher|::bind_workspace(@mutable arena);
+    |publisher|::require_test_input(@workspace.input);
+    mutable arenas: |arenas_mod|::Stage07TranslationArenas = create_arenas();
+    |codec|::reset_publish_input(@mutable workspace.input);
+
+    seed_builtins(@mutable types);
+    types.pool.length_count = 1u32;
+    require_ok(|typed_table|::set_pool_length_at(@mutable types.pool, 0u64, |typed_table|::FixedArrayLength::Literal { value: 4u64 }));
+    // 20 = Inner (copy), 21 = [u8; 4], 22 = Elem { inner: Inner, bytes: [u8; 4] },
+    // 23 = [Elem], 24 = @[Elem], 25 = @mutable [Elem],
+    // 26 = @Inner, 27 = @mutable Inner, 28 = @mutable [u8; 4]
+    set_pool_type(@mutable types, 20u32, |typed_table|::TY_KIND_DATA, 1u32, 0u32);
+    set_pool_type(@mutable types, 21u32, |typed_table|::TY_KIND_ARRAY, |typed_table|::TYPE_U8, 1u32);
+    set_pool_type(@mutable types, 22u32, |typed_table|::TY_KIND_DATA, 3u32, 0u32);
+    set_pool_type(@mutable types, 23u32, |typed_table|::TY_KIND_SLICE, 22u32, 0u32);
+    set_pool_type(@mutable types, 24u32, |typed_table|::TY_KIND_REFERENCE, 23u32, |typed_table|::REF_ACCESS_SHARED);
+    set_pool_type(@mutable types, 25u32, |typed_table|::TY_KIND_REFERENCE, 23u32, |typed_table|::REF_ACCESS_MUTABLE);
+    set_pool_type(@mutable types, 26u32, |typed_table|::TY_KIND_REFERENCE, 20u32, |typed_table|::REF_ACCESS_SHARED);
+    set_pool_type(@mutable types, 27u32, |typed_table|::TY_KIND_REFERENCE, 20u32, |typed_table|::REF_ACCESS_MUTABLE);
+    set_pool_type(@mutable types, 28u32, |typed_table|::TY_KIND_REFERENCE, 21u32, |typed_table|::REF_ACCESS_MUTABLE);
+
+    let copy_m: u8 = |semantics|::MULTIPLICITY_UNRESTRICTED;
+    seed_symbol(@mutable resolved, @mutable types, 1u32, |resolved_table|::ROOT_SYMBOL, |resolved_table|::KIND_DATA, "Inner", copy_m);
+    seed_symbol(@mutable resolved, @mutable types, 2u32, 1u32, |resolved_table|::KIND_FIELD, "value", copy_m);
+    seed_symbol(@mutable resolved, @mutable types, 3u32, |resolved_table|::ROOT_SYMBOL, |resolved_table|::KIND_DATA, "Elem", copy_m);
+    seed_symbol(@mutable resolved, @mutable types, 4u32, 3u32, |resolved_table|::KIND_FIELD, "inner", copy_m);
+    seed_symbol(@mutable resolved, @mutable types, 5u32, 3u32, |resolved_table|::KIND_FIELD, "bytes", copy_m);
+    require_ok(|typed_table|::set_sym_type(@mutable types, 1u64, |typed_table|::TYPE_U64));
+    require_ok(|typed_table|::set_sym_type(@mutable types, 3u64, 20u32));
+    require_ok(|typed_table|::set_sym_type(@mutable types, 4u64, 21u32));
+
+    require_ok(|lowered_program|::ensure_fields_len(@mutable program, 3u64));
+    set_field_row(@mutable program, 0u64, 2u32, |typed_table|::TYPE_U64);
+    set_field_row(@mutable program, 1u64, 4u32, 20u32);
+    set_field_row(@mutable program, 2u64, 5u32, 21u32);
+    program.field_count = 3u64;
+    |lowered_program|::set_record_at(@mutable program, 0u64, |lowered_program|::SourceRecord::Fields { first: 0u32, count: 1u32 });
+    |lowered_program|::set_record_at(@mutable program, 2u64, |lowered_program|::SourceRecord::Fields { first: 1u32, count: 2u32 });
+
+    let slice_storage: u64 = declare_storage_id(@resolved, @types, @program, 23u32, true, @mutable arenas.storage_types, @mutable workspace.input);
+    let inner_storage: u64 = |storage|::id_at(@arenas.storage_types, 19u64);
+    let array_storage: u64 = |storage|::id_at(@arenas.storage_types, 20u64);
+    require_ok(slice_storage != 0u64 && inner_storage != 0u64 && array_storage != 0u64);
+
+    // Instructions:
+    // 0: OP_PARAM shared_slice (@[Elem])
+    // 1: OP_PARAM mut_slice (@mutable [Elem])
+    // 2: OP_CONST_UINT 0
+    // 3: OP_INDEX_READ shared_slice[0]
+    // 4: OP_FIELD_READ .inner
+    // 5: OP_BORROW @ (shared)
+    // 6: OP_INDEX_READ mut_slice[0]
+    // 7: OP_FIELD_READ .inner
+    // 8: OP_BORROW @mutable
+    // 9: OP_INDEX_READ mut_slice[0]
+    // 10: OP_FIELD_READ .bytes ([u8; 4])
+    // 11: OP_BORROW @mutable [u8; 4]
+    // 12: OP_INDEX_READ shared_slice[0]
+    // 13: OP_FIELD_READ .inner
+    // 14: OP_BORROW @mutable (NEGATIVE: shared -> mutable escalation)
+    require_ok(|dynamic_buffer|::ensure_len_zeroed_in_place::<|lowered_program|::LoweredInst>(@mutable program.insts, 16u64));
+    write_inst(@mutable program, 0u64, |lowered_program|::LoweredInst { op: |lowered_program|::OP_PARAM, type_id: 24u32, arg_a: 1u32,.. });
+    write_inst(@mutable program, 1u64, |lowered_program|::LoweredInst { op: |lowered_program|::OP_PARAM, type_id: 25u32, arg_a: 2u32,.. });
+    write_inst(@mutable program, 2u64, |lowered_program|::LoweredInst { op: |lowered_program|::OP_CONST_UINT, type_id: |typed_table|::TYPE_U64,.. });
+    write_inst(@mutable program, 3u64, |lowered_program|::LoweredInst { op: |lowered_program|::OP_INDEX_READ, type_id: 22u32, arg_a: 1u32, arg_b: 3u32,.. });
+    write_inst(@mutable program, 4u64, |lowered_program|::LoweredInst { op: |lowered_program|::OP_FIELD_READ, type_id: 20u32, arg_a: 4u32, arg_b: 0u32,.. });
+    write_inst(
+        @mutable program,
+        5u64,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_BORROW,
+            type_id: 26u32,
+            arg_a: 5u32,
+            arg_b: |typed_table|::REF_ACCESS_SHARED,
+            ..
+        }
+    );
+    write_inst(@mutable program, 6u64, |lowered_program|::LoweredInst { op: |lowered_program|::OP_INDEX_READ, type_id: 22u32, arg_a: 2u32, arg_b: 3u32,.. });
+    write_inst(@mutable program, 7u64, |lowered_program|::LoweredInst { op: |lowered_program|::OP_FIELD_READ, type_id: 20u32, arg_a: 7u32, arg_b: 0u32,.. });
+    write_inst(
+        @mutable program,
+        8u64,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_BORROW,
+            type_id: 27u32,
+            arg_a: 8u32,
+            arg_b: |typed_table|::REF_ACCESS_MUTABLE,
+            ..
+        }
+    );
+    write_inst(@mutable program, 9u64, |lowered_program|::LoweredInst { op: |lowered_program|::OP_INDEX_READ, type_id: 22u32, arg_a: 2u32, arg_b: 3u32,.. });
+    write_inst(@mutable program, 10u64, |lowered_program|::LoweredInst { op: |lowered_program|::OP_FIELD_READ, type_id: 21u32, arg_a: 10u32, arg_b: 1u32,.. });
+    write_inst(
+        @mutable program,
+        11u64,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_BORROW,
+            type_id: 28u32,
+            arg_a: 11u32,
+            arg_b: |typed_table|::REF_ACCESS_MUTABLE,
+            ..
+        }
+    );
+    write_inst(@mutable program, 12u64, |lowered_program|::LoweredInst { op: |lowered_program|::OP_INDEX_READ, type_id: 22u32, arg_a: 1u32, arg_b: 3u32,.. });
+    write_inst(@mutable program, 13u64, |lowered_program|::LoweredInst { op: |lowered_program|::OP_FIELD_READ, type_id: 20u32, arg_a: 13u32, arg_b: 0u32,.. });
+    write_inst(
+        @mutable program,
+        14u64,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_BORROW,
+            type_id: 27u32,
+            arg_a: 14u32,
+            arg_b: |typed_table|::REF_ACCESS_MUTABLE,
+            ..
+        }
+    );
+    program.inst_count = 15u32;
+
+    let proj_slice: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable arenas.block.projections);
+    require_ok(15u64 <= proj_slice.length && 15u64 <= program.insts.length);
+    |view_writes|::mark_projections(@types, @program, proj_slice, 15u64);
+    require_ok(proj_slice[3] == 1u8 && proj_slice[6] == 1u8 && proj_slice[9] == 1u8 && proj_slice[12] == 1u8);
+
+    |arenas_mod|::set_value_places(
+        @mutable arenas,
+        0u64,
+        |projection|::Place {
+            id: 1u64,
+            storage: slice_storage,
+            access: |decl_tags|::ACCESS_SHARED_BORROW,
+            resident_source: 7u32,
+            ..
+        }
+    );
+    |arenas_mod|::set_value_places(
+        @mutable arenas,
+        1u64,
+        |projection|::Place {
+            id: 2u64,
+            storage: slice_storage,
+            access: |decl_tags|::ACCESS_MUTABLE_BORROW,
+            resident_source: 9u32,
+            ..
+        }
+    );
+    |cverdict|::set_index_minimum_length(@mutable verdict, 3u64, 2u64);
+    |cverdict|::set_index_minimum_length(@mutable verdict, 6u64, 2u64);
+    |cverdict|::set_index_minimum_length(@mutable verdict, 9u64, 2u64);
+    |cverdict|::set_index_minimum_length(@mutable verdict, 12u64, 2u64);
+
+    mutable state: |block_state|::MachineBlockState = seed_zero_index_constant(@mutable verdict, @mutable workspace, @mutable arenas, 2u64);
+
+    // Positive 1: `@shared_slice[0].inner` succeeds and propagates resident_source (7).
+    state = |places|::emit_place(@resolved, @types, @verdict, @program, 3u64, 0u64, 0u64, 0u64, state, @mutable workspace, @mutable arenas);
+    require_ok(state.error_code == |publisher|::CANONICAL_PUB_OK);
+    state = |places|::emit_place(@resolved, @types, @verdict, @program, 4u64, 0u64, 0u64, 0u64, state, @mutable workspace, @mutable arenas);
+    require_ok(state.error_code == |publisher|::CANONICAL_PUB_OK);
+    state = |places|::emit_place(@resolved, @types, @verdict, @program, 5u64, 0u64, 0u64, 0u64, state, @mutable workspace, @mutable arenas);
+    require_ok(state.error_code == |publisher|::CANONICAL_PUB_OK);
+    let shared_loan: |projection|::Place = |arenas_mod|::value_places_at(@arenas, 5u64);
+    require_ok(shared_loan.id == 1u64 && shared_loan.storage == inner_storage && shared_loan.access == |decl_tags|::ACCESS_SHARED_BORROW && shared_loan.seg_count == 2u32
+        && shared_loan.resident_source == 7u32);
+
+    // Positive 2: `@mutable mut_slice[0].inner` succeeds with ACCESS_MUTABLE_BORROW and resident_source (9).
+    state = |places|::emit_place(@resolved, @types, @verdict, @program, 6u64, 0u64, 0u64, 0u64, state, @mutable workspace, @mutable arenas);
+    require_ok(state.error_code == |publisher|::CANONICAL_PUB_OK);
+    state = |places|::emit_place(@resolved, @types, @verdict, @program, 7u64, 0u64, 0u64, 0u64, state, @mutable workspace, @mutable arenas);
+    require_ok(state.error_code == |publisher|::CANONICAL_PUB_OK);
+    state = |places|::emit_place(@resolved, @types, @verdict, @program, 8u64, 0u64, 0u64, 0u64, state, @mutable workspace, @mutable arenas);
+    require_ok(state.error_code == |publisher|::CANONICAL_PUB_OK);
+    let mut_loan: |projection|::Place = |arenas_mod|::value_places_at(@arenas, 8u64);
+    require_ok(mut_loan.id == 2u64 && mut_loan.storage == inner_storage && mut_loan.access == |decl_tags|::ACCESS_MUTABLE_BORROW && mut_loan.seg_count == 2u32
+        && mut_loan.resident_source == 9u32);
+
+    // Positive 3: `@mutable mut_slice[0].bytes` (`[u8; 4]` fixed-array field borrow).
+    state = |places|::emit_place(@resolved, @types, @verdict, @program, 9u64, 0u64, 0u64, 0u64, state, @mutable workspace, @mutable arenas);
+    require_ok(state.error_code == |publisher|::CANONICAL_PUB_OK);
+    state = |places|::emit_place(@resolved, @types, @verdict, @program, 10u64, 0u64, 0u64, 0u64, state, @mutable workspace, @mutable arenas);
+    require_ok(state.error_code == |publisher|::CANONICAL_PUB_OK);
+    state = |places|::emit_place(@resolved, @types, @verdict, @program, 11u64, 0u64, 0u64, 0u64, state, @mutable workspace, @mutable arenas);
+    require_ok(state.error_code == |publisher|::CANONICAL_PUB_OK);
+    let arr_loan: |projection|::Place = |arenas_mod|::value_places_at(@arenas, 11u64);
+    require_ok(arr_loan.id == 2u64 && arr_loan.storage == array_storage && arr_loan.access == |decl_tags|::ACCESS_MUTABLE_BORROW && arr_loan.seg_count == 2u32);
+
+    // Negative twin: `@mutable shared_slice[0].inner` fails closed on privilege escalation.
+    state = |places|::emit_place(@resolved, @types, @verdict, @program, 12u64, 0u64, 0u64, 0u64, state, @mutable workspace, @mutable arenas);
+    require_ok(state.error_code == |publisher|::CANONICAL_PUB_OK);
+    state = |places|::emit_place(@resolved, @types, @verdict, @program, 13u64, 0u64, 0u64, 0u64, state, @mutable workspace, @mutable arenas);
+    require_ok(state.error_code == |publisher|::CANONICAL_PUB_OK);
+    let bad_escalation: |block_state|::MachineBlockState = |places|::emit_place(
+        @resolved,
+        @types,
+        @verdict,
+        @program,
+        14u64,
+        0u64,
+        0u64,
+        0u64,
+        state,
+        @mutable workspace,
+        @mutable arenas
+    );
+    require_ok(bad_escalation.error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND);
+
+    |arenas_mod|::release(move arenas);
+    |publisher|::release_arena(move arena);
+    |cverdict|::verdict_release(move verdict);
+    |lowered_program|::lowered_program_release(move program);
+    |resolved_table|::publication_release(move resolved);
+    |typed_table|::lowered_types_release(move types);
+}
+
+// 2. `@CONST_BYTES` array borrow (positive + fail-closed mutable/write-only refusal)
+//    and `OP_BORROW`-rooted field borrows (`storage.omg` pattern + fail-closed escalation).
+public machine test_r9_const_bytes_and_borrow_root_loans_twins()
+    satisfies FieldReadsBorrowsR9Tests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable types: |typed_table|::LoweredTypes = create_types();
+    mutable resolved: |resolved_table|::Publication = create_publication();
+    mutable program: |lowered_program|::LoweredProgram = create_program();
+    mutable verdict: |cverdict|::CheckedProgramVerdict = create_verdict();
+    mutable arena: |publisher|::CanonicalPublishArena = create_arena();
+    mutable workspace: |publisher|::CanonicalPsiPublishWorkspace = |publisher|::bind_workspace(@mutable arena);
+    |publisher|::require_test_input(@workspace.input);
+    mutable arenas: |arenas_mod|::Stage07TranslationArenas = create_arenas();
+    |codec|::reset_publish_input(@mutable workspace.input);
+
+    seed_builtins(@mutable types);
+    types.pool.length_count = 1u32;
+    require_ok(|typed_table|::set_pool_length_at(@mutable types.pool, 0u64, |typed_table|::FixedArrayLength::Literal { value: 4u64 }));
+    // 20 = [u8; 4], 21 = @[u8; 4], 22 = @mutable [u8; 4], 23 = @write [u8; 4]
+    // 24 = Buf (affine), 25 = Slot { buf: Buf }, 26 = @Slot, 27 = @mutable Slot, 28 = @Buf, 29 = @mutable Buf
+    set_pool_type(@mutable types, 20u32, |typed_table|::TY_KIND_ARRAY, |typed_table|::TYPE_U8, 1u32);
+    set_pool_type(@mutable types, 21u32, |typed_table|::TY_KIND_REFERENCE, 20u32, |typed_table|::REF_ACCESS_SHARED);
+    set_pool_type(@mutable types, 22u32, |typed_table|::TY_KIND_REFERENCE, 20u32, |typed_table|::REF_ACCESS_MUTABLE);
+    set_pool_type(@mutable types, 23u32, |typed_table|::TY_KIND_REFERENCE, 20u32, |typed_table|::REF_ACCESS_WRITE_ONLY);
+    set_pool_type(@mutable types, 24u32, |typed_table|::TY_KIND_DATA, 1u32, 0u32);
+    set_pool_type(@mutable types, 25u32, |typed_table|::TY_KIND_DATA, 3u32, 0u32);
+    set_pool_type(@mutable types, 26u32, |typed_table|::TY_KIND_REFERENCE, 25u32, |typed_table|::REF_ACCESS_SHARED);
+    set_pool_type(@mutable types, 27u32, |typed_table|::TY_KIND_REFERENCE, 25u32, |typed_table|::REF_ACCESS_MUTABLE);
+    set_pool_type(@mutable types, 28u32, |typed_table|::TY_KIND_REFERENCE, 24u32, |typed_table|::REF_ACCESS_SHARED);
+    set_pool_type(@mutable types, 29u32, |typed_table|::TY_KIND_REFERENCE, 24u32, |typed_table|::REF_ACCESS_MUTABLE);
+
+    let aff_m: u8 = |semantics|::MULTIPLICITY_AFFINE;
+    seed_symbol(@mutable resolved, @mutable types, 1u32, |resolved_table|::ROOT_SYMBOL, |resolved_table|::KIND_DATA, "Buf", aff_m);
+    seed_symbol(@mutable resolved, @mutable types, 2u32, 1u32, |resolved_table|::KIND_FIELD, "count", aff_m);
+    seed_symbol(@mutable resolved, @mutable types, 3u32, |resolved_table|::ROOT_SYMBOL, |resolved_table|::KIND_DATA, "Slot", aff_m);
+    seed_symbol(@mutable resolved, @mutable types, 4u32, 3u32, |resolved_table|::KIND_FIELD, "buf", aff_m);
+    require_ok(|typed_table|::set_sym_type(@mutable types, 1u64, |typed_table|::TYPE_U64));
+    require_ok(|typed_table|::set_sym_type(@mutable types, 3u64, 24u32));
+
+    require_ok(|lowered_program|::ensure_fields_len(@mutable program, 2u64));
+    set_field_row(@mutable program, 0u64, 2u32, |typed_table|::TYPE_U64);
+    set_field_row(@mutable program, 1u64, 4u32, 24u32);
+    program.field_count = 2u64;
+    |lowered_program|::set_record_at(@mutable program, 0u64, |lowered_program|::SourceRecord::Fields { first: 0u32, count: 1u32 });
+    |lowered_program|::set_record_at(@mutable program, 2u64, |lowered_program|::SourceRecord::Fields { first: 1u32, count: 1u32 });
+
+    let magic_storage: u64 = declare_storage_id(@resolved, @types, @program, 20u32, false, @mutable arenas.storage_types, @mutable workspace.input);
+    let slot_storage: u64 = declare_storage_id(@resolved, @types, @program, 25u32, false, @mutable arenas.storage_types, @mutable workspace.input);
+    let buf_storage: u64 = |storage|::id_at(@arenas.storage_types, 23u64);
+    require_ok(magic_storage != 0u64 && slot_storage != 0u64 && buf_storage != 0u64);
+
+    // 0: OP_CONST_BYTES [u8; 4]
+    // 1: OP_BORROW @ (shared) -> POSITIVE
+    // 2: OP_BORROW @mutable -> NEGATIVE
+    // 3: OP_BORROW @write -> NEGATIVE
+    // 4: OP_BORROW @mutable Slot (root)
+    // 5: OP_FIELD_READ .buf (on slot 4)
+    // 6: OP_BORROW @mutable Buf -> POSITIVE
+    // 7: OP_BORROW @Slot (shared root)
+    // 8: OP_FIELD_READ .buf (on slot 7)
+    // 9: OP_BORROW @Buf -> POSITIVE
+    // 10: OP_FIELD_READ .buf (on slot 7)
+    // 11: OP_BORROW @mutable Buf -> NEGATIVE
+    require_ok(|dynamic_buffer|::ensure_len_zeroed_in_place::<|lowered_program|::LoweredInst>(@mutable program.insts, 14u64));
+    write_inst(@mutable program, 0u64, |lowered_program|::LoweredInst { op: |lowered_program|::OP_CONST_BYTES, type_id: 20u32, arg_a: 0u32, arg_b: 4u32,.. });
+    write_inst(
+        @mutable program,
+        1u64,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_BORROW,
+            type_id: 21u32,
+            arg_a: 1u32,
+            arg_b: |typed_table|::REF_ACCESS_SHARED,
+            ..
+        }
+    );
+    write_inst(
+        @mutable program,
+        2u64,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_BORROW,
+            type_id: 22u32,
+            arg_a: 1u32,
+            arg_b: |typed_table|::REF_ACCESS_MUTABLE,
+            ..
+        }
+    );
+    write_inst(
+        @mutable program,
+        3u64,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_BORROW,
+            type_id: 23u32,
+            arg_a: 1u32,
+            arg_b: |typed_table|::REF_ACCESS_WRITE_ONLY,
+            ..
+        }
+    );
+    write_inst(
+        @mutable program,
+        4u64,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_BORROW,
+            type_id: 27u32,
+            arg_a: 1u32,
+            arg_b: |typed_table|::REF_ACCESS_MUTABLE,
+            ..
+        }
+    );
+    write_inst(@mutable program, 5u64, |lowered_program|::LoweredInst { op: |lowered_program|::OP_FIELD_READ, type_id: 24u32, arg_a: 5u32, arg_b: 0u32,.. });
+    write_inst(
+        @mutable program,
+        6u64,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_BORROW,
+            type_id: 29u32,
+            arg_a: 6u32,
+            arg_b: |typed_table|::REF_ACCESS_MUTABLE,
+            ..
+        }
+    );
+    write_inst(
+        @mutable program,
+        7u64,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_BORROW,
+            type_id: 26u32,
+            arg_a: 1u32,
+            arg_b: |typed_table|::REF_ACCESS_SHARED,
+            ..
+        }
+    );
+    write_inst(@mutable program, 8u64, |lowered_program|::LoweredInst { op: |lowered_program|::OP_FIELD_READ, type_id: 24u32, arg_a: 8u32, arg_b: 0u32,.. });
+    write_inst(
+        @mutable program,
+        9u64,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_BORROW,
+            type_id: 28u32,
+            arg_a: 9u32,
+            arg_b: |typed_table|::REF_ACCESS_SHARED,
+            ..
+        }
+    );
+    write_inst(@mutable program, 10u64, |lowered_program|::LoweredInst { op: |lowered_program|::OP_FIELD_READ, type_id: 24u32, arg_a: 8u32, arg_b: 0u32,.. });
+    write_inst(
+        @mutable program,
+        11u64,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_BORROW,
+            type_id: 29u32,
+            arg_a: 11u32,
+            arg_b: |typed_table|::REF_ACCESS_MUTABLE,
+            ..
+        }
+    );
+    program.inst_count = 12u32;
+
+    |arenas_mod|::set_value_places(@mutable arenas, 0u64, |projection|::Place { id: 1u64, storage: magic_storage, access: |decl_tags|::ACCESS_OWNED,.. });
+    |arenas_mod|::set_value_places(
+        @mutable arenas,
+        4u64,
+        |projection|::Place {
+            id: 2u64,
+            storage: slot_storage,
+            access: |decl_tags|::ACCESS_MUTABLE_BORROW,
+            ..
+        }
+    );
+    |arenas_mod|::set_value_places(@mutable arenas, 7u64, |projection|::Place { id: 3u64, storage: slot_storage, access: |decl_tags|::ACCESS_SHARED_BORROW,.. });
+
+    mutable state: |block_state|::MachineBlockState = fresh_block_state();
+
+    // Positive 1: `@ANALYSIS_MAGIC` (shared borrow of OP_CONST_BYTES).
+    state = |places|::emit_place(@resolved, @types, @verdict, @program, 1u64, 0u64, 0u64, 0u64, state, @mutable workspace, @mutable arenas);
+    require_ok(state.error_code == |publisher|::CANONICAL_PUB_OK);
+    let magic_loan: |projection|::Place = |arenas_mod|::value_places_at(@arenas, 1u64);
+    require_ok(magic_loan.id == 1u64 && magic_loan.storage == magic_storage && magic_loan.access == |decl_tags|::ACCESS_SHARED_BORROW);
+
+    // Negative 1 & 2: `@mutable` and `@write` on `OP_CONST_BYTES` fail closed.
+    require_ok(|places|::emit_place(@resolved, @types, @verdict, @program, 2u64, 0u64, 0u64, 0u64, state, @mutable workspace, @mutable arenas).error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND);
+    require_ok(|places|::emit_place(@resolved, @types, @verdict, @program, 3u64, 0u64, 0u64, 0u64, state, @mutable workspace, @mutable arenas).error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND);
+
+    // Positive 2: `@mutable` field borrow rooted at mutable `OP_BORROW`.
+    state = |places|::emit_place(@resolved, @types, @verdict, @program, 5u64, 0u64, 0u64, 0u64, state, @mutable workspace, @mutable arenas);
+    require_ok(state.error_code == |publisher|::CANONICAL_PUB_OK);
+    state = |places|::emit_place(@resolved, @types, @verdict, @program, 6u64, 0u64, 0u64, 0u64, state, @mutable workspace, @mutable arenas);
+    require_ok(state.error_code == |publisher|::CANONICAL_PUB_OK);
+    let mut_buf_loan: |projection|::Place = |arenas_mod|::value_places_at(@arenas, 6u64);
+    require_ok(mut_buf_loan.id == 2u64 && mut_buf_loan.storage == buf_storage && mut_buf_loan.access == |decl_tags|::ACCESS_MUTABLE_BORROW && mut_buf_loan.seg_count == 1u32);
+
+    // Positive 3: `@` shared field borrow rooted at shared `OP_BORROW`.
+    state = |places|::emit_place(@resolved, @types, @verdict, @program, 8u64, 0u64, 0u64, 0u64, state, @mutable workspace, @mutable arenas);
+    require_ok(state.error_code == |publisher|::CANONICAL_PUB_OK);
+    state = |places|::emit_place(@resolved, @types, @verdict, @program, 9u64, 0u64, 0u64, 0u64, state, @mutable workspace, @mutable arenas);
+    require_ok(state.error_code == |publisher|::CANONICAL_PUB_OK);
+    let shared_buf_loan: |projection|::Place = |arenas_mod|::value_places_at(@arenas, 9u64);
+    require_ok(shared_buf_loan.id == 3u64 && shared_buf_loan.storage == buf_storage && shared_buf_loan.access == |decl_tags|::ACCESS_SHARED_BORROW
+        && shared_buf_loan.seg_count == 1u32);
+
+    // Negative 3: `@mutable` field borrow rooted at shared `OP_BORROW` fails closed.
+    state = |places|::emit_place(@resolved, @types, @verdict, @program, 10u64, 0u64, 0u64, 0u64, state, @mutable workspace, @mutable arenas);
+    require_ok(state.error_code == |publisher|::CANONICAL_PUB_OK);
+    require_ok(|places|::emit_place(@resolved, @types, @verdict, @program, 11u64, 0u64, 0u64, 0u64, state, @mutable workspace, @mutable arenas).error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND);
+
+    |arenas_mod|::release(move arenas);
+    |publisher|::release_arena(move arena);
+    |cverdict|::verdict_release(move verdict);
+    |lowered_program|::lowered_program_release(move program);
+    |resolved_table|::publication_release(move resolved);
+    |typed_table|::lowered_types_release(move types);
+}
+
+// 3. `@$queue` / `@mutable $queue` slice deref-reborrow (positive + escalation/needs_value negatives)
+//    and `$values` plain-storage-view recast fixed-array deref (`SEG_REFERENT` copy + write-only negative).
+public machine test_r9_slice_deref_reborrow_and_plain_array_deref_twins()
+    satisfies FieldReadsBorrowsR9Tests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable types: |typed_table|::LoweredTypes = create_types();
+    mutable resolved: |resolved_table|::Publication = create_publication();
+    mutable program: |lowered_program|::LoweredProgram = create_program();
+    mutable verdict: |cverdict|::CheckedProgramVerdict = create_verdict();
+    mutable arena: |publisher|::CanonicalPublishArena = create_arena();
+    mutable workspace: |publisher|::CanonicalPsiPublishWorkspace = |publisher|::bind_workspace(@mutable arena);
+    |publisher|::require_test_input(@workspace.input);
+    mutable arenas: |arenas_mod|::Stage07TranslationArenas = create_arenas();
+    |codec|::reset_publish_input(@mutable workspace.input);
+
+    seed_builtins(@mutable types);
+    types.pool.length_count = 1u32;
+    require_ok(|typed_table|::set_pool_length_at(@mutable types.pool, 0u64, |typed_table|::FixedArrayLength::Literal { value: 8u64 }));
+    // 20 = [u32], 21 = @[u32], 22 = @mutable [u32], 23 = [i64; 8]
+    set_pool_type(@mutable types, 20u32, |typed_table|::TY_KIND_SLICE, |typed_table|::TYPE_U32, 0u32);
+    set_pool_type(@mutable types, 21u32, |typed_table|::TY_KIND_REFERENCE, 20u32, |typed_table|::REF_ACCESS_SHARED);
+    set_pool_type(@mutable types, 22u32, |typed_table|::TY_KIND_REFERENCE, 20u32, |typed_table|::REF_ACCESS_MUTABLE);
+    set_pool_type(@mutable types, 23u32, |typed_table|::TY_KIND_ARRAY, |typed_table|::TYPE_I64, 1u32);
+
+    let slice_storage: u64 = declare_storage_id(@resolved, @types, @program, 22u32, false, @mutable arenas.storage_types, @mutable workspace.input);
+    let array_storage: u64 = declare_storage_id(@resolved, @types, @program, 23u32, false, @mutable arenas.storage_types, @mutable workspace.input);
+    require_ok(slice_storage != 0u64 && array_storage != 0u64);
+
+    // 0: OP_PARAM queue (@mutable [u32])
+    // 1: OP_DEREF $queue ([u32])
+    // 2: OP_BORROW @$queue (@[u32]) -> POSITIVE
+    // 3: OP_DEREF $queue ([u32])
+    // 4: OP_BORROW @mutable $queue (@mutable [u32]) -> POSITIVE
+    // 5: OP_PARAM shared_queue (@[u32])
+    // 6: OP_DEREF $shared_queue ([u32])
+    // 7: OP_BORROW @mutable $shared_queue (@mutable [u32]) -> NEGATIVE escalation
+    require_ok(|dynamic_buffer|::ensure_len_zeroed_in_place::<|lowered_program|::LoweredInst>(@mutable program.insts, 10u64));
+    write_inst(@mutable program, 0u64, |lowered_program|::LoweredInst { op: |lowered_program|::OP_PARAM, type_id: 22u32, arg_a: 1u32,.. });
+    write_inst(@mutable program, 1u64, |lowered_program|::LoweredInst { op: |lowered_program|::OP_DEREF, type_id: 20u32, arg_a: 1u32,.. });
+    write_inst(
+        @mutable program,
+        2u64,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_BORROW,
+            type_id: 21u32,
+            arg_a: 2u32,
+            arg_b: |typed_table|::REF_ACCESS_SHARED,
+            ..
+        }
+    );
+    write_inst(@mutable program, 3u64, |lowered_program|::LoweredInst { op: |lowered_program|::OP_DEREF, type_id: 20u32, arg_a: 1u32,.. });
+    write_inst(
+        @mutable program,
+        4u64,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_BORROW,
+            type_id: 22u32,
+            arg_a: 4u32,
+            arg_b: |typed_table|::REF_ACCESS_MUTABLE,
+            ..
+        }
+    );
+    write_inst(@mutable program, 5u64, |lowered_program|::LoweredInst { op: |lowered_program|::OP_PARAM, type_id: 21u32, arg_a: 2u32,.. });
+    write_inst(@mutable program, 6u64, |lowered_program|::LoweredInst { op: |lowered_program|::OP_DEREF, type_id: 20u32, arg_a: 6u32,.. });
+    write_inst(
+        @mutable program,
+        7u64,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_BORROW,
+            type_id: 22u32,
+            arg_a: 7u32,
+            arg_b: |typed_table|::REF_ACCESS_MUTABLE,
+            ..
+        }
+    );
+    program.inst_count = 8u32;
+
+    |arenas_mod|::set_value_places(
+        @mutable arenas,
+        0u64,
+        |projection|::Place {
+            id: 1u64,
+            storage: slice_storage,
+            access: |decl_tags|::ACCESS_MUTABLE_BORROW,
+            ..
+        }
+    );
+    |arenas_mod|::set_value_places(
+        @mutable arenas,
+        5u64,
+        |projection|::Place {
+            id: 2u64,
+            storage: slice_storage,
+            access: |decl_tags|::ACCESS_SHARED_BORROW,
+            ..
+        }
+    );
+    require_ok(|place_uses|::observes_place(@program, 1u64));
+    require_ok(|place_uses|::observes_place(@program, 3u64));
+
+    mutable state: |block_state|::MachineBlockState = fresh_block_state();
+
+    // Positive 1: `@$queue` narrows `@mutable [u32]` -> `@[u32]`.
+    state = |places|::emit_place(@resolved, @types, @verdict, @program, 1u64, 0u64, 0u64, 0u64, state, @mutable workspace, @mutable arenas);
+    require_ok(state.error_code == |publisher|::CANONICAL_PUB_OK);
+    state = |places|::emit_place(@resolved, @types, @verdict, @program, 2u64, 0u64, 0u64, 0u64, state, @mutable workspace, @mutable arenas);
+    require_ok(state.error_code == |publisher|::CANONICAL_PUB_OK);
+    let shared_slice: |projection|::Place = |arenas_mod|::value_places_at(@arenas, 2u64);
+    require_ok(shared_slice.id == 1u64 && shared_slice.storage == slice_storage && shared_slice.access == |decl_tags|::ACCESS_SHARED_BORROW);
+
+    // Positive 2: `@mutable $queue` preserves `@mutable [u32]`.
+    state = |places|::emit_place(@resolved, @types, @verdict, @program, 3u64, 0u64, 0u64, 0u64, state, @mutable workspace, @mutable arenas);
+    require_ok(state.error_code == |publisher|::CANONICAL_PUB_OK);
+    state = |places|::emit_place(@resolved, @types, @verdict, @program, 4u64, 0u64, 0u64, 0u64, state, @mutable workspace, @mutable arenas);
+    require_ok(state.error_code == |publisher|::CANONICAL_PUB_OK);
+    let mut_slice: |projection|::Place = |arenas_mod|::value_places_at(@arenas, 4u64);
+    require_ok(mut_slice.id == 1u64 && mut_slice.storage == slice_storage && mut_slice.access == |decl_tags|::ACCESS_MUTABLE_BORROW);
+
+    // Negative 1: `@mutable $shared_queue` fails closed at OP_DEREF and OP_BORROW.
+    require_ok(|places|::emit_place(@resolved, @types, @verdict, @program, 6u64, 0u64, 0u64, 0u64, state, @mutable workspace, @mutable arenas).error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND);
+    require_ok(|places|::emit_place(@resolved, @types, @verdict, @program, 7u64, 0u64, 0u64, 0u64, state, @mutable workspace, @mutable arenas).error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND);
+
+    // Negative 2: `needs_value == true` on slice OP_DEREF refuses bypass.
+    set_needs_value(@mutable arenas, 1u64, true);
+    require_ok(|places|::emit_place(@resolved, @types, @verdict, @program, 1u64, 0u64, 0u64, 0u64, state, @mutable workspace, @mutable arenas).error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND);
+    set_needs_value(@mutable arenas, 1u64, false);
+
+    // Positive 3 & Negative 3: plain-storage-view recast `SEG_REFERENT` fixed-array deref (`$values`).
+    require_ok(workspace.input.structural_types.length >= 2u64 && workspace.input.structural_type_count <= workspace.input.structural_types.length - 2u64);
+    let shared_ref_type: u64 = workspace.input.structural_type_count + 1u64;
+    let write_ref_type: u64 = shared_ref_type + 1u64;
+    require_ok(write_ref_type <= workspace.input.structural_types.length);
+    workspace.input.structural_types[shared_ref_type - 1u64] = |codec|::PublishedStructuralTypeSpec {
+        id: shared_ref_type,
+        shape_tag: |stype|::TAG_REFERENCE,
+        multiplicity: |decl_tags|::MULTIPLICITY_AFFINE,
+        target_type: array_storage,
+        has_target_access: true,
+        target_access: |decl_tags|::ACCESS_SHARED_BORROW,
+        descriptor_cleanup: true,
+        no_code_affine_cleanup: true,
+        ..
+    };
+    workspace.input.structural_types[write_ref_type - 1u64] = |codec|::PublishedStructuralTypeSpec {
+        id: write_ref_type,
+        shape_tag: |stype|::TAG_REFERENCE,
+        multiplicity: |decl_tags|::MULTIPLICITY_AFFINE,
+        target_type: array_storage,
+        has_target_access: true,
+        target_access: |decl_tags|::ACCESS_WRITE_ONLY_BORROW,
+        descriptor_cleanup: true,
+        no_code_affine_cleanup: true,
+        ..
+    };
+    workspace.input.structural_type_count = write_ref_type;
+    let shared_ref_place_id: u64 = 10u64;
+    let write_ref_place_id: u64 = 11u64;
+    workspace.input.structural_place_count = 11u64;
+    workspace.input.struct_op_results[0] = |codec|::PublishedStructOpResult {
+        place_id: shared_ref_place_id,
+        structural_type: shared_ref_type,
+        multiplicity: |decl_tags|::MULTIPLICITY_AFFINE,
+        ..
+    };
+    workspace.input.struct_op_results[1] = |codec|::PublishedStructOpResult {
+        place_id: write_ref_place_id,
+        structural_type: write_ref_type,
+        multiplicity: |decl_tags|::MULTIPLICITY_AFFINE,
+        ..
+    };
+    workspace.input.struct_op_result_count = 2u64;
+
+    let shared_referent: |projection|::Place = |returned_borrow|::project(
+        @mutable workspace.input,
+        shared_ref_place_id,
+        array_storage,
+        |decl_tags|::ACCESS_SHARED_BORROW
+    );
+    let write_referent: |projection|::Place = |returned_borrow|::project(
+        @mutable workspace.input,
+        write_ref_place_id,
+        array_storage,
+        |decl_tags|::ACCESS_WRITE_ONLY_BORROW
+    );
+    require_ok(|places|::copyable_array(23u32, shared_referent, @workspace.input, @arenas.storage_types));
+    require_ok(!|places|::copyable_array(23u32, write_referent, @workspace.input, @arenas.storage_types));
+
+    mutable empty_path: |projection|::Projection;
+    let before_ops: u64 = workspace.input.struct_op_count;
+    let copied_state: |block_state|::MachineBlockState = |place_uses|::capture_field(
+        23u32,
+        |decl_tags|::ACCESS_OWNED,
+        8u64,
+        shared_referent.id,
+        @empty_path,
+        state,
+        @mutable workspace,
+        @mutable arenas
+    );
+    require_ok(copied_state.error_code == |publisher|::CANONICAL_PUB_OK);
+    require_ok(before_ops < workspace.input.struct_ops.length && workspace.input.struct_op_count == before_ops + 1u64);
+    let copy_op: |codec|::PublishedStructOp = workspace.input.struct_ops[before_ops];
+    require_ok(copy_op.op_tag == |structural_op|::OP_STRUCTURAL_LEAF_COPY && copy_op.id_a == shared_ref_place_id && copy_op.count_a == 1u32);
+    require_ok((copy_op.first_a as u64) < workspace.input.path_segs.length);
+    require_ok(workspace.input.path_segs[copy_op.first_a as u64].tag == |decl_tags|::SEG_REFERENT);
+
+    |arenas_mod|::release(move arenas);
+    |publisher|::release_arena(move arena);
+    |cverdict|::verdict_release(move verdict);
+    |lowered_program|::lowered_program_release(move program);
+    |resolved_table|::publication_release(move resolved);
+    |typed_table|::lowered_types_release(move types);
+}
+
+// 4. `lends_shared_argument` on `OP_FIELD_READ`, non-byte `shared_slice_field`
+//    (`OP_STRUCTURAL_LEAF_COPY`), and `mutable_slice_field` read/subslice through `@Record`.
+public machine test_r9_shared_call_arg_and_slice_fields_twins()
+    satisfies FieldReadsBorrowsR9Tests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable types: |typed_table|::LoweredTypes = create_types();
+    mutable resolved: |resolved_table|::Publication = create_publication();
+    mutable program: |lowered_program|::LoweredProgram = create_program();
+    mutable verdict: |cverdict|::CheckedProgramVerdict = create_verdict();
+    mutable arena: |publisher|::CanonicalPublishArena = create_arena();
+    mutable workspace: |publisher|::CanonicalPsiPublishWorkspace = |publisher|::bind_workspace(@mutable arena);
+    |publisher|::require_test_input(@workspace.input);
+    mutable arenas: |arenas_mod|::Stage07TranslationArenas = create_arenas();
+    |codec|::reset_publish_input(@mutable workspace.input);
+
+    seed_builtins(@mutable types);
+    // 20 = Entry (copy), 21 = [Entry], 22 = @[Entry],
+    // 23 = [u64], 24 = @[u64], 25 = @mutable [u64],
+    // 26 = Buf (affine), 27 = @Buf,
+    // 28 = Container { buf: Buf, entries: @[Entry], words: @mutable [u64] },
+    // 29 = @Container, 30 = @write Container
+    set_pool_type(@mutable types, 20u32, |typed_table|::TY_KIND_DATA, 1u32, 0u32);
+    set_pool_type(@mutable types, 21u32, |typed_table|::TY_KIND_SLICE, 20u32, 0u32);
+    set_pool_type(@mutable types, 22u32, |typed_table|::TY_KIND_REFERENCE, 21u32, |typed_table|::REF_ACCESS_SHARED);
+    set_pool_type(@mutable types, 23u32, |typed_table|::TY_KIND_SLICE, |typed_table|::TYPE_U64, 0u32);
+    set_pool_type(@mutable types, 24u32, |typed_table|::TY_KIND_REFERENCE, 23u32, |typed_table|::REF_ACCESS_SHARED);
+    set_pool_type(@mutable types, 25u32, |typed_table|::TY_KIND_REFERENCE, 23u32, |typed_table|::REF_ACCESS_MUTABLE);
+    set_pool_type(@mutable types, 26u32, |typed_table|::TY_KIND_DATA, 3u32, 0u32);
+    set_pool_type(@mutable types, 27u32, |typed_table|::TY_KIND_REFERENCE, 26u32, |typed_table|::REF_ACCESS_SHARED);
+    set_pool_type(@mutable types, 28u32, |typed_table|::TY_KIND_DATA, 5u32, 0u32);
+    set_pool_type(@mutable types, 29u32, |typed_table|::TY_KIND_REFERENCE, 28u32, |typed_table|::REF_ACCESS_SHARED);
+    set_pool_type(@mutable types, 30u32, |typed_table|::TY_KIND_REFERENCE, 28u32, |typed_table|::REF_ACCESS_WRITE_ONLY);
+
+    let copy_m: u8 = |semantics|::MULTIPLICITY_UNRESTRICTED;
+    let aff_m: u8 = |semantics|::MULTIPLICITY_AFFINE;
+    seed_symbol(@mutable resolved, @mutable types, 1u32, |resolved_table|::ROOT_SYMBOL, |resolved_table|::KIND_DATA, "Entry", copy_m);
+    seed_symbol(@mutable resolved, @mutable types, 2u32, 1u32, |resolved_table|::KIND_FIELD, "tag", copy_m);
+    seed_symbol(@mutable resolved, @mutable types, 3u32, |resolved_table|::ROOT_SYMBOL, |resolved_table|::KIND_DATA, "Buf", aff_m);
+    seed_symbol(@mutable resolved, @mutable types, 4u32, 3u32, |resolved_table|::KIND_FIELD, "len", aff_m);
+    seed_symbol(@mutable resolved, @mutable types, 5u32, |resolved_table|::ROOT_SYMBOL, |resolved_table|::KIND_DATA, "Container", aff_m);
+    seed_symbol(@mutable resolved, @mutable types, 6u32, 5u32, |resolved_table|::KIND_FIELD, "buf", aff_m);
+    seed_symbol(@mutable resolved, @mutable types, 7u32, 5u32, |resolved_table|::KIND_FIELD, "entries", aff_m);
+    seed_symbol(@mutable resolved, @mutable types, 8u32, 5u32, |resolved_table|::KIND_FIELD, "words", aff_m);
+    seed_symbol(@mutable resolved, @mutable types, 9u32, |resolved_table|::ROOT_SYMBOL, |resolved_table|::KIND_MACHINE, "read_buf", copy_m);
+    seed_symbol(@mutable resolved, @mutable types, 10u32, |resolved_table|::ROOT_SYMBOL, |resolved_table|::KIND_MACHINE, "consume_buf", copy_m);
+    seed_symbol(@mutable resolved, @mutable types, 11u32, 9u32, |resolved_table|::KIND_LOCAL, "buf_ref", copy_m);
+    seed_symbol(@mutable resolved, @mutable types, 12u32, 10u32, |resolved_table|::KIND_LOCAL, "buf_owned", copy_m);
+    require_ok(|typed_table|::set_sym_type(@mutable types, 1u64, |typed_table|::TYPE_U64));
+    require_ok(|typed_table|::set_sym_type(@mutable types, 3u64, |typed_table|::TYPE_U64));
+    require_ok(|typed_table|::set_sym_type(@mutable types, 5u64, 26u32));
+    require_ok(|typed_table|::set_sym_type(@mutable types, 6u64, 22u32));
+    require_ok(|typed_table|::set_sym_type(@mutable types, 7u64, 25u32));
+
+    require_ok(|lowered_program|::ensure_fields_len(@mutable program, 5u64));
+    set_field_row(@mutable program, 0u64, 2u32, |typed_table|::TYPE_U64);
+    set_field_row(@mutable program, 1u64, 4u32, |typed_table|::TYPE_U64);
+    set_field_row(@mutable program, 2u64, 6u32, 26u32);
+    set_field_row(@mutable program, 3u64, 7u32, 22u32);
+    set_field_row(@mutable program, 4u64, 8u32, 25u32);
+    program.field_count = 5u64;
+    |lowered_program|::set_record_at(@mutable program, 0u64, |lowered_program|::SourceRecord::Fields { first: 0u32, count: 1u32 });
+    |lowered_program|::set_record_at(@mutable program, 2u64, |lowered_program|::SourceRecord::Fields { first: 1u32, count: 1u32 });
+    |lowered_program|::set_record_at(@mutable program, 4u64, |lowered_program|::SourceRecord::Fields { first: 2u32, count: 3u32 });
+
+    // Declare callee machines:
+    // spec 10 = read_buf(buf_ref: @Buf) -> u64
+    // spec 11 = consume_buf(buf_owned: Buf) -> u64
+    require_ok(|lowered_program|::append_local(@mutable program, 11u32, 27u32, true, false) == 1u32);
+    require_ok(|lowered_program|::append_local(@mutable program, 12u32, 26u32, true, false) == 2u32);
+    require_ok(|lowered_program|::append_machine(
+        @mutable program,
+        |lowered_program|::LoweredMachine {
+            sym_id: 9u32,
+            spec_id: 10u32,
+            return_type: |typed_table|::TYPE_U64,
+            param_start: 0u32,
+            param_count: 1u32,
+            local_start: 0u32,
+            local_count: 1u32,
+            ..
+        }
+    ) == 1u32);
+    require_ok(|lowered_program|::append_machine(
+        @mutable program,
+        |lowered_program|::LoweredMachine {
+            sym_id: 10u32,
+            spec_id: 11u32,
+            return_type: |typed_table|::TYPE_U64,
+            param_start: 1u32,
+            param_count: 1u32,
+            local_start: 1u32,
+            local_count: 1u32,
+            ..
+        }
+    ) == 2u32);
+    require_ok(|lowered_program|::rebuild_machine_spec_index(@mutable program));
+
+    let container_storage: u64 = declare_storage_id(@resolved, @types, @program, 28u32, false, @mutable arenas.storage_types, @mutable workspace.input);
+    let buf_storage: u64 = |storage|::id_at(@arenas.storage_types, 25u64);
+    let entries_storage: u64 = |storage|::id_at(@arenas.storage_types, 21u64);
+    require_ok(container_storage != 0u64 && buf_storage != 0u64 && entries_storage != 0u64);
+
+    // 0: OP_PARAM shared_container (@Container)
+    // 1: OP_PARAM write_container (@write Container)
+    // 2: OP_CONST_UINT 0
+    // 3: OP_FIELD_READ shared_container.buf (lends_shared_argument to spec 10 -> POSITIVE)
+    // 4: OP_CALL read_buf(slot 3)
+    // 5: OP_FIELD_READ shared_container.buf (passed to owned spec 11 -> NEGATIVE)
+    // 6: OP_CALL consume_buf(slot 5)
+    // 7: OP_FIELD_READ write_container.buf (from @write root to spec 10 -> NEGATIVE)
+    // 8: OP_CALL read_buf(slot 7)
+    // 9: OP_FIELD_READ shared_container.entries (@[Entry] -> OP_STRUCTURAL_LEAF_COPY POSITIVE)
+    // 10: OP_FIELD_READ shared_container.words (@mutable [u64] through @Container -> downgraded SHARED)
+    // 11: OP_COLLECTION_WINDOW @shared_container.words[0..] (shared subslice -> POSITIVE)
+    // 12: OP_COLLECTION_WINDOW @mutable shared_container.words[0..] (mutable subslice -> NEGATIVE)
+    require_ok(|dynamic_buffer|::ensure_len_zeroed_in_place::<|lowered_program|::LoweredInst>(@mutable program.insts, 16u64));
+    let arg_pos_call: u32 = program.arg_count;
+    require_ok(|lowered_program|::append_arg(@mutable program, 4u32));
+    let arg_owned_call: u32 = program.arg_count;
+    require_ok(|lowered_program|::append_arg(@mutable program, 6u32));
+    let arg_write_call: u32 = program.arg_count;
+    require_ok(|lowered_program|::append_arg(@mutable program, 8u32));
+
+    write_inst(@mutable program, 0u64, |lowered_program|::LoweredInst { op: |lowered_program|::OP_PARAM, type_id: 29u32, arg_a: 1u32,.. });
+    write_inst(@mutable program, 1u64, |lowered_program|::LoweredInst { op: |lowered_program|::OP_PARAM, type_id: 30u32, arg_a: 2u32,.. });
+    write_inst(@mutable program, 2u64, |lowered_program|::LoweredInst { op: |lowered_program|::OP_CONST_UINT, type_id: |typed_table|::TYPE_U64,.. });
+    write_inst(@mutable program, 3u64, |lowered_program|::LoweredInst { op: |lowered_program|::OP_FIELD_READ, type_id: 26u32, arg_a: 1u32, arg_b: 0u32,.. });
+    write_inst(
+        @mutable program,
+        4u64,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_CALL,
+            type_id: |typed_table|::TYPE_U64,
+            arg_a: 10u32,
+            arg_b: arg_pos_call,
+            imm_u64: 1u64,
+            ..
+        }
+    );
+    write_inst(@mutable program, 5u64, |lowered_program|::LoweredInst { op: |lowered_program|::OP_FIELD_READ, type_id: 26u32, arg_a: 1u32, arg_b: 0u32,.. });
+    write_inst(
+        @mutable program,
+        6u64,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_CALL,
+            type_id: |typed_table|::TYPE_U64,
+            arg_a: 11u32,
+            arg_b: arg_owned_call,
+            imm_u64: 1u64,
+            ..
+        }
+    );
+    write_inst(@mutable program, 7u64, |lowered_program|::LoweredInst { op: |lowered_program|::OP_FIELD_READ, type_id: 26u32, arg_a: 2u32, arg_b: 0u32,.. });
+    write_inst(
+        @mutable program,
+        8u64,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_CALL,
+            type_id: |typed_table|::TYPE_U64,
+            arg_a: 10u32,
+            arg_b: arg_write_call,
+            imm_u64: 1u64,
+            ..
+        }
+    );
+    write_inst(@mutable program, 9u64, |lowered_program|::LoweredInst { op: |lowered_program|::OP_FIELD_READ, type_id: 22u32, arg_a: 1u32, arg_b: 1u32,.. });
+    write_inst(@mutable program, 10u64, |lowered_program|::LoweredInst { op: |lowered_program|::OP_FIELD_READ, type_id: 25u32, arg_a: 1u32, arg_b: 2u32,.. });
+    write_inst(
+        @mutable program,
+        11u64,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_COLLECTION_WINDOW,
+            type_id: 24u32,
+            arg_a: 11u32,
+            arg_b: 3u32,
+            imm_u64: 0u64,
+            ..
+        }
+    );
+    write_inst(
+        @mutable program,
+        12u64,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_COLLECTION_WINDOW,
+            type_id: 25u32,
+            arg_a: 11u32,
+            arg_b: 3u32,
+            imm_u64: 0u64,
+            ..
+        }
+    );
+    program.inst_count = 13u32;
+
+    set_needs_value(@mutable arenas, 3u64, true);
+    set_needs_value(@mutable arenas, 5u64, true);
+    set_needs_value(@mutable arenas, 7u64, true);
+    set_needs_value(@mutable arenas, 9u64, true);
+    set_needs_value(@mutable arenas, 10u64, true);
+    |arenas_mod|::set_value_places(
+        @mutable arenas,
+        0u64,
+        |projection|::Place {
+            id: 1u64,
+            storage: container_storage,
+            access: |decl_tags|::ACCESS_SHARED_BORROW,
+            resident_source: 5u32,
+            ..
+        }
+    );
+    |arenas_mod|::set_value_places(
+        @mutable arenas,
+        1u64,
+        |projection|::Place {
+            id: 2u64,
+            storage: container_storage,
+            access: |decl_tags|::ACCESS_WRITE_ONLY_BORROW,
+            ..
+        }
+    );
+    workspace.input.structural_place_count = 4u64;
+
+    mutable state: |block_state|::MachineBlockState = seed_zero_index_constant(@mutable verdict, @mutable workspace, @mutable arenas, 2u64);
+
+    // Positive 1: `lends_shared_argument` on affine `OP_FIELD_READ` observes shared borrow without moving/copying.
+    require_ok(|place_uses|::observes_shared_call_argument(@types, @program, 3u64));
+    require_ok(!|place_uses|::observes_shared_call_argument(@types, @program, 5u64));
+    state = |places|::emit_place(@resolved, @types, @verdict, @program, 3u64, 0u64, 0u64, 0u64, state, @mutable workspace, @mutable arenas);
+    require_ok(state.error_code == |publisher|::CANONICAL_PUB_OK);
+    let lent_buf: |projection|::Place = |arenas_mod|::value_places_at(@arenas, 3u64);
+    require_ok(lent_buf.id == 1u64 && lent_buf.storage == buf_storage && lent_buf.access == |decl_tags|::ACCESS_SHARED_BORROW && lent_buf.seg_count == 1u32
+        && lent_buf.resident_source == 5u32);
+
+    // Negative 1 & 2: owned callee rejects move from shared borrow; `@write` root fails closed.
+    require_ok(|places|::emit_place(@resolved, @types, @verdict, @program, 5u64, 0u64, 0u64, 0u64, state, @mutable workspace, @mutable arenas).error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND);
+    require_ok(|places|::emit_place(@resolved, @types, @verdict, @program, 7u64, 0u64, 0u64, 0u64, state, @mutable workspace, @mutable arenas).error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND);
+
+    // Positive 2: non-byte `shared_slice_field` (`@[Entry]`) emits OP_STRUCTURAL_LEAF_COPY.
+    let ops_before_slice_copy: u64 = workspace.input.struct_op_count;
+    state = |places|::emit_place(@resolved, @types, @verdict, @program, 9u64, 0u64, 0u64, 0u64, state, @mutable workspace, @mutable arenas);
+    require_ok(state.error_code == |publisher|::CANONICAL_PUB_OK);
+    require_ok(ops_before_slice_copy < workspace.input.struct_ops.length && workspace.input.struct_op_count == ops_before_slice_copy + 1u64);
+    require_ok(workspace.input.struct_ops[ops_before_slice_copy].op_tag == |structural_op|::OP_STRUCTURAL_LEAF_COPY);
+    let copied_entries: |projection|::Place = |arenas_mod|::value_places_at(@arenas, 9u64);
+    require_ok(copied_entries.id != 0u64 && copied_entries.storage == entries_storage && copied_entries.access == |decl_tags|::ACCESS_SHARED_BORROW
+        && copied_entries.seg_count == 0u32);
+
+    // Positive 3: `mutable_slice_field` read through `@Container` downgrades to SHARED,
+    // and shared subslice emits OP_ESTABLISH_ELEMENT_VIEW + OP_ELEMENT_VIEW_LENGTH + OP_ELEMENT_VIEW_SUBSLICE.
+    state = |places|::emit_place(@resolved, @types, @verdict, @program, 10u64, 0u64, 0u64, 0u64, state, @mutable workspace, @mutable arenas);
+    require_ok(state.error_code == |publisher|::CANONICAL_PUB_OK);
+    let words_field: |projection|::Place = |arenas_mod|::value_places_at(@arenas, 10u64);
+    require_ok(words_field.id == 1u64 && words_field.access == |decl_tags|::ACCESS_SHARED_BORROW && words_field.seg_count == 1u32 && words_field.resident_source == 5u32);
+
+    let ops_before_subslice: u64 = workspace.input.struct_op_count;
+    state = |places|::emit_place(@resolved, @types, @verdict, @program, 11u64, 0u64, 0u64, 0u64, state, @mutable workspace, @mutable arenas);
+    require_ok(state.error_code == |publisher|::CANONICAL_PUB_OK);
+    require_ok(workspace.input.struct_ops.length >= 3u64 && ops_before_subslice <= workspace.input.struct_ops.length - 3u64 && workspace.input.struct_op_count == ops_before_subslice + 3u64);
+    require_ok(workspace.input.struct_ops[ops_before_subslice].op_tag == |structural_op|::OP_ESTABLISH_ELEMENT_VIEW);
+    require_ok(workspace.input.struct_ops[ops_before_subslice + 1u64].op_tag == |structural_op|::OP_ELEMENT_VIEW_LENGTH);
+    require_ok(workspace.input.struct_ops[ops_before_subslice + 2u64].op_tag == |structural_op|::OP_ELEMENT_VIEW_SUBSLICE);
+    let subslice_place: |projection|::Place = |arenas_mod|::value_places_at(@arenas, 11u64);
+    require_ok(subslice_place.id != 0u64 && subslice_place.access == |decl_tags|::ACCESS_SHARED_BORROW);
+
+    // Negative 3: `@mutable shared_container.words[0..]` fails closed on escalation.
+    require_ok(|places|::emit_place(@resolved, @types, @verdict, @program, 12u64, 0u64, 0u64, 0u64, state, @mutable workspace, @mutable arenas).error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND);
+
+    |arenas_mod|::release(move arenas);
+    |publisher|::release_arena(move arena);
+    |cverdict|::verdict_release(move verdict);
+    |lowered_program|::lowered_program_release(move program);
+    |resolved_table|::publication_release(move resolved);
+    |typed_table|::lowered_types_release(move types);
+}
+
+// 5. Affine fixed-array field move (`owned_call_type`) + `OP_STORE_LOCAL` fixes:
+//    discardable affine param replacement, copyable fixed-array local reassignment,
+//    and affine fixed-array init from `OP_CALL` (plus all 4 fail-closed negatives).
+public machine test_r9_affine_array_move_and_store_local_twins()
+    satisfies FieldReadsBorrowsR9Tests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable types: |typed_table|::LoweredTypes = create_types();
+    mutable resolved: |resolved_table|::Publication = create_publication();
+    mutable program: |lowered_program|::LoweredProgram = create_program();
+    mutable verdict: |cverdict|::CheckedProgramVerdict = create_verdict();
+    mutable arena: |publisher|::CanonicalPublishArena = create_arena();
+    mutable workspace: |publisher|::CanonicalPsiPublishWorkspace = |publisher|::bind_workspace(@mutable arena);
+    |publisher|::require_test_input(@workspace.input);
+    mutable arenas: |arenas_mod|::Stage07TranslationArenas = create_arenas();
+    |codec|::reset_publish_input(@mutable workspace.input);
+
+    seed_builtins(@mutable types);
+    types.pool.length_count = 1u32;
+    require_ok(|typed_table|::set_pool_length_at(@mutable types.pool, 0u64, |typed_table|::FixedArrayLength::Literal { value: 4u64 }));
+    // 20 = AffItem (affine discardable), 21 = [AffItem; 4], 22 = Holder { items: [AffItem; 4] },
+    // 23 = @mutable AffItem, 24 = LinItem (linear), 25 = @mutable LinItem,
+    // 26 = [u8; 4] (copyable), 27 = @Holder
+    set_pool_type(@mutable types, 20u32, |typed_table|::TY_KIND_DATA, 1u32, 0u32);
+    set_pool_type(@mutable types, 21u32, |typed_table|::TY_KIND_ARRAY, 20u32, 1u32);
+    set_pool_type(@mutable types, 22u32, |typed_table|::TY_KIND_DATA, 3u32, 0u32);
+    set_pool_type(@mutable types, 23u32, |typed_table|::TY_KIND_REFERENCE, 20u32, |typed_table|::REF_ACCESS_MUTABLE);
+    set_pool_type(@mutable types, 24u32, |typed_table|::TY_KIND_DATA, 5u32, 0u32);
+    set_pool_type(@mutable types, 25u32, |typed_table|::TY_KIND_REFERENCE, 24u32, |typed_table|::REF_ACCESS_MUTABLE);
+    set_pool_type(@mutable types, 26u32, |typed_table|::TY_KIND_ARRAY, |typed_table|::TYPE_U8, 1u32);
+    set_pool_type(@mutable types, 27u32, |typed_table|::TY_KIND_REFERENCE, 22u32, |typed_table|::REF_ACCESS_SHARED);
+
+    let aff_m: u8 = |semantics|::MULTIPLICITY_AFFINE;
+    let lin_m: u8 = |semantics|::MULTIPLICITY_LINEAR;
+    seed_symbol(@mutable resolved, @mutable types, 1u32, |resolved_table|::ROOT_SYMBOL, |resolved_table|::KIND_DATA, "AffItem", aff_m);
+    seed_symbol(@mutable resolved, @mutable types, 2u32, 1u32, |resolved_table|::KIND_FIELD, "code", aff_m);
+    seed_symbol(@mutable resolved, @mutable types, 3u32, |resolved_table|::ROOT_SYMBOL, |resolved_table|::KIND_DATA, "Holder", aff_m);
+    seed_symbol(@mutable resolved, @mutable types, 4u32, 3u32, |resolved_table|::KIND_FIELD, "items", aff_m);
+    seed_symbol(@mutable resolved, @mutable types, 5u32, |resolved_table|::ROOT_SYMBOL, |resolved_table|::KIND_DATA, "LinItem", lin_m);
+    seed_symbol(@mutable resolved, @mutable types, 6u32, 5u32, |resolved_table|::KIND_FIELD, "handle", lin_m);
+    seed_symbol(@mutable resolved, @mutable types, 7u32, |resolved_table|::ROOT_SYMBOL, |resolved_table|::KIND_LOCAL, "param_aff", aff_m);
+    seed_symbol(@mutable resolved, @mutable types, 8u32, |resolved_table|::ROOT_SYMBOL, |resolved_table|::KIND_LOCAL, "param_lin", lin_m);
+    seed_symbol(@mutable resolved, @mutable types, 9u32, |resolved_table|::ROOT_SYMBOL, |resolved_table|::KIND_LOCAL, "target_bytes", aff_m);
+    seed_symbol(@mutable resolved, @mutable types, 10u32, |resolved_table|::ROOT_SYMBOL, |resolved_table|::KIND_LOCAL, "aff_arr_local", aff_m);
+    seed_symbol(@mutable resolved, @mutable types, 11u32, |resolved_table|::ROOT_SYMBOL, |resolved_table|::KIND_LOCAL, "aff_arr_existing", aff_m);
+    require_ok(|typed_table|::set_sym_type(@mutable types, 1u64, |typed_table|::TYPE_U64));
+    require_ok(|typed_table|::set_sym_type(@mutable types, 3u64, 21u32));
+    require_ok(|typed_table|::set_sym_type(@mutable types, 5u64, |typed_table|::TYPE_U64));
+
+    require_ok(|lowered_program|::ensure_fields_len(@mutable program, 3u64));
+    set_field_row(@mutable program, 0u64, 2u32, |typed_table|::TYPE_U64);
+    set_field_row(@mutable program, 1u64, 4u32, 21u32);
+    set_field_row(@mutable program, 2u64, 6u32, |typed_table|::TYPE_U64);
+    program.field_count = 3u64;
+    |lowered_program|::set_record_at(@mutable program, 0u64, |lowered_program|::SourceRecord::Fields { first: 0u32, count: 1u32 });
+    |lowered_program|::set_record_at(@mutable program, 2u64, |lowered_program|::SourceRecord::Fields { first: 1u32, count: 1u32 });
+    |lowered_program|::set_record_at(@mutable program, 4u64, |lowered_program|::SourceRecord::Fields { first: 2u32, count: 1u32 });
+
+    let holder_storage: u64 = declare_storage_id(@resolved, @types, @program, 22u32, false, @mutable arenas.storage_types, @mutable workspace.input);
+    let lin_storage: u64 = declare_storage_id(@resolved, @types, @program, 24u32, false, @mutable arenas.storage_types, @mutable workspace.input);
+    let bytes_storage: u64 = declare_storage_id(@resolved, @types, @program, 26u32, false, @mutable arenas.storage_types, @mutable workspace.input);
+    let aff_item_storage: u64 = |storage|::id_at(@arenas.storage_types, 19u64);
+    let aff_array_storage: u64 = |storage|::id_at(@arenas.storage_types, 20u64);
+    require_ok(holder_storage != 0u64 && lin_storage != 0u64 && bytes_storage != 0u64 && aff_item_storage != 0u64 && aff_array_storage != 0u64);
+
+    // Locals (1-based IDs 1..5):
+    // 1: param_aff (@mutable AffItem, is_param=true)
+    // 2: param_lin (@mutable LinItem, is_param=true)
+    // 3: target_bytes ([u8; 4], is_mutable=true, initialized home)
+    // 4: aff_arr_local ([AffItem; 4], is_mutable=true, uninitialized)
+    // 5: aff_arr_existing ([AffItem; 4], is_mutable=true, already initialized)
+    require_ok(|lowered_program|::append_local(@mutable program, 7u32, 23u32, true, false) == 1u32);
+    require_ok(|lowered_program|::append_local(@mutable program, 8u32, 25u32, true, false) == 2u32);
+    require_ok(|lowered_program|::append_local(@mutable program, 9u32, 26u32, false, true) == 3u32);
+    require_ok(|lowered_program|::append_local(@mutable program, 10u32, 21u32, false, true) == 4u32);
+    require_ok(|lowered_program|::append_local(@mutable program, 11u32, 21u32, false, true) == 5u32);
+
+    // Instructions:
+    // 0: OP_STRUCT_INIT owned Holder
+    // 1: OP_FIELD_READ holder.items ([AffItem; 4]) -> POSITIVE affine array move
+    // 2: OP_PARAM shared Holder (@Holder)
+    // 3: OP_FIELD_READ shared_holder.items -> NEGATIVE move from shared borrow
+    // 4: OP_STRUCT_INIT new AffItem
+    // 5: OP_STORE_LOCAL param_aff = slot 4 -> POSITIVE discardable affine param replacement
+    // 6: OP_STRUCT_INIT new LinItem
+    // 7: OP_STORE_LOCAL param_lin = slot 6 -> NEGATIVE linear param overwrite without vacancy
+    // 8: OP_LOAD_LOCAL target_bytes (self-copy test `target = target`)
+    // 9: OP_STORE_LOCAL target_bytes = slot 8 -> POSITIVE copyable fixed-array reassignment
+    // 10: OP_CALL make_fields() -> [AffItem; 4] (owned)
+    // 11: OP_STORE_LOCAL aff_arr_local = slot 10 -> POSITIVE affine array init from OP_CALL
+    // 12: OP_CALL make_fields() -> [AffItem; 4] (owned)
+    // 13: OP_STORE_LOCAL aff_arr_existing = slot 12 -> NEGATIVE affine array overwrite
+    // 14: OP_CALL make_fields() -> [AffItem; 4] (borrowed -> NEGATIVE)
+    // 15: OP_STORE_LOCAL aff_arr_local = slot 14 -> NEGATIVE non-owned RHS
+    require_ok(|dynamic_buffer|::ensure_len_zeroed_in_place::<|lowered_program|::LoweredInst>(@mutable program.insts, 18u64));
+    write_inst(@mutable program, 0u64, |lowered_program|::LoweredInst { op: |lowered_program|::OP_STRUCT_INIT, type_id: 22u32,.. });
+    write_inst(@mutable program, 1u64, |lowered_program|::LoweredInst { op: |lowered_program|::OP_FIELD_READ, type_id: 21u32, arg_a: 1u32, arg_b: 0u32,.. });
+    write_inst(@mutable program, 2u64, |lowered_program|::LoweredInst { op: |lowered_program|::OP_PARAM, type_id: 27u32, arg_a: 1u32,.. });
+    write_inst(@mutable program, 3u64, |lowered_program|::LoweredInst { op: |lowered_program|::OP_FIELD_READ, type_id: 21u32, arg_a: 3u32, arg_b: 0u32,.. });
+    write_inst(@mutable program, 4u64, |lowered_program|::LoweredInst { op: |lowered_program|::OP_STRUCT_INIT, type_id: 20u32,.. });
+    write_inst(@mutable program, 5u64, |lowered_program|::LoweredInst { op: |lowered_program|::OP_STORE_LOCAL, type_id: 20u32, arg_a: 1u32, arg_b: 5u32,.. });
+    write_inst(@mutable program, 6u64, |lowered_program|::LoweredInst { op: |lowered_program|::OP_STRUCT_INIT, type_id: 24u32,.. });
+    write_inst(@mutable program, 7u64, |lowered_program|::LoweredInst { op: |lowered_program|::OP_STORE_LOCAL, type_id: 24u32, arg_a: 2u32, arg_b: 7u32,.. });
+    write_inst(@mutable program, 8u64, |lowered_program|::LoweredInst { op: |lowered_program|::OP_LOAD_LOCAL, type_id: 26u32, arg_a: 3u32,.. });
+    write_inst(@mutable program, 9u64, |lowered_program|::LoweredInst { op: |lowered_program|::OP_STORE_LOCAL, type_id: 26u32, arg_a: 3u32, arg_b: 9u32,.. });
+    write_inst(@mutable program, 10u64, |lowered_program|::LoweredInst { op: |lowered_program|::OP_CALL, type_id: 21u32,.. });
+    write_inst(@mutable program, 11u64, |lowered_program|::LoweredInst { op: |lowered_program|::OP_STORE_LOCAL, type_id: 21u32, arg_a: 4u32, arg_b: 11u32,.. });
+    write_inst(@mutable program, 12u64, |lowered_program|::LoweredInst { op: |lowered_program|::OP_CALL, type_id: 21u32,.. });
+    write_inst(@mutable program, 13u64, |lowered_program|::LoweredInst { op: |lowered_program|::OP_STORE_LOCAL, type_id: 21u32, arg_a: 5u32, arg_b: 13u32,.. });
+    write_inst(@mutable program, 14u64, |lowered_program|::LoweredInst { op: |lowered_program|::OP_CALL, type_id: 21u32,.. });
+    write_inst(@mutable program, 15u64, |lowered_program|::LoweredInst { op: |lowered_program|::OP_STORE_LOCAL, type_id: 21u32, arg_a: 4u32, arg_b: 15u32,.. });
+    program.inst_count = 16u32;
+
+    set_needs_value(@mutable arenas, 1u64, true);
+    set_needs_value(@mutable arenas, 3u64, true);
+    workspace.input.structural_place_count = 12u64;
+    |arenas_mod|::set_value_places(@mutable arenas, 0u64, |projection|::Place { id: 1u64, storage: holder_storage, access: |decl_tags|::ACCESS_OWNED,.. });
+    |arenas_mod|::set_value_places(
+        @mutable arenas,
+        2u64,
+        |projection|::Place {
+            id: 2u64,
+            storage: holder_storage,
+            access: |decl_tags|::ACCESS_SHARED_BORROW,
+            ..
+        }
+    );
+    |arenas_mod|::set_value_places(@mutable arenas, 4u64, |projection|::Place { id: 3u64, storage: aff_item_storage, access: |decl_tags|::ACCESS_OWNED,.. });
+    |arenas_mod|::set_value_places(@mutable arenas, 6u64, |projection|::Place { id: 4u64, storage: lin_storage, access: |decl_tags|::ACCESS_OWNED,.. });
+    |arenas_mod|::set_value_places(@mutable arenas, 8u64, |projection|::Place { id: 7u64, storage: bytes_storage, access: |decl_tags|::ACCESS_OWNED,.. });
+    |arenas_mod|::set_value_places(@mutable arenas, 10u64, |projection|::Place { id: 8u64, storage: aff_array_storage, access: |decl_tags|::ACCESS_OWNED,.. });
+    |arenas_mod|::set_value_places(@mutable arenas, 12u64, |projection|::Place { id: 9u64, storage: aff_array_storage, access: |decl_tags|::ACCESS_OWNED,.. });
+    |arenas_mod|::set_value_places(
+        @mutable arenas,
+        14u64,
+        |projection|::Place {
+            id: 10u64,
+            storage: aff_array_storage,
+            access: |decl_tags|::ACCESS_SHARED_BORROW,
+            ..
+        }
+    );
+
+    |arenas_mod|::set_local_places(
+        @mutable arenas,
+        0u64,
+        |projection|::Place {
+            id: 5u64,
+            storage: aff_item_storage,
+            access: |decl_tags|::ACCESS_MUTABLE_BORROW,
+            ..
+        }
+    );
+    |arenas_mod|::set_local_places(@mutable arenas, 1u64, |projection|::Place { id: 6u64, storage: lin_storage, access: |decl_tags|::ACCESS_MUTABLE_BORROW,.. });
+    |arenas_mod|::set_local_places(@mutable arenas, 2u64, |projection|::Place { id: 7u64, storage: bytes_storage, access: |decl_tags|::ACCESS_OWNED,.. });
+    |arenas_mod|::set_local_places(@mutable arenas, 4u64, |projection|::Place { id: 11u64, storage: aff_array_storage, access: |decl_tags|::ACCESS_OWNED,.. });
+
+    mutable state: |block_state|::MachineBlockState = fresh_block_state();
+
+    // Positive 1: affine fixed-array field move emits OP_MOVE_STRUCTURAL_VALUE.
+    let ops_before_move: u64 = workspace.input.struct_op_count;
+    state = |places|::emit_place(@resolved, @types, @verdict, @program, 1u64, 0u64, 0u64, 5u64, state, @mutable workspace, @mutable arenas);
+    require_ok(state.error_code == |publisher|::CANONICAL_PUB_OK);
+    require_ok(ops_before_move < workspace.input.struct_ops.length && workspace.input.struct_op_count == ops_before_move + 1u64);
+    require_ok(workspace.input.struct_ops[ops_before_move].op_tag == |structural_op|::OP_MOVE_STRUCTURAL_VALUE);
+    require_ok(|arenas_mod|::value_places_at(@arenas, 1u64).storage == aff_array_storage);
+
+    // Negative 1: moving affine fixed-array field from shared borrow fails closed.
+    require_ok(|places|::emit_place(@resolved, @types, @verdict, @program, 3u64, 0u64, 0u64, 5u64, state, @mutable workspace, @mutable arenas).error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND);
+
+    // Positive 2: discardable affine replacement through `@mutable` param emits DISPOSITION_REPLACE_DISCARDABLE.
+    let ops_before_param_store: u64 = workspace.input.struct_op_count;
+    state = |places|::emit_place(@resolved, @types, @verdict, @program, 5u64, 0u64, 0u64, 5u64, state, @mutable workspace, @mutable arenas);
+    require_ok(state.error_code == |publisher|::CANONICAL_PUB_OK);
+    require_ok(ops_before_param_store < workspace.input.struct_ops.length && workspace.input.struct_op_count == ops_before_param_store + 1u64);
+    require_ok(workspace.input.struct_ops[ops_before_param_store].op_tag == |storage_ops|::OP_STORE_STRUCTURAL_FIELD && workspace.input.struct_ops[ops_before_param_store].disposition == |storage_ops|::DISPOSITION_REPLACE_DISCARDABLE);
+
+    // Negative 2: linear `@mutable` param overwrite without vacancy fails closed.
+    require_ok(|places|::emit_place(@resolved, @types, @verdict, @program, 7u64, 0u64, 0u64, 5u64, state, @mutable workspace, @mutable arenas).error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND);
+
+    // Positive 3: mutable copyable `[u8; 4]` self-reassignment captures leaf copy then replaces home.
+    let ops_before_arr_replace: u64 = workspace.input.struct_op_count;
+    state = |places|::emit_place(@resolved, @types, @verdict, @program, 9u64, 0u64, 0u64, 5u64, state, @mutable workspace, @mutable arenas);
+    require_ok(state.error_code == |publisher|::CANONICAL_PUB_OK);
+    require_ok(workspace.input.struct_ops.length >= 2u64 && ops_before_arr_replace <= workspace.input.struct_ops.length - 2u64 && workspace.input.struct_op_count == ops_before_arr_replace + 2u64);
+    require_ok(workspace.input.struct_ops[ops_before_arr_replace].op_tag == |structural_op|::OP_STRUCTURAL_LEAF_COPY);
+    require_ok(workspace.input.struct_ops[ops_before_arr_replace + 1u64].op_tag == |storage_ops|::OP_STORE_STRUCTURAL_FIELD && workspace.input.struct_ops[ops_before_arr_replace + 1u64].disposition == |storage_ops|::DISPOSITION_REPLACE_DISCARDABLE);
+
+    // Positive 4: affine fixed-array local init from `OP_CALL`.
+    state = |places|::emit_place(@resolved, @types, @verdict, @program, 11u64, 0u64, 0u64, 5u64, state, @mutable workspace, @mutable arenas);
+    require_ok(state.error_code == |publisher|::CANONICAL_PUB_OK);
+    require_ok(|arenas_mod|::local_places_at(@arenas, 3u64).id == 8u64);
+
+    // Negative 3: overwriting already-initialized affine fixed-array local fails closed.
+    require_ok(|places|::emit_place(@resolved, @types, @verdict, @program, 13u64, 0u64, 0u64, 5u64, state, @mutable workspace, @mutable arenas).error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND);
+
+    // Negative 4: initializing affine fixed-array local from non-owned RHS fails closed.
+    |arenas_mod|::set_local_places(@mutable arenas, 3u64, |projection|::Place { .. });
+    require_ok(|places|::emit_place(@resolved, @types, @verdict, @program, 15u64, 0u64, 0u64, 5u64, state, @mutable workspace, @mutable arenas).error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND);
+
+    |arenas_mod|::release(move arenas);
+    |publisher|::release_arena(move arena);
+    |cverdict|::verdict_release(move verdict);
+    |lowered_program|::lowered_program_release(move program);
+    |resolved_table|::publication_release(move resolved);
+    |typed_table|::lowered_types_release(move types);
+}

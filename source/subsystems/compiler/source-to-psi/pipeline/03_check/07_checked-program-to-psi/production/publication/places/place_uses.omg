@@ -8,6 +8,8 @@ use production/storage_types.omg as storage;
 use production/values/field_projection.omg as projection;
 use {psi_artifact_codec}/publication/declaration_tags.omg as declaration;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
+use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as structural;
+use {psi_wire_structural_type_wire}/structural_type_wire.omg as stype;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {lowered_program_names}/publication_facts.omg as resolved_table;
 use {lowered_program_names}/lowered_types.omg as typed_table;
@@ -661,12 +663,44 @@ machine capture_field(
         false -> 0
     };
     let first: u64 = workspace.input.path_seg_count;
+    let is_referent_source: bool8 = access == |declaration|::ACCESS_OWNED && path.count == 0u64 && entry_id != 0u64 && source_is_readable_reference_to(
+        @workspace.input,
+        source,
+        entry_id,
+        workspace.input.struct_op_result_count
+    );
+    let shared_element_view_copy: bool8 = access == |declaration|::ACCESS_SHARED_BORROW && path.count != 0u64 && entry_id > 0u64 && entry_id <= workspace.input.structural_type_count
+        && entry_id <= workspace.input.structural_types.length && is_shared_element_view_spec(workspace.input.structural_types[entry_id - 1u64], entry_id);
+    let effective_count: u64 = match is_referent_source {
+        true -> 1u64,
+        false -> path.count
+    };
+    let path_ready: bool8 = match is_referent_source {
+        true -> append_referent_segment(@mutable workspace.input),
+        false -> path.count <= 16u64 && |projection|::append_path(path, @mutable workspace.input, path.count, false)
+    };
     let outcome: |block_state|::MachineBlockState = match {
         entry_id == 0 -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND),
-        path.count > 16 || !|projection|::append_path(path, @mutable workspace.input, path.count, false) ->
-            |block_state|::block_state_error(|publisher|::refusal_status(|publisher|::CANONICAL_PUB_INVALID_OPERAND, workspace.input.exhausted)),
+        !path_ready -> |block_state|::block_state_error(|publisher|::refusal_status(|publisher|::CANONICAL_PUB_INVALID_OPERAND, workspace.input.exhausted)),
         _ -> {
-            let place: u64 = |canonical_publish|::push_field_copy(@mutable workspace.input, state.next_op_id, entry_id, source, first, path.count, access);
+            let place: u64 = match shared_element_view_copy {
+                true ->
+                    match first <= 4294967295u64 && effective_count <= 4294967295u64 && source != 0u64 && state.next_op_id != 0u64 {
+                        true ->
+                            |canonical_publish|::push_packed_operation(
+                                @mutable workspace.input,
+                                state.next_op_id,
+                                entry_id,
+                                |structural|::OP_STRUCTURAL_LEAF_COPY,
+                                0u8,
+                                source,
+                                first as u32,
+                                effective_count as u32
+                            ),
+                        false -> 0u64
+                    },
+                false -> |canonical_publish|::push_field_copy(@mutable workspace.input, state.next_op_id, entry_id, source, first, effective_count, access)
+            };
             match place != 0 {
                 false -> |block_state|::block_state_error(|publisher|::refusal_status(|publisher|::CANONICAL_PUB_INVALID_OPERAND, workspace.input.exhausted)),
                 true -> {
@@ -677,6 +711,61 @@ machine capture_field(
         }
     };
     outcome
+
+    machine is_shared_element_view_spec(
+        row: |canonical_publish|::PublishedStructuralTypeSpec,
+        expected_id: u64
+    ) -> bool8 {
+        row.id == expected_id && row.shape_tag == |stype|::TAG_ELEMENT_VIEW && row.has_target_access && row.target_access == |declaration|::ACCESS_SHARED_BORROW
+            && row.multiplicity == |declaration|::MULTIPLICITY_UNRESTRICTED
+    }
+
+    machine source_is_readable_reference_to(
+        input: @|canonical_publish|::CanonicalPublishInput,
+        place_id: u64,
+        expected_target: u64,
+        cursor: u64
+    ) -> bool8
+        terminates by cursor
+    {
+        let matched: bool8 = match cursor == 0u64 || place_id == 0u64 || cursor > input.struct_op_results.length {
+            true -> false,
+            false -> {
+                let row: |canonical_publish|::PublishedStructOpResult = input.struct_op_results[cursor - 1u64];
+                match row.place_id == place_id {
+                    false -> source_is_readable_reference_to(input, place_id, expected_target, cursor - 1u64),
+                    true ->
+                        match row.structural_type > 0u64 && row.structural_type <= input.structural_type_count && row.structural_type <= input.structural_types.length {
+                            false -> false,
+                            true -> {
+                                let spec: |canonical_publish|::PublishedStructuralTypeSpec = input.structural_types[row.structural_type - 1u64];
+                                spec.id == row.structural_type && spec.shape_tag == |stype|::TAG_REFERENCE && spec.has_target_access && (spec.target_access == |declaration|::ACCESS_SHARED_BORROW
+                                    || spec.target_access == |declaration|::ACCESS_MUTABLE_BORROW) && spec.target_type == expected_target
+                            }
+                        }
+                }
+            }
+        };
+        matched
+    }
+
+    machine append_referent_segment(
+        input: @mutable |canonical_publish|::CanonicalPublishInput
+    ) -> bool8 {
+        let index: u64 = input.path_seg_count;
+        let appended: bool8 = match index >= input.path_segs.length || index > 4294967295u64 {
+            true -> {
+                input.exhausted = true;
+                false
+            },
+            false -> {
+                input.path_segs[index] = |canonical_publish|::PublishedPathSeg { tag: |declaration|::SEG_REFERENT, .. };
+                input.path_seg_count = index + 1u64;
+                true
+            }
+        };
+        appended
+    }
 }
 
 // Indexed scalar stores and structural replacements both address the
@@ -725,7 +814,7 @@ machine observes_place(
         |lowered_ir|::insts_at(program, next).op == |lowered_ir|::OP_STORAGE_ALIGNMENT || |lowered_ir|::insts_at(program, next).op == |lowered_ir|::OP_COLLECTION_LENGTH ->
             true,
         |lowered_ir|::insts_at(program, next).op != |lowered_ir|::OP_BORROW -> false,
-        |lowered_ir|::insts_at(program, slot).op == |lowered_ir|::OP_FIELD_READ || |lowered_ir|::insts_at(program, slot).op == |lowered_ir|::OP_INDEX_READ ->
+        |lowered_ir|::insts_at(program, slot).op == |lowered_ir|::OP_FIELD_READ || |lowered_ir|::insts_at(program, slot).op == |lowered_ir|::OP_INDEX_READ || |lowered_ir|::insts_at(program, slot).op == |lowered_ir|::OP_DEREF ->
             true,
         after >= program.insts.length || after >= program.inst_count as u64 -> false,
         _ -> |lowered_ir|::insts_at(program, after).op == |lowered_ir|::OP_STORAGE_ADDRESS && |lowered_ir|::insts_at(program, after).arg_a as u64 == after
@@ -838,6 +927,361 @@ machine observes_write_only_borrow(
         }
     };
     outcome
+}
+
+// Recognizes an `OP_FIELD_READ` of an owned aggregate value whose only
+// consumers in the current machine are call arguments whose formal parameter
+// implicitly borrows `@T` (`lends_shared_argument`), never owned moves/copies.
+public machine observes_shared_call_argument(
+    typed: @|typed_table|::LoweredTypes,
+    program: @|lowered_ir|::LoweredProgram,
+    slot: u64
+) -> bool8 {
+    let outcome: bool8 = match slot >= program.insts.length || slot >= (program.inst_count as u64) || slot >= 4294967294u64 {
+        true -> false,
+        false -> {
+            let producer: |lowered_ir|::LoweredInst = |lowered_ir|::insts_at(program, slot);
+            let field_type: u32 = producer.type_id as u32;
+            match producer.op == |lowered_ir|::OP_FIELD_READ && |projection|::owned_call_type(@typed.pool, field_type) {
+                false -> false,
+                true -> scan_shared_call_uses(typed, program, slot + 1u64, (slot + 1u64) as u32, field_type, false, 128u64)
+            }
+        }
+    };
+    outcome
+
+    machine formal_accepts_shared_borrow(
+        typed: @|typed_table|::LoweredTypes,
+        formal_type: u32,
+        actual_type: u32
+    ) -> bool8 {
+        let referent: u32 = |typed_table|::type_data_a(@typed.pool, formal_type);
+        |typed_table|::type_kind(@typed.pool, formal_type) == |typed_table|::TY_KIND_REFERENCE && |typed_table|::type_data_b(@typed.pool, formal_type) == |typed_table|::REF_ACCESS_SHARED
+            && referent != |typed_table|::TYPE_NONE && referent == actual_type
+    }
+
+    machine args_mention_target(
+        program: @|lowered_ir|::LoweredProgram,
+        first: u64,
+        offset: u64,
+        count: u64,
+        target_ssa: u32
+    ) -> bool8
+        requires offset <= count
+        terminates by count - offset
+    {
+        let found: bool8 = match offset == count {
+            true -> false,
+            false -> {
+                let idx: u64 = first +| offset;
+                match idx >= program.args.length || idx >= (program.arg_count as u64) {
+                    true -> true,
+                    false ->
+                        match |lowered_ir|::args_at(program, idx) == target_ssa {
+                            true -> true,
+                            false -> args_mention_target(program, first, offset + 1u64, count, target_ssa)
+                        }
+                }
+            }
+        };
+        found
+    }
+
+    machine check_direct_call_args(
+        typed: @|typed_table|::LoweredTypes,
+        program: @|lowered_ir|::LoweredProgram,
+        arg_first: u64,
+        param_first: u64,
+        offset: u64,
+        count: u64,
+        target_ssa: u32,
+        actual_type: u32,
+        matched_any: bool8
+    ) -> u8
+        requires offset <= count
+        terminates by count - offset
+    {
+        let status: u8 = match offset == count {
+            true ->
+                match matched_any {
+                    true -> 2u8,
+                    false -> 1u8
+                },
+            false -> {
+                let arg_index: u64 = arg_first +| offset;
+                let param_index: u64 = param_first +| offset;
+                match arg_index >= program.args.length || arg_index >= (program.arg_count as u64) {
+                    true -> 0u8,
+                    false ->
+                        match |lowered_ir|::args_at(program, arg_index) == target_ssa {
+                            false -> check_direct_call_args(typed, program, arg_first, param_first, offset + 1u64, count, target_ssa, actual_type, matched_any),
+                            true ->
+                                match param_index < program.locals.length && param_index < (program.local_count as u64) && |lowered_ir|::locals_at(
+                                        program,
+                                        param_index
+                                    ).is_param && formal_accepts_shared_borrow(typed, |lowered_ir|::locals_at(program, param_index).type_id as u32, actual_type) {
+                                    false -> 0u8,
+                                    true -> check_direct_call_args(typed, program, arg_first, param_first, offset + 1u64, count, target_ssa, actual_type, true)
+                                }
+                        }
+                }
+            }
+        };
+        status
+    }
+
+    machine check_pool_call_args(
+        typed: @|typed_table|::LoweredTypes,
+        program: @|lowered_ir|::LoweredProgram,
+        arg_first: u64,
+        pool_first: u64,
+        offset: u64,
+        count: u64,
+        target_ssa: u32,
+        actual_type: u32,
+        matched_any: bool8
+    ) -> u8
+        requires offset <= count
+        terminates by count - offset
+    {
+        let status: u8 = match offset == count {
+            true ->
+                match matched_any {
+                    true -> 2u8,
+                    false -> 1u8
+                },
+            false -> {
+                let arg_index: u64 = arg_first +| offset;
+                let pool_index: u64 = pool_first +| offset;
+                match arg_index >= program.args.length || arg_index >= (program.arg_count as u64) {
+                    true -> 0u8,
+                    false ->
+                        match |lowered_ir|::args_at(program, arg_index) == target_ssa {
+                            false -> check_pool_call_args(typed, program, arg_first, pool_first, offset + 1u64, count, target_ssa, actual_type, matched_any),
+                            true ->
+                                match pool_index < typed.pool.args.length && pool_index < (typed.pool.args_count as u64) && formal_accepts_shared_borrow(
+                                        typed,
+                                        |typed_table|::pool_arg_at(@typed.pool, pool_index),
+                                        actual_type
+                                    ) {
+                                    false -> 0u8,
+                                    true -> check_pool_call_args(typed, program, arg_first, pool_first, offset + 1u64, count, target_ssa, actual_type, true)
+                                }
+                        }
+                }
+            }
+        };
+        status
+    }
+
+    machine scan_shared_call_uses(
+        typed: @|typed_table|::LoweredTypes,
+        program: @|lowered_ir|::LoweredProgram,
+        cursor: u64,
+        target_ssa: u32,
+        actual_type: u32,
+        found_call: bool8,
+        remaining: u64
+    ) -> bool8
+        terminates by remaining
+    {
+        let clean: bool8 = match {
+            remaining == 0u64 || cursor >= program.insts.length || cursor >= (program.inst_count as u64) -> found_call,
+            _ -> {
+                let row: |lowered_ir|::LoweredInst = |lowered_ir|::insts_at(program, cursor);
+                match row.op {
+                    |lowered_ir|::OP_PARAM -> found_call,
+                    |lowered_ir|::OP_NONE -> scan_shared_call_uses(typed, program, cursor + 1u64, target_ssa, actual_type, found_call, remaining - 1u64),
+                    |lowered_ir|::OP_CONST_UINT -> scan_shared_call_uses(typed, program, cursor + 1u64, target_ssa, actual_type, found_call, remaining - 1u64),
+                    |lowered_ir|::OP_CONST_INT -> scan_shared_call_uses(typed, program, cursor + 1u64, target_ssa, actual_type, found_call, remaining - 1u64),
+                    |lowered_ir|::OP_CONST_INTEGER128 ->
+                        scan_shared_call_uses(typed, program, cursor + 1u64, target_ssa, actual_type, found_call, remaining - 1u64),
+                    |lowered_ir|::OP_CONST_BOOL -> scan_shared_call_uses(typed, program, cursor + 1u64, target_ssa, actual_type, found_call, remaining - 1u64),
+                    |lowered_ir|::OP_CONST_FLOAT -> scan_shared_call_uses(typed, program, cursor + 1u64, target_ssa, actual_type, found_call, remaining - 1u64),
+                    |lowered_ir|::OP_CONST_BYTES -> scan_shared_call_uses(typed, program, cursor + 1u64, target_ssa, actual_type, found_call, remaining - 1u64),
+                    |lowered_ir|::OP_BLOCK_PARAM -> scan_shared_call_uses(typed, program, cursor + 1u64, target_ssa, actual_type, found_call, remaining - 1u64),
+                    |lowered_ir|::OP_LOAD_LOCAL -> scan_shared_call_uses(typed, program, cursor + 1u64, target_ssa, actual_type, found_call, remaining - 1u64),
+                    |lowered_ir|::OP_MACHINE_VALUE ->
+                        scan_shared_call_uses(typed, program, cursor + 1u64, target_ssa, actual_type, found_call, remaining - 1u64),
+                    |lowered_ir|::OP_SIZE_OF -> scan_shared_call_uses(typed, program, cursor + 1u64, target_ssa, actual_type, found_call, remaining - 1u64),
+                    |lowered_ir|::OP_ALIGN_OF -> scan_shared_call_uses(typed, program, cursor + 1u64, target_ssa, actual_type, found_call, remaining - 1u64),
+                    |lowered_ir|::OP_CPU_SUPPORTS -> scan_shared_call_uses(typed, program, cursor + 1u64, target_ssa, actual_type, found_call, remaining - 1u64),
+                    |lowered_ir|::OP_CPU_PAUSE -> scan_shared_call_uses(typed, program, cursor + 1u64, target_ssa, actual_type, found_call, remaining - 1u64),
+                    |lowered_ir|::OP_ATOMIC_FENCE -> scan_shared_call_uses(typed, program, cursor + 1u64, target_ssa, actual_type, found_call, remaining - 1u64),
+                    |lowered_ir|::OP_ESTABLISH_ZEROED_STRUCTURAL ->
+                        scan_shared_call_uses(typed, program, cursor + 1u64, target_ssa, actual_type, found_call, remaining - 1u64),
+                    |lowered_ir|::OP_CALL -> {
+                        let machine_id: u64 = |lowered_ir|::find_machine_by_spec(program, row.arg_a) as u64;
+                        let call_status: u8 = match machine_id > 0u64 && machine_id <= (program.machine_count as u64) && machine_id <= program.machines.length {
+                            false ->
+                                match args_mention_target(program, row.arg_b as u64, 0u64, row.imm_u64, target_ssa) {
+                                    true -> 0u8,
+                                    false -> 1u8
+                                },
+                            true -> {
+                                let callee: |lowered_ir|::LoweredMachine = |lowered_ir|::machines_at(program, machine_id - 1u64);
+                                match row.imm_u64 == (callee.param_count as u64) {
+                                    false -> 0u8,
+                                    true ->
+                                        check_direct_call_args(
+                                            typed,
+                                            program,
+                                            row.arg_b as u64,
+                                            callee.param_start as u64,
+                                            0u64,
+                                            row.imm_u64,
+                                            target_ssa,
+                                            actual_type,
+                                            false
+                                        )
+                                }
+                            }
+                        };
+                        match call_status {
+                            0u8 -> false,
+                            2u8 -> scan_shared_call_uses(typed, program, cursor + 1u64, target_ssa, actual_type, true, remaining - 1u64),
+                            _ -> scan_shared_call_uses(typed, program, cursor + 1u64, target_ssa, actual_type, found_call, remaining - 1u64)
+                        }
+                    },
+                    |lowered_ir|::OP_BOUNDARY_CALL -> {
+                        let app_id: u64 = row.arg_a as u64;
+                        let call_status: u8 = match app_id > 0u64 && app_id <= (typed.boundary_count as u64) && app_id <= typed.boundary_applications.length {
+                            false ->
+                                match args_mention_target(program, row.arg_b as u64, 0u64, row.imm_u64, target_ssa) {
+                                    true -> 0u8,
+                                    false -> 1u8
+                                },
+                            true -> {
+                                let signature_type: u32 = |typed_table|::boundary_application_at(typed, app_id - 1u64).signature;
+                                let pool_first: u64 = |typed_table|::type_data_a(@typed.pool, signature_type) as u64;
+                                check_pool_call_args(typed, program, row.arg_b as u64, pool_first, 0u64, row.imm_u64, target_ssa, actual_type, false)
+                            }
+                        };
+                        match call_status {
+                            0u8 -> false,
+                            2u8 -> scan_shared_call_uses(typed, program, cursor + 1u64, target_ssa, actual_type, true, remaining - 1u64),
+                            _ -> scan_shared_call_uses(typed, program, cursor + 1u64, target_ssa, actual_type, found_call, remaining - 1u64)
+                        }
+                    },
+                    |lowered_ir|::OP_INDIRECT_CALL -> {
+                        match row.arg_a == target_ssa {
+                            true -> false,
+                            false -> {
+                                let callee_slot: u64 = (row.arg_a as u64) -| 1u64;
+                                let call_status: u8 = match row.arg_a > 0u32 && callee_slot < cursor && callee_slot < program.insts.length {
+                                    false ->
+                                        match args_mention_target(program, row.arg_b as u64, 0u64, row.imm_u64, target_ssa) {
+                                            true -> 0u8,
+                                            false -> 1u8
+                                        },
+                                    true -> {
+                                        let callee_type: u32 = |lowered_ir|::insts_at(program, callee_slot).type_id as u32;
+                                        match |typed_table|::type_kind(@typed.pool, callee_type) == |typed_table|::TY_KIND_MACHINE {
+                                            false ->
+                                                match args_mention_target(program, row.arg_b as u64, 0u64, row.imm_u64, target_ssa) {
+                                                    true -> 0u8,
+                                                    false -> 1u8
+                                                },
+                                            true -> {
+                                                let pool_first: u64 = |typed_table|::type_data_a(@typed.pool, callee_type) as u64;
+                                                check_pool_call_args(
+                                                    typed,
+                                                    program,
+                                                    row.arg_b as u64,
+                                                    pool_first,
+                                                    0u64,
+                                                    row.imm_u64,
+                                                    target_ssa,
+                                                    actual_type,
+                                                    false
+                                                )
+                                            }
+                                        }
+                                    }
+                                };
+                                match call_status {
+                                    0u8 -> false,
+                                    2u8 -> scan_shared_call_uses(typed, program, cursor + 1u64, target_ssa, actual_type, true, remaining - 1u64),
+                                    _ -> scan_shared_call_uses(typed, program, cursor + 1u64, target_ssa, actual_type, found_call, remaining - 1u64)
+                                }
+                            }
+                        }
+                    },
+                    |lowered_ir|::OP_STORE_LOCAL ->
+                        match row.arg_b == target_ssa {
+                            true -> false,
+                            false -> scan_shared_call_uses(typed, program, cursor + 1u64, target_ssa, actual_type, found_call, remaining - 1u64)
+                        },
+                    |lowered_ir|::OP_SCALAR_BIT ->
+                        match row.arg_b == target_ssa {
+                            true -> false,
+                            false -> scan_shared_call_uses(typed, program, cursor + 1u64, target_ssa, actual_type, found_call, remaining - 1u64)
+                        },
+                    |lowered_ir|::OP_STRUCT_INIT ->
+                        match args_mention_target(program, row.arg_a as u64, 0u64, row.arg_b as u64, target_ssa) {
+                            true -> false,
+                            false -> scan_shared_call_uses(typed, program, cursor + 1u64, target_ssa, actual_type, found_call, remaining - 1u64)
+                        },
+                    |lowered_ir|::OP_ARRAY_INIT ->
+                        match args_mention_target(program, row.arg_a as u64, 0u64, row.arg_b as u64, target_ssa) {
+                            true -> false,
+                            false -> scan_shared_call_uses(typed, program, cursor + 1u64, target_ssa, actual_type, found_call, remaining - 1u64)
+                        },
+                    |lowered_ir|::OP_CASE_INIT ->
+                        match args_mention_target(program, row.arg_a as u64, 0u64, row.arg_b as u64, target_ssa) {
+                            true -> false,
+                            false -> scan_shared_call_uses(typed, program, cursor + 1u64, target_ssa, actual_type, found_call, remaining - 1u64)
+                        },
+                    |lowered_ir|::OP_REGISTER_ACCESS ->
+                        match args_mention_target(program, row.arg_b as u64, 0u64, row.imm_u64, target_ssa) {
+                            true -> false,
+                            false -> scan_shared_call_uses(typed, program, cursor + 1u64, target_ssa, actual_type, found_call, remaining - 1u64)
+                        },
+                    |lowered_ir|::OP_DESCRIPTOR_OP ->
+                        match args_mention_target(program, row.arg_b as u64, 0u64, row.imm_u64, target_ssa) {
+                            true -> false,
+                            false -> scan_shared_call_uses(typed, program, cursor + 1u64, target_ssa, actual_type, found_call, remaining - 1u64)
+                        },
+                    |lowered_ir|::OP_ATOMIC_OP ->
+                        match args_mention_target(program, row.arg_b as u64, 0u64, row.imm_u64, target_ssa) {
+                            true -> false,
+                            false -> scan_shared_call_uses(typed, program, cursor + 1u64, target_ssa, actual_type, found_call, remaining - 1u64)
+                        },
+                    |lowered_ir|::OP_FLOAT_OPERATION ->
+                        match args_mention_target(program, row.arg_b as u64, 0u64, row.imm_u64, target_ssa) {
+                            true -> false,
+                            false -> scan_shared_call_uses(typed, program, cursor + 1u64, target_ssa, actual_type, found_call, remaining - 1u64)
+                        },
+                    |lowered_ir|::OP_PACKED_OPERATION ->
+                        match args_mention_target(program, row.arg_b as u64, 0u64, |lowered_ir|::packed_op_arg_count(row.arg_a), target_ssa) {
+                            true -> false,
+                            false -> scan_shared_call_uses(typed, program, cursor + 1u64, target_ssa, actual_type, found_call, remaining - 1u64)
+                        },
+                    |lowered_ir|::OP_INDEX_WRITE ->
+                        match row.arg_a == target_ssa || row.arg_b == target_ssa || row.imm_u64 == (target_ssa as u64) {
+                            true -> false,
+                            false -> scan_shared_call_uses(typed, program, cursor + 1u64, target_ssa, actual_type, found_call, remaining - 1u64)
+                        },
+                    |lowered_ir|::OP_BYTE_WORD_WRITE ->
+                        match row.arg_a == target_ssa || row.arg_b == target_ssa || row.imm_u64 == (target_ssa as u64) {
+                            true -> false,
+                            false -> scan_shared_call_uses(typed, program, cursor + 1u64, target_ssa, actual_type, found_call, remaining - 1u64)
+                        },
+                    |lowered_ir|::OP_COLLECTION_WINDOW ->
+                        match row.arg_a == target_ssa || row.arg_b == target_ssa || row.imm_u64 == (target_ssa as u64) {
+                            true -> false,
+                            false -> scan_shared_call_uses(typed, program, cursor + 1u64, target_ssa, actual_type, found_call, remaining - 1u64)
+                        },
+                    _ ->
+                        match row.arg_a == target_ssa || row.arg_b == target_ssa {
+                            true -> false,
+                            false -> scan_shared_call_uses(typed, program, cursor + 1u64, target_ssa, actual_type, found_call, remaining - 1u64)
+                        }
+                }
+            }
+        };
+        clean
+    }
 }
 
 machine observed_borrow_access(
