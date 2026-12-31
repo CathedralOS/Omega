@@ -139,7 +139,7 @@ public machine next_argument(
                 false -> |argv|::ArgumentRead::Error,
                 true -> {
                     args.index = index + 1;
-                    match !literal && |tokens|::bytes_equal(@output[0..length], "--verbose") {
+                    match |tokens|::is_global_verbose_flag(literal, @output[0..length]) {
                         true -> {
                             args.verbose = true;
                             next_argument(args, output, false)

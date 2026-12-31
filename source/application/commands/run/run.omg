@@ -140,14 +140,15 @@ machine present_execution_exit(
 machine present(
     event: |engine|::RunEvent,
     target: u8,
-    outputs_argument_index: u64
+    outputs_argument_index: u64,
+    verbose: bool8
 ) -> i32
     reaches |process|::ProcessArguments + |process|::StandardError + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
     blocks?
     terminates?
 {
     let outcome: i32 = match outputs_argument_index == 0 {
-        true -> execution_result(event, target),
+        true -> execution_result(event, target, verbose),
         false -> {
             match event {
                 |engine|::RunEvent::CompleteUnit -> blocks? write_termination(outputs_argument_index, |exec_policy|::PsiTerminationKind::Returned, 0i32, ""),
@@ -165,7 +166,7 @@ machine present(
                     let size: u64 = |observation|::work_exhausted(@mutable message[..], work_used, remaining_units, required_units, schedule_marker);
                     blocks? write_termination(outputs_argument_index, |exec_policy|::PsiTerminationKind::Incomplete, 0i32, @message[..size])
                 },
-                _ -> execution_result(event, target)
+                _ -> execution_result(event, target, verbose)
             }
         }
     };
@@ -193,26 +194,31 @@ machine write_termination(
 
 machine execution_result(
     ev: |engine|::RunEvent,
-    target: u8
+    target: u8,
+    verbose: bool8
 ) -> i32
     reaches |process|::StandardError
 {
     let outcome: i32 = match ev {
         |engine|::RunEvent::NoTargetEntry -> {
-            |stderr|::ErrorConsole::write_line("Psi compile FAILED:");
-            |stderr|::ErrorConsole::write("  error: target `");
-            |stderr|::ErrorConsole::write(|targets|::profile_target_name(target));
-            |stderr|::ErrorConsole::write_line("` has no unique checked entry contract");
+            mutable message: [u8; 256];
+            let target_name: @[u8] = |targets|::profile_target_name(target);
+            let length: u64 = |diagnostics|::join_message(@mutable message[..], "target `", target_name, "` has no unique checked entry contract", "", "");
+            |stderr|::ErrorConsole::write("Psi compile FAILED:");
+            match length > 0u64 && length <= message.length {
+                true -> |diagnostics|::report_error(@message[..length], verbose),
+                false -> |diagnostics|::report_error("target has no unique checked entry contract", verbose)
+            };
             |run_policy|::compile_failure_exit_status(true, false)
         },
         |engine|::RunEvent::InvalidArtifact -> {
-            |stderr|::ErrorConsole::write_line("compilation failed");
-            |stderr|::ErrorConsole::write_line("  error: cannot inspect Psi artifact: invalid or rejected PSIART module");
+            |stderr|::ErrorConsole::write("compilation failed");
+            |diagnostics|::report_error("cannot inspect Psi artifact: invalid or rejected PSIART module", verbose);
             |run_policy|::compile_failure_exit_status(true, false)
         },
         |engine|::RunEvent::ManifestMismatch -> {
-            |stderr|::ErrorConsole::write_line("compilation failed");
-            |stderr|::ErrorConsole::write_line("  error: saved Psi manifest differs from the artifact authorized by this host");
+            |stderr|::ErrorConsole::write("compilation failed");
+            |diagnostics|::report_error("saved Psi manifest differs from the artifact authorized by this host", verbose);
             |run_policy|::compile_failure_exit_status(true, false)
         },
         |engine|::RunEvent::SynchronizationRefused -> {
@@ -332,7 +338,8 @@ machine cpu_observations(
 // Slot zero holds the executable name. Resolve explicit targets after artifact
 // inspection and trust checks so a bad artifact retains diagnostic priority.
 machine run_target(
-    target_argument_index: u64
+    target_argument_index: u64,
+    verbose: bool8
 ) -> u8
     reaches |process|::ProcessArguments + |process|::StandardError
 {
@@ -349,7 +356,7 @@ machine run_target(
                             match profile == |targets|::PROFILE_NONE {
                                 true -> {
                                     mutable message: [u8; 18432];
-                                    let written: u64 = |compile|::render_target_refusal(name, false, false, @mutable message[..]);
+                                    let written: u64 = |compile|::render_target_refusal(name, false, verbose, @mutable message[..]);
                                     |stderr|::ErrorConsole::write("Psi compile FAILED:");
                                     match written > 0 && written <= message.length {
                                         true -> |stderr|::ErrorConsole::write_line(@message[..written]),
@@ -486,8 +493,8 @@ machine execute_saved_with_catalog(
                     artifact_capacity
                 ) && sem_start <= length && semantic_length <= length - sem_start && summary.expanded_length == expanded_length {
                 false -> {
-                    |stderr|::ErrorConsole::write_line("compilation failed");
-                    |stderr|::ErrorConsole::write_line("  error: unmatched proof obligation seal or malformed semantic section");
+                    |stderr|::ErrorConsole::write("compilation failed");
+                    |diagnostics|::report_error("unmatched proof obligation seal or malformed semantic section", product_run.options.verbose);
                     |run_policy|::compile_failure_exit_status(true, false)
                 },
                 true -> {
@@ -512,12 +519,12 @@ machine execute_saved_with_catalog(
                             |run_policy|::RUN_FAILURE_EXIT
                         },
                         manifest_length > 64u64 || (has_trusted_artifact && manifest_length != 64u64) ->
-                            execution_result(|engine|::RunEvent::ManifestMismatch, |targets|::PROFILE_NONE),
+                            execution_result(|engine|::RunEvent::ManifestMismatch, |targets|::PROFILE_NONE, product_run.options.verbose),
                         manifest_length == 64u64 && !|engine|::verify_trusted_manifest(artifact_bytes, @summary, @hex[..64u64]) ->
-                            execution_result(|engine|::RunEvent::ManifestMismatch, |targets|::PROFILE_NONE),
+                            execution_result(|engine|::RunEvent::ManifestMismatch, |targets|::PROFILE_NONE, product_run.options.verbose),
                         _ -> {
                             let budget: u64 = |exec_policy|::resolve_run_work_budget(product_run.options.has_work_budget, product_run.options.work_budget, true);
-                            let target: u8 = run_target(product_run.options.target_arg_index);
+                            let target: u8 = run_target(product_run.options.target_arg_index, product_run.options.verbose);
                             let host_profile: u8 = |hosted|::HostTarget::profile();
                             let host_windows: bool8 = host_profile == |targets|::PROFILE_WINDOWS_X64 || host_profile == |targets|::PROFILE_WINDOWS_ARM64;
                             match {
@@ -537,8 +544,9 @@ machine execute_saved_with_catalog(
                                                     @mutable scratch.verify_scratch
                                                 ) {
                                                 |executable|::SavedExecutionCheck::MissingTargetEntry ->
-                                                    execution_result(|engine|::RunEvent::NoTargetEntry, target),
-                                                |executable|::SavedExecutionCheck::Refused -> execution_result(|engine|::RunEvent::InvalidArtifact, target),
+                                                    execution_result(|engine|::RunEvent::NoTargetEntry, target, product_run.options.verbose),
+                                                |executable|::SavedExecutionCheck::Refused ->
+                                                    execution_result(|engine|::RunEvent::InvalidArtifact, target, product_run.options.verbose),
                                                 |executable|::SavedExecutionCheck::Admitted ->
                                                     blocks? run_guest(
                                                         GuestProgram::Saved { limits: limits, contained: contained_run },
@@ -569,7 +577,7 @@ machine execute_saved_with_catalog(
         refusal -> {
             |stderr|::ErrorConsole::write_line("compilation failed");
             |stderr|::ErrorConsole::write("  error: ");
-            |inspection_error|::report(refusal);
+            |inspection_error|::report_with_verbose(refusal, product_run.options.verbose);
             |run_policy|::compile_failure_exit_status(true, false)
         }
     };
@@ -599,9 +607,14 @@ machine run_in_scratch(
         false ->
             match blocks? |saved|::read_artifact(path, artifact_bytes, has_maximum_bytes, maximum_bytes) {
                 |saved|::Result::Failed { reason } -> {
+                    mutable rendered_path: [u8; 16384];
+                    let rendered_length: u64 = |compile|::render_diagnostic_line(path, product_run.options.verbose, @mutable rendered_path[..]);
                     |stderr|::ErrorConsole::write_line("compilation failed");
                     |stderr|::ErrorConsole::write("  error: cannot read Psi artifact ");
-                    |stderr|::ErrorConsole::write(path);
+                    match rendered_length > 0u64 && rendered_length <= rendered_path.length {
+                        true -> |stderr|::ErrorConsole::write(@rendered_path[0u64..rendered_length]),
+                        false -> |stderr|::ErrorConsole::write(path)
+                    };
                     |stderr|::ErrorConsole::write(": ");
                     |saved|::report(reason);
                     |run_policy|::compile_failure_exit_status(true, false)
@@ -611,8 +624,8 @@ machine run_in_scratch(
                     let buffer_size_ok: bool8 = |report_metrics|::artifact_bytes_within_limit(length, length, true, artifact_bytes.length);
                     match caller_size_ok && buffer_size_ok && length <= artifact_bytes.length {
                         false -> {
-                            |stderr|::ErrorConsole::write_line("compilation failed");
-                            |stderr|::ErrorConsole::write_line("  error: saved Psi exceeds workspace buffer capacity");
+                            |stderr|::ErrorConsole::write("compilation failed");
+                            |diagnostics|::report_error("saved Psi exceeds workspace buffer capacity", product_run.options.verbose);
                             |run_policy|::compile_failure_exit_status(true, false)
                         },
                         true -> {
@@ -894,13 +907,13 @@ data SourceRunScratch {
 }
 
 machine source_failure(
-    reason: @[u8]
+    reason: @[u8],
+    verbose: bool8
 ) -> i32
     reaches |process|::StandardError
 {
-    |stderr|::ErrorConsole::write_line("Psi compile FAILED:");
-    |stderr|::ErrorConsole::write("  error: ");
-    |stderr|::ErrorConsole::write_line(reason);
+    |stderr|::ErrorConsole::write("Psi compile FAILED:");
+    |diagnostics|::report_error(reason, verbose);
     |run_policy|::compile_failure_exit_status(true, false)
 }
 
@@ -944,10 +957,10 @@ machine compile_and_run(
             let plan: |planner|::SelectedStage = |facade|::select_target_stage(scratch.roots, logical_path, target, request);
             let slot: |targets|::EntrySlotInfo = plan.default_main_slot;
             match {
-                plan.status != |planner|::PLAN_OK -> source_failure(|planner|::plan_status_message(plan.status)),
+                plan.status != |planner|::PLAN_OK -> source_failure(|planner|::plan_status_message(plan.status), product_run.options.verbose),
                 plan.stage_selection.has_build_root -> {
                     match |page_slabs|::allocate_project() {
-                        |page_slabs|::ProjectAllocation::Failed -> source_failure("virtual memory allocation failed"),
+                        |page_slabs|::ProjectAllocation::Failed -> source_failure("virtual memory allocation failed", product_run.options.verbose),
                         |page_slabs|::ProjectAllocation::Ready { slabs as owned_slabs } -> {
                             mutable owned_pages: |page_slabs|::ProjectStorage = move owned_slabs;
                             let code: i32 = blocks? run_build_with_slabs(
@@ -977,12 +990,12 @@ machine compile_and_run(
                     |filters|::report_unregistered(@inventory.test_selection);
                     |run_policy|::RUN_FAILURE_EXIT
                 },
-                !tests && !slot.exists -> execution_result(|engine|::RunEvent::NoTargetEntry, target),
+                !tests && !slot.exists -> execution_result(|engine|::RunEvent::NoTargetEntry, target, product_run.options.verbose),
                 slot.exists && (slot.owner != target || slot.slot_kind != |targets|::ENTRY_SLOT_KIND_PRIMARY || slot.schema != |targets|::ENTRY_SCHEMA_HOSTED_APP || slot.visible_param_count != 0) ->
-                    execution_result(|engine|::RunEvent::NoTargetEntry, target),
+                    execution_result(|engine|::RunEvent::NoTargetEntry, target, product_run.options.verbose),
                 _ -> {
                     match |page_slabs|::allocate_root() {
-                        |page_slabs|::Allocation::Failed -> source_failure("virtual memory allocation failed"),
+                        |page_slabs|::Allocation::Failed -> source_failure("virtual memory allocation failed", product_run.options.verbose),
                         |page_slabs|::Allocation::Ready { slabs as owned_slabs } -> {
                             mutable owned_pages: |page_slabs|::PageStorage = move owned_slabs;
                             let checked: bool8 = |project|::accepted(blocks? |project|::check_product(
@@ -1037,18 +1050,20 @@ machine finish_checked_source(
     crashes? Abort
 {
     let outcome: i32 = match {
-        !checked -> source_failure("could not check the selected source"),
+        !checked -> source_failure("could not check the selected source", product_run.options.verbose),
         // Without a Build there is no registration authority. An
         // empty test plan checks the product and never runs main.
         tests -> {
             match {
-                slot.exists && !|executable|::check_default_application(frontend_workspace, slot) -> source_failure("unsupported program entry contract"),
-                _ -> blocks? present(|engine|::RunEvent::CompleteUnit, target, 0u64)
+                slot.exists && !|executable|::check_default_application(frontend_workspace, slot) ->
+                    source_failure("unsupported program entry contract", product_run.options.verbose),
+                _ -> blocks? present(|engine|::RunEvent::CompleteUnit, target, 0u64, product_run.options.verbose)
             }
         },
         _ ->
             match |frontend|::application_publication_workspace_create() {
-                |frontend|::ApplicationPublicationWorkspaceCreateOutcome::Failed -> source_failure("virtual memory allocation failed"),
+                |frontend|::ApplicationPublicationWorkspaceCreateOutcome::Failed ->
+                    source_failure("virtual memory allocation failed", product_run.options.verbose),
                 |frontend|::ApplicationPublicationWorkspaceCreateOutcome::Ok { workspace as owned_pub } -> {
                     mutable pub_ws: |frontend|::ApplicationPublicationWorkspace = move owned_pub;
                     let published: |frontend|::ApplicationPublication = match |facade|::admit_checked_publication_target(target) {
@@ -1251,7 +1266,7 @@ machine execute_guest(
                                     |stderr|::ErrorConsole::write_line("Psi host admission refused. The interpreter still requires a supported provider for each binding when --run-allow ProgramLaunch is set.");
                                     |run_policy|::compile_failure_exit_status(true, false)
                                 },
-                                false -> execution_result(event, target)
+                                false -> execution_result(event, target, product_run.options.verbose)
                             }
                         }
                     }
@@ -1323,12 +1338,13 @@ machine run_cli_entry(
     let slot: |targets|::EntrySlotInfo = scratch.bound.slot;
     let outcome: i32 = match {
         !slot.exists || slot.owner != target || slot.slot_kind != |targets|::ENTRY_SLOT_KIND_ALTERNATE || slot.schema != |targets|::ENTRY_SCHEMA_LINUX_CLI_APP ->
-            source_failure("invalid Linux CLI entry slot"),
+            source_failure("invalid Linux CLI entry slot", product_run.options.verbose),
         slot.visible_param_count != 1 || slot.visible_param_roles[0] != |targets|::ROOT_ROLE_PROCESS_ARGUMENTS ->
-            source_failure("invalid Linux CLI entry argument"),
+            source_failure("invalid Linux CLI entry argument", product_run.options.verbose),
         _ -> {
             match |frontend|::application_publication_workspace_create() {
-                |frontend|::ApplicationPublicationWorkspaceCreateOutcome::Failed -> source_failure("virtual memory allocation failed"),
+                |frontend|::ApplicationPublicationWorkspaceCreateOutcome::Failed ->
+                    source_failure("virtual memory allocation failed", product_run.options.verbose),
                 |frontend|::ApplicationPublicationWorkspaceCreateOutcome::Ok { workspace as owned_pub } -> {
                     mutable pub_ws: |frontend|::ApplicationPublicationWorkspace = move owned_pub;
                     let published: |frontend|::ApplicationPublication = match |facade|::admit_checked_publication_target(target) {
@@ -1344,7 +1360,7 @@ machine run_cli_entry(
                             )
                     };
                     let code: i32 = match published.entry_machine_id == scratch.bound.machine_id {
-                        false -> source_failure("could not bind the selected CLI entry"),
+                        false -> source_failure("could not bind the selected CLI entry", product_run.options.verbose),
                         true ->
                             blocks? execute_source(
                                 published,
@@ -1387,9 +1403,10 @@ machine execute_source(
     let bindings: @[|native|::Published] = |frontend|::published_bindings(workspace);
     let outcome: i32 = match {
         !published.ok || published.written == 0 || published.written > artifact_bytes.length ->
-            source_failure("could not compile the selected program entry to checked Psi"),
-        !|decode|::prepare(dec_scratch, @artifact_bytes[..published.written]) -> source_failure("virtual memory allocation failed"),
-        bindings.length != |frontend|::published_native_binding_count(workspace) -> source_failure("invalid native binding publication"),
+            source_failure("could not compile the selected program entry to checked Psi", product_run.options.verbose),
+        !|decode|::prepare(dec_scratch, @artifact_bytes[..published.written]) -> source_failure("virtual memory allocation failed", product_run.options.verbose),
+        bindings.length != |frontend|::published_native_binding_count(workspace) ->
+            source_failure("invalid native binding publication", product_run.options.verbose),
         _ ->
             match |storage|::create_catalog_buffers() {
                 |storage|::CatalogBuffersOutcome::Failed -> guest_failure("virtual memory allocation failed"),
@@ -1449,7 +1466,8 @@ machine run_source_with_workspaces(
                     match entry {
                         |staged|::Preparation::Ready { root_end, name_start, end } -> {
                             match {
-                                root_end > name_start || name_start >= end || end > resolved.length -> source_failure("invalid source path"),
+                                root_end > name_start || name_start >= end || end > resolved.length ->
+                                    source_failure("invalid source path", product_run.options.verbose),
                                 _ -> {
                                     match blocks? |input|::read(@resolved[..end]) {
                                         |input|::Result::Loaded { buffer, length } -> {
@@ -1471,20 +1489,20 @@ machine run_source_with_workspaces(
                                                         artifact_bytes,
                                                         frontend_workspace
                                                     ),
-                                                false -> source_failure("invalid source length")
+                                                false -> source_failure("invalid source length", product_run.options.verbose)
                                             };
                                             |input|::release(move buffer);
                                             code
                                         },
-                                        |input|::Result::Failed { kind as _ } -> source_failure("could not read source"),
-                                        |input|::Result::OutOfMemory -> source_failure("could not allocate source storage")
+                                        |input|::Result::Failed { kind as _ } -> source_failure("could not read source", product_run.options.verbose),
+                                        |input|::Result::OutOfMemory -> source_failure("could not allocate source storage", product_run.options.verbose)
                                     }
                                 }
                             }
                         },
                         _ -> {
                             |stderr|::ErrorConsole::write("Psi compile FAILED:");
-                            |diagnostics|::report_preparation(entry, path, @resolved[..], false);
+                            |diagnostics|::report_preparation(entry, path, @resolved[..], product_run.options.verbose);
                             |run_policy|::compile_failure_exit_status(true, false)
                         }
                     }
@@ -1669,7 +1687,7 @@ machine run_build_with_library_bytes(
                                                 ""
                                             );
                                             |project|::release_build_buffers(move build_buffers);
-                                            blocks? present(|engine|::RunEvent::CompleteUnit, target, 0u64)
+                                            blocks? present(|engine|::RunEvent::CompleteUnit, target, 0u64, product_run.options.verbose)
                                         }
                                     }
                                 },
@@ -1779,10 +1797,10 @@ machine run_source_in_slots(
     crashes? Abort
 {
     let outcome: i32 = match {
-        slots.length == 0 -> source_failure("could not initialize source workspace"),
+        slots.length == 0 -> source_failure("could not initialize source workspace", product_run.options.verbose),
         _ -> {
             match |frontend|::stage06_workspace_create() {
-                |frontend|::Stage06WorkspaceCreateOutcome::Failed -> source_failure("virtual memory allocation failed"),
+                |frontend|::Stage06WorkspaceCreateOutcome::Failed -> source_failure("virtual memory allocation failed", product_run.options.verbose),
                 |frontend|::Stage06WorkspaceCreateOutcome::Ok { workspace as owned_stage06 } -> {
                     mutable stage06: |frontend|::Stage06Workspace = move owned_stage06;
                     let code: i32 = blocks? run_source_with_workspaces(
@@ -1881,7 +1899,7 @@ public machine run_source(
                             let exit_code: i32 = blocks? run_source_with_buffer(
                                 inventory,
                                 path,
-                                run_target(product_run.options.target_arg_index),
+                                run_target(product_run.options.target_arg_index, product_run.options.verbose),
                                 budget,
                                 product_run,
                                 tests,

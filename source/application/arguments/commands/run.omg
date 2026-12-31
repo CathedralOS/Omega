@@ -35,6 +35,7 @@ machine finalize_run(
         true -> 0u64,
         false -> arguments.index
     };
+    state.options.verbose = arguments.verbose;
     let issue: |capture|::Issue = |capture|::finish(inputs);
     let outcome: |request|::Invocation = match {
         state.help -> |request|::Invocation::RunHelp,

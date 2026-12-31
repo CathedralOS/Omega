@@ -97,6 +97,15 @@ public machine bytes_equal(
     |slice_operations|::bytes_equal(left, right)
 }
 
+// `--verbose` is recognized globally only outside literal/forwarded sections
+// (such as after `--`, after `--build-args`, or in an option-value slot).
+public machine is_global_verbose_flag(
+    literal: bool8,
+    token: @[u8]
+) -> bool8 {
+    !literal && bytes_equal(token, "--verbose")
+}
+
 machine ascii_lower(
     byte: u8
 ) -> u8 {

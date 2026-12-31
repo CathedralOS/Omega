@@ -29,59 +29,62 @@ machine finalize_psi_inspect(
     state: @InspectParseState,
     verbose: bool8
 ) -> |request|::Invocation {
-    let outcome: |request|::Invocation = match
-    state.help {
-        true -> |request|::Invocation::InspectHelp, false -> match |policies|::validate_inspect_flag_combinations(
-                state.has_artifact,
-                state.has_root_path,
-                state.has_machine,
-                state.has_target,
-                state.has_output,
-                state.has_profile,
-                state.has_max_bytes,
-                state.root_is_psi_ext
-            ) {
-            |policies|::InspectFlagValidation::ArtifactMode ->
-                |request|::Invocation::InspectArtifact {
-                    length: state.artifact_len,
-                    has_max_bytes: state.has_max_bytes,
-                    max_bytes: state.max_bytes,
-                    profile_kind: state.profile_kind,
-                    profile_arg_index: state.profile_arg_index
-                },
-            |policies|::InspectFlagValidation::SourceMode ->
-                |request|::Invocation::InspectSource {
-                    request: |request|::InspectSourceRequest {
-                        root_arg_index: state.root_arg_index,
-                        machine_arg_index: state.machine_arg_index,
-                        has_target: state.has_target,
-                        target_arg_index: state.target_arg_index,
-                        has_output: state.has_output,
-                        output_arg_index: state.output_arg_index,
+    let outcome: |request|::Invocation = match state.help {
+        true -> |request|::Invocation::InspectHelp,
+        false ->
+            match |policies|::validate_inspect_flag_combinations(
+                    state.has_artifact,
+                    state.has_root_path,
+                    state.has_machine,
+                    state.has_target,
+                    state.has_output,
+                    state.has_profile,
+                    state.has_max_bytes,
+                    state.root_is_psi_ext
+                ) {
+                |policies|::InspectFlagValidation::ArtifactMode ->
+                    |request|::Invocation::InspectArtifact {
+                        length: state.artifact_len,
+                        has_max_bytes: state.has_max_bytes,
+                        max_bytes: state.max_bytes,
+                        profile_kind: state.profile_kind,
+                        profile_arg_index: state.profile_arg_index,
                         verbose: verbose
-                    }
-                },
-            |policies|::InspectFlagValidation::ArtifactMixedWithSource ->
-                |request|::Invocation::InspectUsage {
-                    reason: |request|::InspectUsageReason::ArtifactMixedWithSource
-                },
-            |policies|::InspectFlagValidation::ProfileRequiresArtifact ->
-                |request|::Invocation::InspectUsage {
-                    reason: |request|::InspectUsageReason::ProfileRequiresArtifact
-                },
-            |policies|::InspectFlagValidation::MaxBytesRequiresArtifact ->
-                |request|::Invocation::InspectUsage {
-                    reason: |request|::InspectUsageReason::MaxBytesRequiresArtifact
-                },
-            |policies|::InspectFlagValidation::MissingRootPath -> |request|::Invocation::InspectUsage { reason: |request|::InspectUsageReason::MissingRootPath },
-            |policies|::InspectFlagValidation::SourceModeGivenPsiFile ->
-                |request|::Invocation::InspectUsage {
-                    reason: |request|::InspectUsageReason::SourceModeGivenPsiFile
-                },
-            |policies|::InspectFlagValidation::MissingMachine -> |request|::Invocation::InspectUsage { reason: |request|::InspectUsageReason::MissingMachine }
-        }
-    }
-    ;
+                    },
+                |policies|::InspectFlagValidation::SourceMode ->
+                    |request|::Invocation::InspectSource {
+                        request: |request|::InspectSourceRequest {
+                            root_arg_index: state.root_arg_index,
+                            machine_arg_index: state.machine_arg_index,
+                            has_target: state.has_target,
+                            target_arg_index: state.target_arg_index,
+                            has_output: state.has_output,
+                            output_arg_index: state.output_arg_index,
+                            verbose: verbose
+                        }
+                    },
+                |policies|::InspectFlagValidation::ArtifactMixedWithSource ->
+                    |request|::Invocation::InspectUsage {
+                        reason: |request|::InspectUsageReason::ArtifactMixedWithSource
+                    },
+                |policies|::InspectFlagValidation::ProfileRequiresArtifact ->
+                    |request|::Invocation::InspectUsage {
+                        reason: |request|::InspectUsageReason::ProfileRequiresArtifact
+                    },
+                |policies|::InspectFlagValidation::MaxBytesRequiresArtifact ->
+                    |request|::Invocation::InspectUsage {
+                        reason: |request|::InspectUsageReason::MaxBytesRequiresArtifact
+                    },
+                |policies|::InspectFlagValidation::MissingRootPath ->
+                    |request|::Invocation::InspectUsage { reason: |request|::InspectUsageReason::MissingRootPath },
+                |policies|::InspectFlagValidation::SourceModeGivenPsiFile ->
+                    |request|::Invocation::InspectUsage {
+                        reason: |request|::InspectUsageReason::SourceModeGivenPsiFile
+                    },
+                |policies|::InspectFlagValidation::MissingMachine ->
+                    |request|::Invocation::InspectUsage { reason: |request|::InspectUsageReason::MissingMachine }
+            }
+    };
     outcome
 }
 

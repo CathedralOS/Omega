@@ -614,3 +614,136 @@ public machine render_build_error(
         false -> 0u64
     }
 }
+
+// Render a single-line CLI diagnostic message without the leading `\n  error: `
+// prefix. Control characters are escaped (`\n`, `\r`, `\t`, and `?` for other
+// ASCII controls) while printable bytes stay verbatim. Concise mode caps the
+// message at `MAXIMUM_MESSAGE_BYTES` (4096) with the standard truncation
+// trailer; `--verbose` writes every byte in full. Fails closed (returns 0) on
+// insufficient output capacity.
+public machine render_diagnostic_line(
+    message: @[u8],
+    verbose: bool8,
+    output: @mutable [u8]
+) -> u64
+    ensures result <= output.length
+{
+    let display_limit: u64 = match verbose || message.length <= |text|::MAXIMUM_MESSAGE_BYTES {
+        true -> message.length,
+        false -> |text|::MAXIMUM_MESSAGE_BYTES
+    };
+    let body_length: u64 = write_safe_escaped_loop(message, display_limit, 0u64, output, 0u64);
+    let outcome: u64 = match body_length == 0u64 && display_limit > 0u64 {
+        true -> 0u64,
+        false ->
+            match display_limit < message.length {
+                false -> body_length,
+                true -> append_truncation_trailer(message.length - display_limit, output, body_length)
+            }
+    };
+    outcome
+
+    machine write_safe_escaped_loop(
+        source: @[u8],
+        limit: u64,
+        index: u64,
+        destination: @mutable [u8],
+        written: u64
+    ) -> u64
+        requires limit <= source.length
+        requires index <= limit
+        requires written <= destination.length
+        ensures result <= destination.length
+        terminates by limit - index
+    {
+        let outcome: u64 = match index < limit {
+            false -> written,
+            true -> {
+                let current_byte: u8 = source[index];
+                match {
+                    current_byte == 10u8 || current_byte == 13u8 || current_byte == 9u8 ->
+                        match destination.length >= 2u64 && written <= destination.length - 2u64 {
+                            false -> 0u64,
+                            true -> {
+                                destination[written] = 92u8;
+                                destination[written + 1u64] = match current_byte {
+                                    10u8 -> 110u8,
+                                    13u8 -> 114u8,
+                                    _ -> 116u8
+                                };
+                                write_safe_escaped_loop(source, limit, index + 1u64, destination, written + 2u64)
+                            }
+                        },
+                    written < destination.length -> {
+                        destination[written] = match current_byte < 32u8 || current_byte == 127u8 {
+                            true -> 63u8,
+                            false -> current_byte
+                        };
+                        write_safe_escaped_loop(source, limit, index + 1u64, destination, written + 1u64)
+                    },
+                    _ -> 0u64
+                }
+            }
+        };
+        outcome
+    }
+
+    machine append_u64_decimal(
+        value: u64,
+        destination: @mutable [u8],
+        written: u64
+    ) -> |wire|::WriteResult
+        requires written <= destination.length
+    {
+        mutable digits: [u8; 20];
+        let start: u64 = fill_digits(value, @mutable digits, 20u64);
+        |wire|::write_bytes(destination, written, @digits[start..20u64])
+
+        machine fill_digits(
+            remaining: u64,
+            buffer: @mutable [u8; 20],
+            position: u64
+        ) -> u64
+            requires position <= 20u64
+            ensures result <= 20u64
+            terminates by position
+        {
+            let outcome: u64 = match position == 0u64 {
+                true -> 0u64,
+                false -> {
+                    let next_position: u64 = position - 1u64;
+                    buffer[next_position] = 48u8 + ((remaining % 10u64) as u8);
+                    let next_remaining: u64 = remaining / 10u64;
+                    match next_remaining == 0u64 {
+                        true -> next_position,
+                        false -> fill_digits(next_remaining, buffer, next_position)
+                    }
+                }
+            };
+            outcome
+        }
+    }
+
+    machine append_truncation_trailer(
+        omitted_bytes: u64,
+        destination: @mutable [u8],
+        written: u64
+    ) -> u64
+        requires written <= destination.length
+        ensures result <= destination.length
+    {
+        let after_prefix: |wire|::WriteResult = |wire|::write_bytes(destination, written, " [truncated; ");
+        let after_digits: |wire|::WriteResult = match after_prefix.ok && after_prefix.next_pos <= destination.length {
+            true -> append_u64_decimal(omitted_bytes, destination, after_prefix.next_pos),
+            false -> |wire|::WriteResult { ok: false, next_pos: written }
+        };
+        let after_suffix: |wire|::WriteResult = match after_digits.ok && after_digits.next_pos <= destination.length {
+            true -> |wire|::write_bytes(destination, after_digits.next_pos, " message bytes omitted]"),
+            false -> |wire|::WriteResult { ok: false, next_pos: written }
+        };
+        transition after_suffix.ok && after_suffix.next_pos <= destination.length {
+            true -> after_suffix.next_pos,
+            false -> 0u64
+        }
+    }
+}

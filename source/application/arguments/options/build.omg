@@ -1,5 +1,6 @@
 use subcommands_test.omg as subcommands_tests;
 use validation_test.omg as validation_tests;
+use verbose_test.omg as verbose_tests;
 use {omega}/build/dependency.omg;
 use compile_test.omg as compile_tests;
 
@@ -17,4 +18,5 @@ machine build(
     _ = builder.tests.group::<|compile_tests|::ProjectBuildAndCompileFlagsTests::run>();
     _ = builder.tests.group::<|validation_tests|::CliArgumentPoliciesTests::run>();
     _ = builder.tests.group::<|subcommands_tests|::CliSubcommandArgumentsTests::run>();
+    _ = builder.tests.group::<|verbose_tests|::CliVerboseParityTests::run>();
 }

@@ -270,8 +270,8 @@ machine execute(
             |usage|::format(true);
             |process_exit|::ProcessExit::exit_process(2);
         },
-        |invocation|::Invocation::FormatSource { input, check } -> {
-            blocks? |format_cmd|::run_format(input, check);
+        |invocation|::Invocation::FormatSource { input, check, verbose } -> {
+            blocks? |format_cmd|::run_format(input, check, verbose);
         },
         |invocation|::Invocation::AnalyzeHelp -> {
             |usage|::analyze(false);
@@ -371,7 +371,7 @@ machine execute(
             |usage|::psi_inspect(true);
             |process_exit|::ProcessExit::exit_process(|command_policies|::USAGE_ERROR_EXIT);
         },
-        |invocation|::Invocation::InspectArtifact { length, has_max_bytes, max_bytes, profile_kind, profile_arg_index } -> {
+        |invocation|::Invocation::InspectArtifact { length, has_max_bytes, max_bytes, profile_kind, profile_arg_index, verbose } -> {
             match length <= work.argument.length {
                 false -> {
                     |stderr|::ErrorConsole::write_line("omega: could not read a complete command-line argument");
@@ -383,7 +383,7 @@ machine execute(
                         |invocation|::ProfileActionKind::Emit -> |inspect_cmd|::ProfileRequest::Emit { arg_index: profile_arg_index },
                         |invocation|::ProfileActionKind::Verify -> |inspect_cmd|::ProfileRequest::Verify { arg_index: profile_arg_index }
                     };
-                    blocks? |inspect_cmd|::run_artifact(@work.argument[0..length], has_max_bytes, max_bytes, profile_request);
+                    blocks? |inspect_cmd|::run_artifact(@work.argument[0..length], has_max_bytes, max_bytes, profile_request, verbose);
                 }
             }
         },
@@ -492,7 +492,7 @@ machine execute(
             |usage|::packages_audit(true);
             |process_exit|::ProcessExit::exit_process(|command_policies|::USAGE_ERROR_EXIT);
         },
-        |invocation|::Invocation::PackagesAuditProject { has_project, project_length, details, offline, allow_network, allow_program_launch, build_dir_mapping_count, build_input_count } -> {
+        |invocation|::Invocation::PackagesAuditProject { has_project, project_length, details, offline, allow_network, allow_program_launch, build_dir_mapping_count, build_input_count, verbose } -> {
             match !has_project || project_length <= work.argument.length {
                 false -> {
                     |stderr|::ErrorConsole::write_line("omega: could not read a complete command-line argument");
@@ -503,7 +503,7 @@ machine execute(
                         true -> @work.argument[0..project_length],
                         false -> "."
                     };
-                    let targets: |sets|::ExplicitTargetSetResult = |packages_cmd|::resolve_targets(@work.names);
+                    let targets: |sets|::ExplicitTargetSetResult = |packages_cmd|::resolve_targets(@work.names, verbose);
                     match targets.ok && targets.count <= targets.profiles.length {
                         false -> {
                             |usage|::packages_audit(true);
@@ -519,13 +519,14 @@ machine execute(
                                 allow_network,
                                 allow_program_launch,
                                 build_dir_mapping_count,
-                                build_input_count
+                                build_input_count,
+                                verbose
                             )
                     }
                 }
             }
         },
-        |invocation|::Invocation::PackagesAuditSource { is_git, locator_length, has_rev, rev_offset, rev_length } -> {
+        |invocation|::Invocation::PackagesAuditSource { is_git, locator_length, has_rev, rev_offset, rev_length, verbose } -> {
             match locator_length <= work.argument.length && (!has_rev || (rev_offset <= work.inputs.arguments.bytes.length && rev_length <= work.inputs.arguments.bytes.length - rev_offset)) {
                 false -> {
                     |stderr|::ErrorConsole::write_line("omega: could not read a complete command-line argument");
@@ -536,11 +537,11 @@ machine execute(
                         true -> @work.inputs.arguments.bytes[rev_offset..rev_offset + rev_length],
                         false -> ""
                     };
-                    blocks? |packages_cmd|::run_source_audit(is_git, @work.argument[0..locator_length], has_rev, rev_slice);
+                    blocks? |packages_cmd|::run_source_audit(is_git, @work.argument[0..locator_length], has_rev, rev_slice, verbose);
                 }
             }
         },
-        |invocation|::Invocation::PackagesCommandRun { selection, resume, discard_review, has_project, project_length, allow_network, allow_program_launch, build_dir_mapping_count, build_input_count } -> {
+        |invocation|::Invocation::PackagesCommandRun { selection, resume, discard_review, has_project, project_length, allow_network, allow_program_launch, build_dir_mapping_count, build_input_count, verbose } -> {
             match !has_project || project_length <= work.argument.length {
                 false -> {
                     |stderr|::ErrorConsole::write_line("omega: could not read a complete command-line argument");
@@ -551,7 +552,7 @@ machine execute(
                         true -> @work.argument[0..project_length],
                         false -> "."
                     };
-                    let targets: |sets|::ExplicitTargetSetResult = |packages_cmd|::resolve_targets(@work.names);
+                    let targets: |sets|::ExplicitTargetSetResult = |packages_cmd|::resolve_targets(@work.names, verbose);
                     match targets.ok && targets.count <= targets.profiles.length {
                         false -> {
                             match selection.update {
@@ -572,15 +573,16 @@ machine execute(
                                 allow_network,
                                 allow_program_launch,
                                 build_dir_mapping_count,
-                                build_input_count
+                                build_input_count,
+                                verbose
                             )
                     }
                 }
             }
         },
-        |invocation|::Invocation::ParseSource { length } -> {
+        |invocation|::Invocation::ParseSource { length, verbose } -> {
             let success: bool8 = match length <= work.argument.length {
-                true -> blocks? |parse_cmd|::run(@work.argument[0..length]),
+                true -> blocks? |parse_cmd|::run(@work.argument[0..length], verbose),
                 false -> {
                     |stderr|::ErrorConsole::write_line("omega: invalid source path length");
                     false

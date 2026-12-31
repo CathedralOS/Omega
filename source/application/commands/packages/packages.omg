@@ -274,7 +274,8 @@ machine probe_path_presence(
 // Package target arguments are exact sets, including a single --target.
 // Keep the command's default selection empty until a lock is inspected.
 public machine resolve_targets(
-    names: @|compile|::TargetNames
+    names: @|compile|::TargetNames,
+    verbose: bool8
 ) -> |sets|::ExplicitTargetSetResult
     reaches |process|::StandardError
 {
@@ -283,7 +284,7 @@ public machine resolve_targets(
         true ->
             match selected.error_count == 0 {
                 true -> |stderr|::ErrorConsole::write_line("error: package target selection exceeds command capacity"),
-                false -> report_invalid_targets(names, 0)
+                false -> report_invalid_targets(names, 0, verbose)
             },
         false -> {}
     };
@@ -292,7 +293,8 @@ public machine resolve_targets(
 
 machine report_invalid_targets(
     names: @|compile|::TargetNames,
-    index: u64
+    index: u64,
+    verbose: bool8
 )
     reaches |process|::StandardError
     requires index <= names.ranges.length
@@ -304,15 +306,16 @@ machine report_invalid_targets(
             let range: |sets|::NameRange = names.ranges[index];
             match range.start <= names.bytes.length && range.len <= names.bytes.length - range.start {
                 false -> |stderr|::ErrorConsole::write_line("error: invalid target argument"),
-                true -> report_invalid_target(@names.bytes[range.start..range.start + range.len])
+                true -> report_invalid_target(@names.bytes[range.start..range.start + range.len], verbose)
             };
-            report_invalid_targets(names, index + 1)
+            report_invalid_targets(names, index + 1, verbose)
         }
     };
 }
 
 machine report_invalid_target(
-    name: @[u8]
+    name: @[u8],
+    verbose: bool8
 )
     reaches |process|::StandardError
 {
@@ -321,12 +324,47 @@ machine report_invalid_target(
         true -> {
             let wildcard: bool8 = |profile|::bytes_eq(name, "all") || |profile|::bytes_eq(name, "*");
             mutable output: [u8; 18432];
-            let written: u64 = |compile|::render_target_refusal(name, wildcard, true, @mutable output[..]);
+            let written: u64 = |compile|::render_target_refusal(name, wildcard, verbose, @mutable output[..]);
             // Command usage errors omit the leading newline and indentation of Build diagnostics.
             match written > 3 && written <= output.length {
                 true -> |stderr|::ErrorConsole::write_line(@output[3..written]),
                 false -> |stderr|::ErrorConsole::write_line("error: invalid target profile")
             }
+        }
+    };
+}
+
+machine write_stderr_diagnostic_line(
+    prefix: @[u8],
+    detail: @[u8],
+    verbose: bool8
+)
+    reaches |process|::StandardError
+{
+    mutable combined: [u8; 16384];
+    mutable rendered: [u8; 16384];
+    let has_room: bool8 = prefix.length <= combined.length && detail.length <= combined.length - prefix.length;
+    match has_room {
+        true -> {
+            copy_bytes_at(@mutable combined[..], 0u64, prefix, 0u64);
+            copy_bytes_at(@mutable combined[..], prefix.length, detail, 0u64);
+            let total_length: u64 = prefix.length + detail.length;
+            let rendered_length: u64 = |compile|::render_diagnostic_line(@combined[0u64..total_length], verbose, @mutable rendered[..]);
+            match rendered_length > 0u64 && rendered_length <= rendered.length {
+                true -> |stderr|::ErrorConsole::write_line(@rendered[0u64..rendered_length]),
+                false -> {
+                    |stderr|::ErrorConsole::write(prefix);
+                    |stderr|::ErrorConsole::write_line(detail);
+                }
+            };
+        },
+        false -> {
+            let rendered_length: u64 = |compile|::render_diagnostic_line(detail, verbose, @mutable rendered[..]);
+            |stderr|::ErrorConsole::write(prefix);
+            match rendered_length > 0u64 && rendered_length <= rendered.length {
+                true -> |stderr|::ErrorConsole::write_line(@rendered[0u64..rendered_length]),
+                false -> |stderr|::ErrorConsole::write_line(detail)
+            };
         }
     };
 }
@@ -387,19 +425,20 @@ machine missing_target_error(
 }
 
 machine audit_error(
-    reason: @[u8]
+    reason: @[u8],
+    verbose: bool8
 ) -> i32
     reaches |process|::StandardError
 {
-    |stderr|::ErrorConsole::write("cannot inspect packages: ");
-    |stderr|::ErrorConsole::write_line(reason);
+    write_stderr_diagnostic_line("cannot inspect packages: ", reason, verbose);
     |command_policies|::package_audit_exit_status(false, false)
 }
 
 machine report_lock_audit_failure(
     outcome: |pm_lock_audit|::LockAuditReportOutcome,
     profiles: @[u8],
-    lock_bytes: @[u8]
+    lock_bytes: @[u8],
+    verbose: bool8
 ) -> i32
     reaches |process|::StandardError
 {
@@ -408,7 +447,7 @@ machine report_lock_audit_failure(
             let missing_profile: u8 = find_profile_for_target_id(profiles, outcome.missing_target_id, 0u64);
             match missing_profile != |profile|::PROFILE_NONE {
                 true -> missing_target_error(missing_profile),
-                false -> audit_error("omega.lock has no accepted entry for requested target")
+                false -> audit_error("omega.lock has no accepted entry for requested target", verbose)
             }
         },
         outcome.status == |pm_lock_audit|::LOCK_AUDIT_ERR_INVALID_LOCK -> {
@@ -417,32 +456,36 @@ machine report_lock_audit_failure(
                 |package_driver|::default_lockfile_limits()
             );
             match !|package_driver|::is_lockfile_valid(summary.status) {
-                true -> audit_error(|package_driver|::lockfile_status_message(summary.status)),
-                false -> audit_error("omega.lock failed canonical lockfile recovery")
+                true -> audit_error(|package_driver|::lockfile_status_message(summary.status), verbose),
+                false -> audit_error("omega.lock failed canonical lockfile recovery", verbose)
             }
         },
-        outcome.status == |pm_lock_audit|::LOCK_AUDIT_ERR_SOURCE_GRAPH_MISMATCH -> audit_error("omega.lock failed canonical target source-graph verification"),
-        outcome.status == |pm_lock_audit|::LOCK_AUDIT_ERR_INVALID_SOURCE_SECTION -> audit_error("omega.lock contains an invalid source closure section"),
-        outcome.status == |pm_lock_audit|::LOCK_AUDIT_ERR_INVALID_ACCEPTANCE_SECTION -> audit_error("omega.lock contains an invalid acceptance section"),
-        outcome.status == |pm_lock_audit|::LOCK_AUDIT_ERR_INVALID_PACKAGE_KEY -> audit_error("omega.lock contains an invalid package key identity"),
-        outcome.status == |pm_lock_audit|::LOCK_AUDIT_ERR_INVALID_RESOLUTION -> audit_error("omega.lock contains an invalid source resolution"),
-        outcome.status == |pm_lock_audit|::LOCK_AUDIT_ERR_ALLOCATION -> audit_error("virtual memory allocation failed during package inspection"),
-        outcome.status == |pm_lock_audit|::LOCK_AUDIT_ERR_BEGIN_INSPECTION -> audit_error("cannot start canonical package inspection session"),
-        outcome.status == |pm_lock_audit|::LOCK_AUDIT_ERR_RENDER -> audit_error("package inspection report exceeded output limit"),
-        outcome.status == |pm_lock_audit|::LOCK_AUDIT_ERR_FINISH_INSPECTION -> audit_error("cannot finalize canonical package inspection session"),
-        _ -> audit_error("canonical package inspection failed")
+        outcome.status == |pm_lock_audit|::LOCK_AUDIT_ERR_SOURCE_GRAPH_MISMATCH ->
+            audit_error("omega.lock failed canonical target source-graph verification", verbose),
+        outcome.status == |pm_lock_audit|::LOCK_AUDIT_ERR_INVALID_SOURCE_SECTION ->
+            audit_error("omega.lock contains an invalid source closure section", verbose),
+        outcome.status == |pm_lock_audit|::LOCK_AUDIT_ERR_INVALID_ACCEPTANCE_SECTION ->
+            audit_error("omega.lock contains an invalid acceptance section", verbose),
+        outcome.status == |pm_lock_audit|::LOCK_AUDIT_ERR_INVALID_PACKAGE_KEY -> audit_error("omega.lock contains an invalid package key identity", verbose),
+        outcome.status == |pm_lock_audit|::LOCK_AUDIT_ERR_INVALID_RESOLUTION -> audit_error("omega.lock contains an invalid source resolution", verbose),
+        outcome.status == |pm_lock_audit|::LOCK_AUDIT_ERR_ALLOCATION -> audit_error("virtual memory allocation failed during package inspection", verbose),
+        outcome.status == |pm_lock_audit|::LOCK_AUDIT_ERR_BEGIN_INSPECTION -> audit_error("cannot start canonical package inspection session", verbose),
+        outcome.status == |pm_lock_audit|::LOCK_AUDIT_ERR_RENDER -> audit_error("package inspection report exceeded output limit", verbose),
+        outcome.status == |pm_lock_audit|::LOCK_AUDIT_ERR_FINISH_INSPECTION -> audit_error("cannot finalize canonical package inspection session", verbose),
+        _ -> audit_error("canonical package inspection failed", verbose)
     };
     code
 }
 
 machine audit_missing_lock_via_review_driver(
     profiles: @[u8],
-    include_details: bool8
+    include_details: bool8,
+    verbose: bool8
 ) -> i32
     reaches |virtual_memory|::OsPageMemory + |process|::StandardOutput + |process|::StandardError
 {
     let code: i32 = match |package_manager|::pm_review_inspect_scratch_create() {
-        |pm_inspect_driver|::InspectScratchCreateOutcome::AllocationFailed -> audit_error("virtual memory allocation failed"),
+        |pm_inspect_driver|::InspectScratchCreateOutcome::AllocationFailed -> audit_error("virtual memory allocation failed", verbose),
         |pm_inspect_driver|::InspectScratchCreateOutcome::Ok { scratch as raw_scratch } -> {
             mutable scratch: |pm_inspect_driver|::InspectDriverScratch = move raw_scratch;
             let target_identity: @[u8] = match profiles.length == 1u64 {
@@ -456,7 +499,7 @@ machine audit_missing_lock_via_review_driver(
                 |package_manager|::pm_review_maximum_report_bytes()
             );
             let status: i32 = match rendered.status == |pm_lock_audit|::LOCK_AUDIT_OK {
-                false -> audit_error("cannot render missing-lock inspection report"),
+                false -> audit_error("cannot render missing-lock inspection report", verbose),
                 true -> {
                     let report_bytes: @[u8] = |package_manager|::pm_review_inspect_report_bytes(@scratch);
                     write_stdout_chunks(report_bytes, 0u64);
@@ -486,7 +529,8 @@ machine populate_requested_target_ids_buf(
 machine audit_ready_lock_via_review_driver(
     profiles: @[u8],
     lock_bytes: @[u8],
-    include_details: bool8
+    include_details: bool8,
+    verbose: bool8
 ) -> i32
     reaches |virtual_memory|::OsPageMemory + |process|::StandardOutput + |process|::StandardError
 {
@@ -495,12 +539,12 @@ machine audit_ready_lock_via_review_driver(
         false -> 1u64
     };
     let code: i32 = match |dynamic_buffer|::allocate_zeroed::<u64>(req_alloc_len) {
-        |dynamic_buffer|::CreateOutcome::Failed -> audit_error("virtual memory allocation failed"),
+        |dynamic_buffer|::CreateOutcome::Failed -> audit_error("virtual memory allocation failed", verbose),
         |dynamic_buffer|::CreateOutcome::Ok { buffer as raw_ids } -> {
             mutable target_ids: |dynamic_buffer|::DynamicBuffer<u64> = move raw_ids;
             populate_requested_target_ids_buf(profiles, @mutable target_ids);
             let status: i32 = match |package_manager|::pm_review_inspect_scratch_create() {
-                |pm_inspect_driver|::InspectScratchCreateOutcome::AllocationFailed -> audit_error("virtual memory allocation failed"),
+                |pm_inspect_driver|::InspectScratchCreateOutcome::AllocationFailed -> audit_error("virtual memory allocation failed", verbose),
                 |pm_inspect_driver|::InspectScratchCreateOutcome::Ok { scratch as raw_scratch } -> {
                     mutable scratch: |pm_inspect_driver|::InspectDriverScratch = move raw_scratch;
                     let ids_view: @[u64] = |dynamic_buffer|::as_slice::<u64>(@target_ids);
@@ -512,7 +556,7 @@ machine audit_ready_lock_via_review_driver(
                         |package_manager|::pm_review_maximum_report_bytes()
                     );
                     let audit_status: i32 = match result.status == |pm_lock_audit|::LOCK_AUDIT_OK {
-                        false -> report_lock_audit_failure(result, profiles, lock_bytes),
+                        false -> report_lock_audit_failure(result, profiles, lock_bytes, verbose),
                         true -> {
                             let report_bytes: @[u8] = |package_manager|::pm_review_inspect_report_bytes(@scratch);
                             write_stdout_chunks(report_bytes, 0u64);
@@ -534,6 +578,7 @@ machine audit_project_with_storage(
     profiles: @[u8],
     project_path: @[u8],
     include_details: bool8,
+    verbose: bool8,
     storage: @mutable |dynamic_buffer|::DynamicBuffer<u8>
 ) -> i32
     reaches |virtual_memory|::OsPageMemory + |process|::StandardOutput + |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
@@ -542,38 +587,38 @@ machine audit_project_with_storage(
 {
     let snapshot: |publication|::AuditSnapshot = blocks? |publication|::audit_snapshot(project_path, |dynamic_buffer|::as_mut_slice::<u8>(storage));
     let outcome: i32 = match snapshot {
-        |publication|::AuditSnapshot::Busy -> audit_error("another package operation holds the project lock"),
-        |publication|::AuditSnapshot::Unavailable -> audit_error("cannot verify project files or transaction lock"),
-        |publication|::AuditSnapshot::Pending -> audit_error("pending publication recovery required"),
+        |publication|::AuditSnapshot::Busy -> audit_error("another package operation holds the project lock", verbose),
+        |publication|::AuditSnapshot::Unavailable -> audit_error("cannot verify project files or transaction lock", verbose),
+        |publication|::AuditSnapshot::Pending -> audit_error("pending publication recovery required", verbose),
         |publication|::AuditSnapshot::Journal { length } -> {
             let lockfile_bytes: @[u8] = |dynamic_buffer|::as_slice::<u8>(storage);
             match length <= lockfile_bytes.length {
-                false -> audit_error("pending publication recovery required"),
+                false -> audit_error("pending publication recovery required", verbose),
                 true ->
                     match |package_driver|::is_pending_publication_journal_valid(@lockfile_bytes[..length], length, length) {
-                        true -> audit_error("pending publication recovery required"),
-                        false -> audit_error("invalid pending publication recovery journal")
+                        true -> audit_error("pending publication recovery required", verbose),
+                        false -> audit_error("invalid pending publication recovery journal", verbose)
                     }
             }
         },
         |publication|::AuditSnapshot::MissingBuild { has_lock } ->
             match has_lock {
-                true -> audit_error("omega.lock is present without build.omg"),
-                false -> audit_error("missing build.omg in project directory")
+                true -> audit_error("omega.lock is present without build.omg", verbose),
+                false -> audit_error("missing build.omg in project directory", verbose)
             },
-        |publication|::AuditSnapshot::MissingLock -> audit_missing_lock_via_review_driver(profiles, include_details),
+        |publication|::AuditSnapshot::MissingLock -> audit_missing_lock_via_review_driver(profiles, include_details, verbose),
         |publication|::AuditSnapshot::NeedsStorage { required } -> {
             let current: u64 = |dynamic_buffer|::len::<u8>(storage);
             match required > current && |dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(storage, required) {
-                false -> audit_error("cannot allocate audit snapshot"),
-                true -> blocks? audit_project_with_storage(profiles, project_path, include_details, storage)
+                false -> audit_error("cannot allocate audit snapshot", verbose),
+                true -> blocks? audit_project_with_storage(profiles, project_path, include_details, verbose, storage)
             }
         },
         |publication|::AuditSnapshot::Ready { length } -> {
             let lockfile_bytes: @[u8] = |dynamic_buffer|::as_slice::<u8>(storage);
             match length <= lockfile_bytes.length {
-                false -> audit_error("omega.lock exceeds buffer capacity"),
-                true -> audit_ready_lock_via_review_driver(profiles, @lockfile_bytes[0u64..length], include_details)
+                false -> audit_error("omega.lock exceeds buffer capacity", verbose),
+                true -> audit_ready_lock_via_review_driver(profiles, @lockfile_bytes[0u64..length], include_details, verbose)
             }
         }
     };
@@ -583,17 +628,18 @@ machine audit_project_with_storage(
 machine audit_project_in_scratch(
     profiles: @[u8],
     project_path: @[u8],
-    include_details: bool8
+    include_details: bool8,
+    verbose: bool8
 ) -> i32
     reaches |virtual_memory|::OsPageMemory + |process|::StandardOutput + |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
     blocks?
     terminates?
 {
     let outcome: i32 = match allocate_bytes_buffer(STREAM_CHUNK_BUFFER_BYTES) {
-        |dynamic_buffer|::CreateOutcome::Failed -> audit_error("virtual memory allocation failed"),
+        |dynamic_buffer|::CreateOutcome::Failed -> audit_error("virtual memory allocation failed", verbose),
         |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
             mutable active: |dynamic_buffer|::DynamicBuffer<u8> = move buffer;
-            let code: i32 = blocks? audit_project_with_storage(profiles, project_path, include_details, @mutable active);
+            let code: i32 = blocks? audit_project_with_storage(profiles, project_path, include_details, verbose, @mutable active);
             |dynamic_buffer|::release::<u8>(move active);
             code
         }
@@ -1646,6 +1692,7 @@ machine audit_local_source_report(
 
 machine audit_local_source_in_scratch(
     locator: @[u8],
+    verbose: bool8,
     scratch: @mutable PackageAuditScratch
 ) -> i32
     reaches |virtual_memory|::OsPageMemory + |process|::StandardOutput + |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration
@@ -1708,8 +1755,7 @@ machine audit_local_source_in_scratch(
                         PathPresence::Missing -> "cannot inspect package source: local directory not found: ",
                         _ -> "cannot inspect package source: cannot read directory metadata: "
                     };
-                    |stderr|::ErrorConsole::write(message);
-                    |stderr|::ErrorConsole::write_line(resolved_path);
+                    write_stderr_diagnostic_line(message, resolved_path, verbose);
                     1i32
                 }
             }
@@ -1731,7 +1777,8 @@ public machine run_project_audit(
     allow_network: bool8,
     allow_program_launch: bool8,
     build_dir_mapping_count: u64,
-    build_input_count: u64
+    build_input_count: u64,
+    verbose: bool8
 )
     reaches |process|::StandardOutput + |process|::StandardError + |process_exit|::ProcessExit + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
     blocks?
@@ -1749,23 +1796,27 @@ public machine run_project_audit(
             build_input_count
         ) {
         |cli_subcommands|::PackageGrantPolicy::InvalidProjectPath -> {
-            |stderr|::ErrorConsole::write_line("cannot inspect packages: --project requires a non-empty path");
+            write_stderr_diagnostic_line("cannot inspect packages: ", "--project requires a non-empty path", verbose);
             |process_exit|::ProcessExit::exit_process(|command_policies|::USAGE_ERROR_EXIT);
         },
         |cli_subcommands|::PackageGrantPolicy::ResumeAndDiscardConflict -> {
-            |stderr|::ErrorConsole::write_line("cannot inspect packages: invalid command combination");
+            write_stderr_diagnostic_line("cannot inspect packages: ", "invalid command combination", verbose);
             |process_exit|::ProcessExit::exit_process(|command_policies|::USAGE_ERROR_EXIT);
         },
         |cli_subcommands|::PackageGrantPolicy::DiscardReviewForbidsGrants -> {
-            |stderr|::ErrorConsole::write_line("cannot inspect packages: invalid Build grant combination");
+            write_stderr_diagnostic_line("cannot inspect packages: ", "invalid Build grant combination", verbose);
             |process_exit|::ProcessExit::exit_process(|command_policies|::USAGE_ERROR_EXIT);
         },
         |cli_subcommands|::PackageGrantPolicy::ResumeOrDiscardForbidsBuildInputs -> {
-            |stderr|::ErrorConsole::write_line("cannot inspect packages: invalid Build input combination");
+            write_stderr_diagnostic_line("cannot inspect packages: ", "invalid Build input combination", verbose);
             |process_exit|::ProcessExit::exit_process(|command_policies|::USAGE_ERROR_EXIT);
         },
         |cli_subcommands|::PackageGrantPolicy::BuildInputsRequireRootCapture -> {
-            |stderr|::ErrorConsole::write_line("cannot inspect packages: --build-input and --optional-build-input require hosted root Build source capture");
+            write_stderr_diagnostic_line(
+                "cannot inspect packages: ",
+                "--build-input and --optional-build-input require hosted root Build source capture",
+                verbose
+            );
             |process_exit|::ProcessExit::exit_process(1);
         },
         |cli_subcommands|::PackageGrantPolicy::Admitted -> {
@@ -1775,7 +1826,7 @@ public machine run_project_audit(
                 true -> project_path,
                 false -> "."
             };
-            let exit_code: i32 = blocks? audit_project_in_scratch(profiles, effective_path, include_details);
+            let exit_code: i32 = blocks? audit_project_in_scratch(profiles, effective_path, include_details, verbose);
             match exit_code == 0i32 {
                 true -> {},
                 false -> {
@@ -1788,6 +1839,7 @@ public machine run_project_audit(
 
 machine run_source_audit_in_slots(
     locator: @[u8],
+    verbose: bool8,
     slots: @mutable [PackageAuditScratch]
 ) -> i32
     reaches |virtual_memory|::OsPageMemory + |process|::StandardOutput + |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration
@@ -1796,10 +1848,10 @@ machine run_source_audit_in_slots(
 {
     let outcome: i32 = match slots.length > 0u64 {
         false -> {
-            |stderr|::ErrorConsole::write_line("cannot inspect package source: workspace initialization failed");
+            write_stderr_diagnostic_line("cannot inspect package source: ", "workspace initialization failed", verbose);
             1i32
         },
-        true -> blocks? audit_local_source_in_scratch(locator, @mutable slots[0u64])
+        true -> blocks? audit_local_source_in_scratch(locator, verbose, @mutable slots[0u64])
     };
     outcome
 }
@@ -1818,7 +1870,8 @@ public machine run_source_audit(
     is_git: bool8,
     locator: @[u8],
     has_rev: bool8,
-    rev: @[u8]
+    rev: @[u8],
+    verbose: bool8
 )
     reaches |process|::StandardOutput + |process|::StandardError + |process_exit|::ProcessExit + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost
     blocks?
@@ -1835,17 +1888,15 @@ public machine run_source_audit(
             };
             match {
                 !request.ok -> {
-                    |stderr|::ErrorConsole::write_line("invalid package source request");
+                    write_stderr_diagnostic_line("", "invalid package source request", verbose);
                     |process_exit|::ProcessExit::exit_process(|command_policies|::package_source_audit_exit_status(true, false, false, false));
                 },
                 !|package_driver|::is_git_source_locator_valid(locator) -> {
-                    |stderr|::ErrorConsole::write("invalid package source request: ");
-                    |stderr|::ErrorConsole::write_line(|package_driver|::git_source_locator_error_message(locator));
+                    write_stderr_diagnostic_line("invalid package source request: ", |package_driver|::git_source_locator_error_message(locator), verbose);
                     |process_exit|::ProcessExit::exit_process(|command_policies|::package_source_audit_exit_status(true, false, false, false));
                 },
                 rev_check.err != |git_policy|::REV_OK -> {
-                    |stderr|::ErrorConsole::write("invalid package source request: ");
-                    |stderr|::ErrorConsole::write_line(git_revision_error_message(rev_check.err));
+                    write_stderr_diagnostic_line("invalid package source request: ", git_revision_error_message(rev_check.err), verbose);
                     |process_exit|::ProcessExit::exit_process(|command_policies|::package_source_audit_exit_status(true, false, false, false));
                 },
                 _ -> {
@@ -1863,7 +1914,7 @@ public machine run_source_audit(
             match |vm_pages|::allocate_zeroed::<PackageAuditScratch>(1u64) {
                 |vm_pages|::ZeroedAllocation::Ready { storage as owned } -> {
                     mutable storage: |vm_pages|::PageBuffer<PackageAuditScratch> = move owned;
-                    let exit_code: i32 = blocks? run_source_audit_in_slots(locator, |vm_pages|::as_mut_slice::<PackageAuditScratch>(@mutable storage));
+                    let exit_code: i32 = blocks? run_source_audit_in_slots(locator, verbose, |vm_pages|::as_mut_slice::<PackageAuditScratch>(@mutable storage));
                     |vm_pages|::release_plain::<PackageAuditScratch>(move storage);
                     match exit_code == 0i32 {
                         true -> {},
@@ -1873,7 +1924,7 @@ public machine run_source_audit(
                     };
                 },
                 |vm_pages|::ZeroedAllocation::Failed -> {
-                    |stderr|::ErrorConsole::write_line("cannot inspect package source: virtual memory allocation failed");
+                    write_stderr_diagnostic_line("cannot inspect package source: ", "virtual memory allocation failed", verbose);
                     |process_exit|::ProcessExit::exit_process(|command_policies|::package_source_audit_exit_status(true, true, false, false));
                 }
             }
@@ -1892,7 +1943,8 @@ public machine run_package_command(
     allow_network: bool8,
     allow_program_launch: bool8,
     build_dir_mapping_count: u64,
-    build_input_count: u64
+    build_input_count: u64,
+    verbose: bool8
 )
     reaches |process|::StandardOutput + |process|::StandardError + |process_exit|::ProcessExit + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
     blocks?
@@ -1911,23 +1963,27 @@ public machine run_package_command(
             build_input_count
         ) {
         |cli_subcommands|::PackageGrantPolicy::InvalidProjectPath -> {
-            |stderr|::ErrorConsole::write_line("omega packages: --project requires a non-empty path");
+            write_stderr_diagnostic_line("omega packages: ", "--project requires a non-empty path", verbose);
             |process_exit|::ProcessExit::exit_process(|command_policies|::USAGE_ERROR_EXIT);
         },
         |cli_subcommands|::PackageGrantPolicy::ResumeAndDiscardConflict -> {
-            |stderr|::ErrorConsole::write_line("omega packages: --resume and --discard-review cannot be combined");
+            write_stderr_diagnostic_line("omega packages: ", "--resume and --discard-review cannot be combined", verbose);
             |process_exit|::ProcessExit::exit_process(|command_policies|::USAGE_ERROR_EXIT);
         },
         |cli_subcommands|::PackageGrantPolicy::DiscardReviewForbidsGrants -> {
-            |stderr|::ErrorConsole::write_line("omega packages: --discard-review cannot accept Build grants");
+            write_stderr_diagnostic_line("omega packages: ", "--discard-review cannot accept Build grants", verbose);
             |process_exit|::ProcessExit::exit_process(|command_policies|::USAGE_ERROR_EXIT);
         },
         |cli_subcommands|::PackageGrantPolicy::ResumeOrDiscardForbidsBuildInputs -> {
-            |stderr|::ErrorConsole::write_line("omega packages: --resume and --discard-review reuse the pending package selection, targets and Build inputs");
+            write_stderr_diagnostic_line(
+                "omega packages: ",
+                "--resume and --discard-review reuse the pending package selection, targets and Build inputs",
+                verbose
+            );
             |process_exit|::ProcessExit::exit_process(|command_policies|::USAGE_ERROR_EXIT);
         },
         |cli_subcommands|::PackageGrantPolicy::BuildInputsRequireRootCapture -> {
-            |stderr|::ErrorConsole::write_line("omega packages: --build-input and --optional-build-input require hosted root Build source capture");
+            write_stderr_diagnostic_line("omega packages: ", "--build-input and --optional-build-input require hosted root Build source capture", verbose);
             |process_exit|::ProcessExit::exit_process(1);
         },
         |cli_subcommands|::PackageGrantPolicy::Admitted -> {
@@ -1941,7 +1997,7 @@ public machine run_package_command(
                 selection.update -> |recovery|::Request::ResumeUpdate,
                 _ -> |recovery|::Request::ResumeInstall
             };
-            blocks? complete_transaction(effective_path, request, @selection, profiles, arguments);
+            blocks? complete_transaction(effective_path, request, @selection, profiles, arguments, verbose);
         }
     };
 }
@@ -2055,7 +2111,8 @@ machine complete_transaction(
     request: |recovery|::Request,
     selection: @|planning|::Selection,
     profiles: @[u8],
-    arguments: @|capture|::BuildArguments
+    arguments: @|capture|::BuildArguments,
+    verbose: bool8
 )
     reaches |process|::StandardOutput + |process|::StandardError + |process_exit|::ProcessExit + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
     blocks?
@@ -2119,23 +2176,23 @@ machine complete_transaction(
             finish_package_command_status(|command_policies|::PackageCommandStatusKind::ReviewRequired);
         },
         |publication|::Outcome::AdmissionError { status } -> {
-            |stderr|::ErrorConsole::write_line(|tx_driver|::admission_error_message(status));
+            write_stderr_diagnostic_line("", |tx_driver|::admission_error_message(status), verbose);
             |process_exit|::ProcessExit::exit_process(1);
         },
         |publication|::Outcome::TargetResolveError { status } -> {
-            |stderr|::ErrorConsole::write_line(|tx_driver|::target_resolve_error_message(status));
+            write_stderr_diagnostic_line("", |tx_driver|::target_resolve_error_message(status), verbose);
             |process_exit|::ProcessExit::exit_process(1);
         },
         |publication|::Outcome::TransactionError { code } -> {
-            |stderr|::ErrorConsole::write_line(|tx_driver|::transaction_error_message(code));
+            write_stderr_diagnostic_line("", |tx_driver|::transaction_error_message(code), verbose);
             |process_exit|::ProcessExit::exit_process(1);
         },
         |publication|::Outcome::Planned { result as plan } -> {
-            report_plan(plan, selection, arguments);
+            report_plan(plan, selection, arguments, verbose);
             |process_exit|::ProcessExit::exit_process(1);
         },
         |publication|::Outcome::BuildEdit { result as edit_result } -> {
-            report_build_edit(edit_result, @manual_proposal_buffer[..]);
+            report_build_edit(edit_result, @manual_proposal_buffer[..], verbose);
             |process_exit|::ProcessExit::exit_process(1);
         },
         |publication|::Outcome::Discarded -> {
@@ -2151,145 +2208,181 @@ machine complete_transaction(
                 |recovery|::Request::Discard -> |console|::Console::write_line(|tx_driver|::discard_report(false)),
                 _ -> |console|::Console::write_line("Recovered the reviewed build.omg and omega.lock.")
             },
-        |publication|::Outcome::Busy -> report_transaction_failure("another package operation holds the project lock"),
+        |publication|::Outcome::Busy -> report_transaction_failure("another package operation holds the project lock", verbose),
         |publication|::Outcome::PendingPublication ->
-            report_transaction_failure("omega packages: pending publication recovery required, use --resume with the original command"),
-        |publication|::Outcome::Review { state } -> report_transaction_failure(review_error(state)),
-        |publication|::Outcome::DifferentCommand -> report_transaction_failure("omega packages: --resume must match the pending install or update"),
-        |publication|::Outcome::InvalidIntent -> report_transaction_failure("omega packages: invalid publication journal"),
-        |publication|::Outcome::Conflict -> report_transaction_failure("omega packages: cannot confirm the reviewed files, publication remains pending"),
-        |publication|::Outcome::Unavailable -> report_transaction_failure("omega packages: could not verify or synchronize the package transaction")
+            report_transaction_failure("omega packages: pending publication recovery required, use --resume with the original command", verbose),
+        |publication|::Outcome::Review { state } -> report_transaction_failure(review_error(state), verbose),
+        |publication|::Outcome::DifferentCommand -> report_transaction_failure("omega packages: --resume must match the pending install or update", verbose),
+        |publication|::Outcome::InvalidIntent -> report_transaction_failure("omega packages: invalid publication journal", verbose),
+        |publication|::Outcome::Conflict ->
+            report_transaction_failure("omega packages: cannot confirm the reviewed files, publication remains pending", verbose),
+        |publication|::Outcome::Unavailable -> report_transaction_failure("omega packages: could not verify or synchronize the package transaction", verbose)
     };
 }
 
 machine report_transaction_failure(
-    message: @[u8]
+    message: @[u8],
+    verbose: bool8
 )
     reaches |process|::StandardError + |process_exit|::ProcessExit
     crashes? Trap
     crashes? Abort
 {
-    |stderr|::ErrorConsole::write_line(message);
+    write_stderr_diagnostic_line("", message, verbose);
     |process_exit|::ProcessExit::exit_process(1);
 }
 
 machine report_build_edit(
     result: |build_edit|::BuildEditResult,
-    manual_proposal_buffer: @[u8]
+    manual_proposal_buffer: @[u8],
+    verbose: bool8
 )
     reaches |process|::StandardError
 {
     match result {
         |build_edit|::BuildEditResult::Manual { reason, proposal_length } -> {
-            |stderr|::ErrorConsole::write("build.omg needs a manually placed dependency edit: ");
-            |stderr|::ErrorConsole::write_line(|edit|::manual_reason_message(reason));
+            write_stderr_diagnostic_line("build.omg needs a manually placed dependency edit: ", |edit|::manual_reason_message(reason), verbose);
             match proposal_length > 0u64 && proposal_length <= manual_proposal_buffer.length {
                 true -> |stderr|::ErrorConsole::write_line(@manual_proposal_buffer[0u64..proposal_length]),
                 false -> {}
             };
             |stderr|::ErrorConsole::write_line("Accepted project files are unchanged; edit the declaration and run omega packages update to review it.");
         },
-        |build_edit|::BuildEditResult::InvalidBuildSyntax -> |stderr|::ErrorConsole::write_line("cannot edit invalid package build: cannot parse package build"),
-        |build_edit|::BuildEditResult::InvalidBuild { error_code } -> {
-            |stderr|::ErrorConsole::write("cannot edit invalid package build: ");
-            |stderr|::ErrorConsole::write_line(|edit|::projection_error_message(error_code));
-        },
-        |build_edit|::BuildEditResult::ExpectedGitDependency -> |stderr|::ErrorConsole::write_line("a targeted revision update requires a Git dependency"),
+        |build_edit|::BuildEditResult::InvalidBuildSyntax ->
+            write_stderr_diagnostic_line("", "cannot edit invalid package build: cannot parse package build", verbose),
+        |build_edit|::BuildEditResult::InvalidBuild { error_code } ->
+            write_stderr_diagnostic_line("cannot edit invalid package build: ", |edit|::projection_error_message(error_code), verbose),
+        |build_edit|::BuildEditResult::ExpectedGitDependency ->
+            write_stderr_diagnostic_line("", "a targeted revision update requires a Git dependency", verbose),
         |build_edit|::BuildEditResult::RevisionNeedsOneSelection ->
-            |stderr|::ErrorConsole::write_line("--to requires exactly one package or root dependency alias"),
+            write_stderr_diagnostic_line("", "--to requires exactly one package or root dependency alias", verbose),
         |build_edit|::BuildEditResult::RevisionNeedsRootGitDependency ->
-            |stderr|::ErrorConsole::write_line("--to requires a root-authored Git dependency; transitive requests belong to their declaring package and local paths have no Git revision"),
+            write_stderr_diagnostic_line(
+                "",
+                "--to requires a root-authored Git dependency; transitive requests belong to their declaring package and local paths have no Git revision",
+                verbose
+            ),
         |build_edit|::BuildEditResult::InvalidAcceptedGraph ->
-            |stderr|::ErrorConsole::write_line("cannot read accepted omega.lock: restore a compatible lock or explicitly remove it and run omega packages update for fresh review; no revision was refreshed"),
-        |build_edit|::BuildEditResult::Ready { .. } -> |stderr|::ErrorConsole::write_line("omega packages: unexpected unapplied dependency edit"),
+            write_stderr_diagnostic_line(
+                "",
+                "cannot read accepted omega.lock: restore a compatible lock or explicitly remove it and run omega packages update for fresh review; no revision was refreshed",
+                verbose
+            ),
+        |build_edit|::BuildEditResult::Ready { .. } -> write_stderr_diagnostic_line("", "omega packages: unexpected unapplied dependency edit", verbose),
         |build_edit|::BuildEditResult::Unavailable ->
-            |stderr|::ErrorConsole::write_line("omega packages: could not verify or synchronize the package transaction")
+            write_stderr_diagnostic_line("", "omega packages: could not verify or synchronize the package transaction", verbose)
     };
 }
 
 machine write_argument(
     arguments: @|capture|::BuildArguments,
     span: |views|::FieldSpan,
-    quoted: bool8
+    quoted: bool8,
+    verbose: bool8
 )
     reaches |process|::StandardError
 {
     mutable buffer: [u8; 24578];
+    mutable rendered: [u8; 24578];
     let count: u64 = |planning|::render_argument(@arguments.bytes[..], span, @mutable buffer[..]);
-    transition {
+    match {
         count < 2 || count > buffer.length -> |stderr|::ErrorConsole::write("<invalid>"),
-        quoted -> |stderr|::ErrorConsole::write(@buffer[..count]),
-        _ -> |stderr|::ErrorConsole::write(@buffer[1..count - 1])
-    }
+        quoted -> {
+            let rendered_length: u64 = |compile|::render_diagnostic_line(@buffer[..count], verbose, @mutable rendered[..]);
+            match rendered_length > 0u64 && rendered_length <= rendered.length {
+                true -> |stderr|::ErrorConsole::write(@rendered[..rendered_length]),
+                false -> |stderr|::ErrorConsole::write(@buffer[..count])
+            }
+        },
+        _ -> {
+            let rendered_length: u64 = |compile|::render_diagnostic_line(@buffer[1..count - 1], verbose, @mutable rendered[..]);
+            match rendered_length > 0u64 && rendered_length <= rendered.length {
+                true -> |stderr|::ErrorConsole::write(@rendered[..rendered_length]),
+                false -> |stderr|::ErrorConsole::write(@buffer[1..count - 1])
+            }
+        }
+    };
 }
 
 machine report_plan(
     result: |planning|::Plan,
     selection: @|planning|::Selection,
-    arguments: @|capture|::BuildArguments
+    arguments: @|capture|::BuildArguments,
+    verbose: bool8
 )
     reaches |process|::StandardError
 {
     match result {
         |planning|::Plan::InvalidAlias -> {
             |stderr|::ErrorConsole::write("dependency alias `");
-            write_argument(arguments, selection.alias, false);
+            write_argument(arguments, selection.alias, false, verbose);
             |stderr|::ErrorConsole::write_line("` must use snake_case Omega identifier spelling");
         },
         |planning|::Plan::InvalidPackageName -> {
             |stderr|::ErrorConsole::write("package identity `");
-            write_argument(arguments, selection.member, false);
+            write_argument(arguments, selection.member, false, verbose);
             |stderr|::ErrorConsole::write_line("` must start with a lowercase letter and use snake_case lowercase words");
         },
         |planning|::Plan::LocalMember ->
-            |stderr|::ErrorConsole::write_line("--package is only valid for a Git source; use the local package directory directly"),
+            write_stderr_diagnostic_line("", "--package is only valid for a Git source; use the local package directory directly", verbose),
         |planning|::Plan::LocalRevision -> {
             |stderr|::ErrorConsole::write("invalid local package source: LocalSourceCannotUseRevision { locator: ");
-            write_argument(arguments, arguments.spans[0], true);
+            write_argument(arguments, arguments.spans[0], true, verbose);
             |stderr|::ErrorConsole::write(", rev: ");
-            write_argument(arguments, selection.revision, true);
+            write_argument(arguments, selection.revision, true, verbose);
             |stderr|::ErrorConsole::write_line(" }");
         },
         |planning|::Plan::UnsupportedFileUrl -> {
             |stderr|::ErrorConsole::write("invalid local package source: UnsupportedFileUrl { locator: ");
-            write_argument(arguments, arguments.spans[0], true);
+            write_argument(arguments, arguments.spans[0], true, verbose);
             |stderr|::ErrorConsole::write_line(" }");
         },
-        |planning|::Plan::EmptyLocator -> |stderr|::ErrorConsole::write_line("invalid local package source: EmptySourceLocator"),
-        |planning|::Plan::GitLocatorTooLong -> |stderr|::ErrorConsole::write_line("Git source locator exceeds 4096 bytes"),
-        |planning|::Plan::InvalidGitLocator { status } -> {
-            |stderr|::ErrorConsole::write("invalid Git source locator: ");
-            |stderr|::ErrorConsole::write_line(|source_policy|::git_locator_status_message(status));
-        },
-        |planning|::Plan::GitRevisionTooLong -> |stderr|::ErrorConsole::write_line("Git source revision exceeds 1024 bytes"),
-        |planning|::Plan::InvalidGitRevision -> |stderr|::ErrorConsole::write_line("Git source revision must be one closed selector without refspec syntax"),
-        |planning|::Plan::RevisionNeedsOneSelection -> |stderr|::ErrorConsole::write_line("--to requires exactly one package or root dependency alias"),
+        |planning|::Plan::EmptyLocator -> write_stderr_diagnostic_line("", "invalid local package source: EmptySourceLocator", verbose),
+        |planning|::Plan::GitLocatorTooLong -> write_stderr_diagnostic_line("", "Git source locator exceeds 4096 bytes", verbose),
+        |planning|::Plan::InvalidGitLocator { status } ->
+            write_stderr_diagnostic_line("invalid Git source locator: ", |source_policy|::git_locator_status_message(status), verbose),
+        |planning|::Plan::GitRevisionTooLong -> write_stderr_diagnostic_line("", "Git source revision exceeds 1024 bytes", verbose),
+        |planning|::Plan::InvalidGitRevision ->
+            write_stderr_diagnostic_line("", "Git source revision must be one closed selector without refspec syntax", verbose),
+        |planning|::Plan::RevisionNeedsOneSelection -> write_stderr_diagnostic_line("", "--to requires exactly one package or root dependency alias", verbose),
         |planning|::Plan::RevisionNeedsRootGitDependency ->
-            |stderr|::ErrorConsole::write_line("--to requires a root-authored Git dependency; transitive requests belong to their declaring package and local paths have no Git revision"),
+            write_stderr_diagnostic_line(
+                "",
+                "--to requires a root-authored Git dependency; transitive requests belong to their declaring package and local paths have no Git revision",
+                verbose
+            ),
         |planning|::Plan::MissingAcceptedGraph ->
-            |stderr|::ErrorConsole::write_line("omega.lock is missing; run omega packages update without package selections to review the complete graph first"),
+            write_stderr_diagnostic_line(
+                "",
+                "omega.lock is missing; run omega packages update without package selections to review the complete graph first",
+                verbose
+            ),
         |planning|::Plan::InvalidAcceptedGraph ->
-            |stderr|::ErrorConsole::write_line("cannot read accepted omega.lock: restore a compatible lock or explicitly remove it and run omega packages update for fresh review; no revision was refreshed"),
+            write_stderr_diagnostic_line(
+                "",
+                "cannot read accepted omega.lock: restore a compatible lock or explicitly remove it and run omega packages update for fresh review; no revision was refreshed",
+                verbose
+            ),
         |planning|::Plan::UnknownDependency { argument } -> {
             |stderr|::ErrorConsole::write("no accepted dependency matches ");
-            write_argument(arguments, argument, true);
+            write_argument(arguments, argument, true, verbose);
             |stderr|::ErrorConsole::write_line("");
         },
         |planning|::Plan::AmbiguousPackageName { argument } -> {
             |stderr|::ErrorConsole::write("package name ");
-            write_argument(arguments, argument, true);
+            write_argument(arguments, argument, true, verbose);
             |stderr|::ErrorConsole::write_line(" occurs in multiple sources; use a root dependency alias");
         },
         |planning|::Plan::DuplicateDependency { argument } -> {
             |stderr|::ErrorConsole::write("dependency ");
-            write_argument(arguments, argument, true);
+            write_argument(arguments, argument, true, verbose);
             |stderr|::ErrorConsole::write_line(" was selected more than once");
         },
-        |planning|::Plan::InvalidArguments -> |stderr|::ErrorConsole::write_line("omega packages: incomplete selection"),
-        |planning|::Plan::RefreshAll -> |stderr|::ErrorConsole::write_line("omega packages: unexpected non-refusal plan in package command"),
-        |planning|::Plan::SelectUpdates -> |stderr|::ErrorConsole::write_line("omega packages: unexpected non-refusal plan in package command"),
-        |planning|::Plan::GitRequest -> |stderr|::ErrorConsole::write_line("omega packages: unexpected non-refusal plan in package command"),
-        |planning|::Plan::LocalRequest { .. } -> |stderr|::ErrorConsole::write_line("omega packages: unexpected non-refusal plan in package command")
+        |planning|::Plan::InvalidArguments -> write_stderr_diagnostic_line("", "omega packages: incomplete selection", verbose),
+        |planning|::Plan::RefreshAll -> write_stderr_diagnostic_line("", "omega packages: unexpected non-refusal plan in package command", verbose),
+        |planning|::Plan::SelectUpdates -> write_stderr_diagnostic_line("", "omega packages: unexpected non-refusal plan in package command", verbose),
+        |planning|::Plan::GitRequest -> write_stderr_diagnostic_line("", "omega packages: unexpected non-refusal plan in package command", verbose),
+        |planning|::Plan::LocalRequest { .. } -> write_stderr_diagnostic_line("", "omega packages: unexpected non-refusal plan in package command", verbose)
     };
 }
 

@@ -1,0 +1,256 @@
+use build_profile.omg;
+use build_section.omg as section;
+use compile.omg as compile_options;
+use format.omg;
+use options.omg as entry;
+use subcommands.omg;
+use test_selection.omg as filters;
+use validation.omg as policies;
+use {backend_target}/target_profile.omg as targets;
+use {wire}/record_views.omg as views;
+
+public trait CliVerboseParityTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    condition: bool8
+)
+    ensures condition
+    crashes? Trap
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine contains_slice_at(
+    haystack: @[u8],
+    needle: @[u8],
+    start: u64,
+    offset: u64
+) -> bool8
+    requires start <= haystack.length
+    requires offset <= needle.length
+    requires needle.length <= haystack.length - start
+    terminates by needle.length - offset
+{
+    transition {
+        offset >= needle.length -> true,
+        haystack[start + offset] != needle[offset] -> false,
+        _ -> contains_slice_at(haystack, needle, start, offset + 1u64)
+    }
+}
+
+machine contains_slice_loop(
+    haystack: @[u8],
+    needle: @[u8],
+    position: u64
+) -> bool8
+    requires position <= haystack.length
+    terminates by haystack.length - position
+{
+    let found: bool8 = match {
+        needle.length == 0u64 -> true,
+        position >= haystack.length -> false,
+        needle.length > haystack.length - position -> false,
+        contains_slice_at(haystack, needle, position, 0u64) -> true,
+        _ -> contains_slice_loop(haystack, needle, position + 1u64)
+    };
+    found
+}
+
+machine contains_slice(
+    haystack: @[u8],
+    needle: @[u8]
+) -> bool8 {
+    contains_slice_loop(haystack, needle, 0u64)
+}
+
+machine fill_byte_loop(
+    buffer: @mutable [u8],
+    byte_value: u8,
+    byte_index: u64
+)
+    requires byte_index <= buffer.length
+    terminates by buffer.length - byte_index
+{
+    match byte_index < buffer.length {
+        false -> {},
+        true -> {
+            buffer[byte_index] = byte_value;
+            fill_byte_loop(buffer, byte_value, byte_index + 1u64)
+        }
+    };
+}
+
+machine copy_tail_loop(
+    destination: @mutable [u8],
+    destination_offset: u64,
+    source: @[u8],
+    byte_index: u64
+)
+    requires destination_offset <= destination.length
+    requires source.length <= destination.length - destination_offset
+    requires byte_index <= source.length
+    terminates by source.length - byte_index
+{
+    match byte_index < source.length {
+        false -> {},
+        true -> {
+            destination[destination_offset + byte_index] = source[byte_index];
+            copy_tail_loop(destination, destination_offset, source, byte_index + 1u64)
+        }
+    };
+}
+
+public machine test_global_verbose_flag_position_and_forwarded_sections()
+    satisfies CliVerboseParityTests::run
+    crashes? Trap
+{
+    // Global `--verbose` is recognized only outside literal/forwarded sections.
+    assert_true(|entry|::is_global_verbose_flag(false, "--verbose"));
+    assert_true(|subcommands|::is_global_verbose_flag(false, "--verbose"));
+    assert_true(!|subcommands|::is_global_verbose_flag(true, "--verbose"));
+    assert_true(!|subcommands|::is_global_verbose_flag(false, "--version"));
+    assert_true(!|subcommands|::is_global_verbose_flag(false, "-v"));
+    assert_true(!|subcommands|::is_global_verbose_flag(false, "--verbose=true"));
+    assert_true(!|subcommands|::is_global_verbose_flag(false, ""));
+
+    // `--verbose` in option-value positions must be rejected as an option value,
+    // never silently swallowed as a global flag (1:1 with Rust arguments.rs).
+    assert_true(!|policies|::take_value_admissible("--verbose"));
+    assert_true(!|policies|::option_value_admissible("--verbose"));
+    assert_true(|subcommands|::validate_run_target_name("--verbose") in |subcommands|::RunTargetStatus::EmptyOrFlag);
+    mutable profile: |build_profile|::Requested;
+    assert_true(!|build_profile|::retain(@mutable profile, "--verbose"));
+    assert_true(profile.length == 0u64);
+    mutable selector_request: |filters|::Request;
+    assert_true(|filters|::push(@mutable selector_request, |filters|::Kind::Group, "--verbose") in |filters|::Result::InvalidName);
+    assert_true(selector_request.count == 0u64);
+
+    // `omega run` forwarded sections (`--build-args` and `--`) preserve `--verbose`
+    // verbatim without consuming it as a CLI flag.
+    assert_true(|subcommands|::classify_run_option("--build-args") in |subcommands|::RunOptionToken::BuildArgsSection);
+    assert_true(|subcommands|::classify_run_option("--") in |subcommands|::RunOptionToken::GuestArgsSeparator);
+    mutable section_cursor: |section|::Cursor = |section|::Cursor { .. };
+    mutable section_spans: [|views|::FieldSpan; 4];
+    mutable section_pool: [u8; 64];
+    assert_true(|section|::take("--verbose", true, @mutable section_cursor, @mutable section_spans[..], @mutable section_pool[..]) in |section|::Step::Retained);
+    assert_true(|section|::take("--", true, @mutable section_cursor, @mutable section_spans[..], @mutable section_pool[..]) in |section|::Step::Guest);
+    assert_true(section_cursor.count == 1u64 && |views|::view_bytes_equal(@section_pool[..], section_spans[0u64], "--verbose"));
+    assert_true(|policies|::guest_argument_valid("--verbose"));
+    assert_true(!|subcommands|::is_global_verbose_flag(true, "--verbose"));
+
+    // `omega source format` recognizes `--verbose` before `--`, and treats it as a
+    // literal file path after `--`.
+    mutable format_before: |format|::Options;
+    assert_true(|subcommands|::is_global_verbose_flag(format_before.literal, "--verbose"));
+    assert_true(|format|::take(@mutable format_before, "--check"));
+    assert_true(|format|::take(@mutable format_before, "--stdin"));
+    assert_true(|subcommands|::is_global_verbose_flag(format_before.literal, "--verbose"));
+    assert_true(format_before.check && format_before.selection in |format|::Selection::StandardInput);
+
+    mutable format_literal: |format|::Options;
+    assert_true(|format|::take(@mutable format_literal, "--"));
+    assert_true(format_literal.literal);
+    assert_true(!|subcommands|::is_global_verbose_flag(format_literal.literal, "--verbose"));
+    assert_true(|format|::take(@mutable format_literal, "--verbose"));
+    assert_true(!format_literal.check && format_literal.selection in |format|::Selection::Paths);
+
+    // `omega build` preserves `verbose` in `ProjectBuildRequest` for both true and false.
+    let quiet_options: |compile_options|::BuildOptions = |compile_options|::BuildOptions {
+        bare: true,
+        check_only: true,
+        root_arg_index: 2u64,
+        verbose: false,
+        ..
+    };
+    match |compile_options|::finish_build_arguments(@quiet_options) {
+        |compile_options|::BuildDecision::Build { request } -> assert_true(!request.verbose),
+        _ -> assert_true(false)
+    };
+    let verbose_options: |compile_options|::BuildOptions = |compile_options|::BuildOptions {
+        bare: true,
+        check_only: true,
+        root_arg_index: 2u64,
+        verbose: true,
+        ..
+    };
+    match |compile_options|::finish_build_arguments(@verbose_options) {
+        |compile_options|::BuildDecision::Build { request } -> assert_true(request.verbose),
+        _ -> assert_true(false)
+    };
+}
+
+public machine test_diagnostic_rendering_honors_verbose_flag()
+    satisfies CliVerboseParityTests::run
+    crashes? Trap
+{
+    let tail_sentinel: @[u8] = "END_OF_VERBOSE_DIAGNOSTIC";
+    mutable long_message: [u8; 5000];
+    fill_byte_loop(@mutable long_message[..], 97u8, 0u64);
+    copy_tail_loop(@mutable long_message[..], 5000u64 - tail_sentinel.length, tail_sentinel, 0u64);
+
+    mutable rendered: [u8; 8192];
+
+    // 1. `render_build_error`: concise truncates at 4096 bytes; verbose prints the full tail.
+    let concise_build_len: u64 = |compile_options|::render_build_error(@long_message[..], false, @mutable rendered[..]);
+    assert_true(concise_build_len > 0u64 && concise_build_len <= rendered.length);
+    assert_true(contains_slice(@rendered[0u64..concise_build_len], " [truncated; 904 message bytes omitted]"));
+    assert_true(!contains_slice(@rendered[0u64..concise_build_len], tail_sentinel));
+
+    let verbose_build_len: u64 = |compile_options|::render_build_error(@long_message[..], true, @mutable rendered[..]);
+    assert_true(verbose_build_len > 5000u64 && verbose_build_len <= rendered.length);
+    assert_true(contains_slice(@rendered[0u64..verbose_build_len], tail_sentinel));
+    assert_true(!contains_slice(@rendered[0u64..verbose_build_len], " [truncated;"));
+
+    // 2. `render_target_refusal`: concise shortens long unknown target diagnostics;
+    //    verbose preserves both the long target spelling and the expected-profiles list.
+    mutable long_target: [u8; 4096];
+    fill_byte_loop(@mutable long_target[..], 122u8, 0u64);
+    let target_sentinel: @[u8] = "TARGET_TAIL_SENTINEL";
+    copy_tail_loop(@mutable long_target[..], 4096u64 - target_sentinel.length, target_sentinel, 0u64);
+
+    let concise_target_len: u64 = |compile_options|::render_target_refusal(@long_target[..], false, false, @mutable rendered[..]);
+    assert_true(concise_target_len > 0u64 && concise_target_len <= rendered.length);
+    assert_true(contains_slice(@rendered[0u64..concise_target_len], " [truncated; "));
+    assert_true(!contains_slice(@rendered[0u64..concise_target_len], "wasm64_freestanding"));
+
+    let verbose_target_len: u64 = |compile_options|::render_target_refusal(@long_target[..], false, true, @mutable rendered[..]);
+    assert_true(verbose_target_len > 4096u64 && verbose_target_len <= rendered.length);
+    assert_true(contains_slice(@rendered[0u64..verbose_target_len], target_sentinel));
+    assert_true(contains_slice(@rendered[0u64..verbose_target_len], "wasm64_freestanding"));
+    assert_true(!contains_slice(@rendered[0u64..verbose_target_len], " [truncated;"));
+
+    // 3. `render_diagnostic_line`: preserves short printable paths/quotes verbatim,
+    //    escapes control characters, truncates >4096 bytes in concise mode, prints
+    //    full in verbose mode, and fails closed on insufficient buffer capacity.
+    let windows_path_error: @[u8] = "C:\\proj\\build.omg: \"missing\"";
+    let short_concise_len: u64 = |compile_options|::render_diagnostic_line(windows_path_error, false, @mutable rendered[..]);
+    assert_true(short_concise_len == windows_path_error.length && |targets|::bytes_eq(@rendered[0u64..short_concise_len], windows_path_error));
+    let short_verbose_len: u64 = |compile_options|::render_diagnostic_line(windows_path_error, true, @mutable rendered[..]);
+    assert_true(short_verbose_len == windows_path_error.length && |targets|::bytes_eq(@rendered[0u64..short_verbose_len], windows_path_error));
+
+    let control_message: [u8; 9] = [97u8, 10u8, 98u8, 13u8, 99u8, 9u8, 100u8, 1u8, 101u8];
+    let escaped_len: u64 = |compile_options|::render_diagnostic_line(@control_message[..], false, @mutable rendered[..]);
+    assert_true(escaped_len == 12u64 && |targets|::bytes_eq(@rendered[0u64..escaped_len], "a\\nb\\rc\\td?e"));
+
+    let concise_line_len: u64 = |compile_options|::render_diagnostic_line(@long_message[..], false, @mutable rendered[..]);
+    assert_true(concise_line_len == 4135u64);
+    assert_true(contains_slice(@rendered[0u64..concise_line_len], " [truncated; 904 message bytes omitted]"));
+    assert_true(!contains_slice(@rendered[0u64..concise_line_len], tail_sentinel));
+
+    let verbose_line_len: u64 = |compile_options|::render_diagnostic_line(@long_message[..], true, @mutable rendered[..]);
+    assert_true(verbose_line_len == 5000u64);
+    assert_true(contains_slice(@rendered[0u64..verbose_line_len], tail_sentinel));
+    assert_true(!contains_slice(@rendered[0u64..verbose_line_len], " [truncated;"));
+
+    // Fail-closed negative twins: 1 byte short of required output capacity returns 0.
+    assert_true(|compile_options|::render_diagnostic_line(@long_message[..], false, @mutable rendered[0u64..4134u64]) == 0u64);
+    assert_true(|compile_options|::render_diagnostic_line(@long_message[..], true, @mutable rendered[0u64..4999u64]) == 0u64);
+}
