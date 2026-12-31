@@ -1026,31 +1026,63 @@ pub(super) fn register_specialized_generic_boundary_machines(
                 callers.push((slot, Some(site.caller_spec)));
             }
         }
-        callers.sort_unstable_by_key(|&(slot, spec)| {
-            (
-                slot,
-                spec.map(|spec_id| {
+        let mut keyed_callers: Vec<(
+            u32,
+            Option<(u64, usize)>,
+            Option<prepared_source::side_table::SpecId>,
+        )> = callers
+            .drain(..)
+            .map(|(slot, spec)| {
+                let key = spec.map(|spec_id| {
                     (
                         context
                             .machine_for_spec(spec_id)
                             .map_or(u64::MAX, semantic_vocabulary::MachineId::get),
                         spec_id.zero_based_index(),
                     )
-                }),
-            )
-        });
+                });
+                (slot, key, spec)
+            })
+            .collect();
+        keyed_callers.sort_unstable_by_key(|&(slot, key, _)| (slot, key));
+        callers.extend(
+            keyed_callers
+                .into_iter()
+                .map(|(slot, _, spec)| (slot, spec)),
+        );
     }
 
+    let mut generic_machine_index: arena::FlatFnvMap<u32, usize> =
+        arena::FlatFnvMap::with_capacity(generic_machines.len());
+    for (slot, &(symbol_id, _, _)) in generic_machines.iter().enumerate() {
+        if generic_machine_index.get(symbol_id).is_none() {
+            generic_machine_index.insert(symbol_id, slot);
+        }
+    }
+    let fnv_mix = |hash: &mut u64, value: u64| {
+        *hash ^= value;
+        *hash = hash.wrapping_mul(0x100000001b3);
+    };
+    let hash_source_name = |source_id: source_text::SourceId, name: &str| -> u64 {
+        let mut h = 0xcbf29ce484222325u64;
+        fnv_mix(&mut h, source_id.0 as u64);
+        for &byte in name.as_bytes() {
+            fnv_mix(&mut h, u64::from(byte));
+        }
+        h
+    };
+    let mut monomorphic_data_by_source_name: Option<
+        arena::FlatFnvMap<u64, Vec<(source_text::SourceId, &str, Option<TypeId>)>>,
+    > = None;
     let mut application_counts = vec![0usize; generic_machines.len()];
     // Lowered carriers erase domain qualifications on generic type arguments.
     // Canonicalize repeated syntax for the same `(carrier, domain)` pair so
     // matching call sites reuse one boundary specialization while distinct
     // domains on the same carrier remain distinct.
-    let mut constrained_arg_refs: Vec<(
-        u32,
-        symbol_resolved_trees::SymbolId,
+    let mut constrained_arg_refs: arena::FlatFnvMap<
+        (u32, u32),
         syntax_trees::types::TypeReferenceHandle,
-    )> = Vec::new();
+    > = arena::FlatFnvMap::new();
     let mut registered_specializations: Vec<(
         u32,
         Vec<u32>,
@@ -1063,6 +1095,7 @@ pub(super) fn register_specialized_generic_boundary_machines(
         )>,
         semantic_vocabulary::BoundaryMachineId,
     )> = Vec::new();
+    let mut registered_spec_buckets: arena::FlatFnvMap<u64, Vec<usize>> = arena::FlatFnvMap::new();
 
     for sites in callers.chunk_by(|left_site, right_site| left_site.0 == right_site.0) {
         let call_slot = sites[0].0;
@@ -1116,13 +1149,10 @@ pub(super) fn register_specialized_generic_boundary_machines(
         let Some(target_symbol) = call_target_symbol else {
             continue;
         };
-        let Some((machine_slot, &(symbol_id, item_handle, total_parameters))) = generic_machines
-            .iter()
-            .enumerate()
-            .find(|&(_, &(symbol, _, _))| symbol == target_symbol)
-        else {
+        let Some(&machine_slot) = generic_machine_index.get(target_symbol) else {
             continue;
         };
+        let (symbol_id, item_handle, total_parameters) = generic_machines[machine_slot];
         let Item::Machine(machine_decl) = context.syntax.items.item(item_handle) else {
             continue;
         };
@@ -1396,22 +1426,55 @@ pub(super) fn register_specialized_generic_boundary_machines(
                     }
                 }
                 if !is_const_parameter && let [name] = static_argument.path.as_ref() {
-                    let mut declarations = root_items.iter().filter_map(|&handle| {
-                        let Item::Data(data) = context.syntax.items.item(handle) else {
-                            return None;
-                        };
-                        if data.name.as_str(context.syntax) != name.as_str(context.syntax)
-                            || data.name.source_span().source_id != name.source_span().source_id
-                            || !data.type_parameters.is_empty()
-                        {
-                            return None;
+                    let data_index = monomorphic_data_by_source_name.get_or_insert_with(|| {
+                        let mut map: arena::FlatFnvMap<
+                            u64,
+                            Vec<(source_text::SourceId, &str, Option<TypeId>)>,
+                        > = arena::FlatFnvMap::new();
+                        for &handle in root_items {
+                            let Item::Data(data) = context.syntax.items.item(handle) else {
+                                continue;
+                            };
+                            if !data.type_parameters.is_empty() {
+                                continue;
+                            }
+                            let Some(symbol) =
+                                context.resolved.item_symbol(context.dense_index, handle)
+                            else {
+                                continue;
+                            };
+                            let Some(ty) =
+                                context.typed.symbol_type(symbol.zero_based_index() as u32)
+                            else {
+                                continue;
+                            };
+                            let src_id = data.name.source_span().source_id;
+                            let data_name = data.name.as_str(context.syntax);
+                            let h = hash_source_name(src_id, data_name);
+                            if let Some(bucket) = map.get_mut(h) {
+                                if let Some(entry) = bucket
+                                    .iter_mut()
+                                    .find(|entry| entry.0 == src_id && entry.1 == data_name)
+                                {
+                                    entry.2 = None;
+                                } else {
+                                    bucket.push((src_id, data_name, Some(ty)));
+                                }
+                            } else {
+                                map.insert(h, vec![(src_id, data_name, Some(ty))]);
+                            }
                         }
-                        let symbol = context.resolved.item_symbol(context.dense_index, handle)?;
-                        context.typed.symbol_type(symbol.zero_based_index() as u32)
+                        map
                     });
-                    if let Some(concrete) = declarations.next()
-                        && declarations.next().is_none()
-                    {
+                    let q_src = name.source_span().source_id;
+                    let q_name = name.as_str(context.syntax);
+                    let q_hash = hash_source_name(q_src, q_name);
+                    if let Some(Some(concrete)) = data_index.get(q_hash).and_then(|bucket| {
+                        bucket
+                            .iter()
+                            .find(|entry| entry.0 == q_src && entry.1 == q_name)
+                            .map(|entry| entry.2)
+                    }) {
                         type_args[parameter_index] = concrete.raw();
                         continue;
                     }
@@ -1538,16 +1601,10 @@ pub(super) fn register_specialized_generic_boundary_machines(
                             .resolved
                             .constraint_domain(context.dense_index, *reference, 0)
                 {
-                    if let Some(&(_, _, canonical)) =
-                        constrained_arg_refs
-                            .iter()
-                            .find(|&&(cached_carrier, cached_domain, _)| {
-                                cached_carrier == carrier && cached_domain == domain
-                            })
-                    {
+                    if let Some(&canonical) = constrained_arg_refs.get((carrier, domain.raw())) {
                         *reference = canonical;
                     } else {
-                        constrained_arg_refs.push((carrier, domain, *reference));
+                        constrained_arg_refs.insert((carrier, domain.raw()), *reference);
                     }
                 }
             }
@@ -1578,25 +1635,51 @@ pub(super) fn register_specialized_generic_boundary_machines(
                 Vec::new()
             };
 
-            let boundary_id = if let Some(&(_, _, _, _, _, _, existing)) =
-                registered_specializations.iter().find(
-                    |(
+            let mut spec_hash = 0xcbf29ce484222325u64;
+            fnv_mix(&mut spec_hash, u64::from(symbol_id));
+            fnv_mix(&mut spec_hash, type_args.len() as u64);
+            for &arg in &type_args {
+                fnv_mix(&mut spec_hash, u64::from(arg));
+            }
+            fnv_mix(&mut spec_hash, fallback_caller_arguments.len() as u64);
+            for &arg in &fallback_caller_arguments {
+                fnv_mix(&mut spec_hash, u64::from(arg));
+            }
+            fnv_mix(&mut spec_hash, type_arg_refs.len() as u64);
+            for r in &type_arg_refs {
+                fnv_mix(&mut spec_hash, u64::from(r.arena_index()));
+                fnv_mix(&mut spec_hash, u64::from(r.generation()));
+            }
+            fnv_mix(&mut spec_hash, const_overrides.len() as u64);
+            for &(idx, val) in &const_overrides {
+                fnv_mix(&mut spec_hash, idx as u64);
+                fnv_mix(&mut spec_hash, val);
+            }
+            if let Some((ty_id, field_id)) = pinned_field {
+                fnv_mix(&mut spec_hash, ty_id.get());
+                fnv_mix(&mut spec_hash, field_id.get());
+            }
+            let existing_boundary = registered_spec_buckets.get(spec_hash).and_then(|bucket| {
+                bucket.iter().find_map(|&idx| {
+                    let (
                         entry_sym,
                         entry_args,
                         entry_caller_args,
                         entry_refs,
                         entry_consts,
                         entry_field,
-                        _,
-                    )| {
-                        *entry_sym == symbol_id
-                            && *entry_args == type_args
-                            && *entry_caller_args == fallback_caller_arguments
-                            && *entry_refs == type_arg_refs
-                            && *entry_consts == const_overrides
-                            && *entry_field == pinned_field
-                    },
-                ) {
+                        existing,
+                    ) = &registered_specializations[idx];
+                    (*entry_sym == symbol_id
+                        && *entry_args == type_args
+                        && *entry_caller_args == fallback_caller_arguments
+                        && *entry_refs == type_arg_refs
+                        && *entry_consts == const_overrides
+                        && *entry_field == pinned_field)
+                        .then_some(*existing)
+                })
+            });
+            let boundary_id = if let Some(existing) = existing_boundary {
                 existing
             } else {
                 // Validate compiler-owned CoreResident custody soundness before publishing.
@@ -1974,6 +2057,7 @@ pub(super) fn register_specialized_generic_boundary_machines(
                     declaration.callable =
                         std::sync::Arc::from(format!("{}#{ordinal}", declaration.callable));
                 }
+                let new_idx = registered_specializations.len();
                 registered_specializations.push((
                     symbol_id,
                     type_args,
@@ -1983,6 +2067,11 @@ pub(super) fn register_specialized_generic_boundary_machines(
                     pinned_field,
                     boundary_id,
                 ));
+                if let Some(bucket) = registered_spec_buckets.get_mut(spec_hash) {
+                    bucket.push(new_idx);
+                } else {
+                    registered_spec_buckets.insert(spec_hash, vec![new_idx]);
+                }
                 boundary_id
             };
             let call_site_scope = spec_opt.map_or(

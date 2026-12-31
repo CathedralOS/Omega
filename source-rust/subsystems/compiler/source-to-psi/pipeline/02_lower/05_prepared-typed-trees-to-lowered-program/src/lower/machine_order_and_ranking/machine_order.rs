@@ -641,15 +641,43 @@ pub(crate) fn plan_then_apply_speculative_outcomes<Plan: Send, Error>(
                     )
                 };
                 let planning = walks.planning_wave(wave.iter().copied());
-                let fill = |(pos, planned): (usize, &mut Option<Plan>)| {
-                    if planned.is_none() {
-                        *planned = Some(plan(&planning, &module.machines[wave[pos]]));
-                    }
-                };
                 if parallel && wave.len() > 1 {
-                    wave_plans.par_iter_mut().enumerate().for_each(fill);
+                    // Schedule heavier machines first (LPT) with fine-grained
+                    // work stealing so large claim/storage machines start at t=0
+                    // instead of tail-stalling the wave barrier.
+                    let mut order: Vec<(usize, usize)> = wave_plans
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, planned)| planned.is_none())
+                        .map(|(pos, _)| {
+                            let machine = &module.machines[wave[pos]];
+                            let weight = machine
+                                .contract
+                                .entry_claims
+                                .len()
+                                .saturating_mul(4)
+                                .saturating_add(machine.structural_places.len().saturating_mul(2))
+                                .saturating_add(machine.blocks.len());
+                            (weight, pos)
+                        })
+                        .collect();
+                    order.sort_unstable_by(|left, right| {
+                        right.0.cmp(&left.0).then_with(|| left.1.cmp(&right.1))
+                    });
+                    let computed: Vec<(usize, Plan)> = order
+                        .par_iter()
+                        .with_min_len(1)
+                        .map(|&(_, pos)| (pos, plan(&planning, &module.machines[wave[pos]])))
+                        .collect();
+                    for (pos, planned) in computed {
+                        wave_plans[pos] = Some(planned);
+                    }
                 } else {
-                    wave_plans.iter_mut().enumerate().for_each(fill);
+                    for (pos, planned) in wave_plans.iter_mut().enumerate() {
+                        if planned.is_none() {
+                            *planned = Some(plan(&planning, &module.machines[wave[pos]]));
+                        }
+                    }
                 }
                 walks.finish_storage_wave(&mut evictor, &wave);
                 walks.into_reusable()
