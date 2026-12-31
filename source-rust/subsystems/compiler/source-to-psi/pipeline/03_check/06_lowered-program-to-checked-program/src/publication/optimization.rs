@@ -867,6 +867,10 @@ fn call_has_contract_hooks(kind: &OperationKind) -> bool {
         | OperationKind::SaturatingIntegerMultiply { .. }
         | OperationKind::TrappingInteger { .. }
         | OperationKind::AtomicAccess { .. }
+        | OperationKind::ScalarSelect { .. }
+        | OperationKind::ScalarClassify { .. }
+        | OperationKind::ScalarDeclassify { .. }
+        | OperationKind::ReclassifyStorage { .. }
         | OperationKind::AtomicFence { .. } => false,
     }
 }
@@ -3156,6 +3160,10 @@ impl<'a> BeforeSsaVerifier<'a> {
             | OperationKind::SaturatingIntegerRemainder { .. }
             | OperationKind::TrappingInteger { .. }
             | OperationKind::AtomicAccess { .. }
+            | OperationKind::ScalarSelect { .. }
+            | OperationKind::ScalarClassify { .. }
+            | OperationKind::ScalarDeclassify { .. }
+            | OperationKind::ReclassifyStorage { .. }
             | OperationKind::AtomicFence { .. } => false,
         }
     }

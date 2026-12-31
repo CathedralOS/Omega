@@ -5,8 +5,8 @@
 //! with its terminator row, then end the machine.
 use super::{
     BlockFields, BlockRow, COLD, ColdOperation, EXTENDED_COUNTS, MachineBodySpan, OpRow,
-    OperationHeader, QUALIFIED, ResultFields, Span32, TermPayload, TermRow, WIDE_BLOCK,
-    WIDE_RESULT, WaveBodySlab, append, kinds::OperationPayload, offset, push,
+    OperationHeader, QUALIFIED, ResultFields, SECRET_RESULT, Span32, TermPayload, TermRow,
+    WIDE_BLOCK, WIDE_RESULT, WaveBodySlab, append, kinds::OperationPayload, offset, push,
 };
 use crate::{Block, OperationKind, Terminator};
 
@@ -285,6 +285,9 @@ impl WaveBodyBuilder {
                 row.result_meta = columns
                     .pack_scalar(value.scalar_type, self.machine_types_start)
                     .0;
+                if value.secrecy.is_secret() {
+                    row.flags |= SECRET_RESULT;
+                }
                 if !value.qualifications.is_empty() {
                     row.flags |= QUALIFIED;
                     row.result_id =

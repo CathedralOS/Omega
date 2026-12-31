@@ -616,6 +616,7 @@ fn eliminated_slice_parameter_requires_matching_original_and_lowered_edges() {
                 id: value(number),
                 scalar_type: scalar_type.as_checking(),
                 qualifications: Default::default(),
+                secrecy: Default::default(),
             }),
             kind: OperationKind::ByteSequenceLength {
                 source: read(place),

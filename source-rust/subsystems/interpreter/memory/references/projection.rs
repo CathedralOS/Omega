@@ -989,6 +989,7 @@ impl TerminalExecution<'_> {
                         id: semantic_vocabulary::ValueId::new(1).expect("nonzero"),
                         scalar_type: field_qual.value_type.scalar_type,
                         qualifications: field_qual.value_type.qualifications,
+                        secrecy: field_qual.value_type.secrecy,
                     };
                     let Some(mirrored) = terminal_semantics::primitive_scalar_memberships(
                         types,

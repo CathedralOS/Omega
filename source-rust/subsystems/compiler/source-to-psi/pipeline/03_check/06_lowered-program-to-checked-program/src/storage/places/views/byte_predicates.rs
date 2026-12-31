@@ -386,6 +386,10 @@ impl<'a> Storage<'a> {
             | OperationKind::SaturatingIntegerMultiply { .. }
             | OperationKind::TrappingInteger { .. }
             | OperationKind::AtomicAccess { .. }
+            | OperationKind::ScalarSelect { .. }
+            | OperationKind::ScalarClassify { .. }
+            | OperationKind::ScalarDeclassify { .. }
+            | OperationKind::ReclassifyStorage { .. }
             | OperationKind::AtomicFence { .. } => {}
         }
         Ok(found)
@@ -517,7 +521,8 @@ impl<'a> Storage<'a> {
                 .map_err(crate::Unbound::Refused)?;
             let producer_at = Construct::Operation(producer);
             let next = match &producer_op.kind {
-                OperationKind::MoveStructuralValue { source } => Some(
+                OperationKind::MoveStructuralValue { source }
+                | OperationKind::ReclassifyStorage { source } => Some(
                     self.argument(source, producer_at)
                         .map_err(crate::Unbound::Refused)?,
                 ),
@@ -654,6 +659,9 @@ impl<'a> Storage<'a> {
                 | OperationKind::SaturatingIntegerMultiply { .. }
                 | OperationKind::TrappingInteger { .. }
                 | OperationKind::AtomicAccess { .. }
+                | OperationKind::ScalarSelect { .. }
+                | OperationKind::ScalarClassify { .. }
+                | OperationKind::ScalarDeclassify { .. }
                 | OperationKind::AtomicFence { .. } => None,
             };
             let Some(next) = next else {
@@ -1247,7 +1255,8 @@ impl<'a> Storage<'a> {
                     let producer_op = self.operation(producer, at)?;
                     let producer_at = Construct::Operation(producer);
                     let next = match &producer_op.kind {
-                        OperationKind::MoveStructuralValue { source } => {
+                        OperationKind::MoveStructuralValue { source }
+                        | OperationKind::ReclassifyStorage { source } => {
                             Some(self.argument(source, producer_at)?)
                         }
                         OperationKind::StructuralLeafCopy { source, path } => {
@@ -1379,6 +1388,9 @@ impl<'a> Storage<'a> {
                         | OperationKind::SaturatingIntegerMultiply { .. }
                         | OperationKind::TrappingInteger { .. }
                         | OperationKind::AtomicAccess { .. }
+                        | OperationKind::ScalarSelect { .. }
+                        | OperationKind::ScalarClassify { .. }
+                        | OperationKind::ScalarDeclassify { .. }
                         | OperationKind::AtomicFence { .. } => None,
                     };
                     let Some(next) = next else {
@@ -1538,7 +1550,10 @@ impl<'a> Storage<'a> {
             StructuralPlaceKind::OperationResult { producer, .. } => {
                 let operation = self.operation(producer, concerns).map_err(refused)?;
                 let source = match &operation.kind {
-                    OperationKind::MoveStructuralValue { source } if source.path.is_empty() => {
+                    OperationKind::MoveStructuralValue { source }
+                    | OperationKind::ReclassifyStorage { source }
+                        if source.path.is_empty() =>
+                    {
                         Some(source.place)
                     }
                     OperationKind::StructuralLeafCopy { source, path } if path.is_empty() => {
@@ -1664,6 +1679,10 @@ impl<'a> Storage<'a> {
                     | OperationKind::SaturatingIntegerMultiply { .. }
                     | OperationKind::TrappingInteger { .. }
                     | OperationKind::AtomicAccess { .. }
+                    | OperationKind::ScalarSelect { .. }
+                    | OperationKind::ScalarClassify { .. }
+                    | OperationKind::ScalarDeclassify { .. }
+                    | OperationKind::ReclassifyStorage { .. }
                     | OperationKind::AtomicFence { .. } => None,
                 };
                 if let Some(source) = source {
@@ -1992,6 +2011,10 @@ impl<'a> Storage<'a> {
                     | OperationKind::SaturatingIntegerMultiply { .. }
                     | OperationKind::TrappingInteger { .. }
                     | OperationKind::AtomicAccess { .. }
+                    | OperationKind::ScalarSelect { .. }
+                    | OperationKind::ScalarClassify { .. }
+                    | OperationKind::ScalarDeclassify { .. }
+                    | OperationKind::ReclassifyStorage { .. }
                     | OperationKind::AtomicFence { .. } => None,
                 })
         });
@@ -2035,7 +2058,10 @@ impl<'a> Storage<'a> {
             StructuralPlaceKind::OperationResult { producer, .. } => {
                 let operation = self.operation(producer, concerns)?;
                 match &operation.kind {
-                    OperationKind::MoveStructuralValue { source } if source.path.is_empty() => {
+                    OperationKind::MoveStructuralValue { source }
+                    | OperationKind::ReclassifyStorage { source }
+                        if source.path.is_empty() =>
+                    {
                         self.literal_byte_at_with(source.place, offset, concerns, visiting)
                     }
                     OperationKind::StructuralLeafCopy { source, path } if path.is_empty() => {
@@ -2161,6 +2187,10 @@ impl<'a> Storage<'a> {
                     | OperationKind::SaturatingIntegerMultiply { .. }
                     | OperationKind::TrappingInteger { .. }
                     | OperationKind::AtomicAccess { .. }
+                    | OperationKind::ScalarSelect { .. }
+                    | OperationKind::ScalarClassify { .. }
+                    | OperationKind::ScalarDeclassify { .. }
+                    | OperationKind::ReclassifyStorage { .. }
                     | OperationKind::AtomicFence { .. } => Ok(None),
                 }
             }

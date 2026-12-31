@@ -1730,6 +1730,7 @@ fn trim_operation(operation: &mut crate::Operation, dedup: &mut WaveDedup, inclu
         | crate::OperationKind::EstablishAccessReference { source, .. }
         | crate::OperationKind::MoveStructuralValue { source }
         | crate::OperationKind::UpgradeMutability { source }
+        | crate::OperationKind::ReclassifyStorage { source }
         | crate::OperationKind::StorageAddress { source }
         | crate::OperationKind::StorageAlignment { source }
         | crate::OperationKind::FixedArrayLength { source }
@@ -1863,7 +1864,10 @@ fn trim_operation(operation: &mut crate::Operation, dedup: &mut WaveDedup, inclu
         | crate::OperationKind::WrappingIntegerMultiply { .. }
         | crate::OperationKind::SaturatingIntegerMultiply { .. }
         | crate::OperationKind::TrappingInteger { .. }
-        | crate::OperationKind::AtomicFence { .. } => {}
+        | crate::OperationKind::AtomicFence { .. }
+        | crate::OperationKind::ScalarSelect { .. }
+        | crate::OperationKind::ScalarClassify { .. }
+        | crate::OperationKind::ScalarDeclassify { .. } => {}
     }
 }
 

@@ -578,7 +578,11 @@ fn project_callable_values<'m>(
                     | O::SaturatingIntegerMultiply { .. }
                     | O::TrappingInteger { .. }
                     | O::AtomicAccess { .. }
-                    | O::AtomicFence { .. } => {}
+                    | O::AtomicFence { .. }
+                    | O::ScalarSelect { .. }
+                    | O::ScalarClassify { .. }
+                    | O::ScalarDeclassify { .. }
+                    | O::ReclassifyStorage { .. } => {}
                 }
                 if let Some(result) = operation.result.as_structural() {
                     body.retain_structural_result(position, result.place);
@@ -1308,6 +1312,7 @@ mod tests {
                     id: v_f1,
                     scalar_type: ScalarType::Callable(contract),
                     qualifications: ScalarQualificationSetId::ZERO,
+                    secrecy: Default::default(),
                 }),
                 O::SelectMachine {
                     descriptor: MachineDescriptorId::new(1).unwrap(),
@@ -1319,6 +1324,7 @@ mod tests {
                     id: v_f2,
                     scalar_type: ScalarType::Callable(contract),
                     qualifications: ScalarQualificationSetId::ZERO,
+                    secrecy: Default::default(),
                 }),
                 O::SelectMachine {
                     descriptor: MachineDescriptorId::new(2).unwrap(),
@@ -1373,6 +1379,7 @@ mod tests {
                     id: v_len,
                     scalar_type: u64_ty,
                     qualifications: ScalarQualificationSetId::ZERO,
+                    secrecy: Default::default(),
                 }),
                 O::ElementViewLength {
                     source: StructuralArgument {
@@ -1388,6 +1395,7 @@ mod tests {
                     id: v_idx,
                     scalar_type: u64_ty,
                     qualifications: ScalarQualificationSetId::ZERO,
+                    secrecy: Default::default(),
                 }),
                 O::IntegerConstant {
                     value: semantic_vocabulary::IntegerValue::Unsigned(0),
@@ -1399,6 +1407,7 @@ mod tests {
                     id: v_read,
                     scalar_type: ScalarType::Callable(contract),
                     qualifications: ScalarQualificationSetId::ZERO,
+                    secrecy: Default::default(),
                 }),
                 O::ElementViewRead {
                     source: StructuralArgument {
@@ -1450,6 +1459,7 @@ mod tests {
                     id: v_flag,
                     scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
                     qualifications: ScalarQualificationSetId::ZERO,
+                    secrecy: Default::default(),
                 }),
                 O::BooleanConstant { value: true },
             ),
@@ -1459,6 +1469,7 @@ mod tests {
                     id: v_bad,
                     scalar_type: ScalarType::Callable(contract),
                     qualifications: ScalarQualificationSetId::ZERO,
+                    secrecy: Default::default(),
                 }),
                 O::BooleanNot { operand: v_flag },
             ),

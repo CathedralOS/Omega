@@ -2054,7 +2054,8 @@ fn fixed_refinement_reach(
                         | terminal_psi::OperationKind::ActivateTaskRegister { service, .. } => {
                             Some(*service)
                         }
-                        terminal_psi::OperationKind::RegisterAccess { service, .. } => *service,
+                        terminal_psi::OperationKind::RegisterAccess { service, .. }
+                        | terminal_psi::OperationKind::ScalarDeclassify { service, .. } => *service,
                         terminal_psi::OperationKind::CpuSupports { .. }
                         | terminal_psi::OperationKind::PackedIntegerUnary { .. }
                         | terminal_psi::OperationKind::PackedIntegerBinary { .. }
@@ -2179,6 +2180,9 @@ fn fixed_refinement_reach(
                         | terminal_psi::OperationKind::WrappingIntegerMultiply { .. }
                         | terminal_psi::OperationKind::SaturatingIntegerMultiply { .. }
                         | terminal_psi::OperationKind::TrappingInteger { .. }
+                        | terminal_psi::OperationKind::ScalarSelect { .. }
+                        | terminal_psi::OperationKind::ScalarClassify { .. }
+                        | terminal_psi::OperationKind::ReclassifyStorage { .. }
                         | terminal_psi::OperationKind::AtomicAccess { .. }
                         | terminal_psi::OperationKind::AtomicFence { .. } => None,
                     };

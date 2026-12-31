@@ -138,6 +138,7 @@ pub(super) fn checking_header<'a>(
             id,
             scalar_type: ty,
             qualifications: semantic_vocabulary::ScalarQualificationSetId::ZERO,
+            secrecy: semantic_vocabulary::ScalarSecrecy::Public,
         });
         header.parameter_order.push(BoundaryParameterKind::Scalar);
     }

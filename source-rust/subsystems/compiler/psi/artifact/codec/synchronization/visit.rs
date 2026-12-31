@@ -378,6 +378,10 @@ pub(super) fn operation(kind: &OperationKind) -> SynchronizationRow {
         BorrowAt { .. } => 77,
         UpgradeMutability { .. } => 78,
         CpuSupports { .. }
+        | ScalarSelect { .. }
+        | ScalarClassify { .. }
+        | ScalarDeclassify { .. }
+        | ReclassifyStorage { .. }
         | PackedIntegerUnary { .. }
         | PackedIntegerBinary { .. }
         | PackedIntegerTernary { .. }

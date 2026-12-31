@@ -757,6 +757,7 @@ fn entry_result_conflicting_carriers_are_rejected() {
                 id: result_val,
                 scalar_type: ScalarType::Integer(u32_ty),
                 qualifications: semantic_vocabulary::ScalarQualificationSetId::ZERO,
+                secrecy: Default::default(),
             }),
             ..MachineContract::empty(ContractId::new(1).unwrap())
         },

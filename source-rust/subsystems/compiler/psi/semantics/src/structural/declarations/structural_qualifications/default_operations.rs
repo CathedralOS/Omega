@@ -131,7 +131,11 @@ fn needs_default_requirements(kind: &OperationKind) -> bool {
         | OperationKind::WrappingIntegerMultiply { .. }
         | OperationKind::SaturatingIntegerMultiply { .. }
         | OperationKind::TrappingInteger { .. }
-        | OperationKind::AtomicFence { .. } => false,
+        | OperationKind::AtomicFence { .. }
+        | OperationKind::ScalarSelect { .. }
+        | OperationKind::ScalarClassify { .. }
+        | OperationKind::ScalarDeclassify { .. }
+        | OperationKind::ReclassifyStorage { .. } => false,
     }
 }
 

@@ -284,6 +284,7 @@ fn governed_scalar_discovery_walks_target_sums_and_atomic_cells() {
             value_type: QualifiedScalarType {
                 scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
                 qualifications: governed_set,
+                secrecy: Default::default(),
             },
         });
     for (field, qualifications) in [
@@ -301,6 +302,7 @@ fn governed_scalar_discovery_walks_target_sums_and_atomic_cells() {
                 value_type: QualifiedScalarType {
                     scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
                     qualifications,
+                    secrecy: Default::default(),
                 },
             });
     }

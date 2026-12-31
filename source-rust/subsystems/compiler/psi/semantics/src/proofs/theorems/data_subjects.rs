@@ -77,6 +77,7 @@ pub fn flatten(
             id,
             scalar_type,
             qualifications: Default::default(),
+            secrecy: Default::default(),
         });
         Ok(())
     }

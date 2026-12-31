@@ -22,6 +22,7 @@ impl<'a> Lowering<'a> {
             crate::body::Qualification::NONE
         } else {
             crate::body::Qualification {
+                secrecy: semantic_vocabulary::ScalarSecrecy::Public,
                 domains: qualification.domains,
                 policy: None,
             }

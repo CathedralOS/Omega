@@ -150,6 +150,7 @@ fn entry_bytes_must_establish_the_selected_records_own_requirements() {
             value_type: QualifiedScalarType {
                 scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
                 qualifications: set,
+                secrecy: Default::default(),
             },
         });
     assert_eq!(

@@ -567,12 +567,15 @@ impl Lowering<'_> {
         if let Some(ValueType::Scalar(carrier, qualification)) = expression.result {
             // Primitive operations compute on raw integer values and establish
             // any result qualification through the ordinary cast check.
-            let value = if !qualification.is_none()
+            let value = if (!qualification.domains.is_empty() || qualification.policy.is_some())
                 && matches!(
                     expression.kind,
                     ExpressionKind::Strict { .. } | ExpressionKind::BitwiseNot(_)
                 ) {
-                self.qualify(value, Qualification::NONE)?;
+                self.qualify(
+                    value,
+                    Qualification::NONE.with_secrecy(qualification.secrecy),
+                )?;
                 self.establish_predicates(
                     value,
                     carrier,
@@ -604,6 +607,48 @@ impl Lowering<'_> {
             None => None,
         };
         match &expression.kind {
+            ExpressionKind::ScalarSelect {
+                condition,
+                when_true,
+                when_false,
+            } => {
+                let condition = continuing!(self.scalar(condition));
+                let when_true = continuing!(self.scalar(when_true));
+                let when_false = continuing!(self.scalar(when_false));
+                let operation = self.operation_identity(source);
+                self.emit(
+                    operation,
+                    result,
+                    OperationKind::ScalarSelect {
+                        condition,
+                        when_true,
+                        when_false,
+                    },
+                )
+                .map(Reached::Value)
+            }
+            ExpressionKind::ScalarClassify(operand) => {
+                let value = continuing!(self.scalar(operand));
+                let operation = self.operation_identity(source);
+                self.emit(operation, result, OperationKind::ScalarClassify { value })
+                    .map(Reached::Value)
+            }
+            ExpressionKind::ScalarDeclassify(operand) => {
+                let value = continuing!(self.scalar(operand));
+                let operation = self.operation_identity(source);
+                self.emit(
+                    operation,
+                    result,
+                    OperationKind::ScalarDeclassify {
+                        value,
+                        service: None,
+                    },
+                )
+                .map(Reached::Value)
+            }
+            ExpressionKind::ReclassifyStorage(_) => {
+                Err(self.internal("a storage reclassification has a scalar type"))
+            }
             ExpressionKind::TestMembership {
                 subject,
                 domain,

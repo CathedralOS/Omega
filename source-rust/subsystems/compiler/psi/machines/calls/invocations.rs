@@ -613,7 +613,11 @@ impl OperationKind {
             | Self::SaturatingIntegerMultiply { .. }
             | Self::TrappingInteger { .. }
             | Self::AtomicAccess { .. }
-            | Self::AtomicFence { .. } => return None,
+            | Self::AtomicFence { .. }
+            | Self::ScalarSelect { .. }
+            | Self::ScalarClassify { .. }
+            | Self::ScalarDeclassify { .. }
+            | Self::ReclassifyStorage { .. } => return None,
         })
     }
 }

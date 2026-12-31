@@ -363,6 +363,10 @@ pub(super) fn cleanup_control_flow_lazy(
                 | OperationKind::SaturatingIntegerMultiply { .. }
                 | OperationKind::TrappingInteger { .. }
                 | OperationKind::AtomicAccess { .. }
+                | OperationKind::ScalarSelect { .. }
+                | OperationKind::ScalarClassify { .. }
+                | OperationKind::ScalarDeclassify { .. }
+                | OperationKind::ReclassifyStorage { .. }
                 | OperationKind::AtomicFence { .. } => None,
             };
             if let (Some(unwrap), Some(slot)) = (unwrap, boolean_unwraps.get_mut(result.id)) {
@@ -856,6 +860,10 @@ pub(super) fn propagate_copies_lazy(
                     | OperationKind::SaturatingIntegerMultiply { .. }
                     | OperationKind::TrappingInteger { .. }
                     | OperationKind::AtomicAccess { .. }
+                    | OperationKind::ScalarSelect { .. }
+                    | OperationKind::ScalarClassify { .. }
+                    | OperationKind::ScalarDeclassify { .. }
+                    | OperationKind::ReclassifyStorage { .. }
                     | OperationKind::AtomicFence { .. } => {}
                 }
                 let def = match operation.kind {
@@ -987,6 +995,10 @@ pub(super) fn propagate_copies_lazy(
                     | OperationKind::SaturatingIntegerMultiply { .. }
                     | OperationKind::TrappingInteger { .. }
                     | OperationKind::AtomicAccess { .. }
+                    | OperationKind::ScalarSelect { .. }
+                    | OperationKind::ScalarClassify { .. }
+                    | OperationKind::ScalarDeclassify { .. }
+                    | OperationKind::ReclassifyStorage { .. }
                     | OperationKind::AtomicFence { .. } => None,
                 };
                 if let (Some(def), Some(slot)) = (def, involutions.get_mut(result.id)) {
@@ -1000,7 +1012,8 @@ pub(super) fn propagate_copies_lazy(
             let Some(result) = operation.result.scalar() else {
                 continue;
             };
-            if result.qualifications != ScalarQualificationSetId::ZERO {
+            if result.qualifications != ScalarQualificationSetId::ZERO || result.secrecy.is_secret()
+            {
                 continue;
             }
             if let OperationKind::BooleanEqual { left, right } = operation.kind {
@@ -1025,6 +1038,9 @@ pub(super) fn propagate_copies_lazy(
             let Some(result) = operation.result.scalar() else {
                 continue;
             };
+            if result.secrecy.is_secret() {
+                continue;
+            }
             let forwarded =
                 match operation.kind {
                     OperationKind::ScalarRepresentationView {
@@ -1322,6 +1338,10 @@ pub(super) fn propagate_copies_lazy(
                     | OperationKind::SaturatingIntegerMultiply { .. }
                     | OperationKind::TrappingInteger { .. }
                     | OperationKind::AtomicAccess { .. }
+                    | OperationKind::ScalarSelect { .. }
+                    | OperationKind::ScalarClassify { .. }
+                    | OperationKind::ScalarDeclassify { .. }
+                    | OperationKind::ReclassifyStorage { .. }
                     | OperationKind::AtomicFence { .. } => None,
                 };
             if let Some(target) = forwarded {

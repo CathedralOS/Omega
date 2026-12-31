@@ -176,7 +176,11 @@ pub(super) fn operation_safety_obligation(
         | OperationKind::SaturatingIntegerMultiply { .. }
         | OperationKind::TrappingInteger { .. }
         | OperationKind::AtomicAccess { .. }
-        | OperationKind::AtomicFence { .. } => None,
+        | OperationKind::AtomicFence { .. }
+        | OperationKind::ScalarSelect { .. }
+        | OperationKind::ScalarClassify { .. }
+        | OperationKind::ScalarDeclassify { .. }
+        | OperationKind::ReclassifyStorage { .. } => None,
     }
 }
 
@@ -277,6 +281,9 @@ fn operation_has_wanted_runtime_index(
         | OperationKind::SaturatingIntegerRemainder { .. }
         | OperationKind::TrappingInteger { .. }
         | OperationKind::AtomicFence { .. }
+        | OperationKind::ScalarSelect { .. }
+        | OperationKind::ScalarClassify { .. }
+        | OperationKind::ScalarDeclassify { .. }
         | OperationKind::ScalarStructuralField { .. }
         | OperationKind::StructuralCaseLeafCopy { .. }
         | OperationKind::SelectMachine { .. } => false,
@@ -308,6 +315,7 @@ fn operation_has_wanted_runtime_index(
         | OperationKind::StorageAddress { source }
         | OperationKind::StorageAlignment { source }
         | OperationKind::UpgradeMutability { source }
+        | OperationKind::ReclassifyStorage { source }
         | OperationKind::EstablishAccessReference { source, .. }
         | OperationKind::EstablishReference { source, .. }
         | OperationKind::ReleaseActivationClaim { source, .. }

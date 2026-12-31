@@ -1588,7 +1588,11 @@ fn run_flow(
                 | O::SaturatingIntegerMultiply { .. }
                 | O::TrappingInteger { .. }
                 | O::AtomicAccess { .. }
-                | O::AtomicFence { .. } => {}
+                | O::AtomicFence { .. }
+                | O::ScalarSelect { .. }
+                | O::ScalarClassify { .. }
+                | O::ScalarDeclassify { .. }
+                | O::ReclassifyStorage { .. } => {}
             }
             state.validate_paths(types, &roots, claim_types)?;
             if !claim_types.is_empty()

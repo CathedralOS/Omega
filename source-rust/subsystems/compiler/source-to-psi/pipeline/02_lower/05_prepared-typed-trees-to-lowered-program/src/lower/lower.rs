@@ -1007,6 +1007,7 @@ fn declaration(id: ValueId, scalar_type: ScalarType) -> ValueDeclaration {
         id,
         scalar_type,
         qualifications: ScalarQualificationSetId::ZERO,
+        secrecy: semantic_vocabulary::ScalarSecrecy::Public,
     }
 }
 
@@ -1968,6 +1969,7 @@ fn qualify_declaration_value(
         .flatten()
         .unwrap_or(crate::body::Qualification::NONE);
     value.qualifications = qualifications.scalar(machine, value.scalar_type, qualification)?;
+    value.secrecy = qualification.secrecy;
     Ok(())
 }
 
@@ -2007,6 +2009,7 @@ fn qualify_declaration_value_read_only(
         return Ok(false);
     };
     value.qualifications = set_id;
+    value.secrecy = qualification.secrecy;
     Ok(true)
 }
 

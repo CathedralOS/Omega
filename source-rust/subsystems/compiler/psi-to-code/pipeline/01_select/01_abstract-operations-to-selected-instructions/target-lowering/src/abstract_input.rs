@@ -1449,6 +1449,7 @@ fn admission_projects_an_intact_index_goal_and_rejects_a_stale_seal() {
             id,
             scalar_type,
             qualifications: Default::default(),
+            secrecy: Default::default(),
         })
         .to_vec();
     contract.requires.push(goal.clone());
@@ -1466,6 +1467,7 @@ fn admission_projects_an_intact_index_goal_and_rejects_a_stale_seal() {
             id: val(3),
             scalar_type: byte,
             qualifications: Default::default(),
+            secrecy: Default::default(),
         }),
         OperationKind::ByteSequenceRead {
             source: source.clone(),

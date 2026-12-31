@@ -287,6 +287,10 @@ impl ForwardedViewRoots {
                     | terminal_psi::OperationKind::SaturatingIntegerMultiply { .. }
                     | terminal_psi::OperationKind::TrappingInteger { .. }
                     | terminal_psi::OperationKind::AtomicAccess { .. }
+                    | terminal_psi::OperationKind::ScalarSelect { .. }
+                    | terminal_psi::OperationKind::ScalarClassify { .. }
+                    | terminal_psi::OperationKind::ScalarDeclassify { .. }
+                    | terminal_psi::OperationKind::ReclassifyStorage { .. }
                     | terminal_psi::OperationKind::AtomicFence { .. } => None,
                 };
                 if let Some(edge) = incoming
@@ -580,6 +584,10 @@ impl ForwardedViewRoots {
                             | terminal_psi::OperationKind::SaturatingIntegerMultiply { .. }
                             | terminal_psi::OperationKind::TrappingInteger { .. }
                             | terminal_psi::OperationKind::AtomicAccess { .. }
+                            | terminal_psi::OperationKind::ScalarSelect { .. }
+                            | terminal_psi::OperationKind::ScalarClassify { .. }
+                            | terminal_psi::OperationKind::ScalarDeclassify { .. }
+                            | terminal_psi::OperationKind::ReclassifyStorage { .. }
                             | terminal_psi::OperationKind::AtomicFence { .. } => None,
                         })
                 })

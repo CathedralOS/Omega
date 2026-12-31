@@ -915,6 +915,7 @@ mod tests {
                 id: ValueId::new(3).unwrap(),
                 scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
                 qualifications: Default::default(),
+                secrecy: Default::default(),
             }),
             kind,
         }
@@ -1558,6 +1559,7 @@ mod tests {
             id: ValueId::new(4).unwrap(),
             scalar_type: ScalarType::Integer(u64_type),
             qualifications: Default::default(),
+            secrecy: Default::default(),
         });
         assert_eq!(super::integer_scalar_type(&int_op), Ok(u64_type));
     }

@@ -219,6 +219,7 @@ impl BodyLowerer<'_, '_> {
             }
             if domain_changed {
                 let new_qual = crate::body::Qualification {
+                    secrecy: qual.secrecy,
                     policy: qual.policy,
                     domains: new_domains,
                 };
@@ -1009,6 +1010,10 @@ impl BodyLowerer<'_, '_> {
                     | ExpressionKind::IntegerBitOp { .. }
                     | ExpressionKind::Cast(..)
                     | ExpressionKind::Requalify(..)
+                    | ExpressionKind::ScalarSelect { .. }
+                    | ExpressionKind::ScalarClassify(..)
+                    | ExpressionKind::ScalarDeclassify(..)
+                    | ExpressionKind::ReclassifyStorage(..)
                     | ExpressionKind::Establish { .. }
                     | ExpressionKind::RequireValueIndices { .. }
                     | ExpressionKind::ShortCircuit { .. }

@@ -246,6 +246,7 @@ mod tests {
                         .expect("u64"),
                     ),
                     qualifications: Default::default(),
+                    secrecy: semantic_vocabulary::ScalarSecrecy::Public,
                 }),
                 kind: OperationKind::IntegerConstant {
                     value: semantic_vocabulary::IntegerValue::Unsigned(u128::from(value)),

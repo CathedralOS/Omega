@@ -297,6 +297,10 @@ impl Lengths {
             | OperationKind::WrappingIntegerMultiply { .. }
             | OperationKind::SaturatingIntegerMultiply { .. }
             | OperationKind::TrappingInteger { .. }
+            | OperationKind::ScalarSelect { .. }
+            | OperationKind::ScalarClassify { .. }
+            | OperationKind::ScalarDeclassify { .. }
+            | OperationKind::ReclassifyStorage { .. }
             | OperationKind::AtomicFence { .. } => {}
         }
         if let Some(result) = operation.result.as_structural() {

@@ -1440,6 +1440,7 @@ fn argument_memberships(
             id: semantic_vocabulary::ValueId::new(1).expect("nonzero"),
             scalar_type: field_qual.value_type.scalar_type,
             qualifications: field_qual.value_type.qualifications,
+            secrecy: field_qual.value_type.secrecy,
         };
         let Some(mirrored) = crate::primitive_scalar_memberships(
             types,
@@ -1498,6 +1499,7 @@ fn scalar_lookup_matches_first_declaration_across_sparse_and_duplicate_ids() {
         id: ValueId::new(number).unwrap(),
         scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
         qualifications: Default::default(),
+        secrecy: Default::default(),
     };
     let mut machine = crate::module_analyses::tests::machine(1, Vec::new());
     machine.contract.parameters = vec![declaration(9), declaration(2)];

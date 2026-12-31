@@ -219,6 +219,7 @@ pub(super) fn examine(
     if !edited.is_some_and(|flags| flags.iter().all(|changed| !changed)) {
         crate::nominal_calls::validate(&elaboration).map_err(fall_back_or_defect)?;
         crate::static_reach::validate(&elaboration).map_err(fall_back_or_defect)?;
+        crate::effects::secret_flow::validate(&elaboration).map_err(fall_back_or_defect)?;
 
         // These local walks consume blocks. Keep every header addressable for
         // cleanup target lookup, and leave hardware entries intact because GS

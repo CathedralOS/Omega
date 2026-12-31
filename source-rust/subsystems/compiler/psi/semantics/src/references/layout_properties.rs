@@ -914,6 +914,7 @@ mod tests {
                 value_type: semantic_vocabulary::QualifiedScalarType {
                     scalar_type: u32_scalar(),
                     qualifications: ScalarQualificationSetId::new(1),
+                    secrecy: Default::default(),
                 },
             });
         module
@@ -925,6 +926,7 @@ mod tests {
                 value_type: semantic_vocabulary::QualifiedScalarType {
                     scalar_type: u8_scalar(),
                     qualifications: ScalarQualificationSetId::new(1),
+                    secrecy: Default::default(),
                 },
             });
         module
@@ -936,6 +938,7 @@ mod tests {
                 value_type: semantic_vocabulary::QualifiedScalarType {
                     scalar_type: u32_scalar(),
                     qualifications: ScalarQualificationSetId::new(1),
+                    secrecy: Default::default(),
                 },
             });
 

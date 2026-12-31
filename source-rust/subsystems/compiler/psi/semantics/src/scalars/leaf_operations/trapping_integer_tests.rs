@@ -99,6 +99,7 @@ fn trapping_predicates_and_results_share_exact_primitive_semantics() {
                         id: ValueId::new(3).unwrap(),
                         scalar_type: scalar,
                         qualifications: Default::default(),
+                        secrecy: Default::default(),
                     }),
                     exact,
                 );

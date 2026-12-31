@@ -301,6 +301,9 @@ pub(crate) mod places {
                 | Self::SaturatingIntegerMultiply { .. }
                 | Self::TrappingInteger { .. }
                 | Self::FloatResultPolicy { .. }
+                | Self::ScalarSelect { .. }
+                | Self::ScalarClassify { .. }
+                | Self::ScalarDeclassify { .. }
         };
     }
 
@@ -461,6 +464,7 @@ pub(crate) mod places {
                 | Self::StorageAlignment { source }
                 | Self::FixedArrayLength { source }
                 | Self::UpgradeMutability { source }
+                | Self::ReclassifyStorage { source }
                 | Self::GlobalDescriptorTable { source, .. }
                 | Self::FxState { source, .. }
                 | Self::MoveStructuralValue { source }
@@ -711,6 +715,7 @@ pub(crate) mod places {
                 Self::StorageAddress { source }
                 | Self::StorageAlignment { source }
                 | Self::UpgradeMutability { source }
+                | Self::ReclassifyStorage { source }
                 | Self::EstablishAccessReference { source, .. }
                 | Self::EstablishReference { source, .. } => {
                     push(argument_projection(source).into(), None);
@@ -1103,6 +1108,7 @@ pub(crate) mod places {
                 | Self::StorageAlignment { source }
                 | Self::FixedArrayLength { source }
                 | Self::UpgradeMutability { source }
+                | Self::ReclassifyStorage { source }
                 | Self::GlobalDescriptorTable { source, .. }
                 | Self::FxState { source, .. }
                 | Self::MoveStructuralValue { source }
@@ -1740,6 +1746,7 @@ pub(crate) mod signatures {
         pub id: ValueId,
         pub scalar_type: ScalarType,
         pub qualifications: semantic_vocabulary::ScalarQualificationSetId,
+        pub secrecy: semantic_vocabulary::ScalarSecrecy,
     }
 
     impl ValueDeclaration {
@@ -1747,6 +1754,7 @@ pub(crate) mod signatures {
             semantic_vocabulary::QualifiedScalarType {
                 scalar_type: self.scalar_type,
                 qualifications: self.qualifications,
+                secrecy: self.secrecy,
             }
         }
     }

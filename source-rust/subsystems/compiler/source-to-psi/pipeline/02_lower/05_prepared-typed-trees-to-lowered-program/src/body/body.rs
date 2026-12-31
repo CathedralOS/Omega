@@ -89,22 +89,29 @@ impl Regions {
 /// only ever carried by a `ScalarType::Integer`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Qualification {
+    pub secrecy: semantic_vocabulary::ScalarSecrecy,
     pub policy: Option<Policy>, // At most one arithmetic overflow policy; only valid on `ScalarType::Integer`.
     pub domains: DomainSet, // Sorted inline set of declared domains, compared by exact application.
 }
 
 impl Qualification {
-    /// Unqualified base type: no arithmetic policy and no declared domains.
+    /// Unqualified public base type: public secrecy, no arithmetic policy and no declared domains.
     pub const NONE: Self = Self {
+        secrecy: semantic_vocabulary::ScalarSecrecy::Public,
         policy: None,
         domains: DomainSet::EMPTY,
     };
 
     pub const fn of_policy(policy: Policy) -> Self {
         Self {
+            secrecy: semantic_vocabulary::ScalarSecrecy::Public,
             policy: Some(policy),
             domains: DomainSet::EMPTY,
         }
+    }
+
+    pub const fn with_secrecy(self, secrecy: semantic_vocabulary::ScalarSecrecy) -> Self {
+        Self { secrecy, ..self }
     }
 
     pub fn is_none(self) -> bool {

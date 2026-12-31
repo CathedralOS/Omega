@@ -568,6 +568,7 @@ fn publication_identity_follows_the_loan_not_its_handle() {
             id: destination,
             scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
             qualifications: Default::default(),
+            secrecy: Default::default(),
         }),
         terminal_psi::OperationKind::BoundaryCall {
             boundary: site.boundary,

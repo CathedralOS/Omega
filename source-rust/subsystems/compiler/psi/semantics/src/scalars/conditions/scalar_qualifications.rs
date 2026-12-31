@@ -24,7 +24,8 @@ use domains_and_storage::{
     validate_arguments, validate_atomic_resident, validate_predicate_binding,
 };
 pub use domains_and_storage::{
-    field_qualifications, primitive_qualifications, scalar_array_leaf_projection,
+    field_qualifications, field_secrecy, primitive_qualifications, primitive_secrecy,
+    scalar_array_leaf_projection,
 };
 #[cfg(test)]
 use transfers::validate_field_types;
@@ -189,7 +190,9 @@ pub fn matches_arithmetic_policy(
 }
 
 fn same_type(left: &ValueDeclaration, right: &ValueDeclaration) -> bool {
-    left.scalar_type == right.scalar_type && left.qualifications == right.qualifications
+    left.scalar_type == right.scalar_type
+        && left.qualifications == right.qualifications
+        && left.secrecy == right.secrecy
 }
 
 struct ScalarValues<'a>(Vec<&'a ValueDeclaration>);

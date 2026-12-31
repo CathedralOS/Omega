@@ -597,11 +597,13 @@ mod tests {
             id: ValueId::new(1).unwrap(),
             scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
             qualifications: ScalarQualificationSetId::ZERO,
+            secrecy: Default::default(),
         };
         let status = ValueDeclaration {
             id: ValueId::new(2).unwrap(),
             scalar_type: i32_ty,
             qualifications: ScalarQualificationSetId::ZERO,
+            secrecy: Default::default(),
         };
         let boundary =
             |id, identity, completion, scalar, crash_routes| BoundaryMachineDeclaration {

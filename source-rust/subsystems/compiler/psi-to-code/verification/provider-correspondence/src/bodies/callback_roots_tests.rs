@@ -25,6 +25,7 @@ fn machine(identity: u64, kind: OperationKind) -> TerminalMachine {
         id: ValueId::new(1).unwrap(),
         scalar_type: scalar_type(),
         qualifications: Default::default(),
+        secrecy: Default::default(),
     };
     TerminalMachine {
         id: machine_id(identity),

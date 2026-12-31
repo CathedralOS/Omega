@@ -546,7 +546,11 @@ impl<'shared, 'types> Flow<'shared, 'types> {
                         | Op::SaturatingIntegerMultiply { .. }
                         | Op::TrappingInteger { .. }
                         | Op::AtomicAccess { .. }
-                        | Op::AtomicFence { .. } => {}
+                        | Op::AtomicFence { .. }
+                        | Op::ScalarSelect { .. }
+                        | Op::ScalarClassify { .. }
+                        | Op::ScalarDeclassify { .. }
+                        | Op::ReclassifyStorage { .. } => {}
                     }
                 }
             }

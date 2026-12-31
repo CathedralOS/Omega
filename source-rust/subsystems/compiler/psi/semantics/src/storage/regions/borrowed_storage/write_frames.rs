@@ -1113,7 +1113,11 @@ fn scalar_op_tag(tag: OpTag) -> bool {
         | OpTag::ScalarStructuralField
         | OpTag::TrappingInteger
         | OpTag::AtomicAccess
-        | OpTag::AtomicFence => false,
+        | OpTag::AtomicFence
+        | OpTag::ScalarSelect
+        | OpTag::ScalarClassify
+        | OpTag::ScalarDeclassify
+        | OpTag::ReclassifyStorage => false,
     }
 }
 
@@ -1741,7 +1745,11 @@ fn scalar_operation(kind: &terminal_psi::OperationKind) -> bool {
         | OperationKind::ScalarStructuralField { .. }
         | OperationKind::TrappingInteger { .. }
         | OperationKind::AtomicAccess { .. }
-        | OperationKind::AtomicFence { .. } => false,
+        | OperationKind::AtomicFence { .. }
+        | OperationKind::ScalarSelect { .. }
+        | OperationKind::ScalarClassify { .. }
+        | OperationKind::ScalarDeclassify { .. }
+        | OperationKind::ReclassifyStorage { .. } => false,
     }
 }
 
@@ -2862,6 +2870,7 @@ mod tests {
             id: ValueId::new(1).unwrap(),
             scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
             qualifications: ScalarQualificationSetId::ZERO,
+            secrecy: Default::default(),
         };
         let operation = |kind| {
             Operation::unsuspended(OperationId::new(1).unwrap(), OperationResult::Unit, kind)
@@ -2973,6 +2982,7 @@ mod tests {
             id: ValueId::new(1).unwrap(),
             scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
             qualifications: ScalarQualificationSetId::ZERO,
+            secrecy: Default::default(),
         };
         body.parameters.push(formal);
         body.erased_scalar_formals.push(formal);
@@ -3064,6 +3074,7 @@ mod tests {
             id: formal,
             scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
             qualifications: ScalarQualificationSetId::ZERO,
+            secrecy: Default::default(),
         };
         let mut machine = TerminalMachine {
             assembly_target_requirement: RegisterTargetApplicability::Any,
@@ -3649,6 +3660,7 @@ mod tests {
             id: ValueId::new(id).unwrap(),
             scalar_type,
             qualifications: Default::default(),
+            secrecy: Default::default(),
         };
 
         // Machine 1: multi-block pure scalar CFG (accepted as `pure_scalar_tile`).
@@ -3910,6 +3922,7 @@ mod tests {
                     id: ValueId::new(1).unwrap(),
                     scalar_type: u64_ty,
                     qualifications: Default::default(),
+                    secrecy: Default::default(),
                 }),
                 OperationKind::IntegerConstant {
                     value: IntegerValue::Unsigned(7),
@@ -3948,6 +3961,7 @@ mod tests {
                     id: ValueId::new(1).unwrap(),
                     scalar_type: u64_ty,
                     qualifications: Default::default(),
+                    secrecy: Default::default(),
                 }),
                 OperationKind::IntegerConstant {
                     value: IntegerValue::Unsigned(9),

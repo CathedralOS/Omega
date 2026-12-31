@@ -1179,6 +1179,7 @@ mod premise_tests {
                 id: parameter_id,
                 scalar_type: u8_type,
                 qualifications: semantic_vocabulary::ScalarQualificationSetId::ZERO,
+                secrecy: Default::default(),
             }],
             data_subjects: data_subjects
                 .iter()

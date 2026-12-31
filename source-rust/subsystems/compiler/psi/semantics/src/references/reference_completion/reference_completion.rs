@@ -190,6 +190,7 @@ fn reference_disposal_checks_both_edges_to_a_sparse_block() {
         id: ValueId::new(1).unwrap(),
         scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
         qualifications: Default::default(),
+        secrecy: Default::default(),
     };
     let successor = |edge, target| SuccessorEdge {
         edge: EdgeId::new(edge).unwrap(),

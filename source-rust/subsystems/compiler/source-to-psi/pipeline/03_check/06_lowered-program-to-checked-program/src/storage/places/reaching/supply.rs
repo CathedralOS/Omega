@@ -373,6 +373,10 @@ impl<'a> Storage<'a> {
                                     | OperationKind::SaturatingIntegerMultiply { .. }
                                     | OperationKind::TrappingInteger { .. }
                                     | OperationKind::AtomicAccess { .. }
+                                    | OperationKind::ScalarSelect { .. }
+                                    | OperationKind::ScalarClassify { .. }
+                                    | OperationKind::ScalarDeclassify { .. }
+                                    | OperationKind::ReclassifyStorage { .. }
                                     | OperationKind::AtomicFence { .. } => None,
                                 };
                                 if produced == (row.block, before) {
@@ -703,6 +707,7 @@ impl<'a> Storage<'a> {
                                 | OperationKind::EstablishElementView { .. }
                                 | OperationKind::EstablishMutableElementView { .. }
                                 | OperationKind::EstablishStructuralArray { .. }
+                                | OperationKind::ReclassifyStorage { .. }
                         ) =>
                 {
                     Reached::Extent(row.operation)
@@ -1110,6 +1115,10 @@ impl<'a> Storage<'a> {
                 | OperationKind::SaturatingIntegerMultiply { .. }
                 | OperationKind::TrappingInteger { .. }
                 | OperationKind::AtomicAccess { .. }
+                | OperationKind::ScalarSelect { .. }
+                | OperationKind::ScalarClassify { .. }
+                | OperationKind::ScalarDeclassify { .. }
+                | OperationKind::ReclassifyStorage { .. }
                 | OperationKind::AtomicFence { .. } => return Ok(None),
             }
         }

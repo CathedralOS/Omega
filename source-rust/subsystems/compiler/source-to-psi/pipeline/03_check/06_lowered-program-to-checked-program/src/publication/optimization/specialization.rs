@@ -170,6 +170,10 @@ impl Bounds {
             | OperationKind::SaturatingIntegerMultiply { .. }
             | OperationKind::TrappingInteger { .. }
             | OperationKind::AtomicAccess { .. }
+            | OperationKind::ScalarSelect { .. }
+            | OperationKind::ScalarClassify { .. }
+            | OperationKind::ScalarDeclassify { .. }
+            | OperationKind::ReclassifyStorage { .. }
             | OperationKind::AtomicFence { .. } => None,
         }
     }
@@ -365,6 +369,10 @@ fn comparison_operands(kind: &OperationKind) -> Option<(ValueId, ValueId)> {
         | OperationKind::SaturatingIntegerMultiply { .. }
         | OperationKind::TrappingInteger { .. }
         | OperationKind::AtomicAccess { .. }
+        | OperationKind::ScalarSelect { .. }
+        | OperationKind::ScalarClassify { .. }
+        | OperationKind::ScalarDeclassify { .. }
+        | OperationKind::ReclassifyStorage { .. }
         | OperationKind::AtomicFence { .. } => None,
     }
 }
@@ -543,6 +551,10 @@ pub(super) fn apply_lazy(
             | OperationKind::SaturatingIntegerMultiply { .. }
             | OperationKind::TrappingInteger { .. }
             | OperationKind::AtomicAccess { .. }
+            | OperationKind::ScalarSelect { .. }
+            | OperationKind::ScalarClassify { .. }
+            | OperationKind::ScalarDeclassify { .. }
+            | OperationKind::ReclassifyStorage { .. }
             | OperationKind::AtomicFence { .. } => continue,
         };
         *ranges.get_mut(result.id).expect("checked scalar") = Some(bounds);
@@ -573,9 +585,10 @@ pub(super) fn apply_lazy(
                 continue;
             };
             // Skip literal-vs-literal comparisons (already SCCP's job) and any
-            // comparison pinned by proof tables, qualifications, or call/suspension hooks.
+            // comparison pinned by proof tables, qualifications, secrecy, or call/suspension hooks.
             if (literals.contains(left) && literals.contains(right))
                 || result.qualifications != ScalarQualificationSetId::ZERO
+                || result.secrecy.is_secret()
                 || branch_guards.contains(result.id)
                 || operation.static_reach_binding.is_some()
                 || operation.required_contract.is_some()

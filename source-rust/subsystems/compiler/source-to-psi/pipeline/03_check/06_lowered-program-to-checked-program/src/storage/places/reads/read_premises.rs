@@ -584,7 +584,12 @@ impl<'a> Storage<'a> {
                     source,
                     region: terminal_psi::ElementViewRegion::WholeCollection,
                     ..
-                } if source.path.is_empty() => source.place,
+                }
+                | OperationKind::ReclassifyStorage { source }
+                    if source.path.is_empty() =>
+                {
+                    source.place
+                }
                 OperationKind::CpuSupports { .. }
                 | OperationKind::ActivateTaskRegister { .. }
                 | OperationKind::PackedIntegerUnary { .. }
@@ -705,6 +710,10 @@ impl<'a> Storage<'a> {
                 | OperationKind::SaturatingIntegerMultiply { .. }
                 | OperationKind::TrappingInteger { .. }
                 | OperationKind::AtomicAccess { .. }
+                | OperationKind::ScalarSelect { .. }
+                | OperationKind::ScalarClassify { .. }
+                | OperationKind::ScalarDeclassify { .. }
+                | OperationKind::ReclassifyStorage { .. }
                 | OperationKind::AtomicFence { .. } => break,
             };
             root = next;

@@ -515,6 +515,14 @@ operation_wire! {
         OperationKind::AtomicAccess { place, path, event, resident_obligation } => {
             atomic_operations::encode_atomic_access(writer, *place, path, *event, *resident_obligation)?
         },
+        OperationKind::ScalarSelect { .. }
+        | OperationKind::ScalarClassify { .. }
+        | OperationKind::ScalarDeclassify { .. }
+        | OperationKind::ReclassifyStorage { .. } => {
+            return Err(CodecError::MalformedStructuralFoundation(
+                "classified secret operation wire serialization is not yet supported",
+            ))
+        },
     }
     decode(reader) {
         33 => call_operations::decode_direct_call(reader)?,

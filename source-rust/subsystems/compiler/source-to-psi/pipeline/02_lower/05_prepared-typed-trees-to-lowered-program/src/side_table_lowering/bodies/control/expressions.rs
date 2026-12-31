@@ -1054,6 +1054,9 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                             qualification: elem_qual,
                                         } => {
                                             let effective = crate::body::Qualification {
+                                                secrecy: qualification
+                                                    .secrecy
+                                                    .join(elem_qual.secrecy),
                                                 policy: qualification.policy.or(elem_qual.policy),
                                                 domains: if qualification.domains.is_empty() {
                                                     elem_qual.domains

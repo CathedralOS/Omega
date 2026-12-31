@@ -2350,7 +2350,11 @@ fn machine_needs_ingress_scalar_premises(
                 | OperationKind::SaturatingIntegerMultiply { .. }
                 | OperationKind::TrappingInteger { .. }
                 | OperationKind::AtomicAccess { .. }
-                | OperationKind::AtomicFence { .. } => {}
+                | OperationKind::AtomicFence { .. }
+                | OperationKind::ScalarSelect { .. }
+                | OperationKind::ScalarClassify { .. }
+                | OperationKind::ScalarDeclassify { .. }
+                | OperationKind::ReclassifyStorage { .. } => {}
             }
         }
     }
@@ -4128,7 +4132,11 @@ impl<'m> ModuleAnalyses<'m> {
                         | OperationKind::SaturatingIntegerMultiply { .. }
                         | OperationKind::TrappingInteger { .. }
                         | OperationKind::AtomicAccess { .. }
-                        | OperationKind::AtomicFence { .. } => {}
+                        | OperationKind::AtomicFence { .. }
+                        | OperationKind::ScalarSelect { .. }
+                        | OperationKind::ScalarClassify { .. }
+                        | OperationKind::ScalarDeclassify { .. }
+                        | OperationKind::ReclassifyStorage { .. } => {}
                     }
                 }
             }

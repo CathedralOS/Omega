@@ -324,6 +324,10 @@ fn direct_accesses(
                         | OperationKind::SaturatingIntegerMultiply { .. }
                         | OperationKind::TrappingInteger { .. }
                         | OperationKind::AtomicAccess { .. }
+                        | OperationKind::ScalarSelect { .. }
+                        | OperationKind::ScalarClassify { .. }
+                        | OperationKind::ScalarDeclassify { .. }
+                        | OperationKind::ReclassifyStorage { .. }
                         | OperationKind::AtomicFence { .. } => None,
                     };
                     (
@@ -461,6 +465,10 @@ fn direct_accesses(
                 | OperationKind::SaturatingIntegerMultiply { .. }
                 | OperationKind::TrappingInteger { .. }
                 | OperationKind::AtomicAccess { .. }
+                | OperationKind::ScalarSelect { .. }
+                | OperationKind::ScalarClassify { .. }
+                | OperationKind::ScalarDeclassify { .. }
+                | OperationKind::ReclassifyStorage { .. }
                 | OperationKind::AtomicFence { .. } => return None,
             };
             let element = collection_element(module, machine, root, prefix)?;

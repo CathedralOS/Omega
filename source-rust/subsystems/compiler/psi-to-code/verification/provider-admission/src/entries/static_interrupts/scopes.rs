@@ -894,6 +894,10 @@ impl ConfigurationLease {
                     | OperationKind::SaturatingIntegerMultiply { .. }
                     | OperationKind::TrappingInteger { .. }
                     | OperationKind::AtomicAccess { .. }
+                    | OperationKind::ScalarSelect { .. }
+                    | OperationKind::ScalarClassify { .. }
+                    | OperationKind::ScalarDeclassify { .. }
+                    | OperationKind::ReclassifyStorage { .. }
                     | OperationKind::AtomicFence { .. } => false,
                 };
                 if replaces_configuration {

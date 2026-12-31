@@ -387,6 +387,7 @@ mod tests {
                     id: ValueId::new(2).unwrap(),
                     scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
                     qualifications: Default::default(),
+                    secrecy: Default::default(),
                 })
             };
             let operation = Operation::unsuspended(

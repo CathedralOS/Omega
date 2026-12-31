@@ -229,6 +229,7 @@ fn exact_calls_retain_executed_integer_arguments_and_discard_crashed_invocations
             id: ValueId::new(id).unwrap(),
             scalar_type: ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap()),
             qualifications: Default::default(),
+            secrecy: Default::default(),
         };
         callee.parameters.push(typed(1));
         callee.parameter_order.push(BoundaryParameterKind::Scalar);

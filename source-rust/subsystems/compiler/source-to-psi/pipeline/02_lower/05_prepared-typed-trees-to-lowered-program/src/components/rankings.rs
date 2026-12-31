@@ -216,6 +216,10 @@ fn forwarded_inputs_into(
             | ExpressionKind::IntegerBitOp { .. }
             | ExpressionKind::Cast(_)
             | ExpressionKind::Requalify(_)
+            | ExpressionKind::ScalarSelect { .. }
+            | ExpressionKind::ScalarClassify(_)
+            | ExpressionKind::ScalarDeclassify(_)
+            | ExpressionKind::ReclassifyStorage(_)
             | ExpressionKind::Establish { .. }
             | ExpressionKind::RequireValueIndices { .. }
             | ExpressionKind::ShortCircuit { .. }

@@ -101,6 +101,7 @@ impl OperationKind {
                 }
             }
             Self::UpgradeMutability { .. }
+            | Self::ReclassifyStorage { .. }
             | Self::EstablishAccessReference { .. }
             | Self::StorageAddress { .. }
             | Self::StorageAlignment { .. }
@@ -264,6 +265,18 @@ impl OperationKind {
                 *left = map(*left);
                 *right = map(*right);
                 *addend = map(*addend);
+            }
+            Self::ScalarSelect {
+                condition,
+                when_true,
+                when_false,
+            } => {
+                *condition = map(*condition);
+                *when_true = map(*when_true);
+                *when_false = map(*when_false);
+            }
+            Self::ScalarClassify { value } | Self::ScalarDeclassify { value, .. } => {
+                *value = map(*value);
             }
             Self::Call { arguments, .. }
             | Self::CallUnit { arguments, .. }

@@ -186,6 +186,19 @@ pub(crate) fn result_equation(
     {
         return Ok(Some(semantics.result_equation().clone()));
     }
+    if let (
+        Some(result),
+        terminal_psi::OperationKind::ScalarClassify { value }
+        | terminal_psi::OperationKind::ScalarDeclassify { value, .. },
+    ) = (operation.result.scalar(), &operation.kind)
+        && let Some(&operand_type) = types.get(*value)
+        && operand_type == result.scalar_type
+    {
+        return Ok(Some(Proposition::Equal(
+            ScalarTerm::value(result.id, result.scalar_type),
+            ScalarTerm::value(*value, operand_type),
+        )));
+    }
     Ok(
         terminal_semantics::goal_free_scalar_leaf_semantics(operation, types)
             .map_err(&refuse)?
@@ -438,6 +451,10 @@ pub(crate) fn validates_scalar_result_equation(
         | OperationKind::ScalarStructuralField { .. }
         | OperationKind::IntegerBitOp { .. }
         | OperationKind::IntegerExactCast { .. }
+        | OperationKind::ScalarSelect { .. }
+        | OperationKind::ScalarClassify { .. }
+        | OperationKind::ScalarDeclassify { .. }
+        | OperationKind::ReclassifyStorage { .. }
         | OperationKind::AtomicAccess { .. }
         | OperationKind::AtomicFence { .. } => {
             return result_equation(module, lowered, operation, types).map(|eq| eq.is_some());

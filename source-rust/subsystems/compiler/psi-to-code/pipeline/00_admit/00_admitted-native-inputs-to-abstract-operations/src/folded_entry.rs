@@ -345,6 +345,7 @@ mod tests {
             id: ValueId::new(1).unwrap(),
             scalar_type,
             qualifications: Default::default(),
+            secrecy: Default::default(),
         };
         let make_machine = |blocks: Vec<_>| TerminalMachine {
             id: MachineId::new(1).unwrap(),

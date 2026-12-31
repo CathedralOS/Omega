@@ -21,6 +21,7 @@ fn operation() -> Operation {
             qualifications: Default::default(),
             id: value_id(1),
             scalar_type,
+            secrecy: Default::default(),
         }),
         kind: OperationKind::IntegerConstant {
             value: IntegerValue::Signed(7),

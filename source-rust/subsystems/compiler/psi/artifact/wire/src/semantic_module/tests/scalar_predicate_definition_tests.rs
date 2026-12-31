@@ -24,6 +24,7 @@ fn predicate_module() -> TerminalModule {
                 id: formal,
                 scalar_type: scalar,
                 qualifications: ScalarQualificationSetId::ZERO,
+                secrecy: Default::default(),
             }],
             type_parameters: vec![],
             body: terminal_psi::MathematicalPredicateBody::Proposition(Proposition::LessOrEqual(

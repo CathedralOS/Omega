@@ -1327,6 +1327,9 @@ fn expression_homes<'b>(
         | ExpressionKind::IntegerBitOp { operand, .. }
         | ExpressionKind::Cast(operand)
         | ExpressionKind::Requalify(operand)
+        | ExpressionKind::ScalarClassify(operand)
+        | ExpressionKind::ScalarDeclassify(operand)
+        | ExpressionKind::ReclassifyStorage(operand)
         | ExpressionKind::Establish { operand, .. }
         | ExpressionKind::RequireValueIndices { operand, .. }
         | ExpressionKind::EstablishActivationClaim {
@@ -1344,6 +1347,15 @@ fn expression_homes<'b>(
         | ExpressionKind::IsCase {
             subject: operand, ..
         } => expression_homes(operand, slots, homes),
+        ExpressionKind::ScalarSelect {
+            condition,
+            when_true,
+            when_false,
+        } => {
+            expression_homes(condition, slots, homes);
+            expression_homes(when_true, slots, homes);
+            expression_homes(when_false, slots, homes);
+        }
         ExpressionKind::CpuHint {
             operands: elements, ..
         }

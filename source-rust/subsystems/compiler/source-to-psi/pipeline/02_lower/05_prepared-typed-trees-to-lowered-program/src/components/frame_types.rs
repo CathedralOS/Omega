@@ -560,6 +560,20 @@ impl FrameTypeMap {
             | ExpressionKind::ByteLiteral(_)
             | ExpressionKind::ScalarApplication { .. }
             | ExpressionKind::Slot(_) => {}
+            ExpressionKind::ScalarSelect {
+                condition,
+                when_true,
+                when_false,
+            } => {
+                self.rebind_arc_expression(condition);
+                self.rebind_arc_expression(when_true);
+                self.rebind_arc_expression(when_false);
+            }
+            ExpressionKind::ScalarClassify(inner)
+            | ExpressionKind::ScalarDeclassify(inner)
+            | ExpressionKind::ReclassifyStorage(inner) => {
+                self.rebind_arc_expression(inner);
+            }
             ExpressionKind::TestMembership {
                 subject, predicate, ..
             } => {

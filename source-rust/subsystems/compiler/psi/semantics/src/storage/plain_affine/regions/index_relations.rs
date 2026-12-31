@@ -1499,7 +1499,11 @@ impl IndexRelations {
                         | Op::SaturatingIntegerMultiply { .. }
                         | Op::TrappingInteger { .. }
                         | Op::AtomicAccess { .. }
-                        | Op::AtomicFence { .. } => {}
+                        | Op::AtomicFence { .. }
+                        | Op::ScalarSelect { .. }
+                        | Op::ScalarClassify { .. }
+                        | Op::ScalarDeclassify { .. }
+                        | Op::ReclassifyStorage { .. } => {}
                     }
                 }
             }
@@ -1687,7 +1691,11 @@ impl IndexRelations {
                         | Op::SaturatingIntegerMultiply { .. }
                         | Op::TrappingInteger { .. }
                         | Op::AtomicAccess { .. }
-                        | Op::AtomicFence { .. } => continue,
+                        | Op::AtomicFence { .. }
+                        | Op::ScalarSelect { .. }
+                        | Op::ScalarClassify { .. }
+                        | Op::ScalarDeclassify { .. }
+                        | Op::ReclassifyStorage { .. } => continue,
                     };
                     let sorted_machines = machines_by_id.get_or_insert_with(|| {
                         let mut list: Vec<_> = module

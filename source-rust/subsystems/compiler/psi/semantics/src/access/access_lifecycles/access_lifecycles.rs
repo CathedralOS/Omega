@@ -815,6 +815,7 @@ mod tests {
             value_type: QualifiedScalarType {
                 scalar_type: u32_scalar,
                 qualifications: ScalarQualificationSetId::new(1),
+                secrecy: Default::default(),
             },
         });
         qualified.fields.push(ScalarFieldQualification {
@@ -822,6 +823,7 @@ mod tests {
             value_type: QualifiedScalarType {
                 scalar_type: u32_scalar,
                 qualifications: ScalarQualificationSetId::new(1),
+                secrecy: Default::default(),
             },
         });
         assert_eq!(

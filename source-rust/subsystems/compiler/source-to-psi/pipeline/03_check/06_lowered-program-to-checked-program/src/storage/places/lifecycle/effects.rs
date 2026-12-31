@@ -36,6 +36,7 @@ impl<'a> Storage<'a> {
                 Ok(vec![self.observed_argument(subject, concerns)?])
             }
             OperationKind::UpgradeMutability { source }
+            | OperationKind::ReclassifyStorage { source }
             | OperationKind::EstablishReference { source, .. }
             | OperationKind::EstablishAccessReference { source, .. } => {
                 Ok(vec![self.argument(source, concerns)?])
@@ -218,6 +219,9 @@ impl<'a> Storage<'a> {
             | kind @ OperationKind::WrappingIntegerMultiply { .. }
             | kind @ OperationKind::SaturatingIntegerMultiply { .. }
             | kind @ OperationKind::TrappingInteger { .. }
+            | kind @ OperationKind::ScalarSelect { .. }
+            | kind @ OperationKind::ScalarClassify { .. }
+            | kind @ OperationKind::ScalarDeclassify { .. }
             | kind @ OperationKind::AtomicFence { .. } => kind
                 .structural_arguments()
                 .iter()
@@ -235,6 +239,11 @@ impl<'a> Storage<'a> {
         let concerns = Construct::Operation(operation.id);
         match &operation.kind {
             OperationKind::MoveStructuralValue { source } => {
+                self.observed_argument(source, concerns).map(Some)
+            }
+            OperationKind::ReclassifyStorage { source }
+                if source.access == StructuralAccess::Owned =>
+            {
                 self.observed_argument(source, concerns).map(Some)
             }
             OperationKind::MoveStructuralField {
@@ -364,6 +373,10 @@ impl<'a> Storage<'a> {
             | OperationKind::SaturatingIntegerMultiply { .. }
             | OperationKind::TrappingInteger { .. }
             | OperationKind::AtomicAccess { .. }
+            | OperationKind::ScalarSelect { .. }
+            | OperationKind::ScalarClassify { .. }
+            | OperationKind::ScalarDeclassify { .. }
+            | OperationKind::ReclassifyStorage { .. }
             | OperationKind::AtomicFence { .. } => Ok(None),
         }
     }
@@ -528,6 +541,10 @@ impl<'a> Storage<'a> {
             | OperationKind::SaturatingIntegerMultiply { .. }
             | OperationKind::TrappingInteger { .. }
             | OperationKind::AtomicAccess { .. }
+            | OperationKind::ScalarSelect { .. }
+            | OperationKind::ScalarClassify { .. }
+            | OperationKind::ScalarDeclassify { .. }
+            | OperationKind::ReclassifyStorage { .. }
             | OperationKind::AtomicFence { .. } => return Ok(None),
         };
         self.projected_storage(*destination, path, field, concerns)

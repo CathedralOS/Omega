@@ -697,4 +697,23 @@ pub enum OperationKind {
     AtomicFence {
         ordering: language_core::atomic::FenceOrdering,
     },
+    /// Eager branchless scalar selection (`|secret|::select`).
+    ScalarSelect {
+        condition: ValueId,
+        when_true: ValueId,
+        when_false: ValueId,
+    },
+    /// Explicit scalar classification (`public as Secret<T>`).
+    ScalarClassify {
+        value: ValueId,
+    },
+    /// Explicit scalar release (`|secret|::declassify`), releasing only its result.
+    ScalarDeclassify {
+        value: ValueId,
+        service: Option<ServiceId>,
+    },
+    /// Zero-copy public-to-secret reclassification of a shared element view or consumed owned fixed array.
+    ReclassifyStorage {
+        source: StructuralArgument,
+    },
 }

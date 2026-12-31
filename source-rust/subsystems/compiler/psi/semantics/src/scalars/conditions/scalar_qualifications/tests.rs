@@ -40,16 +40,19 @@ fn element_view_write_module(written_qualifications: ScalarQualificationSetId) -
             id: value_id,
             scalar_type: u64_type,
             qualifications: written_qualifications,
+            secrecy: Default::default(),
         },
         ValueDeclaration {
             id: index_id,
             scalar_type: u64_type,
             qualifications: ScalarQualificationSetId::ZERO,
+            secrecy: Default::default(),
         },
         ValueDeclaration {
             id: length_id,
             scalar_type: u64_type,
             qualifications: ScalarQualificationSetId::ZERO,
+            secrecy: Default::default(),
         },
     ]);
     machine
@@ -112,6 +115,7 @@ fn element_view_write_module(written_qualifications: ScalarQualificationSetId) -
         value_type: semantic_vocabulary::QualifiedScalarType {
             scalar_type: u64_type,
             qualifications: set,
+            secrecy: Default::default(),
         },
     });
     module
@@ -216,6 +220,7 @@ fn validate_field_types_handles_target_sum_fields_and_rejects_mismatched_carrier
                 value_type: semantic_vocabulary::QualifiedScalarType {
                     scalar_type: u64_ty,
                     qualifications: set,
+                    secrecy: Default::default(),
                 },
             });
         }

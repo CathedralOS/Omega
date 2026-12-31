@@ -24,6 +24,7 @@ fn process_exit_rechecks_program_domain_and_requirement_before_work() {
         id: ValueId::new(1).unwrap(),
         scalar_type: ScalarType::Integer(int),
         qualifications: Default::default(),
+        secrecy: Default::default(),
     };
     module
         .interfaces

@@ -55,11 +55,13 @@ pub(super) fn sample_terminal_module_with_contract()
             id: index_parameter,
             scalar_type: u64_scalar(),
             qualifications: Default::default(),
+            secrecy: Default::default(),
         },
         ValueDeclaration {
             id: length_parameter,
             scalar_type: u64_scalar(),
             qualifications: Default::default(),
+            secrecy: Default::default(),
         },
     ];
     contract.parameter_order = vec![BoundaryParameterKind::Scalar, BoundaryParameterKind::Scalar];
@@ -67,6 +69,7 @@ pub(super) fn sample_terminal_module_with_contract()
         id: result_value,
         scalar_type: u64_scalar(),
         qualifications: Default::default(),
+        secrecy: Default::default(),
     });
     contract.requires.push(Proposition::LessOrEqual(
         index_term.clone(),

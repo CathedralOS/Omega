@@ -150,7 +150,11 @@ impl WorkSchedule {
             | OperationKind::ActivateTaskRegister { .. }
             | OperationKind::ReadTaskRegister { .. }
             | OperationKind::ReloadSegmentDescriptors { .. }
-            | OperationKind::ReadSegmentSelector { .. } => 1,
+            | OperationKind::ReadSegmentSelector { .. }
+            | OperationKind::ScalarSelect { .. }
+            | OperationKind::ScalarClassify { .. }
+            | OperationKind::ScalarDeclassify { .. }
+            | OperationKind::ReclassifyStorage { .. } => 1,
         }
     }
 

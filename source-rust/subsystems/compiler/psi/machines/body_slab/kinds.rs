@@ -252,6 +252,8 @@ operation_rows! {
         SaturatingIntegerSubtract { left: ValueId, right: ValueId }
         WrappingIntegerMultiply { left: ValueId, right: ValueId }
         SaturatingIntegerMultiply { left: ValueId, right: ValueId }
+        ScalarSelect { condition: ValueId, when_true: ValueId, when_false: ValueId }
+        ScalarClassify { value: ValueId }
     }
     paths { PrimitiveScalarRead ReleaseReference StructuralLeafCopy }
     CallPayload => call_payloads {
@@ -369,6 +371,8 @@ operation_rows! {
         }
         BorrowAt { address: ValueId, element_count: Option<ValueId> }
         UpgradeMutability { source: StructuralArgument }
+        ReclassifyStorage { source: StructuralArgument }
+        ScalarDeclassify { value: ValueId, service: Option<ServiceId> }
         StorageAddress { source: StructuralArgument }
         StorageAlignment { source: StructuralArgument }
         FixedArrayLength { source: StructuralArgument }
@@ -741,6 +745,7 @@ impl RareOp {
             Self::PackedIntegerUnary { source, .. }
             | Self::PackedFloatUnary { source, .. }
             | Self::UpgradeMutability { source }
+            | Self::ReclassifyStorage { source }
             | Self::StorageAddress { source }
             | Self::StorageAlignment { source }
             | Self::FixedArrayLength { source }
@@ -891,7 +896,8 @@ impl RareOp {
             | Self::ScalarRepresentationView { .. }
             | Self::IntegerBitOp { .. }
             | Self::TrappingInteger { .. }
-            | Self::AtomicFence { .. } => {}
+            | Self::AtomicFence { .. }
+            | Self::ScalarDeclassify { .. } => {}
         }
     }
 }

@@ -883,6 +883,7 @@ pub(super) fn collect_alias_edges(
                 }
             }
             OperationKind::UpgradeMutability { source }
+            | OperationKind::ReclassifyStorage { source }
             | OperationKind::MoveStructuralValue { source } => {
                 if let Some(result) = operation.result.structural()
                     && let Some(target_prefix) = resolve_path(source.place, &source.path)
@@ -1105,7 +1106,10 @@ pub(super) fn collect_alias_edges(
             | OperationKind::SaturatingIntegerMultiply { .. }
             | OperationKind::TrappingInteger { .. }
             | OperationKind::AtomicAccess { .. }
-            | OperationKind::AtomicFence { .. } => {}
+            | OperationKind::AtomicFence { .. }
+            | OperationKind::ScalarSelect { .. }
+            | OperationKind::ScalarClassify { .. }
+            | OperationKind::ScalarDeclassify { .. } => {}
         }
     }
     let result_place = machine.result.structural().map(|result| result.place);

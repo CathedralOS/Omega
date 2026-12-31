@@ -429,6 +429,7 @@ fn large_body_keeps_callees_and_conditional_reference_premises() {
             id: ValueId::new(1).unwrap(),
             scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
             qualifications: semantic_vocabulary::ScalarQualificationSetId::ZERO,
+            secrecy: Default::default(),
         });
     root.contract.result = terminal_psi::TerminalMachineResult::Structural(
         terminal_psi::StructuralResultDeclaration {
@@ -480,6 +481,7 @@ fn default_obligations_follow_the_referent_of_a_borrowed_parameter() {
                 semantic_vocabulary::BooleanWidth::BYTE,
             ),
             qualifications: semantic_vocabulary::ScalarQualificationSetId::ZERO,
+            secrecy: Default::default(),
         }),
         terminal_psi::OperationKind::PrimitiveScalarRead {
             source: PlaceId::new(1).unwrap(),
@@ -516,6 +518,7 @@ fn primitive_scalar_read_keeps_affine_local_live_across_edge_in_tiled_liveness()
             id: ValueId::new(1).unwrap(),
             scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
             qualifications: semantic_vocabulary::ScalarQualificationSetId::ZERO,
+            secrecy: Default::default(),
         }),
         terminal_psi::OperationKind::BooleanConstant { value: false },
     );
@@ -545,6 +548,7 @@ fn primitive_scalar_read_keeps_affine_local_live_across_edge_in_tiled_liveness()
             id: ValueId::new(2).unwrap(),
             scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
             qualifications: semantic_vocabulary::ScalarQualificationSetId::ZERO,
+            secrecy: Default::default(),
         }),
         terminal_psi::OperationKind::PrimitiveScalarRead {
             source: local_place,

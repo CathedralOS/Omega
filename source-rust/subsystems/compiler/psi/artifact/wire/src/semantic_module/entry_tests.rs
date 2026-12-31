@@ -168,6 +168,7 @@ pub(crate) fn plain_value(
         id: semantic_vocabulary::ValueId::new(id).unwrap(),
         scalar_type,
         qualifications: Default::default(),
+        secrecy: Default::default(),
     }
 }
 

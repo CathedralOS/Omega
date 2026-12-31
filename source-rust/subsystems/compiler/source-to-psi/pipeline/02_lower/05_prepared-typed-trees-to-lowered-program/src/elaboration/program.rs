@@ -465,7 +465,7 @@ pub(super) fn lower_program(
             };
             if let Some((scalar_type, qualifier)) = resident {
                 let set = qualifications.scalar(diagnostic, scalar_type, qualifier)?;
-                if !set.is_empty() {
+                if !set.is_empty() || qualifier.secrecy.is_secret() {
                     qualifications
                         .catalog
                         .fields
@@ -474,6 +474,7 @@ pub(super) fn lower_program(
                             value_type: semantic_vocabulary::QualifiedScalarType {
                                 scalar_type,
                                 qualifications: set,
+                                secrecy: qualifier.secrecy,
                             },
                         });
                 }
@@ -497,31 +498,48 @@ pub(super) fn lower_program(
             fixed_array_elements.insert(element);
         }
     }
+    let mut published_primitives = IdSet::<StructuralTypeId>::new();
     for (value_type, structural_type) in declared.records.primitive_types() {
         if let ValueType::Scalar(scalar_type, qualifier) = value_type {
             let set = qualifications.scalar(diagnostic, scalar_type, qualifier)?;
             let is_fixed_array_element = fixed_array_elements.contains(structural_type);
-            if !set.is_empty() && !is_fixed_array_element {
+            if (!set.is_empty() && !is_fixed_array_element) || qualifier.secrecy.is_secret() {
+                published_primitives.insert(structural_type);
                 qualifications.catalog.primitives.push(
                     terminal_psi::ScalarPrimitiveQualification {
                         structural_type,
                         value_type: semantic_vocabulary::QualifiedScalarType {
                             scalar_type,
                             qualifications: set,
+                            secrecy: qualifier.secrecy,
                         },
                     },
                 );
             }
         }
     }
-    for (_, record) in records.iter() {
+    for (structural_type, record) in records.iter() {
         if let crate::StorageShape::PrimitiveScalar {
             scalar_type,
             qualification,
         } = record.shape
             && !qualification.is_none()
         {
-            let _ = qualifications.scalar(diagnostic, scalar_type, qualification)?;
+            let set = qualifications.scalar(diagnostic, scalar_type, qualification)?;
+            if qualification.secrecy.is_secret() && !published_primitives.contains(structural_type)
+            {
+                published_primitives.insert(structural_type);
+                qualifications.catalog.primitives.push(
+                    terminal_psi::ScalarPrimitiveQualification {
+                        structural_type,
+                        value_type: semantic_vocabulary::QualifiedScalarType {
+                            scalar_type,
+                            qualifications: set,
+                            secrecy: qualification.secrecy,
+                        },
+                    },
+                );
+            }
         }
     }
     qualifications.mirror_policy_primitive_domains(
@@ -611,6 +629,7 @@ pub(super) fn lower_program(
                         value_type: semantic_vocabulary::QualifiedScalarType {
                             scalar_type,
                             qualifications: set,
+                            secrecy: semantic_vocabulary::ScalarSecrecy::Public,
                         },
                     },
                 );

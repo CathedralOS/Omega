@@ -1369,6 +1369,7 @@ pub(crate) mod scalar_qualification_wire {
                     value_type: QualifiedScalarType {
                         scalar_type: carrier,
                         qualifications: set,
+                        secrecy: Default::default(),
                     },
                 }],
                 returns: vec![ScalarReturnQualification {

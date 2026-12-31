@@ -13,6 +13,7 @@ pub(super) fn retained_loan_source(
         | OperationKind::EstablishElementView { source, .. }
         | OperationKind::EstablishMutableElementView { source, .. }
         | OperationKind::UpgradeMutability { source }
+        | OperationKind::ReclassifyStorage { source }
         | OperationKind::ByteSequenceSubslice { source, .. }
         | OperationKind::ElementViewSubslice { source, .. }
         | OperationKind::ElementViewFixedArray { source, .. } => Some(source),
@@ -29,6 +30,7 @@ pub(super) fn is_retained_loan_source_op_tag(tag: OpTag) -> bool {
         | OpTag::EstablishElementView
         | OpTag::EstablishMutableElementView
         | OpTag::UpgradeMutability
+        | OpTag::ReclassifyStorage
         | OpTag::ByteSequenceSubslice
         | OpTag::ElementViewSubslice
         | OpTag::ElementViewFixedArray => true,
@@ -144,7 +146,10 @@ pub(super) fn is_retained_loan_source_op_tag(tag: OpTag) -> bool {
         | OpTag::SaturatingIntegerMultiply
         | OpTag::TrappingInteger
         | OpTag::AtomicAccess
-        | OpTag::AtomicFence => false,
+        | OpTag::AtomicFence
+        | OpTag::ScalarSelect
+        | OpTag::ScalarClassify
+        | OpTag::ScalarDeclassify => false,
     }
 }
 
@@ -207,6 +212,7 @@ pub(super) fn is_invocation_op_tag(tag: OpTag) -> bool {
         | OpTag::EstablishStructuralCase
         | OpTag::StructuralCaseMembership
         | OpTag::MoveStructuralValue
+        | OpTag::ReclassifyStorage
         | OpTag::DecomposeStructuralValue
         | OpTag::TransformContent
         | OpTag::StructuralLeafCopy
@@ -272,7 +278,10 @@ pub(super) fn is_invocation_op_tag(tag: OpTag) -> bool {
         | OpTag::SaturatingIntegerMultiply
         | OpTag::TrappingInteger
         | OpTag::AtomicAccess
-        | OpTag::AtomicFence => false,
+        | OpTag::AtomicFence
+        | OpTag::ScalarSelect
+        | OpTag::ScalarClassify
+        | OpTag::ScalarDeclassify => false,
     }
 }
 
@@ -326,6 +335,7 @@ pub(super) fn is_indexed_store_op_tag(tag: OpTag) -> bool {
         | OpTag::EstablishStructuralCase
         | OpTag::StructuralCaseMembership
         | OpTag::MoveStructuralValue
+        | OpTag::ReclassifyStorage
         | OpTag::DecomposeStructuralValue
         | OpTag::TransformContent
         | OpTag::StructuralLeafCopy
@@ -398,7 +408,10 @@ pub(super) fn is_indexed_store_op_tag(tag: OpTag) -> bool {
         | OpTag::SaturatingIntegerMultiply
         | OpTag::TrappingInteger
         | OpTag::AtomicAccess
-        | OpTag::AtomicFence => false,
+        | OpTag::AtomicFence
+        | OpTag::ScalarSelect
+        | OpTag::ScalarClassify
+        | OpTag::ScalarDeclassify => false,
     }
 }
 

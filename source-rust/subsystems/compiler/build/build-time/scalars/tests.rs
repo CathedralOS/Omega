@@ -34,6 +34,7 @@ fn machine(identity: u64, operations: Vec<OperationKind>) -> TerminalMachine {
         id: value_id(operations.len() as u64),
         scalar_type: scalar(),
         qualifications: Default::default(),
+        secrecy: Default::default(),
     };
     TerminalMachine {
         id: machine_id(identity),
@@ -60,6 +61,7 @@ fn machine(identity: u64, operations: Vec<OperationKind>) -> TerminalMachine {
                             id: value_id(position as u64 + 1),
                             scalar_type: scalar(),
                             qualifications: Default::default(),
+                            secrecy: Default::default(),
                         }),
                         kind,
                     )

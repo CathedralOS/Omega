@@ -83,6 +83,7 @@ fn value(identity: u64, scalar_type: ScalarType) -> ValueDeclaration {
         id: ValueId::new(identity).unwrap(),
         scalar_type,
         qualifications: Default::default(),
+        secrecy: Default::default(),
     }
 }
 

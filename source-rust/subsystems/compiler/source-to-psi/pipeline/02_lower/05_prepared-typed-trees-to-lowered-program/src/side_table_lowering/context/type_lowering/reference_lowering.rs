@@ -985,11 +985,13 @@ impl<'a> SideTableContext<'a> {
                         self.intern_scalar_element_record(
                             scalar_type,
                             Qualification {
+                                secrecy: qual.secrecy,
                                 policy: qual.policy,
                                 domains: crate::body::DomainSet::EMPTY,
                             },
                         ),
                         Qualification {
+                            secrecy: semantic_vocabulary::ScalarSecrecy::Public,
                             policy: None,
                             domains: qual.domains,
                         },

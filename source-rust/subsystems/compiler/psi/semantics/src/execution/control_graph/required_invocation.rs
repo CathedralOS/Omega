@@ -362,6 +362,7 @@ mod tests {
             id: ValueId::new(1).unwrap(),
             scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
             qualifications: Default::default(),
+            secrecy: Default::default(),
         };
         Block::plain(
             BlockId::new(1).unwrap(),

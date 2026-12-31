@@ -407,7 +407,11 @@ pub(crate) fn residence_rules(
                 | OperationKind::SaturatingIntegerMultiply { .. }
                 | OperationKind::TrappingInteger { .. }
                 | OperationKind::AtomicAccess { .. }
-                | OperationKind::AtomicFence { .. } => {}
+                | OperationKind::AtomicFence { .. }
+                | OperationKind::ScalarSelect { .. }
+                | OperationKind::ScalarClassify { .. }
+                | OperationKind::ScalarDeclassify { .. }
+                | OperationKind::ReclassifyStorage { .. } => {}
             }
         }
     }
@@ -584,7 +588,11 @@ pub(crate) fn residence_rules_slab(
                 | OpTag::SaturatingIntegerMultiply
                 | OpTag::TrappingInteger
                 | OpTag::AtomicAccess
-                | OpTag::AtomicFence => {}
+                | OpTag::AtomicFence
+                | OpTag::ScalarSelect
+                | OpTag::ScalarClassify
+                | OpTag::ScalarDeclassify
+                | OpTag::ReclassifyStorage => {}
             }
         }
     }

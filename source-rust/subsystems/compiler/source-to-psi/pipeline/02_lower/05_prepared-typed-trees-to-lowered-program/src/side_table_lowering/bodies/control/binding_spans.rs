@@ -147,6 +147,20 @@ pub(super) fn record_expression_binding_spans(
             record_expression_binding_spans(base, binder, output_machine_names);
             record_expression_binding_spans(index, binder, output_machine_names);
         }
+        ExpressionKind::ScalarSelect {
+            condition,
+            when_true,
+            when_false,
+        } => {
+            record_expression_binding_spans(condition, binder, output_machine_names);
+            record_expression_binding_spans(when_true, binder, output_machine_names);
+            record_expression_binding_spans(when_false, binder, output_machine_names);
+        }
+        ExpressionKind::ScalarClassify(operand)
+        | ExpressionKind::ScalarDeclassify(operand)
+        | ExpressionKind::ReclassifyStorage(operand) => {
+            record_expression_binding_spans(operand, binder, output_machine_names);
+        }
         ExpressionKind::ByteWordStore {
             base, index, value, ..
         } => {

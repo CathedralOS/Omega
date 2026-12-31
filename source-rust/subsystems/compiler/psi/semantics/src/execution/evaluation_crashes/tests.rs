@@ -332,6 +332,7 @@ fn machine(id: u64) -> terminal_psi::TerminalMachine {
                 id: ValueId::FIRST,
                 scalar_type: ScalarType::Integer(integer_type()),
                 qualifications: Default::default(),
+                secrecy: Default::default(),
             }],
             parameter_order: vec![terminal_psi::BoundaryParameterKind::Scalar],
             structural_parameters: Vec::new(),

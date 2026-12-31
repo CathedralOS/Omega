@@ -282,6 +282,10 @@ impl<'a> Propagation<'a> {
                         | Op::SaturatingIntegerMultiply { .. }
                         | Op::TrappingInteger { .. }
                         | Op::AtomicAccess { .. }
+                        | Op::ScalarSelect { .. }
+                        | Op::ScalarClassify { .. }
+                        | Op::ScalarDeclassify { .. }
+                        | Op::ReclassifyStorage { .. }
                         | Op::AtomicFence { .. } => unreachable!(),
                     });
                 }
@@ -420,6 +424,10 @@ impl<'a> Propagation<'a> {
                     | Op::SaturatingIntegerMultiply { .. }
                     | Op::TrappingInteger { .. }
                     | Op::AtomicAccess { .. }
+                    | Op::ScalarSelect { .. }
+                    | Op::ScalarClassify { .. }
+                    | Op::ScalarDeclassify { .. }
+                    | Op::ReclassifyStorage { .. }
                     | Op::AtomicFence { .. } => ordering.is_eq(),
                 })
             }
@@ -660,6 +668,10 @@ impl<'a> Propagation<'a> {
                     | Op::SaturatingIntegerMultiply { .. }
                     | Op::TrappingInteger { .. }
                     | Op::AtomicAccess { .. }
+                    | Op::ScalarSelect { .. }
+                    | Op::ScalarClassify { .. }
+                    | Op::ScalarDeclassify { .. }
+                    | Op::ReclassifyStorage { .. }
                     | Op::AtomicFence { .. } => {}
                 }
                 match (left_fact, right_fact) {
@@ -787,6 +799,10 @@ impl<'a> Propagation<'a> {
                             | Op::SaturatingIntegerRemainder { .. }
                             | Op::TrappingInteger { .. }
                             | Op::AtomicAccess { .. }
+                            | Op::ScalarSelect { .. }
+                            | Op::ScalarClassify { .. }
+                            | Op::ScalarDeclassify { .. }
+                            | Op::ReclassifyStorage { .. }
                             | Op::AtomicFence { .. } => unreachable!(),
                         };
                         folded.map_or(Fact::Varying, Fact::Integer)
@@ -942,6 +958,10 @@ impl<'a> Propagation<'a> {
                             | Op::SaturatingIntegerMultiply { .. }
                             | Op::TrappingInteger { .. }
                             | Op::AtomicAccess { .. }
+                            | Op::ScalarSelect { .. }
+                            | Op::ScalarClassify { .. }
+                            | Op::ScalarDeclassify { .. }
+                            | Op::ReclassifyStorage { .. }
                             | Op::AtomicFence { .. } => unreachable!(),
                         };
                         folded.map_or(Fact::Varying, Fact::Integer)
@@ -1048,6 +1068,10 @@ impl<'a> Propagation<'a> {
             | Op::SaturatingIntegerRemainder { .. }
             | Op::TrappingInteger { .. }
             | Op::AtomicAccess { .. }
+            | Op::ScalarSelect { .. }
+            | Op::ScalarClassify { .. }
+            | Op::ScalarDeclassify { .. }
+            | Op::ReclassifyStorage { .. }
             | Op::AtomicFence { .. } => Fact::Varying,
         }
     }
@@ -1189,6 +1213,7 @@ pub(super) fn propagate_constants_lazy(
                 continue;
             };
             if result.qualifications != ScalarQualificationSetId::ZERO
+                || result.secrecy.is_secret()
                 || !is_dead_eliminable_pure_scalar(&operation.kind)
             {
                 continue;

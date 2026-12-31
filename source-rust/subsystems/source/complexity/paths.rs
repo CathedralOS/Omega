@@ -308,6 +308,10 @@ impl Analysis<'_> {
                     | OperationKind::SaturatingIntegerMultiply { .. }
                     | OperationKind::TrappingInteger { .. }
                     | OperationKind::AtomicAccess { .. }
+                    | OperationKind::ScalarSelect { .. }
+                    | OperationKind::ScalarClassify { .. }
+                    | OperationKind::ScalarDeclassify { .. }
+                    | OperationKind::ReclassifyStorage { .. }
                     | OperationKind::AtomicFence { .. } => {}
                 }
             }
@@ -565,6 +569,7 @@ mod tests {
             id: ValueId::new(id).unwrap(),
             scalar_type,
             qualifications: Default::default(),
+            secrecy: Default::default(),
         }
     }
 

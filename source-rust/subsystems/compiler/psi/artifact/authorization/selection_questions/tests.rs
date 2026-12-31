@@ -598,6 +598,7 @@ fn authority_walks_follow_the_evaluated_machine_and_leave_unused_code_out() {
                     id: ValueId::new(ordinal).unwrap(),
                     scalar_type: ScalarType::Callable(contract),
                     qualifications: ScalarQualificationSetId::ZERO,
+                    secrecy: Default::default(),
                 }),
                 OperationKind::SelectMachine { descriptor },
             ));
@@ -809,6 +810,7 @@ fn machine_heads_require_unique_declarations_and_calls_require_entry_origin() {
                 id: ValueId::new(1).unwrap(),
                 scalar_type: ScalarType::Callable(contract),
                 qualifications: ScalarQualificationSetId::ZERO,
+                secrecy: Default::default(),
             }),
             OperationKind::SelectMachine { descriptor },
         ));

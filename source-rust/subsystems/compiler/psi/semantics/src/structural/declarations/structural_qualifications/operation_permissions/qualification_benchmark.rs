@@ -267,6 +267,7 @@ fn multi_wave_operation_permissions_agree_between_owned_and_shared_and_refuse_un
             value_type: QualifiedScalarType {
                 scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
                 qualifications: governed_set,
+                secrecy: Default::default(),
             },
         });
 
@@ -315,6 +316,7 @@ fn multi_wave_operation_permissions_agree_between_owned_and_shared_and_refuse_un
                 id: semantic_vocabulary::ValueId::new(1).unwrap(),
                 scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
                 qualifications: ScalarQualificationSetId::ZERO,
+                secrecy: Default::default(),
             }),
             terminal_psi::OperationKind::PrimitiveScalarRead {
                 source: source_place,

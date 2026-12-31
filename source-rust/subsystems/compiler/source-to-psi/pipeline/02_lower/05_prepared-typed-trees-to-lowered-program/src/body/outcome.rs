@@ -944,7 +944,17 @@ impl BodyWalk<'_, '_> {
                 }
                 Ok(true)
             }
+            ExpressionKind::ScalarSelect {
+                condition,
+                when_true,
+                when_false,
+            } => Ok(self.expression(machine, condition)?
+                && self.expression(machine, when_true)?
+                && self.expression(machine, when_false)?),
             ExpressionKind::OwnedTemporary { value: operand, .. }
+            | ExpressionKind::ScalarClassify(operand)
+            | ExpressionKind::ScalarDeclassify(operand)
+            | ExpressionKind::ReclassifyStorage(operand)
             | ExpressionKind::Not(operand)
             | ExpressionKind::BitwiseNot(operand)
             | ExpressionKind::IntegerBitOp { operand, .. }

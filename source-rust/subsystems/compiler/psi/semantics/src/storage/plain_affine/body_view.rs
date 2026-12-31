@@ -313,6 +313,7 @@ pub(super) fn op_tag_external_reach(tag: OpTag) -> OpExternalReachTag {
         | OpTag::EstablishStructuralCase
         | OpTag::StructuralCaseMembership
         | OpTag::MoveStructuralValue
+        | OpTag::ReclassifyStorage
         | OpTag::DecomposeStructuralValue
         | OpTag::TransformContent
         | OpTag::StructuralLeafCopy
@@ -376,7 +377,10 @@ pub(super) fn op_tag_external_reach(tag: OpTag) -> OpExternalReachTag {
         | OpTag::SaturatingIntegerMultiply
         | OpTag::TrappingInteger
         | OpTag::AtomicAccess
-        | OpTag::AtomicFence => OpExternalReachTag::Plain,
+        | OpTag::AtomicFence
+        | OpTag::ScalarSelect
+        | OpTag::ScalarClassify
+        | OpTag::ScalarDeclassify => OpExternalReachTag::Plain,
     }
 }
 
@@ -476,6 +480,9 @@ pub(super) fn op_tag_is_plain_affine_scalar_noop(tag: OpTag) -> bool {
         | OpTag::SaturatingIntegerMultiply
         | OpTag::TrappingInteger
         | OpTag::AtomicFence
+        | OpTag::ScalarSelect
+        | OpTag::ScalarClassify
+        | OpTag::ScalarDeclassify
         | OpTag::CpuSupports
         | OpTag::ReadScalarApplication
         | OpTag::MachineAddress
@@ -525,6 +532,7 @@ pub(super) fn op_tag_is_plain_affine_scalar_noop(tag: OpTag) -> bool {
         | OpTag::EstablishStructuralCase
         | OpTag::StructuralCaseMembership
         | OpTag::MoveStructuralValue
+        | OpTag::ReclassifyStorage
         | OpTag::DecomposeStructuralValue
         | OpTag::TransformContent
         | OpTag::StructuralLeafCopy
@@ -612,6 +620,9 @@ pub(super) fn op_tag_for_index_relations(tag: OpTag) -> bool {
         | OpTag::SaturatingIntegerMultiply
         | OpTag::TrappingInteger
         | OpTag::AtomicFence
+        | OpTag::ScalarSelect
+        | OpTag::ScalarClassify
+        | OpTag::ScalarDeclassify
         | OpTag::AtomicAccess
         | OpTag::CpuSupports
         | OpTag::PackedIntegerUnary
@@ -659,6 +670,7 @@ pub(super) fn op_tag_for_index_relations(tag: OpTag) -> bool {
         | OpTag::EstablishStructuralCase
         | OpTag::StructuralCaseMembership
         | OpTag::MoveStructuralValue
+        | OpTag::ReclassifyStorage
         | OpTag::DecomposeStructuralValue
         | OpTag::TransformContent
         | OpTag::StructuralLeafCopy
@@ -744,6 +756,9 @@ pub(super) fn op_tag_needs_prescan_without_structural_result(tag: OpTag) -> bool
         | OpTag::SaturatingIntegerMultiply
         | OpTag::TrappingInteger
         | OpTag::AtomicFence
+        | OpTag::ScalarSelect
+        | OpTag::ScalarClassify
+        | OpTag::ScalarDeclassify
         | OpTag::AtomicAccess
         | OpTag::CpuSupports
         | OpTag::PackedIntegerUnary
@@ -790,6 +805,7 @@ pub(super) fn op_tag_needs_prescan_without_structural_result(tag: OpTag) -> bool
         | OpTag::EstablishScalarCase
         | OpTag::StructuralCaseMembership
         | OpTag::MoveStructuralValue
+        | OpTag::ReclassifyStorage
         | OpTag::TransformContent
         | OpTag::StructuralLeafCopy
         | OpTag::StructuralCaseLeafCopy

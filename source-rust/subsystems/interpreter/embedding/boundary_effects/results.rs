@@ -1000,6 +1000,7 @@ pub(crate) mod tests {
             id: ValueId::new(1).unwrap(),
             scalar_type: ScalarType::Integer(u8_type),
             qualifications: Default::default(),
+            secrecy: Default::default(),
         };
         let u8_expected = BoundaryMachineResult::Scalar(u8_decl.value_type());
         assert!(
@@ -1020,6 +1021,7 @@ pub(crate) mod tests {
             id: ValueId::new(2).unwrap(),
             scalar_type: ScalarType::Integer(address_type),
             qualifications: Default::default(),
+            secrecy: Default::default(),
         };
         let address_expected = BoundaryMachineResult::Scalar(address_declaration.value_type());
         assert!(

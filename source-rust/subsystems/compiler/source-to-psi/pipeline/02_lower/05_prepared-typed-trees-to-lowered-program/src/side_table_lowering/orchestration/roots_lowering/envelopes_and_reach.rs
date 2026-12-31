@@ -390,7 +390,11 @@ pub(super) fn publish_envelopes_and_reach(
                                 | terminal_psi::OperationKind::SaturatingIntegerMultiply { .. }
                                 | terminal_psi::OperationKind::TrappingInteger { .. }
                                 | terminal_psi::OperationKind::AtomicAccess { .. }
-                                | terminal_psi::OperationKind::AtomicFence { .. } => {}
+                                | terminal_psi::OperationKind::AtomicFence { .. }
+                                | terminal_psi::OperationKind::ScalarSelect { .. }
+                                | terminal_psi::OperationKind::ScalarClassify { .. }
+                                | terminal_psi::OperationKind::ScalarDeclassify { .. }
+                                | terminal_psi::OperationKind::ReclassifyStorage { .. } => {}
                             }
                         }
                     }
@@ -1229,7 +1233,11 @@ pub(super) fn publish_envelopes_and_reach(
                             | terminal_psi::OperationKind::SaturatingIntegerMultiply { .. }
                             | terminal_psi::OperationKind::TrappingInteger { .. }
                             | terminal_psi::OperationKind::AtomicAccess { .. }
-                            | terminal_psi::OperationKind::AtomicFence { .. } => {}
+                            | terminal_psi::OperationKind::AtomicFence { .. }
+                            | terminal_psi::OperationKind::ScalarSelect { .. }
+                            | terminal_psi::OperationKind::ScalarClassify { .. }
+                            | terminal_psi::OperationKind::ScalarDeclassify { .. }
+                            | terminal_psi::OperationKind::ReclassifyStorage { .. } => {}
                         }
                     }
                 }

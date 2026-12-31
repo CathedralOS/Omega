@@ -354,6 +354,10 @@ fn summarize_operation(
         | OperationKind::SelectMachine { .. }
         | OperationKind::PortWrite { .. }
         | OperationKind::EstablishByteSequenceLiteral { .. }
+        | OperationKind::ScalarSelect { .. }
+        | OperationKind::ScalarClassify { .. }
+        | OperationKind::ScalarDeclassify { .. }
+        | OperationKind::ReclassifyStorage { .. }
         | OperationKind::AtomicFence { .. } => {}
         OperationKind::IntegerConstant { .. }
         | OperationKind::BooleanConstant { .. }

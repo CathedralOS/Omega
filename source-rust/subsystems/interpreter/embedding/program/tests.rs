@@ -24,6 +24,7 @@ mod assembly_return_tests {
             id: ValueId::new(1).unwrap(),
             scalar_type: ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 32).unwrap()),
             qualifications: Default::default(),
+            secrecy: Default::default(),
         };
         body.contract.result = TerminalMachineResult::Scalar(value);
         body.assembly_target_requirement = returned.target();
@@ -876,6 +877,7 @@ mod wave_body_slab_parity_tests {
             id: ValueId::new(id).unwrap(),
             scalar_type: ScalarType::Integer(u64_ty()),
             qualifications: Default::default(),
+            secrecy: Default::default(),
         }
     }
 
@@ -884,6 +886,7 @@ mod wave_body_slab_parity_tests {
             id: ValueId::new(id).unwrap(),
             scalar_type: ScalarType::BooleanBits(BooleanWidth::new(1).unwrap()),
             qualifications: Default::default(),
+            secrecy: Default::default(),
         }
     }
 

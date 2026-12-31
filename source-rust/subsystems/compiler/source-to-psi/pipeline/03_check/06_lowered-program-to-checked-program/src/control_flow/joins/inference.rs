@@ -333,11 +333,24 @@ fn visit_scalar_uses(kind: &terminal_psi::OperationKind, visit: &mut impl FnMut(
                 visit(*argument);
             }
         }
+        Kind::ScalarClassify { value } | Kind::ScalarDeclassify { value, .. } => {
+            visit(*value);
+        }
+        Kind::ScalarSelect {
+            condition,
+            when_true,
+            when_false,
+        } => {
+            visit(*condition);
+            visit(*when_true);
+            visit(*when_false);
+        }
         Kind::SelectMachine { .. }
         | Kind::ReleaseReference { .. }
         | Kind::PrimitiveScalarRead { .. }
         | Kind::MoveStructuralField { .. }
         | Kind::MoveStructuralValue { .. }
+        | Kind::ReclassifyStorage { .. }
         | Kind::DecomposeStructuralValue { .. }
         | Kind::TransformContent { .. }
         | Kind::StoreStructuralField { .. }

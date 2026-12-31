@@ -24,6 +24,7 @@ pub(in crate::side_table_lowering) fn provider_contract(
             id: semantic_vocabulary::ValueId::new((index as u64) + 1).expect("nonzero value id"),
             scalar_type,
             qualifications: semantic_vocabulary::ScalarQualificationSetId::ZERO,
+            secrecy: semantic_vocabulary::ScalarSecrecy::Public,
         })
         .collect();
     let result = match &boundary.result {
@@ -34,6 +35,7 @@ pub(in crate::side_table_lowering) fn provider_contract(
                     .expect("nonzero result value id"),
                 scalar_type: qualified_scalar.scalar_type,
                 qualifications: qualified_scalar.qualifications,
+                secrecy: semantic_vocabulary::ScalarSecrecy::Public,
             })
         }
         terminal_psi::BoundaryMachineResult::Structural(structural) => {
@@ -575,6 +577,7 @@ pub(in crate::side_table_lowering) fn attach_provider_contracts(
                             semantic_vocabulary::QualifiedScalarType {
                                 scalar_type: value.scalar_type,
                                 qualifications: value.qualifications,
+                                secrecy: value.secrecy,
                             },
                         )
                     }

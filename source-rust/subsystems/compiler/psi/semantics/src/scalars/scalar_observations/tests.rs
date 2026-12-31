@@ -25,6 +25,7 @@ fn scalar_application_reads_keep_the_exact_catalog_identity_and_carrier() {
         id: ValueId::new(1).unwrap(),
         scalar_type: carrier,
         qualifications: ScalarQualificationSetId::ZERO,
+        secrecy: Default::default(),
     };
     let read = |application, result| {
         Operation::unsuspended(

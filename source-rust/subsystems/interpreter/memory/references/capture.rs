@@ -2193,6 +2193,7 @@ fn establish_reference_to_representation_element_preserves_byte_region_for_field
             id: read_value_id,
             scalar_type: u64_scalar,
             qualifications: Default::default(),
+            secrecy: Default::default(),
         }),
         OperationKind::PrimitiveScalarRead {
             source: ref_place,

@@ -70,6 +70,7 @@ fn val_decl(id: u64, scalar_type: ScalarType) -> ValueDeclaration {
         id: ValueId::new(id).unwrap(),
         scalar_type,
         qualifications: Default::default(),
+        secrecy: Default::default(),
     }
 }
 
