@@ -1169,6 +1169,9 @@ fn check_type_symbol(
     if local_params.contains(&symbol) {
         return true;
     }
+    if is_boolean_symbol(context, symbol) {
+        return true;
+    }
     if let Some(intrinsic) = context.resolved.intrinsic(symbol.raw())
         && is_kernel_intrinsic(intrinsic)
     {
@@ -1196,6 +1199,9 @@ fn check_type_reference(
     if !reference.is_valid() {
         return false;
     }
+    if is_boolean_type_reference(context, reference) {
+        return true;
+    }
     let syntax = context.syntax;
     match syntax.type_references.type_reference(reference) {
         TypeReferenceNode::ConstExpression(expression) => check_expression(
@@ -1207,10 +1213,7 @@ fn check_type_reference(
             deps,
             /*in_level=*/ true,
         ),
-        TypeReferenceNode::Named(identifier) => {
-            if identifier.as_str(syntax) == "bool" {
-                return true;
-            }
+        TypeReferenceNode::Named(_) => {
             let Some(symbol) = context.resolved.type_symbol(context.dense_index, reference) else {
                 return false;
             };
@@ -1346,6 +1349,13 @@ fn check_static_argument(
         if !application.lifetime_arguments.is_empty() || application.member.is_valid() {
             return false;
         }
+        if context
+            .resolved
+            .static_argument_symbol(context.dense_index, argument)
+            .is_some_and(|symbol| is_boolean_symbol(context, symbol))
+        {
+            return true;
+        }
         for nested in application.arguments.iter() {
             if !check_static_argument(
                 context,
@@ -1360,9 +1370,6 @@ fn check_static_argument(
         }
     }
     if foundation_wrapper(context, &argument.path).is_some() {
-        return true;
-    }
-    if argument.path.len() == 1 && argument.path[0].as_str(context.syntax) == "bool" {
         return true;
     }
     if let Some(symbol) = context
@@ -1399,9 +1406,8 @@ fn check_expression(
         ExpressionNode::Boolean(_) => true,
         ExpressionNode::Integer(_) => in_level,
         ExpressionNode::Binary(binary) => {
-            in_level
-                && binary.operator == BinaryOperator::Add
-                && check_expression(
+            if in_level && binary.operator == BinaryOperator::Add {
+                check_expression(
                     context,
                     binary.left,
                     local_params,
@@ -1409,8 +1415,7 @@ fn check_expression(
                     active_data,
                     deps,
                     true,
-                )
-                && check_expression(
+                ) && check_expression(
                     context,
                     binary.right,
                     local_params,
@@ -1419,6 +1424,36 @@ fn check_expression(
                     deps,
                     true,
                 )
+            } else {
+                let is_boolean_binary = match binary.operator {
+                    BinaryOperator::And | BinaryOperator::Or => true,
+                    BinaryOperator::Equal | BinaryOperator::NotEqual => {
+                        is_boolean_expression(context, binary.left)
+                            && is_boolean_expression(context, binary.right)
+                    }
+                    _ => false,
+                };
+                !in_level
+                    && is_boolean_binary
+                    && check_expression(
+                        context,
+                        binary.left,
+                        local_params,
+                        symbol_to_index,
+                        active_data,
+                        deps,
+                        false,
+                    )
+                    && check_expression(
+                        context,
+                        binary.right,
+                        local_params,
+                        symbol_to_index,
+                        active_data,
+                        deps,
+                        false,
+                    )
+            }
         }
         ExpressionNode::TypeExpression(type_ref) => check_type_reference(
             context,
@@ -1431,12 +1466,16 @@ fn check_expression(
         ),
         ExpressionNode::Cast(cast_handle) => {
             let cast = expressions.cast(*cast_handle);
-            cast.form == language_core::cast_form::CastForm::Value
-                && cast.target_type.is_valid()
+            let is_quotient_cast = cast.target_type.is_valid()
                 && context
                     .resolved
                     .type_symbol(context.dense_index, cast.target_type)
-                    .is_some_and(|sym| quotients::is_quotient_data(context, sym))
+                    .is_some_and(|sym| quotients::is_quotient_data(context, sym));
+            let is_boolean_cast = cast.target_type.is_valid()
+                && is_boolean_type_reference(context, cast.target_type)
+                && is_boolean_expression(context, cast.value);
+            cast.form == language_core::cast_form::CastForm::Value
+                && (is_quotient_cast || is_boolean_cast)
                 && check_type_reference(
                     context,
                     cast.target_type,
@@ -1765,8 +1804,20 @@ fn check_expression(
                     )
                 })
         }
-        ExpressionNode::Unary(_)
-        | ExpressionNode::Float(_)
+        ExpressionNode::Unary(unary) => {
+            !in_level
+                && unary.operator == syntax_trees::expression::UnaryOperator::LogicalNot
+                && check_expression(
+                    context,
+                    unary.operand,
+                    local_params,
+                    symbol_to_index,
+                    active_data,
+                    deps,
+                    false,
+                )
+        }
+        ExpressionNode::Float(_)
         | ExpressionNode::UndeterminedNaN(_)
         | ExpressionNode::String(_)
         | ExpressionNode::Borrow(_)

@@ -662,16 +662,17 @@ pub(crate) fn discharge(
         // (such as `ensures result`, `ensures result == 3u64`, or
         // `ensures result == (left.value == right.value)`) is an identity
         // that joins the call's congruence fact (`CallCongruence`).
-        let realized = left.scalar_type() == right.scalar_type()
-            && realized_term(left)
-            && realized_term(right)
-            && matches!(
-                tables.knowledge.get(row).map(|known| &known.justification),
-                Some(
-                    Justification::RealizationGuarantee { .. }
-                        | Justification::CalleeGuarantee { .. }
-                )
-            );
+        let realized =
+            declarations::same_equality_scalar_type(left.scalar_type(), right.scalar_type())
+                && realized_term(left)
+                && realized_term(right)
+                && matches!(
+                    tables.knowledge.get(row).map(|known| &known.justification),
+                    Some(
+                        Justification::RealizationGuarantee { .. }
+                            | Justification::CalleeGuarantee { .. }
+                    )
+                );
         if realized {
             if let Ok(premise) = declarations.scalar_identity(left, right) {
                 premises.push(premise);
@@ -695,7 +696,9 @@ pub(crate) fn discharge(
     loop {
         let mut progressed = false;
         for (row, left, right, used) in &mut remaining_equalities {
-            if *used || left.scalar_type() != right.scalar_type() {
+            if *used
+                || !declarations::same_equality_scalar_type(left.scalar_type(), right.scalar_type())
+            {
                 continue;
             }
             if !connected_contents
@@ -730,7 +733,7 @@ pub(crate) fn discharge(
         let Proposition::Equal(left, right) = axiom else {
             continue;
         };
-        if left.scalar_type() != right.scalar_type()
+        if !declarations::same_equality_scalar_type(left.scalar_type(), right.scalar_type())
             || !value_or_literal(left)
             || !value_or_literal(right)
         {

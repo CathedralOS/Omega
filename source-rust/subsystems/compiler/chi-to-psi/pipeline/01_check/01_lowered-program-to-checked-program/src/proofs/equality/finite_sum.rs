@@ -5,7 +5,7 @@ use super::{PlainData, Term, TermArena, TermHandle};
 
 #[derive(Clone)]
 pub(super) struct Sum {
-    pub(super) tests: Vec<TermHandle>, // One `S -> Two` discriminator lambda per constructor (`TwoZero` = match).
+    pub(super) tests: Vec<TermHandle>, // One `S -> Two` discriminator lambda per constructor (`TwoOne` = match).
     reconstruction: Option<TermHandle>, // `Π x : S. Id S x (rebuild (tests x))`; `Some` only when every case has arity 0.
     constructors: Vec<TermHandle>,
     carrier: TermHandle,
@@ -24,8 +24,8 @@ impl Sum {
     ) -> Self {
         let count = data.cases();
         let two = arena.insert(Term::Two);
-        let yes = arena.insert(Term::TwoZero);
-        let no = arena.insert(Term::TwoOne);
+        let yes = arena.insert(Term::TwoOne);
+        let no = arena.insert(Term::TwoZero);
         let subject = arena.insert(Term::Variable(0));
         let bit_motive = arena.insert(Term::Lambda {
             domain: carrier,
@@ -125,8 +125,8 @@ impl Sum {
         for (&scrutinee, &constructor) in bits[..last].iter().zip(constructors).rev() {
             selected = arena.insert(Term::CaseTwo {
                 motive,
-                zero_branch: constructor,
-                one_branch: selected,
+                zero_branch: selected,
+                one_branch: constructor,
                 scrutinee,
             });
         }
@@ -139,8 +139,8 @@ impl Sum {
     fn membership_theorem(&self, arena: &mut TermArena, case: usize) -> TermHandle {
         use super::Equality;
         let subject = arena.insert(Term::Variable(0));
-        let yes = arena.insert(Term::TwoZero);
-        let no = arena.insert(Term::TwoOne);
+        let yes = arena.insert(Term::TwoOne);
+        let no = arena.insert(Term::TwoZero);
         let tested = arena.apply_arguments(self.tests[case], &[subject]);
         let premise = arena.insert(Term::Id {
             ty: self.two,
@@ -194,8 +194,8 @@ impl Sum {
                 });
                 let conclusion = arena.insert(Term::CaseTwo {
                     motive: to_type,
-                    zero_branch: goal,
-                    one_branch: unit,
+                    zero_branch: unit,
+                    one_branch: goal,
                     scrutinee: under,
                 });
                 let proof = Equality {
@@ -233,7 +233,7 @@ impl Sum {
         budget: &mut super::Budget,
     ) -> Result<TermHandle, super::SearchError> {
         use super::{Equality, SearchError, prove, shift};
-        let yes = arena.insert(Term::TwoZero);
+        let yes = arena.insert(Term::TwoOne);
         for (case, &test) in self.tests.iter().enumerate() {
             let mut membership = |subject| {
                 let bit = arena.apply_arguments(test, &[subject]);

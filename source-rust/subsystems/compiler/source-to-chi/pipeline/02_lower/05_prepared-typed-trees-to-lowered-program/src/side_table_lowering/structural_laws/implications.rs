@@ -65,6 +65,88 @@ fn is_proof_foundation_operation(intrinsic: IntrinsicDeclaration) -> bool {
     )
 }
 
+pub(super) fn is_boolean_type_id(
+    context: &SideTableContext<'_>,
+    type_id: typed_trees::side_table::TypeId,
+) -> bool {
+    let Some(row) = context.typed.type_pool.row(type_id) else {
+        return false;
+    };
+    match row.kind {
+        typed_trees::side_table::TypeKind::Bool => true,
+        typed_trees::side_table::TypeKind::GenericInstance => {
+            context.resolved.intrinsic(row.data_first) == Some(IntrinsicDeclaration::Boolean)
+        }
+        _ => false,
+    }
+}
+
+fn is_boolean_symbol_depth(context: &SideTableContext<'_>, symbol: SymbolId, depth: u8) -> bool {
+    if depth == 0 {
+        return false;
+    }
+    if context.resolved.intrinsic(symbol.raw()) == Some(IntrinsicDeclaration::Boolean) {
+        return true;
+    }
+    if context
+        .typed
+        .symbol_type(symbol.zero_based_index() as u32)
+        .is_some_and(|type_id| is_boolean_type_id(context, type_id))
+    {
+        return true;
+    }
+    if let Some(item_handle) = context.item_for_symbol(symbol.raw())
+        && let Item::TypeAlias(alias) = context.syntax.items.item(item_handle)
+        && alias.type_parameters.is_empty()
+        && alias.expansion.is_valid()
+    {
+        return is_boolean_type_reference_depth(context, alias.expansion, depth - 1);
+    }
+    false
+}
+
+fn is_boolean_type_reference_depth(
+    context: &SideTableContext<'_>,
+    reference: TypeReferenceHandle,
+    depth: u8,
+) -> bool {
+    if depth == 0 || !reference.is_valid() {
+        return false;
+    }
+    if context
+        .type_reference_type(reference)
+        .is_some_and(|type_id| is_boolean_type_id(context, type_id))
+    {
+        return true;
+    }
+    let Some(symbol) = context.resolved.type_symbol(context.dense_index, reference) else {
+        return false;
+    };
+    is_boolean_symbol_depth(context, symbol, depth - 1)
+}
+
+pub(super) fn is_boolean_symbol(context: &SideTableContext<'_>, symbol: SymbolId) -> bool {
+    is_boolean_symbol_depth(context, symbol, 16)
+}
+
+pub(super) fn is_boolean_type_reference(
+    context: &SideTableContext<'_>,
+    reference: TypeReferenceHandle,
+) -> bool {
+    is_boolean_type_reference_depth(context, reference, 16)
+}
+
+pub(super) fn is_boolean_expression(
+    context: &SideTableContext<'_>,
+    expression: ExpressionHandle,
+) -> bool {
+    context
+        .dense_index
+        .expression_slot(expression)
+        .and_then(|slot| context.typed.expression_type(slot))
+        .is_some_and(|type_id| is_boolean_type_id(context, type_id))
+}
+
 #[derive(Clone, PartialEq, Eq)]
 pub(super) enum BinderKind<'syntax> {
     Parameter,
@@ -659,6 +741,9 @@ impl<'syntax> Reader<'_, 'syntax> {
         if let Some(term) = self.variable(binders, symbol) {
             return Some(term);
         }
+        if is_boolean_symbol(self.context, symbol) {
+            return Some(self.signature.arena.insert(Term::Two));
+        }
         if self.context.resolved.intrinsic(symbol.raw()) == Some(IntrinsicDeclaration::ProofEmpty) {
             return Some(self.signature.arena.insert(Term::Empty));
         }
@@ -711,6 +796,9 @@ impl<'syntax> Reader<'_, 'syntax> {
                 _ => None,
             };
         }
+        if is_boolean_symbol(self.context, symbol) {
+            return Some(self.signature.arena.insert(Term::Two));
+        }
         if self
             .definitions
             .binary_search_by_key(&symbol.raw(), |row| row.0.raw())
@@ -756,6 +844,12 @@ impl<'syntax> Reader<'_, 'syntax> {
         {
             return self.term(binders, *expression, None, None).ok();
         }
+        if context
+            .type_reference_type(reference)
+            .is_some_and(|type_id| is_boolean_type_id(context, type_id))
+        {
+            return Some(self.signature.arena.insert(Term::Two));
+        }
         let symbol = context
             .resolved
             .type_symbol(context.dense_index, reference)?;
@@ -774,9 +868,6 @@ impl<'syntax> Reader<'_, 'syntax> {
         match syntax.type_references.type_reference(reference) {
             TypeReferenceNode::Named(identifier) => {
                 let spelling = identifier.as_str(syntax);
-                if spelling == "bool" {
-                    return Some(self.signature.arena.insert(Term::Two));
-                }
                 if let Some(term) = self.variable_with_name(binders, symbol, Some(spelling)) {
                     return Some(term);
                 }
@@ -787,6 +878,9 @@ impl<'syntax> Reader<'_, 'syntax> {
                 arguments,
                 lifetime_arguments,
             } if lifetime_arguments.is_empty() => {
+                if is_boolean_symbol(context, symbol) {
+                    return Some(self.signature.arena.insert(Term::Two));
+                }
                 let arg_handles = syntax.type_references.type_reference_handles(*arguments);
                 if let Some(wrapper) = foundation_wrapper(context, std::slice::from_ref(base_name))
                 {
@@ -930,6 +1024,22 @@ impl<'syntax> Reader<'_, 'syntax> {
         }
     }
 
+    fn case_two_not(&mut self, scrutinee: TermHandle) -> TermHandle {
+        let two = self.signature.arena.insert(Term::Two);
+        let motive = self.signature.arena.insert(Term::Lambda {
+            domain: two,
+            body: two,
+        });
+        let zero_branch = self.signature.arena.insert(Term::TwoOne);
+        let one_branch = self.signature.arena.insert(Term::TwoZero);
+        self.signature.arena.insert(Term::CaseTwo {
+            motive,
+            zero_branch,
+            one_branch,
+            scrutinee,
+        })
+    }
+
     fn term(
         &mut self,
         binders: &[Binder<'syntax>],
@@ -1015,6 +1125,13 @@ impl<'syntax> Reader<'_, 'syntax> {
             }
             ExpressionNode::Cast(cast_handle) => {
                 let cast = expressions.cast(*cast_handle);
+                if cast.form == language_core::cast_form::CastForm::Value
+                    && is_boolean_type_reference(context, cast.target_type)
+                    && is_boolean_expression(context, cast.value)
+                {
+                    let two = self.signature.arena.insert(Term::Two);
+                    return self.term(binders, cast.value, Some(two), None);
+                }
                 self.quotient_projection(binders, cast)
             }
             ExpressionNode::Boolean(value) => {
@@ -1022,6 +1139,53 @@ impl<'syntax> Reader<'_, 'syntax> {
                     .signature
                     .arena
                     .insert(if *value { Term::TwoOne } else { Term::TwoZero }))
+            }
+            ExpressionNode::Unary(unary) => {
+                if unary.operator == syntax_trees::expression::UnaryOperator::LogicalNot {
+                    let two = self.signature.arena.insert(Term::Two);
+                    let operand = self.term(binders, unary.operand, Some(two), None)?;
+                    return Ok(self.case_two_not(operand));
+                }
+                Err(Unserved::Expression("named implication proof term").at_machine(self.entry))
+            }
+            ExpressionNode::Binary(binary) => {
+                let is_boolean_binary = match binary.operator {
+                    syntax_trees::expression::BinaryOperator::And
+                    | syntax_trees::expression::BinaryOperator::Or => true,
+                    syntax_trees::expression::BinaryOperator::Equal
+                    | syntax_trees::expression::BinaryOperator::NotEqual => {
+                        is_boolean_expression(context, binary.left)
+                            && is_boolean_expression(context, binary.right)
+                    }
+                    _ => false,
+                };
+                if is_boolean_binary {
+                    let two = self.signature.arena.insert(Term::Two);
+                    let left = self.term(binders, binary.left, Some(two), None)?;
+                    let right = self.term(binders, binary.right, Some(two), None)?;
+                    let motive = self.signature.arena.insert(Term::Lambda {
+                        domain: two,
+                        body: two,
+                    });
+                    let (zero_branch, one_branch) = if binary.operator
+                        == syntax_trees::expression::BinaryOperator::And
+                    {
+                        (self.signature.arena.insert(Term::TwoZero), right)
+                    } else if binary.operator == syntax_trees::expression::BinaryOperator::Or {
+                        (right, self.signature.arena.insert(Term::TwoOne))
+                    } else if binary.operator == syntax_trees::expression::BinaryOperator::Equal {
+                        (self.case_two_not(right), right)
+                    } else {
+                        (right, self.case_two_not(right))
+                    };
+                    return Ok(self.signature.arena.insert(Term::CaseTwo {
+                        motive,
+                        zero_branch,
+                        one_branch,
+                        scrutinee: left,
+                    }));
+                }
+                Err(Unserved::Expression("named implication proof term").at_machine(self.entry))
             }
             ExpressionNode::Name {
                 members,

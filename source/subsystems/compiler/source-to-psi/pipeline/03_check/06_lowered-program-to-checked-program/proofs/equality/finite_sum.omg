@@ -220,7 +220,7 @@ machine rebuild_finite_sum_step(
                                 nodes,
                                 with_scrutinee.next_len,
                                 with_scrutinee.handle,
-                                constructor
+                                selected
                             );
                             match with_zero.ok {
                                 false -> with_zero,
@@ -229,7 +229,7 @@ machine rebuild_finite_sum_step(
                                         nodes,
                                         with_zero.next_len,
                                         with_zero.handle,
-                                        selected
+                                        constructor
                                     );
                                     match with_one.ok {
                                         false -> with_one,
@@ -509,8 +509,8 @@ public machine prove_finite_sum_same_constructor(
                 met_term: |abstraction|::NO_TERM
             },
         true -> {
-            let two_zero: |abstraction|::ArenaWriteResult = |declarations|::insert_const_node(nodes, node_count, |declarations|::BUILTIN_TWO_ZERO);
-            match two_zero.ok {
+            let two_one: |abstraction|::ArenaWriteResult = |declarations|::insert_const_node(nodes, node_count, |declarations|::BUILTIN_TWO_ONE);
+            match two_one.ok {
                 false ->
                     |declarations|::EqualitySearchResult {
                         status: |declarations|::SEARCH_STATUS_NO_PROOF,
@@ -523,12 +523,12 @@ public machine prove_finite_sum_same_constructor(
                 true ->
                     prove_same_constructor_step(
                         nodes,
-                        two_zero.next_len,
+                        two_one.next_len,
                         sum,
                         cases,
                         total_case_count,
                         boolean_carrier,
-                        two_zero.handle,
+                        two_one.handle,
                         left_term,
                         right_term,
                         citations,

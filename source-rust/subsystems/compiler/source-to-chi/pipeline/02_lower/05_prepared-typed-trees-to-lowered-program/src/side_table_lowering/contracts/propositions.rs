@@ -294,9 +294,7 @@ pub(super) fn lower_proposition(
                 context,
                 scope,
                 expression_handle,
-                Some(ScalarType::BooleanBits(
-                    semantic_vocabulary::BooleanWidth::BYTE,
-                )),
+                Some(ScalarType::UnsizedBoolean),
             )?;
             if scalar_type.is_boolean() {
                 crate::canonical::equal(term, ScalarTerm::Boolean(true), scope.machine_id)
@@ -322,9 +320,7 @@ pub(super) fn lower_proposition(
                 context,
                 scope,
                 expression_handle,
-                Some(ScalarType::BooleanBits(
-                    semantic_vocabulary::BooleanWidth::BYTE,
-                )),
+                Some(ScalarType::UnsizedBoolean),
             )?;
             if scalar_type.is_boolean() {
                 crate::canonical::equal(term, ScalarTerm::Boolean(true), scope.machine_id)
@@ -1292,9 +1288,7 @@ pub(super) fn infer_operand_scalar_hint(
                 resolve_indexed_place(context, scope, indexed.collection, indexed.index)?;
             element_type.scalar()
         }
-        ExpressionNode::Boolean(_) => Some(ScalarType::BooleanBits(
-            semantic_vocabulary::BooleanWidth::BYTE,
-        )),
+        ExpressionNode::Boolean(_) => Some(ScalarType::UnsizedBoolean),
         _ => None,
     }
 }
@@ -1324,7 +1318,9 @@ pub(super) fn lower_scalar_term(
     match node {
         ExpressionNode::Boolean(value) => Ok((
             ScalarTerm::Boolean(value),
-            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+            expected_scalar
+                .filter(|scalar| scalar.is_boolean())
+                .unwrap_or(ScalarType::UnsizedBoolean),
         )),
         ExpressionNode::Float(spelling) => {
             let literal = spelling.literal(context.syntax).ok_or_else(|| {
@@ -1914,13 +1910,17 @@ pub(super) fn lower_scalar_term(
                     Proposition::Truth => {
                         return Ok((
                             ScalarTerm::Boolean(true),
-                            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+                            expected_scalar
+                                .filter(|scalar| scalar.is_boolean())
+                                .unwrap_or(ScalarType::UnsizedBoolean),
                         ));
                     }
                     Proposition::Falsehood => {
                         return Ok((
                             ScalarTerm::Boolean(false),
-                            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+                            expected_scalar
+                                .filter(|scalar| scalar.is_boolean())
+                                .unwrap_or(ScalarType::UnsizedBoolean),
                         ));
                     }
                     Proposition::Atom(_)

@@ -1519,18 +1519,20 @@ public machine test_bounded_congruence_transitivity_ac_search_and_completion()
     );
     assert_true(ac_proved.status == |declarations|::SEARCH_STATUS_PROVED);
 
-    // 6. Integer identity bridge: given `eq(a, b) == TwoZero`, bridge emits `a == b`.
+    // 6. Integer identity bridge: given `eq(a, b) == TwoOne` (true), bridge emits `a == b`.
+    //    Negative twin: `eq(a, b) == TwoZero` (false) must NOT emit `a == b`.
     let bridge_base: u64 = ac_proved.next_node_count;
-    assert_true(bridge_base <= 240u64);
+    assert_true(bridge_base <= 238u64);
     nodes[bridge_base] = make_constant_node(|declarations|::BUILTIN_INTEGER_EQUAL);
-    nodes[bridge_base + 1u64] = make_constant_node(|declarations|::BUILTIN_TWO_ZERO);
-    let applied_equal: u64 = write_binary_apply(@mutable nodes[..], bridge_base + 2u64, bridge_base, 1u64, 2u64);
+    nodes[bridge_base + 1u64] = make_constant_node(|declarations|::BUILTIN_TWO_ONE);
+    nodes[bridge_base + 2u64] = make_constant_node(|declarations|::BUILTIN_TWO_ZERO);
+    let applied_equal: u64 = write_binary_apply(@mutable nodes[..], bridge_base + 3u64, bridge_base, 1u64, 2u64);
     let comparison_citations: [|declarations|::EqualityRule; 1] = [make_equality_rule(5u64, applied_equal, bridge_base + 1u64, 99u64)];
     let comparisons: [|declarations|::IntegerComparisonSpec; 1] = [|declarations|::IntegerComparisonSpec { integer_type: make_int_scalar(true, 64u64, false), left_term: 1u64, right_term: 2u64, applied_term: applied_equal }];
     mutable bridged_out: [|declarations|::EqualityRule; 8];
     let bridged: |declarations|::IntegerBridgeResult = |search|::collect_integer_bridge_rules(
         @mutable nodes[..],
-        bridge_base + 4u64,
+        bridge_base + 5u64,
         5u64,
         5u64,
         bridge_base,
@@ -1544,6 +1546,23 @@ public machine test_bounded_congruence_transitivity_ac_search_and_completion()
     // Expect 2 reflexivity rules (eq(a,a)=true, eq(b,b)=true) + 1 bridged identity (a=b).
     assert_true(bridged.rule_count == 3u64);
     assert_true(bridged_out[2u64].from_term == 1u64 && bridged_out[2u64].to_term == 2u64);
+
+    let false_citations: [|declarations|::EqualityRule; 1] = [make_equality_rule(5u64, applied_equal, bridge_base + 2u64, 100u64)];
+    let unbridged: |declarations|::IntegerBridgeResult = |search|::collect_integer_bridge_rules(
+        @mutable nodes[..],
+        bridged.next_node_count,
+        5u64,
+        5u64,
+        bridge_base,
+        @comparisons[..],
+        1u64,
+        @false_citations[..],
+        1u64,
+        @mutable bridged_out[..],
+        @mutable workspace
+    );
+    // Only the 2 reflexivity rules; `eq(a, b) == TwoZero` (false) must NOT bridge to `a == b`.
+    assert_true(unbridged.rule_count == 2u64);
     release_equality_scratch(move workspace);
 }
 
@@ -1553,15 +1572,16 @@ public machine test_finite_sum_equality_product_decomposition_and_quotient_fallb
 {
     mutable nodes: [|abstraction|::TermNode; 256];
     mutable workspace: |declarations|::EqualityScratch = create_equality_scratch(nodes.length);
-    // 0: Two, 1: left_sum, 2: right_sum, 3: TwoZero, 4: left_rec, 5: right_rec, 6: rep_left, 7: rep_right
+    // 0: Two, 1: left_sum, 2: right_sum, 3: TwoOne (true), 4: left_rec, 5: right_rec, 6: rep_left, 7: rep_right, 8: TwoZero (false)
     nodes[0u64] = make_two_node();
     nodes[1u64] = make_constant_node(11u64);
     nodes[2u64] = make_constant_node(12u64);
-    nodes[3u64] = make_constant_node(|declarations|::BUILTIN_TWO_ZERO);
+    nodes[3u64] = make_constant_node(|declarations|::BUILTIN_TWO_ONE);
     nodes[4u64] = make_constant_node(14u64);
     nodes[5u64] = make_constant_node(15u64);
     nodes[6u64] = make_constant_node(16u64);
     nodes[7u64] = make_constant_node(17u64);
+    nodes[8u64] = make_constant_node(|declarations|::BUILTIN_TWO_ZERO);
 
     // Build a 3-case payload-free enum sum (record_type_id = 500) and a payload-carrying sum (record_type_id = 501).
     let enum_case_ids: [u64; 3] = [1u64, 2u64, 3u64];
@@ -1569,7 +1589,7 @@ public machine test_finite_sum_equality_product_decomposition_and_quotient_fallb
     mutable sum_cases: [|declarations|::FiniteSumCaseSpec; 8];
     let enum_built: |declarations|::FiniteSumBuildResult = |finite_sum|::build_finite_sum(
         @mutable nodes[..],
-        8u64,
+        9u64,
         500u64,
         0u64,
         @enum_case_ids[..],
@@ -1638,7 +1658,8 @@ public machine test_finite_sum_equality_product_decomposition_and_quotient_fallb
     );
     assert_true(proved_by_bits.status == |declarations|::SEARCH_STATUS_PROVED);
 
-    // 2. Fallback to `prove_same_constructor`: test1(left) == TwoZero && test1(right) == TwoZero proves left == right.
+    // 2. Fallback to `prove_same_constructor`: test1(left) == TwoOne && test1(right) == TwoOne proves left == right.
+    //    Negative twin: test1(left) == TwoZero && test1(right) == TwoZero must NOT prove left == right.
     let same_constructor_citations: [|declarations|::EqualityRule; 2] = [
         make_equality_rule(0u64, base + 2u64, 3u64, 3u64),
         make_equality_rule(0u64, base + 3u64, 3u64, 4u64)
@@ -1658,6 +1679,26 @@ public machine test_finite_sum_equality_product_decomposition_and_quotient_fallb
         @mutable workspace
     );
     assert_true(proved_by_constructor.status == |declarations|::SEARCH_STATUS_PROVED);
+
+    let false_constructor_citations: [|declarations|::EqualityRule; 2] = [
+        make_equality_rule(0u64, base + 2u64, 8u64, 5u64),
+        make_equality_rule(0u64, base + 3u64, 8u64, 6u64)
+    ];
+    let unproved_by_false_constructor: |declarations|::EqualitySearchResult = |finite_sum|::prove_finite_sum_from_case_tests(
+        @mutable nodes[..],
+        proved_by_constructor.next_node_count,
+        enum_built.sum,
+        @sum_cases[..],
+        payload_built.next_case_count,
+        0u64,
+        1u64,
+        2u64,
+        @false_constructor_citations[..],
+        2u64,
+        4096u64,
+        @mutable workspace
+    );
+    assert_true(unproved_by_false_constructor.status == |declarations|::SEARCH_STATUS_NO_PROOF);
 
     // 3. Product record decomposition tracks exact outermost-first first unproved field path!
     let int_carrier: |declarations|::FieldCarrierSpec = make_scalar_carrier(make_int_scalar(true, 32u64, false));

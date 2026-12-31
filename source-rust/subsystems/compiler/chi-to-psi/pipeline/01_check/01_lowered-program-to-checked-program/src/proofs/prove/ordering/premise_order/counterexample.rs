@@ -816,14 +816,11 @@ fn populate_boolean_literal(
     scalar_values: &mut ValueRows<Option<(ScalarType, IntegerValue)>>,
 ) {
     let mut record = |subject: &ScalarTerm, holds: bool| {
-        if let ScalarTerm::Value { id, .. } = subject
+        if let ScalarTerm::Value { id, scalar_type } = subject
             && let Some(slot) = scalar_values.get_mut(*id)
             && slot.is_none()
         {
-            *slot = Some((
-                ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
-                IntegerValue::Unsigned(u128::from(holds)),
-            ));
+            *slot = Some((*scalar_type, IntegerValue::Unsigned(u128::from(holds))));
         }
     };
     if let Some((left, right)) = proposition.as_equal() {

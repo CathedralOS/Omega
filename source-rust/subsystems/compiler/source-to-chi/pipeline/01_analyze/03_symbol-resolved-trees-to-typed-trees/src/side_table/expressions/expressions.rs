@@ -1331,23 +1331,28 @@ impl<'input> SideTableTyper<'input> {
                     }
                     let arm_has_secrecy_refinement =
                         self.active_secrecy_refinements.len() > saved_secrecy;
-                    let arm_expected =
-                        unified_result.map(|ty| self.refine_type_with_active_secrecy(ty));
+                    let arm_expected = if self.in_mathematical_definition {
+                        None
+                    } else {
+                        unified_result.map(|ty| self.refine_type_with_active_secrecy(ty))
+                    };
                     let destination = Destination::Arm(arm_witness);
                     self.last_builtin_truth_comparison = None;
                     if let Some(arm_type) =
                         self.type_at_destination(arm.value, arm_expected, destination)
                     {
-                        if matches!(
-                            self.typed.type_pool.kind(arm_type),
-                            Some(
-                                TypeKind::Int
-                                    | TypeKind::Bool
-                                    | TypeKind::Float
-                                    | TypeKind::UntypedInt
-                                    | TypeKind::UntypedFloat
+                        if !self.in_mathematical_definition
+                            && matches!(
+                                self.typed.type_pool.kind(arm_type),
+                                Some(
+                                    TypeKind::Int
+                                        | TypeKind::Bool
+                                        | TypeKind::Float
+                                        | TypeKind::UntypedInt
+                                        | TypeKind::UntypedFloat
+                                )
                             )
-                        ) && let Some(arm_domains) = self.known_supplied_domains(arm.value)
+                            && let Some(arm_domains) = self.known_supplied_domains(arm.value)
                         {
                             if let Some(ref prev_domains) = first_arm_domains {
                                 if prev_domains != &arm_domains {
@@ -1363,7 +1368,9 @@ impl<'input> SideTableTyper<'input> {
                                 first_arm_domains = Some(arm_domains);
                             }
                         }
-                        if unified_result.is_none()
+                        if self.in_mathematical_definition {
+                            unified_result.get_or_insert(arm_type);
+                        } else if unified_result.is_none()
                             && matches!(arm_type, TypeId::UNTYPED_INT | TypeId::UNTYPED_FLOAT)
                         {
                             anonymous_result.get_or_insert(arm_type);
