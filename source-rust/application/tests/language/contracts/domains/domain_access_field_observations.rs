@@ -315,6 +315,20 @@ fn placed_access_view_reads_and_writes_agree_natively_and_in_psi() {
 }
 
 #[test]
+fn placed_external_store_keeps_the_recast_scalar_home() {
+    let source = include_str!("../../../fixtures/access/placed/recast_scalar/main.omg");
+    program::assert_silent_return(source);
+    let (output, report) = program::invoke(source, &["build", "--every-validator"]);
+    assert!(output.status.success(), "{report}");
+    let shared = source.replace("target: @mutable u8", "target: @u8");
+    let (output, report) = program::invoke(&shared, &["--check"]);
+    assert!(
+        !output.status.success() && report.contains("shared access only"),
+        "{report}"
+    );
+}
+
+#[test]
 fn placed_access_view_refuses_disallowed_operations() {
     let cases = [
         (

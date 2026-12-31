@@ -65,6 +65,31 @@ enum AccessStorage {
 }
 
 impl AccessReference {
+    fn ram(
+        source: &TerminalStructuralValue,
+        access: StructuralAccess,
+        correspondence: terminal_semantics::AccessRamCorrespondence,
+        home: AccessRamHome,
+        byte_offset: u64,
+    ) -> Self {
+        let mut presentation = source.clone();
+        presentation.structural_type = correspondence.carrier;
+        presentation.qualifications.clear();
+        presentation.projected_qualifications.clear();
+        Self {
+            storage: AccessStorage::Ram {
+                correspondence,
+                home,
+                byte_offset,
+            },
+            presentation,
+            access,
+            selected_field: None,
+            projection: Vec::new(),
+            source: source.clone(),
+        }
+    }
+
     fn authorize_ram_transfer(
         &self,
         plan: &terminal_psi::TerminalAccessViewPlan,
@@ -139,10 +164,30 @@ enum AccessRamHome {
         place: PlaceId,
         allocation: TerminalStructuralValue, // Exact allocation value expected to remain live at `(depth, place)`.
     },
+    Scalar(ScalarHome),
     PrivateEntry {
         recipe: psi_entry_memory::CheckedPrivateEntryRamRecipe,
         allocation: TerminalStructuralValue, // Synthetic entry allocation observed on normal Unit return.
     },
+}
+
+// A scalar recast borrows a storage endpoint, never a synthetic record.
+// Reuse primitive storage to retain the original loan across calls.
+#[derive(Clone, PartialEq, Eq)]
+struct ScalarHome {
+    storage: crate::storage::primitive_storage::PrimitiveStorage,
+    scalar: semantic_vocabulary::ScalarType,
+    place: PlaceId,
+}
+
+impl std::fmt::Debug for ScalarHome {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("ScalarHome")
+            .field("place", &self.place)
+            .field("scalar", &self.scalar)
+            .finish_non_exhaustive()
+    }
 }
 
 pub(crate) struct PrivateEntryRamAllocation {
@@ -213,6 +258,18 @@ impl TerminalExecution<'_> {
                     *depth => current_machine, structural_values
                 );
                 if *actual_machine != *machine || values.get(place) != Some(allocation) {
+                    return Err(malformed());
+                }
+            }
+            AccessRamHome::Scalar(home) => {
+                let value = self.read_primitive_storage(
+                    home.place,
+                    home.storage.clone(),
+                    home.scalar,
+                    home.scalar,
+                    false,
+                )?;
+                if !crate::engine::scalar_operations::terminal_scalar_belongs_to_type(&value) {
                     return Err(malformed());
                 }
             }
@@ -455,27 +512,18 @@ impl TerminalExecution<'_> {
                 "placed RAM source does not meet its captured allocation geometry",
             ));
         }
-        let mut presentation = source.clone();
-        presentation.structural_type = correspondence.carrier;
-        presentation.qualifications.clear();
-        presentation.projected_qualifications.clear();
-        let captured = AccessReference {
-            storage: AccessStorage::Ram {
-                correspondence,
-                home: AccessRamHome::Frame {
-                    depth,
-                    machine,
-                    place,
-                    allocation,
-                },
-                byte_offset: region.byte_offset,
-            },
-            presentation,
+        let captured = AccessReference::ram(
+            &source,
             access,
-            selected_field: None,
-            projection: Vec::new(),
-            source: source.clone(),
-        };
+            correspondence,
+            AccessRamHome::Frame {
+                depth,
+                machine,
+                place,
+                allocation,
+            },
+            region.byte_offset,
+        );
         let StructuralTypeShape::Record { fields, .. } =
             &self.structural_declaration(source.structural_type)?.shape
         else {
@@ -553,16 +601,96 @@ impl TerminalExecution<'_> {
         Ok(captured)
     }
 
+    fn capture_scalar_ram_home(
+        &self,
+        source: &StructuralArgument,
+        backing: &TerminalStructuralValue,
+        access: StructuralAccess,
+        correspondence: terminal_semantics::AccessRamCorrespondence,
+        projected: &super::ResolvedStructuralProjection,
+    ) -> Result<AccessReference, TerminalInterpretError> {
+        // A byte loan proves no stronger base alignment. Never infer alignment
+        // from the presentation, or invent a record allocation at the index.
+        let scalar = correspondence.whole_scalar().ok_or(malformed())?;
+        let length = correspondence.source_byte_length;
+        if correspondence.required_base.modulus() != 1
+            || projected
+                .byte_region
+                .as_ref()
+                .is_some_and(|region| region.byte_length as u64 != length)
+        {
+            return Err(malformed());
+        }
+        let StructuralTypeShape::Record { fields, .. } =
+            &self.structural_declaration(backing.structural_type)?.shape
+        else {
+            return Err(malformed());
+        };
+        let [field] = fields.as_slice() else {
+            return Err(malformed());
+        };
+        if field.id != correspondence.fields[0].source_field
+            || field.field_type.scalar_type() != Some(scalar)
+        {
+            return Err(malformed());
+        }
+        let segment = terminal_psi::StructuralPathSegment::Field(field.identity);
+        let (storage, observed) = match (projected.view_tip, &projected.byte_region) {
+            (None, Some(region)) => {
+                self.captured_byte_region_access(backing, region, &[segment])?
+            }
+            (Some(tip @ super::AggregateViewTip::Aggregate { view, .. }), None)
+                if view.byte_length == length =>
+            {
+                let (storage, observed, _) = self.aggregate_view_primitive_access(
+                    &projected.value,
+                    tip,
+                    &[segment],
+                    projected.collection_home.as_ref(),
+                    access == StructuralAccess::MutableBorrow,
+                )?;
+                (storage, observed)
+            }
+            _ => return Err(malformed()),
+        };
+        if observed != scalar {
+            return Err(malformed());
+        }
+        let value =
+            self.read_primitive_storage(source.place, storage.clone(), scalar, scalar, false)?;
+        if !value.satisfies_field(&field.field_type) {
+            return Err(malformed());
+        }
+        Ok(AccessReference::ram(
+            backing,
+            access,
+            correspondence,
+            AccessRamHome::Scalar(ScalarHome {
+                storage,
+                scalar,
+                place: source.place,
+            }),
+            0,
+        ))
+    }
+
     pub(crate) fn establish_access_reference(
         &mut self,
         operation: &Operation,
         source: &StructuralArgument,
     ) -> Result<(), TerminalInterpretError> {
         let result = operation.result.structural().ok_or(malformed())?;
-        let backing = self
-            .resolve_reference_call_arguments(std::slice::from_ref(source))?
-            .pop()
-            .ok_or(malformed())?;
+        let projected =
+            self.resolve_live_storage_projection(source.place, &source.path, source.access)?;
+        let mut backing = projected.value.clone();
+        let recast = match projected.view_tip {
+            Some(super::AggregateViewTip::Aggregate { view, .. }) => {
+                backing.structural_type = view.structural_type;
+                Some(view)
+            }
+            Some(_) => return Err(malformed()),
+            None => None,
+        };
         if result.multiplicity != StructuralMultiplicity::Affine
             || !result.qualifications.is_empty()
             || !result.projected_qualifications.is_empty()
@@ -589,7 +717,11 @@ impl TerminalExecution<'_> {
             source.access,
         )
         .map_err(|reason| TerminalInterpretError::AccessReference(reason.into()))?;
-        let captured = self.capture_access_ram_home(backing.clone(), access, correspondence)?;
+        let captured = if recast.is_some() || projected.byte_region.is_some() {
+            self.capture_scalar_ram_home(source, &backing, access, correspondence, &projected)?
+        } else {
+            self.capture_access_ram_home(backing.clone(), access, correspondence)?
+        };
         let mut identity_cursor = self.local_structural_identities.cursor();
         let carrier = TerminalStructuralValue::minted(
             self.local_structural_identities

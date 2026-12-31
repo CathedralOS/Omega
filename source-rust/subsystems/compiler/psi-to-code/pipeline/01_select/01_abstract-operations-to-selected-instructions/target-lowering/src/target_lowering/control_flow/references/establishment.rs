@@ -487,17 +487,22 @@ pub(crate) fn establish_access<'a>(
     let correspondence = expected.clone();
     let indices = formation_indices(function, live, types, source)?;
     let root = normalized_source(function, live, types, source)?;
-    if root.origins().iter().any(|origin| {
-        origin.path.iter().any(|segment| {
-            matches!(
-                segment,
-                terminal_psi::ReferenceOriginProjection::Exact(
-                    StructuralPathSegment::RepresentationView { .. }
-                )
-            )
-        })
-    }) {
-        return Err(invalid());
+    for origin in root.origins() {
+        for (index, segment) in origin.path.iter().enumerate() {
+            if let terminal_psi::ReferenceOriginProjection::Exact(
+                StructuralPathSegment::RepresentationView {
+                    structural_type,
+                    stored_scalar,
+                },
+            ) = segment
+                && (index + 1 != origin.path.len()
+                    || *structural_type != schema
+                    || stored_scalar.is_some()
+                    || !matches!(&correspondence, abstract_operations::AccessReferenceBacking::OrdinaryRam(ram) if ram.whole_scalar().is_some()))
+            {
+                return Err(invalid());
+            }
+        }
     }
     let result_home = super::super::aggregate_results::home(*psi_operation, result, types)?;
     live.references.insert(
