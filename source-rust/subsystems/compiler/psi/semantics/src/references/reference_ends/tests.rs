@@ -1166,3 +1166,439 @@ fn structural_type_table_and_invocation_owner_dedup_handle_dense_and_sparse() {
         .unwrap();
     assert_eq!(missing, None);
 }
+
+fn pack_machine_body(
+    blocks: &[Block],
+) -> (
+    terminal_psi::machines::body_slab::WaveBodySlab,
+    terminal_psi::machines::body_slab::MachineBodySpan,
+) {
+    let mut builder = terminal_psi::machines::body_slab::WaveBodyBuilder::new(0);
+    let span = builder.push_blocks(blocks);
+    (builder.finish(), span)
+}
+
+fn assert_error_eq(left: &Error, right: &Error) {
+    assert_eq!(left.kind, right.kind);
+    assert_eq!(left.machine, right.machine);
+    assert_eq!(left.operation, right.operation);
+    assert_eq!(left.edge, right.edge);
+    assert_eq!(left.block, right.block);
+    assert_eq!(left.detail, right.detail);
+}
+
+#[test]
+fn slab_block_graph_and_dead_tail_cutoff_match_blocks_without_reading_machine_blocks() {
+    use crate::descriptor_lifetimes::DescriptorFlowStep;
+
+    // 1. Dense 4-block graph parity (all 4,096 graphs).
+    let mut module = cyclic_ancestry_module(false, false);
+    let machine = &mut module.machines[0];
+    machine.blocks.truncate(4);
+    let ids = [1, 2, 3, 4].map(|id| BlockId::new(id).unwrap());
+    for (block, id) in machine.blocks.iter_mut().zip(ids) {
+        block.id = id;
+    }
+    let (dense_slab, dense_span) = pack_machine_body(&machine.blocks);
+    for mask in (0..(1 << 12)).step_by(17) {
+        let mut flow = FlatIdMap::new();
+        let mut bit = 1;
+        for (source, source_id) in ids.into_iter().enumerate() {
+            let mut step = DescriptorFlowStep::default();
+            for (target, target_id) in ids.into_iter().enumerate() {
+                if source == target {
+                    continue;
+                }
+                if mask & bit != 0 {
+                    step.successors.push(block_edge(target_id, 0));
+                }
+                bit <<= 1;
+            }
+            flow.insert((source_id, 0), step);
+        }
+        let expected = analyze_block_graph(machine, &flow);
+        let actual = analyze_block_graph_slab(&dense_slab, dense_span, &flow);
+        assert_eq!(expected.is_acyclic, actual.is_acyclic);
+        assert_eq!(expected.dense, actual.dense);
+        assert_eq!(expected.ids, actual.ids);
+        assert_eq!(expected.flags, actual.flags);
+    }
+
+    // 2. Sparse out-of-order blocks parity.
+    let [first, second, third, last] = [10, 20, 30, 40].map(|id| BlockId::new(id).unwrap());
+    for (block, id) in machine.blocks.iter_mut().zip([last, third, first, second]) {
+        block.id = id;
+    }
+    let (sparse_slab, sparse_span) = pack_machine_body(&machine.blocks);
+    let mut sparse_flow = FlatIdMap::new();
+    for (source, ordinal, target, entry) in [
+        (second, 0, first, 0),
+        (first, 0, first, 1),
+        (first, 1, second, 0),
+        (first, 2, third, 1),
+        (last, 2, last, 1),
+    ] {
+        let mut step = DescriptorFlowStep::default();
+        step.successors.push(block_edge(target, entry));
+        sparse_flow.insert((source, ordinal), step);
+    }
+    let expected_sparse = analyze_block_graph(machine, &sparse_flow);
+    let actual_sparse = analyze_block_graph_slab(&sparse_slab, sparse_span, &sparse_flow);
+    assert_eq!(expected_sparse.is_acyclic, actual_sparse.is_acyclic);
+    assert_eq!(expected_sparse.dense, actual_sparse.dense);
+    assert_eq!(expected_sparse.ids, actual_sparse.ids);
+    assert_eq!(expected_sparse.flags, actual_sparse.flags);
+
+    // 3. Dead-tail cutoff parity with `machine.blocks` explicitly cleared!
+    let full_module = cyclic_ancestry_module(false, false);
+    let analyses = crate::ModuleAnalyses::new(&full_module).unwrap();
+    let machine_id = full_module.machines[0].id;
+    let rows = analyses
+        .descriptor_closure(DescriptorSlotKind::BorrowedStorage, [machine_id])
+        .unwrap();
+    let mut analysis = analyses.analysis(DescriptorSlotKind::BorrowedStorage, &rows);
+    let flow = analysis.compact_flow_arc(machine_id).unwrap();
+    let predecessors = FlowPredecessors::new(&*flow);
+    let (full_slab, full_span) = pack_machine_body(&full_module.machines[0].blocks);
+
+    let mut header_only_machine = full_module.machines[0].clone();
+    header_only_machine.blocks = Default::default();
+
+    let expected_cutoff = dead_tail_cutoff(
+        &full_module,
+        &full_module.machines[0],
+        &*flow,
+        &predecessors,
+    );
+    let actual_cutoff = dead_tail_cutoff_slab(
+        &full_module,
+        &header_only_machine,
+        &full_slab,
+        full_span,
+        &*flow,
+        &predecessors,
+    );
+    let expected_indexed = dead_tail_cutoff_indexed(
+        &full_module,
+        analyses.types(),
+        &full_module.machines[0],
+        &*flow,
+        &predecessors,
+    );
+    let actual_indexed = dead_tail_cutoff_indexed_slab(
+        &full_module,
+        analyses.types(),
+        &header_only_machine,
+        &full_slab,
+        full_span,
+        &*flow,
+        &predecessors,
+    );
+    assert_eq!(expected_cutoff.is_acyclic(), actual_cutoff.is_acyclic());
+    assert_eq!(expected_indexed.is_acyclic(), actual_indexed.is_acyclic());
+    for place in &full_module.machines[0].structural_places {
+        assert_eq!(
+            expected_cutoff.stop_for(place.id),
+            actual_cutoff.stop_for(place.id)
+        );
+        assert_eq!(
+            expected_indexed.stop_for(place.id),
+            actual_indexed.stop_for(place.id)
+        );
+    }
+}
+
+#[test]
+fn slab_reference_ends_match_blocks_for_acyclic_cyclic_calls_and_empty_machine_blocks() {
+    // 1. Acyclic positive parity via CandidateWave::for_machine_slab,
+    // candidates_for_machine_slab, AND direct machine_candidates_slab with empty `blocks`.
+    let acyclic = cyclic_ancestry_module(false, false);
+    let machine_id = acyclic.machines[0].id;
+    let analyses = crate::ModuleAnalyses::new(&acyclic).unwrap();
+    let (slab, span) = pack_machine_body(&acyclic.machines[0].blocks);
+
+    let wave = CandidateWave::new(&analyses, vec![machine_id])
+        .ok()
+        .unwrap();
+    let (expected_candidates, _) = wave.for_machine(machine_id).ok().unwrap().unwrap();
+    let (slab_wave_candidates, _) = wave
+        .for_machine_slab(machine_id, &slab, span)
+        .ok()
+        .unwrap()
+        .unwrap();
+    let standalone_slab = candidates_for_machine_slab(&analyses, machine_id, &slab, span)
+        .ok()
+        .unwrap();
+    assert_eq!(expected_candidates, slab_wave_candidates);
+    assert_eq!(expected_candidates, standalone_slab);
+
+    // Prove machine_candidates_slab never reads `machine.blocks` by clearing them.
+    let rows = analyses
+        .descriptor_closure(DescriptorSlotKind::BorrowedStorage, [machine_id])
+        .unwrap();
+    let prepared = rows.machine(machine_id).unwrap();
+    let mut analysis = analyses.analysis(DescriptorSlotKind::BorrowedStorage, &rows);
+    let flow = analysis.compact_flow_arc(machine_id).unwrap();
+    let mut header_only = acyclic.machines[0].clone();
+    header_only.blocks = Default::default();
+    let mut scratch = MachineCandidatesScratch::default();
+    let direct_slab = machine_candidates_slab(
+        &analyses,
+        &header_only,
+        &slab,
+        span,
+        prepared,
+        &*flow,
+        &mut analysis,
+        &mut scratch,
+    )
+    .ok()
+    .unwrap();
+    assert_eq!(expected_candidates, direct_slab);
+
+    // 2. Negative error parity: cyclic ancestry at terminator AND at operation,
+    // verifying exact (kind, machine, operation, edge, block, detail) equality
+    // even when `header_only.blocks` is empty!
+    for with_exit_operation in [false, true] {
+        let cyclic = cyclic_ancestry_module(true, with_exit_operation);
+        let cyclic_id = cyclic.machines[0].id;
+        let cyclic_analyses = crate::ModuleAnalyses::new(&cyclic).unwrap();
+        let (cyclic_slab, cyclic_span) = pack_machine_body(&cyclic.machines[0].blocks);
+
+        let expected_err = candidates_in(&cyclic_analyses).expect_err("cyclic blocks must fail");
+        let wave_err =
+            candidates_for_machine_slab(&cyclic_analyses, cyclic_id, &cyclic_slab, cyclic_span)
+                .expect_err("cyclic slab wave must fail");
+        assert_error_eq(&expected_err, &wave_err);
+
+        let cyclic_rows = cyclic_analyses
+            .descriptor_closure(DescriptorSlotKind::BorrowedStorage, [cyclic_id])
+            .unwrap();
+        let cyclic_prepared = cyclic_rows.machine(cyclic_id).unwrap();
+        let mut cyclic_analysis =
+            cyclic_analyses.analysis(DescriptorSlotKind::BorrowedStorage, &cyclic_rows);
+        let cyclic_flow = cyclic_analysis.compact_flow_arc(cyclic_id).unwrap();
+        let mut cyclic_header_only = cyclic.machines[0].clone();
+        cyclic_header_only.blocks = Default::default();
+        let mut cyclic_scratch = MachineCandidatesScratch::default();
+        let direct_err = machine_candidates_slab(
+            &cyclic_analyses,
+            &cyclic_header_only,
+            &cyclic_slab,
+            cyclic_span,
+            cyclic_prepared,
+            &*cyclic_flow,
+            &mut cyclic_analysis,
+            &mut cyclic_scratch,
+        )
+        .expect_err("cyclic direct slab must fail");
+        assert_error_eq(&expected_err, &direct_err);
+    }
+
+    // 3. Call-graph parity (caller with CallUnit invoking shared callee).
+    let mut call_module = cyclic_ancestry_module(false, false);
+    let callee_id = MachineId::new(2).unwrap();
+    let mut callee = call_module.machines[0].clone();
+    callee.id = callee_id;
+    call_module.machines.push(callee);
+    call_module.machines[0].blocks[5].operations = vec![Operation::unsuspended(
+        OperationId::new(4).unwrap(),
+        OperationResult::Unit,
+        OperationKind::CallUnit {
+            callee: callee_id,
+            arguments: vec![ValueId::new(1).unwrap(), ValueId::new(2).unwrap()].into(),
+            structural_arguments: vec![StructuralArgument {
+                place: PlaceId::new(3).unwrap(),
+                path: Default::default(),
+                access: StructuralAccess::Owned,
+            }]
+            .into(),
+            erased_arguments: Default::default(),
+            erased_proof_arguments: Default::default(),
+            claim_transfers: Default::default(),
+            requirement_obligations: Default::default(),
+            crash_continuations: Default::default(),
+        },
+    )]
+    .into();
+    let call_analyses = crate::ModuleAnalyses::new(&call_module).unwrap();
+    let caller_id = call_module.machines[0].id;
+    let (caller_slab, caller_span) = pack_machine_body(&call_module.machines[0].blocks);
+    let expected_call_table = candidates_in(&call_analyses).ok().unwrap();
+    let expected_call = expected_call_table.get(caller_id).unwrap();
+    let actual_call =
+        candidates_for_machine_slab(&call_analyses, caller_id, &caller_slab, caller_span)
+            .ok()
+            .unwrap();
+    assert_eq!(*expected_call, actual_call);
+
+    // 4. Negative call-owner validation parity on mismatched slab body.
+    let call_rows = call_analyses
+        .descriptor_closure(DescriptorSlotKind::BorrowedStorage, [caller_id])
+        .unwrap();
+    let call_prepared = call_rows.machine(caller_id).unwrap();
+    let mut wrong_blocks = call_module.machines[0].blocks.clone();
+    wrong_blocks[5].operations[0].id = OperationId::new(999).unwrap();
+    let (wrong_slab, wrong_span) = pack_machine_body(&wrong_blocks);
+    let expected_owner_err = validate_call_owners_with(
+        call_analyses.types(),
+        MachineBodyView::Blocks(&wrong_blocks),
+        call_prepared,
+    )
+    .expect_err("mismatched operation id must fail on blocks");
+    let actual_owner_err = validate_call_owners_with(
+        call_analyses.types(),
+        MachineBodyView::Slab {
+            slab: &wrong_slab,
+            span: wrong_span,
+        },
+        call_prepared,
+    )
+    .expect_err("mismatched operation id must fail on slab");
+    assert_eq!(expected_owner_err, actual_owner_err);
+}
+
+#[test]
+fn reference_ends_op_tag_classifiers_match_operation_kind_helpers() {
+    let place = PlaceId::new(1).unwrap();
+    let value = ValueId::new(1).unwrap();
+    let obligation = semantic_vocabulary::ObligationId::new(1).unwrap();
+    let structural_type = StructuralTypeId::new(1).unwrap();
+    let argument = StructuralArgument {
+        place,
+        path: Vec::new().into(),
+        access: StructuralAccess::SharedBorrow,
+    };
+    let kinds = [
+        OperationKind::EstablishReference {
+            source: argument.clone(),
+            storage: None,
+        },
+        OperationKind::EstablishAccessReference {
+            source: argument.clone(),
+            resident: None,
+        },
+        OperationKind::EstablishElementView {
+            destination: place,
+            source: argument.clone(),
+            element: structural_type,
+            region: terminal_psi::ElementViewRegion::WholeCollection,
+        },
+        OperationKind::EstablishMutableElementView {
+            destination: place,
+            source: argument.clone(),
+            element: structural_type,
+            region: terminal_psi::ElementViewRegion::WholeCollection,
+        },
+        OperationKind::UpgradeMutability {
+            source: argument.clone(),
+        },
+        OperationKind::ByteSequenceSubslice {
+            source: argument.clone(),
+            start: value,
+            end: value,
+            length: value,
+            obligation,
+        },
+        OperationKind::ElementViewSubslice {
+            source: argument.clone(),
+            start: value,
+            end: value,
+            length: value,
+            obligation,
+        },
+        OperationKind::ElementViewFixedArray {
+            source: argument.clone(),
+            length: value,
+            extent: 4,
+            obligation,
+        },
+        OperationKind::StoreStructuralField {
+            streaming: false,
+            disposition: terminal_psi::StructuralStoreDisposition::ReplaceDiscardable,
+            destination: place,
+            path: Vec::new(),
+            field: None,
+            value: argument.clone(),
+        },
+        OperationKind::StructuralByteViewFieldStore {
+            destination: place,
+            path: Vec::new(),
+            field: None,
+            source: place,
+            predicate_obligation: None,
+        },
+        OperationKind::Call {
+            callee: MachineId::new(1).unwrap(),
+            arguments: Vec::new().into(),
+            erased_arguments: Vec::new().into(),
+            erased_proof_arguments: Vec::new().into(),
+            requirement_obligations: Vec::new().into(),
+            crash_continuations: Vec::new().into(),
+        },
+        OperationKind::CallMachine {
+            callee: value,
+            contract: semantic_vocabulary::CallableContractId::new(1).unwrap(),
+            arguments: Vec::new().into(),
+            erased_arguments: Vec::new().into(),
+            erased_proof_arguments: Vec::new().into(),
+            structural_arguments: Vec::new().into(),
+            claim_transfers: Vec::new().into(),
+            requirement_obligations: Vec::new().into(),
+            crash_continuations: Vec::new().into(),
+        },
+        OperationKind::BoundaryCall {
+            boundary: semantic_vocabulary::BoundaryMachineId::new(1).unwrap(),
+            arguments: Vec::new().into(),
+            structural_arguments: Vec::new().into(),
+            completion_receipts: Vec::new().into(),
+            requirement_obligations: Vec::new().into(),
+        },
+        OperationKind::EstablishZeroedStructural {},
+        OperationKind::BooleanConstant { value: true },
+    ];
+    let operations: Vec<Operation> = kinds
+        .iter()
+        .enumerate()
+        .map(|(ordinal, kind)| {
+            Operation::unsuspended(
+                OperationId::new((ordinal + 1) as u64).unwrap(),
+                OperationResult::Unit,
+                kind.clone(),
+            )
+        })
+        .collect();
+    let mut block = Block::plain(
+        BlockId::new(1).unwrap(),
+        Vec::new(),
+        Terminator::ReturnUnit {
+            edge: EdgeId::new(1).unwrap(),
+            cleanup_actions: Vec::new().into(),
+        },
+    );
+    block.operations = operations.clone().into();
+    let (slab, span) = pack_machine_body(std::slice::from_ref(&block));
+    for (row, operation) in slab.ops(span).iter().zip(&operations) {
+        let tag = row.op_tag().expect("packed op tag");
+        assert_eq!(
+            is_retained_loan_source_op_tag(tag),
+            retained_loan_source(&operation.kind).is_some(),
+            "retained_loan_source mismatch for {tag:?}"
+        );
+        assert_eq!(
+            is_invocation_op_tag(tag),
+            operation.declared_invocation().is_some()
+                || operation.kind.callable_invocation().is_some(),
+            "invocation mismatch for {tag:?}"
+        );
+        assert_eq!(
+            is_indexed_store_op_tag(tag),
+            matches!(
+                operation.kind,
+                OperationKind::StoreStructuralField { .. }
+                    | OperationKind::StructuralByteViewFieldStore { .. }
+            ),
+            "indexed store mismatch for {tag:?}"
+        );
+    }
+}

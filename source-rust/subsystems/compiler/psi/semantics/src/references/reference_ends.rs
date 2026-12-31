@@ -21,9 +21,129 @@ use crate::descriptors::row_source::DescriptorRowSource;
 use crate::module_analyses::DescriptorRows;
 use arena::IdTable;
 use semantic_vocabulary::{BlockId, EdgeId, MachineId, OperationId, PlaceId};
+use terminal_psi::machines::body_slab::{MachineBodySpan, OpTag, TermTag, WaveBodySlab};
 use terminal_psi::{
     OperationKind, StructuralAccess, StructuralArgument, TerminalModule, Terminator,
 };
+
+#[derive(Clone, Copy)]
+pub(super) enum MachineBodyView<'a> {
+    Blocks(&'a [terminal_psi::Block]),
+    Slab {
+        slab: &'a WaveBodySlab,
+        span: MachineBodySpan,
+    },
+}
+
+impl<'a> MachineBodyView<'a> {
+    #[inline]
+    pub(super) fn block_count(self) -> usize {
+        match self {
+            Self::Blocks(blocks) => blocks.len(),
+            Self::Slab { span, .. } => span.blocks_len as usize,
+        }
+    }
+
+    #[inline]
+    pub(super) fn operation_count(self) -> usize {
+        match self {
+            Self::Blocks(blocks) => blocks.iter().map(|block| block.operations.len()).sum(),
+            Self::Slab { span, .. } => span.ops_len as usize,
+        }
+    }
+
+    #[inline]
+    pub(super) fn block_id_at(self, block_slot: usize) -> BlockId {
+        match self {
+            Self::Blocks(blocks) => blocks[block_slot].id,
+            Self::Slab { slab, span } => slab.block_fields(span, block_slot).id,
+        }
+    }
+
+    /// Mirrors `TerminalMachine::block_slot` across both block lists and flat wave slabs.
+    pub(super) fn block_slot(self, target: BlockId) -> Option<usize> {
+        match self {
+            Self::Blocks(blocks) => usize::try_from(target.get() - 1)
+                .ok()
+                .filter(|&slot| blocks.get(slot).is_some_and(|block| block.id == target))
+                .or_else(|| blocks.iter().position(|block| block.id == target)),
+            Self::Slab { slab, span } => {
+                let count = slab.blocks(span).len();
+                usize::try_from(target.get() - 1)
+                    .ok()
+                    .filter(|&slot| slot < count && slab.block_fields(span, slot).id == target)
+                    .or_else(|| (0..count).find(|&slot| slab.block_fields(span, slot).id == target))
+            }
+        }
+    }
+
+    #[inline]
+    pub(super) fn block_operation_count(self, block_slot: usize) -> usize {
+        match self {
+            Self::Blocks(blocks) => blocks[block_slot].operations.len(),
+            Self::Slab { slab, span } => slab.block_ops(&slab.blocks(span)[block_slot]).len(),
+        }
+    }
+
+    #[inline]
+    pub(super) fn block_structural_parameters(
+        self,
+        block_slot: usize,
+    ) -> &'a [terminal_psi::StructuralParameterDeclaration] {
+        match self {
+            Self::Blocks(blocks) => &blocks[block_slot].structural_parameters,
+            Self::Slab { slab, span } => slab.block_fields(span, block_slot).structural_parameters,
+        }
+    }
+
+    pub(super) fn operation_id_at_slot(
+        self,
+        block_slot: usize,
+        operation_index: usize,
+    ) -> Option<OperationId> {
+        match self {
+            Self::Blocks(blocks) => blocks[block_slot]
+                .operations
+                .get(operation_index)
+                .map(|operation| operation.id),
+            Self::Slab { slab, span } => slab
+                .block_ops(&slab.blocks(span)[block_slot])
+                .get(operation_index)
+                .map(|operation_row| operation_row.header(slab).id),
+        }
+    }
+
+    pub(super) fn operation_id_at(self, position: DescriptorPosition) -> Option<OperationId> {
+        let operation_index = usize::try_from(position.1).ok()?;
+        let block_slot = self.block_slot(position.0)?;
+        self.operation_id_at_slot(block_slot, operation_index)
+    }
+
+    pub(super) fn last_operation_id_at_slot(self, block_slot: usize) -> Option<OperationId> {
+        match self {
+            Self::Blocks(blocks) => blocks[block_slot]
+                .operations
+                .last()
+                .map(|operation| operation.id),
+            Self::Slab { slab, span } => slab
+                .block_ops(&slab.blocks(span)[block_slot])
+                .last()
+                .map(|operation_row| operation_row.header(slab).id),
+        }
+    }
+
+    pub(super) fn terminator_edge_at_slot(self, block_slot: usize) -> Option<EdgeId> {
+        match self {
+            Self::Blocks(blocks) => terminator_edge(&blocks[block_slot].terminator),
+            Self::Slab { slab, span } => {
+                let terminator = slab
+                    .terminator(&slab.blocks(span)[block_slot])
+                    .decode_terminator(slab);
+                terminator_edge(&terminator)
+            }
+        }
+    }
+}
 
 #[derive(Debug, PartialEq)]
 pub struct Candidate {
@@ -336,24 +456,22 @@ impl Error {
     /// Locates a reference-disposition failure at the operation or terminator
     /// edge corresponding to `position`, falling back to `fallback_operation`
     /// when `position` lands on a terminator.
-    fn at_position(
-        machine: &terminal_psi::TerminalMachine,
+    fn at_position_in(
+        machine_id: MachineId,
+        body: MachineBodyView<'_>,
         position: DescriptorPosition,
         fallback_operation: Option<OperationId>,
         kind: ErrorKind,
         detail: impl Into<std::sync::Arc<str>>,
     ) -> Self {
-        let block = machine.block(&position.0);
-        if let Some(operation) = block
-            .and_then(|block| {
-                usize::try_from(position.1)
-                    .ok()
-                    .and_then(|operation_index| block.operations.get(operation_index))
-            })
-            .map(|operation| operation.id)
-        {
+        let block_slot = body.block_slot(position.0);
+        if let Some(operation) = block_slot.and_then(|slot| {
+            usize::try_from(position.1)
+                .ok()
+                .and_then(|operation_index| body.operation_id_at_slot(slot, operation_index))
+        }) {
             return Self {
-                machine: machine.id,
+                machine: machine_id,
                 operation: Some(operation),
                 edge: None,
                 block: Some(position.0),
@@ -361,12 +479,11 @@ impl Error {
                 detail: detail.into(),
             };
         }
-        let edge = block.and_then(|block| terminator_edge(&block.terminator));
-        let operation = fallback_operation.or_else(|| {
-            block.and_then(|block| block.operations.last().map(|operation| operation.id))
-        });
+        let edge = block_slot.and_then(|slot| body.terminator_edge_at_slot(slot));
+        let operation = fallback_operation
+            .or_else(|| block_slot.and_then(|slot| body.last_operation_id_at_slot(slot)));
         Self {
-            machine: machine.id,
+            machine: machine_id,
             operation,
             edge,
             block: Some(position.0),
@@ -412,18 +529,6 @@ fn terminator_edge(terminator: &Terminator) -> Option<EdgeId> {
         Terminator::Conditional { when_true, .. } => Some(when_true.edge),
         Terminator::StructuralCase { cases, .. } => cases.first().map(|case| case.edge),
     }
-}
-
-fn operation_at(
-    machine: &terminal_psi::TerminalMachine,
-    position: DescriptorPosition,
-) -> Option<OperationId> {
-    let index = usize::try_from(position.1).ok()?;
-    machine
-        .block(&position.0)?
-        .operations
-        .get(index)
-        .map(|operation| operation.id)
 }
 
 fn contains_machine_id(sorted_ids: &[MachineId], target: MachineId) -> bool {
@@ -537,8 +642,8 @@ impl SeenInvocationOwners {
 /// the remaining cyclic descriptors in `selected`, falling back to any
 /// retained-loan formation in the machine when ancestry passed through block
 /// parameters. Only called on the cyclic-ancestry error path.
-fn cyclic_birth_operation(
-    machine: &terminal_psi::TerminalMachine,
+fn cyclic_birth_operation_in(
+    body: MachineBodyView<'_>,
     retained_inputs: &FlatIdSlices<DescriptorPosition, (DescriptorLocation, usize)>,
     selected: &[(DescriptorLocation, Option<Candidate>)],
 ) -> Option<OperationId> {
@@ -572,13 +677,13 @@ fn cyclic_birth_operation(
             inputs
                 .iter()
                 .any(|(parent, _)| is_selected(parent))
-                .then(|| operation_at(machine, birth))
+                .then(|| body.operation_id_at(birth))
                 .flatten()
         })
         .or_else(|| {
             retained_inputs
                 .iter()
-                .find_map(|(&birth, _)| operation_at(machine, birth))
+                .find_map(|(&birth, _)| body.operation_id_at(birth))
         })
 }
 
@@ -591,8 +696,9 @@ mod tests;
 pub use crate::descriptors::dataflow::engine::ReferenceHistory;
 use block_graph_and_cutoff::*;
 pub use block_graph_and_cutoff::{
-    CandidateWave, candidates, candidates_for_machines, candidates_for_machines_in, candidates_in,
-    dead_tail_cutoff, dead_tail_cutoff_indexed,
+    CandidateWave, candidates, candidates_for_machine_slab, candidates_for_machines,
+    candidates_for_machines_in, candidates_in, dead_tail_cutoff, dead_tail_cutoff_indexed,
+    dead_tail_cutoff_indexed_slab, dead_tail_cutoff_slab,
 };
 use dependencies_and_windows::*;
 use machine_candidates::*;

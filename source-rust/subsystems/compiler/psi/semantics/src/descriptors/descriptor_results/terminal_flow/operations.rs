@@ -8,8 +8,8 @@ use terminal_psi::{RecordFieldValue, element_view_establish_pair_pattern};
 impl FlowAdapter<'_> {
     pub(super) fn adapt_operation(
         &mut self,
-        block: &terminal_psi::Block,
-        index: usize,
+        block_id: BlockId,
+        operation_index: usize,
         operation: &Operation,
         declarations: &[terminal_psi::StructuralPlaceDeclaration],
         scalar_block: bool,
@@ -17,7 +17,7 @@ impl FlowAdapter<'_> {
         *self.failure_position = None;
         *self.failure_successor = None;
         *self.failure_detail = None;
-        let position = (block.id, u32::try_from(index).ok()?);
+        let position = (block_id, u32::try_from(operation_index).ok()?);
         *self.failure_position = Some(position);
 
         if scalar_block
@@ -39,7 +39,7 @@ impl FlowAdapter<'_> {
                 }
             }
             let step = DescriptorFlowStep {
-                fallthrough: Some((block.id, position.1 + 1)),
+                fallthrough: Some((block_id, position.1 + 1)),
                 ..Default::default()
             };
             if self.graph.flow.insert(position, step).is_some() {
@@ -48,10 +48,72 @@ impl FlowAdapter<'_> {
             return Some(());
         }
 
+        self.adapt_non_scalar_operation(block_id, position, operation, declarations)
+    }
+
+    pub(super) fn adapt_op_row(
+        &mut self,
+        block_id: BlockId,
+        operation_index: usize,
+        operation_row: &OpRow,
+        slab: &WaveBodySlab,
+        declarations: &[terminal_psi::StructuralPlaceDeclaration],
+        scalar_block: bool,
+    ) -> Option<()> {
+        *self.failure_position = None;
+        *self.failure_successor = None;
+        *self.failure_detail = None;
+        let position = (block_id, u32::try_from(operation_index).ok()?);
+        *self.failure_position = Some(position);
+
+        let tag = operation_row.op_tag()?;
+        if operation_row.result_kind > 2 {
+            return None;
+        }
+        if scalar_block || (operation_row.result_kind != 2 && is_pure_scalar_op_tag(tag)) {
+            if operation_row.result_kind == 1 {
+                let ResultFields::Scalar(result) = operation_row.header(slab).result else {
+                    return None;
+                };
+                if tag == OpTag::IntegerConstant
+                    && let OperationKind::IntegerConstant {
+                        value: semantic_vocabulary::IntegerValue::Unsigned(value),
+                    } = operation_row.decode_kind(slab)
+                    && let Ok(index) = u64::try_from(value)
+                {
+                    self.graph.unsigned_index_literals.push((result.id, index));
+                }
+                if self.scalar_premises {
+                    self.graph
+                        .payload_scalar_definitions
+                        .insert(position, ScalarIdList::Single(result.id));
+                }
+            }
+            let step = DescriptorFlowStep {
+                fallthrough: Some((block_id, position.1 + 1)),
+                ..Default::default()
+            };
+            if self.graph.flow.insert(position, step).is_some() {
+                return None;
+            }
+            return Some(());
+        }
+
+        let operation = operation_row.decode_operation(slab);
+        self.adapt_non_scalar_operation(block_id, position, &operation, declarations)
+    }
+
+    fn adapt_non_scalar_operation(
+        &mut self,
+        block_id: BlockId,
+        position: DescriptorPosition,
+        operation: &Operation,
+        declarations: &[terminal_psi::StructuralPlaceDeclaration],
+    ) -> Option<()> {
         // An operation falls through inline to the next position with zero heap
         // allocation. Only terminators allocate `DescriptorFlowEdge` rows.
         let mut step = DescriptorFlowStep {
-            fallthrough: Some((block.id, position.1 + 1)),
+            fallthrough: Some((block_id, position.1 + 1)),
             ..Default::default()
         };
         self.record_scalar_observations(position, operation, &mut step)?;
@@ -712,7 +774,7 @@ impl FlowAdapter<'_> {
         ) {
             step.authority_derivations = step.derivations.clone();
         }
-        step.fallthrough = Some((block.id, position.1 + 1));
+        step.fallthrough = Some((block_id, position.1 + 1));
         if self.graph.flow.insert(position, step).is_some() {
             return None;
         }
@@ -1264,7 +1326,7 @@ impl FlowAdapter<'_> {
 // Must remain a strict subset of operations for which
 // `record_payload_invalidations`, `record_scalar_observations`,
 // `record_storage_uses`, and `record_owned_consumption` are all no-ops.
-fn is_pure_scalar_operation(kind: &OperationKind) -> bool {
+pub(super) fn is_pure_scalar_operation(kind: &OperationKind) -> bool {
     matches!(
         kind,
         OperationKind::IntegerConstant { .. }
@@ -1302,6 +1364,134 @@ fn is_pure_scalar_operation(kind: &OperationKind) -> bool {
             | OperationKind::SaturatingIntegerMultiply { .. }
             | OperationKind::AtomicFence { .. }
     )
+}
+
+/// Exhaustive tag-level mirror of [`is_pure_scalar_operation`] so the slab path
+/// skips decoding `OperationKind` on pure-scalar operations without wildcards.
+pub(super) fn is_pure_scalar_op_tag(tag: OpTag) -> bool {
+    match tag {
+        OpTag::IntegerConstant
+        | OpTag::BooleanConstant
+        | OpTag::IeeeFloatConstant
+        | OpTag::BooleanNot
+        | OpTag::BooleanEqual
+        | OpTag::IntegerEqual
+        | OpTag::IntegerLessThan
+        | OpTag::IntegerLessOrEqual
+        | OpTag::IntegerBitwiseNot
+        | OpTag::IntegerWiden
+        | OpTag::IntegerExactCast
+        | OpTag::IntegerBitwiseAnd
+        | OpTag::IntegerBitwiseOr
+        | OpTag::IntegerBitwiseXor
+        | OpTag::WrappingIntegerShiftLeft
+        | OpTag::WrappingIntegerShiftRight
+        | OpTag::ExactIntegerShiftLeft
+        | OpTag::ExactIntegerShiftRight
+        | OpTag::ExactIntegerAdd
+        | OpTag::ExactIntegerSubtract
+        | OpTag::ExactIntegerMultiply
+        | OpTag::ExactIntegerDivide
+        | OpTag::ExactIntegerRemainder
+        | OpTag::WrappingIntegerDivide
+        | OpTag::WrappingIntegerRemainder
+        | OpTag::SaturatingIntegerDivide
+        | OpTag::SaturatingIntegerRemainder
+        | OpTag::WrappingIntegerAdd
+        | OpTag::SaturatingIntegerAdd
+        | OpTag::WrappingIntegerSubtract
+        | OpTag::SaturatingIntegerSubtract
+        | OpTag::WrappingIntegerMultiply
+        | OpTag::SaturatingIntegerMultiply
+        | OpTag::AtomicFence => true,
+        OpTag::CpuSupports
+        | OpTag::ActivateTaskRegister
+        | OpTag::PackedIntegerUnary
+        | OpTag::PackedIntegerBinary
+        | OpTag::PackedIntegerTernary
+        | OpTag::PackedFloatUnary
+        | OpTag::PackedFloatBinary
+        | OpTag::PackedFloatTernary
+        | OpTag::ReadTaskRegister
+        | OpTag::ReloadSegmentDescriptors
+        | OpTag::ReadSegmentSelector
+        | OpTag::ReadScalarApplication
+        | OpTag::EstablishNativeCodeLayout
+        | OpTag::MachineAddress
+        | OpTag::BorrowAt
+        | OpTag::UpgradeMutability
+        | OpTag::StorageAddress
+        | OpTag::StorageAlignment
+        | OpTag::FixedArrayLength
+        | OpTag::GlobalDescriptorTable
+        | OpTag::FxState
+        | OpTag::EstablishAccessReference
+        | OpTag::EstablishReference
+        | OpTag::ReleaseReference
+        | OpTag::EstablishScalarArray
+        | OpTag::EstablishActivationClaim
+        | OpTag::ReleaseActivationClaim
+        | OpTag::SplitActivationClaim
+        | OpTag::MergeActivationClaim
+        | OpTag::EstablishStructuralArray
+        | OpTag::EstablishZeroedStructural
+        | OpTag::EstablishStructuralLocal
+        | OpTag::EstablishPrimitiveLocal
+        | OpTag::PrimitiveScalarRead
+        | OpTag::StructuralByteSequenceFieldLength
+        | OpTag::StructuralByteSequenceFieldByteStore
+        | OpTag::WriteOnlyPrimitiveStore
+        | OpTag::ByteSequenceStore
+        | OpTag::StructuralByteSequenceFieldStore
+        | OpTag::StructuralByteViewFieldStore
+        | OpTag::StructuralByteSequenceFieldRead
+        | OpTag::StructuralScalarFieldStore
+        | OpTag::MoveStructuralField
+        | OpTag::StoreStructuralField
+        | OpTag::EstablishScalarCase
+        | OpTag::EstablishStructuralCase
+        | OpTag::StructuralCaseMembership
+        | OpTag::MoveStructuralValue
+        | OpTag::DecomposeStructuralValue
+        | OpTag::TransformContent
+        | OpTag::StructuralLeafCopy
+        | OpTag::StructuralCaseLeafCopy
+        | OpTag::EstablishByteSequenceConcatenation
+        | OpTag::EstablishByteSequenceLiteral
+        | OpTag::ByteSequenceLength
+        | OpTag::ByteSequenceRead
+        | OpTag::ByteSequenceWrite
+        | OpTag::ByteSequenceSubslice
+        | OpTag::ByteSequencePredicate
+        | OpTag::ByteSequenceEqual
+        | OpTag::EstablishElementView
+        | OpTag::EstablishMutableElementView
+        | OpTag::ElementViewLength
+        | OpTag::ElementViewRead
+        | OpTag::ElementViewSubslice
+        | OpTag::ElementViewFixedArray
+        | OpTag::ElementViewWrite
+        | OpTag::EstablishTrivialAffineLocal
+        | OpTag::EstablishRecord
+        | OpTag::SelectMachine
+        | OpTag::CallMachine
+        | OpTag::Call
+        | OpTag::CallUnit
+        | OpTag::CallStructuralScalar
+        | OpTag::CallStructural
+        | OpTag::CallStructuralWithScalarArguments
+        | OpTag::BoundaryCall
+        | OpTag::PortWrite
+        | OpTag::RegisterAccess
+        | OpTag::FloatResultPolicy
+        | OpTag::IeeeFloatCompare
+        | OpTag::ScalarRepresentationView
+        | OpTag::NearestIeeeFloatFusedMultiplyAdd
+        | OpTag::ScalarStructuralField
+        | OpTag::IntegerBitOp
+        | OpTag::TrappingInteger
+        | OpTag::AtomicAccess => false,
+    }
 }
 
 fn destination_root(kind: &OperationKind) -> Option<&PlaceId> {

@@ -191,10 +191,16 @@ impl<'a> CandidateWave<'a> {
         (analysis, MachineCandidatesScratch::default())
     }
 
-    fn compute(
+    fn compute(&self, worker: &mut Worker<'_>, slot: usize) -> Result<Candidates, Error> {
+        let machine = &self.analyses.module().machines[slot];
+        self.compute_with(worker, slot, MachineBodyView::Blocks(&machine.blocks))
+    }
+
+    fn compute_with(
         &self,
         (analysis, scratch): &mut Worker<'_>,
         slot: usize,
+        body: MachineBodyView<'_>,
     ) -> Result<Candidates, Error> {
         let module = self.analyses.module();
         let graph = &self.graph;
@@ -213,7 +219,15 @@ impl<'a> CandidateWave<'a> {
         if self.has_caller[slot] {
             analysis.publish_summary(machine.id);
         }
-        machine_candidates(self.analyses, machine, prepared, &flow, analysis, scratch)
+        machine_candidates_with(
+            self.analyses,
+            machine,
+            body,
+            prepared,
+            &flow,
+            analysis,
+            scratch,
+        )
     }
 
     fn dependency_waves(&self) -> Vec<Vec<usize>> {
@@ -305,6 +319,49 @@ impl<'a> CandidateWave<'a> {
         let history = worker.0.reference_history(machine);
         Ok(Some((candidates, history)))
     }
+
+    /// Like [`Self::for_machine`], reading the machine's block and operation rows
+    /// directly from a [`WaveBodySlab`] without consulting `machine.blocks`.
+    pub fn for_machine_slab(
+        &self,
+        machine: MachineId,
+        slab: &WaveBodySlab,
+        span: MachineBodySpan,
+    ) -> Result<Option<(Candidates, Option<ReferenceHistory<'_>>)>, Error> {
+        if self
+            .requested
+            .as_deref()
+            .is_some_and(|selected| !contains_machine_id(selected, machine))
+        {
+            return Ok(None);
+        }
+        let slot =
+            self.analyses.machine_slots().slot(machine).ok_or_else(|| {
+                Error::local(machine, None, "reference disposition lost its machine")
+            })?;
+        if span.blocks_len == 0 || self.active.binary_search(&slot).is_err() {
+            return Ok(Some((Candidates::new(), None)));
+        }
+        let mut worker = self.worker();
+        let candidates =
+            self.compute_with(&mut worker, slot, MachineBodyView::Slab { slab, span })?;
+        let history = worker.0.reference_history(machine);
+        Ok(Some((candidates, history)))
+    }
+}
+
+/// Compute reference-end candidates for a single machine whose body lives in a
+/// [`WaveBodySlab`], sharing the module's prepared analyses.
+pub fn candidates_for_machine_slab(
+    analyses: &crate::ModuleAnalyses<'_>,
+    machine: MachineId,
+    slab: &WaveBodySlab,
+    span: MachineBodySpan,
+) -> Result<Candidates, Error> {
+    let wave = CandidateWave::new(analyses, vec![machine])?;
+    Ok(wave
+        .for_machine_slab(machine, slab, span)?
+        .map_or_else(Candidates::new, |(candidates, _)| candidates))
 }
 
 pub(super) fn candidates_with(
@@ -365,22 +422,57 @@ pub(super) fn candidates_with(
     Ok(result)
 }
 
+fn validate_cleanup_owner(
+    type_index: &StructuralTypeIndex<'_>,
+    prepared: &crate::descriptor_results::DescriptorMachine,
+    terminator: &Terminator,
+    call: &crate::descriptor_results::DescriptorInvocation,
+    edge: EdgeId,
+    action_ordinal: u32,
+) -> Result<(), String> {
+    let actions = terminator
+        .cleanup_rosters()
+        .find(|(identity, _)| *identity == edge)
+        .map(|(_, actions)| actions)
+        .ok_or("reference cleanup lost its selected source edge")?;
+    let Some(terminal_psi::TerminalAffineCleanupAction::InvokeOwned(cleanup)) =
+        actions.get(action_ordinal as usize)
+    else {
+        return Err("reference cleanup lost its exact source action".into());
+    };
+    if call.callee() != Some(cleanup.cleanup_machine) || call.result.is_some() {
+        return Err("reference cleanup mapping changes its ordinary target".into());
+    }
+    let root = prepared
+        .place_types
+        .get(&cleanup.subject.place)
+        .ok_or("reference cleanup source has no declared type")?;
+    let expected = type_index
+        .descriptor_location(cleanup.subject.place, *root, &cleanup.subject.path, None)
+        .ok_or("reference cleanup source has no exact captured path")?;
+    if call.arguments.as_slice() != [Some(expected)] {
+        return Err("reference cleanup mapping changes its exact subject".into());
+    }
+    Ok(())
+}
+
 // Liveness uses genuine source cuts. Edge cleanup keeps its own action owner
 // at the terminator cut, so no candidate can be assigned a fabricated source
 // operation or lose the selected edge on which its last observation occurs.
-pub(super) fn validate_call_owners(
+pub(super) fn validate_call_owners_with(
     type_index: &StructuralTypeIndex<'_>,
-    machine: &terminal_psi::TerminalMachine,
+    body: MachineBodyView<'_>,
     prepared: &crate::descriptor_results::DescriptorMachine,
 ) -> Result<(), String> {
     use crate::descriptor_results::DescriptorInvocationOwner;
     for (&(block, ordinal), calls) in &prepared.calls {
-        let body = machine
-            .block(&block)
+        let block_slot = body
+            .block_slot(block)
             .ok_or("reference call mapping lost its source block")?;
         let Some(calls) = calls else {
             continue;
         };
+        let operation_count = body.block_operation_count(block_slot);
         let mut seen_owners = SeenInvocationOwners::for_call_count(calls.len());
         for call in calls {
             if !seen_owners.insert(call.owner) {
@@ -388,14 +480,29 @@ pub(super) fn validate_call_owners(
             }
             match call.owner {
                 DescriptorInvocationOwner::Operation(operation) => {
-                    if body.operations.get(ordinal as usize).map(|row| row.id) != Some(operation) {
+                    if body.operation_id_at_slot(block_slot, ordinal as usize) != Some(operation) {
                         return Err("reference invocation has a different source operation".into());
                     }
                 }
                 DescriptorInvocationOwner::InvokeNoNormal(edge) => {
-                    if usize::try_from(ordinal).ok() != Some(body.operations.len())
-                        || !matches!(body.terminator, terminal_psi::Terminator::InvokeNoNormal { edge: actual, .. } if actual == edge)
-                    {
+                    if usize::try_from(ordinal).ok() != Some(operation_count) {
+                        return Err("reference invocation has a different source terminator".into());
+                    }
+                    let matches_invoke = match body {
+                        MachineBodyView::Blocks(blocks) => matches!(
+                            blocks[block_slot].terminator,
+                            Terminator::InvokeNoNormal { edge: actual, .. } if actual == edge
+                        ),
+                        MachineBodyView::Slab { slab, span } => {
+                            let term_row = slab.terminator(&slab.blocks(span)[block_slot]);
+                            term_row.term_tag() == Some(TermTag::InvokeNoNormal)
+                                && matches!(
+                                    term_row.decode_terminator(slab),
+                                    Terminator::InvokeNoNormal { edge: actual, .. } if actual == edge
+                                )
+                        }
+                    };
+                    if !matches_invoke {
                         return Err("reference invocation has a different source terminator".into());
                     }
                 }
@@ -403,39 +510,33 @@ pub(super) fn validate_call_owners(
                     edge,
                     action_ordinal,
                 } => {
-                    if usize::try_from(ordinal).ok() != Some(body.operations.len()) {
+                    if usize::try_from(ordinal).ok() != Some(operation_count) {
                         return Err(
                             "reference cleanup is not mapped to its source terminator".into()
                         );
                     }
-                    let actions = body
-                        .terminator
-                        .cleanup_rosters()
-                        .find(|(identity, _)| *identity == edge)
-                        .map(|(_, actions)| actions)
-                        .ok_or("reference cleanup lost its selected source edge")?;
-                    let Some(terminal_psi::TerminalAffineCleanupAction::InvokeOwned(cleanup)) =
-                        actions.get(action_ordinal as usize)
-                    else {
-                        return Err("reference cleanup lost its exact source action".into());
-                    };
-                    if call.callee() != Some(cleanup.cleanup_machine) || call.result.is_some() {
-                        return Err("reference cleanup mapping changes its ordinary target".into());
-                    }
-                    let root = prepared
-                        .place_types
-                        .get(&cleanup.subject.place)
-                        .ok_or("reference cleanup source has no declared type")?;
-                    let expected = type_index
-                        .descriptor_location(
-                            cleanup.subject.place,
-                            *root,
-                            &cleanup.subject.path,
-                            None,
-                        )
-                        .ok_or("reference cleanup source has no exact captured path")?;
-                    if call.arguments.as_slice() != [Some(expected)] {
-                        return Err("reference cleanup mapping changes its exact subject".into());
+                    match body {
+                        MachineBodyView::Blocks(blocks) => validate_cleanup_owner(
+                            type_index,
+                            prepared,
+                            &blocks[block_slot].terminator,
+                            call,
+                            edge,
+                            action_ordinal,
+                        )?,
+                        MachineBodyView::Slab { slab, span } => {
+                            let terminator = slab
+                                .terminator(&slab.blocks(span)[block_slot])
+                                .decode_terminator(slab);
+                            validate_cleanup_owner(
+                                type_index,
+                                prepared,
+                                &terminator,
+                                call,
+                                edge,
+                                action_ordinal,
+                            )?;
+                        }
                     }
                 }
             }
@@ -444,10 +545,62 @@ pub(super) fn validate_call_owners(
     Ok(())
 }
 
-pub(super) fn required_contents(
+#[allow(clippy::too_many_arguments)]
+fn record_indexed_store_content(
+    machine_id: MachineId,
+    type_index: &StructuralTypeIndex<'_>,
+    prepared: &crate::descriptor_results::DescriptorMachine,
+    block_id: BlockId,
+    ordinal: usize,
+    operation_id: OperationId,
+    destination: PlaceId,
+    path: &[terminal_psi::StructuralPathSegment],
+    contents: &mut Vec<(DescriptorPosition, DescriptorLocation)>,
+) -> Result<(), Error> {
+    if !prepared
+        .place_definition(destination)
+        .is_some_and(|definition| definition.has_independent_storage())
+    {
+        return Ok(());
+    }
+    let root_type = *prepared.place_types.get(&destination).ok_or_else(|| {
+        Error::local(
+            machine_id,
+            Some(operation_id),
+            "indexed store lost its destination type",
+        )
+    })?;
+    let Some(array) = crate::plain_affine::runtime_array_region(type_index, root_type, path) else {
+        return Ok(());
+    };
+    if !crate::projection_stays_in_inline_storage(type_index, root_type, path) {
+        return Ok(());
+    }
+    let location = type_index
+        .canonical_descriptor_location(destination, root_type, &array)
+        .ok_or_else(|| {
+            Error::local(
+                machine_id,
+                Some(operation_id),
+                "indexed store lost its inline array",
+            )
+        })?;
+    let ordinal = u32::try_from(ordinal).map_err(|_| {
+        Error::local(
+            machine_id,
+            Some(operation_id),
+            "indexed store position overflows",
+        )
+    })?;
+    contents.push(((block_id, ordinal), location));
+    Ok(())
+}
+
+pub(super) fn required_contents_with(
     _module: &TerminalModule,
     type_index: &StructuralTypeIndex<'_>,
     machine: &terminal_psi::TerminalMachine,
+    body: MachineBodyView<'_>,
     prepared: &crate::descriptor_results::DescriptorMachine,
     analysis: &mut DescriptorAnalysis<'_>,
 ) -> Result<Vec<(DescriptorPosition, DescriptorLocation)>, Error> {
@@ -491,75 +644,102 @@ pub(super) fn required_contents(
             }
         }
     }
-    for block in &machine.blocks {
-        for (ordinal, operation) in block.operations.iter().enumerate() {
-            let (OperationKind::StoreStructuralField {
-                destination, path, ..
-            }
-            | OperationKind::StructuralByteViewFieldStore {
-                destination, path, ..
-            }) = &operation.kind
-            else {
-                continue;
-            };
-            if !prepared
-                .place_definition(*destination)
-                .is_some_and(|definition| definition.has_independent_storage())
-            {
-                continue;
-            }
-            let root_type = *prepared.place_types.get(destination).ok_or_else(|| {
-                Error::local(
-                    machine.id,
-                    Some(operation.id),
-                    "indexed store lost its destination type",
-                )
-            })?;
-            let Some(array) =
-                crate::plain_affine::runtime_array_region(type_index, root_type, path)
-            else {
-                continue;
-            };
-            if !crate::projection_stays_in_inline_storage(type_index, root_type, path) {
-                continue;
-            }
-            let location = type_index
-                .canonical_descriptor_location(*destination, root_type, &array)
-                .ok_or_else(|| {
-                    Error::local(
+    match body {
+        MachineBodyView::Blocks(blocks) => {
+            for block in blocks {
+                for (ordinal, operation) in block.operations.iter().enumerate() {
+                    let (OperationKind::StoreStructuralField {
+                        destination, path, ..
+                    }
+                    | OperationKind::StructuralByteViewFieldStore {
+                        destination, path, ..
+                    }) = &operation.kind
+                    else {
+                        continue;
+                    };
+                    record_indexed_store_content(
                         machine.id,
-                        Some(operation.id),
-                        "indexed store lost its inline array",
-                    )
-                })?;
-            let ordinal = u32::try_from(ordinal).map_err(|_| {
-                Error::local(
-                    machine.id,
-                    Some(operation.id),
-                    "indexed store position overflows",
-                )
-            })?;
-            contents.push(((block.id, ordinal), location));
+                        type_index,
+                        prepared,
+                        block.id,
+                        ordinal,
+                        operation.id,
+                        *destination,
+                        path,
+                        &mut contents,
+                    )?;
+                }
+            }
+        }
+        MachineBodyView::Slab { slab, span } => {
+            for (block_slot, block_row) in slab.blocks(span).iter().enumerate() {
+                let block_id = slab.block_fields(span, block_slot).id;
+                for (ordinal, operation_row) in slab.block_ops(block_row).iter().enumerate() {
+                    let Some(tag) = operation_row.op_tag() else {
+                        return Err(Error::local(
+                            machine.id,
+                            None,
+                            "indexed store encountered an invalid operation tag",
+                        ));
+                    };
+                    if !is_indexed_store_op_tag(tag) {
+                        continue;
+                    }
+                    let (OperationKind::StoreStructuralField {
+                        destination, path, ..
+                    }
+                    | OperationKind::StructuralByteViewFieldStore {
+                        destination, path, ..
+                    }) = operation_row.decode_kind(slab)
+                    else {
+                        continue;
+                    };
+                    record_indexed_store_content(
+                        machine.id,
+                        type_index,
+                        prepared,
+                        block_id,
+                        ordinal,
+                        operation_row.header(slab).id,
+                        destination,
+                        &path,
+                        &mut contents,
+                    )?;
+                }
+            }
         }
     }
     sort_dedup_if_needed(&mut contents);
     Ok(contents)
 }
 
+#[cfg(test)]
 pub(super) fn analyze_block_graph(
     machine: &terminal_psi::TerminalMachine,
     flow: &impl crate::descriptor_lifetimes::DescriptorSteps,
 ) -> BlockGraphCycles {
-    let count = machine.blocks.len();
-    let dense = machine
-        .blocks
-        .iter()
-        .enumerate()
-        .all(|(slot, block)| block.id.get() == (slot as u64) + 1);
+    analyze_block_graph_with(MachineBodyView::Blocks(&machine.blocks), flow)
+}
+
+#[cfg(test)]
+pub(super) fn analyze_block_graph_slab(
+    slab: &WaveBodySlab,
+    span: MachineBodySpan,
+    flow: &impl crate::descriptor_lifetimes::DescriptorSteps,
+) -> BlockGraphCycles {
+    analyze_block_graph_with(MachineBodyView::Slab { slab, span }, flow)
+}
+
+pub(super) fn analyze_block_graph_with(
+    body: MachineBodyView<'_>,
+    flow: &impl crate::descriptor_lifetimes::DescriptorSteps,
+) -> BlockGraphCycles {
+    let count = body.block_count();
+    let dense = (0..count).all(|slot| body.block_id_at(slot).get() == (slot as u64) + 1);
     let ids = if dense {
         Vec::new()
     } else {
-        let mut sorted: Vec<BlockId> = machine.blocks.iter().map(|block| block.id).collect();
+        let mut sorted: Vec<BlockId> = (0..count).map(|slot| body.block_id_at(slot)).collect();
         if !sorted.is_sorted() {
             sorted.sort_unstable();
         }
@@ -672,7 +852,15 @@ pub fn dead_tail_cutoff(
     flow: &impl crate::descriptor_lifetimes::DescriptorSteps,
     predecessors: &FlowPredecessors<'_>,
 ) -> DeadTailCutoff {
-    build_dead_tail_cutoff(module, None, machine, flow, predecessors, &[])
+    build_dead_tail_cutoff_with(
+        module,
+        None,
+        machine,
+        MachineBodyView::Blocks(&machine.blocks),
+        flow,
+        predecessors,
+        &[],
+    )
 }
 
 /// Like [`dead_tail_cutoff`], reusing a prebuilt `StructuralTypeIndex`.
@@ -683,18 +871,70 @@ pub fn dead_tail_cutoff_indexed(
     flow: &impl crate::descriptor_lifetimes::DescriptorSteps,
     predecessors: &FlowPredecessors<'_>,
 ) -> DeadTailCutoff {
-    build_dead_tail_cutoff(module, Some(type_index), machine, flow, predecessors, &[])
+    build_dead_tail_cutoff_with(
+        module,
+        Some(type_index),
+        machine,
+        MachineBodyView::Blocks(&machine.blocks),
+        flow,
+        predecessors,
+        &[],
+    )
 }
 
-pub(super) fn build_dead_tail_cutoff(
+/// Like [`dead_tail_cutoff`], reading block and operation rows directly from a
+/// [`WaveBodySlab`] without consulting `machine.blocks`.
+pub fn dead_tail_cutoff_slab(
+    module: &TerminalModule,
+    machine: &terminal_psi::TerminalMachine,
+    slab: &WaveBodySlab,
+    span: MachineBodySpan,
+    flow: &impl crate::descriptor_lifetimes::DescriptorSteps,
+    predecessors: &FlowPredecessors<'_>,
+) -> DeadTailCutoff {
+    build_dead_tail_cutoff_with(
+        module,
+        None,
+        machine,
+        MachineBodyView::Slab { slab, span },
+        flow,
+        predecessors,
+        &[],
+    )
+}
+
+/// Like [`dead_tail_cutoff_indexed`], reading block and operation rows directly
+/// from a [`WaveBodySlab`] without consulting `machine.blocks`.
+pub fn dead_tail_cutoff_indexed_slab(
+    module: &TerminalModule,
+    type_index: &StructuralTypeIndex<'_>,
+    machine: &terminal_psi::TerminalMachine,
+    slab: &WaveBodySlab,
+    span: MachineBodySpan,
+    flow: &impl crate::descriptor_lifetimes::DescriptorSteps,
+    predecessors: &FlowPredecessors<'_>,
+) -> DeadTailCutoff {
+    build_dead_tail_cutoff_with(
+        module,
+        Some(type_index),
+        machine,
+        MachineBodyView::Slab { slab, span },
+        flow,
+        predecessors,
+        &[],
+    )
+}
+
+pub(super) fn build_dead_tail_cutoff_with(
     module: &TerminalModule,
     type_index: Option<&StructuralTypeIndex<'_>>,
     machine: &terminal_psi::TerminalMachine,
+    body: MachineBodyView<'_>,
     flow: &impl crate::descriptor_lifetimes::DescriptorSteps,
     predecessors: &FlowPredecessors<'_>,
     contents: &[(DescriptorPosition, DescriptorLocation)],
 ) -> DeadTailCutoff {
-    let graph = analyze_block_graph(machine, flow);
+    let graph = analyze_block_graph_with(body, flow);
     #[derive(Default, Clone)]
     struct Touch {
         ineligible: bool,
@@ -738,46 +978,89 @@ pub(super) fn build_dead_tail_cutoff(
             }
         }
     };
+    let result_has_borrowed_storage = |structural_type| {
+        if let Some(index) = type_index {
+            index.has_borrowed_storage(structural_type)
+        } else {
+            terminal_psi::structural_type_has_borrowed_storage_by(
+                |id| module.structural_type(id),
+                structural_type,
+            )
+        }
+    };
     for param in &machine.structural_parameters {
         mark_escapes(&mut touches, param.place);
     }
-    for block in &machine.blocks {
-        for param in &block.structural_parameters {
+    for block_slot in 0..body.block_count() {
+        for param in body.block_structural_parameters(block_slot) {
             mark_escapes(&mut touches, param.place);
         }
     }
     for (_, loc) in contents {
         mark_escapes(&mut touches, loc.root);
     }
-    for block in &machine.blocks {
-        for (ordinal, operation) in block.operations.iter().enumerate() {
-            let Ok(ordinal) = u32::try_from(ordinal) else {
-                continue;
-            };
-            if let Some(output) = operation.result.as_structural() {
-                record(&mut touches, output.place, block.id, ordinal);
-            }
-            if let Some(source) = retained_loan_source(&operation.kind) {
-                mark_ineligible(&mut touches, source.place);
-            }
-            for arg in operation.kind.structural_arguments() {
-                record(&mut touches, arg.place, block.id, ordinal);
-            }
-            if (operation.declared_invocation().is_some()
-                || operation.kind.callable_invocation().is_some())
-                && operation.result.as_structural().is_some_and(|result| {
-                    if let Some(index) = type_index {
-                        index.has_borrowed_storage(result.structural_type)
-                    } else {
-                        terminal_psi::structural_type_has_borrowed_storage_by(
-                            |id| module.structural_type(id),
-                            result.structural_type,
-                        )
+    match body {
+        MachineBodyView::Blocks(blocks) => {
+            for block in blocks {
+                for (ordinal, operation) in block.operations.iter().enumerate() {
+                    let Ok(ordinal) = u32::try_from(ordinal) else {
+                        continue;
+                    };
+                    if let Some(output) = operation.result.as_structural() {
+                        record(&mut touches, output.place, block.id, ordinal);
                     }
-                })
-            {
-                for arg in operation.kind.structural_arguments() {
-                    mark_ineligible(&mut touches, arg.place);
+                    if let Some(source) = retained_loan_source(&operation.kind) {
+                        mark_ineligible(&mut touches, source.place);
+                    }
+                    for arg in operation.kind.structural_arguments() {
+                        record(&mut touches, arg.place, block.id, ordinal);
+                    }
+                    if (operation.declared_invocation().is_some()
+                        || operation.kind.callable_invocation().is_some())
+                        && operation.result.as_structural().is_some_and(|result| {
+                            result_has_borrowed_storage(result.structural_type)
+                        })
+                    {
+                        for arg in operation.kind.structural_arguments() {
+                            mark_ineligible(&mut touches, arg.place);
+                        }
+                    }
+                }
+            }
+        }
+        MachineBodyView::Slab { slab, span } => {
+            for (block_slot, block_row) in slab.blocks(span).iter().enumerate() {
+                let block_id = slab.block_fields(span, block_slot).id;
+                for (ordinal, operation_row) in slab.block_ops(block_row).iter().enumerate() {
+                    let Ok(ordinal) = u32::try_from(ordinal) else {
+                        continue;
+                    };
+                    let output = operation_row.structural_result(slab);
+                    if let Some(output) = output {
+                        record(&mut touches, output.place, block_id, ordinal);
+                    }
+                    let Some(tag) = operation_row.op_tag() else {
+                        continue;
+                    };
+                    if is_retained_loan_source_op_tag(tag) {
+                        let kind = operation_row.decode_kind(slab);
+                        if let Some(source) = retained_loan_source(&kind) {
+                            mark_ineligible(&mut touches, source.place);
+                        }
+                    }
+                    let call_arguments = operation_row.call_arguments(slab);
+                    for argument in call_arguments {
+                        record(&mut touches, argument.place, block_id, ordinal);
+                    }
+                    if is_invocation_op_tag(tag)
+                        && output.is_some_and(|result| {
+                            result_has_borrowed_storage(result.structural_type)
+                        })
+                    {
+                        for argument in call_arguments {
+                            mark_ineligible(&mut touches, argument.place);
+                        }
+                    }
                 }
             }
         }
@@ -902,7 +1185,7 @@ pub(super) fn build_dead_tail_cutoff(
         // the actual flow size even when supplied an independently built graph.
         let max = touches.iter().map(|t| t.last_ordinal).max().unwrap_or(0) as usize;
         let mut latest_first: Vec<usize> = Vec::with_capacity(place_count);
-        if max <= flow.len().saturating_add(machine.operations().count()) {
+        if max <= flow.len().saturating_add(body.operation_count()) {
             let mut heads = vec![None; max + 1];
             let mut next = vec![None; place_count];
             for (i, touch) in touches.iter().enumerate() {

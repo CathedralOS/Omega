@@ -29,11 +29,18 @@ mod native_borrows;
 mod operations;
 mod storage_and_writes;
 mod terminators;
+#[cfg(test)]
+mod tests;
 
 use super::*;
 use semantic_vocabulary::{BlockId, ScalarTerm, StructuralFieldId};
 use terminal_psi::Block;
+use terminal_psi::machines::body_slab::{
+    BlockFields, MachineBodySpan, OpRow, OpTag, ResultFields, TermRow, TermTag, WaveBodySlab,
+};
 
+#[cfg_attr(not(test), allow(unused_imports))]
+pub(crate) use native_borrows::residence_rules_slab;
 pub(crate) use native_borrows::{
     CapturedBacking, borrowed_source_projection, captured_storage_source_indexed, residence_rules,
 };
@@ -51,12 +58,100 @@ impl From<DescriptorSlotKind> for RowPurpose {
     }
 }
 
+#[derive(Clone, Copy)]
+enum MachineBody<'a> {
+    Blocks(&'a [Block]),
+    Slab {
+        slab: &'a WaveBodySlab,
+        span: MachineBodySpan,
+    },
+}
+
+impl MachineBody<'_> {
+    fn flow_positions(self) -> usize {
+        match self {
+            Self::Blocks(blocks) => blocks
+                .iter()
+                .fold(blocks.len(), |count, block| count + block.operations.len()),
+            Self::Slab { span, .. } => span.blocks_len as usize + span.ops_len as usize,
+        }
+    }
+}
+
 pub(crate) fn adapt(
     tracks_native_addresses: bool,
     module: &TerminalModule,
     machines: &[&TerminalMachine],
     machine: &TerminalMachine,
     purpose: impl Into<RowPurpose>,
+    selected_calls: &[(semantic_vocabulary::BoundaryMachineId, MachineId)],
+    summary: Option<&crate::module_analyses::MachineSummary>,
+    generic_calls: super::GenericCallInputs<'_>,
+    zeroed_cases: &crate::module_analyses::ZeroedCases<'_>,
+    machine_slots: Option<&crate::module_analyses::MachineSlots>,
+    unsafe_write_services: Option<[Option<semantic_vocabulary::ServiceId>; 2]>,
+    boundary_providers: Option<&crate::module_analyses::BoundaryProviderIndex>,
+) -> Result<DescriptorMachine, super::DescriptorGraphError> {
+    adapt_with_body(
+        tracks_native_addresses,
+        module,
+        machines,
+        machine,
+        MachineBody::Blocks(&machine.blocks),
+        purpose.into(),
+        selected_calls,
+        summary,
+        generic_calls,
+        zeroed_cases,
+        machine_slots,
+        unsafe_write_services,
+        boundary_providers,
+    )
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn adapt_slab(
+    tracks_native_addresses: bool,
+    module: &TerminalModule,
+    machines: &[&TerminalMachine],
+    machine: &TerminalMachine,
+    slab: &WaveBodySlab,
+    span: MachineBodySpan,
+    purpose: impl Into<RowPurpose>,
+    selected_calls: &[(semantic_vocabulary::BoundaryMachineId, MachineId)],
+    summary: Option<&crate::module_analyses::MachineSummary>,
+    generic_calls: super::GenericCallInputs<'_>,
+    zeroed_cases: &crate::module_analyses::ZeroedCases<'_>,
+    machine_slots: Option<&crate::module_analyses::MachineSlots>,
+    unsafe_write_services: Option<[Option<semantic_vocabulary::ServiceId>; 2]>,
+    boundary_providers: Option<&crate::module_analyses::BoundaryProviderIndex>,
+) -> Result<DescriptorMachine, super::DescriptorGraphError> {
+    adapt_with_body(
+        tracks_native_addresses,
+        module,
+        machines,
+        machine,
+        MachineBody::Slab { slab, span },
+        purpose.into(),
+        selected_calls,
+        summary,
+        generic_calls,
+        zeroed_cases,
+        machine_slots,
+        unsafe_write_services,
+        boundary_providers,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn adapt_with_body(
+    tracks_native_addresses: bool,
+    module: &TerminalModule,
+    machines: &[&TerminalMachine],
+    machine: &TerminalMachine,
+    body: MachineBody<'_>,
+    purpose: RowPurpose,
     selected_calls: &[(semantic_vocabulary::BoundaryMachineId, MachineId)],
     summary: Option<&crate::module_analyses::MachineSummary>,
     generic_calls: super::GenericCallInputs<'_>,
@@ -78,7 +173,8 @@ pub(crate) fn adapt(
         module,
         machines,
         machine,
-        purpose.into(),
+        body,
+        purpose,
         summary,
         selected_calls,
         generic_calls,
@@ -147,6 +243,166 @@ impl<'machine> BlockLookup<'machine> {
     }
 }
 
+/// Adaptive block lookup over a machine's contiguous [`BlockRow`] slice in a
+/// [`WaveBodySlab`], mirroring [`BlockLookup`] with identical duplicate-ID refusal.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) enum SlabBlockLookup<'slab> {
+    Linear {
+        slab: &'slab WaveBodySlab,
+        span: MachineBodySpan,
+    },
+    Dense {
+        slab: &'slab WaveBodySlab,
+        span: MachineBodySpan,
+        first_id: BlockId,
+    },
+    Ordered {
+        slab: &'slab WaveBodySlab,
+        span: MachineBodySpan,
+    },
+    Sorted {
+        slab: &'slab WaveBodySlab,
+        span: MachineBodySpan,
+        entries: std::sync::Arc<[(BlockId, u32)]>,
+    },
+}
+
+impl<'slab> SlabBlockLookup<'slab> {
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) fn new(slab: &'slab WaveBodySlab, span: MachineBodySpan) -> Self {
+        let block_count = slab.blocks(span).len();
+        if block_count <= 8 {
+            return Self::Linear { slab, span };
+        }
+        let first_id = slab.block_fields(span, 0).id;
+        let mut previous_id = first_id;
+        let mut dense = true;
+        for block_position in 1..block_count {
+            let current_id = slab.block_fields(span, block_position).id;
+            if previous_id >= current_id {
+                let mut entries: Vec<(BlockId, u32)> = (0..block_count)
+                    .map(|position| {
+                        (
+                            slab.block_fields(span, position).id,
+                            u32::try_from(position).expect("wave block position fits in u32"),
+                        )
+                    })
+                    .collect();
+                entries.sort_unstable_by_key(|(block_id, _)| *block_id);
+                return Self::Sorted {
+                    slab,
+                    span,
+                    entries: std::sync::Arc::from(entries),
+                };
+            }
+            dense &= current_id.get() - previous_id.get() == 1;
+            previous_id = current_id;
+        }
+        if dense {
+            Self::Dense {
+                slab,
+                span,
+                first_id,
+            }
+        } else {
+            Self::Ordered { slab, span }
+        }
+    }
+
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) fn unique_position(&self, target: BlockId) -> Option<usize> {
+        match self {
+            Self::Linear { slab, span } => {
+                let block_count = slab.blocks(*span).len();
+                let mut matched = None;
+                for block_position in 0..block_count {
+                    if slab.block_fields(*span, block_position).id == target {
+                        if matched.is_some() {
+                            return None;
+                        }
+                        matched = Some(block_position);
+                    }
+                }
+                matched
+            }
+            Self::Dense {
+                slab,
+                span,
+                first_id,
+            } => {
+                let offset = target.get().checked_sub(first_id.get())?;
+                let block_position = usize::try_from(offset).ok()?;
+                (block_position < slab.blocks(*span).len()).then_some(block_position)
+            }
+            Self::Ordered { slab, span } => {
+                let mut lower = 0usize;
+                let mut upper = slab.blocks(*span).len();
+                while lower < upper {
+                    let middle = lower + (upper - lower) / 2;
+                    match slab.block_fields(*span, middle).id.cmp(&target) {
+                        std::cmp::Ordering::Less => lower = middle + 1,
+                        std::cmp::Ordering::Greater => upper = middle,
+                        std::cmp::Ordering::Equal => return Some(middle),
+                    }
+                }
+                None
+            }
+            Self::Sorted { entries, .. } => {
+                let sorted_index = entries.partition_point(|(block_id, _)| *block_id < target);
+                let &(block_id, block_position) = entries.get(sorted_index)?;
+                (block_id == target
+                    && !entries
+                        .get(sorted_index + 1)
+                        .is_some_and(|(next_id, _)| *next_id == target))
+                .then_some(block_position as usize)
+            }
+        }
+    }
+
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) fn unique_fields(&self, target: BlockId) -> Option<BlockFields<'slab>> {
+        let block_position = self.unique_position(target)?;
+        let (slab, span) = match self {
+            Self::Linear { slab, span }
+            | Self::Dense { slab, span, .. }
+            | Self::Ordered { slab, span }
+            | Self::Sorted { slab, span, .. } => (*slab, *span),
+        };
+        Some(slab.block_fields(span, block_position))
+    }
+}
+
+pub(super) struct BlockHeaderView<'a> {
+    pub(super) parameters: &'a [terminal_psi::ValueDeclaration],
+    pub(super) structural_parameters: &'a [terminal_psi::StructuralParameterDeclaration],
+}
+
+enum BlockHeaderLookup<'a> {
+    Blocks(BlockLookup<'a>),
+    Slab(SlabBlockLookup<'a>),
+}
+
+impl<'a> BlockHeaderLookup<'a> {
+    fn unique_header(&self, target: BlockId) -> Option<BlockHeaderView<'a>> {
+        match self {
+            Self::Blocks(lookup) => {
+                let block = lookup.unique(target)?;
+                Some(BlockHeaderView {
+                    parameters: &block.parameters,
+                    structural_parameters: &block.structural_parameters,
+                })
+            }
+            Self::Slab(lookup) => {
+                let fields = lookup.unique_fields(target)?;
+                Some(BlockHeaderView {
+                    parameters: fields.parameters,
+                    structural_parameters: fields.structural_parameters,
+                })
+            }
+        }
+    }
+}
+
 #[test]
 fn block_lookup_borrows_ordered_rows_and_refuses_ambiguous_blocks() {
     use semantic_vocabulary::EdgeId;
@@ -208,7 +464,7 @@ struct FlowAdapter<'a> {
     machine_slots: Option<&'a crate::module_analyses::MachineSlots>,
     unsafe_write_services: [Option<semantic_vocabulary::ServiceId>; 2],
     boundary_providers: Option<&'a crate::module_analyses::BoundaryProviderIndex>,
-    blocks_by_id: BlockLookup<'a>,
+    blocks_by_id: BlockHeaderLookup<'a>,
     scalar_expressions:
         std::cell::OnceCell<super::payload_predicates::TerminalScalarExpressions<'a>>, // Built lazily on first scalar-expression query.
     scalar_value_types: std::cell::OnceCell<super::scalar_contracts::MachineScalarValueTypes>, // Built lazily on first call-postcondition or ProcessExit check.
@@ -232,11 +488,11 @@ impl<'a> FlowAdapter<'a> {
         terminal_graph_machine(self.machines, callee)
     }
 
-    fn unique_block(
+    pub(super) fn unique_block_header(
         &self,
         target: semantic_vocabulary::BlockId,
-    ) -> Option<&'a terminal_psi::Block> {
-        self.blocks_by_id.unique(target)
+    ) -> Option<BlockHeaderView<'a>> {
+        self.blocks_by_id.unique_header(target)
     }
 
     fn scalar_expressions(&self) -> &super::payload_predicates::TerminalScalarExpressions<'a> {
@@ -286,11 +542,13 @@ impl<'a> FlowAdapter<'a> {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn adapt_flow(
     tracks_native_addresses: bool,
     module: &TerminalModule,
     machines: &[&TerminalMachine],
     machine: &TerminalMachine,
+    body: MachineBody<'_>,
     purpose: RowPurpose,
     summary: Option<&crate::module_analyses::MachineSummary>,
     selected_calls: &[(semantic_vocabulary::BoundaryMachineId, MachineId)],
@@ -326,12 +584,7 @@ fn adapt_flow(
     }
     // Every operation contributes one position and every block ends with
     // one terminator. Count the positions without visiting the operations.
-    let flow_positions = machine
-        .blocks
-        .iter()
-        .fold(machine.blocks.len(), |count, block| {
-            count + block.operations.len()
-        });
+    let flow_positions = body.flow_positions();
     let mut graph = DescriptorMachine {
         id: machine.id,
         returns: machine
@@ -424,7 +677,12 @@ fn adapt_flow(
         }
     };
     graph.private_storage = private_storage;
-    let blocks_by_id = BlockLookup::new(&machine.blocks);
+    let blocks_by_id = match body {
+        MachineBody::Blocks(blocks) => BlockHeaderLookup::Blocks(BlockLookup::new(blocks)),
+        MachineBody::Slab { slab, span } => {
+            BlockHeaderLookup::Slab(SlabBlockLookup::new(slab, span))
+        }
+    };
     let mut adapter = FlowAdapter {
         tracks_native_addresses,
         module,
@@ -453,20 +711,61 @@ fn adapt_flow(
         failure_successor,
         failure_detail,
     };
-    for (block_slot, block) in machine.blocks.iter().enumerate() {
-        let scalar = summary.is_some_and(|row| {
-            row.block_masks_valid() && row.scalar_blocks & (1 << block_slot) != 0
-        });
-        if adapter.scalar_premises && !block.parameters.is_empty() {
-            adapter.graph.payload_scalar_parameters.insert(
-                block.id,
-                block.parameters.iter().map(|value| value.id).collect(),
-            );
+    match body {
+        MachineBody::Blocks(blocks) => {
+            for (block_slot, block) in blocks.iter().enumerate() {
+                let scalar = summary.is_some_and(|row| {
+                    row.block_masks_valid() && row.scalar_blocks & (1 << block_slot) != 0
+                });
+                if adapter.scalar_premises && !block.parameters.is_empty() {
+                    adapter.graph.payload_scalar_parameters.insert(
+                        block.id,
+                        block.parameters.iter().map(|value| value.id).collect(),
+                    );
+                }
+                for (operation_index, operation) in block.operations.iter().enumerate() {
+                    adapter.adapt_operation(
+                        block.id,
+                        operation_index,
+                        operation,
+                        &declarations,
+                        scalar,
+                    )?;
+                }
+                adapter.adapt_terminator(block.id, block.operations.len(), &block.terminator)?;
+            }
         }
-        for (index, operation) in block.operations.iter().enumerate() {
-            adapter.adapt_operation(block, index, operation, &declarations, scalar)?;
+        MachineBody::Slab { slab, span } => {
+            for (block_slot, block_row) in slab.blocks(span).iter().enumerate() {
+                let fields = slab.block_fields(span, block_slot);
+                let scalar = summary.is_some_and(|row| {
+                    row.block_masks_valid() && row.scalar_blocks & (1 << block_slot) != 0
+                });
+                if adapter.scalar_premises && !fields.parameters.is_empty() {
+                    adapter.graph.payload_scalar_parameters.insert(
+                        fields.id,
+                        fields.parameters.iter().map(|value| value.id).collect(),
+                    );
+                }
+                let block_operations = slab.block_ops(block_row);
+                for (operation_index, operation_row) in block_operations.iter().enumerate() {
+                    adapter.adapt_op_row(
+                        fields.id,
+                        operation_index,
+                        operation_row,
+                        slab,
+                        &declarations,
+                        scalar,
+                    )?;
+                }
+                adapter.adapt_term_row(
+                    fields.id,
+                    block_operations.len(),
+                    slab.terminator(block_row),
+                    slab,
+                )?;
+            }
         }
-        adapter.adapt_terminator(block)?;
     }
     adapter.graph.private_storage.case_tags = adapter.private_tags.finish();
     adapter.graph.private_storage.unexposed_locals = adapter
