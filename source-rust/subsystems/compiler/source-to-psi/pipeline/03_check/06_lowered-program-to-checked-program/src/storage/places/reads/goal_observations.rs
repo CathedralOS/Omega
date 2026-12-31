@@ -318,29 +318,69 @@ impl Held<'_, '_> {
                         "the store and observed cell have different storage paths",
                     ));
                 }
+                #[derive(Clone, Copy)]
+                enum IndexSelector {
+                    Fixed(u64),
+                    Runtime(ValueId),
+                }
                 let mut selector = None;
-                for (written, observed) in written.segments.iter().zip(&selected.segments) {
-                    if written == observed {
+                for (written_segment, observed_segment) in
+                    written.segments.iter().zip(&selected.segments)
+                {
+                    if written_segment == observed_segment {
                         continue;
                     }
+                    let pair = match (written_segment, observed_segment) {
+                        (
+                            Segment::RuntimeIndex {
+                                selector: written_id,
+                            },
+                            Segment::RuntimeIndex { selector: read_id },
+                        ) => Some((
+                            IndexSelector::Runtime(*written_id),
+                            IndexSelector::Runtime(*read_id),
+                        )),
+                        (
+                            Segment::RuntimeIndex {
+                                selector: written_id,
+                            },
+                            Segment::FixedIndex(observed_constant),
+                        ) => Some((
+                            IndexSelector::Runtime(*written_id),
+                            IndexSelector::Fixed(*observed_constant),
+                        )),
+                        (
+                            Segment::FixedIndex(written_constant),
+                            Segment::RuntimeIndex { selector: read_id },
+                        ) => Some((
+                            IndexSelector::Fixed(*written_constant),
+                            IndexSelector::Runtime(*read_id),
+                        )),
+                        _ => None,
+                    };
                     if selector.is_none()
-                        && let Segment::RuntimeIndex { selector: id } = written
-                        && matches!(
-                            observed,
-                            Segment::FixedIndex(_) | Segment::RuntimeIndex { .. }
-                        )
+                        && let Some((written_selector, observed_selector)) = pair
                     {
-                        selector = Some((*id, *observed));
+                        selector = Some((
+                            *written_segment,
+                            *observed_segment,
+                            written_selector,
+                            observed_selector,
+                        ));
                     } else {
                         return Err(crate::Unbound::Unproved(
                             "the indexed store has no single-cell correspondence to the observation",
                         ));
                     }
                 }
-                let (selector, observed_index) = selector.ok_or(crate::Unbound::Unproved(
+                let (
+                    written_index_segment,
+                    observed_index_segment,
+                    written_selector,
+                    observed_selector,
+                ) = selector.ok_or(crate::Unbound::Unproved(
                     "the scalar store has no uncertain selector",
                 ))?;
-                let written_index = storage.fixed_write_indices.get(selector).copied().flatten();
                 let supplied = self
                     .tables
                     .values
@@ -364,43 +404,108 @@ impl Held<'_, '_> {
                     .map_or(ProgramPoint::BlockEntry(self.block), |previous| {
                         ProgramPoint::AfterOperation(block.operations[previous].id)
                     });
+                let index_type = |id| {
+                    self.tables
+                        .values
+                        .checked(id, storage.machine, self.concerns)
+                        .map(|row| row.scalar_type)
+                        .map_err(crate::Unbound::Refused)
+                };
+                let fixed_term = |integer_type: semantic_vocabulary::IntegerType, index: u64| {
+                    let integer_value = match integer_type.sign() {
+                        semantic_vocabulary::IntegerSign::Unsigned => {
+                            semantic_vocabulary::IntegerValue::Unsigned(u128::from(index))
+                        }
+                        semantic_vocabulary::IntegerSign::Signed => {
+                            semantic_vocabulary::IntegerValue::Signed(i128::from(index))
+                        }
+                    };
+                    ScalarTerm::integer(integer_type, integer_value).ok()
+                };
                 // The last local store and this read use the same SSA
                 // evaluation. With one different final selector, the cell
                 // is either the stored value or its value before the store.
-                if let Segment::RuntimeIndex { selector: read } = observed_index
-                    && alternatives.is_empty()
-                    && written.segments.last() == Some(&Segment::RuntimeIndex { selector })
-                    && selected.segments.last() == Some(&observed_index)
+                if alternatives.is_empty()
+                    && written.segments.last() == Some(&written_index_segment)
+                    && selected.segments.last() == Some(&observed_index_segment)
                 {
-                    let index_type = |id| {
-                        self.tables
-                            .values
-                            .checked(id, storage.machine, self.concerns)
-                            .map(|row| row.scalar_type)
-                            .map_err(crate::Unbound::Refused)
+                    let selector_pair = match (written_selector, observed_selector) {
+                        (IndexSelector::Runtime(written_id), IndexSelector::Runtime(read_id)) => {
+                            let written_type = index_type(written_id)?;
+                            let read_type = index_type(read_id)?;
+                            if written_type != read_type
+                                || !matches!(read_type, ScalarType::Integer(_))
+                            {
+                                return Err(crate::Unbound::Unproved(
+                                    "the indexed store selectors have incompatible types",
+                                ));
+                            }
+                            Some((
+                                ScalarTerm::value(written_id, written_type),
+                                ScalarTerm::value(read_id, read_type),
+                            ))
+                        }
+                        (
+                            IndexSelector::Runtime(written_id),
+                            IndexSelector::Fixed(observed_constant),
+                        ) if storage
+                            .fixed_write_indices
+                            .get(written_id)
+                            .copied()
+                            .flatten()
+                            .is_none() =>
+                        {
+                            let written_type = index_type(written_id)?;
+                            match written_type {
+                                ScalarType::Integer(integer_type) => {
+                                    fixed_term(integer_type, observed_constant).map(|read_term| {
+                                        (ScalarTerm::value(written_id, written_type), read_term)
+                                    })
+                                }
+                                ScalarType::BooleanBits(_)
+                                | ScalarType::IeeeFloat(_)
+                                | ScalarType::Callable(_) => None,
+                            }
+                        }
+                        (
+                            IndexSelector::Fixed(written_constant),
+                            IndexSelector::Runtime(read_id),
+                        ) => {
+                            let read_type = index_type(read_id)?;
+                            match read_type {
+                                ScalarType::Integer(integer_type) => {
+                                    fixed_term(integer_type, written_constant).map(|written_term| {
+                                        (written_term, ScalarTerm::value(read_id, read_type))
+                                    })
+                                }
+                                ScalarType::BooleanBits(_)
+                                | ScalarType::IeeeFloat(_)
+                                | ScalarType::Callable(_) => None,
+                            }
+                        }
+                        (IndexSelector::Runtime(_), IndexSelector::Fixed(_))
+                        | (IndexSelector::Fixed(_), IndexSelector::Fixed(_)) => None,
                     };
-                    let written_type = index_type(selector)?;
-                    let read_type = index_type(read)?;
-                    if written_type != read_type || !matches!(read_type, ScalarType::Integer(_)) {
-                        return Err(crate::Unbound::Unproved(
-                            "the indexed store selectors have incompatible types",
+                    if let Some((written_term, read_term)) = selector_pair {
+                        self.up_to = position;
+                        self.point = Some(before);
+                        let previous = self.observation(&backed.place, scalar_type)?;
+                        return Ok(GoalValues::after_store(
+                            written_term,
+                            read_term,
+                            ScalarTerm::value(value, scalar_type),
+                            previous,
                         ));
                     }
-                    self.up_to = position;
-                    self.point = Some(before);
-                    let previous = self.observation(&backed.place, scalar_type)?;
-                    return Ok(GoalValues::after_store(
-                        ScalarTerm::value(selector, written_type),
-                        ScalarTerm::value(read, read_type),
-                        ScalarTerm::value(value, scalar_type),
-                        previous,
-                    ));
                 }
-                let Segment::FixedIndex(observed_index) = observed_index else {
+                let (IndexSelector::Runtime(selector), IndexSelector::Fixed(observed_index)) =
+                    (written_selector, observed_selector)
+                else {
                     return Err(crate::Unbound::Unproved(
                         "the indexed observation needs a single local scalar store",
                     ));
                 };
+                let written_index = storage.fixed_write_indices.get(selector).copied().flatten();
                 if !written_index.is_some_and(|index| index != observed_index) {
                     alternatives.push(ScalarTerm::value(value, scalar_type));
                     if written_index.is_some()

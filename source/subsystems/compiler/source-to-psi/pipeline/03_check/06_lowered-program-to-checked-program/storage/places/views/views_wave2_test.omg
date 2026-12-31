@@ -220,6 +220,75 @@ public machine test_captured_access_cell_array_incoming_and_negative_twins()
             );
             assert_true(ambiguous_res.status == |views_dynamic|::VIEW_DYN_OK && !ambiguous_res.found);
 
+            // Positive 3: runtime selector on un-subsliced incoming view -> root 88, [Field(10), RuntimeIndex(99), Field(20)].
+            let runtime_incoming_res: |views_dynamic|::CapturedCellResult = |views_dynamic|::captured_access_cell(
+                |views_dynamic|::CapturedAccessCellInput {
+                    descriptor_seg_count: 1u64,
+                    selected_seg_start: 1u64,
+                    selected_seg_count: 3u64,
+                    selector_has_fixed_literal: false,
+                    selector_fixed_index: 0u64,
+                    view_shape_kind: |alignment_and_arrivals|::SHAPE_VIEW,
+                    is_typed_view_descriptor: false,
+                    is_element_view: false,
+                    viewed_element_type: 0u64,
+                    has_descriptor_location: true,
+                    has_descriptor_position: true,
+                    at_block: 1u64,
+                    at_position: 2u64,
+                    origin_start: 1u64,
+                    origin_count: 1u64,
+                    payload_backing_count: 1u64,
+                    payload_is_incoming_view: true,
+                    descriptor_has_single_backing: true,
+                    descriptor_single_backing_root: 88u64,
+                    descriptor_single_backing_seg_start: 0u64,
+                    descriptor_single_backing_seg_count: 1u64
+                },
+                @origins[..],
+                @segment_pool[..],
+                @mutable out_segs
+            );
+            assert_true(runtime_incoming_res.status == |views_dynamic|::VIEW_DYN_OK && runtime_incoming_res.found);
+            assert_true(runtime_incoming_res.root_place == 88u64 && runtime_incoming_res.seg_count == 3u64);
+            let runtime_out_slice: @[|backing_and_writes|::BackingSegment] = |dynamic_buffer|::as_slice::<|backing_and_writes|::BackingSegment>(@out_segs);
+            let runtime_start: u64 = runtime_incoming_res.seg_start;
+            assert_true(runtime_start <= 1000u64 && runtime_start + 2u64 < runtime_out_slice.length);
+            assert_true(runtime_out_slice[runtime_start + 1u64].segment_kind == |backing_and_writes|::SEGMENT_RUNTIME_INDEX);
+            assert_true(runtime_out_slice[runtime_start + 1u64].payload == 99u64);
+            assert_true(runtime_out_slice[runtime_start + 2u64].payload == 20u64);
+
+            // Negative twin 2: runtime selector on non-zero-offset array origin (FixedIndex(3)) fails closed.
+            let runtime_offset_array_res: |views_dynamic|::CapturedCellResult = |views_dynamic|::captured_access_cell(
+                |views_dynamic|::CapturedAccessCellInput {
+                    descriptor_seg_count: 1u64,
+                    selected_seg_start: 1u64,
+                    selected_seg_count: 3u64,
+                    selector_has_fixed_literal: false,
+                    selector_fixed_index: 0u64,
+                    view_shape_kind: |alignment_and_arrivals|::SHAPE_TYPED,
+                    is_typed_view_descriptor: true,
+                    is_element_view: true,
+                    viewed_element_type: 55u64,
+                    has_descriptor_location: true,
+                    has_descriptor_position: true,
+                    at_block: 1u64,
+                    at_position: 2u64,
+                    origin_start: 0u64,
+                    origin_count: 1u64,
+                    payload_backing_count: 1u64,
+                    payload_is_incoming_view: false,
+                    descriptor_has_single_backing: false,
+                    descriptor_single_backing_root: 0u64,
+                    descriptor_single_backing_seg_start: 0u64,
+                    descriptor_single_backing_seg_count: 0u64
+                },
+                @origins[..],
+                @segment_pool[..],
+                @mutable out_segs
+            );
+            assert_true(runtime_offset_array_res.status == |views_dynamic|::VIEW_DYN_OK && !runtime_offset_array_res.found);
+
             |dynamic_buffer|::release::<|backing_and_writes|::BackingSegment>(move out_segs);
         }
     };

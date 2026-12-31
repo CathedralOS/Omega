@@ -420,16 +420,37 @@ impl<'a> Storage<'a> {
         Ok(same_element.then_some(cell))
     }
 
-    /// Resolve a constant-index access directly through a single un-subsliced
+    /// Resolve a runtime-indexed access through a zero-offset view of a local
+    /// fixed array: if index 0 lands on `FixedIndex(0)` of the array (no
+    /// non-zero subslice offset) with matching element type, the runtime
+    /// selector addresses `RuntimeIndex { selector }` of that exact array.
+    fn array_runtime_cell_from_origin(
+        &self,
+        view_type: &StructuralTypeShape,
+        origin: &DescriptorSourceOrigin,
+        selector: ValueId,
+    ) -> Checked<Option<Lineage>> {
+        let Some(mut zero_cell) = self.array_cell_from_origin(view_type, origin, 0)? else {
+            return Ok(None);
+        };
+        if zero_cell.segments.last() != Some(&Segment::FixedIndex(0)) {
+            return Ok(None);
+        }
+        *zero_cell.segments.last_mut().expect("non-empty segments") =
+            Segment::RuntimeIndex { selector };
+        Ok(Some(zero_cell))
+    }
+
+    /// Resolve an indexed access directly through a single un-subsliced
     /// incoming view descriptor (no local wrapper, no subslice window, no alias
     /// join). Because every later overlapping mutation through any derived
     /// subslice, alias, or call logs on this same canonical incoming view, cell-
-    /// level `FixedIndex` tracking stays sound.
+    /// level `FixedIndex` and `RuntimeIndex` tracking stays sound.
     fn captured_incoming_view_cell(
         &self,
         references: &mut DescriptorAnalysis<'a>,
         view: &Lineage,
-        index: u64,
+        index_segment: Segment,
         point: (BlockId, usize),
         at: DescriptorPosition,
         origin: &DescriptorSourceOrigin,
@@ -479,7 +500,7 @@ impl<'a> Storage<'a> {
         if descriptor_backing.single_place() != Some(&incoming) {
             return Ok(None);
         }
-        incoming.segments.push(Segment::FixedIndex(index));
+        incoming.segments.push(index_segment);
         Ok(Some(incoming))
     }
 
@@ -498,9 +519,7 @@ impl<'a> Storage<'a> {
         else {
             return Ok(None);
         };
-        let Some(index) = selector_literal(self, tables, *selector).and_then(fixed_index) else {
-            return Ok(None);
-        };
+        let literal_index = selector_literal(self, tables, *selector).and_then(fixed_index);
         let view = &access.descriptor;
         let concerns = Construct::Machine;
         let view_type = match self.shape(view, concerns)? {
@@ -519,12 +538,42 @@ impl<'a> Storage<'a> {
         let Some((at, origin)) = self.single_view_origin(references, view, point) else {
             return Ok(None);
         };
-        let cell = if let Some(shape) = view_type
-            && let Some(cell) = self.array_cell_from_origin(shape, &origin, index)?
-        {
-            Some(cell)
-        } else {
-            self.captured_incoming_view_cell(references, view, index, point, at, &origin)?
+        let cell = match literal_index {
+            Some(index) => {
+                if let Some(shape) = view_type
+                    && let Some(cell) = self.array_cell_from_origin(shape, &origin, index)?
+                {
+                    Some(cell)
+                } else {
+                    self.captured_incoming_view_cell(
+                        references,
+                        view,
+                        Segment::FixedIndex(index),
+                        point,
+                        at,
+                        &origin,
+                    )?
+                }
+            }
+            None => {
+                if let Some(shape) = view_type
+                    && let Some(cell) =
+                        self.array_runtime_cell_from_origin(shape, &origin, *selector)?
+                {
+                    Some(cell)
+                } else {
+                    self.captured_incoming_view_cell(
+                        references,
+                        view,
+                        Segment::RuntimeIndex {
+                            selector: *selector,
+                        },
+                        point,
+                        at,
+                        &origin,
+                    )?
+                }
+            }
         };
         Ok(cell.map(|mut cell| {
             cell.segments.extend_from_slice(tail);

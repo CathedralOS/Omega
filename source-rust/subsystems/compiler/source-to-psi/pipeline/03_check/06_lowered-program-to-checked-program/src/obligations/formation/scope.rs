@@ -500,10 +500,15 @@ impl Scope<'_, '_> {
             ));
         }
         // A shared loan keeps its descriptor count through completion.
-        // A replaceable descriptor needs a fact about its current count
-        // before a completion clause can use it as an index bound.
+        // A direct borrowed view parameter (empty path) also keeps its
+        // descriptor count across the call: element writes mutate only the
+        // viewed contents, never the parameter's own descriptor header.
+        // A replaceable descriptor behind a mutable container or reference
+        // needs a fact about its current count before a completion clause can
+        // use it as an index bound.
         let stable = root.access == StructuralAccess::SharedBorrow
-            || (root.access == StructuralAccess::Owned && !path.contains(&Segment::Referent));
+            || (root.access == StructuralAccess::Owned && !path.contains(&Segment::Referent))
+            || path.is_empty();
         let version = if root.parameter_position.is_some()
             && (!self.completion || stable || version == Version::Entry)
         {

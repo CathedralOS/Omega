@@ -56,7 +56,11 @@ impl<'a> Storage<'a> {
                             if tables.obligations.get(obligation).is_some_and(|row| matches!(
                                 row.kind,
                                 terminal_check_tables::obligations::ObligationKind::OperationSafety { .. }
-                            ))
+                            )) || !matches!(
+                                tables.values.get(value).map(|row| row.scalar_type),
+                                Some(semantic_vocabulary::ScalarType::Integer(integer))
+                                    if integer.bits() == Some(8)
+                            )
                     );
                     if !is_wide_byte_write
                         && let Some(cell) = self.captured_access_cell(
