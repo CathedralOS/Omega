@@ -1576,7 +1576,9 @@ pub(crate) fn lower_declarations_and_signatures(
                     .and_then(|source| context.machine_decl(source))
                     .is_some_and(|root| root.name.source_span() == decl.name.source_span())
             })
-            && super::structural_laws::law_carrier(context, decl).is_some()
+            && (super::structural_laws::law_carrier(context, decl).is_some()
+                || super::structural_laws::quotient_induct::handles_quotient_law(context, decl)
+                || super::structural_laws::is_abstract_trait_law(context, decl))
     };
     let is_imported_proof_machine = |context: &SideTableContext<'_>, decl: &Machine| -> bool {
         !skipped_data_symbols.is_empty()
@@ -2006,7 +2008,11 @@ pub(crate) fn lower_declarations_and_signatures(
                         if is_imported_proof_machine(context, decl)
                             || (entry_specialization != Some(spec_id)
                                 && is_quotient_proof_machine(context, decl)
-                                && !selected_law(context, decl))
+                                && !selected_law(context, decl)
+                                && !(Some(decl.name.source_span().source_id) == primary_source_id
+                                    && super::structural_laws::quotient_induct::handles_quotient_law(
+                                        context, decl,
+                                    )))
                         {
                             wave_actions
                                 .push(WaveAction::ErasedPrivate(entry.declaration_symbol_id));

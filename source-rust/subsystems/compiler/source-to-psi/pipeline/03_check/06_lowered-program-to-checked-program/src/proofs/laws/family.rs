@@ -82,7 +82,12 @@ pub(super) fn prove_family(
         | Term::Constant { .. } => false,
     };
     let checked = checked_signature.prefix(law.statement as usize);
-    let definitions = Definitions::of_signature(&entries[..law.statement as usize]);
+    let definitions = Definitions::of_signature(
+        arena,
+        &declarations[..law.statement as usize],
+        &entries[..law.statement as usize],
+        None,
+    );
     let mut lemmas = Vec::with_capacity(cases.len());
     for (position, case) in cases.iter().enumerate() {
         let here = Some(position);

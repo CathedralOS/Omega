@@ -5356,3 +5356,382 @@ public machine wrong_point_equation(a: Rep)
         "neg_wrong_point_op must fail closed: {report}"
     );
 }
+
+#[test]
+fn quotient_induct_soundness_representative_verification_and_filename_order() {
+    // 1. Positive + negative twins for bodyful representative theorems,
+    //    0-arg transparent record constructors, and nested lifted associativity
+    //    (exercising `Definition::KernelEncoding` in Stage 06 Pass 1).
+    const PAIR_QUOTIENT_BASE: &str = r#"use {omega}/language/core/proof/foundation.omg as proof;
+use {omega}/language/core/proof/relation.omg as relation;
+use {omega}/language/core/math/nat.omg as nat;
+
+public data Pair {
+    first: |nat|::Nat;
+    second: |nat|::Nat;
+}
+
+public let same_first(left: Pair, right: Pair): |proof|::Type<0> =
+    |proof|::Box::<|proof|::Squash::<|proof|::Identity::<|nat|::Nat>(left.first, right.first)>>;
+
+public SameFirst satisfies |relation|::MereEquivalence<Pair, same_first> {
+    machine reflexive(value: Pair) {}
+    machine symmetric(left: Pair, right: Pair) {}
+    machine transitive(left: Pair, middle: Pair, right: Pair) {}
+    machine proofs_agree(left: Pair, right: Pair) {}
+}
+
+public data QPair = Pair % same_first
+    requires same_first satisfies |relation|::MereEquivalence<Pair, same_first> as SameFirst;
+
+public machine pair_zero() -> Pair {
+    (Pair { first: |nat|::Nat::Zero, second: |nat|::Nat::Zero })
+}
+
+public machine qpair_zero() -> QPair {
+    pair_zero() as QPair
+}
+
+public machine pair_add(left: Pair, right: Pair) -> Pair {
+    (Pair { first: |nat|::add(left.first, right.first), second: |nat|::Nat::Zero })
+}
+
+machine pair_add_respects(
+    left_a: Pair,
+    left_b: Pair,
+    right_a: Pair,
+    right_b: Pair
+)
+    requires
+        |proof|::Identity::<|nat|::Nat>(left_a.first, left_b.first),
+        |proof|::Identity::<|nat|::Nat>(right_a.first, right_b.first)
+    ensures |proof|::Identity::<|nat|::Nat>(pair_add(left_a, right_a).first, pair_add(left_b, right_b).first)
+{}
+
+public machine qpair_add(left: QPair, right: QPair) -> QPair {
+    Quotient::define::<pair_add, pair_add_respects>(left, right)
+}
+"#;
+
+    let valid_laws = format!(
+        r#"{PAIR_QUOTIENT_BASE}
+machine qpair_add_zero_right_rep(value: Pair)
+    ensures |proof|::Identity::<QPair>(pair_add(value, pair_zero()) as QPair, value as QPair)
+{{
+    |nat|::add_zero_right(value.first);
+}}
+
+public machine qpair_add_zero_right(value: QPair)
+    ensures |proof|::Identity::<QPair>(qpair_add(value, qpair_zero()), value)
+{{
+    Quotient::induct::<qpair_add_zero_right_rep>(value);
+}}
+
+machine qpair_add_assoc_rep(left: Pair, middle: Pair, right: Pair)
+    ensures |proof|::Identity::<QPair>(
+        pair_add(pair_add(left, middle), right) as QPair,
+        pair_add(left, pair_add(middle, right)) as QPair
+    )
+{{
+    |nat|::add_assoc(left.first, middle.first, right.first);
+}}
+
+public machine qpair_add_assoc(left: QPair, middle: QPair, right: QPair)
+    ensures |proof|::Identity::<QPair>(
+        qpair_add(qpair_add(left, middle), right),
+        qpair_add(left, qpair_add(middle, right))
+    )
+{{
+    Quotient::induct::<qpair_add_assoc_rep>(left, middle, right);
+}}
+"#
+    );
+    let (output, report) = invoke(&valid_laws, &["--check", "--verify"]);
+    assert!(output.status.success(), "valid_laws: {report}");
+
+    // Negative twin A: bogus non-empty representative body must NOT be assumed.
+    let bogus_nonempty_rep = format!(
+        r#"{PAIR_QUOTIENT_BASE}
+machine bogus_rep(left: Pair, right: Pair)
+    ensures |proof|::Identity::<QPair>(left as QPair, right as QPair)
+{{
+    let _unused: Pair = left;
+}}
+
+public machine bogus_all_equal(left: QPair, right: QPair)
+    ensures |proof|::Identity::<QPair>(left, right)
+{{
+    Quotient::induct::<bogus_rep>(left, right);
+}}
+"#
+    );
+    let (output, report) = invoke(&bogus_nonempty_rep, &["--check", "--verify"]);
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "bogus_nonempty_rep must fail closed: {report}"
+    );
+
+    // Negative twin B: dropping the required citation from a bodyful
+    // representative theorem must fail closed.
+    let dropped_citation = valid_laws.replacen("    |nat|::add_zero_right(value.first);\n", "", 1);
+    let (output, report) = invoke(&dropped_citation, &["--check", "--verify"]);
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "dropped_citation must fail closed: {report}"
+    );
+
+    // Negative twin C: bogus non-empty representative body on `core/math/real.omg`
+    // and standalone unproved `Identity<Real>` law must both fail closed.
+    const BOGUS_REAL_REP: &str = r#"use {omega}/language/core/math/real.omg as real;
+use {omega}/language/core/proof/foundation.omg as proof;
+
+machine bogus_real_rep(left: |real|::Regular, right: |real|::Regular)
+    ensures |proof|::Identity::<|real|::Real>(left as |real|::Real, right as |real|::Real)
+{
+    let _unused: |real|::Regular = left;
+}
+
+public machine bogus_real_all_equal(left: |real|::Real, right: |real|::Real)
+    ensures |proof|::Identity::<|real|::Real>(left, right)
+{
+    Quotient::induct::<bogus_real_rep>(left, right);
+}
+"#;
+    let (output, report) = invoke(BOGUS_REAL_REP, &["--check", "--verify"]);
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "bogus_real_all_equal must fail closed: {report}"
+    );
+
+    const BOGUS_STANDALONE_REAL: &str = r#"use {omega}/language/core/math/real.omg as real;
+use {omega}/language/core/proof/foundation.omg as proof;
+
+public machine bogus_standalone(left: |real|::Real, right: |real|::Real)
+    ensures |proof|::Identity::<|real|::Real>(left, right)
+{}
+"#;
+    let (output, report) = invoke(BOGUS_STANDALONE_REAL, &["--check", "--verify"]);
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "bogus_standalone must fail closed: {report}"
+    );
+
+    // 2. Filename-order soundness regression: when a root file sorts
+    //    alphabetically AFTER an imported user file (`z_main.omg` importing
+    //    `a_helper.omg`), quotient laws in `z_main.omg` must still be checked
+    //    (never silently erased by `is_quotient_proof_machine && !selected_law`).
+    let scratch = platform_custody::temporary_directory::TemporaryDirectory::create(
+        "quotient-filename-order",
+        false,
+    )
+    .unwrap();
+    let helper_src = PAIR_QUOTIENT_BASE;
+    std::fs::write(scratch.path().join("a_helper.omg"), helper_src).unwrap();
+
+    const VALID_Z_MAIN: &str = r#"use {omega}/language/core/proof/foundation.omg as proof;
+use {omega}/language/core/math/nat.omg as nat;
+use a_helper.omg as helper;
+
+machine z_add_zero_right_rep(value: |helper|::Pair)
+    ensures |proof|::Identity::<|helper|::QPair>(
+        |helper|::pair_add(value, |helper|::pair_zero()) as |helper|::QPair,
+        value as |helper|::QPair
+    )
+{
+    |nat|::add_zero_right(value.first);
+}
+
+public machine z_add_zero_right(value: |helper|::QPair)
+    ensures |proof|::Identity::<|helper|::QPair>(|helper|::qpair_add(value, |helper|::qpair_zero()), value)
+{
+    Quotient::induct::<z_add_zero_right_rep>(value);
+}
+"#;
+    const BOGUS_Z_MAIN: &str = r#"use {omega}/language/core/proof/foundation.omg as proof;
+use a_helper.omg as helper;
+
+public machine bogus_collapse(left: |helper|::QPair, right: |helper|::QPair)
+    ensures |proof|::Identity::<|helper|::QPair>(left, right)
+{}
+"#;
+    for filename in ["a_main.omg", "z_main.omg"] {
+        let valid_path = scratch.path().join(format!("valid_{filename}"));
+        std::fs::write(&valid_path, VALID_Z_MAIN).unwrap();
+        let (output, report) = project::run_combined(
+            scratch.path(),
+            &[
+                "--check",
+                "--verify",
+                valid_path.file_name().unwrap().to_str().unwrap(),
+            ],
+        );
+        assert!(
+            output.status.success(),
+            "valid {filename} must pass: {report}"
+        );
+
+        let bogus_path = scratch.path().join(filename);
+        std::fs::write(&bogus_path, BOGUS_Z_MAIN).unwrap();
+        let (output, report) =
+            project::run_combined(scratch.path(), &["--check", "--verify", filename]);
+        assert_eq!(
+            output.status.code(),
+            Some(1),
+            "bogus {filename} sorting after a_helper.omg must fail closed: {report}"
+        );
+    }
+
+    // 3. Record over `|real|::Real` fields (`of_real_im`, `conjugate_im` across
+    //    multiple direct laws in one file must reuse lifted `|real|::negate`
+    //    and prove definitional field identities without unfolding `exponential`).
+    const VALID_REAL_RECORD_LAWS: &str = r#"use {omega}/language/core/math/nat.omg as nat;
+use {omega}/language/core/math/real.omg as real;
+use {omega}/language/core/math/real_exponential.omg as real_exp;
+use {omega}/language/core/proof/foundation.omg as proof;
+
+public data ComplexPair {
+    re: |real|::Real;
+    im: |real|::Real;
+}
+
+public machine real_one() -> |real|::Real {
+    |real_exp|::exponential(|nat|::Nat::Zero, |nat|::Nat::Succ { prev: |nat|::Nat::Zero })
+}
+
+public machine real_zero() -> |real|::Real {
+    |real|::subtract(real_one(), real_one())
+}
+
+public machine of_real(value: |real|::Real) -> ComplexPair {
+    ComplexPair { re: value, im: real_zero() }
+}
+
+public machine conjugate(value: ComplexPair) -> ComplexPair {
+    ComplexPair { re: value.re, im: |real|::negate(value.im) }
+}
+
+public machine of_real_re(value: |real|::Real)
+    ensures |proof|::Identity::<|real|::Real>(of_real(value).re, value)
+{}
+
+public machine of_real_im(value: |real|::Real)
+    ensures |proof|::Identity::<|real|::Real>(of_real(value).im, real_zero())
+{}
+
+public machine conjugate_re(value: ComplexPair)
+    ensures |proof|::Identity::<|real|::Real>(conjugate(value).re, value.re)
+{}
+
+public machine conjugate_im(value: ComplexPair)
+    ensures |proof|::Identity::<|real|::Real>(conjugate(value).im, |real|::negate(value.im))
+{}
+"#;
+    let (output, report) = invoke(VALID_REAL_RECORD_LAWS, &["--check", "--verify"]);
+    assert!(
+        output.status.success(),
+        "valid Real-field record laws must verify: {report}"
+    );
+
+    const BAD_REAL_RECORD_LAW: &str = r#"use {omega}/language/core/math/real.omg as real;
+use {omega}/language/core/proof/foundation.omg as proof;
+
+public data ComplexPair {
+    re: |real|::Real;
+    im: |real|::Real;
+}
+
+public machine conjugate(value: ComplexPair) -> ComplexPair {
+    ComplexPair { re: value.re, im: |real|::negate(value.im) }
+}
+
+public machine bad_conjugate_im(value: ComplexPair)
+    ensures |proof|::Identity::<|real|::Real>(conjugate(value).im, value.re)
+{}
+"#;
+    let (output, report) = invoke(BAD_REAL_RECORD_LAW, &["--check", "--verify"]);
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "bad_conjugate_im swapping im and re must fail closed: {report}"
+    );
+
+    // 4. Direct lifted quotient law with a `requires` premise (`qpair_add(a as QPair, b as QPair) == qpair_zero()`
+    //    when `a.first == 0` and `b.first == 0`), plus negative twin without the premise.
+    let valid_direct_lifted = format!(
+        "{PAIR_QUOTIENT_BASE}\n\
+machine zero_sum_first(left: Pair, right: Pair)\n\
+    requires |proof|::Identity::<|nat|::Nat>(left.first, |nat|::Nat::Zero),\n\
+             |proof|::Identity::<|nat|::Nat>(right.first, |nat|::Nat::Zero)\n\
+    ensures |proof|::Identity::<|nat|::Nat>(pair_add(left, right).first, pair_zero().first)\n\
+{{\n\
+}}\n\
+public machine qpair_add_zeros(left: Pair, right: Pair)\n\
+    requires |proof|::Identity::<|nat|::Nat>(left.first, |nat|::Nat::Zero),\n\
+             |proof|::Identity::<|nat|::Nat>(right.first, |nat|::Nat::Zero)\n\
+    ensures |proof|::Identity::<QPair>(qpair_add(left as QPair, right as QPair), qpair_zero())\n\
+{{\n\
+    zero_sum_first(left, right);\n\
+}}\n"
+    );
+    let (output, report) = invoke(&valid_direct_lifted, &["--check", "--verify"]);
+    assert!(
+        output.status.success(),
+        "valid direct lifted quotient law must verify: {report}"
+    );
+
+    let bad_direct_lifted = format!(
+        "{PAIR_QUOTIENT_BASE}\n\
+public machine bad_qpair_add_zeros(left: Pair, right: Pair)\n\
+    requires |proof|::Identity::<|nat|::Nat>(left.first, |nat|::Nat::Zero)\n\
+    ensures |proof|::Identity::<QPair>(qpair_add(left as QPair, right as QPair), qpair_zero())\n\
+{{\n\
+}}\n"
+    );
+    let (output, report) = invoke(&bad_direct_lifted, &["--check", "--verify"]);
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "bad_qpair_add_zeros missing right premise must fail closed: {report}"
+    );
+
+    // 5. N-ary `let` predicate (`DividesWith` with 3 parameters) in structural law contracts.
+    const VALID_TERNARY_PREDICATE: &str = r#"use {omega}/language/core/proof/foundation.omg as proof;
+use {omega}/language/core/math/nat.omg as nat;
+
+public let DividesWith(divisor: |nat|::Nat, quotient: |nat|::Nat, value: |nat|::Nat): |proof|::Type<0> =
+    |proof|::Identity::<|nat|::Nat>(|nat|::mul(divisor, quotient), value);
+
+public machine divides_self(value: |nat|::Nat)
+    ensures DividesWith(value, |nat|::Nat::Succ { prev: |nat|::Nat::Zero }, value)
+{
+    |nat|::mul_comm(value, |nat|::Nat::Succ { prev: |nat|::Nat::Zero });
+    |nat|::add_zero_right(value);
+}
+"#;
+    let (output, report) = invoke(VALID_TERNARY_PREDICATE, &["--check", "--verify"]);
+    assert!(
+        output.status.success(),
+        "valid 3-ary let predicate law must verify: {report}"
+    );
+
+    const BAD_TERNARY_PREDICATE: &str = r#"use {omega}/language/core/proof/foundation.omg as proof;
+use {omega}/language/core/math/nat.omg as nat;
+
+public let DividesWith(divisor: |nat|::Nat, quotient: |nat|::Nat, value: |nat|::Nat): |proof|::Type<0> =
+    |proof|::Identity::<|nat|::Nat>(|nat|::mul(divisor, quotient), value);
+
+public machine bad_divides_zero(value: |nat|::Nat)
+    ensures DividesWith(|nat|::Nat::Zero, |nat|::Nat::Succ { prev: |nat|::Nat::Zero }, value)
+{}
+"#;
+    let (output, report) = invoke(BAD_TERNARY_PREDICATE, &["--check", "--verify"]);
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "false 3-ary let predicate law must fail closed: {report}"
+    );
+}

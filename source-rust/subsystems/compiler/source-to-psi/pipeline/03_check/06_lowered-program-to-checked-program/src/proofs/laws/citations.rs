@@ -4,16 +4,14 @@
 
 use super::*;
 
-/// Read both projections at the carrier, relation and levels of the checked
-/// quotient definition. Unfolding the relation would lose its selected name.
-pub(crate) fn projected_representatives(
+/// Extract the checked `QuotientFamily` (carrier, relation, levels) for a
+/// declared quotient constant.
+pub(crate) fn quotient_family(
     arena: &mut TermArena,
     signature: &Signature,
     scheme: proof_admission::QuotientScheme,
     quotient: TermHandle,
-    left: TermHandle,
-    right: TermHandle,
-) -> Option<(proof_admission::QuotientFamily, [TermHandle; 2])> {
+) -> Option<proof_admission::QuotientFamily> {
     let Term::Constant {
         declaration,
         levels,
@@ -43,31 +41,54 @@ pub(crate) fn projected_representatives(
     let [carrier, relation] = arguments.as_slice() else {
         return None;
     };
-    let family = proof_admission::QuotientFamily {
+    Some(proof_admission::QuotientFamily {
         scheme,
         levels: levels.try_into().ok()?,
         carrier: *carrier,
         relation: *relation,
+    })
+}
+
+/// If `side` weak-head-normalizes to `family.project(rep)`, return `rep`.
+pub(crate) fn projected_representative(
+    arena: &mut TermArena,
+    signature: &Signature,
+    family: &proof_admission::QuotientFamily,
+    side: TermHandle,
+) -> Option<TermHandle> {
+    // A named projection can construct its checked representative before
+    // taking the class. Unfold just to that projection's head.
+    let side = proof_admission::weak_head_normalize(
+        arena,
+        signature,
+        side,
+        &mut Budget::new(SEARCH_COMPUTING),
+    )
+    .ok()?;
+    let Term::Apply { argument, .. } = arena.get(side) else {
+        return None;
     };
-    let mut representative = |side| {
-        // A named projection can construct its checked representative before
-        // taking the class. Unfold just to that projection's head.
-        let side = proof_admission::weak_head_normalize(
-            arena,
-            signature,
-            side,
-            &mut Budget::new(SEARCH_COMPUTING),
-        )
-        .ok()?;
-        let Term::Apply { argument, .. } = arena.get(side) else {
-            return None;
-        };
-        let projected = family.project(arena, argument);
-        arena
-            .structurally_equal(projected, side)
-            .then_some(argument)
-    };
-    let pair = [representative(left)?, representative(right)?];
+    let projected = family.project(arena, argument);
+    arena
+        .structurally_equal(projected, side)
+        .then_some(argument)
+}
+
+/// Read both projections at the carrier, relation and levels of the checked
+/// quotient definition. Unfolding the relation would lose its selected name.
+pub(crate) fn projected_representatives(
+    arena: &mut TermArena,
+    signature: &Signature,
+    scheme: proof_admission::QuotientScheme,
+    quotient: TermHandle,
+    left: TermHandle,
+    right: TermHandle,
+) -> Option<(proof_admission::QuotientFamily, [TermHandle; 2])> {
+    let family = quotient_family(arena, signature, scheme, quotient)?;
+    let pair = [
+        projected_representative(arena, signature, &family, left)?,
+        projected_representative(arena, signature, &family, right)?,
+    ];
     Some((family, pair))
 }
 

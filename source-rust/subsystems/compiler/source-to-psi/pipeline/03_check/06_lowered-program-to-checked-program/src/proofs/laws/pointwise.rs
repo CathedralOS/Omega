@@ -257,7 +257,12 @@ pub(super) fn prove_law(
             policy.index_expansion_terms
         },
     };
-    let definitions = Definitions::of_signature(&entries[..law.statement as usize]);
+    let definitions = Definitions::of_signature(
+        arena,
+        &declarations[..law.statement as usize],
+        &entries[..law.statement as usize],
+        quotients,
+    );
     let prefix = declarations[..law.statement as usize].to_vec();
     let level_arity = declarations[law.statement as usize].level_arity;
     let closed = Context::with_level_arity(level_arity)

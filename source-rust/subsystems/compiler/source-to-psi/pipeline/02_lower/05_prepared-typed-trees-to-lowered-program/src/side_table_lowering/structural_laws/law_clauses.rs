@@ -479,101 +479,114 @@ fn kernel_context_for_signature(
     signature: &mut MathematicalSignature,
     level_arity: u32,
 ) -> Option<mathematical_kernel::Context> {
-    let mut budget =
-        mathematical_kernel::Budget::new(mathematical_kernel::DEFAULT_CONVERSION_STEPS);
-    let checked = mathematical_kernel::check_signature(
+    let checked = match mathematical_kernel::check_signature_with_attribution(
         &mut signature.arena,
         &signature.declarations,
-        &mut budget,
-    )
-    .ok()?;
+        &mut mathematical_kernel::Budget::new(mathematical_kernel::DEFAULT_CONVERSION_STEPS),
+    ) {
+        Ok(checked) => checked,
+        Err(first_error) => {
+            // Keep Stage 05's helper signature usable when an earlier unrelated
+            // `let` definition in the same file has a body type error, so Stage 06
+            // still checks the unmodified `signature.declarations` and reports
+            // the exact kernel diagnostic (`TypeMismatch`, `SquashTargetNotStrict`).
+            let mut probe = signature.declarations.clone();
+            let mut failure_index = first_error.declaration;
+            let mut recovered = None;
+            for _ in 0..probe.len() {
+                let slot = probe.get_mut(failure_index)?;
+                match slot.kind {
+                    mathematical_kernel::DeclarationKind::Ordinary if slot.body.is_some() => {
+                        slot.body = None;
+                    }
+                    mathematical_kernel::DeclarationKind::Ordinary
+                    | mathematical_kernel::DeclarationKind::Inductive { .. }
+                    | mathematical_kernel::DeclarationKind::Constructor { .. }
+                    | mathematical_kernel::DeclarationKind::Recursor { .. } => return None,
+                }
+                match mathematical_kernel::check_signature_with_attribution(
+                    &mut signature.arena,
+                    &probe,
+                    &mut mathematical_kernel::Budget::new(
+                        mathematical_kernel::DEFAULT_CONVERSION_STEPS,
+                    ),
+                ) {
+                    Ok(checked) => {
+                        recovered = Some(checked);
+                        break;
+                    }
+                    Err(next_error) => {
+                        if next_error.declaration == failure_index {
+                            return None;
+                        }
+                        failure_index = next_error.declaration;
+                    }
+                }
+            }
+            recovered?
+        }
+    };
     Some(mathematical_kernel::Context::with_level_arity(level_arity).with_signature(checked))
 }
 
-fn verify_binary_relation_term(
+fn verify_predicate_term(
     signature: &mut MathematicalSignature,
-    carrier_ty: TermHandle,
-    relation_term: TermHandle,
+    param_tys: &[TermHandle],
+    predicate_term: TermHandle,
 ) -> Option<Level> {
-    let kernel_ctx = kernel_context_for_signature(signature, 0)?;
+    if param_tys.is_empty() {
+        return None;
+    }
+    let mut ctx = kernel_context_for_signature(signature, 0)?;
     let mut budget =
         mathematical_kernel::Budget::new(mathematical_kernel::DEFAULT_CONVERSION_STEPS);
-    let rel_fn_ty = mathematical_kernel::infer_type(
-        &mut signature.arena,
-        &kernel_ctx,
-        relation_term,
-        &mut budget,
-    )
-    .ok()?;
-    let rel_fn_ty = mathematical_kernel::weak_head_normalize(
-        &mut signature.arena,
-        kernel_ctx.signature(),
-        rel_fn_ty,
-        &mut budget,
-    )
-    .ok()?;
-    let Term::Pi {
-        domain: first_domain,
-        codomain: first_codomain,
-    } = signature.arena.get(rel_fn_ty)
-    else {
-        return None;
-    };
-    let carrier_sort =
-        mathematical_kernel::infer_sort(&mut signature.arena, &kernel_ctx, carrier_ty, &mut budget)
+    let mut current_ty =
+        mathematical_kernel::infer_type(&mut signature.arena, &ctx, predicate_term, &mut budget)
             .ok()?;
-    let carrier_sort_term = signature.arena.insert(Term::Sort(carrier_sort));
-    if !mathematical_kernel::convertible(
-        &mut signature.arena,
-        &kernel_ctx,
-        first_domain,
-        carrier_ty,
-        carrier_sort_term,
-        &mut budget,
-    )
-    .ok()?
-    {
-        return None;
+    for (depth, &param_ty) in param_tys.iter().enumerate() {
+        current_ty = mathematical_kernel::weak_head_normalize(
+            &mut signature.arena,
+            ctx.signature(),
+            current_ty,
+            &mut budget,
+        )
+        .ok()?;
+        let Term::Pi { domain, codomain } = signature.arena.get(current_ty) else {
+            return None;
+        };
+        let shifted_param = if depth == 0 {
+            param_ty
+        } else {
+            shift(&mut signature.arena, param_ty, 0, depth as u32)
+        };
+        let param_sort =
+            mathematical_kernel::infer_sort(&mut signature.arena, &ctx, shifted_param, &mut budget)
+                .ok()?;
+        let param_sort_term = signature.arena.insert(Term::Sort(param_sort));
+        if !mathematical_kernel::convertible(
+            &mut signature.arena,
+            &ctx,
+            domain,
+            shifted_param,
+            param_sort_term,
+            &mut budget,
+        )
+        .ok()?
+        {
+            return None;
+        }
+        ctx = ctx.extend(domain);
+        current_ty = codomain;
     }
-    let ctx_1 = kernel_ctx.extend(first_domain);
-    let first_codomain = mathematical_kernel::weak_head_normalize(
+    let result_ty = mathematical_kernel::weak_head_normalize(
         &mut signature.arena,
-        ctx_1.signature(),
-        first_codomain,
+        ctx.signature(),
+        current_ty,
         &mut budget,
     )
     .ok()?;
-    let Term::Pi {
-        domain: second_domain,
-        codomain: second_codomain,
-    } = signature.arena.get(first_codomain)
-    else {
-        return None;
-    };
-    let carrier_shifted = shift(&mut signature.arena, carrier_ty, 0, 1);
-    let carrier_sort_shifted = shift(&mut signature.arena, carrier_sort_term, 0, 1);
-    if !mathematical_kernel::convertible(
-        &mut signature.arena,
-        &ctx_1,
-        second_domain,
-        carrier_shifted,
-        carrier_sort_shifted,
-        &mut budget,
-    )
-    .ok()?
-    {
-        return None;
-    }
-    let ctx_2 = ctx_1.extend(second_domain);
-    let second_codomain = mathematical_kernel::weak_head_normalize(
-        &mut signature.arena,
-        ctx_2.signature(),
-        second_codomain,
-        &mut budget,
-    )
-    .ok()?;
-    match signature.arena.get(second_codomain) {
-        Term::Sort(Sort::Type(rel_level)) => Some(rel_level),
+    match signature.arena.get(result_ty) {
+        Term::Sort(Sort::Type(level)) => Some(level),
         _ => None,
     }
 }
@@ -973,39 +986,36 @@ fn ensure_math_relation_declaration_with_env(
                 (symbol.raw() == rel_sym).then(|| syntax.root_mathematical_definition(handle))
             });
 
-    let resolve_rel_carrier_decl = |signature: &mut MathematicalSignature| -> Checked<u32> {
-        let decl = if let Some(def) = math_def {
+    let resolve_param_decls = |signature: &mut MathematicalSignature| -> Checked<Vec<u32>> {
+        let decls = if let Some(def) = math_def {
             let param_handles = syntax.items.mathematical_parameters(def.parameters);
-            if param_handles.len() != 2 {
+            if param_handles.is_empty() || (expected_carrier.is_some() && param_handles.len() != 2)
+            {
                 return Err(invalid_rel());
             }
-            let p0 = syntax.items.mathematical_parameter(param_handles[0]);
-            let p1 = syntax.items.mathematical_parameter(param_handles[1]);
-            let (
-                syntax_trees::item::MathematicalTypeNode::Ordinary(r0),
-                syntax_trees::item::MathematicalTypeNode::Ordinary(r1),
-            ) = (
-                syntax.items.mathematical_type(p0.ty),
-                syntax.items.mathematical_type(p1.ty),
-            )
-            else {
-                return Err(invalid_rel());
-            };
-            let d0 = type_decl_for_ref(context, carrier, signature, *r0).ok_or_else(invalid_rel)?;
-            let d1 = type_decl_for_ref(context, carrier, signature, *r1).ok_or_else(invalid_rel)?;
-            if d0 != d1 {
-                return Err(invalid_rel());
+            let mut resolved = Vec::with_capacity(param_handles.len());
+            for &param_h in param_handles {
+                let param = syntax.items.mathematical_parameter(param_h);
+                let syntax_trees::item::MathematicalTypeNode::Ordinary(type_ref) =
+                    syntax.items.mathematical_type(param.ty)
+                else {
+                    return Err(invalid_rel());
+                };
+                let decl = type_decl_for_ref(context, carrier, signature, *type_ref)
+                    .ok_or_else(invalid_rel)?;
+                resolved.push(decl);
             }
-            d0
+            resolved
         } else {
-            expected_carrier.unwrap_or(carrier.data)
+            let decl = expected_carrier.unwrap_or(carrier.data);
+            vec![decl, decl]
         };
         if let Some(expected) = expected_carrier
-            && decl != expected
+            && (decls.len() != 2 || decls[0] != expected || decls[1] != expected)
         {
             return Err(invalid_rel());
         }
-        Ok(decl)
+        Ok(decls)
     };
 
     if let Some(existing_idx) = signature.entries.iter().position(|entry| {
@@ -1016,11 +1026,16 @@ fn ensure_math_relation_declaration_with_env(
                 if machine == rel_handle
         )
     }) {
-        let rel_carrier_decl = resolve_rel_carrier_decl(signature)?;
-        let carrier_ty = signature.arena.insert(Term::Constant {
-            declaration: rel_carrier_decl,
-            levels: Vec::new(),
-        });
+        let param_decls = resolve_param_decls(signature)?;
+        let param_tys: Vec<TermHandle> = param_decls
+            .iter()
+            .map(|&declaration| {
+                signature.arena.insert(Term::Constant {
+                    declaration,
+                    levels: Vec::new(),
+                })
+            })
+            .collect();
         let decl_idx = existing_idx as u32;
         let level_arity = signature.declarations[existing_idx].level_arity as usize;
         let mut levels = Vec::with_capacity(rel_args.len());
@@ -1048,7 +1063,7 @@ fn ensure_math_relation_declaration_with_env(
             levels,
         });
         let rel_level = if outer_level_env.is_empty() {
-            verify_binary_relation_term(signature, carrier_ty, rel_term).ok_or_else(invalid_rel)?
+            verify_predicate_term(signature, &param_tys, rel_term).ok_or_else(invalid_rel)?
         } else {
             Level::Constant(0)
         };
@@ -1056,11 +1071,16 @@ fn ensure_math_relation_declaration_with_env(
     }
 
     let math_def = math_def.ok_or_else(invalid_rel)?;
-    let rel_carrier_decl = resolve_rel_carrier_decl(signature)?;
-    let carrier_ty = signature.arena.insert(Term::Constant {
-        declaration: rel_carrier_decl,
-        levels: Vec::new(),
-    });
+    let param_decls = resolve_param_decls(signature)?;
+    let param_tys: Vec<TermHandle> = param_decls
+        .iter()
+        .map(|&declaration| {
+            signature.arena.insert(Term::Constant {
+                declaration,
+                levels: Vec::new(),
+            })
+        })
+        .collect();
     let type_params = syntax.items.type_parameters(math_def.type_parameters);
     if type_params.len() != rel_args.len() {
         return Err(invalid_rel());
@@ -1082,13 +1102,17 @@ fn ensure_math_relation_declaration_with_env(
     }
 
     let param_handles = syntax.items.mathematical_parameters(math_def.parameters);
-    if param_handles.len() != 2 {
-        return Err(invalid_rel());
-    }
-    let p0_param = syntax.items.mathematical_parameter(param_handles[0]);
-    let p1_param = syntax.items.mathematical_parameter(param_handles[1]);
-    let p0 = p0_param.name.as_str(syntax).to_owned();
-    let p1 = p1_param.name.as_str(syntax).to_owned();
+    let param_names: Vec<String> = param_handles
+        .iter()
+        .map(|&param_h| {
+            syntax
+                .items
+                .mathematical_parameter(param_h)
+                .name
+                .as_str(syntax)
+                .to_owned()
+        })
+        .collect();
 
     let syntax_trees::item::MathematicalTypeNode::Ordinary(result_ref) =
         syntax.items.mathematical_type(math_def.result)
@@ -1103,11 +1127,12 @@ fn ensure_math_relation_declaration_with_env(
 
     visited.push(rel_sym);
     let body_result: Checked<TermHandle> = (|| {
-        let mut rel_bindings = vec![
-            (p0.clone(), Value::Term(Operand::Formal(0))),
-            (p1.clone(), Value::Term(Operand::Formal(1))),
-        ];
-        let mut binder_names = vec![p0.as_str(), p1.as_str()];
+        let mut rel_bindings: Vec<(String, Value)> = param_names
+            .iter()
+            .enumerate()
+            .map(|(slot, name)| (name.clone(), Value::Term(Operand::Formal(slot))))
+            .collect();
+        let mut binder_names: Vec<&str> = param_names.iter().map(String::as_str).collect();
         match math_def.body {
             syntax_trees::item::MathematicalDefinitionBody::Definition(body_expr) => {
                 lower_relation_body_term(
@@ -1177,25 +1202,20 @@ fn ensure_math_relation_declaration_with_env(
     visited.pop();
     let lowered_body = body_result?;
 
-    let rel_sort = signature
+    let mut rel_ty = signature
         .arena
         .insert(Term::Sort(Sort::Type(declared_rel_level)));
-    let rel_pi_inner = signature.arena.insert(Term::Pi {
-        domain: carrier_ty,
-        codomain: rel_sort,
-    });
-    let rel_ty = signature.arena.insert(Term::Pi {
-        domain: carrier_ty,
-        codomain: rel_pi_inner,
-    });
-    let rel_lam_inner = signature.arena.insert(Term::Lambda {
-        domain: carrier_ty,
-        body: lowered_body,
-    });
-    let rel_body = signature.arena.insert(Term::Lambda {
-        domain: carrier_ty,
-        body: rel_lam_inner,
-    });
+    let mut rel_body = lowered_body;
+    for &domain in param_tys.iter().rev() {
+        rel_ty = signature.arena.insert(Term::Pi {
+            domain,
+            codomain: rel_ty,
+        });
+        rel_body = signature.arena.insert(Term::Lambda {
+            domain,
+            body: rel_body,
+        });
+    }
     let level_arity = type_params.len() as u32;
     {
         let kernel_ctx =
@@ -1228,7 +1248,7 @@ fn ensure_math_relation_declaration_with_env(
         levels: instantiated_levels,
     });
     let rel_level = if outer_level_env.is_empty() {
-        verify_binary_relation_term(signature, carrier_ty, rel_term).ok_or_else(invalid_rel)?
+        verify_predicate_term(signature, &param_tys, rel_term).ok_or_else(invalid_rel)?
     } else {
         Level::Constant(0)
     };
@@ -3586,6 +3606,7 @@ impl<'syntax> Reader<'_, '_, 'syntax> {
         let public_value = target.is_public
             && !target.boundary
             && has_proof_signature(target)
+            && target_state.return_type.is_valid()
             && facts
                 .iter()
                 .all(|(kind, _)| *kind == CapabilityContractKind::Ensures);

@@ -510,3 +510,58 @@ public machine verify_quotient_point_equation(
     };
     outcome
 }
+
+public const REP_THEOREM_DIRECT_CHECKED: u8 = 0u8;
+public const REP_THEOREM_ERR_NOT_PURE_BODYFUL: u8 = 1u8;
+public const REP_THEOREM_ERR_CYCLIC_CITATION: u8 = 2u8;
+public const REP_THEOREM_ERR_UNSUPPORTED_STATEMENT: u8 = 3u8;
+
+public data QuotientLawRetentionInput [copy] {
+    is_imported_proof_machine: bool8;
+    is_entry_specialization: bool8;
+    is_quotient_proof_machine: bool8;
+    is_selected_law: bool8;
+    is_primary_source: bool8;
+    handled_by_quotient_induct: bool8;
+}
+
+public data QuotientRepTheoremInput [copy] {
+    is_pure: bool8;
+    is_boundary: bool8;
+    is_bodyless: bool8;
+    is_cyclic: bool8;
+    has_unsupported_body_statement: bool8;
+}
+
+// Mirrors `declarations.rs`: primary-file quotient laws handled by
+// `quotient_induct` (or selected laws) are retained regardless of filename
+// sort order relative to imported user files.
+public machine should_retain_quotient_law(
+    input: QuotientLawRetentionInput
+) -> bool8 {
+    let erase_imported: bool8 = input.is_imported_proof_machine;
+    let protected_primary: bool8 = input.is_primary_source && input.handled_by_quotient_induct;
+    let erase_unselected_quotient: bool8 = !input.is_entry_specialization && input.is_quotient_proof_machine && !input.is_selected_law && !protected_primary;
+    !(erase_imported || erase_unselected_quotient)
+}
+
+// Mirrors `quotient_induct.rs::ensure_cited_theorem`: every cited or direct
+// bodyful quotient theorem lowers its body statements into checked direct
+// proof citations (never `LawProof::Assumed`) and fails closed otherwise.
+public machine admit_quotient_representative_theorem(
+    input: QuotientRepTheoremInput
+) -> u8 {
+    let outcome: u8 = match !input.is_pure || input.is_boundary || input.is_bodyless {
+        true -> REP_THEOREM_ERR_NOT_PURE_BODYFUL,
+        false ->
+            match input.is_cyclic {
+                true -> REP_THEOREM_ERR_CYCLIC_CITATION,
+                false ->
+                    match input.has_unsupported_body_statement {
+                        true -> REP_THEOREM_ERR_UNSUPPORTED_STATEMENT,
+                        false -> REP_THEOREM_DIRECT_CHECKED
+                    }
+            }
+    };
+    outcome
+}

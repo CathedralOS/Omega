@@ -379,19 +379,148 @@ impl Proving<'_> {
         let Some(scheme) = self.quotients else {
             return Ok(None);
         };
-        let Some((family, [left, right])) =
-            projected_representatives(self.arena, context.signature(), scheme, ty, left, right)
+        let Some(family) = quotient_family(self.arena, context.signature(), scheme, ty) else {
+            return Ok(None);
+        };
+        let mut sort_budget = Budget::new(SEARCH_COMPUTING);
+        let Ok(ty_sort_val) =
+            proof_admission::infer_sort(self.arena, context, ty, &mut sort_budget)
         else {
             return Ok(None);
         };
+        let proof_admission::Sort::Type(ty_level) = ty_sort_val.clone() else {
+            return Ok(None);
+        };
+        let ty_sort = self.arena.insert(Term::Sort(ty_sort_val));
+        let orig_left = left;
+        let orig_right = right;
+        let reduce_to_projected = |arena: &mut TermArena,
+                                   orig_side: TermHandle|
+         -> Option<(TermHandle, Option<TermHandle>)> {
+            let mut current = orig_side;
+            let mut chain: Option<TermHandle> = None;
+            let mut used = vec![false; evidence.len()];
+            for _ in 0..=evidence.len() {
+                if let Some(rep) =
+                    projected_representative(arena, context.signature(), &family, current)
+                {
+                    return Some((rep, chain));
+                }
+                let mut advanced = None;
+                for (idx, &step) in evidence.iter().enumerate() {
+                    if used[idx] {
+                        continue;
+                    }
+                    let mut step_budget = Budget::new(SEARCH_COMPUTING);
+                    let Ok(step_ty) =
+                        proof_admission::infer_type(arena, context, step, &mut step_budget)
+                    else {
+                        continue;
+                    };
+                    let Ok(step_ty) = proof_admission::weak_head_normalize(
+                        arena,
+                        context.signature(),
+                        step_ty,
+                        &mut step_budget,
+                    ) else {
+                        continue;
+                    };
+                    let Term::Id {
+                        ty: eq_ty,
+                        left: eq_left,
+                        right: eq_right,
+                    } = arena.get(step_ty)
+                    else {
+                        continue;
+                    };
+                    if arena.structurally_equal(eq_left, eq_right) {
+                        continue;
+                    }
+                    let eq_ty_ok = arena.structurally_equal(eq_ty, ty)
+                        || proof_admission::convertible(
+                            arena,
+                            context,
+                            eq_ty,
+                            ty,
+                            ty_sort,
+                            &mut step_budget,
+                        )
+                        .unwrap_or(false);
+                    if !eq_ty_ok {
+                        continue;
+                    }
+                    if proof_admission::convertible(
+                        arena,
+                        context,
+                        current,
+                        eq_left,
+                        ty,
+                        &mut step_budget,
+                    )
+                    .unwrap_or(false)
+                    {
+                        used[idx] = true;
+                        advanced = Some((eq_right, step));
+                        break;
+                    }
+                }
+                let (next, step) = advanced?;
+                chain = Some(match chain {
+                    None => step,
+                    Some(prev) => family.identity_law(
+                        arena,
+                        scheme.id_trans,
+                        ty_level.clone(),
+                        &[ty, orig_side, current, next, prev, step],
+                    ),
+                });
+                current = next;
+            }
+            None
+        };
+        let Some((left, left_proof)) = reduce_to_projected(self.arena, orig_left) else {
+            return Ok(None);
+        };
+        let Some((right, right_proof)) = reduce_to_projected(self.arena, orig_right) else {
+            return Ok(None);
+        };
         let related = self.arena.apply_arguments(family.relation, &[left, right]);
+        let finish = |arena: &mut TermArena, held: TermHandle| {
+            let mid = family.sound(arena, left, right, held);
+            let proj_left = family.project(arena, left);
+            let proj_right = family.project(arena, right);
+            let mut proof = match left_proof {
+                None => mid,
+                Some(lp) => family.identity_law(
+                    arena,
+                    scheme.id_trans,
+                    ty_level.clone(),
+                    &[ty, orig_left, proj_left, proj_right, lp, mid],
+                ),
+            };
+            if let Some(rp) = right_proof {
+                let sym_rp = family.identity_law(
+                    arena,
+                    scheme.id_sym,
+                    ty_level.clone(),
+                    &[ty, orig_right, proj_right, rp],
+                );
+                proof = family.identity_law(
+                    arena,
+                    scheme.id_trans,
+                    ty_level.clone(),
+                    &[ty, orig_left, proj_right, orig_right, proof, sym_rp],
+                );
+            }
+            proof
+        };
         // Convergence may already be supplied for these representatives.
         // Check the exact relation before searching inside its definition.
         let mut budget = Budget::new(SEARCH_COMPUTING);
         for &candidate in evidence {
             match proof_admission::check_type(self.arena, context, candidate, related, &mut budget)
             {
-                Ok(()) => return Ok(Some(family.sound(self.arena, left, right, candidate))),
+                Ok(()) => return Ok(Some(finish(self.arena, candidate))),
                 Err(CoreError::StepCeiling) => return Err(CoreError::StepCeiling.into()),
                 Err(_) => {}
             }
@@ -411,7 +540,7 @@ impl Proving<'_> {
             conversion: &mut budget,
         };
         let held = prove_licensed(&mut env, related, evidence, self.licenses, SEARCH_STEPS)?;
-        Ok(Some(family.sound(self.arena, left, right, held)))
+        Ok(Some(finish(self.arena, held)))
     }
 
     /// A derived proof of `IsMere(Id D x y)` (`Π (p q: Id D x y). Id (Id D x y) p q`)
