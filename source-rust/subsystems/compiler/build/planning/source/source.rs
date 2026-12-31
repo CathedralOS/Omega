@@ -796,43 +796,204 @@ where
     Error: Send + From<CompileFailure>,
 {
     use terminal_semantics::ordered_work::map_batches;
-    let mut groups = Vec::new();
-    for (index, (tag, queries, assembled)) in jobs.into_iter().enumerate() {
-        let key = assembled.as_ref().ok().and_then(cold_prelude_key);
-        let group = key.and_then(|key| groups.iter().position(|(prior, _)| *prior == Some(key)));
-        let slot = group.unwrap_or_else(|| {
-            groups.push((key, Vec::new()));
-            groups.len() - 1
-        });
-        groups[slot].1.push((index, tag, queries, assembled));
+    if jobs.is_empty() {
+        return Vec::new();
     }
-    let batches = map_batches(groups, |(_, mut group)| {
-        let siblings = |jobs| {
-            map_batches(
-                jobs,
-                |(index, tag, queries, stage): (_, _, _, Result<AssembledPlanningStage, Error>)| {
-                    let result = stage.and_then(|stage| {
-                        judge_stage(*stage.0)
-                            .and_then(|stage| finish_dependency(stage, queries))
-                            .map_err(Error::from)
-                    });
-                    (index, (tag, result))
-                },
-            )
+    if jobs.len() == 1 {
+        let (tag, queries, assembled) = jobs.into_iter().next().expect("checked single job");
+        let result = assembled.and_then(|stage| {
+            judge_stage(*stage.0)
+                .and_then(|stage| finish_dependency(stage, queries))
+                .map_err(Error::from)
+        });
+        return vec![(tag, result)];
+    }
+    enum ClassifiedJob<Tag, Queries, Error> {
+        Err(usize, Tag, Error),
+        Warm {
+            index: usize,
+            tag: Tag,
+            queries: Option<Queries>,
+            stage: AssembledPlanningStage,
+            prepared: Option<source_compiler::BuildStageSource>,
+        },
+        Cold {
+            key: Option<[u8; 32]>,
+            index: usize,
+            tag: Tag,
+            queries: Option<Queries>,
+            stage: AssembledPlanningStage,
+        },
+    }
+    // Phase 1: classify the full wave before any worker runs `judge_stage`, so
+    // `has_warm_build_prelude` never observes an in-flight Stage 02-04 prelude
+    // whose Stage 06 verification has not yet published.
+    let indexed: Vec<_> = jobs.into_iter().enumerate().collect();
+    let classified = map_batches(indexed, |(index, (tag, queries, assembled))| {
+        let stage = match assembled {
+            Ok(stage) => stage,
+            Err(error) => return ClassifiedJob::Err(index, tag, error),
         };
-        if group.len() == 1 {
-            return siblings(group);
+        if stage.0.pre_proved_judgment.is_some()
+            || !stage.0.execution.interpreter_providers.is_empty()
+        {
+            return ClassifiedJob::Warm {
+                index,
+                tag,
+                queries,
+                stage,
+                prepared: None,
+            };
         }
-        let (index, tag, queries, assembled) = group.swap_remove(0);
-        let judged = assembled.and_then(|stage| judge_stage(*stage.0).map_err(Error::from));
-        let (mut results, first) = SourcePreparation::join_build_work(
-            || siblings(group),
-            || judged.and_then(|stage| finish_dependency(stage, queries).map_err(Error::from)),
-        );
-        results.push((index, (tag, first)));
-        results
+        if let Some(checked) = stage.0.preparation.build_catalog.get() {
+            match stage.0.assembled.build_stage_source() {
+                Ok(mut source) => {
+                    if !source.can_share_build_prelude() {
+                        return ClassifiedJob::Warm {
+                            index,
+                            tag,
+                            queries,
+                            stage,
+                            prepared: Some(source),
+                        };
+                    }
+                    source.reuse_build_catalog(checked);
+                    let cold_key = source.build_prelude_key().filter(|&key| {
+                        !source.has_warm_build_prelude(&stage.0.build_frontend, key)
+                    });
+                    if cold_key.is_none() {
+                        return ClassifiedJob::Warm {
+                            index,
+                            tag,
+                            queries,
+                            stage,
+                            prepared: Some(source),
+                        };
+                    }
+                    drop(source);
+                    return ClassifiedJob::Cold {
+                        key: cold_key,
+                        index,
+                        tag,
+                        queries,
+                        stage,
+                    };
+                }
+                Err(_) => {
+                    return ClassifiedJob::Warm {
+                        index,
+                        tag,
+                        queries,
+                        stage,
+                        prepared: None,
+                    };
+                }
+            }
+        }
+        let cold_key = cold_prelude_key(&stage);
+        ClassifiedJob::Cold {
+            key: cold_key,
+            index,
+            tag,
+            queries,
+            stage,
+        }
     });
-    let mut results: Vec<_> = batches.into_iter().flatten().collect();
+    let mut results = Vec::with_capacity(classified.len());
+    let mut warm = Vec::new();
+    let mut cold_groups: Vec<(
+        Option<[u8; 32]>,
+        Vec<(usize, Tag, Option<Queries>, AssembledPlanningStage)>,
+    )> = Vec::new();
+    for item in classified {
+        match item {
+            ClassifiedJob::Err(index, tag, error) => results.push((index, (tag, Err(error)))),
+            ClassifiedJob::Warm {
+                index,
+                tag,
+                queries,
+                stage,
+                prepared,
+            } => warm.push((index, tag, queries, stage, prepared)),
+            ClassifiedJob::Cold {
+                key,
+                index,
+                tag,
+                queries,
+                stage,
+            } => {
+                let group = key.and_then(|key| {
+                    cold_groups
+                        .iter()
+                        .position(|(prior, _)| *prior == Some(key))
+                });
+                let slot = group.unwrap_or_else(|| {
+                    cold_groups.push((key, Vec::new()));
+                    cold_groups.len() - 1
+                });
+                cold_groups[slot].1.push((index, tag, queries, stage));
+            }
+        }
+    }
+    let run_warm = |jobs: Vec<(
+        usize,
+        Tag,
+        Option<Queries>,
+        AssembledPlanningStage,
+        Option<source_compiler::BuildStageSource>,
+    )>| {
+        map_batches(jobs, |(index, tag, queries, stage, prepared)| {
+            let result = judge_stage_with_prepared(*stage.0, prepared)
+                .and_then(|judged| finish_dependency(judged, queries))
+                .map_err(Error::from);
+            (index, (tag, result))
+        })
+    };
+    let run_cold = |groups: Vec<(
+        Option<[u8; 32]>,
+        Vec<(usize, Tag, Option<Queries>, AssembledPlanningStage)>,
+    )>| {
+        map_batches(groups, |(_, mut group)| {
+            let siblings = |jobs| {
+                map_batches(
+                    jobs,
+                    |(index, tag, queries, stage): (
+                        usize,
+                        Tag,
+                        Option<Queries>,
+                        AssembledPlanningStage,
+                    )| {
+                        let result = judge_stage(*stage.0)
+                            .and_then(|stage| finish_dependency(stage, queries))
+                            .map_err(Error::from);
+                        (index, (tag, result))
+                    },
+                )
+            };
+            if group.len() == 1 {
+                return siblings(group);
+            }
+            let (index, tag, queries, assembled) = group.swap_remove(0);
+            let judged = judge_stage(*assembled.0).map_err(Error::from);
+            let (mut batch_results, first) = SourcePreparation::join_build_work(
+                || siblings(group),
+                || judged.and_then(|stage| finish_dependency(stage, queries).map_err(Error::from)),
+            );
+            batch_results.push((index, (tag, first)));
+            batch_results
+        })
+    };
+    match (warm.is_empty(), cold_groups.is_empty()) {
+        (true, true) => {}
+        (false, true) => results.extend(run_warm(warm)),
+        (true, false) => results.extend(run_cold(cold_groups).into_iter().flatten()),
+        (false, false) => {
+            let (warm_done, cold_done) =
+                SourcePreparation::join_build_work(|| run_warm(warm), || run_cold(cold_groups));
+            results.extend(warm_done);
+            results.extend(cold_done.into_iter().flatten());
+        }
+    }
     results.sort_unstable_by_key(|(index, _)| *index);
     results.into_iter().map(|(_, result)| result).collect()
 }
@@ -933,7 +1094,14 @@ struct JudgedStage {
     default_source: bool,
 }
 
-fn judge_stage(mut compilation: BuildCompilation) -> Result<JudgedStage, CompileFailure> {
+fn judge_stage(compilation: BuildCompilation) -> Result<JudgedStage, CompileFailure> {
+    judge_stage_with_prepared(compilation, None)
+}
+
+fn judge_stage_with_prepared(
+    mut compilation: BuildCompilation,
+    prepared_stage: Option<source_compiler::BuildStageSource>,
+) -> Result<JudgedStage, CompileFailure> {
     if let Some(judgment) = compilation.pre_proved_judgment.take() {
         return Ok(JudgedStage {
             default_source: false,
@@ -956,18 +1124,23 @@ fn judge_stage(mut compilation: BuildCompilation) -> Result<JudgedStage, Compile
     let build_source = assembled
         .build_source
         .ok_or_else(|| refusal("Build stage requires a selected declaration".into()))?;
-    let mut stage = assembled
-        .build_stage_source()
-        .map_err(|rows| locate_failure(rows.into(), &assembled.parsed.files, inputs))?;
-    let new_catalog =
-        if !execution.interpreter_providers.is_empty() || !stage.can_share_build_prelude() {
-            None
-        } else if let Some(checked) = preparation.build_catalog.get() {
-            stage.reuse_build_catalog(checked);
-            None
-        } else {
-            stage.implicit_build_catalog()
-        };
+    let (stage, new_catalog) = if let Some(stage) = prepared_stage {
+        (stage, None)
+    } else {
+        let mut stage = assembled
+            .build_stage_source()
+            .map_err(|rows| locate_failure(rows.into(), &assembled.parsed.files, inputs))?;
+        let new_catalog =
+            if !execution.interpreter_providers.is_empty() || !stage.can_share_build_prelude() {
+                None
+            } else if let Some(checked) = preparation.build_catalog.get() {
+                stage.reuse_build_catalog(checked);
+                None
+            } else {
+                stage.implicit_build_catalog()
+            };
+        (stage, new_catalog)
+    };
     let interval = stage
         .prepare_in_project(build_frontend, &execution.interpreter_providers, timings)
         .map_err(|rows| locate_failure(rows.into(), &assembled.parsed.files, inputs))?;

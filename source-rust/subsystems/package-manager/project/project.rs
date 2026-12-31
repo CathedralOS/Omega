@@ -225,7 +225,7 @@ fn materialize_bundled_live_build(
         profile: context.profile,
         timings: false,
         preparation: Default::default(),
-        observed: Vec::new(),
+        observed: Default::default(),
         active: Vec::new(),
         settled: Vec::new(),
         settled_by_source: Default::default(),
@@ -309,7 +309,7 @@ pub fn resolve_build_sources(
         profile,
         timings: false,
         preparation: Default::default(),
-        observed: Vec::new(),
+        observed: Default::default(),
         active: Vec::new(),
         settled: Vec::new(),
         settled_by_source: Default::default(),
@@ -397,6 +397,8 @@ struct ExecutedBuild {
     stage: ReturnedPlanningStage,
     /// Requests use a purpose-local ordinal because alias lookup may inspect several candidates.
     requests: Vec<((DependencyPurpose, usize), PreparedRequest)>,
+    /// True when `prepare_local_wave` already discovered and queued this Build's Product children.
+    wave_expanded: bool,
 }
 
 impl ExecutedBuild {
@@ -513,20 +515,13 @@ struct SourceHost<'session, 'policy> {
 
     // Per-walk mutable state.
     preparation: project_build::SourcePreparation,
-    observed: Vec<(AcquiredBuildSource, ExecutedBuild)>, // Workspace member Builds run during name discovery so selection can reuse them.
+    observed: stages::ObservedBuilds, // Workspace member Builds run during name discovery so selection can reuse them.
     active: Vec<AcquiredBuildSource>, // Current descent stack for cycle detection.
     settled: Vec<SettledSource>,      // Deduplicated settled dependency Builds in settlement order.
     settled_by_source: dependency_executions::SettledSourceIndex, // O(1) open-addressed index into `settled` keyed by source lineage + navigation.
     settled_by_identity: Vec<(semantic_vocabulary::PackageKeyIdentity, usize)>, // Sorted by identity for O(log N) requester lookup.
     project_core: package_compilation::source_assembly::ProjectCore,
-    ready_builds: std::collections::VecDeque<(
-        AcquiredBuildSource,
-        Option<project_build::SourcePreparation>,
-        Result<
-            std::ops::ControlFlow<ReturnedPlanningStage, project_build::PreparedPlanningStage>,
-            PackageCommandError,
-        >,
-    )>,
+    ready_builds: stages::ReadyBuildQueue,
     bundled_timings: CompileTimings,
     toolchain_identity_slot: Option<(String, std::path::PathBuf)>, // Cached once per host so all store keys share one toolchain identity.
     active_bundled_children: bundled_store::BundledChildStack, // Tracks transitive bundled children for the currently executing Build frame.
@@ -921,12 +916,8 @@ impl SourceHost<'_, '_> {
             && backing.directories.is_empty()
             && backing.delegated_filesystem.is_none()
             && backing.network.is_none()
-            && let Some(observed_build_index) = self
-                .observed
-                .iter()
-                .position(|(source, _)| source.same_source(acquired))
+            && let Some((source, mut stage)) = self.observed.take_by_source(acquired)
         {
-            let (source, mut stage) = self.observed.swap_remove(observed_build_index);
             acquired.verify_reused_capture(&source)?;
             stage.receiving.adopt_selection(acquired)?;
             return Ok(stage);
@@ -970,7 +961,7 @@ impl SourceHost<'_, '_> {
                 None,
             )?;
             observations.push(member.observe(&self.settled)?);
-            self.observed.push((source.clone(), member));
+            self.observed.push(source.clone(), member);
         }
         Ok(self
             .acquisitions
@@ -1520,7 +1511,7 @@ fn open_products_with_scoped(
             profile,
             timings,
             preparation: Default::default(),
-            observed: Vec::new(),
+            observed: Default::default(),
             active: Vec::new(),
             settled: Vec::new(),
             settled_by_source: Default::default(),
@@ -2361,5 +2352,99 @@ machine build(builder: @mutable BuildPlan) {
         let sequential = open("first");
         assert_eq!(sequential.len(), 4);
         assert_eq!(open("second"), sequential);
+    }
+
+    #[test]
+    fn successor_with_forwarded_product_dependency_discovers_sibling_wave() {
+        const FIXTURE: &str = "OMEGA_SUCCESSOR_PRODUCT_WAVE_FIXTURE";
+        if let Some(path) = std::env::var_os(FIXTURE) {
+            let scratch = Path::new(&path);
+            let workers = std::env::var("OMEGA_WORKERS").unwrap();
+            package_compilation::toolchain_library::configure(
+                &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../source/library"),
+            )
+            .unwrap();
+            let target = TargetProfile::host_if_supported().unwrap();
+            let products = open_products(
+                ProjectInput::File(&scratch.join("app/build.omg")),
+                &[target],
+                false,
+                false,
+                &scratch.join(format!("out-{workers}")),
+                Default::default(),
+            )
+            .unwrap();
+            let planned = products.select(target).unwrap();
+            let inputs = planned.package_inputs().unwrap();
+            let mut commitments = inputs.identity_digest().to_vec();
+            for handoff in inputs.dependency_build_handoffs() {
+                commitments.extend_from_slice(&handoff.identity_digest());
+            }
+            assert!(inputs.dependency_build_handoffs().count() >= 4);
+            std::fs::write(scratch.join(workers), commitments).unwrap();
+            return;
+        }
+        let scratch = TemporaryDirectory::create("successor-product-waves", false).unwrap();
+        let root = scratch.path().join("app");
+        write_package(
+            &root.join("leaf"),
+            r#"machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Package { name: "leaf" };
+}"#,
+            "public machine base() -> i32 { 7 }",
+        );
+        for (name, extra) in [("left", 1), ("right", 2)] {
+            write_package(
+                &root.join(name),
+                &format!(
+                    r#"use {{omega}}/build/dependency.omg;
+machine build(builder: @mutable BuildPlan) {{
+    builder.product = BuildProduct::Package {{ name: "{name}" }};
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path {{ location: "../leaf" }}));
+}}"#
+                ),
+                &format!(
+                    "use {{leaf}}/main.omg as leaf; public machine val() -> i32 {{ |leaf|::base() + {extra} }}"
+                ),
+            );
+        }
+        write_package(
+            &root,
+            r#"use {omega}/build/dependency.omg;
+machine build(builder: @mutable BuildPlan) {
+    let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
+    _ = |dependency|::add(builder, system);
+    builder.product = BuildProduct::InterpretedBuild { entry: "product.omg" };
+}"#,
+            "use {left}/main.omg as left; use {right}/main.omg as right; public machine total() -> i32 { |left|::val() + |right|::val() }",
+        );
+        std::fs::write(
+            root.join("product.omg"),
+            r#"use {omega}/build/dependency.omg;
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Package { name: "app" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "left" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "right" }));
+}"#,
+        )
+        .unwrap();
+        for workers in ["1", "4"] {
+            let status = std::process::Command::new(std::env::current_exe().unwrap())
+                .arg("--exact")
+                .arg(std::thread::current().name().unwrap())
+                .env(FIXTURE, scratch.path())
+                .env("OMEGA_WORKERS", workers)
+                .env(
+                    "OMEGA_CACHE_DIR",
+                    scratch.path().join(format!("cache-{workers}")),
+                )
+                .status()
+                .unwrap();
+            assert!(status.success());
+        }
+        assert_eq!(
+            std::fs::read(scratch.path().join("1")).unwrap(),
+            std::fs::read(scratch.path().join("4")).unwrap()
+        );
     }
 }

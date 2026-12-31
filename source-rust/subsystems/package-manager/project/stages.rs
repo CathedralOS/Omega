@@ -7,13 +7,325 @@ use package_compilation::BuildSnapshotRequest;
 use project_build::{PlanningRequest, PlanningSources};
 use std::path::Path;
 
-type AssemblyJob = (
-    usize,
-    AcquiredBuildSource,
-    Option<project_build::SourcePreparation>,
-    project_build::SourcePreparation,
-    Result<package_compilation::BuildExecutionInputs, PackageCommandError>,
-);
+const EMPTY_SOURCE_SLOT: u32 = u32::MAX;
+const SOURCE_INDEX_INLINE_LIMIT: usize = 16;
+
+pub(super) type ReadyBuildStage = Result<
+    std::ops::ControlFlow<
+        project_build::ReturnedPlanningStage,
+        project_build::PreparedPlanningStage,
+    >,
+    PackageCommandError,
+>;
+
+pub(super) struct ReadyBuildEntry {
+    pub(super) source: AcquiredBuildSource,
+    pub(super) preparation: Option<project_build::SourcePreparation>,
+    pub(super) stage: ReadyBuildStage,
+    pub(super) wave_expanded: bool,
+}
+
+/// Append-only queue of speculatively assembled dependency Builds with an O(1)
+/// open-addressed source index for deduplication and tombstone-based removal.
+#[derive(Default)]
+pub(super) struct ReadyBuildQueue {
+    entries: Vec<Option<ReadyBuildEntry>>,
+    by_source_slots: Option<Box<[u32]>>,
+    live_count: usize,
+    occupied_slots: usize,
+}
+
+impl ReadyBuildQueue {
+    pub(super) fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub(super) fn clear(&mut self) {
+        self.entries.clear();
+        self.by_source_slots = None;
+        self.live_count = 0;
+        self.occupied_slots = 0;
+    }
+
+    fn find_entry_index(&self, source: &AcquiredBuildSource) -> Option<usize> {
+        if self.live_count == 0 {
+            return None;
+        }
+        if let Some(slots) = self.by_source_slots.as_deref() {
+            let mask = slots.len() - 1;
+            let mut slot_position = source.source_hash() & mask;
+            loop {
+                let entry_slot = slots[slot_position];
+                if entry_slot == EMPTY_SOURCE_SLOT {
+                    return None;
+                }
+                let entry_index = entry_slot as usize;
+                if let Some(entry) = &self.entries[entry_index]
+                    && entry.source.same_source(source)
+                {
+                    return Some(entry_index);
+                }
+                slot_position = (slot_position + 1) & mask;
+            }
+        }
+        self.entries.iter().position(|slot| {
+            slot.as_ref()
+                .is_some_and(|entry| entry.source.same_source(source))
+        })
+    }
+
+    pub(super) fn contains_source(&self, source: &AcquiredBuildSource) -> bool {
+        self.find_entry_index(source).is_some()
+    }
+
+    pub(super) fn take_by_source(
+        &mut self,
+        source: &AcquiredBuildSource,
+    ) -> Option<ReadyBuildEntry> {
+        let entry_index = self.find_entry_index(source)?;
+        let entry = self.entries[entry_index].take()?;
+        self.live_count -= 1;
+        Some(entry)
+    }
+
+    fn rebuild_slots(&mut self, slot_count: usize) {
+        let mut slots = vec![EMPTY_SOURCE_SLOT; slot_count].into_boxed_slice();
+        let mask = slot_count - 1;
+        let mut occupied = 0usize;
+        for (entry_index, slot) in self.entries.iter().enumerate() {
+            let Some(entry) = slot else {
+                continue;
+            };
+            let entry_slot = u32::try_from(entry_index).expect("ready build index fits u32");
+            assert!(
+                entry_slot != EMPTY_SOURCE_SLOT,
+                "ready build index collides with empty slot sentinel"
+            );
+            let mut slot_position = entry.source.source_hash() & mask;
+            while slots[slot_position] != EMPTY_SOURCE_SLOT {
+                slot_position = (slot_position + 1) & mask;
+            }
+            slots[slot_position] = entry_slot;
+            occupied += 1;
+        }
+        self.by_source_slots = Some(slots);
+        self.occupied_slots = occupied;
+    }
+
+    pub(super) fn push(&mut self, entry: ReadyBuildEntry) {
+        let entry_index = self.entries.len();
+        let source_hash = entry.source.source_hash();
+        self.entries.push(Some(entry));
+        self.live_count += 1;
+        if let Some(slots) = self.by_source_slots.as_deref_mut() {
+            if (self.occupied_slots + 1) * 2 >= slots.len() {
+                let next_slot_count = (self.live_count * 2).next_power_of_two().max(64);
+                self.rebuild_slots(next_slot_count);
+            } else {
+                let entry_slot = u32::try_from(entry_index).expect("ready build index fits u32");
+                assert!(
+                    entry_slot != EMPTY_SOURCE_SLOT,
+                    "ready build index collides with empty slot sentinel"
+                );
+                let mask = slots.len() - 1;
+                let mut slot_position = source_hash & mask;
+                while slots[slot_position] != EMPTY_SOURCE_SLOT {
+                    slot_position = (slot_position + 1) & mask;
+                }
+                slots[slot_position] = entry_slot;
+                self.occupied_slots += 1;
+            }
+        } else if self.entries.len() > SOURCE_INDEX_INLINE_LIMIT {
+            let next_slot_count = (self.live_count * 2).next_power_of_two().max(64);
+            self.rebuild_slots(next_slot_count);
+        }
+    }
+
+    pub(super) fn entries_mut_from(&mut self, start: usize) -> &mut [Option<ReadyBuildEntry>] {
+        &mut self.entries[start..]
+    }
+}
+
+/// Workspace member Builds observed during catalog discovery, indexed by source
+/// for O(1) deduplication and O(1) takeover during member selection.
+#[derive(Default)]
+pub(super) struct ObservedBuilds {
+    entries: Vec<Option<(AcquiredBuildSource, ExecutedBuild)>>,
+    by_source_slots: Option<Box<[u32]>>,
+    live_count: usize,
+    occupied_slots: usize,
+}
+
+impl ObservedBuilds {
+    fn find_entry_index(&self, source: &AcquiredBuildSource) -> Option<usize> {
+        if self.live_count == 0 {
+            return None;
+        }
+        if let Some(slots) = self.by_source_slots.as_deref() {
+            let mask = slots.len() - 1;
+            let mut slot_position = source.source_hash() & mask;
+            loop {
+                let entry_slot = slots[slot_position];
+                if entry_slot == EMPTY_SOURCE_SLOT {
+                    return None;
+                }
+                let entry_index = entry_slot as usize;
+                if let Some((prior, _)) = &self.entries[entry_index]
+                    && prior.same_source(source)
+                {
+                    return Some(entry_index);
+                }
+                slot_position = (slot_position + 1) & mask;
+            }
+        }
+        self.entries.iter().position(|slot| {
+            slot.as_ref()
+                .is_some_and(|(prior, _)| prior.same_source(source))
+        })
+    }
+
+    pub(super) fn contains_source(&self, source: &AcquiredBuildSource) -> bool {
+        self.find_entry_index(source).is_some()
+    }
+
+    pub(super) fn take_by_source(
+        &mut self,
+        source: &AcquiredBuildSource,
+    ) -> Option<(AcquiredBuildSource, ExecutedBuild)> {
+        let entry_index = self.find_entry_index(source)?;
+        let entry = self.entries[entry_index].take()?;
+        self.live_count -= 1;
+        Some(entry)
+    }
+
+    fn rebuild_slots(&mut self, slot_count: usize) {
+        let mut slots = vec![EMPTY_SOURCE_SLOT; slot_count].into_boxed_slice();
+        let mask = slot_count - 1;
+        let mut occupied = 0usize;
+        for (entry_index, slot) in self.entries.iter().enumerate() {
+            let Some((prior, _)) = slot else {
+                continue;
+            };
+            let entry_slot = u32::try_from(entry_index).expect("observed build index fits u32");
+            assert!(
+                entry_slot != EMPTY_SOURCE_SLOT,
+                "observed build index collides with empty slot sentinel"
+            );
+            let mut slot_position = prior.source_hash() & mask;
+            while slots[slot_position] != EMPTY_SOURCE_SLOT {
+                slot_position = (slot_position + 1) & mask;
+            }
+            slots[slot_position] = entry_slot;
+            occupied += 1;
+        }
+        self.by_source_slots = Some(slots);
+        self.occupied_slots = occupied;
+    }
+
+    pub(super) fn push(&mut self, source: AcquiredBuildSource, build: ExecutedBuild) {
+        let entry_index = self.entries.len();
+        let source_hash = source.source_hash();
+        self.entries.push(Some((source, build)));
+        self.live_count += 1;
+        if let Some(slots) = self.by_source_slots.as_deref_mut() {
+            if (self.occupied_slots + 1) * 2 >= slots.len() {
+                let next_slot_count = (self.live_count * 2).next_power_of_two().max(64);
+                self.rebuild_slots(next_slot_count);
+            } else {
+                let entry_slot = u32::try_from(entry_index).expect("observed build index fits u32");
+                assert!(
+                    entry_slot != EMPTY_SOURCE_SLOT,
+                    "observed build index collides with empty slot sentinel"
+                );
+                let mask = slots.len() - 1;
+                let mut slot_position = source_hash & mask;
+                while slots[slot_position] != EMPTY_SOURCE_SLOT {
+                    slot_position = (slot_position + 1) & mask;
+                }
+                slots[slot_position] = entry_slot;
+                self.occupied_slots += 1;
+            }
+        } else if self.entries.len() > SOURCE_INDEX_INLINE_LIMIT {
+            let next_slot_count = (self.live_count * 2).next_power_of_two().max(64);
+            self.rebuild_slots(next_slot_count);
+        }
+    }
+}
+
+/// Wave-local open-addressed deduplication index over queued `AssemblyJob`s.
+#[derive(Default)]
+struct WaveSeenSources {
+    slots: Option<Box<[u32]>>,
+}
+
+impl WaveSeenSources {
+    fn contains(&self, jobs: &[AssemblyJob], source: &AcquiredBuildSource) -> bool {
+        if let Some(slots) = self.slots.as_deref() {
+            let mask = slots.len() - 1;
+            let mut slot_position = source.source_hash() & mask;
+            loop {
+                let job_slot = slots[slot_position];
+                if job_slot == EMPTY_SOURCE_SLOT {
+                    return false;
+                }
+                if jobs[job_slot as usize].source.same_source(source) {
+                    return true;
+                }
+                slot_position = (slot_position + 1) & mask;
+            }
+        }
+        jobs.iter().any(|job| job.source.same_source(source))
+    }
+
+    fn rebuild(&mut self, jobs: &[AssemblyJob], slot_count: usize) {
+        let mut slots = vec![EMPTY_SOURCE_SLOT; slot_count].into_boxed_slice();
+        let mask = slot_count - 1;
+        for (job_index, job) in jobs.iter().enumerate() {
+            let job_slot = u32::try_from(job_index).expect("wave job index fits u32");
+            assert!(
+                job_slot != EMPTY_SOURCE_SLOT,
+                "wave job index collides with empty slot sentinel"
+            );
+            let mut slot_position = job.source.source_hash() & mask;
+            while slots[slot_position] != EMPTY_SOURCE_SLOT {
+                slot_position = (slot_position + 1) & mask;
+            }
+            slots[slot_position] = job_slot;
+        }
+        self.slots = Some(slots);
+    }
+
+    fn insert(&mut self, jobs: &[AssemblyJob], job_index: usize) {
+        if let Some(slots) = self.slots.as_deref_mut() {
+            if jobs.len() * 2 >= slots.len() {
+                let next_slot_count = (slots.len() * 2).max(64);
+                self.rebuild(jobs, next_slot_count);
+            } else {
+                let job_slot = u32::try_from(job_index).expect("wave job index fits u32");
+                assert!(
+                    job_slot != EMPTY_SOURCE_SLOT,
+                    "wave job index collides with empty slot sentinel"
+                );
+                let mask = slots.len() - 1;
+                let mut slot_position = jobs[job_index].source.source_hash() & mask;
+                while slots[slot_position] != EMPTY_SOURCE_SLOT {
+                    slot_position = (slot_position + 1) & mask;
+                }
+                slots[slot_position] = job_slot;
+            }
+        } else if jobs.len() > SOURCE_INDEX_INLINE_LIMIT {
+            self.rebuild(jobs, 64);
+        }
+    }
+}
+
+struct AssemblyJob {
+    order: usize,
+    source: AcquiredBuildSource,
+    bundled: Option<project_build::SourcePreparation>,
+    preparation: project_build::SourcePreparation,
+    execution: Result<package_compilation::BuildExecutionInputs, PackageCommandError>,
+}
 
 impl SourceHost<'_, '_> {
     // Use the batch capture path for local siblings. A single local request
@@ -30,10 +342,7 @@ impl SourceHost<'_, '_> {
         use package_compilation::build_declarations::{
             BuildDependencySource, BuildRequest, DependencyPurpose,
         };
-        if !declaration.backings_are_empty()
-            || acquisitions.is_locked()
-            || acquisitions.local_members.is_some()
-        {
+        if acquisitions.is_locked() || acquisitions.local_members.is_some() {
             return Vec::new();
         }
         let local = matches!(parent.lineage(), SourceLineage::ExternalLocal(_));
@@ -56,11 +365,17 @@ impl SourceHost<'_, '_> {
         let Some(first) = products.next() else {
             return Vec::new();
         };
-        if local && products.peek().is_some() {
+        if local && declaration.backings_are_empty() && products.peek().is_some() {
             return acquisitions.local_product_wave(parent, declaration);
         }
         let mut ready = Vec::new();
-        for source in std::iter::once(first).chain(products) {
+        for (ordinal, source) in std::iter::once(first).chain(products).enumerate() {
+            if declaration
+                .backing_for(DependencyPurpose::Product, ordinal)
+                .is_some_and(|backing| !super::bundled_store::backing_is_empty(backing))
+            {
+                continue;
+            }
             let child = match source {
                 BuildDependencySource::Bundled(name) => {
                     acquisitions.acquire_bundled_package(name.as_str(), parent.limits())
@@ -70,7 +385,7 @@ impl SourceHost<'_, '_> {
                         parent,
                         stage.returned().source_requests(),
                         DependencyPurpose::Product,
-                        0,
+                        ordinal,
                     ) else {
                         break;
                     };
@@ -93,23 +408,32 @@ impl SourceHost<'_, '_> {
     ) {
         let mut ready = Self::discover_products(self.acquisitions, root, declaration, stage);
         let limits = crate::resolution::graph::reconcile::PackageSourceClosureLimits::default();
-        for _depth in self.active.len()..=limits.max_depth {
+        for depth in self.active.len()..=limits.max_depth {
             if ready.is_empty() {
                 break;
             }
             let start = self.ready_builds.len();
             self.assemble_wave(std::mem::take(&mut ready));
+            if depth == limits.max_depth {
+                break;
+            }
             // Only inspect closed, final returns. Suspensions and errors stay
             // queued until the serial resolver reaches their original edge.
-            for (child, _, result) in self.ready_builds.range(start..) {
-                if let Ok(std::ops::ControlFlow::Break(returned)) = result
+            for entry in self
+                .ready_builds
+                .entries_mut_from(start)
+                .iter_mut()
+                .flatten()
+            {
+                if let Ok(std::ops::ControlFlow::Break(returned)) = &entry.stage
                     && returned.returned().successor_entry().is_none()
-                    && let Ok(declared) = child.declare_build(returned.returned())
+                    && let Ok(declared) = entry.source.declare_build(returned.returned())
                     && declared.require_dependency().is_ok()
                 {
+                    entry.wave_expanded = true;
                     ready.extend(Self::discover_products(
                         self.acquisitions,
-                        child,
+                        &entry.source,
                         &declared,
                         returned,
                     ));
@@ -123,21 +447,15 @@ impl SourceHost<'_, '_> {
         let empty_backing = project_build::build_execution::DependencyBacking::default();
         let mut local: Vec<AssemblyJob> = Vec::new();
         let mut isolated: Vec<AssemblyJob> = Vec::new();
+        let mut local_seen = WaveSeenSources::default();
+        let mut isolated_seen = WaveSeenSources::default();
         for child in ready {
             if self.find_settled_by_source(&child).is_some()
                 || self.deferred.find_by_source(&child).is_some()
-                || self
-                    .ready_builds
-                    .iter()
-                    .any(|(prior, ..)| prior.same_source(&child))
-                || local
-                    .iter()
-                    .chain(&isolated)
-                    .any(|(_, prior, ..)| prior.same_source(&child))
-                || self
-                    .observed
-                    .iter()
-                    .any(|(prior, _)| prior.same_source(&child))
+                || self.ready_builds.contains_source(&child)
+                || local_seen.contains(&local, &child)
+                || isolated_seen.contains(&isolated, &child)
+                || self.observed.contains_source(&child)
                 || self
                     .acquisitions
                     .admit_build_descent(&self.active, &child)
@@ -180,18 +498,32 @@ impl SourceHost<'_, '_> {
                 None,
             );
             let order = local.len() + isolated.len();
-            let queue = if is_eligible_bundled {
-                &mut isolated
-            } else {
-                &mut local
+            let job = AssemblyJob {
+                order,
+                source: child,
+                bundled: child_bundled_prep,
+                preparation,
+                execution,
             };
-            queue.push((order, child, child_bundled_prep, preparation, execution));
+            if is_eligible_bundled {
+                isolated.push(job);
+                isolated_seen.insert(&isolated, isolated.len() - 1);
+            } else {
+                local.push(job);
+                local_seen.insert(&local, local.len() - 1);
+            }
         }
         let isolated_core = self.project_core.clone();
         let timings = self.timings;
         let assemble =
-            |(order, child, bundled, preparation, execution): AssemblyJob,
-             core: &mut package_compilation::source_assembly::ProjectCore| {
+            |job: AssemblyJob, core: &mut package_compilation::source_assembly::ProjectCore| {
+                let AssemblyJob {
+                    order,
+                    source: child,
+                    bundled,
+                    preparation,
+                    execution,
+                } = job;
                 let stage = execution.and_then(|execution| {
                     Ok(project_build::assemble_in_project(
                         PlanningRequest {
@@ -230,11 +562,14 @@ impl SourceHost<'_, '_> {
         );
         finished.extend(bundled);
         finished.sort_unstable_by_key(|((order, ..), _)| *order);
-        self.ready_builds.extend(
-            finished
-                .into_iter()
-                .map(|((_, child, bundled), stage)| (child, bundled, stage)),
-        );
+        for ((_, source, preparation), stage) in finished {
+            self.ready_builds.push(ReadyBuildEntry {
+                source,
+                preparation,
+                stage,
+                wave_expanded: false,
+            });
+        }
     }
 
     fn execution_inputs(
@@ -339,21 +674,19 @@ impl SourceHost<'_, '_> {
                 purpose == super::DependencyPurpose::Product
                     && super::bundled_store::backing_is_empty(backing)
             }) {
-            self.ready_builds
-                .iter()
-                .position(|(child, _, _)| child.same_source(acquired))
-                .and_then(|index| self.ready_builds.remove(index))
+            self.ready_builds.take_by_source(acquired)
         } else {
             None
         };
-        let bundled_preparation = ready
+        let mut ready_wave_expanded = ready.as_ref().is_some_and(|entry| entry.wave_expanded);
+        let child_preparation = ready
             .as_mut()
-            .and_then(|(_, ready_prep, _)| ready_prep.take())
+            .and_then(|entry| entry.preparation.take())
             .or(bundled_preparation);
         loop {
-            let stage = if let Some((child, _, stage)) = ready.take() {
-                acquired.verify_reused_capture(&child)?;
-                stage?
+            let stage = if let Some(entry) = ready.take() {
+                acquired.verify_reused_capture(&entry.source)?;
+                entry.stage?
             } else {
                 let child_snapshot = match (snapshot.take(), dependency) {
                     (Some(request), _) => Some(request),
@@ -371,7 +704,7 @@ impl SourceHost<'_, '_> {
                     (None, _) => None,
                 };
                 let execution = self.execution_inputs(acquired, dependency, child_snapshot)?;
-                let preparation = bundled_preparation
+                let preparation = child_preparation
                     .as_ref()
                     .unwrap_or(&self.preparation)
                     .clone();
@@ -413,8 +746,10 @@ impl SourceHost<'_, '_> {
                     stage,
                     requests,
                     preparations,
+                    wave_expanded: ready_wave_expanded,
                 });
             };
+            ready_wave_expanded = false;
             self.acquisitions.admit_successor()?;
             let (libraries, inputs) =
                 self.successor_inputs(&receiving, stage.returned(), requests)?;
@@ -451,5 +786,87 @@ impl package_compilation::build_execution::RestrictedBuildGrants for StagedGrant
             RestrictedBuildOperation::ScopedFilesystemExecution
             | RestrictedBuildOperation::UnscopedFilesystemExecution => false,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::resolution::source::AcquiredBuildSource;
+    use platform_custody::temporary_directory::TemporaryDirectory;
+
+    fn captured_source(root: &Path, name: &str) -> AcquiredBuildSource {
+        let dir = root.join(name);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("build.omg"),
+            format!(
+                r#"machine build(builder: @mutable BuildPlan) {{
+    builder.product = BuildProduct::Package {{ name: "{name}" }};
+}}"#
+            ),
+        )
+        .unwrap();
+        AcquiredBuildSource::capture_local(
+            &dir,
+            Default::default(),
+            build_consent::source_acquisition::ExternalSourceContext::derive(b"ready-queue-index"),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn ready_build_queue_handles_open_addressing_tombstones_and_rehash() {
+        let scratch = TemporaryDirectory::create("ready-queue-index", false).unwrap();
+        let mut queue = ReadyBuildQueue::default();
+        let mut sources = Vec::new();
+        for index in 0..40usize {
+            let source = captured_source(scratch.path(), &format!("pkg_{index}"));
+            queue.push(ReadyBuildEntry {
+                source: source.clone(),
+                preparation: None,
+                stage: Err(format!("marker-{index}").into()),
+                wave_expanded: index % 2 == 0,
+            });
+            sources.push(source);
+        }
+        assert_eq!(queue.len(), 40);
+        for source in &sources {
+            assert!(queue.contains_source(source));
+        }
+        // Take all even entries first so open-addressed slots contain tombstones.
+        for index in (0..40usize).step_by(2) {
+            let entry = queue
+                .take_by_source(&sources[index])
+                .expect("present even source");
+            assert!(entry.wave_expanded);
+            assert!(!queue.contains_source(&sources[index]));
+            assert!(queue.take_by_source(&sources[index]).is_none());
+        }
+        // Every remaining odd entry must remain reachable past tombstones.
+        for index in (1..40usize).step_by(2) {
+            assert!(queue.contains_source(&sources[index]));
+        }
+        // Push 24 more entries to trigger rehash compaction over tombstones.
+        for index in 40..64usize {
+            let source = captured_source(scratch.path(), &format!("pkg_{index}"));
+            queue.push(ReadyBuildEntry {
+                source: source.clone(),
+                preparation: None,
+                stage: Err(format!("marker-{index}").into()),
+                wave_expanded: false,
+            });
+            sources.push(source);
+        }
+        for index in (1..40usize).step_by(2) {
+            let entry = queue
+                .take_by_source(&sources[index])
+                .expect("odd source survived rehash");
+            assert!(!entry.wave_expanded);
+        }
+        for source in &sources[40..64] {
+            assert!(queue.take_by_source(source).is_some());
+        }
+        assert!(queue.take_by_source(&sources[0]).is_none());
     }
 }
