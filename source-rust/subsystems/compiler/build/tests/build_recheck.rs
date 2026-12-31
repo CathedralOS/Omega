@@ -351,3 +351,203 @@ machine build(builder: @mutable BuildPlan) {
         "{messages}"
     );
 }
+
+#[test]
+fn build_scope_recheck_settles_pure_machine_and_provider_folded_constants_and_rejects_divergence() {
+    use retained_product_selections::{RetainedProviderSelection, RetainedProviderSubject};
+    use semantic_vocabulary::source_selections::{CompositionMode, ProductTarget};
+    use source_admission::RetainedDeclaration;
+    use source_declarations::declaration_selection::BuildSelectionOrigin;
+    use source_text::Span;
+
+    configure_library();
+    let temp = platform_custody::temporary_directory::TemporaryDirectory::create(
+        "recheck-provider-folded-consts",
+        false,
+    )
+    .unwrap();
+    let root = temp.path();
+    std::fs::write(root.join("main.omg"), "public machine main() {}").unwrap();
+    let build_source = r#"use main.omg as app;
+boundary trait LimitProvider {
+    machine val() -> u64 reaches none;
+}
+ProviderOne satisfies LimitProvider {
+    machine val() -> u64 reaches none { 7u64 }
+}
+ProviderTwo satisfies LimitProvider {
+    machine val() -> u64 reaches none { 19u64 }
+}
+machine pure_bonus() -> u64 reaches none { 3u64 }
+machine read_boundary_limit() -> u64 { LimitProvider::val() }
+const PURE_BONUS: u64 = pure_bonus();
+const BOUNDARY_LIMIT: u64 = read_boundary_limit();
+machine build(builder: @mutable BuildPlan) {
+    let total: u64 = PURE_BONUS + BOUNDARY_LIMIT;
+    let ok: bool8 = total == 10u64;
+    transition ok {
+        true -> named(builder),
+        false -> wrong(builder),
+    }
+    machine named(builder: @mutable BuildPlan) {
+        builder.product = BuildProduct::Application { name: "provider_const_app" };
+        Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
+    }
+    machine wrong(builder: @mutable BuildPlan) {
+        builder.product = BuildProduct::Application { name: "other_app" };
+    }
+}
+"#;
+    let entry = root.join("build.omg");
+    std::fs::write(&entry, build_source).unwrap();
+
+    let project =
+        begin_local_project_preparation(&entry, &[TargetProfile::LinuxX64], true).unwrap();
+    let acquired = project.acquire_root().unwrap();
+    let capture = acquired.source_capture();
+    let mut build_source_map =
+        source_compiler::representations::source_inputs::SourceMap::default();
+    let build_file = build_source_map
+        .add_checked_instance(
+            acquired.entry_path(),
+            build_source,
+            capture.canonical_live_root().to_path_buf(),
+            None,
+            source_admission::SourceOrigin::User,
+            source_admission::SourceResolutionStratum::Base,
+            source_provenance::DependencyScope::Build,
+        )
+        .clone();
+    let span_of = |needle: &str| {
+        let offset = build_source.find(needle).expect("needle in build.omg");
+        Span::new(offset, offset + needle.len())
+    };
+    let trait_decl = RetainedDeclaration::from_source_occurrence(
+        build_file.clone(),
+        span_of("LimitProvider"),
+        symbols::SymbolKind::Trait,
+    );
+    let provider_one_decl = RetainedDeclaration::from_source_occurrence(
+        build_file.clone(),
+        span_of("ProviderOne"),
+        symbols::SymbolKind::Conformance,
+    );
+    let provider_two_decl = RetainedDeclaration::from_source_occurrence(
+        build_file.clone(),
+        span_of("ProviderTwo"),
+        symbols::SymbolKind::Conformance,
+    );
+    let build_offset = build_source.find("machine build").unwrap() + "machine ".len();
+    let entry_span = Span::new(build_offset, build_offset + "build".len());
+    let entry_decl = RetainedDeclaration::from_source_occurrence(
+        build_file,
+        entry_span,
+        symbols::SymbolKind::Machine,
+    );
+    let origin =
+        BuildSelectionOrigin::from_retained_parts(entry_decl.clone(), entry_decl, entry_span, None)
+            .unwrap();
+    let make_providers = |provider: RetainedDeclaration, identity: &str| {
+        let mut selections = package_compilation::InterpretedProviderSelections::default();
+        selections.extend_package_defaults([RetainedProviderSelection {
+            subject: RetainedProviderSubject::Declaration {
+                declaration: trait_decl.clone(),
+                identity: Box::from("LimitProvider"),
+                application: None,
+            },
+            provider,
+            record_constants: Vec::new(),
+            provider_identity: Box::from(identity),
+            provider_application: None,
+            target: Some(ProductTarget::Interpreter),
+            composition_mode: CompositionMode::Fused,
+            origin: origin.clone(),
+        }]);
+        selections
+    };
+
+    let providers_one = make_providers(provider_one_decl, "ProviderOne");
+    let providers_two = make_providers(provider_two_decl, "ProviderTwo");
+
+    // Positive twin: Build folds PURE_BONUS (pure machine) and BOUNDARY_LIMIT (ProviderOne),
+    // executes, and rejoins cleanly under matching ProviderOne.
+    let stage = prepare(
+        PlanningRequest {
+            root: &acquired.entry_path(),
+            sources: PlanningSources::Captured(capture),
+            execution: BuildExecutionInputs {
+                dependency_activation: true,
+                interpreter_providers: providers_one.clone(),
+                ..Default::default()
+            },
+            artifact_only: false,
+        },
+        Default::default(),
+        Default::default(),
+    )
+    .expect("prepare Build with ProviderOne");
+    let mut returned = interpret(stage, &mut ()).expect("interpret Build with ProviderOne");
+    let declared = acquired.declare_build(returned.returned()).unwrap();
+    let subject = declared.identity();
+    let ExecutedSourceResolution::Complete(graph) = declared.resolve().unwrap() else {
+        panic!("fixture declares no dependencies");
+    };
+    let inputs = graph
+        .join_source_result(subject, &mut returned.source_result().unwrap())
+        .unwrap();
+    let product = recheck::complete_unchecked(returned, &inputs);
+    assert!(
+        product.evaluated().constants.folded_under_providers,
+        "evaluated Build must record folded_under_providers = true"
+    );
+    let (owed, token) =
+        recheck::owed_recheck(&product).expect("provider-folded Build must owe recheck");
+    let checked = owed.run();
+    recheck::settle_recheck(product, token, checked)
+        .expect("matching provider-folded Build must settle on Product rejoin");
+
+    // Negative twin: rejoining the executed Build (folded under ProviderOne) when the
+    // retyped Build selects ProviderTwo (different constant value) must fail closed.
+    let project_neg =
+        begin_local_project_preparation(&entry, &[TargetProfile::LinuxX64], true).unwrap();
+    let acquired_neg = project_neg.acquire_root().unwrap();
+    let stage_neg = prepare(
+        PlanningRequest {
+            root: &acquired_neg.entry_path(),
+            sources: PlanningSources::Captured(acquired_neg.source_capture()),
+            execution: BuildExecutionInputs {
+                dependency_activation: true,
+                interpreter_providers: providers_one,
+                ..Default::default()
+            },
+            artifact_only: false,
+        },
+        Default::default(),
+        Default::default(),
+    )
+    .unwrap();
+    let mut returned_neg = interpret(stage_neg, &mut ()).unwrap();
+    let declared_neg = acquired_neg.declare_build(returned_neg.returned()).unwrap();
+    let subject_neg = declared_neg.identity();
+    let ExecutedSourceResolution::Complete(graph_neg) = declared_neg.resolve().unwrap() else {
+        panic!("fixture declares no dependencies");
+    };
+    let inputs_neg = graph_neg
+        .join_source_result(subject_neg, &mut returned_neg.source_result().unwrap())
+        .unwrap();
+    let mut diverged_product = recheck::complete_unchecked(returned_neg, &inputs_neg);
+    recheck::replace_interpreter_providers(&mut diverged_product, providers_two);
+    let (owed_neg, _) =
+        recheck::owed_recheck(&diverged_product).expect("provider-folded Build must owe recheck");
+    let failure = owed_neg
+        .run()
+        .into_result()
+        .expect_err("rejoined Build selecting ProviderTwo must fail closed");
+    let messages = diagnostics::join_messages(&failure.into_diagnostics());
+    assert!(
+        messages.contains(
+            "retyped Build constant demand or value differs from the executed Build context"
+        ),
+        "unexpected divergence diagnostic: {messages}"
+    );
+}

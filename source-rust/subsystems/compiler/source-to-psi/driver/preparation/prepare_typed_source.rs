@@ -69,6 +69,7 @@ pub(crate) fn settle_stage04_side_table_constants(
         compile_time_requests,
         crate::compile_time_invocations::ConstantProviderInputs::default(),
     )
+    .map(|_| ())
 }
 
 pub(crate) fn settle_stage04_side_table_constants_with_providers(
@@ -76,7 +77,7 @@ pub(crate) fn settle_stage04_side_table_constants_with_providers(
     prepared: &mut prepared_source::side_table::PreparedSideTable,
     compile_time_requests: &[crate::compile_time_invocations::side_table::SideTableExecutionRequest],
     provider_inputs: crate::compile_time_invocations::ConstantProviderInputs<'_>,
-) -> Result<(), Vec<Diagnostic>> {
+) -> Result<bool, Vec<Diagnostic>> {
     use prepared_source::side_table::PrepareRefusalKind;
 
     let has_fatal_refusal = prepared
@@ -125,7 +126,7 @@ pub(crate) fn settle_stage04_side_table_constants_with_providers(
             }
         }
     }
-    const_result?;
+    let folded_under_providers = const_result?;
     if !prepared.is_ok() {
         let diagnostics = prepared
             .refusals()
@@ -172,5 +173,5 @@ pub(crate) fn settle_stage04_side_table_constants_with_providers(
             .collect();
         return Err(diagnostics::DiagnosticStage::Preparation.attribute(diagnostics));
     }
-    Ok(())
+    Ok(folded_under_providers)
 }

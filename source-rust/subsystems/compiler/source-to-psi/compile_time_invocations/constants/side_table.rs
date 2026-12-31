@@ -797,7 +797,7 @@ pub fn prepare_constants_from_side_tables(
     typed: &TypedSideTable,
     prepared: &mut PreparedSideTable,
     provider_inputs: ConstantProviderInputs<'_>,
-) -> Result<(), Vec<Diagnostic>> {
+) -> Result<bool, Vec<Diagnostic>> {
     validate_constant_domain_issuance(syntax, dense_index, resolved)?;
 
     let mut boundary_traits: Vec<u32> = syntax.root_item_handles().iter()
@@ -848,6 +848,7 @@ pub fn prepare_constants_from_side_tables(
 
     let mut settled_calls = false;
     let mut pending_values = false;
+    let mut folded_under_providers = false;
     for demand_index in settlement_order {
         let demand = &demands[demand_index];
         match &demand.kind {
@@ -875,6 +876,7 @@ pub fn prepare_constants_from_side_tables(
                 else {
                     continue;
                 };
+                let used_provider = provider_plan.is_some();
                 let (conformance_syms, provider_sels) = provider_plan.unwrap_or_default();
                 let context = SideTableContext {
                     syntax,
@@ -911,6 +913,9 @@ pub fn prepare_constants_from_side_tables(
                 })?;
                 prepared.record_expression_const(expression_slot, value_id);
                 settled_calls = true;
+                if used_provider {
+                    folded_under_providers = true;
+                }
             }
             CompileTimeDemandKind::Const {
                 symbol_id,
@@ -990,6 +995,7 @@ pub fn prepare_constants_from_side_tables(
                         prepared_source::side_table::ConstEvalState::Evaluated,
                     );
                     settled_calls = true;
+                    folded_under_providers = true;
                     continue;
                 }
                 if entry_specialization.is_none()
@@ -1045,7 +1051,8 @@ pub fn prepare_constants_from_side_tables(
         typed,
         prepared,
     };
-    validate_constants(&context, &boundary_traits)
+    validate_constants(&context, &boundary_traits)?;
+    Ok(folded_under_providers)
 }
 
 /// Resolves the concrete element count of a fixed-size array [`TypeId`] using
