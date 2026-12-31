@@ -1661,3 +1661,48 @@ public let bad<level: |proof|::Level, Carrier: |proof|::Type<level>>(
         "{lookalike_report}"
     );
 }
+
+#[test]
+fn monomorphic_proof_definitions_calling_equality_helpers_are_checked_and_refuse_mismatch() {
+    const POSITIVE_SOURCE: &str = r#"use {omega}/language/core/proof/foundation.omg as proof;
+use {omega}/language/core/proof/equality.omg as eq;
+use {omega}/language/core/math/nat.omg as nat;
+
+let True(): |proof|::Strict<0> = (witness: |proof|::Empty) -> |proof|::Empty;
+let true_intro(witness: |proof|::Empty): |proof|::Empty = witness;
+
+let nat_is_zero<T: |proof|::Type<0>>(ignored: T, value: |nat|::Nat): |proof|::Strict<0> =
+    match value {
+        |nat|::Nat::Zero -> True(),
+        |nat|::Nat::Succ { prev } -> |proof|::Empty,
+    };
+
+public let nat_zero_ne_succ(
+    value: |nat|::Nat,
+    equality: |proof|::Identity::<|nat|::Nat>(|nat|::Nat::Zero, |nat|::Nat::Succ { prev: value })
+): |proof|::Empty =
+    |eq|::transport_strict::<0, 0, |nat|::Nat>(
+        nat_is_zero::<|nat|::Nat>(value),
+        |nat|::Nat::Zero,
+        |nat|::Nat::Succ { prev: value },
+        equality,
+        true_intro
+    );
+"#;
+
+    for flags in [&["--check"][..], &["--check", "--verify"]] {
+        let (output, report) = invoke(POSITIVE_SOURCE, flags);
+        assert!(output.status.success(), "{report}");
+    }
+
+    let bad = POSITIVE_SOURCE.replace(
+        "        |nat|::Nat::Zero,\n        |nat|::Nat::Succ { prev: value },",
+        "        |nat|::Nat::Succ { prev: value },\n        |nat|::Nat::Zero,",
+    );
+    let (output, report) = invoke(&bad, &["--check", "--verify"]);
+    assert_eq!(output.status.code(), Some(1), "{report}");
+    assert!(
+        report.contains("ArgumentTypeMismatch"),
+        "expected Stage 06 ArgumentTypeMismatch on mutated monomorphic proof, got:\n{report}"
+    );
+}

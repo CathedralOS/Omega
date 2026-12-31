@@ -58,27 +58,51 @@ fn is_proof_foundation_operation(intrinsic: IntrinsicDeclaration) -> bool {
     )
 }
 
+fn is_admitted_definition(
+    definitions: &[(SymbolId, Option<Definition>)],
+    symbol: SymbolId,
+) -> bool {
+    definitions
+        .binary_search_by_key(&symbol, |row| row.0)
+        .ok()
+        .is_some_and(|position| definitions[position].1.is_some())
+}
+
 fn type_reference_uses_proof_foundation(
     context: &SideTableContext<'_>,
+    definitions: &[(SymbolId, Option<Definition>)],
     reference: TypeReferenceHandle,
 ) -> bool {
     if !reference.is_valid() {
         return false;
     }
+    if let Some(symbol) = context.resolved.type_symbol(context.dense_index, reference)
+        && (is_admitted_definition(definitions, symbol)
+            || matches!(
+                context.resolved.intrinsic(symbol.raw()),
+                Some(IntrinsicDeclaration::Identity | IntrinsicDeclaration::ProofEmpty)
+            ))
+    {
+        return true;
+    }
     let references = &context.syntax.type_references;
     match references.type_reference(reference) {
         TypeReferenceNode::ConstExpression(expression) => {
-            expression_uses_proof_foundation(context, *expression)
+            expression_uses_proof_foundation(context, definitions, *expression)
         }
         TypeReferenceNode::Generic { arguments, .. } => references
             .type_reference_handles(*arguments)
             .iter()
-            .any(|&arg| type_reference_uses_proof_foundation(context, arg)),
+            .any(|&arg| type_reference_uses_proof_foundation(context, definitions, arg)),
         TypeReferenceNode::StaticSelection(selection) => {
             selection.application.as_ref().is_some_and(|application| {
                 application.arguments.iter().any(|arg| {
                     arg.type_reference.is_valid()
-                        && type_reference_uses_proof_foundation(context, arg.type_reference)
+                        && type_reference_uses_proof_foundation(
+                            context,
+                            definitions,
+                            arg.type_reference,
+                        )
                 })
             })
         }
@@ -88,32 +112,34 @@ fn type_reference_uses_proof_foundation(
 
 fn mathematical_type_uses_proof_foundation(
     context: &SideTableContext<'_>,
+    definitions: &[(SymbolId, Option<Definition>)],
     handle: MathematicalTypeHandle,
 ) -> bool {
     match context.syntax.items.mathematical_type(handle) {
         MathematicalTypeNode::Ordinary(reference) => {
-            type_reference_uses_proof_foundation(context, *reference)
+            type_reference_uses_proof_foundation(context, definitions, *reference)
         }
         MathematicalTypeNode::Arrow {
             domain, codomain, ..
         } => {
-            mathematical_type_uses_proof_foundation(context, *domain)
-                || mathematical_type_uses_proof_foundation(context, *codomain)
+            mathematical_type_uses_proof_foundation(context, definitions, *domain)
+                || mathematical_type_uses_proof_foundation(context, definitions, *codomain)
         }
         MathematicalTypeNode::Application { callee, arguments } => {
-            mathematical_type_uses_proof_foundation(context, *callee)
+            mathematical_type_uses_proof_foundation(context, definitions, *callee)
                 || context
                     .syntax
                     .expressions
                     .expression_handles(*arguments)
                     .iter()
-                    .any(|&arg| expression_uses_proof_foundation(context, arg))
+                    .any(|&arg| expression_uses_proof_foundation(context, definitions, arg))
         }
     }
 }
 
 fn expression_uses_proof_foundation(
     context: &SideTableContext<'_>,
+    definitions: &[(SymbolId, Option<Definition>)],
     expression: ExpressionHandle,
 ) -> bool {
     let expressions = &context.syntax.expressions;
@@ -122,15 +148,24 @@ fn expression_uses_proof_foundation(
             let symbol_uses = context
                 .resolved
                 .expression_symbol(context.dense_index, expression)
-                .and_then(|symbol| context.resolved.intrinsic(symbol.raw()))
-                .is_some_and(|intrinsic| {
-                    intrinsic == IntrinsicDeclaration::ProofEmpty
-                        || is_proof_foundation_operation(intrinsic)
+                .is_some_and(|symbol| {
+                    is_admitted_definition(definitions, symbol)
+                        || context
+                            .resolved
+                            .intrinsic(symbol.raw())
+                            .is_some_and(|intrinsic| {
+                                intrinsic == IntrinsicDeclaration::ProofEmpty
+                                    || is_proof_foundation_operation(intrinsic)
+                            })
                 });
             let static_args_use = application.as_ref().is_some_and(|app| {
                 app.arguments.iter().any(|arg| {
                     arg.type_reference.is_valid()
-                        && type_reference_uses_proof_foundation(context, arg.type_reference)
+                        && type_reference_uses_proof_foundation(
+                            context,
+                            definitions,
+                            arg.type_reference,
+                        )
                 })
             });
             symbol_uses || static_args_use
@@ -140,33 +175,42 @@ fn expression_uses_proof_foundation(
                 && context
                     .resolved
                     .expression_symbol(context.dense_index, call.callee)
-                    .and_then(|symbol| context.resolved.intrinsic(symbol.raw()))
-                    .is_some_and(is_proof_foundation_operation);
+                    .is_some_and(|symbol| {
+                        is_admitted_definition(definitions, symbol)
+                            || context
+                                .resolved
+                                .intrinsic(symbol.raw())
+                                .is_some_and(is_proof_foundation_operation)
+                    });
             let static_args_use = call.machine_arguments.iter().any(|arg| {
                 arg.type_reference.is_valid()
-                    && type_reference_uses_proof_foundation(context, arg.type_reference)
+                    && type_reference_uses_proof_foundation(
+                        context,
+                        definitions,
+                        arg.type_reference,
+                    )
             });
             callee_uses
                 || static_args_use
                 || (call.callee.is_valid()
-                    && expression_uses_proof_foundation(context, call.callee))
+                    && expression_uses_proof_foundation(context, definitions, call.callee))
                 || expressions
                     .expression_handles(call.arguments)
                     .iter()
-                    .any(|&arg| expression_uses_proof_foundation(context, arg))
+                    .any(|&arg| expression_uses_proof_foundation(context, definitions, arg))
         }
         ExpressionNode::Binary(binary) => {
-            expression_uses_proof_foundation(context, binary.left)
-                || expression_uses_proof_foundation(context, binary.right)
+            expression_uses_proof_foundation(context, definitions, binary.left)
+                || expression_uses_proof_foundation(context, definitions, binary.right)
         }
         ExpressionNode::StructLiteral(literal_handle) => expressions
             .struct_fields(expressions.struct_literal(*literal_handle).fields)
             .iter()
-            .any(|field| expression_uses_proof_foundation(context, field.value)),
+            .any(|field| expression_uses_proof_foundation(context, definitions, field.value)),
         ExpressionNode::Match(matched) => expressions
             .match_arms(matched.arms)
             .iter()
-            .any(|arm| expression_uses_proof_foundation(context, arm.value)),
+            .any(|arm| expression_uses_proof_foundation(context, definitions, arm.value)),
         _ => false,
     }
 }
@@ -333,18 +377,19 @@ pub(in crate::side_table_lowering) fn append(
             };
         let uses_proof_foundation_body = match definition.body {
             MathematicalDefinitionBody::Definition(body) => {
-                expression_uses_proof_foundation(context, body)
+                expression_uses_proof_foundation(context, &definitions, body)
             }
             MathematicalDefinitionBody::DependentArrow { body, .. } => {
-                expression_uses_proof_foundation(context, body)
+                expression_uses_proof_foundation(context, &definitions, body)
             }
             MathematicalDefinitionBody::Assumption => false,
         };
         let uses_proof_foundation_types =
-            mathematical_type_uses_proof_foundation(context, definition.result)
+            mathematical_type_uses_proof_foundation(context, &definitions, definition.result)
                 || parameters.iter().any(|&parameter| {
                     mathematical_type_uses_proof_foundation(
                         context,
+                        &definitions,
                         syntax.items.mathematical_parameter(parameter).ty,
                     )
                 });
