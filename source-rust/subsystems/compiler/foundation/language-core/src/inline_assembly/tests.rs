@@ -1347,3 +1347,156 @@ fn ordinary_scalar_result_matches_native_calling_conventions() {
         }
     }
 }
+
+#[test]
+fn arithmetic_chains_define_only_their_own_status_bits() {
+    use super::{FlagEffects as Flag, ProductForm};
+    use crate::cpu_features::{CpuFeature, X86TargetFeature};
+    for (mnemonic, reads, defines, undefined, feature) in [
+        (
+            "adcx",
+            Flag::CARRY,
+            Flag::CARRY,
+            0,
+            Some(X86TargetFeature::Adx),
+        ),
+        (
+            "adox",
+            Flag::OVERFLOW,
+            Flag::OVERFLOW,
+            0,
+            Some(X86TargetFeature::Adx),
+        ),
+        ("adcs", Flag::CARRY, Flag::NZCV, 0, None),
+        ("test", 0, Flag::STATUS & !16, 16, None),
+        ("subs", 0, Flag::NZCV, 0, None),
+    ] {
+        let Some(AsmCatalogEntry::Contract(contract)) = asm_catalog_entry(mnemonic) else {
+            panic!("{mnemonic}")
+        };
+        let AsmInstructionShape::Arithmetic(form) = contract.shape else {
+            panic!("{mnemonic}")
+        };
+        let effects = form.operation.flags(contract.target);
+        assert_eq!(
+            effects,
+            Flag {
+                reads,
+                defines,
+                undefined
+            }
+        );
+        assert_eq!(
+            effects.preserves(Flag::ZERO),
+            matches!(mnemonic, "adcx" | "adox")
+        );
+        assert_eq!(contract.word_feature(), feature.map(CpuFeature::X86_64));
+    }
+    for (mnemonic, form, feature) in [
+        ("mulx", ProductForm::Split, Some(X86TargetFeature::Bmi2)),
+        ("umulh", ProductForm::High, None),
+    ] {
+        let Some(AsmCatalogEntry::Contract(contract)) = asm_catalog_entry(mnemonic) else {
+            panic!("{mnemonic}")
+        };
+        assert_eq!(contract.shape, AsmInstructionShape::UnsignedProduct(form));
+        assert_eq!(contract.word_feature(), feature.map(CpuFeature::X86_64));
+        assert_eq!(contract.flags_data_flow, AsmFlagsDataFlow::None);
+    }
+}
+
+// Count distinct contracts, so spelling aliases do not inflate coverage.
+// These are exposure classes, not evidence of a successful target build.
+#[test]
+fn catalog_exposure_counts_distinguish_aliases_and_refused_forms() {
+    use crate::sealed_intrinsics::PackedIntegerPrimitive;
+    use AsmInstructionShape::*;
+
+    let ordinary = "mulx umulh adcx adox adcs add sub test adds subs cmp b b.eq b.ne jnz jz jmp hlt \
+        swapgs int out in outw inw outl inl rdtsc lfence sfence mfence dmb cli sti popfq \
+        rdmsr wrmsr serialize isb pause yield nop wfe wfi sev sevl wbinvd invd wbnoinvd \
+        sgdt lgdt lidt fxsave64 fxrstor64 iretq sysret sysretq eret ret mov movq ldr \
+        str";
+    let names = ordinary
+        .split_ascii_whitespace()
+        .chain(
+            AsmSystemRegister::ALL
+                .into_iter()
+                .flat_map(|register| [Some(register.read_mnemonic()), register.write_mnemonic()])
+                .flatten()
+                .filter(|name| *name != "popfq"),
+        )
+        .chain(
+            PackedIntegerPrimitive::ALL
+                .iter()
+                .map(|primitive| primitive.mnemonic()),
+        );
+    let mut spellings = 0;
+    let mut contracts = Vec::new();
+    for mnemonic in names {
+        let Some(AsmCatalogEntry::Contract(form)) = asm_catalog_entry(mnemonic) else {
+            panic!("missing instruction contract for {mnemonic}");
+        };
+        spellings += 1;
+        if !contracts.contains(&form) {
+            contracts.push(form);
+        }
+    }
+    let mut counts = [0usize; 6];
+    for contract in &contracts {
+        let group = match contract.shape {
+            DescriptorTableLoad | DerivedExit => {
+                assert_eq!(
+                    contract.availability,
+                    AsmInstructionAvailability::DeriverOnly
+                );
+                0
+            }
+            InstructionSerialization(_) | CacheOperation(_) => 1,
+            Arithmetic(_)
+            | UnsignedProduct(_)
+            | CheckedReturn
+            | JumpState
+            | JumpZeroFlag { .. }
+            | RegisterMove
+            | MemoryTransfer(_) => 2,
+            PackedInteger(_) => 3,
+            SchedulingHint(AsmSchedulingHintKind::Nop) => 4,
+            Halt
+            | SwapGsBase
+            | SoftwareInterrupt
+            | PortOut
+            | PortIn
+            | PortOut16
+            | PortIn16
+            | PortOut32
+            | PortIn32
+            | MemoryFence(_)
+            | InterruptControl(_)
+            | FlagsSnapshot
+            | FlagsRestore
+            | MsrRead
+            | MsrWrite
+            | TimeStampCounterRead
+            | ControlRegisterRead(_)
+            | ControlRegisterWrite(_)
+            | SystemRegisterRead(_)
+            | SystemRegisterWrite(_)
+            | SchedulingHint(_)
+            | GlobalDescriptorTable(_)
+            | FxState(_)
+            | PrivilegeExit(_) => 5,
+        };
+        if group != 0 {
+            assert_eq!(
+                contract.availability,
+                AsmInstructionAvailability::UserChecked
+            );
+        }
+        counts[group] += 1;
+    }
+    assert_eq!(
+        (spellings, contracts.len(), counts),
+        (463, 461, [2, 5, 21, 377, 1, 55])
+    );
+}

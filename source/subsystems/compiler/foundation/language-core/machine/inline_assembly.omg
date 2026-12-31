@@ -92,6 +92,10 @@ public const ASM_SHAPE_ARITHMETIC: u8 = 2u8;
 public const ASM_WORD_ADD: u16 = 1u16;
 public const ASM_WORD_SUBTRACT: u16 = 2u16;
 public const ASM_WORD_BIT_AND: u16 = 3u16;
+public const ASM_WORD_ADD_CARRY: u16 = 4u16;
+public const ASM_WORD_ADD_OVERFLOW: u16 = 5u16;
+public const ASM_WORD_PRODUCT_HIGH: u16 = 6u16;
+public const ASM_WORD_PRODUCT_SPLIT: u16 = 7u16;
 public const ASM_WORD_IN_PLACE: u16 = 256u16;
 public const ASM_WORD_SEPARATE_DESTINATION: u16 = 512u16;
 public const ASM_WORD_FLAGS_ONLY: u16 = 768u16;
@@ -2630,11 +2634,12 @@ public machine word_form(
         separate_destination: separate,
         writes_destination: writes,
         valid: contract.shape == ASM_SHAPE_ARITHMETIC && (writes || layout == ASM_WORD_FLAGS_ONLY) && (operation == ASM_WORD_ADD || operation == ASM_WORD_SUBTRACT
-            || operation == ASM_WORD_BIT_AND)
+            || operation == ASM_WORD_BIT_AND || operation == ASM_WORD_ADD_CARRY || operation == ASM_WORD_ADD_OVERFLOW || operation == ASM_WORD_PRODUCT_HIGH
+            || operation == ASM_WORD_PRODUCT_SPLIT)
     }
 }
 
-machine arithmetic32(
+machine arithmetic_form(
     target: u8,
     operation: u16,
     layout: u16,
@@ -2643,7 +2648,12 @@ machine arithmetic32(
     reaches none
 {
     mutable contract: AsmInstructionContract = contract_without_side_effects(ASM_SHAPE_ARITHMETIC, operation | layout, target);
-    contract.flags_data_flow = ASM_FLAGS_FLOW_ARITHMETIC_RESULT;
+    match operation != ASM_WORD_PRODUCT_HIGH && operation != ASM_WORD_PRODUCT_SPLIT {
+        true -> {
+            contract.flags_data_flow = ASM_FLAGS_FLOW_ARITHMETIC_RESULT;
+        },
+        false -> {}
+    };
     contract.clobber_table = clobbers;
     entry_contract(contract)
 }
@@ -2654,12 +2664,21 @@ machine lookup_core_branch_and_arith(
     reaches none
 {
     let outcome: AsmCatalogEntry = match {
-        bytes_equal(mnemonic, "add") -> arithmetic32(|scratch_registers|::ASM_TARGET_X86_64, ASM_WORD_ADD, ASM_WORD_IN_PLACE, CLOBBERS_RFLAGS),
-        bytes_equal(mnemonic, "sub") -> arithmetic32(|scratch_registers|::ASM_TARGET_X86_64, ASM_WORD_SUBTRACT, ASM_WORD_IN_PLACE, CLOBBERS_RFLAGS),
-        bytes_equal(mnemonic, "test") -> arithmetic32(|scratch_registers|::ASM_TARGET_X86_64, ASM_WORD_BIT_AND, ASM_WORD_FLAGS_ONLY, CLOBBERS_RFLAGS),
-        bytes_equal(mnemonic, "adds") -> arithmetic32(|scratch_registers|::ASM_TARGET_AARCH64, ASM_WORD_ADD, ASM_WORD_SEPARATE_DESTINATION, CLOBBERS_NZCV),
-        bytes_equal(mnemonic, "subs") -> arithmetic32(|scratch_registers|::ASM_TARGET_AARCH64, ASM_WORD_SUBTRACT, ASM_WORD_SEPARATE_DESTINATION, CLOBBERS_NZCV),
-        bytes_equal(mnemonic, "cmp") -> arithmetic32(ASM_TARGET_ANY, ASM_WORD_SUBTRACT, ASM_WORD_FLAGS_ONLY, CLOBBERS_NONE),
+        bytes_equal(mnemonic, "adcs") ->
+            arithmetic_form(|scratch_registers|::ASM_TARGET_AARCH64, ASM_WORD_ADD_CARRY, ASM_WORD_SEPARATE_DESTINATION, CLOBBERS_NZCV),
+        bytes_equal(mnemonic, "umulh") ->
+            arithmetic_form(|scratch_registers|::ASM_TARGET_AARCH64, ASM_WORD_PRODUCT_HIGH, ASM_WORD_SEPARATE_DESTINATION, CLOBBERS_NONE),
+        bytes_equal(mnemonic, "adcx") -> arithmetic_form(|scratch_registers|::ASM_TARGET_X86_64, ASM_WORD_ADD_CARRY, ASM_WORD_IN_PLACE, CLOBBERS_RFLAGS),
+        bytes_equal(mnemonic, "adox") -> arithmetic_form(|scratch_registers|::ASM_TARGET_X86_64, ASM_WORD_ADD_OVERFLOW, ASM_WORD_IN_PLACE, CLOBBERS_RFLAGS),
+        bytes_equal(mnemonic, "mulx") ->
+            arithmetic_form(|scratch_registers|::ASM_TARGET_X86_64, ASM_WORD_PRODUCT_SPLIT, ASM_WORD_SEPARATE_DESTINATION, CLOBBERS_NONE),
+        bytes_equal(mnemonic, "add") -> arithmetic_form(|scratch_registers|::ASM_TARGET_X86_64, ASM_WORD_ADD, ASM_WORD_IN_PLACE, CLOBBERS_RFLAGS),
+        bytes_equal(mnemonic, "sub") -> arithmetic_form(|scratch_registers|::ASM_TARGET_X86_64, ASM_WORD_SUBTRACT, ASM_WORD_IN_PLACE, CLOBBERS_RFLAGS),
+        bytes_equal(mnemonic, "test") -> arithmetic_form(|scratch_registers|::ASM_TARGET_X86_64, ASM_WORD_BIT_AND, ASM_WORD_FLAGS_ONLY, CLOBBERS_RFLAGS),
+        bytes_equal(mnemonic, "adds") -> arithmetic_form(|scratch_registers|::ASM_TARGET_AARCH64, ASM_WORD_ADD, ASM_WORD_SEPARATE_DESTINATION, CLOBBERS_NZCV),
+        bytes_equal(mnemonic, "subs") ->
+            arithmetic_form(|scratch_registers|::ASM_TARGET_AARCH64, ASM_WORD_SUBTRACT, ASM_WORD_SEPARATE_DESTINATION, CLOBBERS_NZCV),
+        bytes_equal(mnemonic, "cmp") -> arithmetic_form(ASM_TARGET_ANY, ASM_WORD_SUBTRACT, ASM_WORD_FLAGS_ONLY, CLOBBERS_NONE),
         bytes_equal(mnemonic, "b") -> entry_contract(contract_without_side_effects(ASM_SHAPE_JUMP_STATE, 0u16, |scratch_registers|::ASM_TARGET_AARCH64)),
         bytes_equal(mnemonic, "b.eq") ->
             entry_contract(AsmInstructionContract {
@@ -3082,6 +3101,21 @@ machine lookup_core_or_refusal(
 }
 
 // --- asm_catalog_entry ------------------------------------------------------
+
+public machine conditional_form(
+    word: @[u8],
+    suffix: @[u8]
+) -> AsmCatalogEntry
+    reaches none
+{
+    let entry: AsmCatalogEntry = match {
+        !bytes_equal(word, "b") -> AsmCatalogEntry { .. },
+        bytes_equal(suffix, "eq") -> asm_catalog_entry("b.eq"),
+        bytes_equal(suffix, "ne") -> asm_catalog_entry("b.ne"),
+        _ -> AsmCatalogEntry { .. }
+    };
+    entry
+}
 
 public machine asm_catalog_entry(
     mnemonic: @[u8]

@@ -3,7 +3,6 @@
 use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 use anonymous_arithmetic.omg;
-use {compiler_foundation}/language-core/machine/inline_assembly.omg as inline_asm;
 use {compiler_foundation}/language-core/machine/scratch_registers.omg as scratch_regs;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {compiler_foundation}/numerics/arithmetic.omg as numeric;
@@ -153,21 +152,7 @@ machine enqueue_authored_assembly(
                 match inst.operands {
                     |assembly|::AssemblyOperands::Transition { .. } -> {},
                     |assembly|::AssemblyOperands::Expressions { handles } -> {
-                        let mspan: |relocation|::SyntaxSpan = inst.mnemonic.source_span.span;
-                        let walk_operands: bool8 = match inst.mnemonic.kind == |identifiers|::IDENT_KIND_SOURCE_BACKED && inst.mnemonic.source_gen == generation {
-                            false -> false,
-                            true -> {
-                                let catalog: |inline_asm|::AsmCatalogEntry = |inline_asm|::asm_catalog_entry(|spelling_pool|::spelling(
-                                    @tables.spellings,
-                                    mspan.start as u64,
-                                    mspan.end as u64
-                                ));
-                                let shape: u8 = catalog.contract.shape;
-                                catalog.entry_kind == |inline_asm|::ASM_CATALOG_CONTRACT && shape != |inline_asm|::ASM_SHAPE_JUMP_STATE && shape != |inline_asm|::ASM_SHAPE_JUMP_ZERO_FLAG
-                                    && shape != |inline_asm|::ASM_SHAPE_MEMORY_FENCE
-                            }
-                        };
-                        match walk_operands {
+                        match |assembly|::walks_expressions(inst, generation) {
                             true -> enqueue_operands(tables, resolved, handles, 0u32, generation, prepared),
                             false -> {}
                         };

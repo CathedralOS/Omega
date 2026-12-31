@@ -6,8 +6,8 @@ use arena::Handle;
 use language_core::inline_assembly::{
     AsmAuthorityRequirement, AsmCatalogEntry, AsmFenceKind, AsmFlagsDataFlow,
     AsmInstructionContract, AsmInstructionShape, AsmMemoryTransferKind, AsmRegisterOperation,
-    AsmRegisterView, AsmSchedulingHintKind, AsmTargetApplicability, WordOperands, WordOperation,
-    asm_catalog_entry, scratch_register,
+    AsmRegisterView, AsmSchedulingHintKind, AsmTargetApplicability, CarryChain, FlagEffects,
+    ProductForm, WordOperands, WordOperation, asm_catalog_entry, scratch_register,
 };
 use semantic_vocabulary::{
     CanonicalStructuralPathSegment, ContentPlaceVersion, IntegerSign, IntegerType, IntegerValue,
@@ -28,7 +28,12 @@ use crate::{SourceOrigin, Unserved, reject};
 
 #[path = "register_bank.rs"]
 mod register_bank;
+#[path = "word_flags.rs"]
+mod word_flags;
+#[path = "word_product.rs"]
+mod word_product;
 use register_bank::{RegisterBank, cast_word, view_of, word_type};
+use word_flags::{ArithmeticResult, Chains};
 
 struct FlagSlots {
     flags: usize, // Materialized x86_64 RFLAGS arithmetic bits (CF/PF/AF/ZF/SF/OF, mask `0x8d5`).
@@ -55,7 +60,64 @@ pub(super) fn lower_authored_assembly(
     let formal_count = lowerer.scope.slot_count();
 
     let mut scratch_slots: Vec<usize> = Vec::new();
-    let register_slots = RegisterBank::allocate(lowerer, &authored, out, &mut scratch_slots)?;
+    // Resolve once in source order. A transition has no instruction form.
+    // The same contracts drive flag liveness and lowering.
+    let mut contracts = Vec::with_capacity(
+        authored
+            .blocks
+            .iter()
+            .map(|block| block.instructions.len())
+            .sum(),
+    );
+    let mut implicit = None;
+    let mut chain_inputs = 0;
+    let mut has_product = false;
+    let mut has_flag_producer = false;
+    let mut has_zero_branch = false;
+    let mut has_flags_snapshot = false;
+    let mut has_block_clauses = !authored.requires.is_empty() || !authored.ensures.is_empty();
+    for block in authored.blocks.iter() {
+        if !block.requires.is_empty() || !block.ensures.is_empty() {
+            has_block_clauses = true;
+        }
+        for instruction in block.instructions.iter() {
+            if matches!(instruction.operands, AssemblyOperands::Expressions(_)) {
+                let spelling = instruction.mnemonic.as_str(lowerer.context.syntax);
+                let Some(AsmCatalogEntry::Contract(contract)) = asm_catalog_entry(spelling) else {
+                    return Err(reject(
+                        lowerer.machine_id,
+                        SourceOrigin::of(instruction.source_span),
+                        format!("unsupported assembly instruction `{spelling}`"),
+                    ));
+                };
+                if let AsmInstructionShape::Arithmetic(form) = contract.shape {
+                    chain_inputs |= form.operation.flags(contract.target).reads;
+                }
+                if let AsmInstructionShape::UnsignedProduct(form) = contract.shape {
+                    has_product = true;
+                    if form == ProductForm::Split
+                        && let AssemblyOperands::Expressions(operands) = &instruction.operands
+                        && let Some(first) = operands
+                            .first()
+                            .and_then(|handle| view_of(lowerer, *handle))
+                        && (implicit.is_none() || first.bits() == 64)
+                    {
+                        implicit = Some(word_product::implicit_data(first));
+                    }
+                }
+                contracts.push(contract);
+                match contract.flags_data_flow {
+                    AsmFlagsDataFlow::ArithmeticResult => has_flag_producer = true,
+                    AsmFlagsDataFlow::ZeroFlagBranch => has_zero_branch = true,
+                    AsmFlagsDataFlow::SnapshotToOperand => has_flags_snapshot = true,
+                    AsmFlagsDataFlow::RestoreFromOperand | AsmFlagsDataFlow::None => {}
+                }
+            }
+        }
+    }
+
+    let register_slots =
+        RegisterBank::allocate(lowerer, &authored, implicit, out, &mut scratch_slots)?;
     let u64_scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).expect("u64"));
     let u64_ty = ValueType::plain(u64_scalar);
     let bool_type = ValueType::plain(ScalarType::BooleanBits(
@@ -75,47 +137,10 @@ pub(super) fn lower_authored_assembly(
             })?;
     }
 
-    // Resolve once in source order. A transition has no instruction form.
-    // The same contracts drive flag liveness and lowering.
-    let mut contracts = Vec::with_capacity(
-        authored
-            .blocks
-            .iter()
-            .map(|block| block.instructions.len())
-            .sum(),
-    );
-    let mut has_flag_producer = false;
-    let mut has_zero_branch = false;
-    let mut has_flags_snapshot = false;
-    let mut has_block_clauses = !authored.requires.is_empty() || !authored.ensures.is_empty();
-    for block in authored.blocks.iter() {
-        if !block.requires.is_empty() || !block.ensures.is_empty() {
-            has_block_clauses = true;
-        }
-        for instruction in block.instructions.iter() {
-            if matches!(instruction.operands, AssemblyOperands::Expressions(_)) {
-                let spelling = instruction.mnemonic.as_str(lowerer.context.syntax);
-                let Some(AsmCatalogEntry::Contract(contract)) = asm_catalog_entry(spelling) else {
-                    return Err(reject(
-                        lowerer.machine_id,
-                        SourceOrigin::of(instruction.source_span),
-                        format!("unsupported assembly instruction `{spelling}`"),
-                    ));
-                };
-                contracts.push(contract);
-                match contract.flags_data_flow {
-                    AsmFlagsDataFlow::ArithmeticResult => has_flag_producer = true,
-                    AsmFlagsDataFlow::ZeroFlagBranch => has_zero_branch = true,
-                    AsmFlagsDataFlow::SnapshotToOperand => has_flags_snapshot = true,
-                    AsmFlagsDataFlow::RestoreFromOperand | AsmFlagsDataFlow::None => {}
-                }
-            }
-        }
-    }
-
+    let chains = Chains::allocate(lowerer, chain_inputs, &mut scratch_slots, out);
     // Arithmetic becomes ordinary Psi operations. They carry the result but
     // cannot certify the original encoding, register assignment or flag write.
-    if authored.verbatim && has_flag_producer {
+    if authored.verbatim && (has_flag_producer || has_product) {
         return Err(reject(
             lowerer.machine_id,
             asm_source,
@@ -304,6 +329,7 @@ pub(super) fn lower_authored_assembly(
             &mut contracts,
             ObservedFlags {
                 zero: zf_slot,
+                chains,
                 snapshot: flag_slots.as_ref(),
             },
             &mut block_stmts,
@@ -465,6 +491,7 @@ pub(super) fn lower_authored_assembly(
 }
 
 struct ObservedFlags<'a> {
+    chains: Chains,
     zero: Option<usize>,
     snapshot: Option<&'a FlagSlots>,
 }
@@ -481,6 +508,7 @@ fn lower_block_instructions(
     let ObservedFlags {
         zero: zf_slot,
         snapshot: flag_slots,
+        chains,
     } = flags;
     let mut exit = AssemblyGraphExit::Fallthrough;
     let u8_scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 8).expect("u8"));
@@ -546,6 +574,36 @@ fn lower_block_instructions(
         let mut contract = contracts
             .next()
             .expect("one resolved form per expression instruction");
+
+        if let Some(feature) = contract.word_feature() {
+            match lowerer.context.target.cpu_support(feature) {
+                Some(false) => {
+                    return Err(reject(
+                        lowerer.machine_id,
+                        instr_source,
+                        format!("{mnemonic} requires a disabled CPU feature"),
+                    ));
+                }
+                Some(true) => {}
+                None => {
+                    let supported = Expression::new(
+                        ExpressionKind::CpuSupports(feature),
+                        Some(bool_type),
+                        instr_source,
+                    );
+                    let absent = Expression::new(
+                        ExpressionKind::Not(std::sync::Arc::new(supported)),
+                        Some(bool_type),
+                        instr_source,
+                    );
+                    out.push(Statement::Arm {
+                        guard: crate::body::ArmGuard::When(absent),
+                        target: crate::body::Target::Crash(semantic_vocabulary::CrashCause::Trap),
+                        source: instr_source,
+                    });
+                }
+            }
+        }
 
         // Fail closed on bracketed `[...]` addressing operands anywhere.
         for &op_handle in operand_handles.iter() {
@@ -651,6 +709,14 @@ fn lower_block_instructions(
                     emit_assignment(lowerer, destination, value, instr_source, out);
                 }
             }
+            AsmInstructionShape::UnsignedProduct(form) => word_product::lower(
+                lowerer,
+                register_slots,
+                form,
+                operand_handles.as_ref(),
+                instr_source,
+                out,
+            )?,
             AsmInstructionShape::Arithmetic(form) => {
                 let Some((destination, left_handle, right_handle)) =
                     form.bind(operand_handles.as_ref())
@@ -697,6 +763,14 @@ fn lower_block_instructions(
                 validate_arithmetic_source(lowerer, right_handle, left, mnemonic, instr_source)?;
                 let bits = left.bits();
                 let carrier = word_type(bits);
+                let effects = form.operation.flags(left.target());
+                if effects.reads != 0 && view_of(lowerer, right_handle).is_none() {
+                    return Err(reject(
+                        lowerer.machine_id,
+                        instr_source,
+                        "add with carry requires register sources",
+                    ));
+                }
                 let left_value = register_slots.read(left, instr_source);
                 let right_value = match view_of(lowerer, right_handle) {
                     Some(view) => register_slots.read(view, instr_source),
@@ -707,7 +781,9 @@ fn lower_block_instructions(
                     }
                 };
                 let (operation, policy) = match form.operation {
-                    WordOperation::Add => (Strict::Add, Some(Policy::Wrapping)),
+                    WordOperation::Add | WordOperation::AddWithCarry(_) => {
+                        (Strict::Add, Some(Policy::Wrapping))
+                    }
                     WordOperation::Subtract => (Strict::Subtract, Some(Policy::Wrapping)),
                     WordOperation::BitwiseAnd => (Strict::BitwiseAnd, None),
                 };
@@ -725,9 +801,21 @@ fn lower_block_instructions(
                         instr_source,
                     )
                 };
+                let result = if effects.reads != 0 {
+                    strict_bin(
+                        Strict::Add,
+                        Some(Policy::Wrapping),
+                        result,
+                        chains.read(effects.reads, bits, instr_source),
+                        carrier,
+                        instr_source,
+                    )
+                } else {
+                    result
+                };
                 // Resolve all flag inputs against the pre-write versions, even for
                 // an in-place operation or an aliased three-register destination.
-                let result = if flag_slots.is_some() || zf_slot.is_some() {
+                let result = if flag_slots.is_some() || zf_slot.is_some() || chains.live() {
                     let slot = lowerer
                         .scope
                         .push_local(carrier, None, "asm#arithmetic_result");
@@ -739,37 +827,23 @@ fn lower_block_instructions(
                 } else {
                     result
                 };
-                if let Some(zf) = zf_slot {
-                    let zero_cmp = strict_bin(
-                        Strict::Equal,
-                        None,
-                        result.clone(),
-                        unsigned_literal(bits, 0, instr_source),
-                        bool_type,
+                if flag_slots.is_some() && effects.undefined != 0 {
+                    return Err(reject(
+                        lowerer.machine_id,
                         instr_source,
-                    );
-                    out.push(Statement::Bind {
-                        slot: zf,
-                        value: zero_cmp,
-                    });
+                        "cannot snapshot undefined auxiliary carry after test",
+                    ));
                 }
-                if let Some(flags) = flag_slots {
-                    if form.operation == WordOperation::BitwiseAnd {
-                        return Err(reject(
-                            lowerer.machine_id,
-                            instr_source,
-                            "cannot snapshot undefined auxiliary carry after test",
-                        ));
-                    }
-                    emit_arithmetic_flags(
-                        flags,
-                        [left_value, right_value, result.clone()],
-                        form.operation,
-                        bits,
-                        instr_source,
-                        out,
-                    );
+                ArithmeticResult {
+                    operation: form.operation,
+                    target: left.target(),
+                    bits,
+                    left: left_value,
+                    right: right_value,
+                    result: result.clone(),
+                    source: instr_source,
                 }
+                .publish(&flags, out);
                 if let Some(view) = destination {
                     out.push(register_slots.write(view, result, instr_source));
                 }
@@ -983,7 +1057,7 @@ fn lower_block_instructions(
                 };
                 // Restore establishes a new flag version. Capture a place once,
                 // so subsequent control and snapshots observe the same value.
-                let input = if zf_slot.is_some() || flag_slots.is_some() {
+                let input = if zf_slot.is_some() || flag_slots.is_some() || chains.live() {
                     let slot = lowerer.scope.push_local(u64_ty, None, "asm#restored_flags");
                     out.push(Statement::Bind {
                         slot,
@@ -1002,6 +1076,7 @@ fn lower_block_instructions(
                     service,
                     instr_source,
                 );
+                chains.restore(&input, instr_source, out);
                 let masked = |mask| {
                     strict_bin(
                         Strict::BitwiseAnd,
@@ -1791,232 +1866,6 @@ fn assembly_array_matches(
             Some(StorageShape::PrimitiveScalar { scalar_type: ScalarType::Integer(integer), qualification })
                 if qualification.is_none() && Some(*integer) == IntegerType::new(IntegerSign::Unsigned, bits).ok()
         )
-}
-
-// Carry out of the top bit is the majority of left, right and the
-// complemented sum. Subtraction uses the majority of !left, right and
-// the difference for borrow. Neither calculation needs a wider carrier.
-fn carry_bit(
-    operation: WordOperation,
-    left: &Expression,
-    right: &Expression,
-    result: &Expression,
-    bits: u16,
-    source: SourceOrigin,
-) -> Expression {
-    let carrier = word_type(bits);
-    let binary = |operation, left, right| strict_bin(operation, None, left, right, carrier, source);
-    let invert = |operand| {
-        binary(
-            Strict::BitwiseXor,
-            operand,
-            unsigned_literal(bits, u64::MAX >> (64 - bits), source),
-        )
-    };
-    let (first, third) = match operation {
-        WordOperation::Add => (left.clone(), invert(result.clone())),
-        WordOperation::Subtract => (invert(left.clone()), result.clone()),
-        WordOperation::BitwiseAnd => return unsigned_literal(bits, 0, source),
-    };
-    let generate = binary(Strict::BitwiseAnd, first.clone(), right.clone());
-    let propagate = binary(Strict::BitwiseOr, first, right.clone());
-    let carry = binary(
-        Strict::BitwiseOr,
-        generate,
-        binary(Strict::BitwiseAnd, propagate, third),
-    );
-    binary(
-        Strict::ShiftRight,
-        carry,
-        unsigned_literal(bits, u64::from(bits - 1), source),
-    )
-}
-
-fn emit_arithmetic_flags(
-    fs: &FlagSlots,
-    [left, right, result]: [Expression; 3],
-    producer: WordOperation,
-    bits: u16,
-    source: SourceOrigin,
-    out: &mut Vec<Statement>,
-) {
-    let carrier = word_type(bits);
-    let u64_ty = word_type(64);
-    let sign = 1_u64 << (bits - 1);
-    let sign_index = u64::from(bits - 1);
-    let literal = |value, source| unsigned_literal(bits, value, source);
-    let widen = |value| cast_word(value, u64_ty, source);
-    let masked_shift = |operand: Expression, mask: u64, shift: u64| {
-        let masked = strict_bin(
-            Strict::BitwiseAnd,
-            None,
-            operand,
-            literal(mask, source),
-            carrier,
-            source,
-        );
-        strict_bin(
-            Strict::ShiftRight,
-            None,
-            masked,
-            literal(shift, source),
-            carrier,
-            source,
-        )
-    };
-
-    let cf = widen(carry_bit(producer, &left, &right, &result, bits, source));
-    let of = match producer {
-        WordOperation::Subtract => {
-            let diff = strict_bin(
-                Strict::BitwiseXor,
-                None,
-                left.clone(),
-                result.clone(),
-                carrier,
-                source,
-            );
-            let ops = strict_bin(
-                Strict::BitwiseXor,
-                None,
-                left.clone(),
-                right.clone(),
-                carrier,
-                source,
-            );
-            let ovf = strict_bin(Strict::BitwiseAnd, None, ops, diff, carrier, source);
-            masked_shift(ovf, sign, sign_index - 11)
-        }
-        WordOperation::Add => {
-            let ldiff = strict_bin(
-                Strict::BitwiseXor,
-                None,
-                left.clone(),
-                result.clone(),
-                carrier,
-                source,
-            );
-            let rdiff = strict_bin(
-                Strict::BitwiseXor,
-                None,
-                right.clone(),
-                result.clone(),
-                carrier,
-                source,
-            );
-            let ovf = strict_bin(Strict::BitwiseAnd, None, ldiff, rdiff, carrier, source);
-            masked_shift(ovf, sign, sign_index - 11)
-        }
-        WordOperation::BitwiseAnd => literal(0, source),
-    };
-
-    let ops = strict_bin(
-        Strict::BitwiseXor,
-        None,
-        left.clone(),
-        right.clone(),
-        carrier,
-        source,
-    );
-    let af_raw = strict_bin(
-        Strict::BitwiseXor,
-        None,
-        ops,
-        result.clone(),
-        carrier,
-        source,
-    );
-    let af = masked_shift(af_raw, 16, 0);
-    let sf = masked_shift(result.clone(), sign, sign_index - 7);
-    let negated = strict_bin(
-        Strict::Subtract,
-        Some(Policy::Wrapping),
-        literal(0, source),
-        result.clone(),
-        carrier,
-        source,
-    );
-    let nonzero = strict_bin(
-        Strict::BitwiseOr,
-        None,
-        result.clone(),
-        negated,
-        carrier,
-        source,
-    );
-    let inverted = strict_bin(
-        Strict::BitwiseXor,
-        None,
-        nonzero,
-        literal(sign, source),
-        carrier,
-        source,
-    );
-    let zf = masked_shift(inverted, sign, sign_index - 6);
-
-    let upper = strict_bin(
-        Strict::ShiftRight,
-        None,
-        result.clone(),
-        literal(4, source),
-        carrier,
-        source,
-    );
-    let folded = strict_bin(
-        Strict::BitwiseXor,
-        None,
-        result.clone(),
-        upper,
-        carrier,
-        source,
-    );
-    let nibble = strict_bin(
-        Strict::BitwiseAnd,
-        None,
-        folded,
-        literal(15, source),
-        carrier,
-        source,
-    );
-    let parity_shifted = strict_bin(
-        Strict::ShiftRight,
-        None,
-        literal(0x9669, source),
-        nibble,
-        carrier,
-        source,
-    );
-    let parity = strict_bin(
-        Strict::BitwiseAnd,
-        None,
-        parity_shifted,
-        literal(1, source),
-        carrier,
-        source,
-    );
-    let pf = strict_bin(
-        Strict::ShiftLeft,
-        None,
-        parity,
-        literal(2, source),
-        carrier,
-        source,
-    );
-
-    let mut value = cf;
-    for bits in [pf, af, zf, sf, of] {
-        value = strict_bin(Strict::BitwiseOr, None, value, widen(bits), u64_ty, source);
-    }
-    out.push(Statement::Bind {
-        slot: fs.flags,
-        value,
-    });
-    // `0x8d5` is the x86_64 RFLAGS arithmetic status mask:
-    // CF (bit 0) | PF (bit 2) | AF (bit 4) | ZF (bit 6) | SF (bit 7) | OF (bit 11).
-    out.push(Statement::Bind {
-        slot: fs.flags_mask,
-        value: u64_literal(0x8d5, source),
-    });
 }
 
 fn emit_assignment(

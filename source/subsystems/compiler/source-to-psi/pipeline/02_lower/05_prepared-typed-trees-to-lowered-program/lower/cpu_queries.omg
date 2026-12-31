@@ -1,0 +1,34 @@
+// Contract queries and executable probes must identify the same variant.
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {compiler_foundation}/language-core/machine/cpu_features.omg as cpu;
+
+public machine resolve(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    arch: u8,
+    variant_symbol: u32
+) -> |cpu|::CpuFeatureResult
+    reaches none
+{
+    let variant_slot: u64 = (variant_symbol as u64) -| 1u64;
+    let name_id: u32 = match variant_symbol > 0u32 && variant_slot < resolved.symbol_kind.length && variant_slot < resolved.symbol_name.length
+            && |symbols|::symbol_kind_get(resolved, variant_slot) == |symbols|::KIND_VARIANT {
+        true -> |symbols|::symbol_name_get(resolved, variant_slot),
+        false -> 0u32
+    };
+    let name_slot: u64 = (name_id as u64) -| 1u64;
+    let missing: |cpu|::CpuFeatureResult = |cpu|::CpuFeatureResult { .. };
+    let result: |cpu|::CpuFeatureResult = match name_id != 0 && name_slot < resolved.names.count as u64 && name_slot < |symbols|::MAX_U32_AS_U64 {
+        false -> missing,
+        true -> {
+            let start: u64 = |symbols|::name_starts_get(@resolved.names, name_slot) as u64;
+            let length: u64 = |symbols|::name_lengths_get(@resolved.names, name_slot) as u64;
+            let end: u64 = start +| length;
+            let bytes: @[u8] = |symbols|::name_bytes_slice(@resolved.names);
+            match start <= end && end <= bytes.length {
+                true -> |cpu|::cpu_feature_from_source_case(arch, @bytes[start..end]),
+                false -> missing
+            }
+        }
+    };
+    result
+}

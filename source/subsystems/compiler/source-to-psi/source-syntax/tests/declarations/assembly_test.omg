@@ -1,3 +1,4 @@
+use {compiler_foundation}/language-core/machine/inline_assembly.omg as catalog;
 use {syntax_trees_text}/statements/assembly.omg;
 use {syntax_trees_text}/storage/relocation.omg as spans;
 use pipeline/00_ingest/00_source-files-to-tokens/lexer.omg;
@@ -109,6 +110,11 @@ public machine test_jump_targets_share_the_transition_page()
     check(|control_flow|::stmt_targets_get(@file.roots.tables.statements, 1) in |control_flow|::TransitionTargetNode::Value);
     check(expressions_of(|assembly|::asm_instructions_get(@file.roots.tables.statements.assembly, 2)).start.arena_index == 1);
     check(expressions_of(|assembly|::asm_instructions_get(@file.roots.tables.statements.assembly, 3)).start.arena_index == 2);
+    let jump: |assembly|::Instruction = |assembly|::asm_instructions_get(@file.roots.tables.statements.assembly, 2);
+    let conditional: |assembly|::Instruction = |assembly|::asm_instructions_get(@file.roots.tables.statements.assembly, 3);
+    check(jump.form.entry_kind == |catalog|::ASM_CATALOG_CONTRACT && jump.form.contract.shape == |catalog|::ASM_SHAPE_JUMP_STATE);
+    check(conditional.form.entry_kind == |catalog|::ASM_CATALOG_CONTRACT && conditional.form.contract.shape == |catalog|::ASM_SHAPE_JUMP_ZERO_FLAG);
+    check(conditional.form.contract.shape_payload == 1 && !|assembly|::walks_expressions(conditional, conditional.mnemonic.source_gen));
     |source_syntax|::parsed_text_release(move file);
 }
 

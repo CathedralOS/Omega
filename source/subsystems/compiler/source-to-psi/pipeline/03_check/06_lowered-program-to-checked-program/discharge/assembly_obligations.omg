@@ -1491,31 +1491,6 @@ public machine asm_collect_proven_cpu_bits_symbolic(
     let rows: @[|lp_val|::KnowledgeRow] = |dynamic_buffer|::as_slice::<|lp_val|::KnowledgeRow>(@tables.knowledge.rows);
     collect_cpu_bits_loop(tables, graph, architecture, rows, op_point, located, 0u64, 0u32)
 
-    machine feature_ordinal_to_mask(
-        target_arch: u8,
-        feature_ordinal: u32
-    ) -> u32
-        reaches none
-    {
-        let mask: u32 = match target_arch == |cpu_features|::CPU_ARCH_X86_64 {
-            true ->
-                match (feature_ordinal as u64) < |cpu_features|::X86_FEATURE_COUNT {
-                    true -> |cpu_features|::x86_feature_bit(feature_ordinal as u8),
-                    false -> 0u32
-                },
-            false ->
-                match target_arch == |cpu_features|::CPU_ARCH_AARCH64 {
-                    true ->
-                        match (feature_ordinal as u64) < |cpu_features|::AARCH64_FEATURE_COUNT {
-                            true -> |cpu_features|::aarch64_feature_bit(feature_ordinal as u8),
-                            false -> 0u32
-                        },
-                    false -> 0u32
-                }
-        };
-        mask
-    }
-
     machine collect_cpu_bits_loop(
         wave_tables: @|sym_tables|::WaveCheckTables,
         dom_graph: @|kis|::SymbolicGraphDom,
@@ -1546,7 +1521,7 @@ public machine asm_collect_proven_cpu_bits_symbolic(
                             true -> |kis|::graph_vector_control_write_between(dom_graph, row.available_from, target_located.block_slot, target_located.position),
                             false -> false
                         };
-                        let feature_bit: u32 = feature_ordinal_to_mask(target_arch, prop_lookup.node.a);
+                        let feature_bit: u32 = |cpu_features|::feature_evidence(target_arch, prop_lookup.node.a);
                         let effective_bit: u32 = invalidate_cpu_supports_after_vector_control_write(feature_bit, invalidated);
                         proven_bits | effective_bit
                     }

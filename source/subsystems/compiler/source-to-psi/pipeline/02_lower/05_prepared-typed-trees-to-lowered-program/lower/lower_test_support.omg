@@ -1,3 +1,4 @@
+use {syntax_trees_text}/statements/assembly.omg;
 // Shared test-fixture builders, allocation helpers, and lowering wrappers for
 // Stage 05 (`prepared_typed_trees_to_lowered_program`) tests.
 
@@ -1311,6 +1312,27 @@ public machine set_clause_fact(
     |resolved_syntax_side_table|::scalar_guarantee_owner_set(resolved, fact_slot, owner_symbol);
 }
 
+// These fixtures construct syntax rows directly. Finish their token
+// recognition before handing the frozen syntax page to lowering.
+machine identify_fixture_instructions(
+    page: @mutable |assembly|::Page,
+    text: @[u8],
+    remaining: u64
+)
+    reaches none
+    terminates by remaining
+{
+    match remaining > 0 {
+        true -> {
+            mutable item: |assembly|::Instruction = |assembly|::asm_instructions_get(page, remaining - 1);
+            item.form = |assembly|::identify(text, item);
+            |assembly|::asm_instructions_set(page, remaining - 1, item);
+            identify_fixture_instructions(page, text, remaining - 1)
+        },
+        false -> {}
+    };
+}
+
 public machine lower_machine_with_spellings(
     source_text: @[u8],
     spelling_text: @[u8],
@@ -1329,6 +1351,8 @@ public machine lower_machine_with_spellings(
 {
     |syntax_lowerer|::init_lowered_program(program);
     |spelling_fixtures|::prepare(@mutable tables.spellings, spelling_text);
+    let count: u64 = tables.statements.assembly.used.instructions as u64;
+    identify_fixture_instructions(@mutable tables.statements.assembly, spelling_text, count);
     |syntax_lowerer|::lower_machine(source_text, tables, resolved, typed, prepared, parameters, clauses, declaration, owner_symbol, program);
 }
 

@@ -947,6 +947,37 @@ public machine cpu_feature_tags(
     outcome
 }
 
+// Proof terms carry the same architecture and feature tags as OP_CPU_SUPPORTS.
+// Symbol ordinals and names of user declarations are never CPU evidence.
+public machine feature_key(
+    tags: CpuFeatureTags
+) -> u32
+    reaches none
+{
+    ((tags.architecture_tag as u32) << 16u32) | (tags.feature_tag as u32)
+}
+
+public machine feature_evidence(
+    architecture: u8,
+    key: u32
+) -> u32
+    reaches none
+{
+    let result: u32 = match key > 131071u32 || (key & 65535u32) > 255u32 {
+        true -> 0u32,
+        false -> {
+            let decoded: CpuFeatureResult = cpu_feature_from_tags((key >> 16u32) as u8, (key & 255u32) as u8);
+            match {
+                !decoded.found || decoded.value.architecture != architecture -> 0u32,
+                architecture == CPU_ARCH_X86_64 -> x86_feature_bit(decoded.value.feature),
+                architecture == CPU_ARCH_AARCH64 -> aarch64_feature_bit(decoded.value.feature),
+                _ -> 0u32
+            }
+        }
+    };
+    result
+}
+
 public machine cpu_feature_from_tags(
     architecture_tag: u8,
     feature_tag: u8

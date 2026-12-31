@@ -558,8 +558,7 @@ public machine compute_assembly_target(
                             false -> current_target,
                             true -> {
                                 let span: |relocation|::SyntaxSpan = instruction.mnemonic.source_span.span;
-                                let mnemonic_name: @[u8] = |strings|::spelling(@tables.spellings, span.start as u64, span.end as u64);
-                                let catalog: |inline_asm|::AsmCatalogEntry = |inline_asm|::asm_catalog_entry(mnemonic_name);
+                                let catalog: |inline_asm|::AsmCatalogEntry = instruction.form;
                                 match catalog.entry_kind != |inline_asm|::ASM_CATALOG_CONTRACT {
                                     true -> {
                                         |lowered_program|::record_refusal(

@@ -14,25 +14,6 @@ use lower/assembly/terms.omg;
 use {syntax_trees_text}/statements/control_flow.omg as flow;
 use read/bodies/assembly_operands.omg as operands;
 
-// Dotted branches have two identifiers on the syntax page. Consult the
-// instruction catalog for their target and polarity, just like bare jumps.
-public machine lookup(
-    tables: @|trees|::SyntaxTreeTables,
-    generation: u32,
-    instruction: |syntax|::Instruction
-) -> |catalog|::AsmCatalogEntry {
-    let word: @[u8] = |terms|::spelling(tables, generation, instruction.mnemonic);
-    let suffix: @[u8] = |terms|::spelling(tables, generation, instruction.condition);
-    let entry: |catalog|::AsmCatalogEntry = match {
-        instruction.condition.kind == |names|::IDENT_KIND_MISSING -> |catalog|::asm_catalog_entry(word),
-        !|symbols|::spelling_equals(word, "b") -> |catalog|::AsmCatalogEntry { .. },
-        |symbols|::spelling_equals(suffix, "eq") -> |catalog|::asm_catalog_entry("b.eq"),
-        |symbols|::spelling_equals(suffix, "ne") -> |catalog|::asm_catalog_entry("b.ne"),
-        _ -> |catalog|::AsmCatalogEntry { .. }
-    };
-    entry
-}
-
 machine operand(
     tables: @|trees|::SyntaxTreeTables,
     handles: |spans|::PageHandleSpan,
@@ -132,14 +113,16 @@ machine writes_control(
 }
 
 machine operation(
-    program: @|ir|::LoweredProgram,
+    program: @mutable |ir|::LoweredProgram,
     contract: |catalog|::AsmInstructionContract,
     target: u8,
     count: u32,
     first: u32,
     second: u32,
     third: u32
-) -> |plan|::Row {
+) -> |plan|::Row
+    reaches |memory|::OsPageMemory
+{
     let shape: u8 = contract.shape;
     let form: |catalog|::WordForm = |catalog|::word_form(contract);
     let three: bool8 = form.separate_destination;
@@ -168,8 +151,48 @@ machine operation(
             |plan|::Row::Invalid,
         !arithmetic_source(|plan|::read(@program.types.assembly, left), |plan|::read(@program.types.assembly, first), target) || !arithmetic_source(|plan|::read(@program.types.assembly, left), |plan|::read(@program.types.assembly, right), target) ->
             |plan|::Row::Invalid,
+        form.operation == |catalog|::ASM_WORD_PRODUCT_HIGH || form.operation == |catalog|::ASM_WORD_PRODUCT_SPLIT -> {
+            let high: |plan|::Row = |plan|::read(@program.types.assembly, first);
+            let other: |plan|::Row = |plan|::read(@program.types.assembly, second);
+            match high {
+                |plan|::Row::Register { view } if |plan|::read(@program.types.assembly, right) in |plan|::Row::Register ->
+                    match other {
+                        |plan|::Row::Register { view as operand } if target == |registers|::ASM_TARGET_X86_64 && |registers|::parent(view) != |registers|::parent(operand) -> {
+                            let implicit: u32 = |plan|::append(
+                                @mutable program.types.assembly,
+                                |plan|::Row::Register { view: |registers|::tag(3u64, view >= 128u32) }
+                            );
+                            match implicit != 0 {
+                                true -> |plan|::Row::Product { high: first, low: second, left: implicit, right: third },
+                                false -> |plan|::Row::Invalid
+                            }
+                        },
+                        |plan|::Row::Register { .. } if target == |registers|::ASM_TARGET_AARCH64 && view >= 128u32 ->
+                            |plan|::Row::Product { high: first, low: 0, left: second, right: third },
+                        _ -> |plan|::Row::Invalid
+                    },
+                _ -> |plan|::Row::Invalid
+            }
+        },
+        form.operation == |catalog|::ASM_WORD_ADD_CARRY || form.operation == |catalog|::ASM_WORD_ADD_OVERFLOW -> {
+            let chain: u64 = match form.operation == |catalog|::ASM_WORD_ADD_CARRY {
+                true -> 1u64,
+                false -> 2048u64
+            };
+            match |plan|::read(@program.types.assembly, right) in |plan|::Row::Register {
+                true -> |plan|::Row::Calculate {
+                        chain: chain,
+                        kind: |plan|::Arithmetic::Add,
+                        destination: first,
+                        left: left,
+                        right: right
+                    },
+                false -> |plan|::Row::Invalid
+            }
+        },
         form.operation == |catalog|::ASM_WORD_ADD && form.writes_destination ->
             |plan|::Row::Calculate {
+                chain: 0,
                 kind: |plan|::Arithmetic::Add,
                 destination: first,
                 left: left,
@@ -177,12 +200,15 @@ machine operation(
             },
         form.operation == |catalog|::ASM_WORD_SUBTRACT && form.writes_destination ->
             |plan|::Row::Calculate {
+                chain: 0,
                 kind: |plan|::Arithmetic::Subtract,
                 destination: first,
                 left: left,
                 right: right
             },
-        form.operation == |catalog|::ASM_WORD_SUBTRACT -> |plan|::Row::Calculate {
+        form.operation == |catalog|::ASM_WORD_SUBTRACT ->
+            |plan|::Row::Calculate {
+                chain: 0,
                 kind: |plan|::Arithmetic::Compare,
                 destination: 0,
                 left: left,
@@ -190,6 +216,7 @@ machine operation(
             },
         form.operation == |catalog|::ASM_WORD_BIT_AND && !form.writes_destination ->
             |plan|::Row::Calculate {
+                chain: 0,
                 kind: |plan|::Arithmetic::Test,
                 destination: 0,
                 left: left,
@@ -287,7 +314,7 @@ public machine lower(
         offset == instructions.count || index == 0 || index > tables.statements.assembly.instructions.length -> |plan|::Exit::Missing,
         _ -> {
             let item: |syntax|::Instruction = |syntax|::asm_instructions_get(@tables.statements.assembly, index - 1);
-            let entry: |catalog|::AsmCatalogEntry = lookup(tables, scope.generation, item);
+            let entry: |catalog|::AsmCatalogEntry = item.form;
             let contract: |catalog|::AsmInstructionContract = entry.contract;
             let last: bool8 = offset + 1u32 == instructions.count;
             match {

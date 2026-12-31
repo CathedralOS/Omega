@@ -31,6 +31,7 @@ use read/proofs/parameter_bounds/boolean_and_domains.omg as names;
 use read/storage/record_storage.omg;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {compiler_foundation}/language-core/intrinsics/sealed_intrinsics.omg as sealed;
+use lower/cpu_queries.omg;
 use {compiler_foundation}/language-core/machine/cpu_features.omg;
 // Stage 05 translation cliff: lowers frozen `SyntaxTreeTables` + Stage 02/03/04
 // additive side-tables into flat SSA/CFG `LoweredProgram` IR.
@@ -3024,50 +3025,15 @@ machine emit_cpu_supports(
         },
         false -> |resolved_syntax_side_table|::SYMBOL_NONE
     };
-    let variant_slot: u64 = (variant_symbol as u64) -| 1u64;
-    let name_id: u32 = match variant_symbol > 0u32 && variant_slot < resolved.symbol_kind.length && variant_slot < resolved.symbol_name.length
-            && |resolved_syntax_side_table|::symbol_kind_get(resolved, variant_slot) == |resolved_syntax_side_table|::KIND_VARIANT {
-        true -> |resolved_syntax_side_table|::symbol_name_get(resolved, variant_slot),
-        false -> 0u32
-    };
-    let name_slot: u64 = (name_id as u64) -| 1u64;
-    let outcome: u32 = match {
-        arguments.count != 1u32 || !|typed_syntax_side_table|::is_boolean_type(@typed.pool, result) || name_id == 0u32 || name_slot >= (resolved.names.count as u64) || name_slot >= |resolved_syntax_side_table|::MAX_U32_AS_U64 -> {
+    let feature: |cpu_features|::CpuFeatureResult = |cpu_queries|::resolve(resolved, arch, variant_symbol);
+    let outcome: u32 = match arguments.count == 1 && |typed_syntax_side_table|::is_boolean_type(@typed.pool, result) && feature.found {
+        false -> {
             |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, start, end, variant_symbol);
             |lowered_program|::VALUE_NONE
         },
-        _ -> {
-            let name_start: u64 = |resolved_syntax_side_table|::name_starts_get(@resolved.names, name_slot) as u64;
-            let name_length: u64 = |resolved_syntax_side_table|::name_lengths_get(@resolved.names, name_slot) as u64;
-            let name_end: u64 = name_start +| name_length;
-            match name_start <= name_end && name_end <= resolved.names.bytes.length {
-                false -> {
-                    |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, start, end, variant_symbol);
-                    |lowered_program|::VALUE_NONE
-                },
-                true -> {
-                    let name_bytes: @[u8] = |resolved_syntax_side_table|::name_bytes_slice(@resolved.names);
-                    let lookup: |cpu_features|::CpuFeatureResult = |cpu_features|::cpu_feature_from_source_case(arch, @name_bytes[name_start..name_end]);
-                    match lookup.found {
-                        false -> {
-                            |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, start, end, variant_symbol);
-                            |lowered_program|::VALUE_NONE
-                        },
-                        true -> {
-                            let tags: |cpu_features|::CpuFeatureTags = |cpu_features|::cpu_feature_tags(lookup.value);
-                            |lowered_program|::append_inst(
-                                program,
-                                block,
-                                |lowered_program|::OP_CPU_SUPPORTS,
-                                result,
-                                tags.architecture_tag as u32,
-                                tags.feature_tag as u32,
-                                0u64
-                            )
-                        }
-                    }
-                }
-            }
+        true -> {
+            let tags: |cpu_features|::CpuFeatureTags = |cpu_features|::cpu_feature_tags(feature.value);
+            |lowered_program|::append_inst(program, block, |lowered_program|::OP_CPU_SUPPORTS, result, tags.architecture_tag as u32, tags.feature_tag as u32, 0)
         }
     };
     outcome

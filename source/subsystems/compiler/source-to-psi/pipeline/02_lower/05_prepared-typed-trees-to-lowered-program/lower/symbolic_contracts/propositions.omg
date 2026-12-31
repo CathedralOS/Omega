@@ -9,6 +9,9 @@
 // recursion, strict fail-closed on invalid/unsupported forms.
 
 use {compiler_foundation}/declaration-identity/builtin.omg;
+use {compiler_foundation}/language-core/intrinsics/sealed_intrinsics.omg as sealed;
+use {compiler_foundation}/language-core/machine/cpu_features.omg as cpu;
+use lower/cpu_queries.omg;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
 use {compiler_foundation}/semantic-records/scalars/scalar_terms.omg as st;
@@ -3586,11 +3589,9 @@ public machine lower_proposition(
                                             || |sc|::identifier_matches_text(tables, call_expr.target, "old"));
                                         let is_implies: bool8 = call_expr.arguments.count == 2u32 && (|sc|::name_equals_text(resolved, callee_sym, "implies")
                                             || |sc|::identifier_matches_text(tables, call_expr.target, "implies"));
-                                        let is_cpu: bool8 = |sc|::name_equals_text(resolved, callee_sym, "cpu_supports") || |sc|::identifier_matches_text(
-                                            tables,
-                                            call_expr.target,
-                                            "cpu_supports"
-                                        );
+                                        let probe_intrinsic: |sealed|::SealedIntrinsicResult = |resolved_side|::installed_intrinsic(resolved, callee_sym);
+                                        let is_cpu: bool8 = probe_intrinsic.found && probe_intrinsic.intrinsic.tag == |sealed|::SI_COMPILER_PRIMITIVE
+                                            && probe_intrinsic.intrinsic.sub == |sealed|::CP_CPU_SUPPORTS;
                                         let is_mere: bool8 = call_expr.arguments.count == 1u32 && (|sc|::name_equals_text(resolved, callee_sym, "is_mere")
                                             || |sc|::identifier_matches_text(tables, call_expr.target, "is_mere"));
                                         let is_squash: bool8 = call_expr.arguments.count == 1u32 && (|sc|::name_equals_text(resolved, callee_sym, "squash")
@@ -3738,14 +3739,38 @@ public machine lower_proposition(
                                                 }
                                             },
                                             is_cpu -> {
-                                                let feature_id: u32 = match callee_sym != 0u32 {
-                                                    true -> callee_sym,
-                                                    false -> ((slot +| 1u64) & 4294967295u64) as u32
+                                                let argument_start: u64 = call_expr.arguments.start.arena_index as u64;
+                                                let feature_variant: u32 = match call_expr.arguments.count == 1 && argument_start > 0 && argument_start <= tables.expressions.expression_handles.length {
+                                                    true -> {
+                                                        let feature_handle: |reloc|::PageHandle = |exprs|::expr_expression_handles_get(
+                                                            @tables.expressions,
+                                                            argument_start - 1
+                                                        );
+                                                        match feature_handle.arena_index != 0 && feature_handle.generation == item.expr_handle.generation {
+                                                            true -> |sc|::expr_symbol_at(resolved, (feature_handle.arena_index as u64) - 1),
+                                                            false -> 0u32
+                                                        }
+                                                    },
+                                                    false -> 0u32
                                                 };
-                                                let pid: u32 = |sa|::symbolic_arena_intern_cpu_supports(arena, feature_id);
-                                                match pid == |sa|::SYMBOLIC_NONE || !|dynamic_buffer|::push_in_place::<u32>(eval_stack, pid) {
-                                                    true -> prop_err(|sc|::SYM_LOWER_ERR_CAPACITY),
-                                                    false ->
+                                                let cpu_case: |cpu|::CpuFeatureResult = |cpu_queries|::resolve(
+                                                    resolved,
+                                                    probe_intrinsic.intrinsic.aux,
+                                                    feature_variant
+                                                );
+                                                let pid: u32 = match cpu_case.found {
+                                                    true ->
+                                                        |sa|::symbolic_arena_intern_cpu_supports(
+                                                            arena,
+                                                            |cpu|::feature_key(|cpu|::cpu_feature_tags(cpu_case.value))
+                                                        ),
+                                                    false -> |sa|::SYMBOLIC_NONE
+                                                };
+                                                match {
+                                                    !cpu_case.found -> prop_err(|sc|::SYM_LOWER_ERR_UNSUPPORTED_EXPR),
+                                                    pid == |sa|::SYMBOLIC_NONE || !|dynamic_buffer|::push_in_place::<u32>(eval_stack, pid) ->
+                                                        prop_err(|sc|::SYM_LOWER_ERR_CAPACITY),
+                                                    _ ->
                                                         run_prop_worklist(
                                                             decoded,
                                                             tables,

@@ -9,7 +9,7 @@ use {compiler_foundation}/language-core/machine/inline_assembly.omg as catalog;
 use {compiler_foundation}/language-core/machine/register_operations.omg as operations;
 use lower/authored_assembly_lower.omg as hardware;
 
-machine word(
+public machine word(
     program: @mutable |ir|::LoweredProgram,
     block: u32,
     carrier: u32,
@@ -19,14 +19,14 @@ machine word(
 ) -> u32
     reaches |memory|::OsPageMemory
 {
-    let policy: u64 = match operation == |ir|::OP_SUB || operation == |ir|::OP_ADD {
+    let policy: u64 = match operation == |ir|::OP_SUB || operation == |ir|::OP_ADD || operation == |ir|::OP_MUL {
         true -> 1u64,
         false -> 0u64
     };
     |ir|::append_inst(program, block, operation, carrier, left, right, policy)
 }
 
-machine constant(
+public machine constant(
     program: @mutable |ir|::LoweredProgram,
     block: u32,
     carrier: u32,
@@ -60,9 +60,15 @@ public machine restore(
 ) -> bool8
     reaches |memory|::OsPageMemory
 {
-    let mask: u32 = constant(program, block, |types|::TYPE_U64, |catalog|::X86_FLAGS_ARITHMETIC_MASK);
-    let status: u32 = word(program, block, |types|::TYPE_U64, |ir|::OP_BIT_AND, image, mask);
-    write(program, block, frame, status, |catalog|::X86_FLAGS_ARITHMETIC_MASK)
+    let ok: bool8 = match frame.flags_image == 0 {
+        true -> true,
+        false -> {
+            let mask: u32 = constant(program, block, |types|::TYPE_U64, |catalog|::X86_FLAGS_ARITHMETIC_MASK);
+            let status: u32 = word(program, block, |types|::TYPE_U64, |ir|::OP_BIT_AND, image, mask);
+            write(program, block, frame, status, |catalog|::X86_FLAGS_ARITHMETIC_MASK)
+        }
+    };
+    ok && load_bit(program, block, frame.carry_local, image, 0) && load_bit(program, block, frame.overflow_local, image, 11)
 }
 
 public machine clear(
@@ -232,12 +238,161 @@ machine image(
     }
 }
 
+machine save(
+    program: @mutable |ir|::LoweredProgram,
+    block: u32,
+    local: u32,
+    value: u32
+) -> bool8
+    reaches |memory|::OsPageMemory
+{
+    local != 0 && value != 0 && |ir|::append_inst(program, block, |ir|::OP_STORE_LOCAL, |types|::TYPE_UNIT, local, value, 0) != 0
+}
+
+machine load_bit(
+    program: @mutable |ir|::LoweredProgram,
+    block: u32,
+    local: u32,
+    image: u32,
+    offset: u64
+) -> bool8
+    reaches |memory|::OsPageMemory
+{
+    let ok: bool8 = match local == 0 {
+        true -> true,
+        false -> {
+            let shift: u32 = constant(program, block, |types|::TYPE_U64, offset);
+            let shifted: u32 = word(program, block, |types|::TYPE_U64, |ir|::OP_SHR, image, shift);
+            let one: u32 = constant(program, block, |types|::TYPE_U64, 1);
+            let bit: u32 = word(program, block, |types|::TYPE_U64, |ir|::OP_BIT_AND, shifted, one);
+            save(program, block, local, bit)
+        }
+    };
+    ok
+}
+
+public machine accumulate(
+    program: @mutable |ir|::LoweredProgram,
+    block: u32,
+    carrier: u32,
+    frame: @|hardware|::AsmRegisterState,
+    chain: u64,
+    partial: u32
+) -> u32
+    reaches |memory|::OsPageMemory
+{
+    let local: u32 = match chain {
+        1u64 -> frame.carry_local,
+        2048u64 -> frame.overflow_local,
+        _ -> 0u32
+    };
+    let result: u32 = match {
+        chain == 0 -> partial,
+        local == 0 -> 0u32,
+        _ -> {
+            let raw: u32 = |ir|::append_inst(program, block, |ir|::OP_LOAD_LOCAL, |types|::TYPE_U64, local, 0, 0);
+            let one: u32 = constant(program, block, |types|::TYPE_U64, 1);
+            let bit: u32 = word(program, block, |types|::TYPE_U64, |ir|::OP_BIT_AND, raw, one);
+            let input: u32 = match carrier == |types|::TYPE_U64 {
+                true -> bit,
+                false -> |ir|::append_inst(program, block, |ir|::OP_CAST, carrier, bit, 0, 0)
+            };
+            word(program, block, carrier, |ir|::OP_ADD, partial, input)
+        }
+    };
+    result
+}
+
+// ADOX writes unsigned carry to OF. Preserve ZF and the other chain.
+machine overlay(
+    program: @mutable |ir|::LoweredProgram,
+    block: u32,
+    frame: @|hardware|::AsmRegisterState,
+    chain: u64,
+    bit: u32
+) -> bool8
+    reaches |memory|::OsPageMemory
+{
+    let full: u32 = |types|::TYPE_U64;
+    let previous: u32 = |ir|::append_inst(program, block, |ir|::OP_LOAD_LOCAL, full, frame.flags_image, 0, 0);
+    let original: u32 = |ir|::append_inst(program, block, |ir|::OP_LOAD_LOCAL, full, frame.flags_mask, 0, 0);
+    let mask: u32 = constant(program, block, full, chain);
+    let inverse: u32 = constant(program, block, full, ~chain);
+    let keep: u32 = word(program, block, full, |ir|::OP_BIT_AND, previous, inverse);
+    let placed: u32 = word(program, block, full, |ir|::OP_MUL, bit, mask);
+    let updated: u32 = word(program, block, full, |ir|::OP_BIT_OR, keep, placed);
+    let defined: u32 = word(program, block, full, |ir|::OP_BIT_OR, original, mask);
+    save(program, block, frame.flags_image, updated) && save(program, block, frame.flags_mask, defined)
+}
+
+machine publish_chains(
+    program: @mutable |ir|::LoweredProgram,
+    block: u32,
+    carrier: u32,
+    frame: @|hardware|::AsmRegisterState,
+    kind: |plan|::Arithmetic,
+    chain: u64,
+    left: u32,
+    right: u32,
+    result: u32
+) -> bool8
+    reaches |memory|::OsPageMemory
+{
+    let split: bool8 = frame.target == |ir|::ASM_WIRE_TARGET_X86_64 && chain != 0;
+    let operands: u32 = word(program, block, carrier, |ir|::OP_BIT_XOR, left, right);
+    let raw: u32 = carry(program, block, carrier, kind, left, right, result, operands);
+    let status: u32 = match frame.target != |ir|::ASM_WIRE_TARGET_X86_64 && ((kind in |plan|::Arithmetic::Subtract) || (kind in |plan|::Arithmetic::Compare)) {
+        true -> {
+            let one: u32 = constant(program, block, carrier, 1);
+            word(program, block, carrier, |ir|::OP_BIT_XOR, raw, one)
+        },
+        false -> raw
+    };
+    let bit: u32 = match carrier == |types|::TYPE_U64 {
+        true -> status,
+        false -> |ir|::append_inst(program, block, |ir|::OP_CAST, |types|::TYPE_U64, status, 0, 0)
+    };
+    let valid: bool8 = match {
+        split -> {
+            let local: u32 = match chain == 1 {
+                true -> frame.carry_local,
+                false -> frame.overflow_local
+            };
+            save(program, block, local, bit) && (frame.flags_image == 0 || overlay(program, block, frame, chain, bit))
+        },
+        frame.carry_local != 0 && !save(program, block, frame.carry_local, bit) -> false,
+        frame.overflow_local == 0 -> true,
+        _ -> {
+            let changed: u32 = word(program, block, carrier, |ir|::OP_BIT_XOR, left, result);
+            let other: u32 = match kind {
+                |plan|::Arithmetic::Add -> word(program, block, carrier, |ir|::OP_BIT_XOR, right, result),
+                |plan|::Arithmetic::Test -> constant(program, block, carrier, 0),
+                |plan|::Arithmetic::Compare -> operands,
+                |plan|::Arithmetic::Subtract -> operands
+            };
+            let both: u32 = word(program, block, carrier, |ir|::OP_BIT_AND, changed, other);
+            let wide: bool8 = carrier == |types|::TYPE_U64;
+            let widened: u32 = match wide {
+                true -> both,
+                false -> |ir|::append_inst(program, block, |ir|::OP_CAST, |types|::TYPE_U64, both, 0, 0)
+            };
+            let offset: u64 = match wide {
+                true -> 63u64,
+                false -> 31u64
+            };
+            load_bit(program, block, frame.overflow_local, widened, offset)
+        }
+    };
+    valid
+}
+
 public machine produce(
     program: @mutable |ir|::LoweredProgram,
     block: u32,
     carrier: u32,
     frame: @mutable |hardware|::AsmRegisterState,
     kind: |plan|::Arithmetic,
+    chain: u64,
     left: u32,
     right: u32,
     result: u32
@@ -245,11 +400,18 @@ public machine produce(
     reaches |memory|::OsPageMemory
 {
     let zero: u32 = constant(program, block, carrier, 0);
-    let condition: u32 = |ir|::append_inst(program, block, |ir|::OP_EQ, |types|::TYPE_BOOL, result, zero, 0);
-    let stored: u32 = |ir|::append_inst(program, block, |ir|::OP_STORE_LOCAL, |types|::TYPE_UNIT, frame.zf_local, condition, 0);
-    frame.zf_initialized = true;
+    let ready: bool8 = (frame.carry_local == 0 && frame.overflow_local == 0) || publish_chains(program, block, carrier, frame, kind, chain, left, right, result);
+    let split: bool8 = chain != 0 && frame.target == |ir|::ASM_WIRE_TARGET_X86_64;
+    let condition: u32 = match split {
+        true -> 0u32,
+        false -> |ir|::append_inst(program, block, |ir|::OP_EQ, |types|::TYPE_BOOL, result, zero, 0)
+    };
+    let stored: bool8 = split || save(program, block, frame.zf_local, condition);
+    frame.zf_initialized = frame.zf_initialized || !split;
     let ok: bool8 = match {
-        frame.zf_local == 0 || condition == 0 || stored == 0 -> false,
+        !ready || !stored -> false,
+        split -> true,
+        frame.zf_local == 0 || condition == 0 -> false,
         frame.flags_image == 0 -> true,
         kind in |plan|::Arithmetic::Test -> false,
         _ -> {

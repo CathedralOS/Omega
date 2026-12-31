@@ -37,7 +37,8 @@ public data Row [copy] {
 
     case Initialize(destination: u32, source: u32);
     case Move(destination: u32, source: u32);
-    case Calculate(kind: Arithmetic, destination: u32, left: u32, right: u32);
+    case Product(high: u32, low: u32, left: u32, right: u32);
+    case Calculate(kind: Arithmetic, chain: u64, destination: u32, left: u32, right: u32);
     case Fence(kind: u8);
     case Nop;
     case ControlWrite(source: u32, register: u8);
