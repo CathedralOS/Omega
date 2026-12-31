@@ -106,6 +106,82 @@ fn type_contains_secret(
     result
 }
 
+fn contains_public_data(
+    module: &TerminalModule,
+    types: &StructuralTypeIndex<'_>,
+    type_id: StructuralTypeId,
+) -> bool {
+    let mut visiting = Vec::new();
+    type_contains_public_data(module, types, &mut visiting, type_id)
+}
+
+fn type_contains_public_data(
+    module: &TerminalModule,
+    types: &StructuralTypeIndex<'_>,
+    visiting: &mut Vec<StructuralTypeId>,
+    type_id: StructuralTypeId,
+) -> bool {
+    if visiting.contains(&type_id) {
+        return false;
+    }
+    visiting.push(type_id);
+    let result = if let Some(decl) = types.find(type_id) {
+        let field_has_public =
+            |field: &terminal_psi::StructuralFieldDeclaration,
+             visiting: &mut Vec<StructuralTypeId>| {
+                if field.relevance.is_erased() {
+                    return false;
+                }
+                match field.field_type.as_structural() {
+                    Some(nested) => type_contains_public_data(module, types, visiting, nested),
+                    None => field_secrecy(module, field.id).is_public(),
+                }
+            };
+        match &decl.shape {
+            StructuralTypeShape::PrimitiveScalar(_) => {
+                primitive_secrecy(module, type_id).is_public()
+            }
+            StructuralTypeShape::Reference { referent, .. }
+            | StructuralTypeShape::ElementView {
+                element: referent, ..
+            }
+            | StructuralTypeShape::FixedArray {
+                element: referent, ..
+            } => type_contains_public_data(module, types, visiting, *referent),
+            StructuralTypeShape::Record { fields, .. } => {
+                fields.iter().any(|field| field_has_public(field, visiting))
+            }
+            StructuralTypeShape::Sum { cases } => {
+                cases.len() > 1
+                    || cases.iter().any(|case| {
+                        case.fields
+                            .iter()
+                            .any(|field| field_has_public(field, visiting))
+                    })
+            }
+            StructuralTypeShape::Mixed { fields, cases }
+            | StructuralTypeShape::TargetSum { fields, cases, .. } => {
+                cases.len() > 1
+                    || fields.iter().any(|field| field_has_public(field, visiting))
+                    || cases.iter().any(|case| {
+                        case.fields
+                            .iter()
+                            .any(|field| field_has_public(field, visiting))
+                    })
+            }
+            StructuralTypeShape::Opaque
+            | StructuralTypeShape::BorrowingOpaque { .. }
+            | StructuralTypeShape::ByteSequence(_)
+            | StructuralTypeShape::AtomicCell(_)
+            | StructuralTypeShape::TypeParameter => true,
+        }
+    } else {
+        true
+    };
+    visiting.pop();
+    result
+}
+
 fn contains_secret(
     module: &TerminalModule,
     types: &StructuralTypeIndex<'_>,
@@ -395,8 +471,21 @@ fn validate_machine(
                     }
                 }
 
-                // Explicit release: secret input -> matching public result (input remains secret elsewhere).
-                OperationKind::ScalarDeclassify { value, .. } => {
+                // Explicit release: secret input -> matching public result (input remains secret elsewhere),
+                // authenticated against the canonical Core `Declassification` boundary service.
+                OperationKind::ScalarDeclassify { value, service } => {
+                    let Some(service_id) = service else {
+                        return Err(violate_op(
+                            op_id,
+                            "declassify requires the canonical Core Declassification service",
+                        ));
+                    };
+                    if !module.is_core_declassification_service(*service_id) {
+                        return Err(violate_op(
+                            op_id,
+                            "declassify service does not match Core `{omega}/language/core/secret.omg::Declassification`",
+                        ));
+                    }
                     let Some(res) = op.result.scalar() else {
                         return Err(violate_op(op_id, "declassify requires scalar result"));
                     };
@@ -1261,7 +1350,35 @@ fn validate_machine(
                     for arg in structural_arguments {
                         check_public_indices(op_id, &arg.path)?;
                     }
-                    let _ = arguments;
+                    if let Some(callee_decl) = values.get(callee)
+                        && let semantic_vocabulary::ScalarType::Callable(contract_id) =
+                            callee_decl.scalar_type
+                        && let Some(contract) = module.execution.callables.contract(contract_id)
+                    {
+                        if arguments.len() != contract.scalar_parameters.len() {
+                            return Err(violate_op(
+                                op_id,
+                                "indirect call scalar argument count does not match callable contract",
+                            ));
+                        }
+                        for (&actual, formal) in arguments.iter().zip(&contract.scalar_parameters) {
+                            if secrecy_of(actual) != formal.secrecy {
+                                return Err(violate_op(
+                                    op_id,
+                                    "indirect call scalar argument secrecy does not match callable contract",
+                                ));
+                            }
+                        }
+                        if let (Some(actual), terminal_psi::BoundaryMachineResult::Scalar(formal)) =
+                            (op.result.scalar(), &contract.result)
+                            && actual.secrecy != formal.secrecy
+                        {
+                            return Err(violate_op(
+                                op_id,
+                                "indirect call scalar result secrecy does not match callable contract",
+                            ));
+                        }
+                    }
                 }
                 OperationKind::BoundaryCall {
                     boundary,
@@ -1269,35 +1386,128 @@ fn validate_machine(
                     structural_arguments,
                     ..
                 } => {
-                    for &arg in arguments {
-                        check_public_value(
-                            op_id,
-                            arg,
-                            "foreign or boundary call requires an admitted secrecy contract",
-                        )?;
-                    }
                     for arg in structural_arguments {
                         check_public_indices(op_id, &arg.path)?;
+                    }
+                    let Some(decl) = module.boundary_machine(*boundary) else {
+                        return Err(violate_op(
+                            op_id,
+                            "boundary call targets an absent declaration",
+                        ));
+                    };
+                    if arguments.len() != decl.scalar_parameters.len() {
+                        return Err(violate_op(
+                            op_id,
+                            "boundary call scalar argument count does not match declaration",
+                        ));
+                    }
+                    let mut touches_secret = !decl.scalar_secret_parameters.is_empty();
+                    for (index, &arg) in arguments.iter().enumerate() {
+                        let actual_secrecy = secrecy_of(arg);
+                        let expected_secrecy = decl.scalar_parameter_secrecy(index);
+                        if actual_secrecy != expected_secrecy {
+                            return Err(violate_op(
+                                op_id,
+                                "boundary call scalar argument secrecy does not match declared contract",
+                            ));
+                        }
+                        if actual_secrecy.is_secret() {
+                            touches_secret = true;
+                        }
+                    }
+                    for (arg, formal) in
+                        structural_arguments.iter().zip(&decl.structural_parameters)
+                    {
+                        let formal_secret =
+                            contains_secret(module, types, secret_cache, formal.structural_type);
+                        if formal_secret {
+                            touches_secret = true;
+                        }
                         if let Some(&root_ty) = place_types.get(&arg.place)
                             && let Some(arg_ty) =
                                 resolved_structural_type(types, root_ty, &arg.path)
-                            && contains_secret(module, types, secret_cache, arg_ty)
                         {
-                            return Err(violate_op(
-                                op_id,
-                                "foreign or boundary call cannot receive secret storage without an admitted contract",
-                            ));
+                            let actual_secret =
+                                contains_secret(module, types, secret_cache, arg_ty);
+                            if actual_secret != formal_secret {
+                                return Err(violate_op(
+                                    op_id,
+                                    "boundary call structural argument secrecy does not match declared contract",
+                                ));
+                            }
                         }
                     }
-                    if let Some(decl) = module.boundary_machine(*boundary)
-                        && let (Some(actual), terminal_psi::BoundaryMachineResult::Scalar(formal)) =
-                            (op.result.scalar(), &decl.result)
-                        && actual.secrecy != formal.secrecy
-                    {
-                        return Err(violate_op(
-                            op_id,
-                            "boundary call scalar result secrecy does not match declaration",
-                        ));
+                    match (op.result.scalar(), &decl.result) {
+                        (Some(actual), terminal_psi::BoundaryMachineResult::Scalar(formal)) => {
+                            if actual.secrecy != formal.secrecy {
+                                return Err(violate_op(
+                                    op_id,
+                                    "boundary call scalar result secrecy does not match declaration",
+                                ));
+                            }
+                            if formal.secrecy.is_secret() {
+                                touches_secret = true;
+                            }
+                        }
+                        (None, terminal_psi::BoundaryMachineResult::Structural(formal))
+                            if contains_secret(
+                                module,
+                                types,
+                                secret_cache,
+                                formal.structural_type,
+                            ) =>
+                        {
+                            touches_secret = true;
+                        }
+                        (None, terminal_psi::BoundaryMachineResult::Structural(_))
+                        | (None, terminal_psi::BoundaryMachineResult::Unit)
+                        | (Some(_), terminal_psi::BoundaryMachineResult::Structural(_))
+                        | (Some(_), terminal_psi::BoundaryMachineResult::Unit)
+                        | (None, terminal_psi::BoundaryMachineResult::Scalar(_)) => {}
+                    }
+                    if touches_secret {
+                        if decl.declaration.is_none() {
+                            return Err(violate_op(
+                                op_id,
+                                "opaque boundary call with secret data requires an admitted secrecy contract",
+                            ));
+                        }
+                        let has_secret_input = !decl.scalar_secret_parameters.is_empty()
+                            || decl.structural_parameters.iter().any(|formal| {
+                                contains_secret(module, types, secret_cache, formal.structural_type)
+                            });
+                        let has_public_output = match &decl.result {
+                            terminal_psi::BoundaryMachineResult::Unit => false,
+                            terminal_psi::BoundaryMachineResult::Scalar(formal) => {
+                                formal.secrecy.is_public()
+                            }
+                            terminal_psi::BoundaryMachineResult::Structural(formal) => {
+                                contains_public_data(module, types, formal.structural_type)
+                            }
+                        };
+                        let has_public_mutable_write =
+                            decl.structural_parameters.iter().any(|formal| {
+                                formal.access == StructuralAccess::MutableBorrow
+                                    && contains_public_data(module, types, formal.structural_type)
+                            });
+                        if has_secret_input && (has_public_output || has_public_mutable_write) {
+                            let ceiling_has_declassification = decl
+                                .published_service_ceiling
+                                .iter()
+                                .any(|&sid| module.is_core_declassification_service(sid));
+                            let fixed_has_declassification = decl
+                                .service_reach_is_installation_bound
+                                || decl
+                                    .fixed_service_reach
+                                    .iter()
+                                    .any(|&sid| module.is_core_declassification_service(sid));
+                            if !ceiling_has_declassification || !fixed_has_declassification {
+                                return Err(violate_op(
+                                    op_id,
+                                    "opaque boundary with secret input and public output or mutable write requires explicit Declassification reach",
+                                ));
+                            }
+                        }
                     }
                 }
             }

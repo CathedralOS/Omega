@@ -1092,7 +1092,7 @@ impl<'a> Lowering<'a> {
             | ExpressionKind::ShortCircuit { .. }
             | ExpressionKind::ScalarSelect { .. }
             | ExpressionKind::ScalarClassify(_)
-            | ExpressionKind::ScalarDeclassify(_) => {
+            | ExpressionKind::ScalarDeclassify { .. } => {
                 Err(self.internal("a scalar operation has a record type"))
             }
             ExpressionKind::ReclassifyStorage(operand) => {

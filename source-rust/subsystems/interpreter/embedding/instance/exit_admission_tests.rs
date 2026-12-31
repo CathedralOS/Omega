@@ -35,6 +35,7 @@ fn process_exit_rechecks_program_domain_and_requirement_before_work() {
             owner: terminal_psi::NominalDeclarationIdentity::new(identity),
             completion: BoundaryCompletion::External(kind),
             scalar_parameters: vec![status.scalar_type],
+            scalar_secret_parameters: Vec::new(),
             parameter_order: vec![BoundaryParameterKind::Scalar],
             ..crate::boundary::effects::boundary_predicates::tests::idle_boundary()
         });

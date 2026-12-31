@@ -953,7 +953,7 @@ impl BodyWalk<'_, '_> {
                 && self.expression(machine, when_false)?),
             ExpressionKind::OwnedTemporary { value: operand, .. }
             | ExpressionKind::ScalarClassify(operand)
-            | ExpressionKind::ScalarDeclassify(operand)
+            | ExpressionKind::ScalarDeclassify { value: operand, .. }
             | ExpressionKind::ReclassifyStorage(operand)
             | ExpressionKind::Not(operand)
             | ExpressionKind::BitwiseNot(operand)

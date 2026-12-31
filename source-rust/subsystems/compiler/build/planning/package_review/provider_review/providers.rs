@@ -2901,6 +2901,7 @@ mod numeric_and_intrinsic_projection_tests {
                 published_synchronous_entries: Vec::new(),
                 parameter_order: Vec::new(),
                 scalar_parameters: Vec::new(),
+                scalar_secret_parameters: Vec::new(),
                 structural_parameters: Vec::new(),
                 requires: Vec::new(),
                 normal_qualifications: Vec::new(),

@@ -24,7 +24,7 @@ pub(in crate::side_table_lowering) fn provider_contract(
             id: semantic_vocabulary::ValueId::new((index as u64) + 1).expect("nonzero value id"),
             scalar_type,
             qualifications: semantic_vocabulary::ScalarQualificationSetId::ZERO,
-            secrecy: semantic_vocabulary::ScalarSecrecy::Public,
+            secrecy: boundary.scalar_parameter_secrecy(index),
         })
         .collect();
     let result = match &boundary.result {
@@ -35,7 +35,7 @@ pub(in crate::side_table_lowering) fn provider_contract(
                     .expect("nonzero result value id"),
                 scalar_type: qualified_scalar.scalar_type,
                 qualifications: qualified_scalar.qualifications,
-                secrecy: semantic_vocabulary::ScalarSecrecy::Public,
+                secrecy: qualified_scalar.secrecy,
             })
         }
         terminal_psi::BoundaryMachineResult::Structural(structural) => {
@@ -568,6 +568,14 @@ pub(in crate::side_table_lowering) fn attach_provider_contracts(
                     .iter()
                     .map(|parameter| parameter.scalar_type)
                     .collect();
+                let scalar_secret_parameters: Vec<u32> = candidate_tm
+                    .parameters
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(index, parameter)| {
+                        parameter.secrecy.is_secret().then_some(index as u32)
+                    })
+                    .collect();
                 let result = match &candidate_tm.result {
                     terminal_psi::TerminalMachineResult::Unit => {
                         terminal_psi::BoundaryMachineResult::Unit
@@ -655,6 +663,7 @@ pub(in crate::side_table_lowering) fn attach_provider_contracts(
                         numeric_intrinsic: None,
                         parameter_order: candidate_tm.parameter_order.clone(),
                         scalar_parameters,
+                        scalar_secret_parameters,
                         structural_parameters: candidate_tm.structural_parameters.clone(),
                         requires: requires.collect(),
                         normal_qualifications: Vec::new(),

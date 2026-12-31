@@ -67,8 +67,9 @@ fn lower_with_secret(source: &str) -> Result<Elaboration, Vec<String>> {
         )
         .source_id;
 
+    let sources = Arc::new(files);
     let parsed = ParsedStageSources::parse(
-        Arc::new(files),
+        Arc::clone(&sources),
         vec![root, secret_id, indexing_id],
         vec![SourceScopedTopLevelBinding::file_import(
             root, secret_id, "secret",
@@ -126,7 +127,10 @@ fn lower_with_secret(source: &str) -> Result<Elaboration, Vec<String>> {
             prepared: &prepared,
             entry_specialization: None,
         },
-        SideTableLoweringRequest::default(),
+        SideTableLoweringRequest {
+            sources: Some(sources.as_ref()),
+            ..SideTableLoweringRequest::default()
+        },
     )
     .map_err(|refusal| vec![format!("{refusal:?}")])?;
     Ok(lowered.elaboration)

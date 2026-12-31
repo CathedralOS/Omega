@@ -611,6 +611,7 @@ fn native_geometry_admits_selected_opaque_by_value_and_rejects_drift() {
         attachment: None,
         parameter_order: vec![BoundaryParameterKind::Structural],
         scalar_parameters: Vec::new(),
+        scalar_secret_parameters: Vec::new(),
         crash_routes: Vec::new(),
         structural_parameters: vec![StructuralParameterDeclaration {
             place: PlaceId::new(1).unwrap(),
@@ -831,6 +832,7 @@ fn entry_table_provenance_admits_external_entries_and_rejects_unadmitted_routes(
                     structural_parameters.len()
                 ],
                 scalar_parameters: Vec::new(),
+                scalar_secret_parameters: Vec::new(),
                 crash_routes: Vec::new(),
                 structural_parameters,
                 result: BoundaryMachineResult::Unit,

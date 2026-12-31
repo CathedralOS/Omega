@@ -41,6 +41,23 @@ pub(crate) mod reference_outputs;
 
 type ReferenceOutputs = List<reference_outputs::ReferenceOutput>;
 
+struct RejectSecretParameters;
+
+impl Field<Vec<u32>> for RejectSecretParameters {
+    fn write(_writer: &mut Writer, value: &Vec<u32>) -> Result<(), CodecError> {
+        if !value.is_empty() {
+            return Err(CodecError::MalformedStructuralFoundation(
+                "boundary secret scalar parameter wire serialization is not yet supported",
+            ));
+        }
+        Ok(())
+    }
+
+    fn read(_reader: &mut Reader<'_>) -> Result<Vec<u32>, CodecError> {
+        Ok(Vec::new())
+    }
+}
+
 wire_record! {
     BoundaryMachine: BoundaryMachineDeclaration {
         id: Id,
@@ -55,6 +72,7 @@ wire_record! {
         attachment: OptionalId,
         parameter_order: List<ParameterKind>,
         scalar_parameters: List<Scalar>,
+        scalar_secret_parameters: RejectSecretParameters,
         crash_routes: CrashRoutes,
         structural_parameters: List<StructuralParameter>,
         result: CallResult,

@@ -159,7 +159,10 @@ pub enum ExpressionKind {
     /// Explicit scalar classification (`public as Secret<T>`).
     ScalarClassify(Arc<Expression>),
     /// Explicit scalar release (`|secret|::declassify`).
-    ScalarDeclassify(Arc<Expression>),
+    ScalarDeclassify {
+        value: Arc<Expression>,
+        service: semantic_vocabulary::ServiceId,
+    },
     /// Zero-copy public-to-secret reclassification of a shared slice or consumed owned array.
     ReclassifyStorage(Arc<Expression>),
     /// Operand indices follow source evaluation order.

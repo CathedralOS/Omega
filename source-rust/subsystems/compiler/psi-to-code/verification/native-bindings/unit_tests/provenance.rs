@@ -196,6 +196,7 @@ fn view_extent_table_provenance_admits_granted_suppliers_and_rejects_unrelated_e
                     structural_parameters.len()
                 ],
                 scalar_parameters: Vec::new(),
+                scalar_secret_parameters: Vec::new(),
                 crash_routes: Vec::new(),
                 structural_parameters,
                 result: BoundaryMachineResult::Unit,
@@ -1025,6 +1026,7 @@ fn access_view_wrapper_machine_provenance_and_field_resolution_checks() {
             attachment: None,
             parameter_order: vec![BoundaryParameterKind::Structural; structural_parameters.len()],
             scalar_parameters: Vec::new(),
+            scalar_secret_parameters: Vec::new(),
             crash_routes: Vec::new(),
             structural_parameters,
             result,
@@ -2193,6 +2195,7 @@ fn chained_function_field_table_provenance_admits_acyclic_chains_and_rejects_cyc
             attachment: None,
             parameter_order,
             scalar_parameters: Vec::new(),
+            scalar_secret_parameters: Vec::new(),
             crash_routes: Vec::new(),
             structural_parameters,
             result,

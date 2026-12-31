@@ -607,7 +607,10 @@ pub(in crate::side_table_lowering) fn core_marker_revision(
         | CoreVocabulary::PortIoService
         | CoreVocabulary::InterruptControlService
         | CoreVocabulary::InterruptEntryService
-        | CoreVocabulary::RootMemoryAccessService => file.core_revision_digest(),
+        | CoreVocabulary::RootMemoryAccessService
+        | CoreVocabulary::Secret(
+            language_core::core_vocabulary::SecretVocabulary::Declassification,
+        ) => file.core_revision_digest(),
         _ => None,
     }
 }

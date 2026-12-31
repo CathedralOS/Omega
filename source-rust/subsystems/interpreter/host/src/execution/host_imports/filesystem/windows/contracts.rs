@@ -869,6 +869,7 @@ fn windows_close_handle_distinguishes_native_and_guest_handles() {
             attachment: None,
             parameter_order: vec![BoundaryParameterKind::Scalar],
             scalar_parameters: vec![integer(Unsigned, 64)],
+            scalar_secret_parameters: Vec::new(),
             crash_routes: Vec::new(),
             structural_parameters: Vec::new(),
             result: BoundaryMachineResult::Scalar(integer(Signed, 32).into()),

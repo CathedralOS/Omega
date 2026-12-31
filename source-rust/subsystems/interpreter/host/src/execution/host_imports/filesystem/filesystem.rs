@@ -1204,6 +1204,7 @@ mod tests {
                     BoundaryParameterKind::Scalar,
                 ],
                 scalar_parameters: vec![integer(32), integer(64)],
+                scalar_secret_parameters: Vec::new(),
                 crash_routes: Vec::new(),
                 structural_parameters: vec![StructuralParameterDeclaration {
                     place: PlaceId::new(1).unwrap(),

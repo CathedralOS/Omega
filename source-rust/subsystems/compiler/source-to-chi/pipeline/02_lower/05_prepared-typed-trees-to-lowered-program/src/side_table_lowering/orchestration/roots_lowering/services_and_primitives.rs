@@ -83,7 +83,19 @@ pub(super) fn publish_services_and_primitives(
                 }),
         )
         .collect();
-    // An untaken readiness call can be the service's only use.
+    // An untaken readiness call or a rejected declassify under `reaches none`
+    // can be the service's only use; ensure its ServiceDeclaration is emitted.
+    required_services.extend(
+        elaboration
+            .module
+            .machines
+            .iter()
+            .flat_map(|machine| machine.operations())
+            .filter_map(|operation| match operation.kind {
+                terminal_psi::OperationKind::ScalarDeclassify { service, .. } => service,
+                _ => None,
+            }),
+    );
     required_services.extend(detached.build_selections.iter().filter_map(|selection| {
         if let terminal_check_tables::program::LoweredBuildSelection::Declaration {
             readiness_service,

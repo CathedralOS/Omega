@@ -1541,7 +1541,7 @@ macro_rules! call_walk {
                     | ExpressionKind::Cast(base)
                     | ExpressionKind::Requalify(base)
                     | ExpressionKind::ScalarClassify(base)
-                    | ExpressionKind::ScalarDeclassify(base)
+                    | ExpressionKind::ScalarDeclassify { value: base, .. }
                     | ExpressionKind::ReclassifyStorage(base)
                     | ExpressionKind::Establish { operand: base, .. }
                     | ExpressionKind::RequireValueIndices { operand: base, .. }
@@ -2747,7 +2747,7 @@ fn transferred_owners(
             | ExpressionKind::Requalify(_)
             | ExpressionKind::ScalarSelect { .. }
             | ExpressionKind::ScalarClassify(_)
-            | ExpressionKind::ScalarDeclassify(_)
+            | ExpressionKind::ScalarDeclassify { .. }
             | ExpressionKind::ReclassifyStorage(_)
             | ExpressionKind::Establish { .. }
             | ExpressionKind::RequireValueIndices { .. }
@@ -2928,7 +2928,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             | ExpressionKind::Requalify(_)
             | ExpressionKind::ScalarSelect { .. }
             | ExpressionKind::ScalarClassify(_)
-            | ExpressionKind::ScalarDeclassify(_)
+            | ExpressionKind::ScalarDeclassify { .. }
             | ExpressionKind::ReclassifyStorage(_)
             | ExpressionKind::Establish { .. }
             | ExpressionKind::RequireValueIndices { .. } => {

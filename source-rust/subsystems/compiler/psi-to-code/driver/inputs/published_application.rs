@@ -922,6 +922,7 @@ mod tests {
             unconditional_termination: true,
             attachment: None,
             scalar_parameters: Vec::new(),
+            scalar_secret_parameters: Vec::new(),
             structural_parameters: Vec::new(),
             parameter_order: Vec::new(),
             crash_routes: Vec::new(),

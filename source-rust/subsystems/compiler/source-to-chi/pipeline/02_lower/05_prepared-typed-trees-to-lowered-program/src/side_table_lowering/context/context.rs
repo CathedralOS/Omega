@@ -233,6 +233,7 @@ pub(super) enum IntrinsicService {
     MachineControl,
     PortIo,
     InterruptControl,
+    Declassification,
 }
 
 impl IntrinsicService {
@@ -241,6 +242,7 @@ impl IntrinsicService {
             Self::MachineControl => "MachineControl",
             Self::PortIo => "PortIo",
             Self::InterruptControl => "InterruptControl",
+            Self::Declassification => "Declassification",
         }
     }
 }

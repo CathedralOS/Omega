@@ -1452,7 +1452,7 @@ fn expression<'body>(value: &'body Expression, terminal: bool, sites: &mut BodyW
         | ExpressionKind::Cast(operand)
         | ExpressionKind::Requalify(operand)
         | ExpressionKind::ScalarClassify(operand)
-        | ExpressionKind::ScalarDeclassify(operand)
+        | ExpressionKind::ScalarDeclassify { value: operand, .. }
         | ExpressionKind::ReclassifyStorage(operand)
         | ExpressionKind::EstablishActivationClaim {
             committed: operand, ..

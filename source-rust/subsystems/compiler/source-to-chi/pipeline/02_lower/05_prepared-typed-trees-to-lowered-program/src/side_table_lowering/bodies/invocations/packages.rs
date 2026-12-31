@@ -1012,7 +1012,7 @@ impl BodyLowerer<'_, '_> {
                     | ExpressionKind::Requalify(..)
                     | ExpressionKind::ScalarSelect { .. }
                     | ExpressionKind::ScalarClassify(..)
-                    | ExpressionKind::ScalarDeclassify(..)
+                    | ExpressionKind::ScalarDeclassify { .. }
                     | ExpressionKind::ReclassifyStorage(..)
                     | ExpressionKind::Establish { .. }
                     | ExpressionKind::RequireValueIndices { .. }

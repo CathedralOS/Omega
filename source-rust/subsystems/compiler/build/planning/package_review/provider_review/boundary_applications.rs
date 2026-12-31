@@ -1382,6 +1382,7 @@ mod tests {
                 attachment: None,
                 parameter_order: Vec::new(),
                 scalar_parameters: Vec::new(),
+                scalar_secret_parameters: Vec::new(),
                 crash_routes: Vec::new(),
                 structural_parameters: Vec::new(),
                 result: BoundaryMachineResult::Unit,

@@ -749,6 +749,7 @@ mod syscall_argument_contract_tests {
                 BoundaryParameterKind::Structural,
             ],
             scalar_parameters: vec![u64_scalar],
+            scalar_secret_parameters: Vec::new(),
             crash_routes: Vec::new(),
             structural_parameters: vec![StructuralParameterDeclaration {
                 place,

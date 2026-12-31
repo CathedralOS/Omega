@@ -695,6 +695,7 @@ fn build_load_provider_artifact(
             BoundaryParameterKind::Structural,
         ],
         scalar_parameters: Vec::new(),
+        scalar_secret_parameters: Vec::new(),
         crash_routes,
         structural_parameters: vec![
             StructuralParameterDeclaration {

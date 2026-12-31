@@ -269,7 +269,8 @@ pub(super) fn op_tag_external_reach(tag: OpTag) -> OpExternalReachTag {
         | OpTag::ReadSegmentSelector
         | OpTag::GlobalDescriptorTable
         | OpTag::PortWrite
-        | OpTag::RegisterAccess => OpExternalReachTag::InstructionService,
+        | OpTag::RegisterAccess
+        | OpTag::ScalarDeclassify => OpExternalReachTag::InstructionService,
         OpTag::CpuSupports
         | OpTag::PackedIntegerUnary
         | OpTag::PackedIntegerBinary
@@ -379,8 +380,7 @@ pub(super) fn op_tag_external_reach(tag: OpTag) -> OpExternalReachTag {
         | OpTag::AtomicAccess
         | OpTag::AtomicFence
         | OpTag::ScalarSelect
-        | OpTag::ScalarClassify
-        | OpTag::ScalarDeclassify => OpExternalReachTag::Plain,
+        | OpTag::ScalarClassify => OpExternalReachTag::Plain,
     }
 }
 

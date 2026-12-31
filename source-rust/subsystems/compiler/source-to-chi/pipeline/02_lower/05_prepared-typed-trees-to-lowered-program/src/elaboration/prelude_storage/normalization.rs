@@ -539,6 +539,7 @@ impl NormalizedBoundaryMachine {
             attachment: s_att,
             parameter_order: s_po,
             scalar_parameters: s_sp,
+            scalar_secret_parameters: s_ssp,
             crash_routes: s_cr,
             structural_parameters: s_stp,
             result: s_res,
@@ -572,6 +573,7 @@ impl NormalizedBoundaryMachine {
             attachment: l_att,
             parameter_order: l_po,
             scalar_parameters: l_sp,
+            scalar_secret_parameters: l_ssp,
             crash_routes: l_cr,
             structural_parameters: l_stp,
             result: l_res,
@@ -602,6 +604,7 @@ impl NormalizedBoundaryMachine {
             || s_att != l_att
             || s_po != l_po
             || s_sp != l_sp
+            || s_ssp != l_ssp
             || s_cr != l_cr
             || s_stp != l_stp
             || s_res != l_res
