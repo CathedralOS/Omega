@@ -1873,7 +1873,8 @@ impl<'a> BackingGeometry<'a> {
         let mut path = Vec::with_capacity(steps.len());
         let mut last = Vec::with_capacity(steps.len());
         let modulus = required.required_base.modulus();
-        for step in steps {
+        let mut steps_iter = steps.into_iter();
+        while let Some(step) = steps_iter.next() {
             use terminal_psi::{ReferenceOriginProjection, StructuralPathSegment};
             match step {
                 ReferenceOriginProjection::Exact(segment) => {
@@ -1884,14 +1885,42 @@ impl<'a> BackingGeometry<'a> {
                     let array =
                         terminal_semantics::runtime_structural_path_tip(types.iter(), root, &path)
                             .ok_or("indexed backing has no array declaration")?;
-                    let terminal_psi::StructuralTypeShape::FixedArray { length, .. } = &array.shape
+                    let terminal_psi::StructuralTypeShape::FixedArray { element, length } =
+                        &array.shape
                     else {
                         return Err("indexed backing is not a fixed allocation");
                     };
-                    let end = length
-                        .literal()
-                        .and_then(|length| length.checked_sub(1))
-                        .ok_or("indexed backing has no possible elements")?;
+                    let Some(count) = length.literal() else {
+                        return Err("indexed backing has no possible elements");
+                    };
+                    if count == 0 {
+                        // A concrete zero-length fixed array has no runtime elements; any checked
+                        // element projection through it is unreachable (index < 0). Still verify
+                        // that the owning function was selected and the element schema along any
+                        // remaining projection steps matches the placed access requirement.
+                        let _ = self
+                            .selected
+                            .function(machine)
+                            .ok_or("allocation origin has no selected function")?;
+                        let tip = self.zero_length_element_tip(types, *element, steps_iter)?;
+                        let compatible = tip.id == required.schema
+                            || matches!(
+                                tip.shape,
+                                terminal_psi::StructuralTypeShape::PrimitiveScalar(scalar)
+                                    if required.whole_scalar() == Some(scalar)
+                                        && terminal_semantics::reference_storage_byte_width(scalar)
+                                            .map(u64::from)
+                                            == Some(required.source_byte_length)
+                            );
+                        return if compatible {
+                            Ok(())
+                        } else {
+                            Err(
+                                "actual backing does not meet the placed schema, extent or base congruence",
+                            )
+                        };
+                    }
+                    let end = count - 1;
                     path.push(StructuralPathSegment::FixedIndex(0));
                     last.push(StructuralPathSegment::FixedIndex(end));
                     if end > 0 && modulus > 1 {
@@ -1956,5 +1985,40 @@ impl<'a> BackingGeometry<'a> {
         } else {
             Err("actual backing does not meet the placed schema, extent or base congruence")
         }
+    }
+
+    fn zero_length_element_tip<'t>(
+        &self,
+        types: &'t [terminal_psi::StructuralTypeDeclaration],
+        element: semantic_vocabulary::StructuralTypeId,
+        remaining: impl Iterator<Item = terminal_psi::ReferenceOriginProjection>,
+    ) -> Result<&'t terminal_psi::StructuralTypeDeclaration, &'static str> {
+        let mut current = element;
+        for step in remaining {
+            match step {
+                terminal_psi::ReferenceOriginProjection::Exact(segment) => {
+                    current = terminal_semantics::runtime_structural_path_tip(
+                        types.iter(),
+                        current,
+                        &[segment],
+                    )
+                    .ok_or("allocation projection has no exact schema endpoint")?
+                    .id;
+                }
+                terminal_psi::ReferenceOriginProjection::Element => {
+                    let array =
+                        terminal_semantics::runtime_structural_path_tip(types.iter(), current, &[])
+                            .ok_or("indexed backing has no array declaration")?;
+                    let terminal_psi::StructuralTypeShape::FixedArray { element: inner, .. } =
+                        &array.shape
+                    else {
+                        return Err("indexed backing is not a fixed allocation");
+                    };
+                    current = *inner;
+                }
+            }
+        }
+        terminal_semantics::runtime_structural_path_tip(types.iter(), current, &[])
+            .ok_or("allocation projection has no exact schema endpoint")
     }
 }

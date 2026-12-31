@@ -335,6 +335,22 @@ fn placed_external_store_keeps_the_recast_scalar_home() {
 }
 
 #[test]
+fn placed_external_store_accepts_zero_length_array_slice_under_every_validator() {
+    let base = include_str!("../../../fixtures/access/placed/recast_scalar/main.omg");
+    let with_empty = base.replace(
+        "    wipe(@mutable buffer[2u64..2u64]);",
+        "    wipe(@mutable buffer[2u64..2u64]);\n    mutable empty: [u8; 0] = [];\n    wipe(@mutable empty[..]);",
+    );
+    assert_ne!(
+        with_empty, base,
+        "recast_scalar fixture missing expected empty-subslice call"
+    );
+    program::assert_silent_return(&with_empty);
+    let (output, report) = program::invoke(&with_empty, &["build", "--every-validator"]);
+    assert!(output.status.success(), "{report}");
+}
+
+#[test]
 fn placed_access_view_refuses_disallowed_operations() {
     let cases = [
         (
