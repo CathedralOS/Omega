@@ -3305,6 +3305,238 @@ machine unsigned_multiply_monotonicity_proves(
     outcome
 }
 
+data ExactRemainderParts [copy] {
+    found: bool8;
+    dividend: |facts|::Term;
+    divisor: |facts|::Term;
+    other: |facts|::Term;
+}
+
+machine extract_exact_remainder_term(
+    storage: @|arena|::SymbolicPropArena,
+    term: |facts|::Term
+) -> ExactRemainderParts {
+    let outcome: ExactRemainderParts = match term.domain == |facts|::SCALAR {
+        true -> {
+            let lk: |arena|::ScalarNodeLookup = |arena|::symbolic_arena_get_scalar(storage, term.handle);
+            match lk.found && lk.node.kind == |kinds|::SCALAR_KIND_EXACT_REMAINDER {
+                true ->
+                    ExactRemainderParts {
+                        found: true,
+                        dividend: |facts|::Term { domain: |facts|::SCALAR, handle: lk.node.a },
+                        divisor: |facts|::Term { domain: |facts|::SCALAR, handle: lk.node.b },
+                        ..
+                    },
+                false -> ExactRemainderParts { .. }
+            }
+        },
+        false -> {
+            let mlk: |arena|::MathNodeLookup = |arena|::symbolic_arena_get_math(storage, term.handle);
+            match {
+                mlk.found && mlk.node.kind == |kinds|::MATH_KIND_REMAINDER ->
+                    ExactRemainderParts {
+                        found: true,
+                        dividend: |facts|::Term { domain: |facts|::MATH, handle: mlk.node.a },
+                        divisor: |facts|::Term { domain: |facts|::MATH, handle: mlk.node.b },
+                        ..
+                    },
+                mlk.found && mlk.node.kind == |kinds|::MATH_KIND_EMBED -> {
+                    let slk: |arena|::ScalarNodeLookup = |arena|::symbolic_arena_get_scalar(storage, mlk.node.a);
+                    match slk.found && slk.node.kind == |kinds|::SCALAR_KIND_EXACT_REMAINDER {
+                        true ->
+                            ExactRemainderParts {
+                                found: true,
+                                dividend: |facts|::Term { domain: |facts|::SCALAR, handle: slk.node.a },
+                                divisor: |facts|::Term { domain: |facts|::SCALAR, handle: slk.node.b },
+                                ..
+                            },
+                        false -> ExactRemainderParts { .. }
+                    }
+                },
+                _ -> ExactRemainderParts { .. }
+            }
+        }
+    };
+    outcome
+}
+
+machine extract_exact_remainder_equality(
+    storage: @|arena|::SymbolicPropArena,
+    node: |arena|::PropositionNode,
+    domain: u8
+) -> ExactRemainderParts {
+    let outcome: ExactRemainderParts = match !equality_relation(node.kind) {
+        true -> ExactRemainderParts { .. },
+        false -> {
+            let left_term: |facts|::Term = |facts|::Term { domain: domain, handle: node.a };
+            let right_term: |facts|::Term = |facts|::Term { domain: domain, handle: node.b };
+            let left_rem: ExactRemainderParts = extract_exact_remainder_term(storage, left_term);
+            match left_rem.found {
+                true -> ExactRemainderParts {
+                        found: true,
+                        dividend: left_rem.dividend,
+                        divisor: left_rem.divisor,
+                        other: right_term
+                    },
+                false -> {
+                    let right_rem: ExactRemainderParts = extract_exact_remainder_term(storage, right_term);
+                    match right_rem.found {
+                        true -> ExactRemainderParts {
+                                found: true,
+                                dividend: right_rem.dividend,
+                                divisor: right_rem.divisor,
+                                other: left_term
+                            },
+                        false -> ExactRemainderParts { .. }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine forms_equal_in_graph(
+    cache: @mutable OrderScratch,
+    left: |affine|::Form,
+    right: |affine|::Form
+) -> bool8
+    reaches |vm|::OsPageMemory
+{
+    cache.prepared && left.valid && right.valid && |paths|::proves(@mutable cache.graph, @cache.forms, left, right, false) && |paths|::proves(
+        @mutable cache.graph,
+        @cache.forms,
+        right,
+        left,
+        false
+    )
+}
+
+machine form_coeffs_divisible_by(
+    coeffs: @[|affine|::Coefficient],
+    start: u64,
+    end_slot: u64,
+    divisor: i64,
+    cursor: u64
+) -> bool8
+    requires divisor != 0i64 && divisor != -1i64
+    requires start <= cursor && cursor <= end_slot && end_slot <= coeffs.length
+    terminates by end_slot - cursor
+{
+    let outcome: bool8 = match cursor == end_slot {
+        true -> true,
+        false ->
+            match (coeffs[cursor].amount % divisor) == 0i64 {
+                false -> false,
+                true -> form_coeffs_divisible_by(coeffs, start, end_slot, divisor, cursor + 1u64)
+            }
+    };
+    outcome
+}
+
+machine form_divisible_by(
+    forms: @|affine|::NormalForms,
+    form: |affine|::Form,
+    divisor: i64
+) -> bool8 {
+    let outcome: bool8 = match {
+        !form.valid || divisor == 0i64 -> false,
+        divisor == 1i64 || divisor == -1i64 -> true,
+        (form.constant % divisor) != 0i64 -> false,
+        _ -> {
+            let coeffs: @[|affine|::Coefficient] = |db|::as_slice::<|affine|::Coefficient>(@forms.coefficients);
+            let end_slot: u64 = form.start +| form.length;
+            match form.start <= end_slot && end_slot <= coeffs.length {
+                true -> form_coeffs_divisible_by(coeffs, form.start, end_slot, divisor, form.start),
+                false -> false
+            }
+        }
+    };
+    outcome
+}
+
+machine scan_exact_remainder_congruence(
+    storage: @|arena|::SymbolicPropArena,
+    fact_rows: @[|facts|::Fact],
+    cache: @mutable OrderScratch,
+    goal_dividend: |affine|::Form,
+    goal_divisor: |affine|::Form,
+    goal_other: |affine|::Form,
+    cursor: u64
+) -> bool8
+    requires cursor <= fact_rows.length
+    reaches |vm|::OsPageMemory
+    terminates by fact_rows.length - cursor
+{
+    let outcome: bool8 = match cursor == fact_rows.length {
+        true -> false,
+        false -> {
+            let plk: |arena|::PropNodeLookup = |arena|::symbolic_arena_get_prop(storage, fact_rows[cursor].proposition);
+            let matched: bool8 = match plk.found && equality_relation(plk.node.kind) {
+                false -> false,
+                true -> {
+                    let p_domain: u8 = match |terms|::scalar_relation(plk.node.kind) {
+                        true -> |facts|::SCALAR,
+                        false -> |facts|::MATH
+                    };
+                    let prem: ExactRemainderParts = extract_exact_remainder_equality(storage, plk.node, p_domain);
+                    match !prem.found {
+                        true -> false,
+                        false -> {
+                            let p_div: |affine|::Form = |affine|::normalize(storage, @mutable cache.forms, prem.dividend);
+                            let p_mod: |affine|::Form = |affine|::normalize(storage, @mutable cache.forms, prem.divisor);
+                            let p_oth: |affine|::Form = |affine|::normalize(storage, @mutable cache.forms, prem.other);
+                            forms_equal_in_graph(cache, goal_dividend, p_div) && forms_equal_in_graph(cache, goal_divisor, p_mod) && forms_equal_in_graph(
+                                cache,
+                                goal_other,
+                                p_oth
+                            )
+                        }
+                    }
+                }
+            };
+            match matched {
+                true -> true,
+                false -> scan_exact_remainder_congruence(storage, fact_rows, cache, goal_dividend, goal_divisor, goal_other, cursor + 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+// Exact-remainder congruence across mathematical equality (`a == a' && b == b' && r == r'
+// => a % b == r` from `a' % b' == r'`, e.g. across narrowing/widening exact integer casts)
+// plus polynomial multiple remainder (`(k * d) % d == 0`). Called strictly in `MODE_FULL`.
+machine exact_remainder_congruence_proves(
+    storage: @|arena|::SymbolicPropArena,
+    context: @|facts|::Known,
+    cache: @mutable OrderScratch,
+    node: |arena|::PropositionNode,
+    domain: u8
+) -> bool8
+    reaches |vm|::OsPageMemory
+{
+    let parts: ExactRemainderParts = extract_exact_remainder_equality(storage, node, domain);
+    let outcome: bool8 = match !parts.found || !cache.prepared {
+        true -> false,
+        false -> {
+            let g_div: |affine|::Form = |affine|::normalize(storage, @mutable cache.forms, parts.dividend);
+            let g_mod: |affine|::Form = |affine|::normalize(storage, @mutable cache.forms, parts.divisor);
+            let g_oth: |affine|::Form = |affine|::normalize(storage, @mutable cache.forms, parts.other);
+            let multiple_ok: bool8 = g_oth.valid && g_oth.length == 0u64 && g_oth.constant == 0i64 && g_mod.valid && g_mod.length == 0u64 && g_mod.constant != 0i64
+                && form_divisible_by(@cache.forms, g_div, g_mod.constant);
+            match multiple_ok {
+                true -> true,
+                false -> {
+                    let fact_rows: @[|facts|::Fact] = |db|::as_slice::<|facts|::Fact>(@context.facts);
+                    scan_exact_remainder_congruence(storage, fact_rows, cache, g_div, g_mod, g_oth, 0u64)
+                }
+            }
+        }
+    };
+    outcome
+}
+
 machine direct_policy_or_divide_bound_mode(
     storage: @|arena|::SymbolicPropArena,
     context: @|facts|::Known,
@@ -3330,7 +3562,13 @@ machine direct_policy_or_divide_bound_mode(
         @$cache,
         node,
         domain
-    ))) || (!full && floor_strict_offset_proves(storage, context, cache, node, domain)))
+    ) || exact_remainder_congruence_proves(storage, context, cache, node, domain))) || (!full && floor_strict_offset_proves(
+        storage,
+        context,
+        cache,
+        node,
+        domain
+    )))
 }
 
 public machine direct_policy_or_divide_bound(
