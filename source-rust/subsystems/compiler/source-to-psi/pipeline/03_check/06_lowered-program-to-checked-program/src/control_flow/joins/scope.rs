@@ -72,6 +72,88 @@ pub(super) fn block_position(block: BlockId) -> usize {
     usize::try_from(block.get() - 1).unwrap_or(usize::MAX)
 }
 
+/// Returns the contiguous slice of authored `ScalarBlockInvariant` rows fo
+/// `machine` in O(log I) when `invariants` follows canonical `(machine, header)`
+/// order (guaranteed by lowering and `canonical_order`), falling back to a
+/// linear scan only if a synthetic caller supplied unsorted rows.
+pub(super) fn machine_invariants(
+    invariants: &[ScalarBlockInvariant],
+    machine: semantic_vocabulary::MachineId,
+) -> Option<&[ScalarBlockInvariant]> {
+    if invariants.is_empty() {
+        return Some(&[]);
+    }
+    if invariants.len() <= 16 && !invariants.is_sorted_by_key(|row| row.machine) {
+        return None;
+    }
+    let start = invariants.partition_point(|row| row.machine < machine);
+    let end = start
+        + invariants[start..]
+            .iter()
+            .take_while(|row| row.machine == machine)
+            .count();
+    let mid = invariants[invariants.len() / 2].machine;
+    let ordered_around = (start == 0 || invariants[start - 1].machine < machine)
+        && (end == invariants.len() || invariants[end].machine > machine)
+        && invariants[0].machine <= mid
+        && mid <= invariants[invariants.len() - 1].machine;
+    ordered_around.then_some(&invariants[start..end])
+}
+
+/// Iterates every authored `ScalarBlockInvariant` row belonging to `machine` in
+/// O(log I + k) on canonical modules without scanning other machines' rows.
+pub(super) fn for_each_machine_invariant<'proof>(
+    invariants: &'proof [ScalarBlockInvariant],
+    machine: semantic_vocabulary::MachineId,
+    mut visit: impl FnMut(&'proof ScalarBlockInvariant) -> terminal_check_tables::Checked<()>,
+) -> terminal_check_tables::Checked<()> {
+    if let Some(slice) = machine_invariants(invariants, machine) {
+        for invariant in slice {
+            visit(invariant)?;
+        }
+    } else {
+        for invariant in invariants.iter().filter(|row| row.machine == machine) {
+            visit(invariant)?;
+        }
+    }
+    Ok(())
+}
+
+/// Returns true iff `invariants` contains any authored row for `machine` in
+/// O(log I) on canonical modules (eliminating O(M * I) scans across modules).
+pub(super) fn has_machine_invariants(
+    invariants: &[ScalarBlockInvariant],
+    machine: semantic_vocabulary::MachineId,
+) -> bool {
+    match machine_invariants(invariants, machine) {
+        Some(slice) => !slice.is_empty(),
+        None => invariants.iter().any(|row| row.machine == machine),
+    }
+}
+
+/// Finds the first authored `ScalarBlockInvariant` for `(machine, header)` in
+/// O(log I) on canonical modules.
+#[cfg(test)]
+pub(super) fn find_machine_invariant(
+    invariants: &[ScalarBlockInvariant],
+    machine: semantic_vocabulary::MachineId,
+    header: BlockId,
+) -> Option<&ScalarBlockInvariant> {
+    if let Some(slice) = machine_invariants(invariants, machine) {
+        let start = slice.partition_point(|row| row.header < header);
+        if let Some(row) = slice.get(start)
+            && row.header == header
+        {
+            return Some(row);
+        }
+        slice.iter().find(|row| row.header == header)
+    } else {
+        invariants
+            .iter()
+            .find(|row| row.machine == machine && row.header == header)
+    }
+}
+
 impl<'a> BlockPredicates<'a> {
     pub(super) fn new(block_count: usize, tables: &mut MachineTables) -> Self {
         let mut index = Self {
