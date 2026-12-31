@@ -710,7 +710,7 @@ impl Machine {
                 match self.parse_expr_inline(
                     syntax_trees,
                     ExprMode::ConstInteger,
-                    ExpressionContext::NoStructLiteral,
+                    ExpressionContext::Default,
                     flags,
                     depth,
                     &mut cursor,

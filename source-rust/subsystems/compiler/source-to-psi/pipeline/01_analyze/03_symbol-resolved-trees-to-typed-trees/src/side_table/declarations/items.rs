@@ -168,6 +168,7 @@ impl<'input> SideTableTyper<'input> {
                 DataMember::Variant(variant) => {
                     let variant_name = variant.name.as_str(self.ast);
                     let mut payload_fields = Vec::new();
+                    let saved_variant_generics = self.active_generic_params.len();
                     for (payload_index, payload_field) in self
                         .ast
                         .items
@@ -175,13 +176,18 @@ impl<'input> SideTableTyper<'input> {
                         .iter()
                         .enumerate()
                     {
-                        let field_type = self
-                            .lower_type_reference(
+                        let is_mathematical_evidence = payload_field.mathematical_type.is_some();
+                        let field_type = if is_mathematical_evidence {
+                            TypeId::UNIT
+                        } else {
+                            self.lower_type_reference(
                                 payload_field.type_reference,
                                 payload_field.name.source_span(),
                             )
-                            .unwrap_or(TypeId::UNIT);
-                        if !data.properties.erased
+                            .unwrap_or(TypeId::UNIT)
+                        };
+                        if !is_mathematical_evidence
+                            && !data.properties.erased
                             && payload_field.relevance != language_core::BindingRelevance::Erased
                         {
                             self.reject_unsized_boolean_storage(
@@ -190,7 +196,8 @@ impl<'input> SideTableTyper<'input> {
                                 payload_field.name.source_span(),
                             );
                         }
-                        if data.properties.erased
+                        if !is_mathematical_evidence
+                            && data.properties.erased
                             && payload_field.relevance != language_core::BindingRelevance::Erased
                             && !self.is_erased_data_type(field_type)
                         {
@@ -203,13 +210,40 @@ impl<'input> SideTableTyper<'input> {
                                     .to_owned(),
                             );
                         }
+                        let payload_field_name = payload_field.name.as_str(self.ast);
+                        if !is_mathematical_evidence
+                            && self.typed.type_pool.row(field_type).is_some_and(|row| {
+                                matches!(
+                                    row.kind,
+                                    TypeKind::Int
+                                        | TypeKind::Bool
+                                        | TypeKind::Data
+                                        | TypeKind::GenericInstance
+                                        | TypeKind::GenericParam
+                                )
+                            })
+                        {
+                            self.active_generic_params.push(ActiveGenericParam {
+                                param_symbol: self
+                                    .resolved
+                                    .parameter_symbol(payload_field.name.source_span()),
+                                owner_symbol: owner_symbol.raw(),
+                                param_index: 3000 + payload_index as u32,
+                                param_name: std::sync::Arc::from(payload_field_name),
+                                is_const: true,
+                                is_machine: false,
+                                const_type: Some(field_type),
+                            });
+                        }
                         payload_fields.push(VariantPayloadField {
                             field_type_ref: payload_field.type_reference,
                             field_index: payload_index as u32,
-                            field_name: payload_field.name.as_str(self.ast),
+                            field_name: payload_field_name,
                             field_type,
+                            is_mathematical_evidence,
                         });
                     }
+                    self.active_generic_params.truncate(saved_variant_generics);
                     let variant_index = self.data_variants.len();
                     let ordinal = self
                         .data_variant_counts

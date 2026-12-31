@@ -314,35 +314,42 @@ pub(crate) fn lower_declarations_and_signatures(
             if !definition.type_parameters.is_empty() {
                 continue;
             }
+            let field_is_proof_only = |field: &syntax_trees::item::DataField| -> bool {
+                if field.mathematical_type.is_some() {
+                    return true;
+                }
+                context
+                    .type_reference_type(field.type_reference)
+                    .and_then(|ty| context.typed.type_pool.row(ty))
+                    .is_some_and(|row| {
+                        row.kind == typed_trees::side_table::TypeKind::MathematicalSort
+                            || (row.kind == typed_trees::side_table::TypeKind::GenericInstance
+                                && matches!(
+                                    context.resolved.intrinsic(row.data_first),
+                                    Some(
+                                        symbol_resolved_trees::side_table::IntrinsicDeclaration::TypeWitness
+                                            | symbol_resolved_trees::side_table::IntrinsicDeclaration::Strict
+                                            | symbol_resolved_trees::side_table::IntrinsicDeclaration::UniverseLevel
+                                            | symbol_resolved_trees::side_table::IntrinsicDeclaration::Identity
+                                            | symbol_resolved_trees::side_table::IntrinsicDeclaration::ProofEmpty
+                                    )
+                                ))
+                    })
+            };
             let has_proof_only_field = context
                 .syntax
                 .items
                 .data_members(definition.members)
                 .iter()
-                .any(|member| {
-                    let syntax_trees::item::DataMember::Field(field) = member else {
-                        return false;
-                    };
-                    if field.mathematical_type.is_some() {
-                        return true;
-                    }
-                    context
-                        .type_reference_type(field.type_reference)
-                        .and_then(|ty| context.typed.type_pool.row(ty))
-                        .is_some_and(|row| {
-                            row.kind == typed_trees::side_table::TypeKind::MathematicalSort
-                                || (row.kind == typed_trees::side_table::TypeKind::GenericInstance
-                                    && matches!(
-                                        context.resolved.intrinsic(row.data_first),
-                                        Some(
-                                            symbol_resolved_trees::side_table::IntrinsicDeclaration::TypeWitness
-                                                | symbol_resolved_trees::side_table::IntrinsicDeclaration::Strict
-                                                | symbol_resolved_trees::side_table::IntrinsicDeclaration::UniverseLevel
-                                                | symbol_resolved_trees::side_table::IntrinsicDeclaration::Identity
-                                                | symbol_resolved_trees::side_table::IntrinsicDeclaration::ProofEmpty
-                                        )
-                                    ))
-                        })
+                .any(|member| match member {
+                    syntax_trees::item::DataMember::Field(field) => field_is_proof_only(field),
+                    syntax_trees::item::DataMember::Variant(variant) => context
+                        .syntax
+                        .items
+                        .data_payload_fields(variant.payload)
+                        .iter()
+                        .any(field_is_proof_only),
+                    syntax_trees::item::DataMember::Retired(_) => false,
                 });
             if recursive_result
                 || is_directly_recursive_proof_data(context, symbol_id, definition)

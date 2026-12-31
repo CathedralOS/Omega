@@ -210,6 +210,7 @@ impl<Name> VariantDeclaration<Name> {
                     field_type_ref: field.field_type_ref,
                     field_index: field.field_index,
                     field_type: field.field_type,
+                    is_mathematical_evidence: field.is_mathematical_evidence,
                 })
                 .collect(),
         }

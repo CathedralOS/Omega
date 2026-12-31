@@ -300,6 +300,45 @@ impl<'syntax> Inductive<'syntax> {
                 field_names: Vec::new(),
             });
         }
+        if let Some((position, existing_shape)) =
+            signature
+                .entries
+                .iter()
+                .enumerate()
+                .find_map(|(pos, entry)| match &entry.kind {
+                    SignatureEntryKind::Data {
+                        declaration, shape, ..
+                    } if *declaration == SymbolHandle::from_parts(symbol, 1) => {
+                        Some((pos, shape.clone()))
+                    }
+                    _ => None,
+                })
+        {
+            let mut cases = Vec::new();
+            let mut field_name_offsets = vec![0u32];
+            let mut field_names = Vec::new();
+            for member in context.syntax.items.data_members(definition.members) {
+                let DataMember::Variant(variant) = member else {
+                    return None;
+                };
+                let payload = context.syntax.items.data_payload_fields(variant.payload);
+                field_names.extend(
+                    payload
+                        .iter()
+                        .map(|field| field.name.as_str(context.syntax)),
+                );
+                field_name_offsets.push(u32::try_from(field_names.len()).ok()?);
+                cases.push(variant.name.as_str(context.syntax));
+            }
+            return Some(Self {
+                symbol,
+                data: u32::try_from(position).ok()?,
+                shape: existing_shape,
+                cases,
+                field_name_offsets,
+                field_names,
+            });
+        }
         let mut cases = Vec::new();
         let mut field_name_offsets = vec![0u32];
         let mut field_names = Vec::new();
@@ -329,18 +368,6 @@ impl<'syntax> Inductive<'syntax> {
         }
         let shape = PlainData::new(fields)?;
         let data = u32::try_from(signature.declarations.len()).ok()?;
-        if let Some(position) = signature.entries.iter().position(|entry| {
-            matches!(&entry.kind, SignatureEntryKind::Data { declaration, .. } if *declaration == SymbolHandle::from_parts(symbol, 1))
-        }) {
-            return Some(Self {
-                symbol,
-                data: u32::try_from(position).ok()?,
-                shape,
-                cases,
-                field_name_offsets,
-                field_names,
-            });
-        }
         let declarations = shape.declarations(&mut signature.arena, data);
         for declaration in declarations {
             let position = signature.declarations.len() as u32;

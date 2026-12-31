@@ -3,8 +3,172 @@
 // declarations, and contravariant generic type parameters (e.g. `Contra<Bad>` where
 // `Contra<T>` places `T` in a stored machine input).
 use super::*;
-use syntax_trees::item::{DataDefinition, DataMember, Item};
+use syntax_trees::item::{
+    DataDefinition, DataMember, Item, MathematicalTypeHandle, MathematicalTypeNode,
+};
 use typed_trees::side_table::TypeKind;
+
+fn collect_mathematical_type_occurrences(
+    context: &SideTableContext<'_>,
+    handle: MathematicalTypeHandle,
+    in_domain: bool,
+    pending: &mut Vec<(u32, bool)>,
+) {
+    if !handle.is_valid() {
+        return;
+    }
+    match context.syntax.items.mathematical_type(handle) {
+        MathematicalTypeNode::Ordinary(reference) => {
+            if let Some(ty) = context.type_reference_type(*reference) {
+                pending.push((ty.raw(), in_domain));
+            } else if let Some(sym) = context
+                .resolved
+                .type_symbol(context.dense_index, *reference)
+            {
+                // When Stage 03 left a mathematical type reference unlowered, inspect its resolved data symbol directly.
+                if let Some(item_handle) = context.item_for_symbol(sym.raw())
+                    && matches!(context.syntax.items.item(item_handle), Item::Data(_))
+                {
+                    let synthetic =
+                        context
+                            .typed
+                            .type_pool
+                            .rows
+                            .iter()
+                            .enumerate()
+                            .find_map(|(idx, row)| {
+                                (row.kind == TypeKind::Data && row.data_first == sym.raw())
+                                    .then(|| TypeId::new(idx as u32 + 1))
+                                    .flatten()
+                            });
+                    if let Some(ty) = synthetic {
+                        pending.push((ty.raw(), in_domain));
+                    }
+                }
+            }
+        }
+        MathematicalTypeNode::Arrow {
+            domain, codomain, ..
+        } => {
+            collect_mathematical_type_occurrences(context, *domain, true, pending);
+            collect_mathematical_type_occurrences(context, *codomain, in_domain, pending);
+        }
+        MathematicalTypeNode::Application { callee, .. } => {
+            collect_mathematical_type_occurrences(context, *callee, in_domain, pending);
+        }
+    }
+}
+
+fn mathematical_type_reaches_symbol_negatively(
+    context: &SideTableContext<'_>,
+    handle: MathematicalTypeHandle,
+    owner: u32,
+    in_domain: bool,
+    visited_data: &mut Vec<(u32, bool)>,
+) -> bool {
+    if !handle.is_valid() {
+        return false;
+    }
+    match context.syntax.items.mathematical_type(handle) {
+        MathematicalTypeNode::Ordinary(reference) => {
+            type_ref_reaches_symbol_negatively(context, *reference, owner, in_domain, visited_data)
+        }
+        MathematicalTypeNode::Arrow {
+            domain, codomain, ..
+        } => {
+            mathematical_type_reaches_symbol_negatively(context, *domain, owner, true, visited_data)
+                || mathematical_type_reaches_symbol_negatively(
+                    context,
+                    *codomain,
+                    owner,
+                    in_domain,
+                    visited_data,
+                )
+        }
+        MathematicalTypeNode::Application { callee, .. } => {
+            mathematical_type_reaches_symbol_negatively(
+                context,
+                *callee,
+                owner,
+                in_domain,
+                visited_data,
+            )
+        }
+    }
+}
+
+fn type_ref_reaches_symbol_negatively(
+    context: &SideTableContext<'_>,
+    reference: syntax_trees::types::TypeReferenceHandle,
+    owner: u32,
+    in_domain: bool,
+    visited_data: &mut Vec<(u32, bool)>,
+) -> bool {
+    if !reference.is_valid() {
+        return false;
+    }
+    let Some(symbol) = context.resolved.type_symbol(context.dense_index, reference) else {
+        return false;
+    };
+    let target = symbol.raw();
+    if in_domain && target == owner {
+        return true;
+    }
+    if target != owner
+        && !visited_data.contains(&(target, in_domain))
+        && let Some(item_handle) = context.item_for_symbol(target)
+        && let Item::Data(target_def) = context.syntax.items.item(item_handle)
+    {
+        visited_data.push((target, in_domain));
+        for member in context.syntax.items.data_members(target_def.members) {
+            let fields = match member {
+                DataMember::Field(field) => std::slice::from_ref(field),
+                DataMember::Variant(variant) => {
+                    context.syntax.items.data_payload_fields(variant.payload)
+                }
+                DataMember::Retired(_) => continue,
+            };
+            for field in fields {
+                if let Some(math_ty) = field.mathematical_type
+                    && mathematical_type_reaches_symbol_negatively(
+                        context,
+                        math_ty,
+                        owner,
+                        in_domain,
+                        visited_data,
+                    )
+                {
+                    return true;
+                }
+                if field.type_reference.is_valid()
+                    && type_ref_reaches_symbol_negatively(
+                        context,
+                        field.type_reference,
+                        owner,
+                        in_domain,
+                        visited_data,
+                    )
+                {
+                    return true;
+                }
+            }
+        }
+    }
+    if let syntax_trees::types::TypeReferenceNode::Generic { arguments, .. } =
+        context.syntax.type_references.type_reference(reference)
+    {
+        for &arg in context
+            .syntax
+            .type_references
+            .type_reference_handles(*arguments)
+        {
+            if type_ref_reaches_symbol_negatively(context, arg, owner, in_domain, visited_data) {
+                return true;
+            }
+        }
+    }
+    false
+}
 
 pub(in super::super) fn check(
     context: &SideTableContext<'_>,
@@ -27,6 +191,23 @@ pub(in super::super) fn check(
             DataMember::Retired(_) => continue,
         };
         for field in fields {
+            if let Some(math_ty) = field.mathematical_type {
+                visited_data.clear();
+                if mathematical_type_reaches_symbol_negatively(
+                    context,
+                    math_ty,
+                    owner,
+                    false,
+                    &mut visited_data,
+                ) {
+                    let mut error = Unserved::Type(
+                        "recursive occurrence in a stored function input is not strictly positive",
+                    )
+                    .at_machine(machine);
+                    error.source_span = Some(field.name.source_span());
+                    return Err(error);
+                }
+            }
             let Some(root) = context.type_reference_type(field.type_reference) else {
                 continue;
             };
@@ -138,6 +319,9 @@ fn enqueue_data_fields(
             DataMember::Retired(_) => continue,
         };
         for field in fields {
+            if let Some(math_ty) = field.mathematical_type {
+                collect_mathematical_type_occurrences(context, math_ty, in_domain, pending);
+            }
             if let Some(field_ty) = context.type_reference_type(field.type_reference) {
                 pending.push((field_ty.raw(), in_domain));
             }
