@@ -198,7 +198,7 @@ machine finish_expression_type_with_narrowing(
                         |exprs|::ExpressionNode::Boolean { .. } -> |typed_syntax_side_table|::TYPE_BOOL,
                         |exprs|::ExpressionNode::String { .. } -> |destinations|::shared_slice(|typed_syntax_side_table|::TYPE_U8, typed),
                         |exprs|::ExpressionNode::Integer { slot as int_slot } ->
-                            |destinations|::integer_literal_type(|exprs|::integer_at(@tables.expressions, int_slot).value, typed),
+                            |destinations|::integer_literal_type_at(|exprs|::integer_at(@tables.expressions, int_slot).value, span_start, span_end, typed),
                         |exprs|::ExpressionNode::Float { slot as float_slot } ->
                             match (float_slot as u64) < tables.expressions.float_spellings.length {
                                 true -> {

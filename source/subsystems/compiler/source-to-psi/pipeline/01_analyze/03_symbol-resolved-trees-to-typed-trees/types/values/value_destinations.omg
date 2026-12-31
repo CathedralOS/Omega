@@ -608,6 +608,15 @@ machine integer_literal_type(
     literal: |numbers|::IntegerLiteral,
     typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable
 ) -> u32 {
+    integer_literal_type_at(literal, 0u64, 0u64, typed)
+}
+
+machine integer_literal_type_at(
+    literal: |numbers|::IntegerLiteral,
+    span_start: u64,
+    span_end: u64,
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable
+) -> u32 {
     let outcome: u32 = match !literal.has_landing {
         true -> |typed_syntax_side_table|::TYPE_UNTYPED_INT,
         false -> {
@@ -617,8 +626,8 @@ machine integer_literal_type(
                     |typed_syntax_side_table|::record_refusal(
                         typed,
                         |typed_syntax_side_table|::TYPE_REFUSAL_TYPE_MISMATCH,
-                        0u64,
-                        0u64,
+                        span_start,
+                        span_end,
                         |typed_syntax_side_table|::TYPE_NONE,
                         |typed_syntax_side_table|::TYPE_NONE
                     );
@@ -639,8 +648,8 @@ machine integer_literal_type(
                             |typed_syntax_side_table|::record_refusal(
                                 typed,
                                 |typed_syntax_side_table|::TYPE_REFUSAL_CAPACITY,
-                                0u64,
-                                0u64,
+                                span_start,
+                                span_end,
                                 |typed_syntax_side_table|::TYPE_NONE,
                                 |typed_syntax_side_table|::TYPE_NONE
                             );
