@@ -368,10 +368,21 @@ struct QuotientInfo {
 #[derive(Clone)]
 enum TypeInfo {
     Quotient(QuotientInfo),
-    PlainData { decl: u32, shape: PlainData },
-    Record { decl: u32, field_count: usize },
-    Integer { decl: u32 },
-    Opaque { decl: u32 },
+    PlainData {
+        decl: u32,
+        shape: PlainData,
+    },
+    Record {
+        decl: u32,
+        field_count: usize,
+        has_quotient_field: bool,
+    },
+    Integer {
+        decl: u32,
+    },
+    Opaque {
+        decl: u32,
+    },
 }
 
 impl TypeInfo {
@@ -592,9 +603,23 @@ impl<'a, 'syntax> Lowerer<'a, 'syntax> {
                 return Ok(Some(TypeInfo::Quotient(info)));
             }
             if let SignatureEntryKind::Record { fields, .. } = &self.signature.entries[pos].kind {
+                let has_quotient_field = fields.iter().any(|&field_ty| {
+                    matches!(
+                        self.signature.arena.get(field_ty),
+                        Term::Constant { declaration, .. }
+                            if matches!(
+                                self.signature
+                                    .entries
+                                    .get(declaration as usize)
+                                    .map(|e| &e.kind),
+                                Some(SignatureEntryKind::Quotient { .. })
+                            )
+                    )
+                });
                 return Ok(Some(TypeInfo::Record {
                     decl,
                     field_count: fields.len(),
+                    has_quotient_field,
                 }));
             }
             if matches!(
@@ -694,6 +719,7 @@ impl<'a, 'syntax> Lowerer<'a, 'syntax> {
             if is_plain_record {
                 self.active_records.push(sym);
                 let mut field_tys = Vec::new();
+                let mut has_quotient_field = false;
                 let mut all_fields_ok = true;
                 for member in members {
                     let DataMember::Field(field) = member else {
@@ -705,6 +731,16 @@ impl<'a, 'syntax> Lowerer<'a, 'syntax> {
                     }
                     match self.lower_type_ref(field.type_reference)? {
                         Some(field_info) => {
+                            if matches!(
+                                field_info,
+                                TypeInfo::Quotient(_)
+                                    | TypeInfo::Record {
+                                        has_quotient_field: true,
+                                        ..
+                                    }
+                            ) {
+                                has_quotient_field = true;
+                            }
                             field_tys.push(field_info.term(&mut self.signature.arena));
                         }
                         None => {
@@ -736,7 +772,11 @@ impl<'a, 'syntax> Lowerer<'a, 'syntax> {
                         type0,
                         product_type,
                     ));
-                    return Ok(Some(TypeInfo::Record { decl, field_count }));
+                    return Ok(Some(TypeInfo::Record {
+                        decl,
+                        field_count,
+                        has_quotient_field,
+                    }));
                 }
             }
             // General refined/function-bearing record or opaque carrier (e.g.
@@ -829,7 +869,11 @@ impl<'a, 'syntax> Lowerer<'a, 'syntax> {
             .as_ref()
             .map(|a| a.as_str(syntax))
             .unwrap_or("Equivalence");
-        for required_law in ["proofs_agree", "reflexive", "symmetric", "transitive"] {
+        let mut member_is_empty = [false; 4];
+        for (index, required_law) in ["proofs_agree", "reflexive", "symmetric", "transitive"]
+            .into_iter()
+            .enumerate()
+        {
             let member = syntax
                 .items
                 .conformance_members(conformance.members)
@@ -846,6 +890,8 @@ impl<'a, 'syntax> Lowerer<'a, 'syntax> {
             if member.boundary || member.bodyless || !has_proof_signature(member) {
                 return Err(self.fail("quotient equivalence law must be pure and bodyful"));
             }
+            member_is_empty[index] = entry(syntax, member)
+                .is_some_and(|state| syntax.items.statements(state.statements).is_empty());
         }
 
         // Lower the selected relation `R : carrier_ty -> carrier_ty -> Type<0>`.
@@ -889,9 +935,21 @@ impl<'a, 'syntax> Lowerer<'a, 'syntax> {
                 && let Some(outer_body) = decl.body
                 && let Term::Lambda { body: inner, .. } = self.signature.arena.get(outer_body)
                 && let Term::Lambda { body, .. } = self.signature.arena.get(inner)
-                && matches!(self.signature.arena.get(body), Term::Box { .. })
             {
-                rel_is_box_squash = true;
+                if matches!(self.signature.arena.get(body), Term::Box { .. }) {
+                    rel_is_box_squash = true;
+                } else if let Term::Id { ty: id_ty, .. } = self.signature.arena.get(body)
+                    && let Term::Constant { declaration, .. } = self.signature.arena.get(id_ty)
+                    && matches!(
+                        self.signature
+                            .entries
+                            .get(declaration as usize)
+                            .map(|e| &e.kind),
+                        Some(SignatureEntryKind::Data { .. } | SignatureEntryKind::Quotient { .. })
+                    )
+                {
+                    rel_is_transparent_id_on_set = true;
+                }
             }
             existing
         } else {
@@ -1014,7 +1072,7 @@ impl<'a, 'syntax> Lowerer<'a, 'syntax> {
             vec![carrier_ty],
             Vec::new(),
             rel_00,
-            rel_is_transparent_id_on_set,
+            member_is_empty[1] && rel_is_transparent_id_on_set,
         );
         let rel_01 = self.signature.arena.apply_arguments(relation_ty, &[v0, v1]);
         let sym_stmt = self.push_quotient_equiv_law(
@@ -1023,7 +1081,7 @@ impl<'a, 'syntax> Lowerer<'a, 'syntax> {
             vec![carrier_ty, carrier_ty],
             vec![rel_10],
             rel_01,
-            rel_is_transparent_id_on_set,
+            member_is_empty[2] && rel_is_transparent_id_on_set,
         );
         let rel_21 = self.signature.arena.apply_arguments(relation_ty, &[v2, v1]);
         let rel_20 = self.signature.arena.apply_arguments(relation_ty, &[v2, v0]);
@@ -1033,7 +1091,7 @@ impl<'a, 'syntax> Lowerer<'a, 'syntax> {
             vec![carrier_ty, carrier_ty, carrier_ty],
             vec![rel_21, rel_10],
             rel_20,
-            rel_is_transparent_id_on_set,
+            member_is_empty[3] && rel_is_transparent_id_on_set,
         );
 
         let family = QuotientFamily {
@@ -1170,10 +1228,21 @@ impl<'a, 'syntax> Lowerer<'a, 'syntax> {
             self.functions.push((sym, decl));
             return Ok(Some(decl));
         }
+        let keep_record_constructor_symbolic = matches!(
+            ret_info,
+            TypeInfo::Record {
+                has_quotient_field: false,
+                ..
+            }
+        );
         let transparent_body = if let &[stmt_h] = syntax.items.statements(state.statements)
             && let Some(body_expr) = statement_expression(syntax, stmt_h)
             && !machine_is_self_recursive(self.context, sym)
-        {
+            && !(keep_record_constructor_symbolic
+                && matches!(
+                    syntax.expressions.expression(body_expr),
+                    ExpressionNode::StructLiteral(_)
+                )) {
             let count = param_names.len();
             let env: Vec<(&str, TermHandle)> = param_names
                 .iter()

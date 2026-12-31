@@ -3480,4 +3480,278 @@ public machine uses_nat_law(n: |nat|::Nat)
         early_out.status.success(),
         "a_quotient_nat_order positive: {early_report}"
     );
+
+    // 15. Regression: topological import ordering in `structural_laws::append` —
+    //     an importer (`a_importer.omg`) whose path sorts before its imported
+    //     library (`z_helper_lib.omg`) must still see the imported structural
+    //     theorems when proving downstream laws.
+    let z_helper_lib = r#"
+use {omega}/language/core/math/nat.omg as nat;
+use {omega}/language/core/proof/foundation.omg as proof;
+
+public machine add_zero_twice(n: |nat|::Nat)
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::add(|nat|::add(n, |nat|::Nat::Zero), |nat|::Nat::Zero), n)
+{
+    |nat|::add_zero_right(n);
+}
+"#;
+    let a_importer = r#"
+use {omega}/language/core/math/nat.omg as nat;
+use {omega}/language/core/proof/foundation.omg as proof;
+use z_helper_lib.omg as helper;
+
+public machine use_imported_law(n: |nat|::Nat)
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::add(|nat|::add(n, |nat|::Nat::Zero), |nat|::Nat::Zero), n)
+{
+    |helper|::add_zero_twice(n);
+}
+"#;
+    let z_lib_file = scratch.path().join("z_helper_lib.omg");
+    let a_imp_file = scratch.path().join("a_importer.omg");
+    std::fs::write(&z_lib_file, z_helper_lib).unwrap();
+    std::fs::write(&a_imp_file, a_importer).unwrap();
+    let imp_out = std::process::Command::new(env!("CARGO_BIN_EXE_omega"))
+        .args(["--check", "--verify", a_imp_file.to_str().unwrap()])
+        .output()
+        .unwrap();
+    let imp_report = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&imp_out.stdout),
+        String::from_utf8_lossy(&imp_out.stderr)
+    );
+    assert!(
+        imp_out.status.success(),
+        "a_importer -> z_helper_lib positive: {imp_report}"
+    );
+
+    // 16. Regression: Grothendieck integer set-quotient (`SignedInt % SameDiff`)
+    //     with a bodyful `MereEquivalence::transitive` proof and non-quotient
+    //     record `StructLiteral` representative ops (`int_neg`, `int_add`, `int_zero`),
+    //     checked from a filename sorting before `core/math/nat.omg`, plus a
+    //     negative twin dropping `Quotient::induct`.
+    let grothendieck_source = r#"
+use {omega}/language/core/math/nat.omg as nat;
+use {omega}/language/core/proof/foundation.omg as proof;
+use {omega}/language/core/proof/relation.omg as relation;
+
+public data SignedInt {
+    pos: |nat|::Nat;
+    neg: |nat|::Nat;
+}
+
+public machine int_zero() -> SignedInt {
+    SignedInt { pos: |nat|::Nat::Zero, neg: |nat|::Nat::Zero }
+}
+
+public machine int_neg(a: SignedInt) -> SignedInt {
+    SignedInt { pos: a.neg, neg: a.pos }
+}
+
+public machine int_add(a: SignedInt, b: SignedInt) -> SignedInt {
+    SignedInt { pos: |nat|::add(a.pos, b.pos), neg: |nat|::add(a.neg, b.neg) }
+}
+
+machine nat_succ_inj(a: |nat|::Nat, b: |nat|::Nat)
+    requires |proof|::Identity::<|nat|::Nat>(|nat|::Nat::Succ { prev: a }, |nat|::Nat::Succ { prev: b })
+    ensures |proof|::Identity::<|nat|::Nat>(a, b)
+{
+}
+
+public machine nat_add_cancel_left(a: |nat|::Nat, b: |nat|::Nat, c: |nat|::Nat)
+    terminates by a
+    requires |proof|::Identity::<|nat|::Nat>(|nat|::add(a, b), |nat|::add(a, c))
+    ensures |proof|::Identity::<|nat|::Nat>(b, c)
+{
+    transition a {
+        |nat|::Nat::Zero -> base_case(),
+        |nat|::Nat::Succ { prev } -> step_case(prev, b, c)
+    }
+
+    machine base_case() {
+    }
+
+    machine step_case(previous: |nat|::Nat, left: |nat|::Nat, right: |nat|::Nat) {
+        nat_succ_inj(|nat|::add(previous, left), |nat|::add(previous, right));
+        nat_add_cancel_left(previous, left, right);
+    }
+}
+
+public machine nat_add_cancel_right(a: |nat|::Nat, b: |nat|::Nat, c: |nat|::Nat)
+    requires |proof|::Identity::<|nat|::Nat>(|nat|::add(a, c), |nat|::add(b, c))
+    ensures |proof|::Identity::<|nat|::Nat>(a, b)
+{
+    |nat|::add_comm(a, c);
+    |nat|::add_comm(b, c);
+    nat_add_cancel_left(c, a, b);
+}
+
+machine nat_four_swap(a: |nat|::Nat, b: |nat|::Nat, c: |nat|::Nat, d: |nat|::Nat)
+    ensures |proof|::Identity::<|nat|::Nat>(
+        |nat|::add(|nat|::add(a, b), |nat|::add(c, d)),
+        |nat|::add(|nat|::add(a, c), |nat|::add(b, d))
+    )
+{
+    |nat|::add_assoc(a, b, |nat|::add(c, d));
+    |nat|::add_assoc(b, c, d);
+    |nat|::add_comm(b, c);
+    |nat|::add_assoc(c, b, d);
+    |nat|::add_assoc(a, c, |nat|::add(b, d));
+}
+
+public let SameDiff(left: SignedInt, right: SignedInt): |proof|::Type<0> =
+    |proof|::Identity::<|nat|::Nat>(
+        |nat|::add(left.pos, right.neg),
+        |nat|::add(right.pos, left.neg)
+    );
+
+public SameDiffEquiv satisfies |relation|::MereEquivalence<SignedInt, SameDiff> {
+    machine proofs_agree(a: SignedInt, b: SignedInt)
+        ensures |relation|::IsMere(SameDiff(a, b))
+    {
+    }
+    machine reflexive(value: SignedInt)
+        ensures |proof|::Identity::<|nat|::Nat>(
+            |nat|::add(value.pos, value.neg),
+            |nat|::add(value.pos, value.neg)
+        )
+    {
+    }
+    machine symmetric(left: SignedInt, right: SignedInt)
+        requires |proof|::Identity::<|nat|::Nat>(
+            |nat|::add(left.pos, right.neg),
+            |nat|::add(right.pos, left.neg)
+        )
+        ensures |proof|::Identity::<|nat|::Nat>(
+            |nat|::add(right.pos, left.neg),
+            |nat|::add(left.pos, right.neg)
+        )
+    {
+    }
+    machine transitive(left: SignedInt, middle: SignedInt, right: SignedInt)
+        requires
+            |proof|::Identity::<|nat|::Nat>(
+                |nat|::add(left.pos, middle.neg),
+                |nat|::add(middle.pos, left.neg)
+            ),
+            |proof|::Identity::<|nat|::Nat>(
+                |nat|::add(middle.pos, right.neg),
+                |nat|::add(right.pos, middle.neg)
+            )
+        ensures |proof|::Identity::<|nat|::Nat>(
+            |nat|::add(left.pos, right.neg),
+            |nat|::add(right.pos, left.neg)
+        )
+    {
+        nat_four_swap(left.pos, middle.neg, middle.pos, right.neg);
+        nat_four_swap(middle.pos, left.neg, right.pos, middle.neg);
+        |nat|::add_comm(middle.neg, middle.pos);
+        |nat|::add_comm(left.neg, right.pos);
+        |nat|::add_comm(middle.pos, right.pos);
+        nat_add_cancel_right(
+            |nat|::add(left.pos, right.neg),
+            |nat|::add(right.pos, left.neg),
+            |nat|::add(middle.pos, middle.neg)
+        );
+    }
+}
+
+public data QuotientInt = SignedInt % SameDiff
+    requires SameDiff satisfies |relation|::MereEquivalence<SignedInt, SameDiff> as SameDiffEquiv;
+
+machine qint_neg_respects(a: SignedInt, b: SignedInt)
+    requires |proof|::Identity::<|nat|::Nat>(|nat|::add(a.pos, b.neg), |nat|::add(b.pos, a.neg))
+    ensures |proof|::Identity::<|nat|::Nat>(
+        |nat|::add(int_neg(a).pos, int_neg(b).neg),
+        |nat|::add(int_neg(b).pos, int_neg(a).neg)
+    )
+{
+    |nat|::add_comm(a.neg, b.pos);
+    |nat|::add_comm(b.neg, a.pos);
+}
+
+public machine qint_neg(x: QuotientInt) -> QuotientInt {
+    Quotient::define::<int_neg, qint_neg_respects>(x)
+}
+
+machine qint_add_respects(a: SignedInt, a2: SignedInt, b: SignedInt, b2: SignedInt)
+    requires
+        |proof|::Identity::<|nat|::Nat>(|nat|::add(a.pos, a2.neg), |nat|::add(a2.pos, a.neg)),
+        |proof|::Identity::<|nat|::Nat>(|nat|::add(b.pos, b2.neg), |nat|::add(b2.pos, b.neg))
+    ensures |proof|::Identity::<|nat|::Nat>(
+        |nat|::add(int_add(a, b).pos, int_add(a2, b2).neg),
+        |nat|::add(int_add(a2, b2).pos, int_add(a, b).neg)
+    )
+{
+    nat_four_swap(a.pos, b.pos, a2.neg, b2.neg);
+    nat_four_swap(a2.pos, b2.pos, a.neg, b.neg);
+}
+
+public machine qint_add(x: QuotientInt, y: QuotientInt) -> QuotientInt {
+    Quotient::define::<int_add, qint_add_respects>(x, y)
+}
+
+machine qint_neg_involutive_rep(a: SignedInt)
+    ensures |proof|::Identity::<QuotientInt>(int_neg(int_neg(a)) as QuotientInt, a as QuotientInt)
+{
+}
+
+public machine qint_neg_involutive(x: QuotientInt)
+    ensures |proof|::Identity::<QuotientInt>(qint_neg(qint_neg(x)), x)
+{
+    Quotient::induct::<qint_neg_involutive_rep>(x);
+}
+
+machine qint_add_assoc_rep(a: SignedInt, b: SignedInt, c: SignedInt)
+    ensures |proof|::Identity::<QuotientInt>(
+        int_add(int_add(a, b), c) as QuotientInt,
+        int_add(a, int_add(b, c)) as QuotientInt
+    )
+{
+    |nat|::add_assoc(a.pos, b.pos, c.pos);
+    |nat|::add_assoc(a.neg, b.neg, c.neg);
+}
+
+public machine qint_add_assoc(x: QuotientInt, y: QuotientInt, z: QuotientInt)
+    ensures |proof|::Identity::<QuotientInt>(
+        qint_add(qint_add(x, y), z),
+        qint_add(x, qint_add(y, z))
+    )
+{
+    Quotient::induct::<qint_add_assoc_rep>(x, y, z);
+}
+"#;
+    let groth_file = scratch.path().join("a_grothendieck_qint.omg");
+    std::fs::write(&groth_file, grothendieck_source).unwrap();
+    let groth_out = std::process::Command::new(env!("CARGO_BIN_EXE_omega"))
+        .args(["--check", "--verify", groth_file.to_str().unwrap()])
+        .output()
+        .unwrap();
+    let groth_report = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&groth_out.stdout),
+        String::from_utf8_lossy(&groth_out.stderr)
+    );
+    assert!(
+        groth_out.status.success(),
+        "a_grothendieck_qint positive: {groth_report}"
+    );
+
+    let groth_neg_source =
+        grothendieck_source.replace("Quotient::induct::<qint_neg_involutive_rep>(x);", "");
+    let groth_neg_file = scratch.path().join("a_grothendieck_qint_neg.omg");
+    std::fs::write(&groth_neg_file, groth_neg_source).unwrap();
+    let groth_neg_out = std::process::Command::new(env!("CARGO_BIN_EXE_omega"))
+        .args(["--check", "--verify", groth_neg_file.to_str().unwrap()])
+        .output()
+        .unwrap();
+    let groth_neg_report = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&groth_neg_out.stdout),
+        String::from_utf8_lossy(&groth_neg_out.stderr)
+    );
+    assert_eq!(
+        groth_neg_out.status.code(),
+        Some(1),
+        "a_grothendieck_qint negative: {groth_neg_report}"
+    );
 }
