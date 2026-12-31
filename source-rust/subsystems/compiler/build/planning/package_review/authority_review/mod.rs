@@ -8,4 +8,5 @@
 //   operation / boundary-contract origins, and incoming dependency admissions.
 
 pub(in crate::planning::package_review) mod native_execution;
+pub(in crate::planning::package_review) mod terminal_permissions;
 pub(in crate::planning::package_review) mod unsafe_authority;

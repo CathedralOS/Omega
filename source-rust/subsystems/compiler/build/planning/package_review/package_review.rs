@@ -209,15 +209,20 @@ impl crate::ProductStage<'_> {
             inputs,
             profile,
         )?;
-        let (policy, unsafe_authority, native_execution, selected_build_machine_identity) =
-            policy::project(
-                &input,
-                checked.compiled(),
-                &checked.declarations,
-                inputs,
-                profile,
-                &providers,
-            )?;
+        let (
+            policy,
+            unsafe_authority,
+            native_execution,
+            selected_build_machine_identity,
+            semantic_binding_candidates,
+        ) = policy::project(
+            &input,
+            checked.compiled(),
+            &checked.declarations,
+            inputs,
+            profile,
+            &providers,
+        )?;
         let native_bindings = Arc::from(
             checked
                 .compiled()
@@ -232,7 +237,7 @@ impl crate::ProductStage<'_> {
             restricted_build_requests: input.restricted_build_requests,
             sources,
             source_completion_accounting: evaluation.source_completion_accounting.clone(),
-            semantic_binding_candidates: Vec::new(),
+            semantic_binding_candidates,
             component_description: providers.component.clone(),
             native_bindings,
         };

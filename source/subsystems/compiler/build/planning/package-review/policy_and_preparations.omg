@@ -1641,3 +1641,211 @@ public machine validate_build_config_inventory_with_provider_plans(
         has_unprojected_behavior_exclusions
     )
 }
+
+// Arm 10 semantic-binding and terminal-permission projection parity
+// (`authority_review/terminal_permissions.rs` + `permission_acceptance.omg`).
+public const SEMANTIC_BINDING_ROLE_PROCESS_EXIT_I32: u8 = 1u8;
+public const SEMANTIC_BINDING_ROLE_FILESYSTEM_HOST: u8 = 2u8;
+public const SEMANTIC_BINDING_ROLE_TIME_HOST: u8 = 3u8;
+public const SEMANTIC_BINDING_ROLE_CONSOLE_IO: u8 = 10u8;
+
+public const TERMINAL_PERM_OK: u8 = 0u8;
+public const TERMINAL_PERM_ERR_UNKNOWN_ROLE: u8 = 1u8;
+public const TERMINAL_PERM_ERR_PLAN_DIGEST_SHAPE: u8 = 2u8;
+public const TERMINAL_PERM_ERR_SCHEMA_DIGEST_MISMATCH: u8 = 3u8;
+public const TERMINAL_PERM_ERR_PLAN_DIGEST_MISMATCH: u8 = 4u8;
+public const TERMINAL_PERM_ERR_OWNER_OR_PATH_MISMATCH: u8 = 5u8;
+public const TERMINAL_PERM_ERR_DUPLICATE_ROLE: u8 = 6u8;
+public const TERMINAL_PERM_ERR_DUPLICATE_SERVICE: u8 = 7u8;
+public const TERMINAL_PERM_ERR_DETACHED_PERMISSION: u8 = 8u8;
+
+public data SemanticBindingProjectionEntry [copy] {
+    role_tag: u8;
+    service_key_hash: u64;
+    has_plan_digest: bool8;
+    schema_digest_matches_target: bool8;
+    plan_digest_matches_target: bool8;
+    owner_and_path_match_target: bool8;
+    permission_count: u64;
+    all_permissions_attached_to_schema: bool8;
+}
+
+public data TerminalPermissionsProjectionResult [copy] {
+    status: u8;
+    projected_service_count: u64;
+}
+
+machine semantic_binding_role_is_plan_bound(
+    role_tag: u8
+) -> bool8
+    reaches none
+{
+    let outcome: bool8 = match role_tag {
+        1u8 -> true,
+        10u8 -> true,
+        _ -> false
+    };
+    outcome
+}
+
+machine semantic_binding_role_is_known(
+    role_tag: u8
+) -> bool8
+    reaches none
+{
+    let outcome: bool8 = match role_tag {
+        1u8 -> true,
+        2u8 -> true,
+        3u8 -> true,
+        10u8 -> true,
+        _ -> false
+    };
+    outcome
+}
+
+machine has_prior_semantic_binding_role(
+    entries: @[SemanticBindingProjectionEntry],
+    limit: u64,
+    role_tag: u8
+) -> bool8
+    reaches none
+    requires limit <= entries.length
+{
+    scan(entries, limit, role_tag, 0u64)
+
+    machine scan(
+        rows: @[SemanticBindingProjectionEntry],
+        bound: u64,
+        target_role: u8,
+        index: u64
+    ) -> bool8
+        reaches none
+        requires bound <= rows.length && index <= bound
+        terminates by bound - index
+    {
+        let outcome: bool8 = match index < bound {
+            false -> false,
+            true ->
+                match rows[index].role_tag == target_role {
+                    true -> true,
+                    false -> scan(rows, bound, target_role, index + 1u64)
+                }
+        };
+        outcome
+    }
+}
+
+machine has_prior_semantic_binding_service(
+    entries: @[SemanticBindingProjectionEntry],
+    limit: u64,
+    service_key_hash: u64
+) -> bool8
+    reaches none
+    requires limit <= entries.length
+{
+    scan(entries, limit, service_key_hash, 0u64)
+
+    machine scan(
+        rows: @[SemanticBindingProjectionEntry],
+        bound: u64,
+        target_service: u64,
+        index: u64
+    ) -> bool8
+        reaches none
+        requires bound <= rows.length && index <= bound
+        terminates by bound - index
+    {
+        let outcome: bool8 = match index < bound {
+            false -> false,
+            true ->
+                match rows[index].service_key_hash == target_service {
+                    true -> true,
+                    false -> scan(rows, bound, target_service, index + 1u64)
+                }
+        };
+        outcome
+    }
+}
+
+// Mirrors `authority_review/terminal_permissions.rs::project_terminal_permissions`:
+// validates every accepted semantic binding fail-closed against the checked
+// target module's schemas and selected provider plans, refusing unknown roles,
+// mismatched digests, duplicate roles/services, or detached permissions.
+public machine validate_semantic_bindings_terminal_permissions(
+    entries: @[SemanticBindingProjectionEntry]
+) -> TerminalPermissionsProjectionResult
+    reaches none
+{
+    scan_entries(entries, 0u64, 0u64)
+
+    machine scan_entries(
+        rows: @[SemanticBindingProjectionEntry],
+        index: u64,
+        projected_count: u64
+    ) -> TerminalPermissionsProjectionResult
+        reaches none
+        requires index <= rows.length && projected_count <= index
+        terminates by rows.length - index
+    {
+        let outcome: TerminalPermissionsProjectionResult = match index < rows.length {
+            false -> TerminalPermissionsProjectionResult {
+                    status: TERMINAL_PERM_OK,
+                    projected_service_count: projected_count
+                },
+            true -> {
+                let entry: SemanticBindingProjectionEntry = rows[index];
+                let requires_plan: bool8 = semantic_binding_role_is_plan_bound(entry.role_tag);
+                match {
+                    !semantic_binding_role_is_known(entry.role_tag) ->
+                        TerminalPermissionsProjectionResult {
+                            status: TERMINAL_PERM_ERR_UNKNOWN_ROLE,
+                            projected_service_count: 0u64
+                        },
+                    entry.has_plan_digest != requires_plan ->
+                        TerminalPermissionsProjectionResult {
+                            status: TERMINAL_PERM_ERR_PLAN_DIGEST_SHAPE,
+                            projected_service_count: 0u64
+                        },
+                    !entry.schema_digest_matches_target ->
+                        TerminalPermissionsProjectionResult {
+                            status: TERMINAL_PERM_ERR_SCHEMA_DIGEST_MISMATCH,
+                            projected_service_count: 0u64
+                        },
+                    requires_plan && !entry.plan_digest_matches_target ->
+                        TerminalPermissionsProjectionResult {
+                            status: TERMINAL_PERM_ERR_PLAN_DIGEST_MISMATCH,
+                            projected_service_count: 0u64
+                        },
+                    !entry.owner_and_path_match_target ->
+                        TerminalPermissionsProjectionResult {
+                            status: TERMINAL_PERM_ERR_OWNER_OR_PATH_MISMATCH,
+                            projected_service_count: 0u64
+                        },
+                    has_prior_semantic_binding_role(rows, index, entry.role_tag) ->
+                        TerminalPermissionsProjectionResult {
+                            status: TERMINAL_PERM_ERR_DUPLICATE_ROLE,
+                            projected_service_count: 0u64
+                        },
+                    has_prior_semantic_binding_service(rows, index, entry.service_key_hash) ->
+                        TerminalPermissionsProjectionResult {
+                            status: TERMINAL_PERM_ERR_DUPLICATE_SERVICE,
+                            projected_service_count: 0u64
+                        },
+                    entry.permission_count > 0u64 && !entry.all_permissions_attached_to_schema ->
+                        TerminalPermissionsProjectionResult {
+                            status: TERMINAL_PERM_ERR_DETACHED_PERMISSION,
+                            projected_service_count: 0u64
+                        },
+                    _ -> {
+                        let next_projected: u64 = match entry.permission_count > 0u64 {
+                            true -> projected_count + 1u64,
+                            false -> projected_count
+                        };
+                        scan_entries(rows, index + 1u64, next_projected)
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
