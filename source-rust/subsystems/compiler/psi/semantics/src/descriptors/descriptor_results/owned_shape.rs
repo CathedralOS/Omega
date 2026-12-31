@@ -114,6 +114,118 @@ pub(crate) fn plain_owned_shape_indexed(
     supported
 }
 
+/// Returns `true` when moving an owned value of `root` into a typed-memory
+/// callee without native-write reach cannot grant write access to any
+/// caller-visible storage.
+///
+/// Inline fields (including owned scalars, inline atomics, bounded owned byte
+/// sequences, and non-borrowing opaques) belong exclusively to the moved value.
+/// Any borrowed byte view, element view, or reference carried inside the value
+/// must be a shared borrow whose target permits no shared interior mutation.
+pub(crate) fn owned_without_write_access_indexed(
+    types: &crate::descriptors::descriptor_lifetimes::StructuralTypeIndex<'_>,
+    root: StructuralTypeId,
+) -> bool {
+    if plain_owned_shape_indexed(types, root) {
+        return true;
+    }
+    fn visit(
+        types: &crate::descriptors::descriptor_lifetimes::StructuralTypeIndex<'_>,
+        type_id: StructuralTypeId,
+        active_types: &mut Vec<StructuralTypeId>,
+        verified_types: &mut IdSet<StructuralTypeId>,
+    ) -> bool {
+        if verified_types.contains(type_id) || plain_owned_shape_indexed(types, type_id) {
+            return true;
+        }
+        if active_types.contains(&type_id) {
+            return false;
+        }
+        let Some(declaration) = types.find(type_id) else {
+            return false;
+        };
+        active_types.push(type_id);
+        let mut field_is_read_only = |field: &terminal_psi::StructuralFieldDeclaration| {
+            if field.relevance.is_erased() {
+                return matches!(field.field_type, StructuralFieldType::Erased { .. });
+            }
+            match &field.field_type {
+                StructuralFieldType::Scalar(_)
+                | StructuralFieldType::Atomic(_)
+                | StructuralFieldType::AtomicBoundedInteger(_)
+                | StructuralFieldType::BoundedInteger(_)
+                | StructuralFieldType::RefinedScalar(_)
+                | StructuralFieldType::IeeeFloat(_) => true,
+                StructuralFieldType::Structural(child) => {
+                    visit(types, *child, active_types, verified_types)
+                }
+                StructuralFieldType::ByteSequence(carrier)
+                | StructuralFieldType::PredicateByteSequence { carrier, .. } => matches!(
+                    carrier,
+                    ByteSequenceCarrier::BoundedOwned { .. }
+                        | ByteSequenceCarrier::BorrowedView {
+                            access: Some(terminal_psi::StructuralAccess::SharedBorrow),
+                        }
+                        | ByteSequenceCarrier::BoundedView {
+                            access: Some(terminal_psi::StructuralAccess::SharedBorrow),
+                            ..
+                        }
+                ),
+                StructuralFieldType::Erased { .. } => false,
+            }
+        };
+        let supported = match &declaration.shape {
+            StructuralTypeShape::TypeParameter | StructuralTypeShape::BorrowingOpaque { .. } => {
+                false
+            }
+            StructuralTypeShape::Opaque => !declaration.has_erased_lifetimes,
+            StructuralTypeShape::PrimitiveScalar(_) | StructuralTypeShape::AtomicCell(_) => true,
+            StructuralTypeShape::ByteSequence(carrier) => matches!(
+                carrier,
+                ByteSequenceCarrier::BoundedOwned { .. }
+                    | ByteSequenceCarrier::BorrowedView {
+                        access: Some(terminal_psi::StructuralAccess::SharedBorrow),
+                    }
+                    | ByteSequenceCarrier::BoundedView {
+                        access: Some(terminal_psi::StructuralAccess::SharedBorrow),
+                        ..
+                    }
+            ),
+            StructuralTypeShape::ElementView { element, access } => {
+                *access == Some(terminal_psi::StructuralAccess::SharedBorrow)
+                    && crate::shared_mutation_indexed(types, *element, &[])
+                        == crate::SharedMutation::None
+            }
+            StructuralTypeShape::Reference { referent, access } => {
+                *access == terminal_psi::StructuralAccess::SharedBorrow
+                    && crate::shared_mutation_indexed(types, *referent, &[])
+                        == crate::SharedMutation::None
+            }
+            StructuralTypeShape::Record { fields, .. } => {
+                fields.iter().all(&mut field_is_read_only)
+            }
+            StructuralTypeShape::Sum { cases } => cases
+                .iter()
+                .flat_map(|case| &case.fields)
+                .all(&mut field_is_read_only),
+            StructuralTypeShape::Mixed { fields, cases }
+            | StructuralTypeShape::TargetSum { fields, cases, .. } => fields
+                .iter()
+                .chain(cases.iter().flat_map(|case| &case.fields))
+                .all(&mut field_is_read_only),
+            StructuralTypeShape::FixedArray { element, .. } => {
+                visit(types, *element, active_types, verified_types)
+            }
+        };
+        active_types.pop();
+        if supported {
+            verified_types.insert(type_id);
+        }
+        supported
+    }
+    visit(types, root, &mut Vec::new(), &mut IdSet::new())
+}
+
 pub(crate) fn owned_shared_byte_descriptor_shape<'a>(
     types: impl crate::StructuralDeclarations<'a>,
     root: StructuralTypeId,
@@ -491,5 +603,119 @@ mod tests {
         assert!(owned_plain_referent_shape(types.iter(), id(4)));
         assert!(!owned_plain_referent_shape(types.iter(), id(7)));
         assert!(!owned_plain_referent_shape(types.iter(), id(8)));
+    }
+
+    #[test]
+    fn owned_without_write_access_accepts_shared_views_and_rejects_writable_or_atomic_borrows() {
+        use super::owned_without_write_access_indexed;
+        use terminal_psi::ByteSequenceCarrier;
+
+        let shared_bytes = decl(
+            1,
+            StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BorrowedView {
+                access: Some(StructuralAccess::SharedBorrow),
+            }),
+        );
+        let mutable_bytes = decl(
+            2,
+            StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BorrowedView {
+                access: Some(StructuralAccess::MutableBorrow),
+            }),
+        );
+        let owned_opaque = decl(3, StructuralTypeShape::Opaque);
+        let mut borrowing_opaque = decl(4, StructuralTypeShape::Opaque);
+        borrowing_opaque.has_erased_lifetimes = true;
+
+        let mut check_entry = decl(
+            5,
+            StructuralTypeShape::Record {
+                fields: vec![structural_field(1, 1), structural_field(2, 3)],
+                storage: StructuralRecordStorage::Packed,
+            },
+        );
+        check_entry.has_erased_lifetimes = true;
+
+        let mut mutable_entry = decl(
+            6,
+            StructuralTypeShape::Record {
+                fields: vec![structural_field(3, 2), structural_field(4, 3)],
+                storage: StructuralRecordStorage::Packed,
+            },
+        );
+        mutable_entry.has_erased_lifetimes = true;
+
+        let atomic_cell = decl(
+            7,
+            StructuralTypeShape::AtomicCell(semantic_vocabulary::AtomicCellType::Boolean),
+        );
+        let shared_atomic_ref = decl(
+            8,
+            StructuralTypeShape::Reference {
+                referent: id(7),
+                access: StructuralAccess::SharedBorrow,
+            },
+        );
+        let mut shared_atomic_holder = decl(
+            9,
+            StructuralTypeShape::Record {
+                fields: vec![structural_field(5, 8)],
+                storage: StructuralRecordStorage::Packed,
+            },
+        );
+        shared_atomic_holder.has_erased_lifetimes = true;
+
+        let mut opaque_borrowing_holder = decl(
+            10,
+            StructuralTypeShape::Record {
+                fields: vec![structural_field(6, 4)],
+                storage: StructuralRecordStorage::Packed,
+            },
+        );
+        opaque_borrowing_holder.has_erased_lifetimes = true;
+
+        let scalar = decl(
+            11,
+            StructuralTypeShape::PrimitiveScalar(ScalarType::BooleanBits(
+                semantic_vocabulary::BooleanWidth::BYTE,
+            )),
+        );
+        let shared_scalar_ref = decl(
+            12,
+            StructuralTypeShape::Reference {
+                referent: id(11),
+                access: StructuralAccess::SharedBorrow,
+            },
+        );
+        let mut shared_scalar_holder = decl(
+            13,
+            StructuralTypeShape::Record {
+                fields: vec![structural_field(7, 12), structural_field(8, 7)],
+                storage: StructuralRecordStorage::Packed,
+            },
+        );
+        shared_scalar_holder.has_erased_lifetimes = true;
+
+        let types = [
+            shared_bytes,
+            mutable_bytes,
+            owned_opaque,
+            borrowing_opaque,
+            check_entry,
+            mutable_entry,
+            atomic_cell,
+            shared_atomic_ref,
+            shared_atomic_holder,
+            opaque_borrowing_holder,
+            scalar,
+            shared_scalar_ref,
+            shared_scalar_holder,
+        ];
+        let type_index = crate::descriptors::descriptor_lifetimes::StructuralTypeIndex::new(&types);
+
+        assert!(owned_without_write_access_indexed(&type_index, id(5)));
+        assert!(owned_without_write_access_indexed(&type_index, id(13)));
+        assert!(!owned_without_write_access_indexed(&type_index, id(6)));
+        assert!(!owned_without_write_access_indexed(&type_index, id(9)));
+        assert!(!owned_without_write_access_indexed(&type_index, id(10)));
     }
 }

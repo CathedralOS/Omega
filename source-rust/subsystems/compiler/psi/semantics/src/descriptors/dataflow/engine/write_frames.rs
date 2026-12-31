@@ -512,35 +512,14 @@ impl<'a> DescriptorDataflow<'a> {
                     }
                 }
                 StructuralAccess::Owned => {
-                    if plain_owned_shape_indexed(&self.type_index, structural_type) {
+                    if crate::descriptor_results::owned_without_write_access_indexed(
+                        &self.type_index,
+                        structural_type,
+                    ) {
                         continue;
                     }
-                    let Some(declaration) = self.type_index.find(structural_type) else {
+                    if !append_view_targets(position, structural_type, located) {
                         return false;
-                    };
-                    match &declaration.shape {
-                        StructuralTypeShape::ByteSequence(
-                            terminal_psi::ByteSequenceCarrier::BorrowedView {
-                                access: Some(StructuralAccess::SharedBorrow),
-                            }
-                            | terminal_psi::ByteSequenceCarrier::BoundedView {
-                                access: Some(StructuralAccess::SharedBorrow),
-                                ..
-                            },
-                        ) => continue,
-                        StructuralTypeShape::ElementView {
-                            element,
-                            access: Some(StructuralAccess::SharedBorrow),
-                        } if crate::shared_mutation_indexed(&self.type_index, *element, &[])
-                            == crate::SharedMutation::None =>
-                        {
-                            continue;
-                        }
-                        _ => {
-                            if !append_view_targets(position, structural_type, located) {
-                                return false;
-                            }
-                        }
                     }
                 }
                 StructuralAccess::MutableBorrow | StructuralAccess::WriteOnlyBorrow => {
@@ -1967,7 +1946,10 @@ impl<'a> DescriptorDataflow<'a> {
                         == crate::SharedMutation::Unbounded
                 }
                 StructuralAccess::Owned => {
-                    if plain_owned_shape_indexed(&self.type_index, param.structural_type) {
+                    if crate::descriptor_results::owned_without_write_access_indexed(
+                        &self.type_index,
+                        param.structural_type,
+                    ) {
                         return false;
                     }
                     let Some(declaration) = self.type_index.find(param.structural_type) else {
@@ -1979,14 +1961,8 @@ impl<'a> DescriptorDataflow<'a> {
                             if carrier.is_borrowed()
                     ) && !matches!(
                         &declaration.shape,
-                        StructuralTypeShape::ElementView { element, access }
+                        StructuralTypeShape::ElementView { element, .. }
                             if plain_owned_shape_indexed(&self.type_index, *element)
-                                || (*access == Some(StructuralAccess::SharedBorrow)
-                                    && crate::shared_mutation_indexed(
-                                        &self.type_index,
-                                        *element,
-                                        &[],
-                                    ) == crate::SharedMutation::None)
                     )
                 }
                 StructuralAccess::MutableBorrow | StructuralAccess::WriteOnlyBorrow => {
@@ -2273,7 +2249,10 @@ impl<'a> DescriptorDataflow<'a> {
                         == crate::SharedMutation::None
                 }
                 StructuralAccess::Owned => {
-                    plain_owned_shape_indexed(&self.type_index, param.structural_type)
+                    crate::descriptor_results::owned_without_write_access_indexed(
+                        &self.type_index,
+                        param.structural_type,
+                    )
                 }
                 StructuralAccess::MutableBorrow | StructuralAccess::WriteOnlyBorrow => false,
             })
@@ -2465,33 +2444,13 @@ impl<'a> DescriptorDataflow<'a> {
                                 }
                             }
                             StructuralAccess::Owned => {
-                                if plain_owned_shape_indexed(&self.type_index, structural_type) {
+                                if crate::descriptor_results::owned_without_write_access_indexed(
+                                    &self.type_index,
+                                    structural_type,
+                                ) {
                                     continue;
                                 }
-                                let declaration = self.type_index.find(structural_type)?;
-                                match &declaration.shape {
-                                    StructuralTypeShape::ByteSequence(
-                                        terminal_psi::ByteSequenceCarrier::BorrowedView {
-                                            access: Some(StructuralAccess::SharedBorrow),
-                                        }
-                                        | terminal_psi::ByteSequenceCarrier::BoundedView {
-                                            access: Some(StructuralAccess::SharedBorrow),
-                                            ..
-                                        },
-                                    ) => continue,
-                                    StructuralTypeShape::ElementView {
-                                        element,
-                                        access: Some(StructuralAccess::SharedBorrow),
-                                    } if crate::shared_mutation_indexed(
-                                        &self.type_index,
-                                        *element,
-                                        &[],
-                                    ) == crate::SharedMutation::None =>
-                                    {
-                                        continue;
-                                    }
-                                    _ => return None,
-                                }
+                                return None;
                             }
                             StructuralAccess::MutableBorrow | StructuralAccess::WriteOnlyBorrow => {
                                 if !plain_owned_shape_indexed(&self.type_index, structural_type) {
@@ -4969,6 +4928,266 @@ mod slice12_write_frame_tests {
         assert_eq!(
             dataflow
                 .write_targets(caller_opaque_without_contents_id, call_pos)
+                .unwrap(),
+            None
+        );
+    }
+
+    #[test]
+    fn owned_record_with_shared_byte_view_stays_write_free_while_mutable_byte_view_fails_closed() {
+        use crate::descriptor_lifetimes::{DescriptorFlowEdge, DescriptorFlowStep};
+        use semantic_vocabulary::{
+            BlockId, OperationId, PlaceId, StructuralFieldId, StructuralTypeId,
+        };
+        use terminal_psi::{
+            BindingRelevance, ByteSequenceCarrier, StructuralAccess, StructuralFieldDeclaration,
+            StructuralFieldType, StructuralMultiplicity, StructuralRecordStorage,
+            StructuralTypeDeclaration, StructuralTypeShape, TerminalIdentityIndex,
+        };
+
+        let shared_bytes_id = StructuralTypeId::new(1).unwrap();
+        let mutable_bytes_id = StructuralTypeId::new(2).unwrap();
+        let readonly_record_id = StructuralTypeId::new(3).unwrap();
+        let writable_record_id = StructuralTypeId::new(4).unwrap();
+
+        let make_decl =
+            |id: StructuralTypeId, has_erased_lifetimes: bool, shape: StructuralTypeShape| {
+                StructuralTypeDeclaration {
+                    declaration_identity: Default::default(),
+                    id,
+                    identity: TerminalIdentityIndex::ABSENT,
+                    quotient_carrier: None,
+                    owns_linear_claim: false,
+                    multiplicity: StructuralMultiplicity::Affine,
+                    no_code_affine_cleanup: true,
+                    descriptor_cleanup: false,
+                    has_erased_lifetimes,
+                    nominal_cleanup: None,
+                    shape,
+                    scalar_restriction: None,
+                    requires: Vec::new(),
+                }
+            };
+        let make_field =
+            |field_index: u32, structural_type: StructuralTypeId| StructuralFieldDeclaration {
+                declaration_identity: Default::default(),
+                inline_carrier: None,
+                id: StructuralFieldId::new(u64::from(field_index)).unwrap(),
+                identity: TerminalIdentityIndex(field_index),
+                relevance: BindingRelevance::Relevant,
+                field_type: StructuralFieldType::Structural(structural_type),
+                storage: None,
+            };
+
+        let types = [
+            make_decl(
+                shared_bytes_id,
+                false,
+                StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BorrowedView {
+                    access: Some(StructuralAccess::SharedBorrow),
+                }),
+            ),
+            make_decl(
+                mutable_bytes_id,
+                false,
+                StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BorrowedView {
+                    access: Some(StructuralAccess::MutableBorrow),
+                }),
+            ),
+            make_decl(
+                readonly_record_id,
+                true,
+                StructuralTypeShape::Record {
+                    fields: vec![make_field(1, shared_bytes_id)],
+                    storage: StructuralRecordStorage::Packed,
+                },
+            ),
+            make_decl(
+                writable_record_id,
+                true,
+                StructuralTypeShape::Record {
+                    fields: vec![make_field(2, mutable_bytes_id)],
+                    storage: StructuralRecordStorage::Packed,
+                },
+            ),
+        ];
+
+        let make_machine =
+            |id, places: Vec<DescriptorPlace>, place_types: Vec<(PlaceId, StructuralTypeId)>| {
+                let entry = (BlockId::new(1).unwrap(), 0);
+                let mut place_type_map = crate::descriptors::descriptor_results::FlatIdMap::new();
+                for (place, structural_type) in place_types {
+                    place_type_map.insert(place, structural_type);
+                }
+                let mut private_storage =
+                    crate::descriptors::descriptor_results::PrivateStorage::default();
+                private_storage.typed_memory = true;
+                private_storage.no_native_write_reach = true;
+                DescriptorMachine {
+                    id,
+                    returns: None,
+                    places,
+                    place_types: place_type_map,
+                    entry,
+                    flow: Default::default(),
+                    case_constructors: Default::default(),
+                    zeroed_case_roots: Default::default(),
+                    case_successors: Default::default(),
+                    originations: Default::default(),
+                    projections: Default::default(),
+                    contents_queries: Default::default(),
+                    contents_transfers: Default::default(),
+                    payload_producers: Default::default(),
+                    payload_entry_predicates: None,
+                    unsigned_index_literals: Vec::new(),
+                    payload_scalar_definitions: Default::default(),
+                    payload_scalar_postconditions: Default::default(),
+                    payload_scalar_parameters:
+                        crate::descriptors::descriptor_results::FlatIdMap::new(),
+                    scalar_payload_reads: Default::default(),
+                    payload_edge_predicates: Default::default(),
+                    payload_scalar_bindings: Default::default(),
+                    scalar_payload_writes: Default::default(),
+                    payload_invalidations: Default::default(),
+                    private_storage,
+                    unresolved_contents_writes: Default::default(),
+                    indexed_call_storage: Default::default(),
+                    storage_derivations: Default::default(),
+                    calls: Default::default(),
+                    normal_exits: vec![entry],
+                }
+            };
+        let make_step = |targets: &[DescriptorPosition]| DescriptorFlowStep {
+            definitions: Vec::new(),
+            successors: targets
+                .iter()
+                .copied()
+                .map(|target| DescriptorFlowEdge {
+                    borrowed_header_ends: std::sync::Arc::from([]),
+                    target,
+                    edge: None,
+                    effects: Vec::new(),
+                    definitions: Vec::new(),
+                    parameters: Vec::new(),
+                    bindings: Vec::new(),
+                })
+                .collect(),
+            ..Default::default()
+        };
+
+        let argument_place = PlaceId::new(1).unwrap();
+        let readonly_callee_id = MachineId::new(1).unwrap();
+        let readonly_caller_id = MachineId::new(2).unwrap();
+        let writable_callee_id = MachineId::new(3).unwrap();
+        let writable_caller_id = MachineId::new(4).unwrap();
+
+        let make_opaque_owned_callee = |id, parameter_type| {
+            let mut callee = make_machine(
+                id,
+                vec![DescriptorPlace {
+                    producer: None,
+                    place: argument_place,
+                    definition: DescriptorDefinition::Parameter {
+                        position: 0,
+                        structural_type: parameter_type,
+                        access: StructuralAccess::Owned,
+                    },
+                }],
+                vec![(argument_place, parameter_type)],
+            );
+            callee.flow.insert(callee.entry, make_step(&[]));
+            callee
+                .insert_call(
+                    callee.entry,
+                    DescriptorInvocation {
+                        native_address_arguments: Vec::new(),
+                        scalar_arguments: Vec::new(),
+                        owner: DescriptorInvocationOwner::Operation(OperationId::new(1).unwrap()),
+                        target: DescriptorInvocationTarget::Provider {
+                            results: Vec::new(),
+                            effects: Vec::new(),
+                            invalidates_contents: true,
+                            write_effect: ProviderWriteEffect::Opaque,
+                        },
+                        arguments: Vec::new(),
+                        argument_contents: Vec::new(),
+                        result: None,
+                    },
+                )
+                .unwrap();
+            callee
+        };
+
+        let make_caller = |id, callee_id, parameter_type| {
+            let mut caller = make_machine(
+                id,
+                vec![DescriptorPlace {
+                    producer: None,
+                    place: argument_place,
+                    definition: DescriptorDefinition::Parameter {
+                        position: 0,
+                        structural_type: parameter_type,
+                        access: StructuralAccess::Owned,
+                    },
+                }],
+                vec![(argument_place, parameter_type)],
+            );
+            let call_position = (caller.entry.0, 1);
+            caller.normal_exits = vec![call_position];
+            caller
+                .flow
+                .insert(caller.entry, make_step(&[call_position]));
+            caller.flow.insert(call_position, make_step(&[]));
+            caller
+                .insert_call(
+                    call_position,
+                    DescriptorInvocation {
+                        native_address_arguments: Vec::new(),
+                        scalar_arguments: Vec::new(),
+                        owner: DescriptorInvocationOwner::Operation(OperationId::new(2).unwrap()),
+                        target: DescriptorInvocationTarget::Machine(callee_id),
+                        arguments: vec![Some(DescriptorLocation::whole(argument_place))],
+                        argument_contents: vec![None],
+                        result: None,
+                    },
+                )
+                .unwrap();
+            caller
+        };
+
+        let graph = [
+            make_opaque_owned_callee(readonly_callee_id, readonly_record_id),
+            make_caller(readonly_caller_id, readonly_callee_id, readonly_record_id),
+            make_opaque_owned_callee(writable_callee_id, writable_record_id),
+            make_caller(writable_caller_id, writable_callee_id, writable_record_id),
+        ];
+        let mut dataflow = DescriptorDataflow::new(&types, &graph);
+        dataflow.prepare_write_frame(readonly_callee_id).unwrap();
+        dataflow.prepare_write_frame(writable_callee_id).unwrap();
+
+        let call_position = (graph[1].entry.0, 1);
+        let readonly_call_step = graph[1].flow.get(&call_position).unwrap();
+        assert!(!dataflow.row_forces_opaque_write_frame(
+            &graph[1],
+            call_position,
+            readonly_call_step
+        ));
+        assert_eq!(
+            dataflow
+                .write_targets(readonly_caller_id, call_position)
+                .unwrap(),
+            Some(Vec::new())
+        );
+
+        let writable_call_step = graph[3].flow.get(&call_position).unwrap();
+        assert!(dataflow.row_forces_opaque_write_frame(
+            &graph[3],
+            call_position,
+            writable_call_step
+        ));
+        assert_eq!(
+            dataflow
+                .write_targets(writable_caller_id, call_position)
                 .unwrap(),
             None
         );

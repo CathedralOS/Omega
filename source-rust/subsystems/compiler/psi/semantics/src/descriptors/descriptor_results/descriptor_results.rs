@@ -117,7 +117,8 @@ pub use transfer_sources::{
 };
 pub(crate) mod owned_shape;
 pub(crate) use owned_shape::{
-    owned_shared_byte_descriptor_shape, plain_owned_shape, plain_owned_shape_indexed,
+    owned_shared_byte_descriptor_shape, owned_without_write_access_indexed, plain_owned_shape,
+    plain_owned_shape_indexed,
 };
 #[path = "invocation/invocation.rs"]
 pub(crate) mod invocation;
