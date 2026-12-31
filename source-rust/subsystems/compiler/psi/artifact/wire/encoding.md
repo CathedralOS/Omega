@@ -1315,6 +1315,25 @@ An operation row contains the following fields in order.
 4. The result payload selected by the low two bits.
 5. Operation tag (`u8`) and the fields listed below for that tag.
 
+A structural operation result in the operations table starts with nonzero
+place and structural type IDs (unsigned varints), then one descriptor byte.
+Bits 0–1 encode multiplicity (1 unrestricted, 2 affine, 3 linear; reject 0).
+Bits 2–6 indicate nonempty lists in order: qualifications, projected
+qualifications, additional input qualifications, establishments, claims.
+Write only the present lists in their usual counted form. Reject explicit
+empty lists. Claim IDs and paths always belong to this particular result.
+
+Bit 7 reuses the previous nonempty projected qualification list in this
+machine. Set it **and bit 3** and omit that list's bytes exactly when the
+ordered path/domain pairs are identical to the remembered list. Remember
+each new nonempty inline list across blocks, ignoring results without
+projections. Forget it after 15 reuses or at the machine boundary. This
+bounds the number of uses of one inline list to 16, independent of page
+boundaries or encoder scheduling. Reject a missing predecessor, reuse
+without bit 3, or an inline duplicate while reuse is available. These rules
+describe the flat column only; the interleaved record used by proof digests
+retains its explicit fields.
+
 For goal-free scalar leaves, each operand value ID must resolve to a unique
 scalar declaration in the machine. The operand and result types must satisfy
 the operation's scalar schema. For example, integer equality accepts different
@@ -2016,7 +2035,7 @@ Older markers are rejected before their payload is read.
 | 58 | per-value packages | counted schemas, counted openings, counted operation sites (`DECLARATIONS`) |
 | 59 | assembly linear disposals | counted `(machine_id, parameter_id)` rows (`PROOFS`) |
 
-Format 333 partitions these tables across the six-table flat header (`IDENTITIES`, `DECLARATIONS`, `PROOFS`, plus `MACHINE_INDEX`, `MACHINE_BODIES`, and `MACHINE_CONTRACTS` for machines). Legacy dynamic dispatch was retired at marker 319 and has no wire table.
+Format 334 partitions these tables across the six-table flat header (`IDENTITIES`, `DECLARATIONS`, `PROOFS`, plus `MACHINES`, `BLOCKS`, and `OPERATIONS` for machines). Legacy dynamic dispatch was retired at marker 319 and has no wire table.
 
 A schema holds its public record storage ID and a counted list of abstract
 storage type IDs in hidden-parameter order. Schemas are sorted by record ID.
@@ -2615,7 +2634,7 @@ record whose geometry remains target dependent uses structural shape tag `13`,
 a nonzero layout-application `u32`, and its counted structural fields. It has
 no packed or host-selected geometry in the portable artifact.
 
-A record's or sum's invariant must survive its chosen physical layout. In Format 333,
+A record's or sum's invariant must survive its chosen physical layout. In Format 334,
 structural shape tags `1` (packed record), `3` (sum), `10` (authored record), `13` (target
 layout record), `14` (access view), `15` (accessor), and `22` (pending sum) unconditionally
 carry their counted `requires` clauses as canonical propositions in authored order immediately
@@ -3944,7 +3963,7 @@ domain digest includes the `u64` byte length followed by the bytes being hashed.
 
 ### Modular proof ledger
 
-Format 333 permits one optional trailing Section 6 after the last declared
+Format 334 permits one optional trailing Section 6 after the last declared
 section of a marker 4 artifact. The six packed semantic tables, program
 fingerprint, manifest and execution authority are unchanged. By default
 `--emit-psi` includes the ledger. With `--omit-proof-certificates`, the file

@@ -28,6 +28,7 @@ pub(crate) fn write_body_rows(
     slab: &WaveBodySlab,
     span: MachineBodySpan,
 ) -> Result<(), CodecError> {
+    let mut projections = Default::default();
     for (position, row) in slab.blocks(span).iter().enumerate() {
         let fields = slab.block_fields(span, position);
         let writer = &mut tables[BLOCKS];
@@ -45,6 +46,7 @@ pub(crate) fn write_body_rows(
                 &mut tables[OPERATIONS],
                 operation.header(slab),
                 &operation.decode_kind(slab),
+                &mut projections,
             )?;
         }
     }
@@ -58,6 +60,7 @@ pub(crate) fn read_body_rows(
     builder: &mut WaveBodyBuilder,
 ) -> Result<MachineBodySpan, CodecError> {
     builder.begin_machine();
+    let mut projections = Default::default();
     for _ in 0..count {
         let reader = &mut tables[BLOCKS];
         let id = Id::read(reader)?;
@@ -73,7 +76,7 @@ pub(crate) fn read_body_rows(
             return Err(CodecError::UnexpectedEnd);
         }
         for _ in 0..length {
-            let (header, kind) = read_operation_fields(operations)?;
+            let (header, kind) = read_operation_fields(operations, &mut projections)?;
             builder.push_operation(header, &kind);
         }
         let term = builder.terminator_row(&terminator);
@@ -196,23 +199,26 @@ fn check_body_columns(
 ) -> (Vec<u8>, Vec<u8>) {
     use crate::EncodedPsiTables;
     let mut reference: Tables<Writer> = Default::default();
+    let mut projections = Default::default();
     for block in blocks {
-        super::write_block_row(&mut reference, block).unwrap();
+        super::write_block_row(&mut reference, block, &mut projections).unwrap();
     }
     let (headers, operations) = EncodedPsiTables::encode_body_slab(slab, span).unwrap();
     assert_eq!(headers, reference[BLOCKS].as_bytes());
     assert_eq!(operations, reference[OPERATIONS].as_bytes());
     let mut check: Tables<Reader<'_>> = std::array::from_fn(|_| Reader::new(&[]));
     check[OPERATIONS] = Reader::new(&operations);
+    let mut projections = Default::default();
     for operation in blocks.iter().flat_map(|block| block.operations.iter()) {
-        let decoded = super::read_operation_row(&mut check)
+        let decoded = super::read_operation_row(&mut check, &mut projections)
             .unwrap_or_else(|error| panic!("{operation:?}: {error:?}"));
         assert_eq!(decoded, *operation);
     }
     check[BLOCKS] = Reader::new(&headers);
     check[OPERATIONS] = Reader::new(&operations);
+    let mut projections = Default::default();
     for block in blocks {
-        let decoded = super::read_block_row(&mut check)
+        let decoded = super::read_block_row(&mut check, &mut projections)
             .unwrap_or_else(|error| panic!("{:?}: {error:?}", block.terminator));
         assert_eq!(decoded, *block);
     }
@@ -238,7 +244,8 @@ fn publication_requires_closed_widths_even_when_the_slab_can_hold_binders() {
     let slab = builder.finish();
     assert_eq!(slab.materialize_blocks(span), blocks);
     let mut reference: Tables<Writer> = Default::default();
-    let expected = super::write_block_row(&mut reference, &blocks[0]).unwrap_err();
+    let expected =
+        super::write_block_row(&mut reference, &blocks[0], &mut Default::default()).unwrap_err();
     assert!(matches!(expected, CodecError::IntegerWidthClosure(_)));
     assert_eq!(
         crate::EncodedPsiTables::encode_body_slab(&slab, span).unwrap_err(),

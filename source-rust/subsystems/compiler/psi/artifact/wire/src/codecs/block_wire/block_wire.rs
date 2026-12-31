@@ -551,14 +551,21 @@ use terminal_psi::machines::body_slab::{OperationHeader, ResultFields};
 fn write_operation_row(
     tables: &mut Tables<Writer>,
     operation: &Operation,
+    projections: &mut crate::structural_result_wire::ProjectionWindow,
 ) -> Result<(), CodecError> {
-    write_operation_fields(&mut tables[OPERATIONS], operation.into(), &operation.kind)
+    write_operation_fields(
+        &mut tables[OPERATIONS],
+        operation.into(),
+        &operation.kind,
+        projections,
+    )
 }
 
 fn write_operation_fields(
     writer: &mut Writer,
     header: OperationHeader<'_>,
     kind: &OperationKind,
+    projections: &mut crate::structural_result_wire::ProjectionWindow,
 ) -> Result<(), CodecError> {
     let OperationHeader {
         id,
@@ -589,18 +596,22 @@ fn write_operation_fields(
     match result {
         ResultFields::Unit => Ok(()),
         ResultFields::Scalar(value) => ValueDeclarationField::write(writer, &value),
-        ResultFields::Structural(value) => StructuralResultField::write(writer, &value),
+        ResultFields::Structural(value) => projections.write(writer, &value),
     }?;
     OperationKindField::write(writer, kind)
 }
 
-fn read_operation_row(tables: &mut Tables<Reader<'_>>) -> Result<Operation, CodecError> {
-    let (header, kind) = read_operation_fields(&mut tables[OPERATIONS])?;
+fn read_operation_row(
+    tables: &mut Tables<Reader<'_>>,
+    projections: &mut crate::structural_result_wire::ProjectionWindow,
+) -> Result<Operation, CodecError> {
+    let (header, kind) = read_operation_fields(&mut tables[OPERATIONS], projections)?;
     Ok(header.into_operation(kind))
 }
 
 fn read_operation_fields(
     reader: &mut Reader<'_>,
+    projections: &mut crate::structural_result_wire::ProjectionWindow,
 ) -> Result<(OperationHeader<'static>, OperationKind), CodecError> {
     use semantic_vocabulary::{ContractId, OperationId, SuspensionCrossingId};
 
@@ -630,9 +641,7 @@ fn read_operation_fields(
     let result = match flags & 3 {
         0 => ResultFields::Unit,
         1 => ResultFields::Scalar(ValueDeclarationField::read(reader)?),
-        2 => ResultFields::Structural(std::borrow::Cow::Owned(StructuralResultField::read(
-            reader,
-        )?)),
+        2 => ResultFields::Structural(std::borrow::Cow::Owned(projections.read(reader)?)),
         tag => return Err(CodecError::InvalidTag("OperationResult", tag)),
     };
     Ok((
