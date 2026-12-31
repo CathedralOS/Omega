@@ -1332,7 +1332,8 @@ public machine test_field_runtime_index_record_array_write_and_read(
     // Positive write: container.items[idx] = src_item (`[Field(1), RuntimeIndex]`).
     let write_operation: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
         id: 1u64,
-        kind: 118u8,
+        kind: 78u8,
+        disposition: 1u8,
         left: 1u64,
         right: 2u64,
         constant: 2u64,
@@ -7459,4 +7460,849 @@ public machine test_record_home_first_field_disjoint_aliasing_and_sum_join_twins
         };
         outcome
     }
+}
+
+// Positive + fail-closed negative twins for `store_indexed_record` on mutable
+// ElementViews:
+// 1. Whole-element view store of a composite record (including sum leaves and
+//    >512 B stride).
+// 2. Projected sub-field record store (`index.field = base_byte_offset + 1`).
+// 3. Projected sub-field scalar fixed-array store (`arrays_buf[source - 1].live`,
+//    both register-backed and unmaterialized zeroed `[u8; 4]`).
+// 4. Projected sub-field 2-word byte-view store (`source` in `byte_views`).
+// 5. Negative fail-closed controls: OOB projected offset, `base_byte_offset >= stride`,
+//    whole-element byte-view source, array exceeding remaining stride, nonzero
+//    `index.extent`, and `stride > VIEW_MAX_STRIDE`.
+public machine test_view_projected_subfield_and_array_stores_bridge_twins(
+    bufs: @mutable BridgeLookupTestBufs
+)
+    satisfies PsiartToAdmittedInputTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable locals: |record_fields|::LocalFields;
+    mutable zext: [u8; 128];
+    mutable fields_buf: [|record_fields|::FieldBytes; 64];
+    mutable homes_buf: [|record_fields|::RecordHome; |record_fields|::LOCAL_HOMES_CAPACITY];
+    mutable arrays_buf: [|record_fields|::ArrayHome; |record_fields|::LOCAL_HOMES_CAPACITY];
+    mutable empty_records: |record_inputs|::Table;
+
+    let addr_ty: |scalar_body|::ScalarType = |scalar_body|::address_type();
+    let u64_ty: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64u16);
+    let u32_ty: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(32u16);
+    let u8_ty: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(8u16);
+    let unit_ty: |scalar_body|::ScalarType = |scalar_body|::unit_result_type();
+
+    // Place 1: target mutable ElementView (`byte_views` contains 1, ptr=reg 1, len=reg 2)
+    // Place 2: sub-record `{ u64, u32 }` (regs 3, 4)
+    // Place 3: scalar fixed array `[u8; 4]` (register-backed from args[0..4] = regs 5..8)
+    // Place 4: unmaterialized zeroed `[u8; 4]`
+    // Place 5: byte-view source `@[u8]` (`byte_views` contains 5, ptr=reg 9, len=reg 10)
+    // Place 6: composite record with sum disc `u64` + payload `u32` + `u8` (regs 11..13)
+    locals.layout.place_count = 6u64;
+    locals.layout.field_count = 10u64;
+    locals.layout.byte_views = |sets|::set(|sets|::single(1u64), 5u64, true);
+    locals.layout.first[0u64] = 0u16;
+    locals.layout.fields[0u64] = addr_ty;
+    locals.layout.fields[1u64] = u64_ty;
+    locals.layout.first[1u64] = 2u16;
+    locals.layout.fields[2u64] = u64_ty;
+    locals.layout.fields[3u64] = u32_ty;
+    locals.layout.first[2u64] = locals.layout.fields.length as u16;
+    locals.layout.array_elements[2u64] = u8_ty;
+    locals.layout.first[3u64] = locals.layout.fields.length as u16;
+    locals.layout.array_elements[3u64] = u8_ty;
+    locals.layout.first[4u64] = 4u16;
+    locals.layout.fields[4u64] = addr_ty;
+    locals.layout.fields[5u64] = u64_ty;
+    locals.layout.first[5u64] = 6u16;
+    locals.layout.fields[6u64] = u64_ty;
+    locals.layout.fields[7u64] = u32_ty;
+    locals.layout.fields[8u64] = u8_ty;
+    locals.next_register = 20u64;
+
+    require_ok(|record_fields|::bind_record(
+        @mutable locals,
+        @mutable zext[..],
+        @mutable fields_buf[..],
+        @mutable homes_buf[..],
+        @mutable arrays_buf[..],
+        1u64,
+        1u64,
+        2u64
+    ));
+    require_ok(|record_fields|::bind_record(
+        @mutable locals,
+        @mutable zext[..],
+        @mutable fields_buf[..],
+        @mutable homes_buf[..],
+        @mutable arrays_buf[..],
+        2u64,
+        3u64,
+        2u64
+    ));
+    require_ok(|record_fields|::bind_record(
+        @mutable locals,
+        @mutable zext[..],
+        @mutable fields_buf[..],
+        @mutable homes_buf[..],
+        @mutable arrays_buf[..],
+        5u64,
+        9u64,
+        2u64
+    ));
+    require_ok(|record_fields|::bind_record(
+        @mutable locals,
+        @mutable zext[..],
+        @mutable fields_buf[..],
+        @mutable homes_buf[..],
+        @mutable arrays_buf[..],
+        6u64,
+        11u64,
+        3u64
+    ));
+    arrays_buf[2u64] = |record_fields|::ArrayHome { live: true, extent: 4u32, first_value: 1u32 };
+    arrays_buf[3u64] = |record_fields|::ArrayHome { live: true, extent: 4u32, first_value: 0u32 };
+    let scalar_args: [u64; 4] = [5u64, 6u64, 7u64, 8u64];
+
+    // Positive 1: whole-element store of composite record (with >512 B stride = 1024 B).
+    let whole_rt: |scalar_body|::RuntimeIndex = |scalar_body|::RuntimeIndex {
+        value: 15u64,
+        measurement: 2u64,
+        obligation: 1u64,
+        carrier: u64_ty,
+        ..
+    };
+    let whole_op: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+        id: 1u64,
+        kind: 78u8,
+        disposition: 1u8,
+        left: 1u64,
+        right: 6u64,
+        constant: 1024u64,
+        constant_high: 3u64,
+        result: |scalar_body|::ScalarValue { scalar_type: unit_ty, .. },
+        ..
+    };
+    let whole_step: |record_fields|::FieldStep = |record_fields|::lower(
+        @empty_records,
+        @bufs.record_rows[..],
+        @scalar_args[..],
+        @mutable locals,
+        @mutable zext[..],
+        @mutable fields_buf[..],
+        @mutable homes_buf[..],
+        @mutable arrays_buf[..],
+        whole_op,
+        whole_rt,
+        |abstract_ir|::SCALAR_TYPE_UNIT,
+        true,
+        0u64,
+        @bufs.input_program,
+        @mutable bufs.ad_ops[..]
+    );
+    require_ok(whole_step.ok && whole_step.next_dest == 6u64);
+    require_ok(bufs.ad_ops[0u64].operation_kind == |abstract_ir|::ADMIT_OP_CONST_INT && bufs.ad_ops[0u64].immediate_magnitude == 1024u64);
+    require_ok(bufs.ad_ops[3u64].operation_kind == |abstract_ir|::ADMIT_OP_STORE_FIELD && bufs.ad_ops[3u64].storage_byte_offset == 0u32 && bufs.ad_ops[3u64].storage_access_bytes == 8u8);
+    require_ok(bufs.ad_ops[4u64].operation_kind == |abstract_ir|::ADMIT_OP_STORE_FIELD && bufs.ad_ops[4u64].storage_byte_offset == 8u32 && bufs.ad_ops[4u64].storage_access_bytes == 4u8);
+    require_ok(bufs.ad_ops[5u64].operation_kind == |abstract_ir|::ADMIT_OP_STORE_FIELD && bufs.ad_ops[5u64].storage_byte_offset == 12u32 && bufs.ad_ops[5u64].storage_access_bytes == 1u8);
+
+    // Positive 2: projected sub-field record store (`index.field = 17` -> base_byte_offset = 16, stride = 64).
+    let rec_proj_rt: |scalar_body|::RuntimeIndex = |scalar_body|::RuntimeIndex {
+        value: 15u64,
+        measurement: 2u64,
+        obligation: 1u64,
+        field: 17u64,
+        carrier: u64_ty,
+        ..
+    };
+    let rec_proj_op: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+        id: 2u64,
+        kind: 78u8,
+        disposition: 1u8,
+        left: 1u64,
+        right: 2u64,
+        constant: 64u64,
+        constant_high: 2u64,
+        result: |scalar_body|::ScalarValue { scalar_type: unit_ty, .. },
+        ..
+    };
+    let rec_proj_step: |record_fields|::FieldStep = |record_fields|::lower(
+        @empty_records,
+        @bufs.record_rows[..],
+        @scalar_args[..],
+        @mutable locals,
+        @mutable zext[..],
+        @mutable fields_buf[..],
+        @mutable homes_buf[..],
+        @mutable arrays_buf[..],
+        rec_proj_op,
+        rec_proj_rt,
+        |abstract_ir|::SCALAR_TYPE_UNIT,
+        true,
+        0u64,
+        @bufs.input_program,
+        @mutable bufs.ad_ops[..]
+    );
+    // 2 ops (CONST 16 + ADD) + 2 ops (CONST 64 + MUL) + 1 op (ADD) + 2 STORE_FIELDs = 7 ops.
+    require_ok(rec_proj_step.ok && rec_proj_step.next_dest == 7u64);
+    require_ok(bufs.ad_ops[0u64].operation_kind == |abstract_ir|::ADMIT_OP_CONST_INT && bufs.ad_ops[0u64].immediate_magnitude == 16u64);
+    require_ok(bufs.ad_ops[5u64].operation_kind == |abstract_ir|::ADMIT_OP_STORE_FIELD && bufs.ad_ops[5u64].storage_byte_offset == 0u32 && bufs.ad_ops[5u64].storage_access_bytes == 8u8);
+    require_ok(bufs.ad_ops[6u64].operation_kind == |abstract_ir|::ADMIT_OP_STORE_FIELD && bufs.ad_ops[6u64].storage_byte_offset == 8u32 && bufs.ad_ops[6u64].storage_access_bytes == 4u8);
+
+    // Positive 3: projected sub-field scalar fixed array (`[u8; 4]`, register-backed place 3, offset 8, stride 32).
+    let arr_proj_rt: |scalar_body|::RuntimeIndex = |scalar_body|::RuntimeIndex {
+        value: 15u64,
+        measurement: 2u64,
+        obligation: 1u64,
+        field: 9u64,
+        carrier: u64_ty,
+        ..
+    };
+    let arr_proj_op: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+        id: 3u64,
+        kind: 78u8,
+        disposition: 1u8,
+        left: 1u64,
+        right: 3u64,
+        constant: 32u64,
+        constant_high: 4u64,
+        result: |scalar_body|::ScalarValue { scalar_type: unit_ty, .. },
+        ..
+    };
+    let arr_proj_step: |record_fields|::FieldStep = |record_fields|::lower(
+        @empty_records,
+        @bufs.record_rows[..],
+        @scalar_args[..],
+        @mutable locals,
+        @mutable zext[..],
+        @mutable fields_buf[..],
+        @mutable homes_buf[..],
+        @mutable arrays_buf[..],
+        arr_proj_op,
+        arr_proj_rt,
+        |abstract_ir|::SCALAR_TYPE_UNIT,
+        true,
+        0u64,
+        @bufs.input_program,
+        @mutable bufs.ad_ops[..]
+    );
+    // 5 addr ops + 4 * (COPY_VALUE + STORE_FIELD) = 13 ops.
+    require_ok(arr_proj_step.ok && arr_proj_step.next_dest == 13u64);
+    require_ok(bufs.ad_ops[6u64].operation_kind == |abstract_ir|::ADMIT_OP_STORE_FIELD && bufs.ad_ops[6u64].storage_byte_offset == 0u32 && bufs.ad_ops[6u64].storage_access_bytes == 1u8);
+    require_ok(bufs.ad_ops[12u64].operation_kind == |abstract_ir|::ADMIT_OP_STORE_FIELD && bufs.ad_ops[12u64].storage_byte_offset == 3u32 && bufs.ad_ops[12u64].storage_access_bytes == 1u8);
+
+    // Positive 3b: unmaterialized zeroed `[u8; 4]` (place 4) into projected view sub-field.
+    let zero_arr_op: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+        id: 4u64,
+        kind: 78u8,
+        disposition: 1u8,
+        left: 1u64,
+        right: 4u64,
+        constant: 32u64,
+        constant_high: 4u64,
+        result: |scalar_body|::ScalarValue { scalar_type: unit_ty, .. },
+        ..
+    };
+    let zero_arr_step: |record_fields|::FieldStep = |record_fields|::lower(
+        @empty_records,
+        @bufs.record_rows[..],
+        @scalar_args[..],
+        @mutable locals,
+        @mutable zext[..],
+        @mutable fields_buf[..],
+        @mutable homes_buf[..],
+        @mutable arrays_buf[..],
+        zero_arr_op,
+        arr_proj_rt,
+        |abstract_ir|::SCALAR_TYPE_UNIT,
+        true,
+        0u64,
+        @bufs.input_program,
+        @mutable bufs.ad_ops[..]
+    );
+    require_ok(zero_arr_step.ok && zero_arr_step.next_dest == 13u64);
+
+    // Positive 4: projected sub-field 2-word byte view (`source` place 5 in `byte_views`, offset 24, stride 48).
+    let bv_proj_rt: |scalar_body|::RuntimeIndex = |scalar_body|::RuntimeIndex {
+        value: 15u64,
+        measurement: 2u64,
+        obligation: 1u64,
+        field: 25u64,
+        carrier: u64_ty,
+        ..
+    };
+    let bv_proj_op: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+        id: 5u64,
+        kind: 78u8,
+        disposition: 1u8,
+        left: 1u64,
+        right: 5u64,
+        constant: 48u64,
+        constant_high: 2u64,
+        result: |scalar_body|::ScalarValue { scalar_type: unit_ty, .. },
+        ..
+    };
+    let bv_proj_step: |record_fields|::FieldStep = |record_fields|::lower(
+        @empty_records,
+        @bufs.record_rows[..],
+        @scalar_args[..],
+        @mutable locals,
+        @mutable zext[..],
+        @mutable fields_buf[..],
+        @mutable homes_buf[..],
+        @mutable arrays_buf[..],
+        bv_proj_op,
+        bv_proj_rt,
+        |abstract_ir|::SCALAR_TYPE_UNIT,
+        true,
+        0u64,
+        @bufs.input_program,
+        @mutable bufs.ad_ops[..]
+    );
+    require_ok(bv_proj_step.ok && bv_proj_step.next_dest == 7u64);
+    require_ok(bufs.ad_ops[5u64].operation_kind == |abstract_ir|::ADMIT_OP_STORE_FIELD && bufs.ad_ops[5u64].storage_byte_offset == 0u32 && bufs.ad_ops[5u64].storage_access_bytes == 8u8);
+    require_ok(bufs.ad_ops[6u64].operation_kind == |abstract_ir|::ADMIT_OP_STORE_FIELD && bufs.ad_ops[6u64].storage_byte_offset == 8u32 && bufs.ad_ops[6u64].storage_access_bytes == 8u8);
+
+    // Negative 1: OOB projected record (`base_byte_offset = 56`, field 1 at +8 len 4 -> 68 > stride 64) fails closed.
+    let oob_rec_rt: |scalar_body|::RuntimeIndex = |scalar_body|::RuntimeIndex {
+        value: 15u64,
+        measurement: 2u64,
+        obligation: 1u64,
+        field: 57u64,
+        carrier: u64_ty,
+        ..
+    };
+    require_ok(!|record_fields|::lower(
+        @empty_records,
+        @bufs.record_rows[..],
+        @scalar_args[..],
+        @mutable locals,
+        @mutable zext[..],
+        @mutable fields_buf[..],
+        @mutable homes_buf[..],
+        @mutable arrays_buf[..],
+        rec_proj_op,
+        oob_rec_rt,
+        |abstract_ir|::SCALAR_TYPE_UNIT,
+        true,
+        0u64,
+        @bufs.input_program,
+        @mutable bufs.ad_ops[..]
+    ).ok);
+
+    // Negative 2: whole-element byte-view source (`index.field == 0`) fails closed.
+    require_ok(!|record_fields|::lower(
+        @empty_records,
+        @bufs.record_rows[..],
+        @scalar_args[..],
+        @mutable locals,
+        @mutable zext[..],
+        @mutable fields_buf[..],
+        @mutable homes_buf[..],
+        @mutable arrays_buf[..],
+        bv_proj_op,
+        whole_rt,
+        |abstract_ir|::SCALAR_TYPE_UNIT,
+        true,
+        0u64,
+        @bufs.input_program,
+        @mutable bufs.ad_ops[..]
+    ).ok);
+
+    // Negative 3: projected scalar array exceeding remaining stride (`offset 30 + 4 = 34 > 32`) fails closed.
+    let oob_arr_rt: |scalar_body|::RuntimeIndex = |scalar_body|::RuntimeIndex {
+        value: 15u64,
+        measurement: 2u64,
+        obligation: 1u64,
+        field: 31u64,
+        carrier: u64_ty,
+        ..
+    };
+    require_ok(!|record_fields|::lower(
+        @empty_records,
+        @bufs.record_rows[..],
+        @scalar_args[..],
+        @mutable locals,
+        @mutable zext[..],
+        @mutable fields_buf[..],
+        @mutable homes_buf[..],
+        @mutable arrays_buf[..],
+        arr_proj_op,
+        oob_arr_rt,
+        |abstract_ir|::SCALAR_TYPE_UNIT,
+        true,
+        0u64,
+        @bufs.input_program,
+        @mutable bufs.ad_ops[..]
+    ).ok);
+
+    // Negative 4: stride > VIEW_MAX_STRIDE (65537) fails closed.
+    let huge_op: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+        id: 6u64,
+        kind: 78u8,
+        disposition: 1u8,
+        left: 1u64,
+        right: 6u64,
+        constant: 65537u64,
+        constant_high: 3u64,
+        result: |scalar_body|::ScalarValue { scalar_type: unit_ty, .. },
+        ..
+    };
+    require_ok(!|record_fields|::lower(
+        @empty_records,
+        @bufs.record_rows[..],
+        @scalar_args[..],
+        @mutable locals,
+        @mutable zext[..],
+        @mutable fields_buf[..],
+        @mutable homes_buf[..],
+        @mutable arrays_buf[..],
+        huge_op,
+        whole_rt,
+        |abstract_ir|::SCALAR_TYPE_UNIT,
+        true,
+        0u64,
+        @bufs.input_program,
+        @mutable bufs.ad_ops[..]
+    ).ok);
+}
+
+// Positive + fail-closed negative twins for Omega Stage-07 erased
+// `CORE_RESIDENT` and `CORE_EACH` boundary call signatures in `lower_core_each`
+// and `lower_core_resident` (Blocker #3 of Pass-2 self-hosting).
+public machine test_omega_stage07_erased_core_resident_and_core_each_bridge_twins(
+    bufs: @mutable BridgeLookupTestBufs
+)
+    satisfies PsiartToAdmittedInputTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let addr_ty: |scalar_body|::ScalarType = |scalar_body|::address_type();
+    let u64_ty: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64u16);
+    let imports: |publication|::ExternalImportTable = |publication|::ExternalImportTable { .. };
+    let no_import_entries: [|publication|::ExternalImportEntry; 1] = [|publication|::ExternalImportEntry { .. }];
+    let no_import_params: [u8; 1] = [0u8];
+    let no_clauses: [|conditions|::Comparison; 0] = [];
+
+    mutable rl_places: [|retained|::Place; 16];
+    mutable rl_fields: [|retained|::Field; 32];
+    mutable rl_keys: [u64; 32];
+    mutable rl_domains: [|retained|::DomainRow; 8];
+
+    // Layout:
+    //   place 1: @[u64] slice descriptor (addr, u64)
+    //   place 2: @mutable [u64] slice descriptor (addr, u64)
+    //   place 3: @u64 reference (1 field: u64)
+    //   place 4: PinnedMut<u64> (1 field: address64)
+    //   place 5: owned { u64 } struct to store via erased INITIALIZE and load via MOVE_OUT
+    mutable layout: |scalar_body|::FieldLayout;
+    layout.place_count = 5u64;
+    layout.field_count = 7u64;
+    layout.byte_views = |sets|::set(|sets|::single(1u64), 2u64, true);
+    layout.first[0u64] = 0u16;
+    layout.fields[0u64] = addr_ty;
+    layout.fields[1u64] = u64_ty;
+    layout.first[1u64] = 2u16;
+    layout.fields[2u64] = addr_ty;
+    layout.fields[3u64] = u64_ty;
+    layout.first[2u64] = 4u16;
+    layout.fields[4u64] = u64_ty;
+    layout.first[3u64] = 5u16;
+    layout.fields[5u64] = addr_ty;
+    layout.first[4u64] = 6u16;
+    layout.fields[6u64] = u64_ty;
+
+    // record_rows[0]: owned place 5 (for erased struct INITIALIZE)
+    // record_rows[1]: shared place 5 (for negative twin)
+    bufs.record_rows[0u64] = |record_inputs|::Input { place: 5u64, access: |selectors|::ACCESS_OWNED, .. };
+    bufs.record_rows[1u64] = |record_inputs|::Input { place: 5u64, access: |selectors|::ACCESS_SHARED_BORROW, .. };
+    // rr_rows[0..5] (1-based slots 1..5):
+    bufs.rr_rows[0u64] = |record_inputs|::RecordResult { place: 1u64, first: 0u64, count: 2u64, .. };
+    bufs.rr_rows[1u64] = |record_inputs|::RecordResult { place: 2u64, first: 2u64, count: 2u64, .. };
+    bufs.rr_rows[2u64] = |record_inputs|::RecordResult { place: 3u64, first: 4u64, count: 1u64, reference: true, .. };
+    bufs.rr_rows[3u64] = |record_inputs|::RecordResult { place: 4u64, first: 5u64, count: 1u64, .. };
+    bufs.rr_rows[4u64] = |record_inputs|::RecordResult { place: 5u64, first: 6u64, count: 1u64, .. };
+
+    bufs.program = |scalar_inspection|::ScalarProgram { .. };
+    bufs.program.identity.vocabulary_marker = 335u16;
+    bufs.program.identity.program_fingerprint[0u64] = 11u8;
+    bufs.program.entry = |semantic_prefix|::CallableEntry::Machine { id: 1u64 };
+    bufs.program.count = 1u64;
+    bufs.program.blocks.count = 1u64;
+    bufs.program.blocks.records.count = 2u64;
+    bufs.program.blocks.record_results.count = 5u64;
+    |retained|::reset(@mutable bufs.program.layouts);
+
+    // Arguments:
+    //   [0..2]: (addr1=1, count=2) for BORROW_SLICE / BORROW_SLICE_MUT / ZERO_INITIALIZE
+    //   [2..4]: (addr1=1, val=3) for scalar INITIALIZE
+    //   [4..7]: (src=1, dst=4, len=2) for RELOCATE
+    bufs.arguments[0u64] = 1u64;
+    bufs.arguments[1u64] = 2u64;
+    bufs.arguments[2u64] = 1u64;
+    bufs.arguments[3u64] = 3u64;
+    bufs.arguments[4u64] = 1u64;
+    bufs.arguments[5u64] = 4u64;
+    bufs.arguments[6u64] = 2u64;
+
+    bufs.machines[0u64] = |scalar_inspection|::MachineSummary { .. };
+    bufs.machines[0u64].id = 1u64;
+    bufs.machines[0u64].body.ok = true;
+    bufs.machines[0u64].body.entry_block = 10u64;
+    bufs.machines[0u64].body.first_block = 0u64;
+    bufs.machines[0u64].body.block_count = 1u64;
+    bufs.machines[0u64].body.operation_count = 16u64;
+    bufs.machines[0u64].body.argument_end = 7u64;
+    bufs.machines[0u64].body.result = |scalar_body|::ScalarValue { id: 0u64, scalar_type: u64_ty };
+    require_ok(|retained|::retain(
+        @mutable bufs.program.layouts,
+        @mutable rl_places[..],
+        @mutable rl_fields[..],
+        @mutable rl_keys[..],
+        @mutable rl_domains[..],
+        @layout,
+        @mutable bufs.machines[0u64].body.layout
+    ));
+    bufs.block_rows[0u64] = |scalar_body|::ScalarBlock {
+        id: 10u64,
+        first_op: 0u64,
+        op_count: 16u64,
+        exit: |scalar_body|::ScalarExit::Return { edge: 1u64, value: 3u64 },
+        ..
+    };
+
+    // Constants: reg 1 = addr(4096), reg 2 = u64(16), reg 3 = u64(77), reg 4 = addr(8192)
+    bufs.operations[0u64] = |scalar_body|::ScalarOperation {
+        id: 400u64,
+        kind: |scalar_body|::INTEGER_CONSTANT,
+        constant: 4096u64,
+        result: |scalar_body|::ScalarValue { id: 1u64, scalar_type: addr_ty },
+        ..
+    };
+    bufs.operations[1u64] = |scalar_body|::ScalarOperation {
+        id: 401u64,
+        kind: |scalar_body|::INTEGER_CONSTANT,
+        constant: 16u64,
+        result: |scalar_body|::ScalarValue { id: 2u64, scalar_type: u64_ty },
+        ..
+    };
+    bufs.operations[2u64] = |scalar_body|::ScalarOperation {
+        id: 402u64,
+        kind: |scalar_body|::INTEGER_CONSTANT,
+        constant: 77u64,
+        result: |scalar_body|::ScalarValue { id: 3u64, scalar_type: u64_ty },
+        ..
+    };
+    bufs.operations[3u64] = |scalar_body|::ScalarOperation {
+        id: 403u64,
+        kind: |scalar_body|::INTEGER_CONSTANT,
+        constant: 8192u64,
+        result: |scalar_body|::ScalarValue { id: 4u64, scalar_type: addr_ty },
+        ..
+    };
+    // 4: erased CORE_EACH_OP_BORROW_ONE (CALL_UNIT, place=0, rec_count=0)
+    bufs.operations[4u64] = |scalar_body|::ScalarOperation {
+        id: 404u64,
+        kind: |scalar_body|::DIRECT_CALL,
+        call_kind: |scalar_body|::CALL_UNIT,
+        external: |scalar_body|::ExternalCall::CoreEach { operation: |scalar_body|::CORE_EACH_OP_BORROW_ONE },
+        ..
+    };
+    // 5: erased CORE_RESIDENT_OP_ADOPT_ZEROED (CALL_UNIT, place=0, arg_count=0, rec_count=0)
+    bufs.operations[5u64] = |scalar_body|::ScalarOperation {
+        id: 405u64,
+        kind: |scalar_body|::DIRECT_CALL,
+        call_kind: |scalar_body|::CALL_UNIT,
+        external: |scalar_body|::ExternalCall::CoreResident { operation: |scalar_body|::CORE_RESIDENT_OP_ADOPT_ZEROED },
+        ..
+    };
+    // 6: erased CORE_RESIDENT_OP_BORROW_SLICE (arg_count=2, rec_count=0, place=1)
+    bufs.operations[6u64] = |scalar_body|::ScalarOperation {
+        id: 406u64,
+        kind: |scalar_body|::DIRECT_CALL,
+        call_kind: |scalar_body|::CALL_STRUCTURAL_WITH_SCALARS,
+        external: |scalar_body|::ExternalCall::CoreResident { operation: |scalar_body|::CORE_RESIDENT_OP_BORROW_SLICE },
+        argument_start: 0u64,
+        argument_count: 2u64,
+        record_result_slot: 1u16,
+        ..
+    };
+    // 7: erased CORE_RESIDENT_OP_BORROW_SLICE_MUT (arg_count=2, rec_count=0, place=2)
+    bufs.operations[7u64] = |scalar_body|::ScalarOperation {
+        id: 407u64,
+        kind: |scalar_body|::DIRECT_CALL,
+        call_kind: |scalar_body|::CALL_STRUCTURAL_WITH_SCALARS,
+        external: |scalar_body|::ExternalCall::CoreResident { operation: |scalar_body|::CORE_RESIDENT_OP_BORROW_SLICE_MUT },
+        argument_start: 0u64,
+        argument_count: 2u64,
+        record_result_slot: 2u16,
+        ..
+    };
+    // 8: erased CORE_RESIDENT_OP_BORROW_SHARED (arg_count=1, rec_count=0, place=3, reference=true)
+    bufs.operations[8u64] = |scalar_body|::ScalarOperation {
+        id: 408u64,
+        kind: |scalar_body|::DIRECT_CALL,
+        call_kind: |scalar_body|::CALL_STRUCTURAL_WITH_SCALARS,
+        external: |scalar_body|::ExternalCall::CoreResident { operation: |scalar_body|::CORE_RESIDENT_OP_BORROW_SHARED },
+        argument_start: 0u64,
+        argument_count: 1u64,
+        record_result_slot: 3u16,
+        ..
+    };
+    // 9: erased CORE_RESIDENT_OP_BORROW_PINNED_MUT (arg_count=1, rec_count=0, place=4)
+    bufs.operations[9u64] = |scalar_body|::ScalarOperation {
+        id: 409u64,
+        kind: |scalar_body|::DIRECT_CALL,
+        call_kind: |scalar_body|::CALL_STRUCTURAL_WITH_SCALARS,
+        external: |scalar_body|::ExternalCall::CoreResident { operation: |scalar_body|::CORE_RESIDENT_OP_BORROW_PINNED_MUT },
+        argument_start: 0u64,
+        argument_count: 1u64,
+        record_result_slot: 4u16,
+        ..
+    };
+    // 10: erased CORE_RESIDENT_OP_INITIALIZE scalar (CALL_UNIT, place=0, arg_count=2, rec_count=0)
+    bufs.operations[10u64] = |scalar_body|::ScalarOperation {
+        id: 410u64,
+        kind: |scalar_body|::DIRECT_CALL,
+        call_kind: |scalar_body|::CALL_UNIT,
+        external: |scalar_body|::ExternalCall::CoreResident { operation: |scalar_body|::CORE_RESIDENT_OP_INITIALIZE },
+        argument_start: 2u64,
+        argument_count: 2u64,
+        ..
+    };
+    // 11: erased CORE_RESIDENT_OP_MOVE_OUT (arg_count=1, rec_count=0, place=5)
+    bufs.operations[11u64] = |scalar_body|::ScalarOperation {
+        id: 411u64,
+        kind: |scalar_body|::DIRECT_CALL,
+        call_kind: |scalar_body|::CALL_STRUCTURAL_WITH_SCALARS,
+        external: |scalar_body|::ExternalCall::CoreResident { operation: |scalar_body|::CORE_RESIDENT_OP_MOVE_OUT },
+        argument_start: 0u64,
+        argument_count: 1u64,
+        record_result_slot: 5u16,
+        ..
+    };
+    // 12: erased CORE_RESIDENT_OP_INITIALIZE struct (CALL_UNIT, place=0, arg_count=1, rec_count=1 at rec_start=0)
+    bufs.operations[12u64] = |scalar_body|::ScalarOperation {
+        id: 412u64,
+        kind: |scalar_body|::DIRECT_CALL,
+        call_kind: |scalar_body|::CALL_UNIT,
+        external: |scalar_body|::ExternalCall::CoreResident { operation: |scalar_body|::CORE_RESIDENT_OP_INITIALIZE },
+        argument_start: 0u64,
+        argument_count: 1u64,
+        record_arguments: |record_inputs|::Span { first: 0u16, count: 1u16, .. },
+        ..
+    };
+    // 13: erased CORE_RESIDENT_OP_ZERO_INITIALIZE (CALL_UNIT, place=0, arg_count=2, rec_count=0)
+    bufs.operations[13u64] = |scalar_body|::ScalarOperation {
+        id: 413u64,
+        kind: |scalar_body|::DIRECT_CALL,
+        call_kind: |scalar_body|::CALL_UNIT,
+        external: |scalar_body|::ExternalCall::CoreResident { operation: |scalar_body|::CORE_RESIDENT_OP_ZERO_INITIALIZE },
+        argument_start: 0u64,
+        argument_count: 2u64,
+        ..
+    };
+    // 14: erased CORE_RESIDENT_OP_RELOCATE (CALL_UNIT, place=0, arg_count=3, rec_count=0)
+    bufs.operations[14u64] = |scalar_body|::ScalarOperation {
+        id: 414u64,
+        kind: |scalar_body|::DIRECT_CALL,
+        call_kind: |scalar_body|::CALL_UNIT,
+        external: |scalar_body|::ExternalCall::CoreResident { operation: |scalar_body|::CORE_RESIDENT_OP_RELOCATE },
+        argument_start: 4u64,
+        argument_count: 3u64,
+        ..
+    };
+    // 15: erased CORE_RESIDENT_OP_STACK_BACKING_CLOSE (CALL_UNIT, place=0, arg_count=0, rec_count=0)
+    bufs.operations[15u64] = |scalar_body|::ScalarOperation {
+        id: 415u64,
+        kind: |scalar_body|::DIRECT_CALL,
+        call_kind: |scalar_body|::CALL_UNIT,
+        external: |scalar_body|::ExternalCall::CoreResident {
+            operation: |scalar_body|::CORE_RESIDENT_OP_STACK_BACKING_CLOSE
+        },
+        ..
+    };
+
+    // Positive: all 12 Omega Stage-07 erased CORE_RESIDENT & CORE_EACH forms lower cleanly!
+    let erased_ok: |bridge|::BlockTranslationStatus = |bridge|::lower_input(
+        |target_profile_mod|::PROFILE_WINDOWS_X64,
+        @mutable bufs.program,
+        @rl_places[..],
+        @rl_fields[..],
+        @rl_keys[..],
+        @rl_domains[..],
+        @no_clauses[..],
+        @bufs.machines[..],
+        imports,
+        @no_import_entries[..],
+        @no_import_params[..],
+        @mutable bufs.parameters[..],
+        @mutable bufs.operations[..],
+        @mutable bufs.arguments[..],
+        @mutable bufs.block_rows[..],
+        @mutable bufs.block_params[..],
+        @bufs.block_literals[..],
+        @bufs.record_rows[..],
+        @bufs.proof_rows[..],
+        @mutable bufs.rt_rows[..],
+        @bufs.rr_rows[..],
+        @mutable bufs.input_program,
+        @mutable bufs.ad_types[..],
+        @mutable bufs.ad_bindings[..],
+        @mutable bufs.ad_args[..],
+        @mutable bufs.ad_ev_idx[..],
+        @mutable bufs.ad_ev_rows[..],
+        @mutable bufs.ad_fns[..],
+        @mutable bufs.ad_blks[..],
+        @mutable bufs.ad_ops[..]
+    );
+    // 4 CONST_INT + 1 STORE_FIELD (op 10) + 1 LOAD_FIELD (op 11) + 1 STORE_FIELD (op 12) + 1 ZERO_BYTES (op 13) + 1 COPY_BYTES (op 14) = 9 ops.
+    require_ok(erased_ok.ok && erased_ok.total_ops == 9u64);
+    require_ok(bufs.ad_ops[4u64].operation_kind == |abstract_ir|::ADMIT_OP_STORE_FIELD && bufs.ad_ops[5u64].operation_kind == |abstract_ir|::ADMIT_OP_LOAD_FIELD);
+    require_ok(bufs.ad_ops[6u64].operation_kind == |abstract_ir|::ADMIT_OP_STORE_FIELD);
+    require_ok(bufs.ad_ops[7u64].operation_kind == |abstract_ir|::ADMIT_OP_CORE_RESIDENT_ZERO_BYTES && bufs.ad_ops[8u64].operation_kind == |abstract_ir|::ADMIT_OP_CORE_RESIDENT_COPY_BYTES);
+
+    // Negative 1: erased BORROW_SLICE with mixed rec_count=1 fails closed.
+    bufs.operations[6u64].record_arguments = |record_inputs|::Span { first: 0u16, count: 1u16, .. };
+    require_ok(!|bridge|::lower_input(
+        |target_profile_mod|::PROFILE_WINDOWS_X64,
+        @mutable bufs.program,
+        @rl_places[..],
+        @rl_fields[..],
+        @rl_keys[..],
+        @rl_domains[..],
+        @no_clauses[..],
+        @bufs.machines[..],
+        imports,
+        @no_import_entries[..],
+        @no_import_params[..],
+        @mutable bufs.parameters[..],
+        @mutable bufs.operations[..],
+        @mutable bufs.arguments[..],
+        @mutable bufs.block_rows[..],
+        @mutable bufs.block_params[..],
+        @bufs.block_literals[..],
+        @bufs.record_rows[..],
+        @bufs.proof_rows[..],
+        @mutable bufs.rt_rows[..],
+        @bufs.rr_rows[..],
+        @mutable bufs.input_program,
+        @mutable bufs.ad_types[..],
+        @mutable bufs.ad_bindings[..],
+        @mutable bufs.ad_args[..],
+        @mutable bufs.ad_ev_idx[..],
+        @mutable bufs.ad_ev_rows[..],
+        @mutable bufs.ad_fns[..],
+        @mutable bufs.ad_blks[..],
+        @mutable bufs.ad_ops[..]
+    ).ok);
+    bufs.operations[6u64].record_arguments = |record_inputs|::Span { .. };
+
+    // Negative 2: erased INITIALIZE struct given SHARED_BORROW (not OWNED) fails closed.
+    bufs.operations[12u64].record_arguments = |record_inputs|::Span { first: 1u16, count: 1u16, .. };
+    require_ok(!|bridge|::lower_input(
+        |target_profile_mod|::PROFILE_WINDOWS_X64,
+        @mutable bufs.program,
+        @rl_places[..],
+        @rl_fields[..],
+        @rl_keys[..],
+        @rl_domains[..],
+        @no_clauses[..],
+        @bufs.machines[..],
+        imports,
+        @no_import_entries[..],
+        @no_import_params[..],
+        @mutable bufs.parameters[..],
+        @mutable bufs.operations[..],
+        @mutable bufs.arguments[..],
+        @mutable bufs.block_rows[..],
+        @mutable bufs.block_params[..],
+        @bufs.block_literals[..],
+        @bufs.record_rows[..],
+        @bufs.proof_rows[..],
+        @mutable bufs.rt_rows[..],
+        @bufs.rr_rows[..],
+        @mutable bufs.input_program,
+        @mutable bufs.ad_types[..],
+        @mutable bufs.ad_bindings[..],
+        @mutable bufs.ad_args[..],
+        @mutable bufs.ad_ev_idx[..],
+        @mutable bufs.ad_ev_rows[..],
+        @mutable bufs.ad_fns[..],
+        @mutable bufs.ad_blks[..],
+        @mutable bufs.ad_ops[..]
+    ).ok);
+    bufs.operations[12u64].record_arguments = |record_inputs|::Span { first: 0u16, count: 1u16, .. };
+
+    // Negative 3: erased RELOCATE with wrong arg_count (2 instead of 3) fails closed.
+    bufs.operations[14u64].argument_count = 2u64;
+    require_ok(!|bridge|::lower_input(
+        |target_profile_mod|::PROFILE_WINDOWS_X64,
+        @mutable bufs.program,
+        @rl_places[..],
+        @rl_fields[..],
+        @rl_keys[..],
+        @rl_domains[..],
+        @no_clauses[..],
+        @bufs.machines[..],
+        imports,
+        @no_import_entries[..],
+        @no_import_params[..],
+        @mutable bufs.parameters[..],
+        @mutable bufs.operations[..],
+        @mutable bufs.arguments[..],
+        @mutable bufs.block_rows[..],
+        @mutable bufs.block_params[..],
+        @bufs.block_literals[..],
+        @bufs.record_rows[..],
+        @bufs.proof_rows[..],
+        @mutable bufs.rt_rows[..],
+        @bufs.rr_rows[..],
+        @mutable bufs.input_program,
+        @mutable bufs.ad_types[..],
+        @mutable bufs.ad_bindings[..],
+        @mutable bufs.ad_args[..],
+        @mutable bufs.ad_ev_idx[..],
+        @mutable bufs.ad_ev_rows[..],
+        @mutable bufs.ad_fns[..],
+        @mutable bufs.ad_blks[..],
+        @mutable bufs.ad_ops[..]
+    ).ok);
+    bufs.operations[14u64].argument_count = 3u64;
+
+    // Negative 4: erased CORE_EACH_OP_BORROW_ONE with rec_count=1 and place=0 fails closed.
+    bufs.operations[4u64].record_arguments = |record_inputs|::Span { first: 0u16, count: 1u16, .. };
+    require_ok(!|bridge|::lower_input(
+        |target_profile_mod|::PROFILE_WINDOWS_X64,
+        @mutable bufs.program,
+        @rl_places[..],
+        @rl_fields[..],
+        @rl_keys[..],
+        @rl_domains[..],
+        @no_clauses[..],
+        @bufs.machines[..],
+        imports,
+        @no_import_entries[..],
+        @no_import_params[..],
+        @mutable bufs.parameters[..],
+        @mutable bufs.operations[..],
+        @mutable bufs.arguments[..],
+        @mutable bufs.block_rows[..],
+        @mutable bufs.block_params[..],
+        @bufs.block_literals[..],
+        @bufs.record_rows[..],
+        @bufs.proof_rows[..],
+        @mutable bufs.rt_rows[..],
+        @bufs.rr_rows[..],
+        @mutable bufs.input_program,
+        @mutable bufs.ad_types[..],
+        @mutable bufs.ad_bindings[..],
+        @mutable bufs.ad_args[..],
+        @mutable bufs.ad_ev_idx[..],
+        @mutable bufs.ad_ev_rows[..],
+        @mutable bufs.ad_fns[..],
+        @mutable bufs.ad_blks[..],
+        @mutable bufs.ad_ops[..]
+    ).ok);
 }
