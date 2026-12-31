@@ -223,7 +223,7 @@ public machine inline_projection(
     }
 }
 
-machine write_list(
+public machine write_list(
     source: @[u8],
     span: Span,
     writer: @mutable |fields|::WireWriter,

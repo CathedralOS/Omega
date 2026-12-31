@@ -139,22 +139,20 @@ wire_enum! {
     }
 }
 
-crate::columns::split_record! {
-    BlockRow: Block, BLOCKS, OPERATIONS,
-    write_block_row, read_block_row, write_operation_row, read_operation_row,
-    {
+wire_record! {
+    BlockRow: Block {
         id: Id,
         parameters: crate::columns::RangeField<ValueDeclarationField>,
         erased_scalar_formals: List<ValueDeclarationField>,
         erased_proof_formals: ProofFormalsField,
         structural_parameters: crate::columns::RangeField<StructuralParameter>,
-    }
-    operations: crate::columns::RangeField<OperationRow>,
-    {
+        operations: crate::columns::RangeField<OperationRow>,
         terminator: TerminatorField,
         assembly_exit: Optional<AssemblyExit>,
     }
 }
+
+pub(crate) use body_slab::{read_block_row, write_block_row};
 
 wire_record! {
     OperationRow: Operation {

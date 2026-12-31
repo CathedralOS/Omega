@@ -178,6 +178,45 @@ machine append_fragments(
             let valid: bool8 = match |rows|::next(input, cursor) {
                 |rows|::Fragment::Invalid -> false,
                 |rows|::Fragment::Machine { .. } -> false,
+                |rows|::Fragment::Header { identity, count, lists } -> {
+                    mutable prefix_bytes: [u8; 16];
+                    let length: u64 = |rows|::block_prefix(identity, count, @lists, @mutable prefix_bytes[..]);
+                    length != 0 && length <= prefix_bytes.length && append_bytes(
+                        @mutable state.blocks,
+                        @mutable state.compressor,
+                        output,
+                        @prefix_bytes[..length],
+                        0
+                    ) && (lists.parameters.end == 0 || append_span(
+                        @mutable state.blocks,
+                        @mutable state.compressor,
+                        output,
+                        input,
+                        lists.parameters.start,
+                        lists.parameters.end
+                    )) && (lists.scalars.end == 0 || append_span(
+                        @mutable state.blocks,
+                        @mutable state.compressor,
+                        output,
+                        input,
+                        lists.scalars.start,
+                        lists.scalars.end
+                    )) && (lists.proofs.end == 0 || append_span(
+                        @mutable state.blocks,
+                        @mutable state.compressor,
+                        output,
+                        input,
+                        lists.proofs.start,
+                        lists.proofs.end
+                    )) && (lists.structural.end == 0 || append_span(
+                        @mutable state.blocks,
+                        @mutable state.compressor,
+                        output,
+                        input,
+                        lists.structural.start,
+                        lists.structural.end
+                    ))
+                },
                 |rows|::Fragment::Block { start, end } -> append_span(@mutable state.blocks, @mutable state.compressor, output, input, start, end),
                 |rows|::Fragment::Operation { header, structural, start, end } -> {
                     mutable encoded: [u8; |rows|::PREFIX_BYTES];
