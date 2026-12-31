@@ -953,24 +953,6 @@ pub(crate) fn contract(
                                 as u32;
                             let mut b_instructions =
                                 std::mem::take(&mut function.blocks[b_pos].instructions);
-                            if let Some(leftover) = copy_leftover {
-                                if let Some(first) = b_instructions.first_mut().filter(|inst| {
-                                    matches!(
-                                        inst.kind,
-                                        SelectedInstructionKind::CopyI64
-                                            | SelectedInstructionKind::CopyFloat64
-                                            | SelectedInstructionKind::Float64ToVector128
-                                            | SelectedInstructionKind::Vector128ToFloat64
-                                    )
-                                }) {
-                                    first.provenance.merge_from(&leftover);
-                                } else {
-                                    let term_inst = terminator_instruction_mut(
-                                        &mut function.blocks[b_pos].terminator,
-                                    );
-                                    term_inst.provenance.merge_from(&leftover);
-                                }
-                            }
                             let a_source_origin = function.blocks[a_pos].origin;
                             let b_source_origin = function.blocks[b_pos].origin;
                             let mut blocks_slice: Vec<&mut selected_instructions::SelectedBlock> =
@@ -987,6 +969,14 @@ pub(crate) fn contract(
                                 (&mut *right[0], &mut *left[lo])
                             };
                             a_block.instructions.extend(copy_instructions);
+                            if let Some(leftover) = copy_leftover {
+                                attach_contracted_leftover(
+                                    &mut a_block.instructions,
+                                    &mut b_instructions,
+                                    &mut b_block.terminator,
+                                    leftover,
+                                );
+                            }
                             a_block.instructions.extend(b_instructions);
                             std::mem::swap(&mut a_block.terminator, &mut b_block.terminator);
                             if let (
@@ -1111,27 +1101,19 @@ pub(crate) fn contract(
                             let mut b_instructions =
                                 std::mem::take(&mut function.blocks[b_pos].instructions);
                             let mut b_terminator = function.blocks[b_pos].terminator.clone();
-                            if let Some(leftover) = copy_leftover {
-                                if let Some(first) = b_instructions.first_mut().filter(|inst| {
-                                    matches!(
-                                        inst.kind,
-                                        SelectedInstructionKind::CopyI64
-                                            | SelectedInstructionKind::CopyFloat64
-                                            | SelectedInstructionKind::Float64ToVector128
-                                            | SelectedInstructionKind::Vector128ToFloat64
-                                    )
-                                }) {
-                                    first.provenance.merge_from(&leftover);
-                                } else {
-                                    let term_inst = terminator_instruction_mut(&mut b_terminator);
-                                    term_inst.provenance.merge_from(&leftover);
-                                }
-                            }
                             let a_source_origin = function.blocks[a_pos].origin;
                             let b_source_origin = function.blocks[b_pos].origin;
                             let a_block = &mut function.blocks[a_pos];
                             a_block.instructions.extend(e_instructions);
                             a_block.instructions.extend(copy_instructions);
+                            if let Some(leftover) = copy_leftover {
+                                attach_contracted_leftover(
+                                    &mut a_block.instructions,
+                                    &mut b_instructions,
+                                    &mut b_terminator,
+                                    leftover,
+                                );
+                            }
                             a_block.instructions.extend(b_instructions);
                             a_block.terminator = b_terminator;
                             if let (
@@ -1777,6 +1759,88 @@ fn shift_settlements(
     slots[from_index].flags &= !FLAG_HAS_SETTLEMENT;
     if let Some(slot) = slots.get_mut(to.0 as usize) {
         slot.flags |= FLAG_HAS_SETTLEMENT;
+    }
+}
+
+fn attach_contracted_leftover(
+    a_instructions: &mut [SelectedInstruction],
+    b_instructions: &mut [SelectedInstruction],
+    b_terminator: &mut SelectedTerminator,
+    mut leftover: selected_instructions::SelectedInstructionProvenance,
+) {
+    if let Some(first) = b_instructions.first_mut().filter(|inst| {
+        matches!(
+            inst.kind,
+            SelectedInstructionKind::CopyI64
+                | SelectedInstructionKind::CopyFloat64
+                | SelectedInstructionKind::Float64ToVector128
+                | SelectedInstructionKind::Vector128ToFloat64
+        )
+    }) {
+        first.provenance.merge_from(&leftover);
+        return;
+    }
+    let is_conditional_branch = matches!(
+        b_terminator,
+        SelectedTerminator::ConditionalBranch { .. }
+            | SelectedTerminator::ConditionalBranchZero { .. }
+            | SelectedTerminator::ConditionalBranchU64LessThan { .. }
+            | SelectedTerminator::ConditionalBranchI64LessThan { .. }
+            | SelectedTerminator::ConditionalBranchU64GreaterOrEqual { .. }
+            | SelectedTerminator::ConditionalBranchI64GreaterOrEqual { .. }
+            | SelectedTerminator::ConditionalBranchU64LessOrEqual { .. }
+            | SelectedTerminator::ConditionalBranchU64GreaterThan { .. }
+    );
+    // Keep contracted jump obligations off conditional-branch terminators whenever
+    // a safe non-flag-setter host instruction survives in the merged predecessor,
+    // so downstream `if_convert` can convert inlined scalar diamonds.
+    if is_conditional_branch && leftover.has_any_obligations() {
+        let has_foreign = a_instructions
+            .iter()
+            .chain(b_instructions.iter())
+            .any(|inst| {
+                matches!(
+                    inst.kind,
+                    SelectedInstructionKind::NormalizedForeignCall { .. }
+                )
+            });
+        let is_safe_host = |inst: &SelectedInstruction| {
+            !inst.kind.is_call_or_barrier()
+                && !matches!(
+                    inst.kind,
+                    SelectedInstructionKind::NormalizedForeignCall { .. }
+                        | SelectedInstructionKind::FrameAddress { .. }
+                )
+                && !inst.kind.is_pure_flag_setter()
+        };
+        if !has_foreign
+            && let Some(host) = a_instructions
+                .iter_mut()
+                .rev()
+                .find(|inst| is_safe_host(inst))
+                .or_else(|| {
+                    b_instructions
+                        .iter_mut()
+                        .rev()
+                        .find(|inst| is_safe_host(inst))
+                })
+        {
+            for obl in leftover.obligations_slice().iter().copied() {
+                if !host.provenance.obligations_slice().contains(&obl) {
+                    host.provenance.push_obligation(obl);
+                }
+            }
+            if !leftover.inlined_obligations().is_empty() {
+                host.provenance
+                    .extend_inlined_obligations(leftover.inlined_obligations().iter().copied());
+            }
+            leftover.clear_obligations();
+            leftover.clear_inlined_obligations();
+        }
+    }
+    if !leftover.is_empty() {
+        let term_inst = terminator_instruction_mut(b_terminator);
+        term_inst.provenance.merge_from(&leftover);
     }
 }
 

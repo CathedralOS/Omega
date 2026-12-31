@@ -13,10 +13,14 @@ fn flush_merged_terminator_provenance_preserving_inlined(
     function: &mut SelectedFunction,
     merged_term_prov: Vec<Option<SelectedInstructionProvenance>>,
 ) {
+    let settlements = function.contracts.boundary_settlements.as_slice();
     for (block_index, prov_opt) in merged_term_prov.into_iter().enumerate() {
         if let Some(prov) = prov_opt {
-            terminator_instruction_mut(&mut function.blocks[block_index].terminator).provenance =
-                prov;
+            apply_merged_terminator_provenance(
+                &mut function.blocks[block_index],
+                settlements,
+                prov,
+            );
         }
     }
 }
@@ -134,8 +138,8 @@ pub(super) fn delete_dead_pure_materializations_with_indexes(
     }
 
     if !deleted.is_empty() {
-        flush_merged_terminator_provenance_preserving_inlined(function, merged_term_prov);
         let accesses_changed = remove_deleted_instructions(function, &deleted);
+        flush_merged_terminator_provenance_preserving_inlined(function, merged_term_prov);
         indexes.invalidate_after_mutation(accesses_changed);
     }
 }

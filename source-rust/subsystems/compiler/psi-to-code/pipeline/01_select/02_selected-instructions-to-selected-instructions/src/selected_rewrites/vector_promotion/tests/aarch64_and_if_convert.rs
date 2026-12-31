@@ -824,6 +824,128 @@ fn dce_keeps_obligations_off_conditional_branch_when_host_instruction_survives()
 }
 
 #[test]
+fn merge_single_predecessor_keeps_obligations_off_conditional_branch_when_host_survives() {
+    let fixture = TestFixture::macos_arm64();
+    let keys = &fixture.keys;
+    let inlined_obligation = ObligationId::new(1).unwrap();
+    let inlined_machine = semantic_vocabulary::MachineId::new(9).unwrap();
+
+    let build = |with_host_inst: bool| {
+        let mut jump_prov = SelectedInstructionProvenance::default();
+        jump_prov.push_inlined_obligation(inlined_machine, inlined_obligation);
+        let b0_insts = if with_host_inst {
+            vec![fixture.plain_only_instruction(
+                0,
+                Kind::BitwiseAndI64Immediate { mask: 255 },
+                keys.extend_integer_word,
+                &[0, 1],
+            )]
+        } else {
+            Vec::new()
+        };
+        let cmp_reg = if with_host_inst { 1 } else { 0 };
+        fixture.function(
+            fixture.u64_registers(&[
+                (0, entry_origin(0, 1)),
+                (1, scratch_origin(0, 1)),
+                (2, result_origin(3, 2)),
+                (3, result_origin(5, 3)),
+                (4, block_parameter_origin(4, 0, 4)),
+            ]),
+            vec![
+                block_from_raw_ids(
+                    0,
+                    1,
+                    b0_insts,
+                    SelectedTerminator::Jump {
+                        instruction: fixture.plain_with_provenance(
+                            1,
+                            Kind::Jump,
+                            keys.jump,
+                            &[],
+                            jump_prov,
+                        ),
+                        successor: successor_from_raw_ids(1, 2, 1),
+                    },
+                ),
+                block_from_raw_ids(
+                    1,
+                    2,
+                    vec![fixture.compare_zero(2, cmp_reg)],
+                    fixture.branch_zero(
+                        3,
+                        successor_from_raw_ids(2, 3, 2),
+                        successor_from_raw_ids(3, 4, 3),
+                    ),
+                ),
+                block_from_raw_ids(
+                    2,
+                    3,
+                    vec![fixture.materialize_u64(4, 1, 2)],
+                    fixture.jump_with_bindings(
+                        5,
+                        4,
+                        5,
+                        4,
+                        vec![register_value_binding_values(2, 2, 4, 4, unsigned_u64())],
+                    ),
+                ),
+                block_from_raw_ids(
+                    3,
+                    4,
+                    vec![fixture.materialize_u64(6, 0, 3)],
+                    fixture.jump_with_bindings(
+                        7,
+                        4,
+                        5,
+                        5,
+                        vec![register_value_binding_values(3, 3, 4, 4, unsigned_u64())],
+                    ),
+                ),
+                block_from_raw_ids(4, 5, Vec::new(), fixture.return_scalar(8, 4, 6)),
+            ],
+        )
+    };
+
+    // Positive: surviving non-flag-setter host in predecessor takes the jump's
+    // inlined_obligations, leaving the conditional branch clean for if_convert.
+    let mut with_host = build(true);
+    crate::selected_rewrites::cfg_cleanup::merge_single_predecessor_blocks(&mut with_host);
+    assert_eq!(with_host.blocks.len(), 4);
+    let term_prov =
+        &selected_instructions::terminator_instruction(&with_host.blocks[0].terminator).provenance;
+    assert!(
+        !term_prov.has_any_obligations(),
+        "merged jump obligations must stay off conditional-branch terminators when a host survives"
+    );
+    assert!(
+        with_host.blocks[0].instructions.iter().any(|inst| {
+            !inst.kind.is_pure_flag_setter()
+                && inst.provenance.inlined_obligations() == [(inlined_machine, inlined_obligation)]
+        }),
+        "merged jump inlined_obligations must be preserved on a surviving non-flag-setter host"
+    );
+    assert!(
+        fixture.if_convert(&mut with_host),
+        "downstream if_convert must convert the diamond once obligations move onto the host"
+    );
+
+    // Negative fallback: when no non-flag-setter host exists, obligations stay on
+    // the terminator so no obligation is ever dropped.
+    let mut without_host = build(false);
+    crate::selected_rewrites::cfg_cleanup::merge_single_predecessor_blocks(&mut without_host);
+    assert_eq!(without_host.blocks.len(), 4);
+    let fallback_prov =
+        &selected_instructions::terminator_instruction(&without_host.blocks[0].terminator)
+            .provenance;
+    assert_eq!(
+        fallback_prov.inlined_obligations(),
+        &[(inlined_machine, inlined_obligation)],
+        "fallback must retain inlined_obligations on the terminator when no host exists"
+    );
+}
+
+#[test]
 fn dce_does_not_attach_dead_provenance_to_frame_address_instruction() {
     let mut facts = selected_instructions::SelectedPayloads::default();
     let fixture = TestFixture::macos_arm64();

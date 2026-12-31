@@ -634,8 +634,8 @@ pub(crate) fn cleanup(
         }
 
         if any_deleted {
-            flush_merged_terminator_provenance_slots(function, blocks);
             let accesses_changed = remove_deleted_instructions(function, deleted);
+            flush_merged_terminator_provenance_slots(function, blocks);
             index_pool.store_after_mutation(indexes, accesses_changed);
             any_changed = true;
         } else {
@@ -2230,14 +2230,107 @@ impl ProvenanceBarrierPrefix {
     }
 }
 
+fn is_conditional_branch_terminator(
+    terminator: &selected_instructions::SelectedTerminator,
+) -> bool {
+    matches!(
+        terminator,
+        selected_instructions::SelectedTerminator::ConditionalBranch { .. }
+            | selected_instructions::SelectedTerminator::ConditionalBranchZero { .. }
+            | selected_instructions::SelectedTerminator::ConditionalBranchU64LessThan { .. }
+            | selected_instructions::SelectedTerminator::ConditionalBranchI64LessThan { .. }
+            | selected_instructions::SelectedTerminator::ConditionalBranchU64GreaterOrEqual { .. }
+            | selected_instructions::SelectedTerminator::ConditionalBranchI64GreaterOrEqual { .. }
+            | selected_instructions::SelectedTerminator::ConditionalBranchU64LessOrEqual { .. }
+            | selected_instructions::SelectedTerminator::ConditionalBranchU64GreaterThan { .. }
+    )
+}
+
+fn apply_merged_terminator_provenance(
+    block: &mut selected_instructions::SelectedBlock,
+    settlements: &[selected_instructions::SelectedBoundarySettlement],
+    mut merged: SelectedInstructionProvenance,
+) {
+    let is_conditional_branch = is_conditional_branch_terminator(&block.terminator);
+    let term_had_obligations = terminator_instruction(&block.terminator)
+        .provenance
+        .has_any_obligations();
+    // Keep obligations from CSE'd/deleted instructions off conditional-branch
+    // terminators whenever a safe surviving host instruction exists in the
+    // barrier-free suffix of the block, so downstream `if_convert` can convert
+    // inlined scalar diamonds.
+    if is_conditional_branch && !term_had_obligations && merged.has_any_obligations() {
+        let len = block.instructions.len();
+        let has_terminal_settlement = settlements.iter().any(|settlement| {
+            settlement.block == block.id && (settlement.instruction_index as usize) >= len
+        });
+        let has_foreign = block.instructions.iter().any(|inst| {
+            matches!(
+                inst.kind,
+                SelectedInstructionKind::NormalizedForeignCall { .. }
+            )
+        });
+        if !has_terminal_settlement && !has_foreign {
+            let mut chosen_host = None;
+            let mut fallback_imm = None;
+            let mut fallback_flag_setter = None;
+            for (idx, inst) in block.instructions.iter().enumerate().rev() {
+                if inst.kind.is_call_or_barrier()
+                    || inst.kind.effect().may_trap
+                    || settlements.iter().any(|settlement| {
+                        settlement.block == block.id
+                            && (settlement.instruction_index as usize) == idx
+                    })
+                {
+                    break;
+                }
+                if matches!(inst.kind, SelectedInstructionKind::FrameAddress { .. }) {
+                    continue;
+                }
+                if inst.kind.is_pure_flag_setter() {
+                    if fallback_flag_setter.is_none() {
+                        fallback_flag_setter = Some(idx);
+                    }
+                } else if matches!(inst.kind, SelectedInstructionKind::MaterializeI64 { .. }) {
+                    if fallback_imm.is_none() {
+                        fallback_imm = Some(idx);
+                    }
+                } else {
+                    chosen_host = Some(idx);
+                    break;
+                }
+            }
+            if let Some(host_idx) = chosen_host.or(fallback_imm).or(fallback_flag_setter) {
+                let host = &mut block.instructions[host_idx];
+                for obl in merged.obligations_slice().iter().copied() {
+                    if !host.provenance.obligations_slice().contains(&obl) {
+                        host.provenance.push_obligation(obl);
+                    }
+                }
+                if !merged.inlined_obligations().is_empty() {
+                    host.provenance
+                        .extend_inlined_obligations(merged.inlined_obligations().iter().copied());
+                }
+                merged.clear_obligations();
+                merged.clear_inlined_obligations();
+            }
+        }
+    }
+    terminator_instruction_mut(&mut block.terminator).provenance = merged;
+}
+
 fn flush_merged_terminator_provenance(
     function: &mut SelectedFunction,
     merged_term_prov: &mut [Option<SelectedInstructionProvenance>],
 ) {
+    let settlements = function.contracts.boundary_settlements.as_slice();
     for (block_index, prov_opt) in merged_term_prov.iter_mut().enumerate() {
         if let Some(prov) = prov_opt.take() {
-            terminator_instruction_mut(&mut function.blocks[block_index].terminator).provenance =
-                prov;
+            apply_merged_terminator_provenance(
+                &mut function.blocks[block_index],
+                settlements,
+                prov,
+            );
         }
     }
 }
@@ -2246,10 +2339,14 @@ fn flush_merged_terminator_provenance_slots(
     function: &mut SelectedFunction,
     blocks: &mut [PureCseBlockSlot],
 ) {
+    let settlements = function.contracts.boundary_settlements.as_slice();
     for (block_index, slot) in blocks.iter_mut().enumerate() {
         if let Some(prov) = slot.merged_term_prov.take() {
-            terminator_instruction_mut(&mut function.blocks[block_index].terminator).provenance =
-                prov;
+            apply_merged_terminator_provenance(
+                &mut function.blocks[block_index],
+                settlements,
+                prov,
+            );
         }
     }
 }
