@@ -1531,14 +1531,27 @@ public machine translated_fact_order(
         true -> |substitution|::transported_goal(storage, context, scratch, goal, true),
         false -> 0u32
     };
-    let candidate: TranslatedOrderFact = order_form(storage, cache, 0u32, exposed, 0u64, 0u64);
-    let start: u64 = candidate.distance.start;
+    let closed_holds: bool8 = ready && exposed != 0u32 && |terms|::closed(@$storage, exposed) == |terms|::HOLDS;
+    let candidate: TranslatedOrderFact = match ready && exposed != 0u32 && !closed_holds {
+        true -> order_form(storage, cache, 0u32, exposed, 0u64, 0u64),
+        false -> TranslatedOrderFact { .. }
+    };
     let floor_term_ok: bool8 = full || floor_allows_equal_term_order(@$storage, exposed, candidate);
-    let result_order: bool8 = ready && exposed != 0u32 && (|terms|::closed(@$storage, exposed) == |terms|::HOLDS || (full && translation_holds(
-        @$cache,
-        candidate
-    )) || (floor_term_ok && equal_term_order_mode(cache, candidate, full)) || direct_policy_or_divide_bound_mode(@$storage, context, cache, exposed, full));
-    |db|::truncate::<|affine|::Coefficient>(@mutable cache.forms.coefficients, start);
+    let via_candidate: bool8 = ready && exposed != 0u32 && !closed_holds && ((full && translation_holds(@$cache, candidate)) || (floor_term_ok
+        && equal_term_order_mode(cache, candidate, full)));
+    // Truncate only `candidate.distance`'s ephemeral `combine` slice BEFORE
+    // `direct_policy_or_divide_bound_mode`, which may cache new `normalize` forms.
+    match candidate.distance.valid && candidate.distance.start <= cache.forms.coefficients.length {
+        true -> |db|::truncate::<|affine|::Coefficient>(@mutable cache.forms.coefficients, candidate.distance.start),
+        false -> {}
+    };
+    let result_order: bool8 = ready && exposed != 0u32 && (closed_holds || via_candidate || direct_policy_or_divide_bound_mode(
+        @$storage,
+        context,
+        cache,
+        exposed,
+        full
+    ));
     result_order
 }
 
@@ -2441,9 +2454,13 @@ machine form_interval_bound(
         requires cursor <= form.length
         terminates by form.length - cursor
     {
-        let res: IntegerAffineBound = match cursor == form.length || !acc.lower.valid || !acc.upper.valid {
-            true -> acc,
-            false -> {
+        // Only exit early when BOTH endpoints are lost; stopping when only one
+        // endpoint overflows (e.g. `upper` overflows on `u64 + u64`) would drop
+        // later negative terms and unsoundly retain a partial `lower` bound.
+        let res: IntegerAffineBound = match {
+            cursor == form.length -> acc,
+            !acc.lower.valid && !acc.upper.valid -> IntegerAffineBound { .. },
+            _ -> {
                 let item: |affine|::Coefficient = |affine|::item(@cache.forms, form, cursor);
                 let term_b: IntegerAffineBound = scale_interval_i64(atom_interval_bound(storage, cache, item.atom), item.amount);
                 walk(storage, cache, form, cursor + 1u64, add_intervals(acc, term_b))
@@ -2529,12 +2546,12 @@ machine affine_premise_bound_proves(
     let outcome: bool8 = match !is_ineq || !cache.prepared || cache.orders.length == 0u64 {
         true -> false,
         false -> {
-            let saved_len: u64 = cache.forms.coefficients.length;
+            // Do NOT truncate `cache.forms.coefficients` across `normalize`:
+            // `normalize` memoizes `Form` spans in `cache.forms.{scalars,maths}`
+            // that must remain valid for all subsequent queries.
             let lhs_form: |affine|::Form = |affine|::normalize(storage, @mutable cache.forms, |facts|::Term { domain: domain, handle: node.a });
             let rhs_form: |affine|::Form = |affine|::normalize(storage, @mutable cache.forms, |facts|::Term { domain: domain, handle: node.b });
-            let proved: bool8 = scan_orders(storage, cache, node.kind, lhs_form, rhs_form, left_bound, right_bound, cache.orders.length);
-            |db|::truncate::<|affine|::Coefficient>(@mutable cache.forms.coefficients, saved_len);
-            proved
+            scan_orders(storage, cache, node.kind, lhs_form, rhs_form, left_bound, right_bound, cache.orders.length)
         }
     };
     outcome
@@ -2909,7 +2926,8 @@ machine floor_correlated_subtract_proves(
                     match via_embeds {
                         true -> true,
                         false -> {
-                            let saved_len: u64 = cache.forms.coefficients.length;
+                            // Do NOT truncate `cache.forms.coefficients` across `normalize`:
+                            // `normalize` persists memoized `Form` spans in `cache.forms.{scalars,maths}`.
                             let sub_form: |affine|::Form = |affine|::normalize(
                                 storage,
                                 @mutable cache.forms,
@@ -2920,15 +2938,7 @@ machine floor_correlated_subtract_proves(
                                 @mutable cache.forms,
                                 |facts|::Term { domain: |facts|::MATH, handle: minuend }
                             );
-                            let proved: bool8 = cache.prepared && sub_form.valid && min_form.valid && |paths|::proves(
-                                @mutable cache.graph,
-                                @cache.forms,
-                                sub_form,
-                                min_form,
-                                false
-                            );
-                            |db|::truncate::<|affine|::Coefficient>(@mutable cache.forms.coefficients, saved_len);
-                            proved
+                            cache.prepared && sub_form.valid && min_form.valid && |paths|::proves(@mutable cache.graph, @cache.forms, sub_form, min_form, false)
                         }
                     }
                 }

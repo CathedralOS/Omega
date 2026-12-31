@@ -261,3 +261,223 @@ public machine test_symbolic_range_seeds_twins()
         }
     };
 }
+
+public machine test_symbolic_bit_lowering_fields_and_mask_union_twins()
+    satisfies SymbolicCounterexampleTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |sa|::symbolic_arena_create() {
+        |sa|::SymbolicPropArenaCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |sa|::SymbolicPropArenaCreateOutcome::Ok { arena as arena_in } -> {
+            mutable arena: |sa|::SymbolicPropArena = move arena_in;
+            let u64_int: u32 = |sa|::symbolic_arena_intern_int_type(
+                @mutable arena,
+                |sa|::IntTypeRow {
+                    carrier: |lp_val|::INT_CARRIER_FIXED,
+                    sign: |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED,
+                    bits: 64u16
+                }
+            );
+            let u64_sc: u32 = |sa|::symbolic_arena_intern_scalar_type(
+                @mutable arena,
+                |sa|::ScalarTypeRow {
+                    kind: |lp_val|::SCALAR_TYPE_INTEGER,
+                    int_carrier: |lp_val|::INT_CARRIER_FIXED,
+                    int_sign: |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED,
+                    float_format: |lp_val|::IEEE_FMT_NONE,
+                    int_bits: 64u16,
+                    callable_contract_id: 0u64
+                }
+            );
+            let empty_segs: [|sa|::PathSegmentRow; 0] = [];
+            let read_steps: [|sa|::ReadStepRow; 1] = [|sa|::ReadStepRow { proj_kind: 0u8, path_seg_kind: 0u8, payload: 0u64, index_term_id: 0u32 }];
+            let saved_field: u32 = |sa|::symbolic_arena_intern_scalar_field_or_extent(
+                @mutable arena,
+                |st|::SCALAR_KIND_INTEGER_FIELD,
+                0u8,
+                0u8,
+                1u64,
+                u64_int,
+                @empty_segs[..]
+            );
+            let read_leaf: u32 = |sa|::symbolic_arena_intern_scalar_structural_read(@mutable arena, 2u64, u64_sc, @read_steps[..]);
+            let bool_field: u32 = |sa|::symbolic_arena_intern_scalar_field_or_extent(
+                @mutable arena,
+                |st|::SCALAR_KIND_BOOLEAN_FIELD,
+                0u8,
+                0u8,
+                3u64,
+                0u32,
+                @empty_segs[..]
+            );
+            let val_leaf: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 1u32, u64_sc);
+            let c_1: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable arena, u64_int, 1u64, false);
+            let c_64: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable arena, u64_int, 64u64, false);
+            let c_65: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable arena, u64_int, 65u64, false);
+            let f_and_1: u32 = |sa|::symbolic_arena_intern_scalar_binary(@mutable arena, |st|::SCALAR_KIND_INTEGER_BITWISE_AND, saved_field, c_1, u64_int);
+            let f_and_64: u32 = |sa|::symbolic_arena_intern_scalar_binary(@mutable arena, |st|::SCALAR_KIND_INTEGER_BITWISE_AND, saved_field, c_64, u64_int);
+            let f_and_65: u32 = |sa|::symbolic_arena_intern_scalar_binary(@mutable arena, |st|::SCALAR_KIND_INTEGER_BITWISE_AND, saved_field, c_65, u64_int);
+
+            mutable val_ids: [u32; 8];
+            mutable vals: [|known_bits|::KnownBits128; 8];
+            mutable worklist: [|adapter|::BitLowerFrame; 16];
+            mutable nodes: [|known_bits|::BitTermNode128; 32];
+
+            // Lower `($saved & 1)`, `1`, `($saved & 64)`, `64`, `($saved & 65)`, `65`, `structural_read`, `bool_field`, and `val_leaf`.
+            let r1: |adapter|::BitTermExtractResult = |adapter|::symbolic_lower_bit_term_128(
+                @arena,
+                f_and_1,
+                @mutable worklist[..],
+                @mutable val_ids[..],
+                @mutable vals[..],
+                0u64,
+                @mutable nodes[..],
+                0u64
+            );
+            require_true(r1.ok && r1.next_value_count == 1u64);
+            let r1c: |adapter|::BitTermExtractResult = |adapter|::symbolic_lower_bit_term_128(
+                @arena,
+                c_1,
+                @mutable worklist[..],
+                @mutable val_ids[..],
+                @mutable vals[..],
+                r1.next_value_count,
+                @mutable nodes[..],
+                r1.next_node_count
+            );
+            require_true(r1c.ok);
+            let r64: |adapter|::BitTermExtractResult = |adapter|::symbolic_lower_bit_term_128(
+                @arena,
+                f_and_64,
+                @mutable worklist[..],
+                @mutable val_ids[..],
+                @mutable vals[..],
+                r1c.next_value_count,
+                @mutable nodes[..],
+                r1c.next_node_count
+            );
+            require_true(r64.ok && r64.next_value_count == 1u64);
+            let r64c: |adapter|::BitTermExtractResult = |adapter|::symbolic_lower_bit_term_128(
+                @arena,
+                c_64,
+                @mutable worklist[..],
+                @mutable val_ids[..],
+                @mutable vals[..],
+                r64.next_value_count,
+                @mutable nodes[..],
+                r64.next_node_count
+            );
+            require_true(r64c.ok);
+            let r65: |adapter|::BitTermExtractResult = |adapter|::symbolic_lower_bit_term_128(
+                @arena,
+                f_and_65,
+                @mutable worklist[..],
+                @mutable val_ids[..],
+                @mutable vals[..],
+                r64c.next_value_count,
+                @mutable nodes[..],
+                r64c.next_node_count
+            );
+            require_true(r65.ok && r65.next_value_count == 1u64);
+            let r65c: |adapter|::BitTermExtractResult = |adapter|::symbolic_lower_bit_term_128(
+                @arena,
+                c_65,
+                @mutable worklist[..],
+                @mutable val_ids[..],
+                @mutable vals[..],
+                r65.next_value_count,
+                @mutable nodes[..],
+                r65.next_node_count
+            );
+            require_true(r65c.ok);
+            // Key disjointness: `SCALAR_KIND_VALUE(1)` and `STRUCTURAL_READ` and `BOOLEAN_FIELD` each get distinct slots!
+            let r_val: |adapter|::BitTermExtractResult = |adapter|::symbolic_lower_bit_term_128(
+                @arena,
+                val_leaf,
+                @mutable worklist[..],
+                @mutable val_ids[..],
+                @mutable vals[..],
+                r65c.next_value_count,
+                @mutable nodes[..],
+                r65c.next_node_count
+            );
+            require_true(r_val.ok && r_val.next_value_count == 2u64);
+            let r_rd: |adapter|::BitTermExtractResult = |adapter|::symbolic_lower_bit_term_128(
+                @arena,
+                read_leaf,
+                @mutable worklist[..],
+                @mutable val_ids[..],
+                @mutable vals[..],
+                r_val.next_value_count,
+                @mutable nodes[..],
+                r_val.next_node_count
+            );
+            require_true(r_rd.ok && r_rd.next_value_count == 3u64);
+            let r_bf: |adapter|::BitTermExtractResult = |adapter|::symbolic_lower_bit_term_128(
+                @arena,
+                bool_field,
+                @mutable worklist[..],
+                @mutable val_ids[..],
+                @mutable vals[..],
+                r_rd.next_value_count,
+                @mutable nodes[..],
+                r_rd.next_node_count
+            );
+            require_true(r_bf.ok && r_bf.next_value_count == 4u64 && r_bf.root_node < 32u64);
+            require_true(nodes[r_bf.root_node].width == 8u32);
+
+            // Mask union over `SCALAR_KIND_INTEGER_FIELD`: `($saved & 1) == 1 && ($saved & 64) == 64`:
+            // Negative goal `($saved & 65) == 64` conflicts at bit 0; positive goal `($saved & 65) == 65` has NO conflict!
+            let prems: [|known_bits|::BitEquality; 2] = [
+                |known_bits|::BitEquality { left_node: r1.root_node, right_node: r1c.root_node },
+                |known_bits|::BitEquality { left_node: r64.root_node, right_node: r64c.root_node }
+            ];
+            let empty_arms: [|known_bits|::ArmEqualitySpan; 0] = [];
+            let empty_arm_eqs: [|known_bits|::BitEquality; 0] = [];
+            mutable node_bits: [|known_bits|::KnownBits128; 32];
+            mutable arm_vals: [|known_bits|::KnownBits128; 8];
+            mutable rep_vals: [|known_bits|::KnownBits128; 8];
+            mutable rep_nodes: [|known_bits|::KnownBits128; 32];
+            let conflict_bad: |known_bits|::BitConflict = |known_bits|::known_bit_conflict_128(
+                r_bf.next_node_count,
+                r_bf.next_value_count,
+                2u64,
+                @prems[..],
+                0u64,
+                @empty_arms[..],
+                @empty_arm_eqs[..],
+                |known_bits|::BitEquality { left_node: r65.root_node, right_node: r64c.root_node },
+                @nodes[..],
+                @mutable vals[..],
+                @mutable node_bits[..],
+                @mutable arm_vals[..],
+                @mutable rep_vals[..],
+                @mutable rep_nodes[..]
+            );
+            require_true(conflict_bad.found && conflict_bad.bit_index == 0u32);
+            vals[0u64] = |known_bits|::kb128_unknown(64u32);
+            let conflict_good: |known_bits|::BitConflict = |known_bits|::known_bit_conflict_128(
+                r_bf.next_node_count,
+                r_bf.next_value_count,
+                2u64,
+                @prems[..],
+                0u64,
+                @empty_arms[..],
+                @empty_arm_eqs[..],
+                |known_bits|::BitEquality { left_node: r65.root_node, right_node: r65c.root_node },
+                @nodes[..],
+                @mutable vals[..],
+                @mutable node_bits[..],
+                @mutable arm_vals[..],
+                @mutable rep_vals[..],
+                @mutable rep_nodes[..]
+            );
+            require_true(!conflict_good.found);
+
+            |sa|::symbolic_arena_release(move arena);
+        }
+    };
+}

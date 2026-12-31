@@ -2768,3 +2768,91 @@ public machine w3a_split_distance_bitwise_floor_mul_and_60_twins()
     |splitting|::release_search_scratch(move scratch);
     |arena|::symbolic_arena_release(move storage);
 }
+
+public machine w3a_p3_rc1_normal_forms_and_order_graph_soundness_twins()
+    satisfies ArenaTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    mutable storage: |arena|::SymbolicPropArena = new_arena();
+    mutable scratch: |splitting|::SearchScratch = |splitting|::create_search_scratch();
+    let full_opts: |splitting|::SearchOptions = |splitting|::default_options();
+    let cases: [u64; 0] = [];
+    let none: [u32; 0] = [];
+
+    let u64_sc: u32 = |arena|::symbolic_arena_intern_scalar_type(
+        @mutable storage,
+        |arena|::ScalarTypeRow {
+            kind: |terms|::INTEGER,
+            int_carrier: |terms|::FIXED,
+            int_bits: 64u16,
+            ..
+        }
+    );
+    let v_x: u32 = |arena|::symbolic_arena_intern_scalar_value(@mutable storage, 201u32, u64_sc);
+    let v_y: u32 = |arena|::symbolic_arena_intern_scalar_value(@mutable storage, 202u32, u64_sc);
+    let v_z: u32 = |arena|::symbolic_arena_intern_scalar_value(@mutable storage, 203u32, u64_sc);
+    let m_0: u32 = |arena|::symbolic_arena_intern_math_literal_inline(@mutable storage, 0u64, false);
+    let m_x: u32 = |arena|::symbolic_arena_intern_math_embed(@mutable storage, v_x);
+    let m_y: u32 = |arena|::symbolic_arena_intern_math_embed(@mutable storage, v_y);
+    let m_z: u32 = |arena|::symbolic_arena_intern_math_embed(@mutable storage, v_z);
+    let m_y_sub_z: u32 = |arena|::symbolic_arena_intern_math_binary(@mutable storage, |kinds|::MATH_KIND_SUBTRACT, m_y, m_z);
+    let m_y_sub_x: u32 = |arena|::symbolic_arena_intern_math_binary(@mutable storage, |kinds|::MATH_KIND_SUBTRACT, m_y, m_x);
+    let m_x_sub_z: u32 = |arena|::symbolic_arena_intern_math_binary(@mutable storage, |kinds|::MATH_KIND_SUBTRACT, m_x, m_z);
+    let m_z_sub_x: u32 = |arena|::symbolic_arena_intern_math_binary(@mutable storage, |kinds|::MATH_KIND_SUBTRACT, m_z, m_x);
+
+    let p_x_le_y: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_LESS_OR_EQUAL, v_x, v_y);
+    let p_y_le_z: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_LESS_OR_EQUAL, v_y, v_z);
+    let g_0_le_yz: u32 = |arena|::symbolic_arena_intern_math_relation(@mutable storage, |arena|::PROP_NODE_MATH_LESS_OR_EQUAL, m_0, m_y_sub_z);
+    let g_0_le_yx: u32 = |arena|::symbolic_arena_intern_math_relation(@mutable storage, |arena|::PROP_NODE_MATH_LESS_OR_EQUAL, m_0, m_y_sub_x);
+    let g_0_le_xz: u32 = |arena|::symbolic_arena_intern_math_relation(@mutable storage, |arena|::PROP_NODE_MATH_LESS_OR_EQUAL, m_0, m_x_sub_z);
+    let g_0_le_zx: u32 = |arena|::symbolic_arena_intern_math_relation(@mutable storage, |arena|::PROP_NODE_MATH_LESS_OR_EQUAL, m_0, m_z_sub_x);
+
+    // P3-RC-1 (`[60.1]`): `x <= y |- 0 <= y - z` MUST refuse even across repeated
+    // `translated_fact_order` / `affine_premise_bound_proves` calls on the same `OrderScratch`!
+    let pre_xy: [u32; 1] = [p_x_le_y];
+    expect(|known|::prepare(@mutable storage, @pre_xy[..], @none[..], @mutable scratch.checking.context, @mutable scratch.checking.worker.known));
+    expect(|translation|::build_translated_order_facts(
+        @mutable storage,
+        @scratch.checking.context,
+        @mutable scratch.checking.worker.known,
+        @mutable scratch.orders
+    ));
+    let verts_before: u64 = scratch.orders.graph.vertices.length;
+    expect(!|translation|::translated_fact_order(
+        @mutable storage,
+        @scratch.checking.context,
+        @mutable scratch.checking.worker.known,
+        @mutable scratch.orders,
+        g_0_le_yz,
+        |tables|::MODE_FULL
+    ));
+    // Re-querying MUST still refuse (previously stale `NormalForms` + dangling `OrderGraph` vertex aliased `rhs_form == upper_form`)!
+    expect(!|translation|::translated_fact_order(
+        @mutable storage,
+        @scratch.checking.context,
+        @mutable scratch.checking.worker.known,
+        @mutable scratch.orders,
+        g_0_le_yz,
+        |tables|::MODE_FULL
+    ));
+    expect(scratch.orders.graph.vertices.length == verts_before);
+    expect(|translation|::translated_fact_order(
+        @mutable storage,
+        @scratch.checking.context,
+        @mutable scratch.checking.worker.known,
+        @mutable scratch.orders,
+        g_0_le_yx,
+        |tables|::MODE_FULL
+    ));
+    expect(scratch.orders.graph.vertices.length == verts_before);
+
+    // P3-RC-1 (`[43.7]`): `x <= y && y <= z |- 0 <= x - z` MUST refuse while `0 <= z - x` proves!
+    let pre_xyz: [u32; 2] = [p_x_le_y, p_y_le_z];
+    expect(!|splitting|::symbolic_prove_under(@mutable storage, @mutable scratch, @pre_xyz[..], @none[..], g_0_le_xz, full_opts, @cases[..]).proved);
+    expect(!|splitting|::symbolic_prove_under(@mutable storage, @mutable scratch, @pre_xyz[..], @none[..], g_0_le_xz, full_opts, @cases[..]).proved);
+    expect(|splitting|::symbolic_prove_under(@mutable storage, @mutable scratch, @pre_xyz[..], @none[..], g_0_le_zx, full_opts, @cases[..]).proved);
+
+    |splitting|::release_search_scratch(move scratch);
+    |arena|::symbolic_arena_release(move storage);
+}
