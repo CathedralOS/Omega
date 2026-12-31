@@ -872,6 +872,12 @@ pub enum IntrinsicDeclaration {
     AssemblyPortIo,
     AssemblyInterruptControl,
     CryptoRound(CryptoRound),
+    Secrecy,
+    Classified,
+    SecretAlias,
+    SecretSelect,
+    SecretDeclassify,
+    DeclassificationService,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, record_storage::Record)]

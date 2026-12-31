@@ -2,7 +2,7 @@ use {omega}/language/core/collections/slice.omg as slice_ops;
 // 1:1 port of `source-rust/subsystems/compiler/foundation/language-core/src/catalogs/bundled_files.rs`.
 // Package-relative identities of the bundled core library and Build companion files.
 
-public const BUNDLED_FILE_COUNT: u64 = 56u64;
+public const BUNDLED_FILE_COUNT: u64 = 57u64;
 
 public const BF_CORE_ACCESS: u8 = 0u8;
 public const BF_CORE_ACTIVATION: u8 = 1u8;
@@ -66,6 +66,7 @@ public const BF_CORE_BACKING: u8 = 52u8;
 public const BF_CORE_RESIDENT: u8 = 53u8;
 public const BF_CORE_EACH: u8 = 54u8;
 public const BF_CORE_SEQ: u8 = 55u8;
+public const BF_CORE_SECRET: u8 = 56u8;
 
 // Mask of bundled core files with pinned toolchain source revisions.
 const PINNED_REVISION_MASK: u64 = 0x781e11fa426002u64;
@@ -159,6 +160,7 @@ public machine bundled_file_core_relative_path(
         53u8 -> "memory/resident.omg",
         54u8 -> "memory/each.omg",
         55u8 -> "math/seq.omg",
+        56u8 -> "secret.omg",
         _ -> ""
     }
 }
@@ -292,6 +294,11 @@ public machine bundled_file_from_core_relative_path(
                     28u64 -> match_bundled(path, BF_CORE_EXTERNAL_BINDING),
                     31u64 -> match_bundled(path, BF_CORE_PROCESS_EXIT_NATIVE),
                     36u64 -> match_bundled(path, BF_CORE_UEFI_HANDOFF_TERMINATION),
+                    _ -> none
+                },
+            115u8 ->
+                match path.length {
+                    10u64 -> match_bundled(path, BF_CORE_SECRET),
                     _ -> none
                 },
             116u8 ->

@@ -595,7 +595,8 @@ impl<'input> SideTableTyper<'input> {
                     | TypeKind::MathematicalSort
                     | TypeKind::MathematicalInteger
                     | TypeKind::PolicyInteger
-                    | TypeKind::ConstInteger => continue,
+                    | TypeKind::ConstInteger
+                    | TypeKind::ClassifiedScalar => continue,
                 };
                 if parent_symbol == target_trait {
                     return Some(parent_arguments);

@@ -64,6 +64,12 @@ public const CV_INTEGER_MATH: u8 = 59u8;
 public const CV_PROOF_NATURAL_ADD: u8 = 60u8;
 public const CV_PROOF_SEQUENCE: u8 = 61u8;
 public const CV_PROOF_SEQUENCE_LENGTH: u8 = 62u8;
+public const CV_SECRET: u8 = 63u8;
+
+public const SECRET_SECRECY: u8 = 0u8;
+public const SECRET_CLASSIFIED: u8 = 1u8;
+public const SECRET_ALIAS: u8 = 2u8;
+public const SECRET_DECLASSIFICATION_SERVICE: u8 = 3u8;
 
 // --- Sub-variant codes ------------------------------------------------------
 
@@ -676,6 +682,15 @@ public machine core_vocabulary_classify_bundled(
                 _ -> none_cv()
             }
         },
+        |bundled_files|::BF_CORE_SECRET -> {
+            match {
+                bytes_eq(declaration, "Secrecy") -> found_cv(CV_SECRET, SECRET_SECRECY),
+                bytes_eq(declaration, "Classified") -> found_cv(CV_SECRET, SECRET_CLASSIFIED),
+                bytes_eq(declaration, "Secret") -> found_cv(CV_SECRET, SECRET_ALIAS),
+                bytes_eq(declaration, "Declassification") -> found_cv(CV_SECRET, SECRET_DECLASSIFICATION_SERVICE),
+                _ -> none_cv()
+            }
+        },
         |bundled_files|::BF_CORE_WAIT_WAKE -> {
             match {
                 bytes_eq(declaration, "WaitWake") -> found_cv(CV_WAIT_WAKE_SERVICE, 0u8),
@@ -701,6 +716,7 @@ public machine core_vocabulary_bundled_file(
         60u8 -> BundledDeclarationCoord { found: true, bundled_file: |bundled_files|::BF_CORE_NAT },
         61u8 -> BundledDeclarationCoord { found: true, bundled_file: |bundled_files|::BF_CORE_SEQ },
         62u8 -> BundledDeclarationCoord { found: true, bundled_file: |bundled_files|::BF_CORE_SEQ },
+        63u8 -> BundledDeclarationCoord { found: true, bundled_file: |bundled_files|::BF_CORE_SECRET },
         4u8 -> BundledDeclarationCoord { found: true, bundled_file: |bundled_files|::BF_CORE_NAT },
         5u8 -> BundledDeclarationCoord { found: true, bundled_file: |bundled_files|::BF_CORE_NAT },
         6u8 -> BundledDeclarationCoord { found: true, bundled_file: |bundled_files|::BF_CORE_NAT },

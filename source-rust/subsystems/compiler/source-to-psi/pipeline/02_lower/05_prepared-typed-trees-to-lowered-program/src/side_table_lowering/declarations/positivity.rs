@@ -114,7 +114,8 @@ pub(in super::super) fn check(
                     | TypeKind::MathematicalSort
                     | TypeKind::MathematicalInteger
                     | TypeKind::PolicyInteger
-                    | TypeKind::ConstInteger => continue,
+                    | TypeKind::ConstInteger
+                    | TypeKind::ClassifiedScalar => continue,
                 }
             }
         }
@@ -219,7 +220,8 @@ fn generic_data_negative_params(
             | TypeKind::MathematicalSort
             | TypeKind::MathematicalInteger
             | TypeKind::PolicyInteger
-            | TypeKind::ConstInteger => continue,
+            | TypeKind::ConstInteger
+            | TypeKind::ClassifiedScalar => continue,
         }
     }
     negative

@@ -171,7 +171,8 @@ pub(super) fn infer_generic_boundary_type_args(
         | typed_trees::side_table::TypeKind::MathematicalSort
         | typed_trees::side_table::TypeKind::MathematicalInteger
         | typed_trees::side_table::TypeKind::PolicyInteger
-        | typed_trees::side_table::TypeKind::ConstInteger => {}
+        | typed_trees::side_table::TypeKind::ConstInteger
+        | typed_trees::side_table::TypeKind::ClassifiedScalar => {}
     }
 }
 

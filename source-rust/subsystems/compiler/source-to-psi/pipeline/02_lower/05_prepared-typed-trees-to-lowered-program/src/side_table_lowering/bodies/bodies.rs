@@ -736,7 +736,8 @@ fn discover_body_types(
                 | TypeKind::MathematicalSort
                 | TypeKind::MathematicalInteger
                 | TypeKind::PolicyInteger
-                | TypeKind::ConstInteger => false,
+                | TypeKind::ConstInteger
+                | TypeKind::ClassifiedScalar => false,
             };
             if candidate
                 && (!arguments.is_empty() || !context.type_contains_generic_param(ty))

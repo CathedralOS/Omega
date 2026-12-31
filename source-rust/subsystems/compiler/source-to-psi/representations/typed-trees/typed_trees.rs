@@ -18,6 +18,7 @@ pub mod side_table;
 
 pub use plan_laid_schema::*;
 pub use side_table::{
-    FixedArrayExtent, REFERENCE_ACCESS_MUTABLE, REFERENCE_ACCESS_SHARED, TypeId, TypeKind,
-    TypePool, TypeRow, TypedSideTable,
+    ClassifiedModality, FixedArrayExtent, REFERENCE_ACCESS_MUTABLE, REFERENCE_ACCESS_SHARED,
+    SECRECY_MODALITY_PARAM, SECRECY_MODALITY_SECRET, TypeId, TypeKind, TypePool, TypeRow,
+    TypedSideTable,
 };

@@ -471,7 +471,13 @@ impl BuildPreludeDeclarations {
                 | IntrinsicDeclaration::AssemblyMachineControl
                 | IntrinsicDeclaration::AssemblyPortIo
                 | IntrinsicDeclaration::AssemblyInterruptControl
-                | IntrinsicDeclaration::CryptoRound(_) => {}
+                | IntrinsicDeclaration::CryptoRound(_)
+                | IntrinsicDeclaration::Secrecy
+                | IntrinsicDeclaration::Classified
+                | IntrinsicDeclaration::SecretAlias
+                | IntrinsicDeclaration::SecretSelect
+                | IntrinsicDeclaration::SecretDeclassify
+                | IntrinsicDeclaration::DeclassificationService => {}
             }
         }
 
@@ -1113,7 +1119,13 @@ pub(super) fn preregister_appended_builtin_atomics(
             | IntrinsicDeclaration::AssemblyMachineControl
             | IntrinsicDeclaration::AssemblyPortIo
             | IntrinsicDeclaration::AssemblyInterruptControl
-            | IntrinsicDeclaration::CryptoRound(_) => {}
+            | IntrinsicDeclaration::CryptoRound(_)
+            | IntrinsicDeclaration::Secrecy
+            | IntrinsicDeclaration::Classified
+            | IntrinsicDeclaration::SecretAlias
+            | IntrinsicDeclaration::SecretSelect
+            | IntrinsicDeclaration::SecretDeclassify
+            | IntrinsicDeclaration::DeclassificationService => {}
         }
     }
 }

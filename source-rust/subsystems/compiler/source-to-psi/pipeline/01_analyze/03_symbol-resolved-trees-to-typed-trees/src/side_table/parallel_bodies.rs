@@ -540,7 +540,10 @@ impl<'input> SideTableTyper<'input> {
         }
     }
     pub(super) fn type_body_chunks(&mut self, items: &[ItemHandle], symbols: &[u32]) {
-        let catalog = type_pool_overlay::DeclarationCatalog::new(&self.typed.type_pool.local);
+        let catalog = type_pool_overlay::DeclarationCatalog::new(
+            &self.typed.type_pool.local,
+            self.typed.type_pool.secrecy_variants,
+        );
         let base_rows_len = self.typed.type_pool.local.len();
         let width = items
             .len()
@@ -860,7 +863,7 @@ pub(super) fn extend_type_remap(
                 data_third,
             } => dest.intern(row.kind, data_first, data_second, data_third),
             TypeRow {
-                kind: TypeKind::ConstInteger | TypeKind::PolicyInteger,
+                kind: TypeKind::ConstInteger | TypeKind::PolicyInteger | TypeKind::ClassifiedScalar,
                 data_first,
                 data_second,
                 data_third,
@@ -969,7 +972,7 @@ fn compound_suffix_reuses_declaration_rows_and_argument_spans() {
         .intern_array(instance, FixedArrayExtent::Literal(3))
         .unwrap();
     let base_len = pool.len();
-    let catalog = type_pool_overlay::DeclarationCatalog::new(&pool);
+    let catalog = type_pool_overlay::DeclarationCatalog::new(&pool, None);
     let mut worker = TypePoolOverlay::worker(&catalog);
     assert_eq!(worker.intern_data(42), owner);
     assert_eq!(worker.intern_machine(&[owner], TypeId::U32), signature);

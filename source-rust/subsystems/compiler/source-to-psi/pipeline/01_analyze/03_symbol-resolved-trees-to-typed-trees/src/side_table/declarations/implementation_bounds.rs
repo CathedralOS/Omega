@@ -140,7 +140,9 @@ impl<'input> SideTableTyper<'input> {
         applications.dedup();
         for application in applications {
             self.validate_data_const_trait_bounds(application, span);
+            self.validate_classified_scalar_type(application, span);
         }
+        self.validate_classified_scalar_type(result, span);
         result
     }
 
@@ -400,6 +402,15 @@ pub(super) fn conformance_types_compatible(
                         })
                     },
                 )
+        }
+        TypeKind::ClassifiedScalar => {
+            expected_row.data_second == actual_row.data_second
+                && expected_row.data_third == actual_row.data_third
+                && TypeId::new(expected_row.data_first).is_some_and(|expected_inner| {
+                    TypeId::new(actual_row.data_first).is_some_and(|actual_inner| {
+                        conformance_types_compatible(pool, expected_inner, actual_inner, depth + 1)
+                    })
+                })
         }
         TypeKind::Unit
         | TypeKind::Bool

@@ -288,6 +288,18 @@ impl<'input> SideTableTyper<'input> {
             }
             return Some(OverloadArgument::Truth);
         }
+        if let Some(classified_result) = self.try_type_classified_comparison(
+            left_handle,
+            operator,
+            right_handle,
+            span,
+            left_type,
+            right_type,
+        ) {
+            return classified_result
+                .ok()
+                .map(OverloadArgument::ClassifiedTruth);
+        }
         if let Some(unified) = self.unify_binary_types(left_type, right_type) {
             let _ = self.apply_expected_type(left_handle, unified, left_type);
             let _ = self.apply_expected_type(right_handle, unified, right_type);
@@ -323,7 +335,7 @@ impl<'input> SideTableTyper<'input> {
     ) -> Option<TypeId> {
         match self.type_argument(handle, ArgumentUse::InferredConstant)? {
             OverloadArgument::Fixed(carrier) => Some(carrier),
-            OverloadArgument::Truth => None,
+            OverloadArgument::Truth | OverloadArgument::ClassifiedTruth(_) => None,
         }
     }
 
@@ -363,7 +375,15 @@ impl<'input> SideTableTyper<'input> {
                 self.ast.expressions.source_span(handle),
             )?;
             if !matches!(usage, ArgumentUse::OverloadCandidate) {
-                self.record_expression_type(handle, result.inferred_type());
+                let recorded = match result {
+                    OverloadArgument::ClassifiedTruth(modality) => {
+                        self.classified_truth_type(modality, None)
+                    }
+                    other @ (OverloadArgument::Truth | OverloadArgument::Fixed(_)) => {
+                        other.inferred_type()
+                    }
+                };
+                self.record_expression_type(handle, recorded);
             }
             return Some(result);
         }
@@ -404,6 +424,9 @@ impl<'input> SideTableTyper<'input> {
                     span,
                 )? {
                     OverloadArgument::Fixed(ty) => Some(ty),
+                    OverloadArgument::ClassifiedTruth(modality) => {
+                        Some(self.classified_truth_type(modality, expected_type))
+                    }
                     OverloadArgument::Truth => {
                         if expected_type.is_none() {
                             self.last_builtin_truth_comparison = Some(expression);
@@ -476,6 +499,16 @@ impl<'input> SideTableTyper<'input> {
         left_type: TypeId,
     ) -> Option<TypeId> {
         let right_type = self.type_expression(right_handle, None)?;
+        if let Some(classified_result) = self.try_type_classified_arithmetic_binary(
+            left_handle,
+            operator,
+            right_handle,
+            span,
+            left_type,
+            right_type,
+        ) {
+            return classified_result;
+        }
         if self.needs_declared_operator(operator, left_handle, right_handle) {
             // Built-in operand unification and shift rules do not
             // determine the result of a selected operator machine.

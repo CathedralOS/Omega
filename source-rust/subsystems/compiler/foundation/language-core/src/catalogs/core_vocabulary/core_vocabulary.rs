@@ -119,6 +119,8 @@ pub enum CoreVocabulary {
     IntegerCarrier(IntegerCarrierDeclaration),
     /// Core `integer.omg`'s checked mathematical quotient or remainder.
     IntegerMath(IntegerMathDeclaration),
+    /// First-class secret data classification and explicit release declarations in core `secret.omg`.
+    Secret(SecretVocabulary),
 }
 
 /// Specific Product opt-ins under the memberless core `Unsafe` parent.
@@ -494,6 +496,15 @@ pub enum TaskRegisterOperation {
     Read,
 }
 
+/// First-class secret data declarations recognized by identity in `core/secret.omg`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum SecretVocabulary {
+    Secrecy,
+    Classified,
+    Secret,
+    Declassification,
+}
+
 struct CoreVocabularyRow {
     file: &'static str, // Must match `source.core_relative_path()` (verified in `tests.rs`).
     declaration: &'static str, // Exact package-relative declaration path inside `file`.
@@ -712,6 +723,12 @@ const ROWS: &[CoreVocabularyRow] = bundled_declarations! {
         "ForeignExport" =>
             CoreVocabulary::ExternalBinding(ExternalBindingVocabulary::ForeignExport),
     }
+    CoreSecret("secret.omg") {
+        "Secrecy" => CoreVocabulary::Secret(SecretVocabulary::Secrecy),
+        "Classified" => CoreVocabulary::Secret(SecretVocabulary::Classified),
+        "Secret" => CoreVocabulary::Secret(SecretVocabulary::Secret),
+        "Declassification" => CoreVocabulary::Secret(SecretVocabulary::Declassification),
+    }
 };
 
 // Bundled core files whose declarations checking recognizes by their own
@@ -913,6 +930,7 @@ impl CoreVocabularyCatalog {
             | BundledFile::CoreReply
             | BundledFile::CoreRepresentation
             | BundledFile::CoreResident
+            | BundledFile::CoreSecret
             | BundledFile::CoreStaticInterrupt
             | BundledFile::CoreSynchronization
             | BundledFile::CoreTask

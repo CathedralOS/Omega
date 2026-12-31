@@ -154,7 +154,8 @@ pub(super) fn collect_data_dep_symbols_in_type_id(
         | typed_trees::side_table::TypeKind::MathematicalSort
         | typed_trees::side_table::TypeKind::MathematicalInteger
         | typed_trees::side_table::TypeKind::PolicyInteger
-        | typed_trees::side_table::TypeKind::ConstInteger => {}
+        | typed_trees::side_table::TypeKind::ConstInteger
+        | typed_trees::side_table::TypeKind::ClassifiedScalar => {}
     }
 }
 

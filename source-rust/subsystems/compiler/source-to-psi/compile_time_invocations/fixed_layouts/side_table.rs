@@ -411,7 +411,7 @@ fn representation_bits(
         TypeKind::Int if row.data_second == 0 => target.pointer_size.checked_mul(8),
         TypeKind::Int => Some(u64::from(row.data_second)),
         TypeKind::Float => Some(u64::from(row.data_first)),
-        TypeKind::PolicyInteger | TypeKind::ConstInteger => {
+        TypeKind::PolicyInteger | TypeKind::ConstInteger | TypeKind::ClassifiedScalar => {
             representation_bits(context, TypeId::new(row.data_first)?, target)
         }
         _ => None,
@@ -434,8 +434,10 @@ fn is_scalar_array_type(context: &SideTableContext<'_>, type_id: TypeId) -> bool
         | TypeKind::Reference
         | TypeKind::Slice
         | TypeKind::Str => true,
-        TypeKind::PolicyInteger | TypeKind::ConstInteger => TypeId::new(row.data_first)
-            .is_some_and(|carrier| is_scalar_array_type(context, carrier)),
+        TypeKind::PolicyInteger | TypeKind::ConstInteger | TypeKind::ClassifiedScalar => {
+            TypeId::new(row.data_first)
+                .is_some_and(|carrier| is_scalar_array_type(context, carrier))
+        }
         _ => false,
     }
 }
@@ -523,9 +525,9 @@ fn side_table_type_geometry_inner(
             },
             PlanLaidSchemaFieldKind::Scalar,
         )),
-        TypeKind::PolicyInteger | TypeKind::ConstInteger => {
+        TypeKind::PolicyInteger | TypeKind::ConstInteger | TypeKind::ClassifiedScalar => {
             let carrier = TypeId::new(row.data_first)
-                .ok_or("policy/const integer type has no carrier type")?;
+                .ok_or("policy/const/classified scalar type has no carrier type")?;
             side_table_type_geometry_inner(context, carrier, target, visiting, integer_geometry)
         }
         TypeKind::Array => {
@@ -1412,7 +1414,8 @@ pub fn layout_storage_data_name(
         | TypeKind::MathematicalSort
         | TypeKind::MathematicalInteger
         | TypeKind::PolicyInteger
-        | TypeKind::ConstInteger => return None,
+        | TypeKind::ConstInteger
+        | TypeKind::ClassifiedScalar => return None,
     };
     syntax.roots.items.iter().copied().find_map(|item_handle| {
         let Item::Data(data) = syntax.items.item(item_handle) else {
@@ -1590,7 +1593,8 @@ pub fn validate_layout_storage_applications_from_side_tables(
             | TypeKind::MathematicalSort
             | TypeKind::MathematicalInteger
             | TypeKind::PolicyInteger
-            | TypeKind::ConstInteger => continue,
+            | TypeKind::ConstInteger
+            | TypeKind::ClassifiedScalar => continue,
         };
         let Some(conformance) = syntax.roots.items.iter().copied().find_map(|item_handle| {
             let Item::Conformance(conformance) = syntax.items.item(item_handle) else {
@@ -2198,7 +2202,10 @@ fn geometry_reads_layouts(typed: &TypedSideTable, mut field: TypeId) -> bool {
             | TypeKind::GenericInstance
             | TypeKind::GenericParam
             | TypeKind::Tuple => return true,
-            TypeKind::Array | TypeKind::PolicyInteger | TypeKind::ConstInteger => {
+            TypeKind::Array
+            | TypeKind::PolicyInteger
+            | TypeKind::ConstInteger
+            | TypeKind::ClassifiedScalar => {
                 let Some(inner) = TypeId::new(row.data_first) else {
                     return true;
                 };
@@ -2302,7 +2309,8 @@ fn collect_layout_jobs<'typed>(
                 | TypeKind::MathematicalSort
                 | TypeKind::MathematicalInteger
                 | TypeKind::PolicyInteger
-                | TypeKind::ConstInteger => None,
+                | TypeKind::ConstInteger
+                | TypeKind::ClassifiedScalar => None,
             }
         };
     let Some((value_symbol_id, value_type_args)) = extract_nominal(value_row) else {

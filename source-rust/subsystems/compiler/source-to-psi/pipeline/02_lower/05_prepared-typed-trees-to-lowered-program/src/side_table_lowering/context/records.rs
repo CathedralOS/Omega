@@ -1238,7 +1238,8 @@ impl<'a> SideTableContext<'a> {
                     | TypeKind::MathematicalSort
                     | TypeKind::MathematicalInteger
                     | TypeKind::PolicyInteger
-                    | TypeKind::ConstInteger => continue,
+                    | TypeKind::ConstInteger
+                    | TypeKind::ClassifiedScalar => continue,
                 };
                 if visited_traits
                     .iter()

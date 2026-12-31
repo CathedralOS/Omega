@@ -130,7 +130,8 @@ impl<'a> SideTableContext<'a> {
                 | TypeKind::MathematicalSort
                 | TypeKind::MathematicalInteger
                 | TypeKind::PolicyInteger
-                | TypeKind::ConstInteger => {}
+                | TypeKind::ConstInteger
+                | TypeKind::ClassifiedScalar => {}
             }
         }
         None
@@ -524,7 +525,8 @@ impl<'a> SideTableContext<'a> {
                 | TypeKind::MathematicalSort
                 | TypeKind::MathematicalInteger
                 | TypeKind::PolicyInteger
-                | TypeKind::ConstInteger => {}
+                | TypeKind::ConstInteger
+                | TypeKind::ClassifiedScalar => {}
             }
         }
         (CanonicalGenericArg::Raw(raw_argument), false)

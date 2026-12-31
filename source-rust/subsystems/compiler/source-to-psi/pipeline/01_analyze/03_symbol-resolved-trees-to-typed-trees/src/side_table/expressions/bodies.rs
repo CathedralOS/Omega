@@ -833,8 +833,18 @@ impl<'input> SideTableTyper<'input> {
         }
 
         let saved_machine_equations = self.active_type_equations.len();
+        let saved_secrecy_refinements = self.active_secrecy_refinements.len();
         let saved_const_equations = self.active_const_equations.len();
         self.collect_type_equations_from_contracts(machine.contracts, generic_owner);
+        for contract in self.ast.items.capability_contracts(machine.contracts) {
+            if contract.kind == CapabilityContractKind::Requires {
+                for fact in self.ast.items.proof_facts(contract.facts) {
+                    if let ProofFact::Expression(expr) = fact {
+                        self.push_secrecy_refinements_from_condition(*expr);
+                    }
+                }
+            }
+        }
 
         for &state_handle in self.ast.items.state_handles(machine.states) {
             let state = self.ast.items.state(state_handle);
@@ -925,6 +935,8 @@ impl<'input> SideTableTyper<'input> {
         }
 
         self.active_const_equations.truncate(saved_const_equations);
+        self.active_secrecy_refinements
+            .truncate(saved_secrecy_refinements);
         self.active_type_equations.truncate(saved_machine_equations);
         self.active_machine_states.truncate(saved_states_len);
         self.active_carrier_families
@@ -1467,11 +1479,23 @@ impl<'input> SideTableTyper<'input> {
 
         let saved_state_equations = self.active_type_equations.len();
         let saved_state_const_equations = self.active_const_equations.len();
+        let saved_state_secrecy_refinements = self.active_secrecy_refinements.len();
         self.collect_type_equations_from_contracts(state.contracts, 0);
+        for contract in self.ast.items.capability_contracts(state.contracts) {
+            if contract.kind == CapabilityContractKind::Requires {
+                for fact in self.ast.items.proof_facts(contract.facts) {
+                    if let ProofFact::Expression(expr) = fact {
+                        self.push_secrecy_refinements_from_condition(*expr);
+                    }
+                }
+            }
+        }
         self.type_contracts(state.contracts, return_type);
         for &statement_handle in self.ast.items.statements(state.statements) {
             self.type_statement(statement_handle, return_type);
         }
+        self.active_secrecy_refinements
+            .truncate(saved_state_secrecy_refinements);
         self.active_const_equations
             .truncate(saved_state_const_equations);
         self.active_type_equations.truncate(saved_state_equations);

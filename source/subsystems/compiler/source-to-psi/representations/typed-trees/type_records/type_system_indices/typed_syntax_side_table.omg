@@ -108,6 +108,13 @@ public const TY_KIND_INPUT_INDEX: u8 = 22u8;
 // An atomic cell wrapping its resident value type in `data_a`. Kept distinct
 // from the unwrapped scalar so `AtomicU32` cannot pass silently as `u32`.
 public const TY_KIND_ATOMIC: u8 = 23u8;
+// A non-public classified scalar (`Classified<T, Secret>` or `Classified<T, S>`).
+// `data_a` is the scalar carrier TypeId; `data_b` is SECRECY_MODALITY_* (`0` = Secret,
+// `1` = generic const Secrecy parameter); `data_c` is 0 or the const-parameter symbol ID.
+// `Classified<T, Secrecy::Public>` always normalizes directly to `T`.
+public const TY_KIND_CLASSIFIED_SCALAR: u8 = 24u8;
+public const SECRECY_MODALITY_SECRET: u32 = 0u32;
+public const SECRECY_MODALITY_PARAM: u32 = 1u32;
 
 public data IndexValue [copy] {
     case Unknown;

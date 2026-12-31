@@ -27,6 +27,7 @@ impl TyperTables<'_> {
                 local,
                 base: None,
                 reused_parameters: Default::default(),
+                secrecy_variants: None,
             },
             table,
         }
@@ -56,13 +57,15 @@ pub(super) struct DeclarationCatalog<'a> {
     pool: &'a TypePool,
     heads: FlatFnvMap<u64, u32>,
     previous: arena::Arena<u32>,
+    secrecy_variants: Option<(u32, u32)>,
 }
 impl<'a> DeclarationCatalog<'a> {
-    pub(super) fn new(pool: &'a TypePool) -> Self {
+    pub(super) fn new(pool: &'a TypePool, secrecy_variants: Option<(u32, u32)>) -> Self {
         let mut catalog = Self {
             pool,
             heads: FlatFnvMap::with_capacity(pool.len()),
             previous: arena::Arena::with_capacity(pool.len()),
+            secrecy_variants,
         };
         for slot in 0..pool.len() {
             let key = catalog.key(slot).hash_key();
@@ -106,7 +109,8 @@ impl<'a> DeclarationCatalog<'a> {
             | TypeKind::MathematicalSort
             | TypeKind::MathematicalInteger
             | TypeKind::PolicyInteger
-            | TypeKind::ConstInteger => TypeKey::Row(row),
+            | TypeKind::ConstInteger
+            | TypeKind::ClassifiedScalar => TypeKey::Row(row),
         }
     }
     fn find(&self, key: TypeKey<'_>) -> Option<TypeId> {
@@ -125,6 +129,7 @@ pub(super) struct TypePoolOverlay<'a> {
     pub(super) local: TypePool,
     // Result-only substitutions reuse their source signature's argument span.
     pub(super) reused_parameters: arena::Arena<(usize, u32)>,
+    pub(super) secrecy_variants: Option<(u32, u32)>,
     base: Option<&'a DeclarationCatalog<'a>>,
 }
 impl<'a> TypePoolOverlay<'a> {
@@ -135,6 +140,7 @@ impl<'a> TypePoolOverlay<'a> {
             local,
             base: Some(base),
             reused_parameters: Default::default(),
+            secrecy_variants: base.secrecy_variants,
         }
     }
     fn base_len(&self) -> usize {
@@ -416,6 +422,140 @@ impl<'a> TypePoolOverlay<'a> {
                 | (Some(TypeKind::Float), Some(TypeKind::UntypedFloat))
                 | (Some(TypeKind::UntypedFloat), Some(TypeKind::Float))
         )
+    }
+
+    /// Interns a concrete `Secret<T>` (`Classified<T, Secrecy::Secret>`) scalar type.
+    #[inline]
+    pub fn intern_classified_secret(&mut self, carrier: TypeId) -> TypeId {
+        self.intern(
+            TypeKind::ClassifiedScalar,
+            carrier.raw(),
+            SECRECY_MODALITY_SECRET,
+            0,
+        )
+    }
+
+    /// Interns a generic `Classified<T, S>` scalar type parameterized by `param_symbol`.
+    #[inline]
+    pub fn intern_classified_param(&mut self, carrier: TypeId, param_symbol: u32) -> TypeId {
+        self.intern(
+            TypeKind::ClassifiedScalar,
+            carrier.raw(),
+            SECRECY_MODALITY_PARAM,
+            param_symbol,
+        )
+    }
+
+    /// Interns a classified scalar for `modality` (`None` = `Public`, normalizing to `carrier`).
+    #[inline]
+    pub fn intern_classified(
+        &mut self,
+        carrier: TypeId,
+        modality: Option<ClassifiedModality>,
+    ) -> TypeId {
+        match modality {
+            None => carrier,
+            Some(ClassifiedModality::Secret) => self.intern_classified_secret(carrier),
+            Some(ClassifiedModality::Param(symbol)) => {
+                self.intern_classified_param(carrier, symbol)
+            }
+        }
+    }
+
+    /// Returns `(carrier, modality)` if `type_id` is a non-public [`TypeKind::ClassifiedScalar`].
+    #[inline]
+    pub fn classified_scalar_parts(&self, type_id: TypeId) -> Option<(TypeId, ClassifiedModality)> {
+        let row = self.row(type_id)?;
+        if row.kind != TypeKind::ClassifiedScalar {
+            return None;
+        }
+        let carrier = TypeId::new(row.data_first)?;
+        let modality = match row.data_second {
+            SECRECY_MODALITY_SECRET => ClassifiedModality::Secret,
+            SECRECY_MODALITY_PARAM if row.data_third != 0 => {
+                ClassifiedModality::Param(row.data_third)
+            }
+            _ => return None,
+        };
+        Some((carrier, modality))
+    }
+
+    /// Returns `true` when `carrier` is an admitted concrete plain fixed-width integer or Boolean.
+    #[inline]
+    pub fn is_admitted_classified_carrier(&self, carrier: TypeId) -> bool {
+        let Some(row) = self.row(carrier) else {
+            return false;
+        };
+        match row.kind {
+            TypeKind::Bool => true,
+            TypeKind::Int => row.data_second > 0 && row.data_third == 0,
+            TypeKind::Unit
+            | TypeKind::Never
+            | TypeKind::Str
+            | TypeKind::Float
+            | TypeKind::UntypedInt
+            | TypeKind::UntypedFloat
+            | TypeKind::Data
+            | TypeKind::GenericParam
+            | TypeKind::Reference
+            | TypeKind::Slice
+            | TypeKind::Array
+            | TypeKind::Tuple
+            | TypeKind::GenericInstance
+            | TypeKind::Machine
+            | TypeKind::MathematicalSort
+            | TypeKind::MathematicalInteger
+            | TypeKind::PolicyInteger
+            | TypeKind::ConstInteger
+            | TypeKind::ClassifiedScalar => false,
+        }
+    }
+
+    /// Returns `true` when `type_id` is a non-public classified scalar.
+    #[inline]
+    pub fn is_classified_scalar(&self, type_id: TypeId) -> bool {
+        self.kind(type_id) == Some(TypeKind::ClassifiedScalar)
+    }
+
+    /// Returns the underlying scalar carrier if `type_id` is classified, or `type_id` unchanged.
+    #[inline]
+    pub fn peel_classified_carrier(&self, type_id: TypeId) -> TypeId {
+        self.classified_scalar_parts(type_id)
+            .map_or(type_id, |(carrier, _)| carrier)
+    }
+
+    /// Returns `true` for bare unsized `bool` or `Classified<bool, _>`.
+    #[inline]
+    pub fn is_truth_only_boolean_or_classified(&self, type_id: TypeId) -> bool {
+        let carrier = self.peel_classified_carrier(type_id);
+        self.row(carrier)
+            .is_some_and(TypeRow::is_truth_only_boolean)
+    }
+
+    /// Returns `Some(false)` for `Secrecy::Public`, `Some(true)` for `Secrecy::Secret`,
+    /// or `None` for any other type.
+    #[inline]
+    pub fn secrecy_variant_kind(&self, type_id: TypeId) -> Option<bool> {
+        let (public_sym, secret_sym) = self.secrecy_variants?;
+        let row = self.row(type_id)?;
+        if row.kind != TypeKind::Data {
+            return None;
+        }
+        if row.data_first == public_sym {
+            Some(false)
+        } else if row.data_first == secret_sym {
+            Some(true)
+        } else {
+            None
+        }
+    }
+
+    /// Interns the canonical `TypeId` for `Secrecy::Public` (`false`) or `Secrecy::Secret` (`true`).
+    #[inline]
+    pub fn intern_secrecy_variant(&mut self, is_secret: bool) -> Option<TypeId> {
+        let (public_sym, secret_sym) = self.secrecy_variants?;
+        let sym = if is_secret { secret_sym } else { public_sym };
+        Some(self.intern_data(sym))
     }
 
     /// Unifies two types, preferring concrete types over `Never` and untyped literals.

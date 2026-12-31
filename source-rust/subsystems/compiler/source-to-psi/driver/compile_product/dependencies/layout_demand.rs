@@ -1730,7 +1730,8 @@ fn visit_layout_children(
         | TypeKind::MathematicalSort
         | TypeKind::MathematicalInteger
         | TypeKind::PolicyInteger
-        | TypeKind::ConstInteger => {}
+        | TypeKind::ConstInteger
+        | TypeKind::ClassifiedScalar => {}
     }
 }
 

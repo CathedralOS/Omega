@@ -206,6 +206,27 @@ impl SideTableTyper<'_> {
                 .param_name
                 .as_ref()
                 .to_owned(),
+            TypeKind::ClassifiedScalar => {
+                let carrier_text = inner()?;
+                match row.data_second {
+                    typed_trees::side_table::SECRECY_MODALITY_SECRET => {
+                        format!("Secret<{carrier_text}>")
+                    }
+                    typed_trees::side_table::SECRECY_MODALITY_PARAM => {
+                        let param_name = self
+                            .generic_params
+                            .iter()
+                            .find(|parameter| {
+                                parameter
+                                    .param_symbol
+                                    .is_some_and(|symbol| symbol.raw() == row.data_third)
+                            })
+                            .map_or("S", |parameter| parameter.param_name.as_ref());
+                        format!("Classified<{carrier_text}, {param_name}>")
+                    }
+                    _ => return None,
+                }
+            }
             TypeKind::Never
             | TypeKind::Tuple
             | TypeKind::Machine

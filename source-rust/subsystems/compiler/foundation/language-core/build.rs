@@ -47,6 +47,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ("REGION", &["memory", "region.omg"]),
         ("REPLY", &["concurrency", "reply.omg"]),
         ("RESIDENT", &["memory", "resident.omg"]),
+        ("SECRET", &["secret.omg"]),
         ("SYNCHRONIZATION", &["concurrency", "synchronization.omg"]),
         ("TASK", &["concurrency", "task.omg"]),
         ("TIME_AUTHORITY", &["authority", "time_authority.omg"]),

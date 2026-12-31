@@ -10,6 +10,8 @@ impl<'input> SideTableTyper<'input> {
         actual: TypeId,
         destination: Destination,
     ) -> Option<TypeId> {
+        let expected = self.refine_type_with_active_secrecy(expected);
+        let actual = self.refine_type_with_active_secrecy(actual);
         if expected == actual {
             if !self.receiving.machine.is_empty()
                 && matches!(destination, Destination::Field { .. })
@@ -35,6 +37,19 @@ impl<'input> SideTableTyper<'input> {
                     source_type: actual,
                     target_type: expected,
                 });
+            }
+            return Some(expected);
+        }
+        if let (Some((exp_carrier, exp_mod)), Some((act_carrier, act_mod))) = (
+            self.typed.type_pool.classified_scalar_parts(expected),
+            self.typed.type_pool.classified_scalar_parts(actual),
+        ) && exp_mod == act_mod
+            && act_carrier == TypeId::BOOL
+            && self.is_boolean_carrier(exp_carrier)
+            && Self::is_intrinsic_truth(self.ast.expressions.expression(expression))
+        {
+            if let Some(slot) = expression_slot {
+                self.write_expression_type(slot, expected);
             }
             return Some(expected);
         }

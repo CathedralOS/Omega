@@ -1183,7 +1183,8 @@ impl<'input> SideTableTyper<'input> {
             | TypeKind::GenericParam
             | TypeKind::MathematicalSort
             | TypeKind::MathematicalInteger
-            | TypeKind::ConstInteger => false,
+            | TypeKind::ConstInteger
+            | TypeKind::ClassifiedScalar => false,
         }
     }
 

@@ -240,6 +240,15 @@ impl<'input> SideTableTyper<'input> {
                 OverloadArgument::Truth => {
                     self.is_boolean_carrier(formal) || self.is_generic_parameter_type(formal)
                 }
+                OverloadArgument::ClassifiedTruth(modality) => {
+                    self.typed
+                        .type_pool
+                        .classified_scalar_parts(formal)
+                        .is_some_and(|(carrier, formal_mod)| {
+                            formal_mod == modality && self.is_boolean_carrier(carrier)
+                        })
+                        || self.is_generic_parameter_type(formal)
+                }
                 OverloadArgument::Fixed(actual) => {
                     self.overload_argument_compatible(formal, actual, 0)
                 }

@@ -81,6 +81,16 @@ impl<'input> SideTableTyper<'input> {
                         self.lower_type_reference(field.type_reference, field.name.source_span())
                     };
                     if let Some(field_type) = lowered_field {
+                        if !data.properties.erased
+                            && field.relevance != language_core::BindingRelevance::Erased
+                            && field.mathematical_type.is_none()
+                        {
+                            self.reject_unsized_boolean_storage(
+                                field_type,
+                                "record field storage",
+                                field.name.source_span(),
+                            );
+                        }
                         if data.properties.erased
                             && field.relevance != language_core::BindingRelevance::Erased
                             && field.mathematical_type.is_none()
@@ -171,6 +181,15 @@ impl<'input> SideTableTyper<'input> {
                                 payload_field.name.source_span(),
                             )
                             .unwrap_or(TypeId::UNIT);
+                        if !data.properties.erased
+                            && payload_field.relevance != language_core::BindingRelevance::Erased
+                        {
+                            self.reject_unsized_boolean_storage(
+                                field_type,
+                                "variant payload storage",
+                                payload_field.name.source_span(),
+                            );
+                        }
                         if data.properties.erased
                             && payload_field.relevance != language_core::BindingRelevance::Erased
                             && !self.is_erased_data_type(field_type)
@@ -631,6 +650,21 @@ impl<'input> SideTableTyper<'input> {
                             )
                         })
                 })
+            }
+            TypeKind::ClassifiedScalar => {
+                e_row.data_second == a_row.data_second
+                    && e_row.data_third == a_row.data_third
+                    && TypeId::new(e_row.data_first)
+                        .zip(TypeId::new(a_row.data_first))
+                        .is_some_and(|(et, at)| {
+                            self.types_match_modulo_method_generics(
+                                et,
+                                at,
+                                expected_owner,
+                                actual_owner,
+                                depth + 1,
+                            )
+                        })
             }
             TypeKind::Unit
             | TypeKind::Bool

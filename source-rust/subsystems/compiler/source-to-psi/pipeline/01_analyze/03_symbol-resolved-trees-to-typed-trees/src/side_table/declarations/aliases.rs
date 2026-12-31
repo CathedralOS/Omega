@@ -415,7 +415,8 @@ impl<'input> SideTableTyper<'input> {
             | TypeKind::MathematicalSort
             | TypeKind::MathematicalInteger
             | TypeKind::Machine
-            | TypeKind::Slice => Some(Multiplicity::Unrestricted),
+            | TypeKind::Slice
+            | TypeKind::ClassifiedScalar => Some(Multiplicity::Unrestricted),
             TypeKind::Reference => {
                 if row.data_second == REFERENCE_ACCESS_MUTABLE {
                     Some(Multiplicity::Affine)
@@ -461,7 +462,8 @@ impl<'input> SideTableTyper<'input> {
             | TypeKind::MathematicalSort
             | TypeKind::MathematicalInteger
             | TypeKind::PolicyInteger
-            | TypeKind::ConstInteger => false,
+            | TypeKind::ConstInteger
+            | TypeKind::ClassifiedScalar => false,
         }
     }
 
@@ -645,7 +647,10 @@ impl<'input> SideTableTyper<'input> {
                                 == row.data_first)
                     })
             }
-            TypeKind::Reference | TypeKind::Slice | TypeKind::Array => TypeId::new(row.data_first)
+            TypeKind::Reference
+            | TypeKind::Slice
+            | TypeKind::Array
+            | TypeKind::ClassifiedScalar => TypeId::new(row.data_first)
                 .is_some_and(|inner| self.type_contains_unbound_generic_param(inner, depth + 1)),
             TypeKind::GenericInstance | TypeKind::Tuple => {
                 let arguments: Vec<u32> = self
@@ -861,6 +866,44 @@ impl<'input> SideTableTyper<'input> {
                     type_id
                 }
             }
+            TypeKind::ClassifiedScalar => {
+                let Some((carrier, modality)) =
+                    self.typed.type_pool.classified_scalar_parts(type_id)
+                else {
+                    return type_id;
+                };
+                let next_carrier = self.expand_alias_instances_in_type(carrier, span, depth + 1);
+                let is_open_carrier = self.is_generic_parameter_type(next_carrier)
+                    || self.is_generic_width_integer(next_carrier).is_some()
+                    || self.is_open_boolean(next_carrier);
+                if !is_open_carrier
+                    && !self
+                        .typed
+                        .type_pool
+                        .is_admitted_classified_carrier(next_carrier)
+                {
+                    let message = if self.typed.type_pool.is_classified_scalar(next_carrier) {
+                        "cannot nest `Classified` or `Secret` inside another classification"
+                            .to_owned()
+                    } else {
+                        "`Classified` and `Secret` admit only plain fixed-width integer and Boolean scalar carriers".to_owned()
+                    };
+                    self.record_diagnostic(
+                        TypeRefusalKind::TypeMismatch,
+                        span,
+                        None,
+                        Some(next_carrier),
+                        message,
+                    );
+                }
+                if next_carrier == carrier {
+                    type_id
+                } else {
+                    self.typed
+                        .type_pool
+                        .intern_classified(next_carrier, Some(modality))
+                }
+            }
             TypeKind::Unit
             | TypeKind::Bool
             | TypeKind::Never
@@ -894,7 +937,10 @@ impl<'input> SideTableTyper<'input> {
         };
         if self.type_aliases.is_empty()
             && self.boolean_family.is_none()
-            && self.typed.type_pool.kind(substituted) != Some(TypeKind::GenericInstance)
+            && !matches!(
+                self.typed.type_pool.kind(substituted),
+                Some(TypeKind::GenericInstance | TypeKind::ClassifiedScalar)
+            )
         {
             return substituted;
         }

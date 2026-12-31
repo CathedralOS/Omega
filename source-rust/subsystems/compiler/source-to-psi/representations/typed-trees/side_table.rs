@@ -191,6 +191,20 @@ pub enum TypeKind {
     MathematicalInteger = 18,
     PolicyInteger = 19,
     ConstInteger = 20,
+    ClassifiedScalar = 24,
+}
+
+/// Concrete secret modality tag in `TypeRow::data_second` for [`TypeKind::ClassifiedScalar`].
+pub const SECRECY_MODALITY_SECRET: u32 = 0;
+/// Generic `const S: Secrecy` modality tag in `TypeRow::data_second` for [`TypeKind::ClassifiedScalar`].
+pub const SECRECY_MODALITY_PARAM: u32 = 1;
+
+/// Non-public secrecy modality carried by a [`TypeKind::ClassifiedScalar`] row.
+/// `Secrecy::Public` always normalizes to the unwrapped carrier type and is never stored here.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum ClassifiedModality {
+    Secret,
+    Param(u32),
 }
 
 /// Fixed-array extent stored in [`TypePool::array_extents`] using pure `u32`/`u64` slot IDs.
@@ -224,6 +238,8 @@ pub enum FixedArrayExtent {
 /// - `Machine`: `data_first` = param offset in [`TypePool::arguments`], `data_second` = param count, `data_third` = return [`TypeId`].
 /// - `PolicyInteger`: `data_first` = integer carrier [`TypeId`], `data_second` = domain symbol ID.
 /// - `ConstInteger`: `data_first` = carrier [`TypeId`], `data_second` = low 32 bits, `data_third` = high 32 bits.
+/// - `ClassifiedScalar`: `data_first` = scalar carrier [`TypeId`], `data_second` = `SECRECY_MODALITY_*`,
+///   `data_third` = `0` for `Secret` or const-parameter symbol ID for `Param`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, record_storage::Record)]
 pub struct TypeRow {
     pub kind: TypeKind,
@@ -405,7 +421,8 @@ impl TypePool {
             | TypeKind::MathematicalSort
             | TypeKind::MathematicalInteger
             | TypeKind::PolicyInteger
-            | TypeKind::ConstInteger => None,
+            | TypeKind::ConstInteger
+            | TypeKind::ClassifiedScalar => None,
         }
     }
 
@@ -543,7 +560,8 @@ impl TypePool {
             | TypeKind::MathematicalSort
             | TypeKind::MathematicalInteger
             | TypeKind::PolicyInteger
-            | TypeKind::ConstInteger => {
+            | TypeKind::ConstInteger
+            | TypeKind::ClassifiedScalar => {
                 existing.data_first == data_first
                     && existing.data_second == data_second
                     && existing.data_third == data_third
@@ -607,7 +625,8 @@ impl TypePool {
             | TypeKind::MathematicalSort
             | TypeKind::MathematicalInteger
             | TypeKind::PolicyInteger
-            | TypeKind::ConstInteger => None,
+            | TypeKind::ConstInteger
+            | TypeKind::ClassifiedScalar => None,
         }
     }
 
@@ -648,7 +667,8 @@ impl TypePool {
             | TypeKind::MathematicalSort
             | TypeKind::MathematicalInteger
             | TypeKind::PolicyInteger
-            | TypeKind::ConstInteger => finalize_hash_u32(
+            | TypeKind::ConstInteger
+            | TypeKind::ClassifiedScalar => finalize_hash_u32(
                 hash_row_header(kind, data_first, data_second) ^ (u64::from(data_third) << 8),
             ),
         }
@@ -1209,6 +1229,114 @@ impl TypePool {
                 | (Some(TypeKind::Float), Some(TypeKind::UntypedFloat))
                 | (Some(TypeKind::UntypedFloat), Some(TypeKind::Float))
         )
+    }
+
+    /// Interns a concrete `Secret<T>` (`Classified<T, Secrecy::Secret>`) scalar type.
+    #[inline]
+    pub fn intern_classified_secret(&mut self, carrier: TypeId) -> TypeId {
+        self.intern_indexed(
+            TypeKind::ClassifiedScalar,
+            carrier.raw(),
+            SECRECY_MODALITY_SECRET,
+            0,
+        )
+    }
+
+    /// Interns a generic `Classified<T, S>` scalar type parameterized by `param_symbol`.
+    #[inline]
+    pub fn intern_classified_param(&mut self, carrier: TypeId, param_symbol: u32) -> TypeId {
+        self.intern_indexed(
+            TypeKind::ClassifiedScalar,
+            carrier.raw(),
+            SECRECY_MODALITY_PARAM,
+            param_symbol,
+        )
+    }
+
+    /// Interns a classified scalar for `modality` (`None` = `Public`, normalizing to `carrier`).
+    #[inline]
+    pub fn intern_classified(
+        &mut self,
+        carrier: TypeId,
+        modality: Option<ClassifiedModality>,
+    ) -> TypeId {
+        match modality {
+            None => carrier,
+            Some(ClassifiedModality::Secret) => self.intern_classified_secret(carrier),
+            Some(ClassifiedModality::Param(symbol)) => {
+                self.intern_classified_param(carrier, symbol)
+            }
+        }
+    }
+
+    /// Returns `(carrier, modality)` if `type_id` is a non-public [`TypeKind::ClassifiedScalar`].
+    #[inline]
+    pub fn classified_scalar_parts(&self, type_id: TypeId) -> Option<(TypeId, ClassifiedModality)> {
+        let row = self.row(type_id)?;
+        if row.kind != TypeKind::ClassifiedScalar {
+            return None;
+        }
+        let carrier = TypeId::new(row.data_first)?;
+        let modality = match row.data_second {
+            SECRECY_MODALITY_SECRET => ClassifiedModality::Secret,
+            SECRECY_MODALITY_PARAM if row.data_third != 0 => {
+                ClassifiedModality::Param(row.data_third)
+            }
+            _ => return None,
+        };
+        Some((carrier, modality))
+    }
+
+    /// Returns `true` when `carrier` is an admitted concrete plain fixed-width integer or Boolean.
+    #[inline]
+    pub fn is_admitted_classified_carrier(&self, carrier: TypeId) -> bool {
+        let Some(row) = self.row(carrier) else {
+            return false;
+        };
+        match row.kind {
+            TypeKind::Bool => true,
+            TypeKind::Int => row.data_second > 0 && row.data_third == 0,
+            TypeKind::Unit
+            | TypeKind::Never
+            | TypeKind::Str
+            | TypeKind::Float
+            | TypeKind::UntypedInt
+            | TypeKind::UntypedFloat
+            | TypeKind::Data
+            | TypeKind::GenericParam
+            | TypeKind::Reference
+            | TypeKind::Slice
+            | TypeKind::Array
+            | TypeKind::Tuple
+            | TypeKind::GenericInstance
+            | TypeKind::Machine
+            | TypeKind::MathematicalSort
+            | TypeKind::MathematicalInteger
+            | TypeKind::PolicyInteger
+            | TypeKind::ConstInteger
+            | TypeKind::ClassifiedScalar => false,
+        }
+    }
+
+    /// Returns `true` when `type_id` is a non-public classified scalar.
+    #[inline]
+    pub fn is_classified_scalar(&self, type_id: TypeId) -> bool {
+        self.kind(type_id) == Some(TypeKind::ClassifiedScalar)
+    }
+
+    /// Returns the underlying scalar carrier if `type_id` is classified, or `type_id` unchanged.
+    #[inline]
+    pub fn peel_classified_carrier(&self, type_id: TypeId) -> TypeId {
+        self.classified_scalar_parts(type_id)
+            .map_or(type_id, |(carrier, _)| carrier)
+    }
+
+    /// Returns `true` for bare unsized `bool` or `Classified<bool, _>`.
+    #[inline]
+    pub fn is_truth_only_boolean_or_classified(&self, type_id: TypeId) -> bool {
+        let carrier = self.peel_classified_carrier(type_id);
+        self.row(carrier)
+            .is_some_and(TypeRow::is_truth_only_boolean)
     }
 
     /// Unifies two types, preferring concrete types over `Never` and untyped literals.

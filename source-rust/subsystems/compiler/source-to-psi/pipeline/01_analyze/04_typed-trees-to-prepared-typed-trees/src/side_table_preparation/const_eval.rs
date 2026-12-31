@@ -1645,7 +1645,8 @@ fn fold_body_expression_const_in<S: ConstFoldStore>(
                     | TypeKind::MathematicalSort
                     | TypeKind::MathematicalInteger
                     | TypeKind::PolicyInteger
-                    | TypeKind::ConstInteger,
+                    | TypeKind::ConstInteger
+                    | TypeKind::ClassifiedScalar,
                 ) => false,
             };
             if could_be_variant && resolved.variant_owner(symbol).is_some() {
