@@ -56,6 +56,73 @@ use {emit_native_pipeline}/image/hosted_image.omg;
 use {native_pcc_verifier}/psi_extract.omg as pcc_psi;
 use {native_pcc_verifier}/verify.omg as pcc_verify;
 use native_pcc_gate.omg as pcc_gate;
+use stage_validator_capture.omg as sv_capture;
+
+public const VALIDATOR_BIT_TARGET_OPERATION: u8 = |sv_capture|::VALIDATOR_BIT_TARGET_OPERATION;
+public const VALIDATOR_BIT_FIXED_FRAME: u8 = |sv_capture|::VALIDATOR_BIT_FIXED_FRAME;
+public const VALIDATOR_BIT_FACT_TRANSPORT: u8 = |sv_capture|::VALIDATOR_BIT_FACT_TRANSPORT;
+public const VALIDATOR_MASK_NONE: u8 = |sv_capture|::VALIDATOR_MASK_NONE;
+public const VALIDATOR_MASK_ALL: u8 = |sv_capture|::VALIDATOR_MASK_ALL;
+
+public const STAGE_CHECK_OK: u8 = |sv_capture|::CHECK_OK;
+public const STAGE_CHECK_INAPPLICABLE: u8 = |sv_capture|::CHECK_INAPPLICABLE;
+public const STAGE_CHECK_ERR_NOT_RETAINED: u8 = |sv_capture|::CHECK_ERR_NOT_RETAINED;
+public const STAGE_CHECK_ERR_UNKNOWN_REQUEST_BITS: u8 = |sv_capture|::CHECK_ERR_UNKNOWN_REQUEST_BITS;
+public const STAGE_CHECK_ERR_OBJECT_DIGEST_MISMATCH: u8 = |sv_capture|::CHECK_ERR_OBJECT_DIGEST_MISMATCH;
+public const STAGE_CHECK_ERR_TARGET_IDENTITY_MISMATCH: u8 = |sv_capture|::CHECK_ERR_TARGET_IDENTITY_MISMATCH;
+public const STAGE_CHECK_ERR_TARGET_OP_TOTALS_MISMATCH: u8 = |sv_capture|::CHECK_ERR_TARGET_OP_TOTALS_MISMATCH;
+public const STAGE_CHECK_ERR_TARGET_OP_DIGEST_MISMATCH: u8 = |sv_capture|::CHECK_ERR_TARGET_OP_DIGEST_MISMATCH;
+public const STAGE_CHECK_ERR_FIXED_FRAME_ALIGNMENT: u8 = |sv_capture|::CHECK_ERR_FIXED_FRAME_ALIGNMENT;
+public const STAGE_CHECK_ERR_FIXED_FRAME_GEOMETRY_MISMATCH: u8 = |sv_capture|::CHECK_ERR_FIXED_FRAME_GEOMETRY_MISMATCH;
+public const STAGE_CHECK_ERR_FIXED_FRAME_CODE_DIGEST_MISMATCH: u8 = |sv_capture|::CHECK_ERR_FIXED_FRAME_CODE_DIGEST_MISMATCH;
+public const STAGE_CHECK_ERR_FACT_TRANSPORT_DROPPED_OR_UNBACKED: u8 = |sv_capture|::CHECK_ERR_FACT_TRANSPORT_DROPPED_OR_UNBACKED;
+public const STAGE_CHECK_ERR_FACT_TRANSPORT_STAGE_MISMATCH: u8 = |sv_capture|::CHECK_ERR_FACT_TRANSPORT_STAGE_MISMATCH;
+public const STAGE_CHECK_ERR_FACT_TRANSPORT_DIGEST_MISMATCH: u8 = |sv_capture|::CHECK_ERR_FACT_TRANSPORT_DIGEST_MISMATCH;
+
+public data StageValidatorCaptureConfig = |sv_capture|::StageValidatorCaptureConfig;
+public data StageValidatorVerdicts = |sv_capture|::StageValidatorVerdicts;
+public data RetainedStageInputs = |sv_capture|::RetainedStageInputs;
+public data RetainedTargetOperationBody = |sv_capture|::RetainedTargetOperationBody;
+public data RetainedFixedFrameBody = |sv_capture|::RetainedFixedFrameBody;
+public data RetainedFactTransportBody = |sv_capture|::RetainedFactTransportBody;
+public data RetainedStageVerdictSummary = |sv_capture|::RetainedStageVerdictSummary;
+public data ValidatorCheckResult = |sv_capture|::ValidatorCheckResult;
+
+public machine stage_validator_config(
+    retain_stage_inputs: bool8,
+    validator_mask: u8
+) -> StageValidatorCaptureConfig
+    reaches none
+{
+    |sv_capture|::stage_validator_config(retain_stage_inputs, validator_mask)
+}
+
+public machine disabled_stage_validator_config(
+) -> StageValidatorCaptureConfig
+    reaches none
+{
+    |sv_capture|::disabled_stage_validator_config()
+}
+
+public machine all_stage_validators_config(
+) -> StageValidatorCaptureConfig
+    reaches none
+{
+    |sv_capture|::all_stage_validators_config()
+}
+
+public machine evaluate_stage_validators_direct(
+    object_bytes: @[u8],
+    inputs: @RetainedStageInputs,
+    target_op_bodies: @[RetainedTargetOperationBody],
+    fixed_frame_bodies: @[RetainedFixedFrameBody],
+    fact_bodies: @[RetainedFactTransportBody],
+    request_mask: u8
+) -> RetainedStageVerdictSummary
+    reaches none
+{
+    |sv_capture|::evaluate_stage_validators_direct(object_bytes, inputs, target_op_bodies, fixed_frame_bodies, fact_bodies, request_mask)
+}
 
 public const STAGE_NONE: u8 = 0u8;
 public const STAGE_ADMIT: u8 = 1u8;
@@ -141,6 +208,7 @@ public data CanonicalNativeResult [copy] {
     pcc_witness_byte_length: u64;
     pcc_verified_functions: u64;
     pcc_verified_instructions: u64;
+    stage_validators: StageValidatorVerdicts;
 }
 
 machine native_pcc_error_code(
@@ -398,12 +466,15 @@ machine run_riscv64_pipeline(
     admitted_operations: @[|abstract_ir|::AdmittedOpInput],
     selected_profile: u8,
     workspace: @mutable CanonicalNativeWorkspace,
-    image_output: @mutable [u8]
+    image_output: @mutable [u8],
+    validator_config: StageValidatorCaptureConfig,
+    out_inputs: @mutable [RetainedStageInputs],
+    out_target_bodies: @mutable [RetainedTargetOperationBody]
 ) -> CanonicalNativeResult
     reaches |virtual_memory|::OsPageMemory
 {
     workspace.completed = AllocationSummary { .. };
-    let res: CanonicalNativeResult = |riscv64|::compile_riscv64(
+    let res: CanonicalNativeResult = |riscv64|::compile_riscv64_with_stage_validators(
         literal_bytes,
         input,
         admitted_types,
@@ -413,7 +484,10 @@ machine run_riscv64_pipeline(
         admitted_blocks,
         admitted_operations,
         selected_profile,
-        image_output
+        image_output,
+        validator_config,
+        out_inputs,
+        out_target_bodies
     );
     match res.admitted {
         true -> {
@@ -470,6 +544,57 @@ machine run_canonical_native_pipeline(
     )
 }
 
+machine run_canonical_native_pipeline_with_stage_validators(
+    literal_bytes: @[u8],
+    input: @|abstract_ir|::AdmittedNativeInputProgram,
+    admitted_types: @[u8],
+    admitted_bindings: @[|abstract_ir|::ScalarBinding],
+    admitted_arguments: @[u32],
+    admitted_evidence_index: @[u32],
+    admitted_evidence_rows: @[|abstract_ir|::IntegerEvidence],
+    admitted_functions: @[|abstract_ir|::AdmittedFunctionInput],
+    admitted_blocks: @[|abstract_ir|::AdmittedBlockInput],
+    admitted_operations: @[|abstract_ir|::AdmittedOpInput],
+    selected_profile: u8,
+    selections: |selections|::OptimizationSelections,
+    workspace: @mutable CanonicalNativeWorkspace,
+    image_output: @mutable [u8],
+    validator_config: StageValidatorCaptureConfig,
+    out_inputs: @mutable [RetainedStageInputs],
+    out_target_bodies: @mutable [RetainedTargetOperationBody],
+    out_frame_bodies: @mutable [RetainedFixedFrameBody],
+    out_fact_bodies: @mutable [RetainedFactTransportBody]
+) -> CanonicalNativeResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    let no_import_entries: [|publication|::ExternalImportEntry; 0] = [];
+    let no_import_bytes: [u8; 0] = [];
+    run_canonical_native_pipeline_with_imports_and_stage_validators(
+        literal_bytes,
+        input,
+        @no_import_entries[..],
+        @no_import_bytes[..],
+        @no_import_bytes[..],
+        admitted_types,
+        admitted_bindings,
+        admitted_arguments,
+        admitted_evidence_index,
+        admitted_evidence_rows,
+        admitted_functions,
+        admitted_blocks,
+        admitted_operations,
+        selected_profile,
+        selections,
+        workspace,
+        image_output,
+        validator_config,
+        out_inputs,
+        out_target_bodies,
+        out_frame_bodies,
+        out_fact_bodies
+    )
+}
+
 machine run_canonical_native_pipeline_with_imports(
     literal_bytes: @[u8],
     input: @|abstract_ir|::AdmittedNativeInputProgram,
@@ -491,6 +616,62 @@ machine run_canonical_native_pipeline_with_imports(
 ) -> CanonicalNativeResult
     reaches |virtual_memory|::OsPageMemory
 {
+    mutable no_inputs: [RetainedStageInputs; 0];
+    mutable no_targets: [RetainedTargetOperationBody; 0];
+    mutable no_frames: [RetainedFixedFrameBody; 0];
+    mutable no_facts: [RetainedFactTransportBody; 0];
+    run_canonical_native_pipeline_with_imports_and_stage_validators(
+        literal_bytes,
+        input,
+        import_entries,
+        import_names,
+        import_params,
+        admitted_types,
+        admitted_bindings,
+        admitted_arguments,
+        admitted_evidence_index,
+        admitted_evidence_rows,
+        admitted_functions,
+        admitted_blocks,
+        admitted_operations,
+        selected_profile,
+        selections,
+        workspace,
+        image_output,
+        disabled_stage_validator_config(),
+        @mutable no_inputs[..],
+        @mutable no_targets[..],
+        @mutable no_frames[..],
+        @mutable no_facts[..]
+    )
+}
+
+machine run_canonical_native_pipeline_with_imports_and_stage_validators(
+    literal_bytes: @[u8],
+    input: @|abstract_ir|::AdmittedNativeInputProgram,
+    import_entries: @[|publication|::ExternalImportEntry],
+    import_names: @[u8],
+    import_params: @[u8],
+    admitted_types: @[u8],
+    admitted_bindings: @[|abstract_ir|::ScalarBinding],
+    admitted_arguments: @[u32],
+    admitted_evidence_index: @[u32],
+    admitted_evidence_rows: @[|abstract_ir|::IntegerEvidence],
+    admitted_functions: @[|abstract_ir|::AdmittedFunctionInput],
+    admitted_blocks: @[|abstract_ir|::AdmittedBlockInput],
+    admitted_operations: @[|abstract_ir|::AdmittedOpInput],
+    selected_profile: u8,
+    selections: |selections|::OptimizationSelections,
+    workspace: @mutable CanonicalNativeWorkspace,
+    image_output: @mutable [u8],
+    validator_config: StageValidatorCaptureConfig,
+    out_inputs: @mutable [RetainedStageInputs],
+    out_target_bodies: @mutable [RetainedTargetOperationBody],
+    out_frame_bodies: @mutable [RetainedFixedFrameBody],
+    out_fact_bodies: @mutable [RetainedFactTransportBody]
+) -> CanonicalNativeResult
+    reaches |virtual_memory|::OsPageMemory
+{
     let outcome: CanonicalNativeResult = match {
         selected_profile == |target_profile_mod|::PROFILE_LINUX_RISCV64 ->
             run_riscv64_pipeline(
@@ -504,7 +685,10 @@ machine run_canonical_native_pipeline_with_imports(
                 admitted_operations,
                 selected_profile,
                 workspace,
-                image_output
+                image_output,
+                validator_config,
+                out_inputs,
+                out_target_bodies
             ),
         |pcc_gate|::profile_requires_native_pcc(selected_profile) ->
             match |pcc_gate|::build_psi_index_from_admitted_input(input, admitted_bindings, admitted_functions, admitted_blocks, admitted_operations) {
@@ -522,7 +706,7 @@ machine run_canonical_native_pipeline_with_imports(
                 |pcc_psi|::PsiExtractOutcome::Ok { index as owned_index } -> {
                     mutable empty_text: [u8; 0];
                     mutable empty_witness: [u8; 0];
-                    let verified: CanonicalNativeResult = run_canonical_native_pipeline_with_checked_psi(
+                    let verified: CanonicalNativeResult = run_canonical_native_pipeline_with_checked_psi_and_stage_validators(
                         literal_bytes,
                         input,
                         import_entries,
@@ -542,7 +726,12 @@ machine run_canonical_native_pipeline_with_imports(
                         image_output,
                         @owned_index,
                         @mutable empty_text[..],
-                        @mutable empty_witness[..]
+                        @mutable empty_witness[..],
+                        validator_config,
+                        out_inputs,
+                        out_target_bodies,
+                        out_frame_bodies,
+                        out_fact_bodies
                     );
                     |pcc_psi|::psi_index_release(move owned_index);
                     verified
@@ -615,6 +804,68 @@ machine run_canonical_native_pipeline_with_checked_psi(
 ) -> CanonicalNativeResult
     reaches |virtual_memory|::OsPageMemory
 {
+    mutable no_inputs: [RetainedStageInputs; 0];
+    mutable no_targets: [RetainedTargetOperationBody; 0];
+    mutable no_frames: [RetainedFixedFrameBody; 0];
+    mutable no_facts: [RetainedFactTransportBody; 0];
+    run_canonical_native_pipeline_with_checked_psi_and_stage_validators(
+        literal_bytes,
+        input,
+        import_entries,
+        import_names,
+        import_params,
+        admitted_types,
+        admitted_bindings,
+        admitted_arguments,
+        admitted_evidence_index,
+        admitted_evidence_rows,
+        admitted_functions,
+        admitted_blocks,
+        admitted_operations,
+        selected_profile,
+        selections,
+        workspace,
+        image_output,
+        psi_index,
+        pcc_text_out,
+        pcc_witness_out,
+        disabled_stage_validator_config(),
+        @mutable no_inputs[..],
+        @mutable no_targets[..],
+        @mutable no_frames[..],
+        @mutable no_facts[..]
+    )
+}
+
+machine run_canonical_native_pipeline_with_checked_psi_and_stage_validators(
+    literal_bytes: @[u8],
+    input: @|abstract_ir|::AdmittedNativeInputProgram,
+    import_entries: @[|publication|::ExternalImportEntry],
+    import_names: @[u8],
+    import_params: @[u8],
+    admitted_types: @[u8],
+    admitted_bindings: @[|abstract_ir|::ScalarBinding],
+    admitted_arguments: @[u32],
+    admitted_evidence_index: @[u32],
+    admitted_evidence_rows: @[|abstract_ir|::IntegerEvidence],
+    admitted_functions: @[|abstract_ir|::AdmittedFunctionInput],
+    admitted_blocks: @[|abstract_ir|::AdmittedBlockInput],
+    admitted_operations: @[|abstract_ir|::AdmittedOpInput],
+    selected_profile: u8,
+    selections: |selections|::OptimizationSelections,
+    workspace: @mutable CanonicalNativeWorkspace,
+    image_output: @mutable [u8],
+    psi_index: @|pcc_psi|::PsiVerificationIndex,
+    pcc_text_out: @mutable [u8],
+    pcc_witness_out: @mutable [u8],
+    validator_config: StageValidatorCaptureConfig,
+    out_inputs: @mutable [RetainedStageInputs],
+    out_target_bodies: @mutable [RetainedTargetOperationBody],
+    out_frame_bodies: @mutable [RetainedFixedFrameBody],
+    out_fact_bodies: @mutable [RetainedFactTransportBody]
+) -> CanonicalNativeResult
+    reaches |virtual_memory|::OsPageMemory
+{
     let riscv_target: bool8 = selected_profile == |target_profile_mod|::PROFILE_LINUX_RISCV64;
     let outcome: CanonicalNativeResult = match riscv_target {
         true ->
@@ -629,7 +880,10 @@ machine run_canonical_native_pipeline_with_checked_psi(
                 admitted_operations,
                 selected_profile,
                 workspace,
-                image_output
+                image_output,
+                validator_config,
+                out_inputs,
+                out_target_bodies
             ),
         false -> {
             let validation: CanonicalNativeResult = validate_non_riscv64_admitted_input(
@@ -688,7 +942,12 @@ machine run_canonical_native_pipeline_with_checked_psi(
                                 image_output,
                                 psi_index,
                                 pcc_text_out,
-                                pcc_witness_out
+                                pcc_witness_out,
+                                validator_config,
+                                out_inputs,
+                                out_target_bodies,
+                                out_frame_bodies,
+                                out_fact_bodies
                             )
                     };
                     result.program_fingerprint = validation.program_fingerprint;
@@ -2025,6 +2284,7 @@ machine stream_wave_entries(
     si_arg_vregs: @mutable [u64],
     si_arg_param_bits: @mutable [u16],
     image_output: @mutable [u8],
+    stage_capture: @mutable |sv_capture|::RetainedStageCapture,
     entry_cursor: u64,
     entry_end: u64,
     emit_seq: u64,
@@ -2228,7 +2488,45 @@ machine stream_wave_entries(
                                                     text_length: emitted.text_byte_length
                                                 }
                                             },
-                                        false ->
+                                        false -> {
+                                            let emitted_fns_view: @[|physical|::PhysicalStackFunction] = |dynamic_buffer|::as_slice::<|physical|::PhysicalStackFunction>(@emit_link.functions);
+                                            let emitted_offs_view: @[u32] = |dynamic_buffer|::as_slice::<u32>(@emit_link.function_offsets);
+                                            match emit_seq < emitted_fns_view.length && emit_seq < emitted_offs_view.length {
+                                                true -> {
+                                                    let code_offset: u64 = emitted_offs_view[emit_seq] as u64;
+                                                    let code_byte_length: u64 = emitted.text_byte_length -| code_offset;
+                                                    let body_encoded: u64 = emitted.encoded_instruction_count -| totals.encoded_instructions;
+                                                    |sv_capture|::record_hosted_streamed_body(
+                                                        stage_capture,
+                                                        emit_seq,
+                                                        selected_profile,
+                                                        abi,
+                                                        input.entry_machine_id,
+                                                        front.abstract_operation_count,
+                                                        front.selected_instruction_count,
+                                                        @workspace.abstract_batch,
+                                                        |dynamic_buffer|::as_slice::<|abstract_ir|::AbstractFunctionEntry>(@bt_bufs.functions),
+                                                        |dynamic_buffer|::as_slice::<|abstract_ir|::AbstractBlockEntry>(@bt_bufs.blocks),
+                                                        |dynamic_buffer|::as_slice::<|abstract_ir|::AbstractOperationEntry>(@bt_bufs.operations),
+                                                        |dynamic_buffer|::as_slice::<|proof|::AcceptedObligationFactRecord>(@bt_bufs.facts),
+                                                        @workspace.selected_program,
+                                                        @si_functions[..],
+                                                        @si_blocks[..],
+                                                        @si_instructions[..],
+                                                        @si_terminators[..],
+                                                        @workspace.bound_program,
+                                                        @bf_functions[..],
+                                                        @bf_blocks[..],
+                                                        @bf_instructions[..],
+                                                        @bf_terminators[..],
+                                                        @emitted_fns_view[emit_seq],
+                                                        code_offset,
+                                                        code_byte_length,
+                                                        body_encoded
+                                                    );
+                                                },
+                                                false -> {}
+                                            };
                                             stream_wave_entries(
                                                 literal_bytes,
                                                 storage,
@@ -2272,6 +2570,7 @@ machine stream_wave_entries(
                                                 si_arg_vregs,
                                                 si_arg_param_bits,
                                                 image_output,
+                                                stage_capture,
                                                 entry_cursor + 1u64,
                                                 entry_end,
                                                 emit_seq +| 1u64,
@@ -2285,6 +2584,7 @@ machine stream_wave_entries(
                                                     text_length: emitted.text_byte_length
                                                 }
                                             )
+                                        }
                                     }
                                 }
                             }
@@ -2340,6 +2640,7 @@ machine stream_all_waves(
     si_arg_vregs: @mutable [u64],
     si_arg_param_bits: @mutable [u16],
     image_output: @mutable [u8],
+    stage_capture: @mutable |sv_capture|::RetainedStageCapture,
     wave_index: u64,
     wave_count: u64,
     emit_seq: u64,
@@ -2424,6 +2725,7 @@ machine stream_all_waves(
                         si_arg_vregs,
                         si_arg_param_bits,
                         image_output,
+                        stage_capture,
                         span.start,
                         span_end,
                         emit_seq,
@@ -2475,6 +2777,7 @@ machine stream_all_waves(
                                 si_arg_vregs,
                                 si_arg_param_bits,
                                 image_output,
+                                stage_capture,
                                 wave_index + 1u64,
                                 wave_count,
                                 emit_seq +| span.len,
@@ -2815,7 +3118,8 @@ machine run_hosted_stream_encode_phase(
     selected_profile: u8,
     selections: |selections|::OptimizationSelections,
     workspace: @mutable CanonicalNativeWorkspace,
-    image_output: @mutable [u8]
+    image_output: @mutable [u8],
+    stage_capture: @mutable |sv_capture|::RetainedStageCapture
 ) -> StreamPhaseOutcome
     requires ad_fns.length <= ADMITTED_SLICE_U32_LIMIT
         && ad_blks.length <= ADMITTED_SLICE_U32_LIMIT
@@ -2915,7 +3219,8 @@ machine run_hosted_stream_encode_phase(
                                         selected_profile,
                                         selections,
                                         workspace,
-                                        image_output
+                                        image_output,
+                                        stage_capture
                                     );
                                     |ipra_pass|::release_stream_ipra_session(move ipra_session);
                                     res_run
@@ -2956,7 +3261,8 @@ machine run_hosted_stream_encode_phase(
         selected_profile: u8,
         selections: |selections|::OptimizationSelections,
         workspace: @mutable CanonicalNativeWorkspace,
-        image_output: @mutable [u8]
+        image_output: @mutable [u8],
+        stage_capture: @mutable |sv_capture|::RetainedStageCapture
     ) -> StreamPhaseOutcome
         requires input.function_count <= sorted_ids.length
             && input.function_count <= sorted_indices.length
@@ -3005,7 +3311,8 @@ machine run_hosted_stream_encode_phase(
                     abi,
                     selections,
                     workspace,
-                    image_output
+                    image_output,
+                    stage_capture
                 );
                 release_stream_phase1_slabs(move slabs);
                 ran
@@ -3038,7 +3345,8 @@ machine run_hosted_stream_encode_phase(
         abi: u8,
         selections: |selections|::OptimizationSelections,
         workspace: @mutable CanonicalNativeWorkspace,
-        image_output: @mutable [u8]
+        image_output: @mutable [u8],
+        stage_capture: @mutable |sv_capture|::RetainedStageCapture
     ) -> StreamPhaseOutcome
         requires input.function_count <= sorted_ids.length
             && input.function_count <= sorted_indices.length
@@ -3109,6 +3417,7 @@ machine run_hosted_stream_encode_phase(
             s_si_av,
             s_si_ap,
             image_output,
+            stage_capture,
             0u64,
             wave_count,
             0u64,
@@ -3135,7 +3444,13 @@ machine run_hosted_link_phase(
     image_output: @mutable [u8],
     psi_index: @|pcc_psi|::PsiVerificationIndex,
     pcc_text_out: @mutable [u8],
-    pcc_witness_out: @mutable [u8]
+    pcc_witness_out: @mutable [u8],
+    validator_config: StageValidatorCaptureConfig,
+    stage_capture: @mutable |sv_capture|::RetainedStageCapture,
+    out_inputs: @mutable [RetainedStageInputs],
+    out_target_bodies: @mutable [RetainedTargetOperationBody],
+    out_frame_bodies: @mutable [RetainedFixedFrameBody],
+    out_fact_bodies: @mutable [RetainedFactTransportBody]
 ) -> CanonicalNativeResult
     reaches |virtual_memory|::OsPageMemory
 {
@@ -3294,6 +3609,24 @@ machine run_hosted_link_phase(
                                                         ..
                                                     },
                                                 |pcc_verify|::VerificationOutcome::Ok { report } -> {
+                                                    let stage_verdicts: StageValidatorVerdicts = |sv_capture|::finalize_and_evaluate_hosted_stage_validators(
+                                                        validator_config,
+                                                        stage_capture,
+                                                        @emitted,
+                                                        selected_profile,
+                                                        abi_for_profile(selected_profile),
+                                                        input.entry_machine_id,
+                                                        input.function_count,
+                                                        phase1.totals.operations,
+                                                        phase1.totals.instructions,
+                                                        phase1.totals.frames,
+                                                        all_text,
+                                                        @image_output[..],
+                                                        out_inputs,
+                                                        out_target_bodies,
+                                                        out_frame_bodies,
+                                                        out_fact_bodies
+                                                    );
                                                     workspace.completed = AllocationSummary {
                                                         admitted: true,
                                                         argument_count: phase1.totals.arguments,
@@ -3323,6 +3656,7 @@ machine run_hosted_link_phase(
                                                         pcc_witness_byte_length: witness_bytes.length,
                                                         pcc_verified_functions: report.verified_functions,
                                                         pcc_verified_instructions: report.verified_instructions,
+                                                        stage_validators: stage_verdicts,
                                                         ..
                                                     }
                                                 }
@@ -3362,7 +3696,12 @@ machine run_hosted_streamed_pipeline(
     image_output: @mutable [u8],
     psi_index: @|pcc_psi|::PsiVerificationIndex,
     pcc_text_out: @mutable [u8],
-    pcc_witness_out: @mutable [u8]
+    pcc_witness_out: @mutable [u8],
+    validator_config: StageValidatorCaptureConfig,
+    out_inputs: @mutable [RetainedStageInputs],
+    out_target_bodies: @mutable [RetainedTargetOperationBody],
+    out_frame_bodies: @mutable [RetainedFixedFrameBody],
+    out_fact_bodies: @mutable [RetainedFactTransportBody]
 ) -> CanonicalNativeResult
     requires ad_fns.length <= ADMITTED_SLICE_U32_LIMIT
         && ad_blks.length <= ADMITTED_SLICE_U32_LIMIT
@@ -3394,54 +3733,77 @@ machine run_hosted_streamed_pipeline(
                         target_profile: selected_profile,
                         ..
                     },
-                |hosted_image|::HostedStorageOutcome::Ok { storage as raw_storage } -> {
-                    let published_pcc: |publication|::PublishedEntry = |pcc_gate|::published_entry_from_input(input);
-                    workspace.emit_workspace.state.psi_vocabulary_marker = published_pcc.terminal.vocabulary_marker;
-                    workspace.emit_workspace.state.psi_fingerprint = published_pcc.terminal.program_fingerprint;
-                    mutable hosted_storage: |hosted_image|::HostedStorage = move raw_storage;
-                    let phase1: StreamPhaseOutcome = run_hosted_stream_encode_phase(
-                        literal_bytes,
-                        @mutable hosted_storage,
-                        @mutable emit_link,
-                        input,
-                        import_entries,
-                        import_names,
-                        import_params,
-                        ad_types,
-                        ad_bindings,
-                        ad_args,
-                        ad_ev_idx,
-                        ad_ev_rows,
-                        ad_fns,
-                        ad_blks,
-                        ad_ops,
-                        selected_profile,
-                        selections,
-                        workspace,
-                        image_output
-                    );
-                    // Reclaim HostedStorage block/flag encode scratch immediately;
-                    // retain only PE unwind tables (0 bytes on ELF/Mach-O).
-                    mutable unwind_tables: |hosted_image|::HostedUnwindTables = |hosted_image|::finish_hosted_encode_storage(move hosted_storage);
-                    let linked_res: CanonicalNativeResult = run_hosted_link_phase(
-                        literal_bytes,
-                        @mutable unwind_tables,
-                        @mutable emit_link,
-                        phase1,
-                        input,
-                        import_entries,
-                        import_names,
-                        import_params,
-                        selected_profile,
-                        workspace,
-                        image_output,
-                        psi_index,
-                        pcc_text_out,
-                        pcc_witness_out
-                    );
-                    |hosted_image|::release_hosted_unwind_tables(move unwind_tables);
-                    linked_res
-                }
+                |hosted_image|::HostedStorageOutcome::Ok { storage as raw_storage } ->
+                    match |sv_capture|::create_hosted_stage_capture(validator_config, input.function_count) {
+                        |sv_capture|::RetainedStageCaptureOutcome::Failed -> {
+                            mutable dropped_unwind: |hosted_image|::HostedUnwindTables = |hosted_image|::finish_hosted_encode_storage(move raw_storage);
+                            |hosted_image|::release_hosted_unwind_tables(move dropped_unwind);
+                            CanonicalNativeResult {
+                                admitted: false,
+                                failed_stage: STAGE_EMIT,
+                                status_code: EMIT_REFUSAL_BUFFER_TOO_SMALL,
+                                target_profile: selected_profile,
+                                ..
+                            }
+                        },
+                        |sv_capture|::RetainedStageCaptureOutcome::Ready { capture as raw_capture } -> {
+                            let published_pcc: |publication|::PublishedEntry = |pcc_gate|::published_entry_from_input(input);
+                            workspace.emit_workspace.state.psi_vocabulary_marker = published_pcc.terminal.vocabulary_marker;
+                            workspace.emit_workspace.state.psi_fingerprint = published_pcc.terminal.program_fingerprint;
+                            mutable hosted_storage: |hosted_image|::HostedStorage = move raw_storage;
+                            mutable stage_capture: |sv_capture|::RetainedStageCapture = move raw_capture;
+                            let phase1: StreamPhaseOutcome = run_hosted_stream_encode_phase(
+                                literal_bytes,
+                                @mutable hosted_storage,
+                                @mutable emit_link,
+                                input,
+                                import_entries,
+                                import_names,
+                                import_params,
+                                ad_types,
+                                ad_bindings,
+                                ad_args,
+                                ad_ev_idx,
+                                ad_ev_rows,
+                                ad_fns,
+                                ad_blks,
+                                ad_ops,
+                                selected_profile,
+                                selections,
+                                workspace,
+                                image_output,
+                                @mutable stage_capture
+                            );
+                            // Reclaim HostedStorage block/flag encode scratch immediately;
+                            // retain only PE unwind tables (0 bytes on ELF/Mach-O).
+                            mutable unwind_tables: |hosted_image|::HostedUnwindTables = |hosted_image|::finish_hosted_encode_storage(move hosted_storage);
+                            let linked_res: CanonicalNativeResult = run_hosted_link_phase(
+                                literal_bytes,
+                                @mutable unwind_tables,
+                                @mutable emit_link,
+                                phase1,
+                                input,
+                                import_entries,
+                                import_names,
+                                import_params,
+                                selected_profile,
+                                workspace,
+                                image_output,
+                                psi_index,
+                                pcc_text_out,
+                                pcc_witness_out,
+                                validator_config,
+                                @mutable stage_capture,
+                                out_inputs,
+                                out_target_bodies,
+                                out_frame_bodies,
+                                out_fact_bodies
+                            );
+                            |sv_capture|::release_stage_capture(move stage_capture);
+                            |hosted_image|::release_hosted_unwind_tables(move unwind_tables);
+                            linked_res
+                        }
+                    }
             };
             release_emit_link_bufs(move emit_link);
             result

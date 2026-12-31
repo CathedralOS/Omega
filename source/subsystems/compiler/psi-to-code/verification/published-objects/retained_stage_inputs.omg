@@ -1,0 +1,1425 @@
+// Leaf-package, zero-allocation, fail-closed verification of retained native
+// stage inputs against published object images (`ELF64`, `PE64`, `Mach-O 64`).
+//
+// Implements the Omega-side `RetainedStageInputs` snapshot contract and the
+// three independent stage validators specified in
+// `wiki/spec/build/command_line.md#independent-stage-validators` and
+// `wiki/spec/build/optimizations.md`:
+//   1. `verify_retained_target_operations` (`TargetOperationCorrespondence`)
+//   2. `verify_retained_fixed_frames` (`FixedFrameCorrespondence`)
+//   3. `verify_retained_fact_transport` (`FactTransportAccounting`)
+// plus the unified fail-closed dispatcher `evaluate_retained_stage_validators`.
+//
+// Purity: `reaches none`, zero heap/page allocations, and zero dependencies on
+// `system` so image emitters (`image_elf`, `image_macho`, `image_pe`) and
+// `canonical_native_pipeline` can share this package cleanly.
+
+use {omega}/language/core/cryptography/blake3_portable.omg as blake3;
+use containers/obj_verify.omg;
+
+// Validator request bitmask matching `stage_validators.omg` (`1 << validator`).
+public const VALIDATOR_BIT_TARGET_OPERATION: u8 = 1u8;
+public const VALIDATOR_BIT_FIXED_FRAME: u8 = 2u8;
+public const VALIDATOR_BIT_FACT_TRANSPORT: u8 = 4u8;
+public const VALIDATOR_MASK_NONE: u8 = 0u8;
+public const VALIDATOR_MASK_ALL: u8 = 7u8;
+public const VALIDATOR_MASK_UNKNOWN_BITS: u8 = 248u8;
+
+// Pipeline realization mode recorded in `RetainedStageInputs.pipeline_mode`.
+public const PIPELINE_MODE_NONE: u8 = 0u8;
+public const PIPELINE_MODE_HOSTED_NATIVE: u8 = 1u8;
+public const PIPELINE_MODE_SCALAR_RISCV64: u8 = 2u8;
+
+// Self-contained retained target architecture identifiers.
+public const RETAINED_ARCH_UNKNOWN: u8 = 0u8;
+public const RETAINED_ARCH_X86_64: u8 = 1u8;
+public const RETAINED_ARCH_AARCH64: u8 = 2u8;
+public const RETAINED_ARCH_RISCV64: u8 = 3u8;
+
+// Object container formats aligned with `containers/obj_verify.omg`.
+public const RETAINED_FORMAT_UNKNOWN: u8 = |obj_verify|::OBJ_FORMAT_UNKNOWN;
+public const RETAINED_FORMAT_ELF64: u8 = |obj_verify|::OBJ_FORMAT_ELF64;
+public const RETAINED_FORMAT_PE64: u8 = |obj_verify|::OBJ_FORMAT_PE64;
+public const RETAINED_FORMAT_MACHO64: u8 = |obj_verify|::OBJ_FORMAT_MACHO64;
+
+// Retained ABI identifiers aligned with `frame_protocol.omg`.
+public const RETAINED_ABI_UNKNOWN: u8 = 0u8;
+public const RETAINED_ABI_SYSV_AMD64: u8 = 1u8;
+public const RETAINED_ABI_MICROSOFT_X64: u8 = 2u8;
+public const RETAINED_ABI_AAPCS64: u8 = 3u8;
+public const RETAINED_ABI_DARWIN_AAPCS64: u8 = 4u8;
+public const RETAINED_ABI_RISCV_LP64D: u8 = 7u8;
+
+// Frame protocol codecs aligned with `frame_protocol.omg`.
+public const RETAINED_CODEC_NONE: u8 = 0u8;
+public const RETAINED_CODEC_X86_64: u8 = 1u8;
+public const RETAINED_CODEC_AARCH64: u8 = 2u8;
+public const RETAINED_CODEC_RISCV64: u8 = 4u8;
+
+// Return-address custody kinds aligned with `frame_protocol.omg`.
+public const RETAINED_CUSTODY_CALLER_STACK_SLOT: u8 = 0u8;
+public const RETAINED_CUSTODY_LIVE_LINK_REGISTER: u8 = 1u8;
+public const RETAINED_CUSTODY_SAVED_LINK_SLOT: u8 = 2u8;
+
+// Physical stack local extent kinds aligned with `physical_stack.omg`.
+public const RETAINED_STACK_EXTENT_FINITE: u8 = 0u8;
+public const RETAINED_STACK_EXTENT_HOSTED_INSTRUCTION: u8 = 3u8;
+
+// Architecture frame-byte ceilings matching `bound_framed_machine_program.omg`.
+public const RETAINED_X86_FRAME_BYTES_LIMIT: u64 = 0x7ffffff8u64;
+public const RETAINED_AARCH64_FRAME_BYTES_LIMIT: u64 = 0xfffff0u64;
+public const RETAINED_RISCV64_START_WORDS: u64 = 4u64;
+
+// Fail-closed verification status and error codes.
+public const CHECK_OK: u8 = 0u8;
+public const CHECK_INAPPLICABLE: u8 = 1u8;
+public const CHECK_ERR_NOT_RETAINED: u8 = 2u8;
+public const CHECK_ERR_UNKNOWN_REQUEST_BITS: u8 = 3u8;
+public const CHECK_ERR_OBJECT_LENGTH_MISMATCH: u8 = 4u8;
+public const CHECK_ERR_OBJECT_DIGEST_MISMATCH: u8 = 5u8;
+public const CHECK_ERR_OBJECT_CONTAINER_INVALID: u8 = 6u8;
+public const CHECK_ERR_OBJECT_ARCH_OR_FORMAT_MISMATCH: u8 = 7u8;
+public const CHECK_ERR_OBJECT_ENTRY_MISMATCH: u8 = 8u8;
+public const CHECK_ERR_TEXT_SPAN_OUT_OF_BOUNDS: u8 = 9u8;
+public const CHECK_ERR_TEXT_DIGEST_MISMATCH: u8 = 10u8;
+public const CHECK_ERR_PIPELINE_MODE_INVALID: u8 = 11u8;
+public const CHECK_ERR_TARGET_IDENTITY_MISMATCH: u8 = 12u8;
+public const CHECK_ERR_BODY_COUNT_MISMATCH: u8 = 13u8;
+public const CHECK_ERR_BODY_ORDER_OR_DUPLICATE: u8 = 14u8;
+public const CHECK_ERR_BODY_ROSTER_DIGEST_MISMATCH: u8 = 15u8;
+public const CHECK_ERR_ENTRY_BODY_MISSING: u8 = 16u8;
+public const CHECK_ERR_TARGET_OP_SUMMARY_INVALID: u8 = 17u8;
+public const CHECK_ERR_TARGET_OP_TOTALS_MISMATCH: u8 = 18u8;
+public const CHECK_ERR_TARGET_OP_DIGEST_MISMATCH: u8 = 19u8;
+public const CHECK_ERR_FIXED_FRAME_ALIGNMENT: u8 = 20u8;
+public const CHECK_ERR_FIXED_FRAME_GEOMETRY_MISMATCH: u8 = 21u8;
+public const CHECK_ERR_FIXED_FRAME_CALLEE_SAVED_MISMATCH: u8 = 22u8;
+public const CHECK_ERR_FIXED_FRAME_CODEC_OR_CUSTODY: u8 = 23u8;
+public const CHECK_ERR_FIXED_FRAME_CODE_SPAN_INVALID: u8 = 24u8;
+public const CHECK_ERR_FIXED_FRAME_CODE_DIGEST_MISMATCH: u8 = 25u8;
+public const CHECK_ERR_FIXED_FRAME_TOTALS_MISMATCH: u8 = 26u8;
+public const CHECK_ERR_FACT_TRANSPORT_DROPPED_OR_UNBACKED: u8 = 27u8;
+public const CHECK_ERR_FACT_TRANSPORT_STAGE_MISMATCH: u8 = 28u8;
+public const CHECK_ERR_FACT_TRANSPORT_DIGEST_MISMATCH: u8 = 29u8;
+public const CHECK_ERR_FACT_TRANSPORT_STRUCTURE_MISMATCH: u8 = 30u8;
+public const CHECK_ERR_FACT_TRANSPORT_TOTALS_MISMATCH: u8 = 31u8;
+
+const MAX_U64_VALUE: u64 = 18446744073709551615u64;
+
+public data ValidatorCheckResult [copy] {
+    ok: bool8;
+    applicable: bool8;
+    error_code: u8;
+    failing_site: u64;
+    checked_bodies: u64;
+}
+
+// Per-function target-operation correspondence record sorted strictly ascending
+// by `machine_id`.
+public data RetainedTargetOperationBody [copy] {
+    machine_id: u64;
+    entry_block_id: u64;
+    target_arch: u8;
+    abi: u8;
+    parameter_count: u64;
+    abstract_block_count: u64;
+    selected_block_count: u64;
+    admitted_operation_count: u64;
+    abstract_operation_count: u64;
+    pre_rewrite_selected_instruction_count: u64;
+    selected_instruction_count: u64;
+    direct_call_count: u64;
+    external_call_count: u64;
+    memory_op_count: u64;
+    branch_terminator_count: u64;
+    jump_terminator_count: u64;
+    return_terminator_count: u64;
+    crash_terminator_count: u64;
+    encoded_instruction_count: u64;
+    code_byte_length: u64;
+    body_summary_digest: [u8; 32];
+}
+
+// Per-function fixed-frame correspondence record ordered strictly ascending by
+// emitted `code_offset` within the `.text` section.
+public data RetainedFixedFrameBody [copy] {
+    machine_id: u64;
+    target_arch: u8;
+    abi: u8;
+    frame_protocol_codec: u8;
+    return_custody_kind: u8;
+    is_entry_function: bool8;
+    is_linux_x64_profile: bool8;
+    has_calls: bool8;
+    allocated_frame_bytes: u64;
+    emitted_frame_bytes: u64;
+    local_stack_extent_kind: u8;
+    spill_slot_count: u64;
+    vec_spill_slot_count: u64;
+    outgoing_storage_bytes: u16;
+    callee_saved_gpr_mask: u32;
+    callee_saved_gpr_count: u64;
+    callee_saved_vec_mask: u32;
+    callee_saved_vec_count: u64;
+    code_offset: u64;
+    code_byte_length: u64;
+    encoded_instruction_count: u64;
+    code_digest: [u8; 32];
+}
+
+// Per-function semantic fact-transport accounting record sorted strictly
+// ascending by `machine_id`.
+public data RetainedFactTransportBody [copy] {
+    machine_id: u64;
+    admitted_parameter_count: u64;
+    selected_parameter_count: u64;
+    bound_parameter_count: u64;
+    admitted_block_count: u64;
+    selected_block_count: u64;
+    bound_block_count: u64;
+    selected_instruction_count: u64;
+    bound_instruction_count: u64;
+    selected_call_count: u64;
+    bound_call_count: u64;
+    selected_return_count: u64;
+    bound_return_count: u64;
+    selected_branch_count: u64;
+    bound_branch_count: u64;
+    selected_jump_count: u64;
+    bound_jump_count: u64;
+    selected_crash_count: u64;
+    bound_crash_count: u64;
+    selected_trapping_count: u64;
+    bound_trapping_count: u64;
+    admitted_local_obligation_count: u64;
+    selected_local_obligation_count: u64;
+    bound_local_obligation_count: u64;
+    selected_inlined_obligation_count: u64;
+    selected_total_obligation_count: u64;
+    bound_total_obligation_count: u64;
+    unbacked_admitted_fact_count: u64;
+    unbacked_inlined_obligation_count: u64;
+    dropped_fact_count: u64;
+    substituted_fact_count: u64;
+    admitted_local_obligation_digest: [u8; 32];
+    selected_local_obligation_digest: [u8; 32];
+    bound_local_obligation_digest: [u8; 32];
+    selected_total_obligation_digest: [u8; 32];
+    bound_total_obligation_digest: [u8; 32];
+}
+
+// Compact module-level snapshot header binding all retained per-body stage
+// summaries to the exact emitted object bytes via BLAKE3 digests.
+public data RetainedStageInputs [copy] {
+    retained: bool8;
+    pipeline_mode: u8;
+    target_profile: u8;
+    target_arch: u8;
+    object_format: u8;
+    abi: u8;
+    entry_machine_id: u64;
+    function_count: u64;
+    entry_address: u64;
+    image_byte_length: u64;
+    text_file_offset: u64;
+    text_byte_length: u64;
+    pcc_text_byte_length: u64;
+    object_digest: [u8; 32];
+    text_digest: [u8; 32];
+    body_roster_digest: [u8; 32];
+    total_abstract_operations: u64;
+    total_selected_instructions: u64;
+    total_post_rewrite_instructions: u64;
+    total_encoded_instructions: u64;
+    total_allocated_frame_bytes: u64;
+    total_admitted_local_obligations: u64;
+    total_bound_total_obligations: u64;
+    target_op_body_count: u64;
+    fixed_frame_body_count: u64;
+    fact_transport_body_count: u64;
+}
+
+public data RetainedStageVerdictSummary [copy] {
+    available: bool8;
+    available_target_op: bool8;
+    available_fixed_frame: bool8;
+    available_fact_transport: bool8;
+    object_binding_ok: bool8;
+    object_binding_error: u8;
+    requested_mask: u8;
+    executed_mask: u8;
+    root_target_op_ok: bool8;
+    root_fixed_frame_ok: bool8;
+    root_fact_transport_ok: bool8;
+    target_op_result: ValidatorCheckResult;
+    fixed_frame_result: ValidatorCheckResult;
+    fact_transport_result: ValidatorCheckResult;
+}
+
+public machine empty_retained_stage_inputs(
+) -> RetainedStageInputs
+    reaches none
+{
+    RetainedStageInputs { .. }
+}
+
+public machine empty_verdict_summary(
+) -> RetainedStageVerdictSummary
+    reaches none
+{
+    RetainedStageVerdictSummary { .. }
+}
+
+public machine check_pass(
+    checked_bodies: u64
+) -> ValidatorCheckResult
+    reaches none
+{
+    ValidatorCheckResult {
+        ok: true,
+        applicable: true,
+        error_code: CHECK_OK,
+        failing_site: 0u64,
+        checked_bodies: checked_bodies
+    }
+}
+
+public machine check_fail(
+    error_code: u8,
+    failing_site: u64,
+    checked_bodies: u64
+) -> ValidatorCheckResult
+    reaches none
+{
+    ValidatorCheckResult {
+        ok: false,
+        applicable: true,
+        error_code: error_code,
+        failing_site: failing_site,
+        checked_bodies: checked_bodies
+    }
+}
+
+public machine check_inapplicable(
+) -> ValidatorCheckResult
+    reaches none
+{
+    ValidatorCheckResult {
+        ok: false,
+        applicable: false,
+        error_code: CHECK_INAPPLICABLE,
+        failing_site: 0u64,
+        checked_bodies: 0u64
+    }
+}
+
+// =========================================================================
+// BLAKE3 Digest and Order-Independent Multiset Accumulator (`LtHash`) Helpers
+// =========================================================================
+
+public machine digest_bytes(
+    data: @[u8]
+) -> [u8; 32]
+    reaches none
+{
+    |blake3|::hash_slice(data)
+}
+
+public machine digest_equal(
+    left: @[u8; 32],
+    right: @[u8; 32]
+) -> bool8
+    reaches none
+{
+    compare_bytes(left, right, 0u64)
+
+    machine compare_bytes(
+        left_digest: @[u8; 32],
+        right_digest: @[u8; 32],
+        byte_index: u64
+    ) -> bool8
+        requires byte_index <= 32u64
+        reaches none
+        terminates by 32u64 - byte_index
+    {
+        let outcome: bool8 = match byte_index == 32u64 {
+            true -> true,
+            false ->
+                match left_digest[byte_index] == right_digest[byte_index] {
+                    false -> false,
+                    true -> compare_bytes(left_digest, right_digest, byte_index + 1u64)
+                }
+        };
+        outcome
+    }
+}
+
+public machine digest_is_zero(
+    digest: @[u8; 32]
+) -> bool8
+    reaches none
+{
+    scan_zero(digest, 0u64)
+
+    machine scan_zero(
+        bytes: @[u8; 32],
+        byte_index: u64
+    ) -> bool8
+        requires byte_index <= 32u64
+        reaches none
+        terminates by 32u64 - byte_index
+    {
+        let outcome: bool8 = match byte_index == 32u64 {
+            true -> true,
+            false ->
+                match bytes[byte_index] == 0u8 {
+                    false -> false,
+                    true -> scan_zero(bytes, byte_index + 1u64)
+                }
+        };
+        outcome
+    }
+}
+
+machine load_u64_le_32(
+    bytes: @[u8; 32],
+    offset: u64
+) -> u64
+    requires offset <= 24u64
+    reaches none
+{
+    let b0: u64 = bytes[offset] as u64;
+    let b1: u64 = (bytes[offset + 1u64] as u64) << 8u64;
+    let b2: u64 = (bytes[offset + 2u64] as u64) << 16u64;
+    let b3: u64 = (bytes[offset + 3u64] as u64) << 24u64;
+    let b4: u64 = (bytes[offset + 4u64] as u64) << 32u64;
+    let b5: u64 = (bytes[offset + 5u64] as u64) << 40u64;
+    let b6: u64 = (bytes[offset + 6u64] as u64) << 48u64;
+    let b7: u64 = (bytes[offset + 7u64] as u64) << 56u64;
+    b0 | b1 | b2 | b3 | b4 | b5 | b6 | b7
+}
+
+machine store_u64_le_32(
+    bytes: @mutable [u8; 32],
+    offset: u64,
+    word: u64
+)
+    requires offset <= 24u64
+    reaches none
+{
+    bytes[offset] = (word & 255u64) as u8;
+    bytes[offset + 1u64] = ((word >> 8u64) & 255u64) as u8;
+    bytes[offset + 2u64] = ((word >> 16u64) & 255u64) as u8;
+    bytes[offset + 3u64] = ((word >> 24u64) & 255u64) as u8;
+    bytes[offset + 4u64] = ((word >> 32u64) & 255u64) as u8;
+    bytes[offset + 5u64] = ((word >> 40u64) & 255u64) as u8;
+    bytes[offset + 6u64] = ((word >> 48u64) & 255u64) as u8;
+    bytes[offset + 7u64] = ((word >> 56u64) & 255u64) as u8;
+}
+
+// 4-lane wrapping 64-bit additive multiset accumulator (LtHash over BLAKE3):
+// order-independent, duplicate-sensitive, and collision-resistant in O(1) space.
+machine add_multiset_digest(
+    accumulator: @[u8; 32],
+    element_digest: @[u8; 32]
+) -> [u8; 32]
+    reaches none
+{
+    mutable combined: [u8; 32];
+    store_u64_le_32(@mutable combined, 0u64, load_u64_le_32(accumulator, 0u64) +% load_u64_le_32(element_digest, 0u64));
+    store_u64_le_32(@mutable combined, 8u64, load_u64_le_32(accumulator, 8u64) +% load_u64_le_32(element_digest, 8u64));
+    store_u64_le_32(@mutable combined, 16u64, load_u64_le_32(accumulator, 16u64) +% load_u64_le_32(element_digest, 16u64));
+    store_u64_le_32(@mutable combined, 24u64, load_u64_le_32(accumulator, 24u64) +% load_u64_le_32(element_digest, 24u64));
+    combined
+}
+
+public machine multiset_digest_add_machine_id(
+    accumulator: [u8; 32],
+    machine_id: u64
+) -> [u8; 32]
+    reaches none
+{
+    mutable hasher: |blake3|::Hasher = |blake3|::init();
+    let domain: [u8; 32] = "omega.stage-validator.body-id.v1";
+    |blake3|::update_slice(@mutable hasher, @domain[..]);
+    |blake3|::update_u64_be(@mutable hasher, machine_id);
+    let element_digest: [u8; 32] = |blake3|::finalize(@hasher);
+    add_multiset_digest(@accumulator, @element_digest)
+}
+
+public machine multiset_digest_add_obligation(
+    accumulator: [u8; 32],
+    owner_machine_id: u32,
+    psi_operation_id: u32,
+    psi_obligation_id: u32
+) -> [u8; 32]
+    reaches none
+{
+    mutable hasher: |blake3|::Hasher = |blake3|::init();
+    let domain: [u8; 34] = "omega.stage-validator.fact-obl.v1\0";
+    |blake3|::update_slice(@mutable hasher, @domain[..]);
+    |blake3|::update_u64_be(@mutable hasher, owner_machine_id as u64);
+    |blake3|::update_u64_be(@mutable hasher, psi_operation_id as u64);
+    |blake3|::update_u64_be(@mutable hasher, psi_obligation_id as u64);
+    let element_digest: [u8; 32] = |blake3|::finalize(@hasher);
+    add_multiset_digest(@accumulator, @element_digest)
+}
+
+public machine compute_target_op_body_digest(
+    body: @RetainedTargetOperationBody
+) -> [u8; 32]
+    reaches none
+{
+    mutable hasher: |blake3|::Hasher = |blake3|::init();
+    let domain: [u8; 34] = "omega.stage-validator.target-op.v1";
+    |blake3|::update_slice(@mutable hasher, @domain[..]);
+    |blake3|::update_u64_be(@mutable hasher, body.machine_id);
+    |blake3|::update_u64_be(@mutable hasher, body.entry_block_id);
+    |blake3|::update_byte(@mutable hasher, body.target_arch);
+    |blake3|::update_byte(@mutable hasher, body.abi);
+    |blake3|::update_u64_be(@mutable hasher, body.parameter_count);
+    |blake3|::update_u64_be(@mutable hasher, body.abstract_block_count);
+    |blake3|::update_u64_be(@mutable hasher, body.selected_block_count);
+    |blake3|::update_u64_be(@mutable hasher, body.admitted_operation_count);
+    |blake3|::update_u64_be(@mutable hasher, body.abstract_operation_count);
+    |blake3|::update_u64_be(@mutable hasher, body.pre_rewrite_selected_instruction_count);
+    |blake3|::update_u64_be(@mutable hasher, body.selected_instruction_count);
+    |blake3|::update_u64_be(@mutable hasher, body.direct_call_count);
+    |blake3|::update_u64_be(@mutable hasher, body.external_call_count);
+    |blake3|::update_u64_be(@mutable hasher, body.memory_op_count);
+    |blake3|::update_u64_be(@mutable hasher, body.branch_terminator_count);
+    |blake3|::update_u64_be(@mutable hasher, body.jump_terminator_count);
+    |blake3|::update_u64_be(@mutable hasher, body.return_terminator_count);
+    |blake3|::update_u64_be(@mutable hasher, body.crash_terminator_count);
+    |blake3|::update_u64_be(@mutable hasher, body.encoded_instruction_count);
+    |blake3|::update_u64_be(@mutable hasher, body.code_byte_length);
+    |blake3|::finalize(@hasher)
+}
+
+// =========================================================================
+// Target Identity, Frame Geometry, and Container Binding Helpers
+// =========================================================================
+
+machine max_frame_bytes_for_retained_arch(
+    target_arch: u8
+) -> u64
+    reaches none
+{
+    transition {
+        target_arch == RETAINED_ARCH_X86_64 -> RETAINED_X86_FRAME_BYTES_LIMIT,
+        target_arch == RETAINED_ARCH_AARCH64 -> RETAINED_AARCH64_FRAME_BYTES_LIMIT,
+        _ -> 0u64
+    }
+}
+
+machine abi_matches_retained_arch(
+    target_arch: u8,
+    abi: u8
+) -> bool8
+    reaches none
+{
+    transition {
+        target_arch == RETAINED_ARCH_X86_64 -> abi == RETAINED_ABI_SYSV_AMD64 || abi == RETAINED_ABI_MICROSOFT_X64,
+        target_arch == RETAINED_ARCH_AARCH64 -> abi == RETAINED_ABI_AAPCS64 || abi == RETAINED_ABI_DARWIN_AAPCS64,
+        target_arch == RETAINED_ARCH_RISCV64 -> abi == RETAINED_ABI_RISCV_LP64D,
+        _ -> false
+    }
+}
+
+machine expected_obj_verify_machine(
+    object_format: u8,
+    target_arch: u8
+) -> u32
+    reaches none
+{
+    let outcome: u32 = match {
+        object_format == RETAINED_FORMAT_ELF64 && target_arch == RETAINED_ARCH_X86_64 -> |obj_verify|::ELF_MACHINE_X86_64 as u32,
+        object_format == RETAINED_FORMAT_ELF64 && target_arch == RETAINED_ARCH_AARCH64 -> |obj_verify|::ELF_MACHINE_AARCH64 as u32,
+        object_format == RETAINED_FORMAT_ELF64 && target_arch == RETAINED_ARCH_RISCV64 -> |obj_verify|::ELF_MACHINE_RISCV as u32,
+        object_format == RETAINED_FORMAT_PE64 && target_arch == RETAINED_ARCH_X86_64 -> |obj_verify|::PE_MACHINE_X86_64 as u32,
+        object_format == RETAINED_FORMAT_PE64 && target_arch == RETAINED_ARCH_AARCH64 -> |obj_verify|::PE_MACHINE_ARM64 as u32,
+        object_format == RETAINED_FORMAT_MACHO64 && target_arch == RETAINED_ARCH_X86_64 -> |obj_verify|::MACHO_CPU_X86_64,
+        object_format == RETAINED_FORMAT_MACHO64 && target_arch == RETAINED_ARCH_AARCH64 -> |obj_verify|::MACHO_CPU_ARM64,
+        _ -> 0u32
+    };
+    outcome
+}
+
+machine count_callee_saved_gpr_bits(
+    target_arch: u8,
+    mask: u32
+) -> u64
+    reaches none
+{
+    let register_limit: u64 = match {
+        target_arch == RETAINED_ARCH_X86_64 -> 16u64,
+        target_arch == RETAINED_ARCH_AARCH64 -> 30u64,
+        _ -> 0u64
+    };
+    count_loop(target_arch, mask, 0u64, register_limit, 0u64)
+
+    machine count_loop(
+        arch: u8,
+        gpr_mask: u32,
+        register_index: u64,
+        limit: u64,
+        accumulated: u64
+    ) -> u64
+        requires register_index <= limit && limit <= 30u64 && accumulated <= register_index
+        reaches none
+        terminates by limit - register_index
+    {
+        let outcome: u64 = match register_index == limit {
+            true -> accumulated,
+            false -> {
+                let is_stack_pointer: bool8 = arch == RETAINED_ARCH_X86_64 && register_index == 4u64;
+                let bit_mask: u32 = 1u32 << (register_index as u32);
+                let next_count: u64 = match !is_stack_pointer && (gpr_mask & bit_mask) != 0u32 {
+                    true -> accumulated + 1u64,
+                    false -> accumulated
+                };
+                count_loop(arch, gpr_mask, register_index + 1u64, limit, next_count)
+            }
+        };
+        outcome
+    }
+}
+
+machine callee_saved_gpr_mask_valid(
+    target_arch: u8,
+    mask: u32
+) -> bool8
+    reaches none
+{
+    transition {
+        // x86-64: bit 4 is RSP and bits 16..31 do not name GPRs.
+        target_arch == RETAINED_ARCH_X86_64 -> (mask & 0xffff0010u32) == 0u32,
+        // AArch64: bits 30 (LR) and 31 (SP/XZR) are handled separately.
+        target_arch == RETAINED_ARCH_AARCH64 -> (mask & 0xc0000000u32) == 0u32,
+        _ -> false
+    }
+}
+
+machine count_callee_saved_vec_bits(
+    target_arch: u8,
+    mask: u32
+) -> u64
+    reaches none
+{
+    let register_limit: u64 = match {
+        target_arch == RETAINED_ARCH_X86_64 -> 16u64,
+        target_arch == RETAINED_ARCH_AARCH64 -> 32u64,
+        _ -> 0u64
+    };
+    count_vec_loop(mask, 0u64, register_limit, 0u64)
+
+    machine count_vec_loop(
+        vec_mask: u32,
+        register_index: u64,
+        limit: u64,
+        accumulated: u64
+    ) -> u64
+        requires register_index <= limit && limit <= 32u64 && accumulated <= register_index
+        reaches none
+        terminates by limit - register_index
+    {
+        let outcome: u64 = match register_index == limit {
+            true -> accumulated,
+            false -> {
+                let bit_mask: u32 = 1u32 << (register_index as u32);
+                let next_count: u64 = match (vec_mask & bit_mask) != 0u32 {
+                    true -> accumulated + 1u64,
+                    false -> accumulated
+                };
+                count_vec_loop(vec_mask, register_index + 1u64, limit, next_count)
+            }
+        };
+        outcome
+    }
+}
+
+machine callee_saved_vec_mask_valid(
+    target_arch: u8,
+    mask: u32
+) -> bool8
+    reaches none
+{
+    transition {
+        target_arch == RETAINED_ARCH_X86_64 -> (mask & 0xffff0000u32) == 0u32,
+        target_arch == RETAINED_ARCH_AARCH64 -> true,
+        _ -> false
+    }
+}
+
+// Re-derives the exact emitted physical frame size from Stage 03 allocation
+// geometry, mirroring `hosted_blocks.omg::compute_function_frame_bytes`.
+public machine compute_expected_emitted_frame_bytes(
+    body: @RetainedFixedFrameBody
+) -> u64
+    reaches none
+{
+    let max_frame_bytes: u64 = max_frame_bytes_for_retained_arch(body.target_arch);
+    let overflow_sentinel: u64 = max_frame_bytes +| 8u64;
+    let max_slots: u64 = max_frame_bytes >> 3u64;
+    let outcome: u64 = match max_frame_bytes == 0u64 || body.spill_slot_count > max_slots {
+        true -> overflow_sentinel,
+        false -> {
+            let link_register_slots: u64 = match body.target_arch == RETAINED_ARCH_AARCH64 && body.has_calls {
+                true -> 1u64,
+                false -> 0u64
+            };
+            let saved_gpr_count: u64 = count_callee_saved_gpr_bits(body.target_arch, body.callee_saved_gpr_mask);
+            let saved_vec_count: u64 = count_callee_saved_vec_bits(body.target_arch, body.callee_saved_vec_mask);
+            let min_frame_bytes: u64 = match body.vec_spill_slot_count == 0u64 && saved_vec_count == 0u64 {
+                true -> {
+                    let min_slots: u64 = body.spill_slot_count +| link_register_slots +| saved_gpr_count;
+                    ((min_slots +| 1u64) >> 1u64) *| 16u64
+                },
+                false -> {
+                    let vec_spill_base: u64 = ((body.spill_slot_count +| 1u64) >> 1u64) *| 16u64;
+                    let vec_spill_bytes: u64 = body.vec_spill_slot_count *| 16u64;
+                    let vec_save_bytes: u64 = match body.target_arch == RETAINED_ARCH_X86_64 {
+                        true -> saved_vec_count *| 16u64,
+                        false -> saved_vec_count *| 8u64
+                    };
+                    let gpr_save_bytes: u64 = (link_register_slots +| saved_gpr_count) *| 8u64;
+                    let raw_min: u64 = vec_spill_base +| vec_spill_bytes +| vec_save_bytes +| gpr_save_bytes;
+                    ((raw_min +| 15u64) >> 4u64) *| 16u64
+                }
+            };
+            let aligned_frame: u64 = match body.allocated_frame_bytes >= min_frame_bytes {
+                true -> body.allocated_frame_bytes,
+                false -> min_frame_bytes
+            };
+            let needs_x86_call_alignment: bool8 = body.target_arch == RETAINED_ARCH_X86_64 && (!body.is_entry_function || !body.is_linux_x64_profile)
+                && body.has_calls;
+            match needs_x86_call_alignment {
+                true ->
+                    match aligned_frame > max_frame_bytes || (aligned_frame | 8u64) > max_frame_bytes {
+                        true -> overflow_sentinel,
+                        false -> aligned_frame | 8u64
+                    },
+                false ->
+                    match aligned_frame > max_frame_bytes {
+                        true -> overflow_sentinel,
+                        false -> aligned_frame
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+machine pipeline_mode_header_valid(
+    inputs: @RetainedStageInputs
+) -> bool8
+    reaches none
+{
+    let outcome: bool8 = match {
+        inputs.pipeline_mode == PIPELINE_MODE_HOSTED_NATIVE ->
+            (inputs.target_arch == RETAINED_ARCH_X86_64 || inputs.target_arch == RETAINED_ARCH_AARCH64) && abi_matches_retained_arch(
+                inputs.target_arch,
+                inputs.abi
+            ) && (inputs.object_format == RETAINED_FORMAT_ELF64 || inputs.object_format == RETAINED_FORMAT_PE64 || inputs.object_format == RETAINED_FORMAT_MACHO64)
+                && inputs.pcc_text_byte_length > 0u64 && inputs.pcc_text_byte_length <= inputs.text_byte_length,
+        inputs.pipeline_mode == PIPELINE_MODE_SCALAR_RISCV64 ->
+            inputs.target_arch == RETAINED_ARCH_RISCV64 && inputs.abi == RETAINED_ABI_RISCV_LP64D && inputs.object_format == RETAINED_FORMAT_ELF64
+                && inputs.text_byte_length >= RETAINED_RISCV64_START_WORDS * 4u64 && (inputs.text_byte_length & 3u64) == 0u64 && inputs.total_encoded_instructions == inputs.text_byte_length / 4u64,
+        _ -> false
+    };
+    outcome
+}
+
+// Verifies cryptographic and container binding between the emitted object
+// image bytes and the retained stage snapshot header BEFORE any validator runs.
+public machine verify_object_binding(
+    object_bytes: @[u8],
+    inputs: @RetainedStageInputs
+) -> u8
+    reaches none
+{
+    let outcome: u8 = match {
+        !inputs.retained -> CHECK_ERR_NOT_RETAINED,
+        inputs.pipeline_mode != PIPELINE_MODE_HOSTED_NATIVE && inputs.pipeline_mode != PIPELINE_MODE_SCALAR_RISCV64 -> CHECK_ERR_PIPELINE_MODE_INVALID,
+        !pipeline_mode_header_valid(inputs) -> CHECK_ERR_TARGET_IDENTITY_MISMATCH,
+        inputs.function_count == 0u64 || inputs.entry_machine_id == 0u64 -> CHECK_ERR_BODY_COUNT_MISMATCH,
+        inputs.image_byte_length == 0u64 || object_bytes.length != inputs.image_byte_length -> CHECK_ERR_OBJECT_LENGTH_MISMATCH,
+        digest_is_zero(@inputs.object_digest) || digest_is_zero(@inputs.text_digest) || digest_is_zero(@inputs.body_roster_digest) ->
+            CHECK_ERR_OBJECT_DIGEST_MISMATCH,
+        _ -> verify_container_and_digests(object_bytes, inputs)
+    };
+    outcome
+
+    machine verify_container_and_digests(
+        image_bytes: @[u8],
+        header: @RetainedStageInputs
+    ) -> u8
+        requires image_bytes.length == header.image_byte_length
+        reaches none
+    {
+        let observed_object_digest: [u8; 32] = digest_bytes(image_bytes);
+        let outcome: u8 = match !digest_equal(@observed_object_digest, @header.object_digest) {
+            true -> CHECK_ERR_OBJECT_DIGEST_MISMATCH,
+            false -> {
+                let container_check: |obj_verify|::ObjVerifyResult = |obj_verify|::verify_binary_image(image_bytes, image_bytes.length);
+                let expected_machine: u32 = expected_obj_verify_machine(header.object_format, header.target_arch);
+                match {
+                    !container_check.ok -> CHECK_ERR_OBJECT_CONTAINER_INVALID,
+                    expected_machine == 0u32 || container_check.format != header.object_format || container_check.machine_arch != expected_machine ->
+                        CHECK_ERR_OBJECT_ARCH_OR_FORMAT_MISMATCH,
+                    container_check.entry_addr != header.entry_address -> CHECK_ERR_OBJECT_ENTRY_MISMATCH,
+                    header.text_byte_length == 0u64 || header.text_file_offset > image_bytes.length || header.text_byte_length > image_bytes.length - header.text_file_offset ->
+                        CHECK_ERR_TEXT_SPAN_OUT_OF_BOUNDS,
+                    _ -> {
+                        let text_start: u64 = header.text_file_offset;
+                        let text_end: u64 = text_start + header.text_byte_length;
+                        let observed_text_digest: [u8; 32] = digest_bytes(@image_bytes[text_start..text_end]);
+                        match digest_equal(@observed_text_digest, @header.text_digest) {
+                            true -> CHECK_OK,
+                            false -> CHECK_ERR_TEXT_DIGEST_MISMATCH
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+// =========================================================================
+// Validator 1: `TargetOperationCorrespondence`
+// =========================================================================
+
+data TargetOpAccum [copy] {
+    total_admitted_ops: u64;
+    total_pre_rewrite_selected: u64;
+    total_post_rewrite_selected: u64;
+    total_encoded_instructions: u64;
+    total_code_bytes: u64;
+    roster_digest: [u8; 32];
+    saw_entry: bool8;
+    overflow: bool8;
+}
+
+public machine verify_retained_target_operations(
+    object_bytes: @[u8],
+    inputs: @RetainedStageInputs,
+    bodies: @[RetainedTargetOperationBody]
+) -> ValidatorCheckResult
+    reaches none
+{
+    let binding_err: u8 = verify_object_binding(object_bytes, inputs);
+    let outcome: ValidatorCheckResult = match {
+        binding_err != CHECK_OK -> check_fail(binding_err, 0u64, 0u64),
+        inputs.target_op_body_count != inputs.function_count || bodies.length != inputs.target_op_body_count ->
+            check_fail(CHECK_ERR_BODY_COUNT_MISMATCH, bodies.length, 0u64),
+        _ -> verify_bodies_step(inputs, bodies, 0u64, 0u64, TargetOpAccum { .. })
+    };
+    outcome
+
+    machine body_target_op_valid(
+        header: @RetainedStageInputs,
+        body: @RetainedTargetOperationBody
+    ) -> u8
+        reaches none
+    {
+        let terminator_sum_ok: bool8 = body.branch_terminator_count <= MAX_U64_VALUE - body.jump_terminator_count && body.branch_terminator_count + body.jump_terminator_count <= MAX_U64_VALUE - body.return_terminator_count
+            && body.branch_terminator_count + body.jump_terminator_count + body.return_terminator_count <= MAX_U64_VALUE - body.crash_terminator_count;
+        let terminator_total: u64 = match terminator_sum_ok {
+            true -> body.branch_terminator_count + body.jump_terminator_count + body.return_terminator_count + body.crash_terminator_count,
+            false -> MAX_U64_VALUE
+        };
+        let call_mem_sum_ok: bool8 = body.direct_call_count <= MAX_U64_VALUE - body.external_call_count && body.direct_call_count + body.external_call_count <= MAX_U64_VALUE - body.memory_op_count;
+        let call_mem_total: u64 = match call_mem_sum_ok {
+            true -> body.direct_call_count + body.external_call_count + body.memory_op_count,
+            false -> MAX_U64_VALUE
+        };
+        let code_align_ok: bool8 = match {
+            body.target_arch == RETAINED_ARCH_X86_64 -> body.code_byte_length > 0u64,
+            body.target_arch == RETAINED_ARCH_AARCH64 -> body.code_byte_length > 0u64 && (body.code_byte_length & 3u64) == 0u64,
+            body.target_arch == RETAINED_ARCH_RISCV64 ->
+                body.code_byte_length > 0u64 && (body.code_byte_length & 3u64) == 0u64 && body.encoded_instruction_count == body.code_byte_length / 4u64,
+            _ -> false
+        };
+        let mode_specific_ok: bool8 = match {
+            header.pipeline_mode == PIPELINE_MODE_HOSTED_NATIVE ->
+                body.abstract_block_count > 0u64 && body.selected_block_count > 0u64 && terminator_sum_ok && terminator_total == body.selected_block_count
+                    && body.selected_instruction_count <= body.pre_rewrite_selected_instruction_count && call_mem_sum_ok && call_mem_total <= body.selected_instruction_count
+                    && body.encoded_instruction_count > 0u64,
+            header.pipeline_mode == PIPELINE_MODE_SCALAR_RISCV64 ->
+                body.abstract_block_count > 0u64 && body.selected_block_count == body.abstract_block_count && terminator_sum_ok && terminator_total == body.abstract_block_count
+                    && body.external_call_count == 0u64 && body.selected_instruction_count == body.encoded_instruction_count && body.pre_rewrite_selected_instruction_count == body.encoded_instruction_count
+                    && body.encoded_instruction_count > 0u64,
+            _ -> false
+        };
+        let expected_digest: [u8; 32] = compute_target_op_body_digest(body);
+        let digest_ok: bool8 = digest_equal(@expected_digest, @body.body_summary_digest);
+        let outcome: u8 = match {
+            body.machine_id == 0u64 -> CHECK_ERR_BODY_ORDER_OR_DUPLICATE,
+            body.target_arch != header.target_arch || body.abi != header.abi -> CHECK_ERR_TARGET_IDENTITY_MISMATCH,
+            !code_align_ok || !mode_specific_ok -> CHECK_ERR_TARGET_OP_SUMMARY_INVALID,
+            _ ->
+                match digest_ok {
+                    true -> CHECK_OK,
+                    false -> CHECK_ERR_TARGET_OP_DIGEST_MISMATCH
+                }
+        };
+        outcome
+    }
+
+    machine verify_bodies_step(
+        header: @RetainedStageInputs,
+        rows: @[RetainedTargetOperationBody],
+        body_index: u64,
+        previous_machine_id: u64,
+        accumulated: TargetOpAccum
+    ) -> ValidatorCheckResult
+        requires body_index <= rows.length
+        reaches none
+        terminates by rows.length - body_index
+    {
+        let outcome: ValidatorCheckResult = match body_index == rows.length {
+            true -> finalize_target_op_totals(header, rows.length, accumulated),
+            false -> {
+                let body: @RetainedTargetOperationBody = @rows[body_index];
+                match body.machine_id <= previous_machine_id {
+                    true -> check_fail(CHECK_ERR_BODY_ORDER_OR_DUPLICATE, body.machine_id, body_index),
+                    false -> {
+                        let body_err: u8 = body_target_op_valid(header, body);
+                        match body_err != CHECK_OK {
+                            true -> check_fail(body_err, body.machine_id, body_index),
+                            false -> {
+                                let sum_ok: bool8 = !accumulated.overflow && body.admitted_operation_count <= MAX_U64_VALUE - accumulated.total_admitted_ops
+                                    && body.pre_rewrite_selected_instruction_count <= MAX_U64_VALUE - accumulated.total_pre_rewrite_selected && body.selected_instruction_count <= MAX_U64_VALUE - accumulated.total_post_rewrite_selected
+                                    && body.encoded_instruction_count <= MAX_U64_VALUE - accumulated.total_encoded_instructions && body.code_byte_length <= MAX_U64_VALUE - accumulated.total_code_bytes;
+                                let next_accum: TargetOpAccum = TargetOpAccum {
+                                    total_admitted_ops: accumulated.total_admitted_ops +| body.admitted_operation_count,
+                                    total_pre_rewrite_selected: accumulated.total_pre_rewrite_selected +| body.pre_rewrite_selected_instruction_count,
+                                    total_post_rewrite_selected: accumulated.total_post_rewrite_selected +| body.selected_instruction_count,
+                                    total_encoded_instructions: accumulated.total_encoded_instructions +| body.encoded_instruction_count,
+                                    total_code_bytes: accumulated.total_code_bytes +| body.code_byte_length,
+                                    roster_digest: multiset_digest_add_machine_id(accumulated.roster_digest, body.machine_id),
+                                    saw_entry: accumulated.saw_entry || body.machine_id == header.entry_machine_id,
+                                    overflow: !sum_ok
+                                };
+                                verify_bodies_step(header, rows, body_index + 1u64, body.machine_id, next_accum)
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine finalize_target_op_totals(
+        header: @RetainedStageInputs,
+        checked_count: u64,
+        accumulated: TargetOpAccum
+    ) -> ValidatorCheckResult
+        reaches none
+    {
+        let encoded_match: bool8 = match {
+            header.pipeline_mode == PIPELINE_MODE_HOSTED_NATIVE ->
+                accumulated.total_encoded_instructions == header.total_encoded_instructions && accumulated.total_code_bytes <= header.pcc_text_byte_length
+                    && header.pcc_text_byte_length <= header.text_byte_length && accumulated.total_post_rewrite_selected == header.total_post_rewrite_instructions,
+            header.pipeline_mode == PIPELINE_MODE_SCALAR_RISCV64 ->
+                accumulated.total_encoded_instructions <= MAX_U64_VALUE - RETAINED_RISCV64_START_WORDS && accumulated.total_encoded_instructions + RETAINED_RISCV64_START_WORDS == header.total_encoded_instructions
+                    && accumulated.total_code_bytes <= MAX_U64_VALUE - RETAINED_RISCV64_START_WORDS * 4u64 && accumulated.total_code_bytes + RETAINED_RISCV64_START_WORDS * 4u64 == header.text_byte_length
+                    && accumulated.total_post_rewrite_selected == accumulated.total_encoded_instructions,
+            _ -> false
+        };
+        let totals_match: bool8 = !accumulated.overflow && accumulated.total_admitted_ops == header.total_abstract_operations && accumulated.total_pre_rewrite_selected == header.total_selected_instructions
+            && encoded_match;
+        let outcome: ValidatorCheckResult = match {
+            !accumulated.saw_entry -> check_fail(CHECK_ERR_ENTRY_BODY_MISSING, header.entry_machine_id, checked_count),
+            !digest_equal(@accumulated.roster_digest, @header.body_roster_digest) -> check_fail(CHECK_ERR_BODY_ROSTER_DIGEST_MISMATCH, 0u64, checked_count),
+            !totals_match -> check_fail(CHECK_ERR_TARGET_OP_TOTALS_MISMATCH, accumulated.total_admitted_ops, checked_count),
+            _ -> check_pass(checked_count)
+        };
+        outcome
+    }
+}
+
+// =========================================================================
+// Validator 2: `FixedFrameCorrespondence`
+// =========================================================================
+
+data FixedFrameAccum [copy] {
+    previous_code_end: u64;
+    total_allocated_frame_bytes: u64;
+    total_encoded_instructions: u64;
+    roster_digest: [u8; 32];
+    saw_entry: bool8;
+    overflow: bool8;
+}
+
+public machine verify_retained_fixed_frames(
+    object_bytes: @[u8],
+    inputs: @RetainedStageInputs,
+    bodies: @[RetainedFixedFrameBody]
+) -> ValidatorCheckResult
+    reaches none
+{
+    let outcome: ValidatorCheckResult = match inputs.retained && inputs.pipeline_mode == PIPELINE_MODE_SCALAR_RISCV64 {
+        true -> check_inapplicable(),
+        false -> {
+            let binding_err: u8 = verify_object_binding(object_bytes, inputs);
+            let text_bounds_ok: bool8 = inputs.text_file_offset <= object_bytes.length && inputs.text_byte_length <= object_bytes.length - inputs.text_file_offset
+                && inputs.pcc_text_byte_length <= inputs.text_byte_length;
+            match {
+                binding_err != CHECK_OK -> check_fail(binding_err, 0u64, 0u64),
+                !text_bounds_ok -> check_fail(CHECK_ERR_TEXT_SPAN_OUT_OF_BOUNDS, 0u64, 0u64),
+                inputs.fixed_frame_body_count != inputs.function_count || bodies.length != inputs.fixed_frame_body_count ->
+                    check_fail(CHECK_ERR_BODY_COUNT_MISMATCH, bodies.length, 0u64),
+                _ -> verify_frame_step(object_bytes, inputs, bodies, 0u64, FixedFrameAccum { .. })
+            }
+        }
+    };
+    outcome
+
+    machine expected_codec_for_arch(
+        target_arch: u8
+    ) -> u8
+        reaches none
+    {
+        transition {
+            target_arch == RETAINED_ARCH_X86_64 -> RETAINED_CODEC_X86_64,
+            target_arch == RETAINED_ARCH_AARCH64 -> RETAINED_CODEC_AARCH64,
+            _ -> RETAINED_CODEC_NONE
+        }
+    }
+
+    machine expected_custody(
+        target_arch: u8,
+        has_calls: bool8
+    ) -> u8
+        reaches none
+    {
+        let outcome: u8 = match {
+            target_arch == RETAINED_ARCH_X86_64 -> RETAINED_CUSTODY_CALLER_STACK_SLOT,
+            target_arch == RETAINED_ARCH_AARCH64 ->
+                match has_calls {
+                    true -> RETAINED_CUSTODY_SAVED_LINK_SLOT,
+                    false -> RETAINED_CUSTODY_LIVE_LINK_REGISTER
+                },
+            _ -> 255u8
+        };
+        outcome
+    }
+
+    machine verify_single_frame_body(
+        image_bytes: @[u8],
+        header: @RetainedStageInputs,
+        body: @RetainedFixedFrameBody,
+        previous_code_end: u64
+    ) -> u8
+        requires header.text_file_offset <= image_bytes.length
+        requires header.text_byte_length <= image_bytes.length - header.text_file_offset
+        requires header.pcc_text_byte_length <= header.text_byte_length
+        reaches none
+    {
+        let max_frame_bytes: u64 = max_frame_bytes_for_retained_arch(body.target_arch);
+        let expected_emitted_frame: u64 = compute_expected_emitted_frame_bytes(body);
+        let observed_gpr_count: u64 = count_callee_saved_gpr_bits(body.target_arch, body.callee_saved_gpr_mask);
+        let observed_vec_count: u64 = count_callee_saved_vec_bits(body.target_arch, body.callee_saved_vec_mask);
+        let gpr_mask_ok: bool8 = callee_saved_gpr_mask_valid(body.target_arch, body.callee_saved_gpr_mask);
+        let vec_mask_ok: bool8 = callee_saved_vec_mask_valid(body.target_arch, body.callee_saved_vec_mask);
+        let extent_kind_ok: bool8 = body.local_stack_extent_kind == RETAINED_STACK_EXTENT_FINITE || body.local_stack_extent_kind == RETAINED_STACK_EXTENT_HOSTED_INSTRUCTION;
+        let code_align_ok: bool8 = match {
+            body.target_arch == RETAINED_ARCH_X86_64 -> body.code_byte_length > 0u64,
+            body.target_arch == RETAINED_ARCH_AARCH64 ->
+                body.code_byte_length > 0u64 && (body.code_offset & 3u64) == 0u64 && (body.code_byte_length & 3u64) == 0u64,
+            _ -> false
+        };
+        let code_span_ok: bool8 = code_align_ok && body.encoded_instruction_count > 0u64 && body.code_offset >= previous_code_end && body.code_offset <= header.pcc_text_byte_length
+            && body.code_byte_length <= header.pcc_text_byte_length - body.code_offset;
+        let file_offset: u64 = header.text_file_offset +| body.code_offset;
+        let file_span_ok: bool8 = code_span_ok && file_offset <= image_bytes.length && body.code_byte_length <= image_bytes.length - file_offset;
+        let outcome: u8 = match {
+            body.machine_id == 0u64 -> CHECK_ERR_BODY_ORDER_OR_DUPLICATE,
+            body.target_arch != header.target_arch || body.abi != header.abi -> CHECK_ERR_TARGET_IDENTITY_MISMATCH,
+            body.is_entry_function != (body.machine_id == header.entry_machine_id) -> CHECK_ERR_FIXED_FRAME_GEOMETRY_MISMATCH,
+            max_frame_bytes == 0u64 || (body.allocated_frame_bytes & 15u64) != 0u64 || body.allocated_frame_bytes > max_frame_bytes ->
+                CHECK_ERR_FIXED_FRAME_ALIGNMENT,
+            body.frame_protocol_codec != expected_codec_for_arch(body.target_arch) || body.return_custody_kind != expected_custody(body.target_arch, body.has_calls) ->
+                CHECK_ERR_FIXED_FRAME_CODEC_OR_CUSTODY,
+            !gpr_mask_ok || !vec_mask_ok || observed_gpr_count != body.callee_saved_gpr_count || observed_vec_count != body.callee_saved_vec_count ->
+                CHECK_ERR_FIXED_FRAME_CALLEE_SAVED_MISMATCH,
+            !extent_kind_ok || expected_emitted_frame > max_frame_bytes || body.emitted_frame_bytes != expected_emitted_frame ->
+                CHECK_ERR_FIXED_FRAME_GEOMETRY_MISMATCH,
+            !file_span_ok -> CHECK_ERR_FIXED_FRAME_CODE_SPAN_INVALID,
+            _ -> verify_code_slice_digest(image_bytes, file_offset, body.code_byte_length, @body.code_digest)
+        };
+        outcome
+    }
+
+    machine verify_code_slice_digest(
+        image_bytes: @[u8],
+        file_offset: u64,
+        byte_length: u64,
+        expected_digest: @[u8; 32]
+    ) -> u8
+        requires file_offset <= image_bytes.length && byte_length <= image_bytes.length - file_offset
+        reaches none
+    {
+        let observed_digest: [u8; 32] = digest_bytes(@image_bytes[file_offset..file_offset + byte_length]);
+        let digests_match: bool8 = digest_equal(@observed_digest, expected_digest);
+        transition digests_match {
+            true -> CHECK_OK,
+            false -> CHECK_ERR_FIXED_FRAME_CODE_DIGEST_MISMATCH
+        }
+    }
+
+    machine verify_frame_step(
+        image_bytes: @[u8],
+        header: @RetainedStageInputs,
+        rows: @[RetainedFixedFrameBody],
+        body_index: u64,
+        accumulated: FixedFrameAccum
+    ) -> ValidatorCheckResult
+        requires header.text_file_offset <= image_bytes.length
+        requires header.text_byte_length <= image_bytes.length - header.text_file_offset
+        requires header.pcc_text_byte_length <= header.text_byte_length
+        requires body_index <= rows.length
+        reaches none
+        terminates by rows.length - body_index
+    {
+        let outcome: ValidatorCheckResult = match body_index == rows.length {
+            true -> finalize_fixed_frame_totals(header, rows.length, accumulated),
+            false -> {
+                let body: @RetainedFixedFrameBody = @rows[body_index];
+                let body_err: u8 = verify_single_frame_body(image_bytes, header, body, accumulated.previous_code_end);
+                match body_err != CHECK_OK {
+                    true -> check_fail(body_err, body.machine_id, body_index),
+                    false -> {
+                        let sum_ok: bool8 = !accumulated.overflow && body.allocated_frame_bytes <= MAX_U64_VALUE - accumulated.total_allocated_frame_bytes
+                            && body.encoded_instruction_count <= MAX_U64_VALUE - accumulated.total_encoded_instructions;
+                        let next_accum: FixedFrameAccum = FixedFrameAccum {
+                            previous_code_end: body.code_offset +| body.code_byte_length,
+                            total_allocated_frame_bytes: accumulated.total_allocated_frame_bytes +| body.allocated_frame_bytes,
+                            total_encoded_instructions: accumulated.total_encoded_instructions +| body.encoded_instruction_count,
+                            roster_digest: multiset_digest_add_machine_id(accumulated.roster_digest, body.machine_id),
+                            saw_entry: accumulated.saw_entry || body.machine_id == header.entry_machine_id,
+                            overflow: !sum_ok
+                        };
+                        verify_frame_step(image_bytes, header, rows, body_index + 1u64, next_accum)
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine finalize_fixed_frame_totals(
+        header: @RetainedStageInputs,
+        checked_count: u64,
+        accumulated: FixedFrameAccum
+    ) -> ValidatorCheckResult
+        reaches none
+    {
+        let totals_ok: bool8 = !accumulated.overflow && accumulated.total_allocated_frame_bytes == header.total_allocated_frame_bytes && accumulated.total_encoded_instructions == header.total_encoded_instructions
+            && accumulated.previous_code_end <= header.pcc_text_byte_length;
+        let outcome: ValidatorCheckResult = match {
+            !accumulated.saw_entry -> check_fail(CHECK_ERR_ENTRY_BODY_MISSING, header.entry_machine_id, checked_count),
+            !digest_equal(@accumulated.roster_digest, @header.body_roster_digest) -> check_fail(CHECK_ERR_BODY_ROSTER_DIGEST_MISMATCH, 0u64, checked_count),
+            !totals_ok -> check_fail(CHECK_ERR_FIXED_FRAME_TOTALS_MISMATCH, accumulated.total_allocated_frame_bytes, checked_count),
+            _ -> check_pass(checked_count)
+        };
+        outcome
+    }
+}
+
+// =========================================================================
+// Validator 3: `FactTransportAccounting`
+// =========================================================================
+
+data FactTransportAccum [copy] {
+    total_admitted_local_obligations: u64;
+    total_bound_total_obligations: u64;
+    total_post_rewrite_instructions: u64;
+    roster_digest: [u8; 32];
+    saw_entry: bool8;
+    overflow: bool8;
+}
+
+public machine verify_retained_fact_transport(
+    object_bytes: @[u8],
+    inputs: @RetainedStageInputs,
+    bodies: @[RetainedFactTransportBody]
+) -> ValidatorCheckResult
+    reaches none
+{
+    let outcome: ValidatorCheckResult = match inputs.retained && inputs.pipeline_mode == PIPELINE_MODE_SCALAR_RISCV64 {
+        true -> check_inapplicable(),
+        false -> {
+            let binding_err: u8 = verify_object_binding(object_bytes, inputs);
+            match {
+                binding_err != CHECK_OK -> check_fail(binding_err, 0u64, 0u64),
+                inputs.fact_transport_body_count != inputs.function_count || bodies.length != inputs.fact_transport_body_count ->
+                    check_fail(CHECK_ERR_BODY_COUNT_MISMATCH, bodies.length, 0u64),
+                _ -> verify_fact_step(inputs, bodies, 0u64, 0u64, FactTransportAccum { .. })
+            }
+        }
+    };
+    outcome
+
+    machine obligation_digest_presence_ok(
+        count: u64,
+        digest: @[u8; 32]
+    ) -> bool8
+        reaches none
+    {
+        let is_zero: bool8 = digest_is_zero(digest);
+        transition count == 0u64 {
+            true -> is_zero,
+            false -> !is_zero
+        }
+    }
+
+    machine verify_single_fact_body(
+        body: @RetainedFactTransportBody
+    ) -> u8
+        reaches none
+    {
+        let structure_ok: bool8 = body.admitted_parameter_count == body.selected_parameter_count && body.selected_parameter_count == body.bound_parameter_count
+            && body.admitted_block_count > 0u64 && body.selected_block_count > 0u64 && body.selected_block_count == body.bound_block_count && body.selected_instruction_count == body.bound_instruction_count
+            && body.selected_call_count == body.bound_call_count && body.selected_return_count == body.bound_return_count && body.selected_branch_count == body.bound_branch_count
+            && body.selected_jump_count == body.bound_jump_count && body.selected_crash_count == body.bound_crash_count && body.selected_trapping_count == body.bound_trapping_count;
+        let dropped_or_unbacked: bool8 = body.unbacked_admitted_fact_count != 0u64 || body.unbacked_inlined_obligation_count != 0u64 || body.dropped_fact_count != 0u64
+            || body.substituted_fact_count != 0u64;
+        let counts_conserved: bool8 = body.admitted_local_obligation_count == body.selected_local_obligation_count && body.selected_local_obligation_count == body.bound_local_obligation_count
+            && body.selected_local_obligation_count <= MAX_U64_VALUE - body.selected_inlined_obligation_count && body.selected_local_obligation_count + body.selected_inlined_obligation_count == body.selected_total_obligation_count
+            && body.selected_total_obligation_count == body.bound_total_obligation_count;
+        let presence_ok: bool8 = obligation_digest_presence_ok(body.admitted_local_obligation_count, @body.admitted_local_obligation_digest) && obligation_digest_presence_ok(
+            body.selected_local_obligation_count,
+            @body.selected_local_obligation_digest
+        ) && obligation_digest_presence_ok(body.bound_local_obligation_count, @body.bound_local_obligation_digest) && obligation_digest_presence_ok(
+            body.selected_total_obligation_count,
+            @body.selected_total_obligation_digest
+        ) && obligation_digest_presence_ok(body.bound_total_obligation_count, @body.bound_total_obligation_digest);
+        let digests_conserved: bool8 = presence_ok && digest_equal(@body.admitted_local_obligation_digest, @body.selected_local_obligation_digest)
+            && digest_equal(@body.selected_local_obligation_digest, @body.bound_local_obligation_digest) && digest_equal(
+            @body.selected_total_obligation_digest,
+            @body.bound_total_obligation_digest
+        ) && (body.selected_inlined_obligation_count != 0u64 || digest_equal(@body.selected_local_obligation_digest, @body.selected_total_obligation_digest));
+        let outcome: u8 = match {
+            body.machine_id == 0u64 -> CHECK_ERR_BODY_ORDER_OR_DUPLICATE,
+            !structure_ok -> CHECK_ERR_FACT_TRANSPORT_STRUCTURE_MISMATCH,
+            dropped_or_unbacked -> CHECK_ERR_FACT_TRANSPORT_DROPPED_OR_UNBACKED,
+            !counts_conserved -> CHECK_ERR_FACT_TRANSPORT_STAGE_MISMATCH,
+            _ ->
+                match digests_conserved {
+                    true -> CHECK_OK,
+                    false -> CHECK_ERR_FACT_TRANSPORT_DIGEST_MISMATCH
+                }
+        };
+        outcome
+    }
+
+    machine verify_fact_step(
+        header: @RetainedStageInputs,
+        rows: @[RetainedFactTransportBody],
+        body_index: u64,
+        previous_machine_id: u64,
+        accumulated: FactTransportAccum
+    ) -> ValidatorCheckResult
+        requires body_index <= rows.length
+        reaches none
+        terminates by rows.length - body_index
+    {
+        let outcome: ValidatorCheckResult = match body_index == rows.length {
+            true -> finalize_fact_totals(header, rows.length, accumulated),
+            false -> {
+                let body: @RetainedFactTransportBody = @rows[body_index];
+                match body.machine_id <= previous_machine_id {
+                    true -> check_fail(CHECK_ERR_BODY_ORDER_OR_DUPLICATE, body.machine_id, body_index),
+                    false -> {
+                        let body_err: u8 = verify_single_fact_body(body);
+                        match body_err != CHECK_OK {
+                            true -> check_fail(body_err, body.machine_id, body_index),
+                            false -> {
+                                let sum_ok: bool8 = !accumulated.overflow && body.admitted_local_obligation_count <= MAX_U64_VALUE - accumulated.total_admitted_local_obligations
+                                    && body.bound_total_obligation_count <= MAX_U64_VALUE - accumulated.total_bound_total_obligations && body.bound_instruction_count <= MAX_U64_VALUE - accumulated.total_post_rewrite_instructions;
+                                let next_accum: FactTransportAccum = FactTransportAccum {
+                                    total_admitted_local_obligations: accumulated.total_admitted_local_obligations +| body.admitted_local_obligation_count,
+                                    total_bound_total_obligations: accumulated.total_bound_total_obligations +| body.bound_total_obligation_count,
+                                    total_post_rewrite_instructions: accumulated.total_post_rewrite_instructions +| body.bound_instruction_count,
+                                    roster_digest: multiset_digest_add_machine_id(accumulated.roster_digest, body.machine_id),
+                                    saw_entry: accumulated.saw_entry || body.machine_id == header.entry_machine_id,
+                                    overflow: !sum_ok
+                                };
+                                verify_fact_step(header, rows, body_index + 1u64, body.machine_id, next_accum)
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine finalize_fact_totals(
+        header: @RetainedStageInputs,
+        checked_count: u64,
+        accumulated: FactTransportAccum
+    ) -> ValidatorCheckResult
+        reaches none
+    {
+        let totals_ok: bool8 = !accumulated.overflow && accumulated.total_admitted_local_obligations == header.total_admitted_local_obligations
+            && accumulated.total_bound_total_obligations == header.total_bound_total_obligations && accumulated.total_post_rewrite_instructions == header.total_post_rewrite_instructions;
+        let outcome: ValidatorCheckResult = match {
+            !accumulated.saw_entry -> check_fail(CHECK_ERR_ENTRY_BODY_MISSING, header.entry_machine_id, checked_count),
+            !digest_equal(@accumulated.roster_digest, @header.body_roster_digest) -> check_fail(CHECK_ERR_BODY_ROSTER_DIGEST_MISMATCH, 0u64, checked_count),
+            !totals_ok -> check_fail(CHECK_ERR_FACT_TRANSPORT_TOTALS_MISMATCH, accumulated.total_admitted_local_obligations, checked_count),
+            _ -> check_pass(checked_count)
+        };
+        outcome
+    }
+}
+
+// =========================================================================
+// Unified Fail-Closed Evaluator
+// =========================================================================
+
+// Verifies object-digest binding FIRST and executes every requested applicable
+// validator bit in `request_mask`. Fails closed on unknown request bits,
+// missing/unretained snapshots, tampered object bytes, or any validator error.
+public machine evaluate_retained_stage_validators(
+    object_bytes: @[u8],
+    inputs: @RetainedStageInputs,
+    target_op_bodies: @[RetainedTargetOperationBody],
+    fixed_frame_bodies: @[RetainedFixedFrameBody],
+    fact_bodies: @[RetainedFactTransportBody],
+    request_mask: u8
+) -> RetainedStageVerdictSummary
+    reaches none
+{
+    let outcome: RetainedStageVerdictSummary = match {
+        request_mask == VALIDATOR_MASK_NONE -> empty_verdict_summary(),
+        (request_mask & VALIDATOR_MASK_UNKNOWN_BITS) != 0u8 ->
+            RetainedStageVerdictSummary {
+                available: false,
+                available_target_op: false,
+                available_fixed_frame: false,
+                available_fact_transport: false,
+                object_binding_ok: false,
+                object_binding_error: CHECK_ERR_UNKNOWN_REQUEST_BITS,
+                requested_mask: request_mask,
+                executed_mask: VALIDATOR_MASK_NONE,
+                root_target_op_ok: false,
+                root_fixed_frame_ok: false,
+                root_fact_transport_ok: false,
+                target_op_result: check_fail(CHECK_ERR_UNKNOWN_REQUEST_BITS, 0u64, 0u64),
+                fixed_frame_result: check_fail(CHECK_ERR_UNKNOWN_REQUEST_BITS, 0u64, 0u64),
+                fact_transport_result: check_fail(CHECK_ERR_UNKNOWN_REQUEST_BITS, 0u64, 0u64)
+            },
+        !inputs.retained ->
+            RetainedStageVerdictSummary {
+                available: false,
+                available_target_op: false,
+                available_fixed_frame: false,
+                available_fact_transport: false,
+                object_binding_ok: false,
+                object_binding_error: CHECK_ERR_NOT_RETAINED,
+                requested_mask: request_mask,
+                executed_mask: VALIDATOR_MASK_NONE,
+                root_target_op_ok: false,
+                root_fixed_frame_ok: false,
+                root_fact_transport_ok: false,
+                target_op_result: match (request_mask & VALIDATOR_BIT_TARGET_OPERATION) != 0u8 {
+                    true -> check_fail(CHECK_ERR_NOT_RETAINED, 0u64, 0u64),
+                    false -> ValidatorCheckResult { .. }
+                },
+                fixed_frame_result: match (request_mask & VALIDATOR_BIT_FIXED_FRAME) != 0u8 {
+                    true -> check_fail(CHECK_ERR_NOT_RETAINED, 0u64, 0u64),
+                    false -> ValidatorCheckResult { .. }
+                },
+                fact_transport_result: match (request_mask & VALIDATOR_BIT_FACT_TRANSPORT) != 0u8 {
+                    true -> check_fail(CHECK_ERR_NOT_RETAINED, 0u64, 0u64),
+                    false -> ValidatorCheckResult { .. }
+                }
+            },
+        _ -> evaluate_with_retained_inputs(object_bytes, inputs, target_op_bodies, fixed_frame_bodies, fact_bodies, request_mask)
+    };
+    outcome
+
+    machine evaluate_with_retained_inputs(
+        image_bytes: @[u8],
+        header: @RetainedStageInputs,
+        target_rows: @[RetainedTargetOperationBody],
+        frame_rows: @[RetainedFixedFrameBody],
+        fact_rows: @[RetainedFactTransportBody],
+        mask: u8
+    ) -> RetainedStageVerdictSummary
+        reaches none
+    {
+        let mode_known: bool8 = header.pipeline_mode == PIPELINE_MODE_HOSTED_NATIVE || header.pipeline_mode == PIPELINE_MODE_SCALAR_RISCV64;
+        let is_hosted: bool8 = header.pipeline_mode == PIPELINE_MODE_HOSTED_NATIVE;
+        let binding_err: u8 = verify_object_binding(image_bytes, header);
+        let binding_ok: bool8 = binding_err == CHECK_OK;
+        let want_target: bool8 = (mask & VALIDATOR_BIT_TARGET_OPERATION) != 0u8;
+        let want_frame: bool8 = (mask & VALIDATOR_BIT_FIXED_FRAME) != 0u8;
+        let want_fact: bool8 = (mask & VALIDATOR_BIT_FACT_TRANSPORT) != 0u8;
+        let target_res: ValidatorCheckResult = match want_target {
+            false -> ValidatorCheckResult { .. },
+            true ->
+                match binding_ok {
+                    false -> check_fail(binding_err, 0u64, 0u64),
+                    true -> verify_retained_target_operations(image_bytes, header, target_rows)
+                }
+        };
+        let frame_res: ValidatorCheckResult = match want_frame {
+            false -> ValidatorCheckResult { .. },
+            true ->
+                match header.pipeline_mode == PIPELINE_MODE_SCALAR_RISCV64 {
+                    true -> check_inapplicable(),
+                    false ->
+                        match binding_ok {
+                            false -> check_fail(binding_err, 0u64, 0u64),
+                            true -> verify_retained_fixed_frames(image_bytes, header, frame_rows)
+                        }
+                }
+        };
+        let fact_res: ValidatorCheckResult = match want_fact {
+            false -> ValidatorCheckResult { .. },
+            true ->
+                match header.pipeline_mode == PIPELINE_MODE_SCALAR_RISCV64 {
+                    true -> check_inapplicable(),
+                    false ->
+                        match binding_ok {
+                            false -> check_fail(binding_err, 0u64, 0u64),
+                            true -> verify_retained_fact_transport(image_bytes, header, fact_rows)
+                        }
+                }
+        };
+        let exec_target: u8 = match want_target && target_res.applicable {
+            true -> VALIDATOR_BIT_TARGET_OPERATION,
+            false -> 0u8
+        };
+        let exec_frame: u8 = match want_frame && frame_res.applicable {
+            true -> VALIDATOR_BIT_FIXED_FRAME,
+            false -> 0u8
+        };
+        let exec_fact: u8 = match want_fact && fact_res.applicable {
+            true -> VALIDATOR_BIT_FACT_TRANSPORT,
+            false -> 0u8
+        };
+        RetainedStageVerdictSummary {
+            available: mode_known,
+            available_target_op: mode_known,
+            available_fixed_frame: is_hosted,
+            available_fact_transport: is_hosted,
+            object_binding_ok: binding_ok,
+            object_binding_error: binding_err,
+            requested_mask: mask,
+            executed_mask: exec_target | exec_frame | exec_fact,
+            root_target_op_ok: binding_ok && target_res.applicable && target_res.ok,
+            root_fixed_frame_ok: binding_ok && frame_res.applicable && frame_res.ok,
+            root_fact_transport_ok: binding_ok && fact_res.applicable && fact_res.ok,
+            target_op_result: target_res,
+            fixed_frame_result: frame_res,
+            fact_transport_result: fact_res
+        }
+    }
+}

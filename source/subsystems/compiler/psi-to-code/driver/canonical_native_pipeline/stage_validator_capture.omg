@@ -1,0 +1,1840 @@
+// Zero-overhead optional stage-input retention and independent validator
+// evaluation for `canonical_native_pipeline` (both hosted x86-64/AArch64
+// streaming emission and static RISC-V RV64IMFD scalar lowering).
+//
+// When `retain_stage_inputs == false`, `RetainedStageCapture::Disabled` holds
+// zero buffers and executes zero BLAKE3 passes or per-function scans. When
+// requested, every retained record is populated directly from actual Stage 00,
+// Stage 01/02, Stage 03, and Stage 04 outputs and checked independently by
+// `{published_object_verification}/retained_stage_inputs.omg`.
+
+use {published_object_verification}/retained_stage_inputs.omg as retained;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+use {native_abstract_operations}/abstract_operation_program.omg as abstract_ir;
+use {native_selected_instructions}/selected_instruction_program.omg as selected_ir;
+use {bound_framed_machine}/bound_framed_machine_program.omg as bound_ir;
+use {native_machine_forms}/opcodes.omg as machine_forms;
+use {native_optimization_unit}/graph/proof_and_graph.omg as proof;
+use {native_stack_demand}/model/physical_stack.omg as physical;
+use {native_stage03_frame_protocol}/frame_protocol.omg as frame_proto;
+use {backend_target}/target_profile.omg as target_profile_mod;
+use {emit_native_pipeline}/emit_pipeline.omg as stage04_emit;
+
+public const VALIDATOR_BIT_TARGET_OPERATION: u8 = |retained|::VALIDATOR_BIT_TARGET_OPERATION;
+public const VALIDATOR_BIT_FIXED_FRAME: u8 = |retained|::VALIDATOR_BIT_FIXED_FRAME;
+public const VALIDATOR_BIT_FACT_TRANSPORT: u8 = |retained|::VALIDATOR_BIT_FACT_TRANSPORT;
+public const VALIDATOR_MASK_NONE: u8 = |retained|::VALIDATOR_MASK_NONE;
+public const VALIDATOR_MASK_ALL: u8 = |retained|::VALIDATOR_MASK_ALL;
+public const VALIDATOR_MASK_UNKNOWN_BITS: u8 = |retained|::VALIDATOR_MASK_UNKNOWN_BITS;
+
+public const CHECK_OK: u8 = |retained|::CHECK_OK;
+public const CHECK_INAPPLICABLE: u8 = |retained|::CHECK_INAPPLICABLE;
+public const CHECK_ERR_NOT_RETAINED: u8 = |retained|::CHECK_ERR_NOT_RETAINED;
+public const CHECK_ERR_UNKNOWN_REQUEST_BITS: u8 = |retained|::CHECK_ERR_UNKNOWN_REQUEST_BITS;
+public const CHECK_ERR_OBJECT_DIGEST_MISMATCH: u8 = |retained|::CHECK_ERR_OBJECT_DIGEST_MISMATCH;
+public const CHECK_ERR_TARGET_IDENTITY_MISMATCH: u8 = |retained|::CHECK_ERR_TARGET_IDENTITY_MISMATCH;
+public const CHECK_ERR_TARGET_OP_TOTALS_MISMATCH: u8 = |retained|::CHECK_ERR_TARGET_OP_TOTALS_MISMATCH;
+public const CHECK_ERR_TARGET_OP_DIGEST_MISMATCH: u8 = |retained|::CHECK_ERR_TARGET_OP_DIGEST_MISMATCH;
+public const CHECK_ERR_FIXED_FRAME_ALIGNMENT: u8 = |retained|::CHECK_ERR_FIXED_FRAME_ALIGNMENT;
+public const CHECK_ERR_FIXED_FRAME_GEOMETRY_MISMATCH: u8 = |retained|::CHECK_ERR_FIXED_FRAME_GEOMETRY_MISMATCH;
+public const CHECK_ERR_FIXED_FRAME_CODE_DIGEST_MISMATCH: u8 = |retained|::CHECK_ERR_FIXED_FRAME_CODE_DIGEST_MISMATCH;
+public const CHECK_ERR_FACT_TRANSPORT_DROPPED_OR_UNBACKED: u8 = |retained|::CHECK_ERR_FACT_TRANSPORT_DROPPED_OR_UNBACKED;
+public const CHECK_ERR_FACT_TRANSPORT_STAGE_MISMATCH: u8 = |retained|::CHECK_ERR_FACT_TRANSPORT_STAGE_MISMATCH;
+public const CHECK_ERR_FACT_TRANSPORT_DIGEST_MISMATCH: u8 = |retained|::CHECK_ERR_FACT_TRANSPORT_DIGEST_MISMATCH;
+
+public data RetainedStageInputs = |retained|::RetainedStageInputs;
+public data RetainedTargetOperationBody = |retained|::RetainedTargetOperationBody;
+public data RetainedFixedFrameBody = |retained|::RetainedFixedFrameBody;
+public data RetainedFactTransportBody = |retained|::RetainedFactTransportBody;
+public data RetainedStageVerdictSummary = |retained|::RetainedStageVerdictSummary;
+public data ValidatorCheckResult = |retained|::ValidatorCheckResult;
+
+public data StageValidatorCaptureConfig [copy] {
+    retain_stage_inputs: bool8;
+    validator_mask: u8;
+}
+
+public data StageValidatorVerdicts [copy] {
+    available: bool8;
+    available_target_op: bool8;
+    available_fixed_frame: bool8;
+    available_fact_transport: bool8;
+    object_binding_ok: bool8;
+    object_binding_error: u8;
+    requested_mask: u8;
+    executed_mask: u8;
+    root_target_op_ok: bool8;
+    root_fixed_frame_ok: bool8;
+    root_fact_transport_ok: bool8;
+    target_op_error_code: u8;
+    fixed_frame_error_code: u8;
+    fact_transport_error_code: u8;
+    checked_target_op_bodies: u64;
+    checked_fixed_frame_bodies: u64;
+    checked_fact_transport_bodies: u64;
+}
+
+public machine disabled_stage_validator_config(
+) -> StageValidatorCaptureConfig
+    reaches none
+{
+    StageValidatorCaptureConfig {
+        retain_stage_inputs: false,
+        validator_mask: VALIDATOR_MASK_NONE
+    }
+}
+
+public machine stage_validator_config(
+    retain_stage_inputs: bool8,
+    validator_mask: u8
+) -> StageValidatorCaptureConfig
+    reaches none
+{
+    StageValidatorCaptureConfig {
+        retain_stage_inputs: retain_stage_inputs,
+        validator_mask: validator_mask
+    }
+}
+
+public machine all_stage_validators_config(
+) -> StageValidatorCaptureConfig
+    reaches none
+{
+    StageValidatorCaptureConfig {
+        retain_stage_inputs: true,
+        validator_mask: VALIDATOR_MASK_ALL
+    }
+}
+
+public machine empty_stage_validator_verdicts(
+) -> StageValidatorVerdicts
+    reaches none
+{
+    StageValidatorVerdicts { .. }
+}
+
+public machine verdicts_from_summary(
+    summary: RetainedStageVerdictSummary
+) -> StageValidatorVerdicts
+    reaches none
+{
+    StageValidatorVerdicts {
+        available: summary.available,
+        available_target_op: summary.available_target_op,
+        available_fixed_frame: summary.available_fixed_frame,
+        available_fact_transport: summary.available_fact_transport,
+        object_binding_ok: summary.object_binding_ok,
+        object_binding_error: summary.object_binding_error,
+        requested_mask: summary.requested_mask,
+        executed_mask: summary.executed_mask,
+        root_target_op_ok: summary.root_target_op_ok,
+        root_fixed_frame_ok: summary.root_fixed_frame_ok,
+        root_fact_transport_ok: summary.root_fact_transport_ok,
+        target_op_error_code: summary.target_op_result.error_code,
+        fixed_frame_error_code: summary.fixed_frame_result.error_code,
+        fact_transport_error_code: summary.fact_transport_result.error_code,
+        checked_target_op_bodies: summary.target_op_result.checked_bodies,
+        checked_fixed_frame_bodies: summary.fixed_frame_result.checked_bodies,
+        checked_fact_transport_bodies: summary.fact_transport_result.checked_bodies
+    }
+}
+
+public machine evaluate_stage_validators_direct(
+    object_bytes: @[u8],
+    inputs: @RetainedStageInputs,
+    target_op_bodies: @[RetainedTargetOperationBody],
+    fixed_frame_bodies: @[RetainedFixedFrameBody],
+    fact_bodies: @[RetainedFactTransportBody],
+    request_mask: u8
+) -> RetainedStageVerdictSummary
+    reaches none
+{
+    |retained|::evaluate_retained_stage_validators(object_bytes, inputs, target_op_bodies, fixed_frame_bodies, fact_bodies, request_mask)
+}
+
+// Fail-closed verdicts when validators are requested without retaining stage inputs.
+public machine fail_closed_unretained_verdicts(
+    validator_mask: u8
+) -> StageValidatorVerdicts
+    reaches none
+{
+    let empty_image: [u8; 0] = [];
+    let empty_inputs: RetainedStageInputs = |retained|::empty_retained_stage_inputs();
+    let empty_targets: [RetainedTargetOperationBody; 0] = [];
+    let empty_frames: [RetainedFixedFrameBody; 0] = [];
+    let empty_facts: [RetainedFactTransportBody; 0] = [];
+    verdicts_from_summary(|retained|::evaluate_retained_stage_validators(
+        @empty_image[..],
+        @empty_inputs,
+        @empty_targets[..],
+        @empty_frames[..],
+        @empty_facts[..],
+        validator_mask
+    ))
+}
+
+public machine should_capture_stage_inputs(
+    config: StageValidatorCaptureConfig
+) -> bool8
+    reaches none
+{
+    config.retain_stage_inputs && config.validator_mask != VALIDATOR_MASK_NONE && (config.validator_mask & VALIDATOR_MASK_UNKNOWN_BITS) == 0u8
+}
+
+public data RetainedStageCapture [linear] {
+    active: bool8;
+    target_op_bodies: |dynamic_buffer|::DynamicBuffer<RetainedTargetOperationBody>;
+    fixed_frame_bodies: |dynamic_buffer|::DynamicBuffer<RetainedFixedFrameBody>;
+    fact_bodies: |dynamic_buffer|::DynamicBuffer<RetainedFactTransportBody>;
+    recorded_count: u64;
+    capacity: u64;
+    total_post_rewrite_instructions: u64;
+    total_admitted_local_obligations: u64;
+    total_bound_total_obligations: u64;
+    body_roster_digest: [u8; 32];
+    capture_overflow: bool8;
+}
+
+public data RetainedStageCaptureOutcome {
+    case Failed;
+    case Ready(capture: RetainedStageCapture);
+}
+
+public machine create_hosted_stage_capture(
+    config: StageValidatorCaptureConfig,
+    function_count: u64
+) -> RetainedStageCaptureOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let active: bool8 = should_capture_stage_inputs(config);
+    let alloc_count: u64 = match active {
+        true -> function_count,
+        false -> 0u64
+    };
+    let outcome: RetainedStageCaptureOutcome = match active && function_count == 0u64 {
+        true -> RetainedStageCaptureOutcome::Failed,
+        false ->
+            match |dynamic_buffer|::allocate_zeroed::<RetainedTargetOperationBody>(alloc_count) {
+                |dynamic_buffer|::CreateOutcome::Failed -> RetainedStageCaptureOutcome::Failed,
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as target_buf } ->
+                    match |dynamic_buffer|::allocate_zeroed::<RetainedFixedFrameBody>(alloc_count) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<RetainedTargetOperationBody>(move target_buf);
+                            RetainedStageCaptureOutcome::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as frame_buf } ->
+                            match |dynamic_buffer|::allocate_zeroed::<RetainedFactTransportBody>(alloc_count) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release::<RetainedFixedFrameBody>(move frame_buf);
+                                    |dynamic_buffer|::release::<RetainedTargetOperationBody>(move target_buf);
+                                    RetainedStageCaptureOutcome::Failed
+                                },
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as fact_buf } -> {
+                                    let zero_digest: [u8; 32];
+                                    RetainedStageCaptureOutcome::Ready {
+                                        capture: RetainedStageCapture {
+                                            active: active,
+                                            target_op_bodies: move target_buf,
+                                            fixed_frame_bodies: move frame_buf,
+                                            fact_bodies: move fact_buf,
+                                            recorded_count: 0u64,
+                                            capacity: alloc_count,
+                                            total_post_rewrite_instructions: 0u64,
+                                            total_admitted_local_obligations: 0u64,
+                                            total_bound_total_obligations: 0u64,
+                                            body_roster_digest: zero_digest,
+                                            capture_overflow: false
+                                        }
+                                    }
+                                }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+public machine release_stage_capture(
+    capture: RetainedStageCapture
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let RetainedStageCapture {
+        active as _,
+        target_op_bodies,
+        fixed_frame_bodies,
+        fact_bodies,
+        recorded_count as _,
+        capacity as _,
+        total_post_rewrite_instructions as _,
+        total_admitted_local_obligations as _,
+        total_bound_total_obligations as _,
+        body_roster_digest as _,
+        capture_overflow as _
+    } = move capture;
+    |dynamic_buffer|::release::<RetainedFactTransportBody>(move fact_bodies);
+    |dynamic_buffer|::release::<RetainedFixedFrameBody>(move fixed_frame_bodies);
+    |dynamic_buffer|::release::<RetainedTargetOperationBody>(move target_op_bodies);
+}
+
+// =========================================================================
+// Tag Translation Helpers (Canonical Pipeline -> `published-objects` Tags)
+// =========================================================================
+
+machine retained_arch_from_bound(
+    bound_arch: u8
+) -> u8
+    reaches none
+{
+    transition {
+        bound_arch == |bound_ir|::BOUND_ARCH_X86_64 -> |retained|::RETAINED_ARCH_X86_64,
+        bound_arch == |bound_ir|::BOUND_ARCH_AARCH64 -> |retained|::RETAINED_ARCH_AARCH64,
+        bound_arch == |bound_ir|::BOUND_ARCH_RISCV64 -> |retained|::RETAINED_ARCH_RISCV64,
+        _ -> |retained|::RETAINED_ARCH_UNKNOWN
+    }
+}
+
+machine retained_arch_from_target(
+    target_arch: u8
+) -> u8
+    reaches none
+{
+    transition {
+        target_arch == |target_profile_mod|::ARCH_X86_64 -> |retained|::RETAINED_ARCH_X86_64,
+        target_arch == |target_profile_mod|::ARCH_AARCH64 -> |retained|::RETAINED_ARCH_AARCH64,
+        target_arch == |target_profile_mod|::ARCH_RISCV64 -> |retained|::RETAINED_ARCH_RISCV64,
+        _ -> |retained|::RETAINED_ARCH_UNKNOWN
+    }
+}
+
+machine retained_format_from_object_format(
+    object_format: u8
+) -> u8
+    reaches none
+{
+    transition {
+        object_format == |target_profile_mod|::FMT_ELF -> |retained|::RETAINED_FORMAT_ELF64,
+        object_format == |target_profile_mod|::FMT_COFF -> |retained|::RETAINED_FORMAT_PE64,
+        object_format == |target_profile_mod|::FMT_MACHO -> |retained|::RETAINED_FORMAT_MACHO64,
+        _ -> |retained|::RETAINED_FORMAT_UNKNOWN
+    }
+}
+
+machine retained_abi_from_frame_abi(
+    abi: u8
+) -> u8
+    reaches none
+{
+    transition {
+        abi == |frame_proto|::ABI_SYSV_AMD64 -> |retained|::RETAINED_ABI_SYSV_AMD64,
+        abi == |frame_proto|::ABI_MICROSOFT_X64 -> |retained|::RETAINED_ABI_MICROSOFT_X64,
+        abi == |frame_proto|::ABI_AAPCS64 -> |retained|::RETAINED_ABI_AAPCS64,
+        abi == |frame_proto|::ABI_DARWIN_AAPCS64 -> |retained|::RETAINED_ABI_DARWIN_AAPCS64,
+        abi == |frame_proto|::ABI_RISCV_LP64D -> |retained|::RETAINED_ABI_RISCV_LP64D,
+        _ -> |retained|::RETAINED_ABI_UNKNOWN
+    }
+}
+
+machine retained_codec_from_frame_codec(
+    codec: u8
+) -> u8
+    reaches none
+{
+    transition {
+        codec == |frame_proto|::CODEC_X86_64 -> |retained|::RETAINED_CODEC_X86_64,
+        codec == |frame_proto|::CODEC_AARCH64 -> |retained|::RETAINED_CODEC_AARCH64,
+        codec == |frame_proto|::CODEC_RISCV64 -> |retained|::RETAINED_CODEC_RISCV64,
+        _ -> |retained|::RETAINED_CODEC_NONE
+    }
+}
+
+machine retained_custody_from_frame_custody(
+    custody: u8
+) -> u8
+    reaches none
+{
+    transition {
+        custody == |frame_proto|::CUSTODY_CALLER_STACK_SLOT -> |retained|::RETAINED_CUSTODY_CALLER_STACK_SLOT,
+        custody == |frame_proto|::CUSTODY_LIVE_LINK_REGISTER -> |retained|::RETAINED_CUSTODY_LIVE_LINK_REGISTER,
+        custody == |frame_proto|::CUSTODY_SAVED_LINK_SLOT -> |retained|::RETAINED_CUSTODY_SAVED_LINK_SLOT,
+        _ -> 255u8
+    }
+}
+
+machine clamp_provenance_u32(
+    value: u64
+) -> u32
+    reaches none
+{
+    transition value <= 4294967295u64 {
+        true -> value as u32,
+        false -> 0u32
+    }
+}
+
+machine is_selected_memory_opcode(
+    opcode: u8
+) -> bool8
+    reaches none
+{
+    opcode == |selected_ir|::SEL_OP_LOAD_MEM || opcode == |selected_ir|::SEL_OP_STORE_MEM || opcode == |selected_ir|::SEL_OP_COPY_BYTES || opcode == |selected_ir|::SEL_OP_ZERO_BYTES
+        || opcode == |selected_ir|::SEL_OP_CORE_RESIDENT_ZERO_BYTES || opcode == |selected_ir|::SEL_OP_CORE_RESIDENT_COPY_BYTES || opcode == |selected_ir|::SEL_OP_ATOMIC_LOAD
+        || opcode == |selected_ir|::SEL_OP_ATOMIC_STORE || opcode == |selected_ir|::SEL_OP_ATOMIC_RMW || opcode == |selected_ir|::SEL_OP_ATOMIC_SWAP
+        || opcode == |selected_ir|::SEL_OP_ATOMIC_CAS
+}
+
+// =========================================================================
+// Stage 00/01/02/03/04 Real Data Extraction (Hosted Streaming Path)
+// =========================================================================
+
+machine fact_table_contains_backed(
+    facts: @[|proof|::AcceptedObligationFactRecord],
+    fact_count: u64,
+    owner_machine: u64,
+    psi_operation: u64,
+    obligation: u64,
+    match_operation: bool8
+) -> bool8
+    requires fact_count <= facts.length
+    reaches none
+{
+    scan_facts(facts, fact_count, owner_machine, psi_operation, obligation, match_operation, 0u64)
+
+    machine scan_facts(
+        rows: @[|proof|::AcceptedObligationFactRecord],
+        limit: u64,
+        owner: u64,
+        op_id: u64,
+        obl: u64,
+        check_op: bool8,
+        index: u64
+    ) -> bool8
+        requires limit <= rows.length && index <= limit
+        reaches none
+        terminates by limit - index
+    {
+        let outcome: bool8 = match index == limit {
+            true -> false,
+            false -> {
+                let row: @|proof|::AcceptedObligationFactRecord = @rows[index];
+                let owner_match: bool8 = row.
+
+                machine == owner && row.obligation == obl &&(
+                    !check_op || row.owner_id == op_id
+                );
+
+                let backed: bool8 = owner_match && !|retained|::digest_is_zero(@row.identity);
+                match backed {
+                    true -> true,
+                    false -> scan_facts(rows, limit, owner, op_id, obl, check_op, index + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+}
+
+data Stage00ScanSummary [copy] {
+    live_operation_count: u64;
+    local_obligation_count: u64;
+    unbacked_fact_count: u64;
+    local_obligation_digest: [u8; 32];
+}
+
+machine scan_stage00_slot0(
+    enclosing_machine_id: u64,
+    blocks: @[|abstract_ir|::AbstractBlockEntry],
+    operations: @[|abstract_ir|::AbstractOperationEntry],
+    facts: @[|proof|::AcceptedObligationFactRecord],
+    fact_count: u64,
+    blocks_start: u64,
+    blocks_end: u64
+) -> Stage00ScanSummary
+    requires blocks_start <= blocks_end && blocks_end <=
+    blocks.length
+    requires fact_count <= facts.length
+    reaches none
+{
+    scan_blocks(enclosing_machine_id, blocks, operations, facts, fact_count, blocks_start, blocks_end, Stage00ScanSummary { .. })
+
+    machine scan_ops(
+        enclosing_machine: u64,
+        ops: @[|abstract_ir|::AbstractOperationEntry],
+        fact_rows: @[|proof|::AcceptedObligationFactRecord],
+        fact_limit: u64,
+        cursor: u64,
+        end_cursor: u64,
+        acc: Stage00ScanSummary
+    ) -> Stage00ScanSummary
+        requires cursor <= end_cursor && end_cursor <= ops.length
+        requires fact_limit <= fact_rows.length
+        reaches none
+        terminates by end_cursor - cursor
+    {
+        let outcome: Stage00ScanSummary = match cursor == end_cursor {
+            true -> acc,
+            false -> {
+                let op: @|abstract_ir|::AbstractOperationEntry = @ops[cursor];
+                let next_acc: Stage00ScanSummary = match op.obligation == 0u64 {
+                    true ->
+                        Stage00ScanSummary {
+                            live_operation_count: acc.live_operation_count +| 1u64,
+                            local_obligation_count: acc.local_obligation_count,
+                            unbacked_fact_count: acc.unbacked_fact_count,
+                            local_obligation_digest: acc.local_obligation_digest
+                        },
+                    false -> {
+                        let owner_u64: u64 = match op.psi_machine != 0u64 {
+                            true -> op.psi_machine,
+                            false -> enclosing_machine
+                        };
+                        let is_local: bool8 = owner_u64 == enclosing_machine;
+                        let owner_u32: u32 = clamp_provenance_u32(owner_u64);
+                        let op_u32: u32 = match is_local {
+                            true -> clamp_provenance_u32(op.psi_operation),
+                            false -> 0u32
+                        };
+                        let obl_u32: u32 = clamp_provenance_u32(op.obligation);
+                        let backed: bool8 = fact_table_contains_backed(fact_rows, fact_limit, owner_u64, op.psi_operation, op.obligation, true);
+                        let unbacked_inc: u64 = match backed {
+                            true -> 0u64,
+                            false -> 1u64
+                        };
+                        let next_digest: [u8; 32] = match obl_u32 != 0u32 {
+                            true -> |retained|::multiset_digest_add_obligation(acc.local_obligation_digest, owner_u32, op_u32, obl_u32),
+                            false -> acc.local_obligation_digest
+                        };
+                        let next_obl_count: u64 = match obl_u32 != 0u32 {
+                            true -> acc.local_obligation_count +| 1u64,
+                            false -> acc.local_obligation_count
+                        };
+                        Stage00ScanSummary {
+                            live_operation_count: acc.live_operation_count +| 1u64,
+                            local_obligation_count: next_obl_count,
+                            unbacked_fact_count: acc.unbacked_fact_count +| unbacked_inc,
+                            local_obligation_digest: next_digest
+                        }
+                    }
+                };
+                scan_ops(enclosing_machine, ops, fact_rows, fact_limit, cursor + 1u64, end_cursor, next_acc)
+            }
+        };
+        outcome
+    }
+
+    machine scan_blocks(
+        enclosing_machine: u64,
+        blks: @[|abstract_ir|::AbstractBlockEntry],
+        ops: @[|abstract_ir|::AbstractOperationEntry],
+        fact_rows: @[|proof|::AcceptedObligationFactRecord],
+        fact_limit: u64,
+        block_cursor: u64,
+        block_end: u64,
+        acc: Stage00ScanSummary
+    ) -> Stage00ScanSummary
+        requires block_cursor <= block_end && block_end <= blks.length
+        requires fact_limit <= fact_rows.length
+        reaches none
+        terminates by block_end - block_cursor
+    {
+        let outcome: Stage00ScanSummary = match block_cursor == block_end {
+            true -> acc,
+            false -> {
+                let blk: @|abstract_ir|::AbstractBlockEntry = @blks[block_cursor];
+                let op_start: u64 = blk.operations_start as u64;
+                let op_len: u64 = blk.operations_len as u64;
+                let after_ops: Stage00ScanSummary = match op_start <= ops.length && op_len <= ops.length - op_start {
+                    true -> scan_ops(enclosing_machine, ops, fact_rows, fact_limit, op_start, op_start + op_len, acc),
+                    false -> acc
+                };
+                scan_blocks(enclosing_machine, blks, ops, fact_rows, fact_limit, block_cursor + 1u64, block_end, after_ops)
+            }
+        };
+        outcome
+    }
+}
+
+data Stage02ScanSummary [copy] {
+    instruction_count: u64;
+    direct_call_count: u64;
+    external_call_count: u64;
+    memory_op_count: u64;
+    branch_terminator_count: u64;
+    jump_terminator_count: u64;
+    return_terminator_count: u64;
+    crash_terminator_count: u64;
+    trapping_count: u64;
+    local_obligation_count: u64;
+    inlined_obligation_count: u64;
+    total_obligation_count: u64;
+    unbacked_inlined_count: u64;
+    local_obligation_digest: [u8; 32];
+    total_obligation_digest: [u8; 32];
+}
+
+machine scan_stage02_selected(
+    enclosing_machine_u32: u32,
+    si_blocks: @[|selected_ir|::SelectedBlockEntry],
+    si_instructions: @[|selected_ir|::SelectedInstructionEntry],
+    si_terminators: @[|selected_ir|::SelectedTerminatorEntry],
+    facts: @[|proof|::AcceptedObligationFactRecord],
+    fact_count: u64,
+    blocks_start: u64,
+    blocks_end: u64
+) -> Stage02ScanSummary
+    requires blocks_start <= blocks_end && blocks_end <= si_blocks.length && blocks_end <= si_terminators.length
+    requires fact_count <= facts.length
+    reaches none
+{
+    scan_blocks(enclosing_machine_u32, si_blocks, si_instructions, si_terminators, facts, fact_count, blocks_start, blocks_end, Stage02ScanSummary { .. })
+
+    machine scan_insts(
+        enclosing_u32: u32,
+        insts: @[|selected_ir|::SelectedInstructionEntry],
+        fact_rows: @[|proof|::AcceptedObligationFactRecord],
+        fact_limit: u64,
+        cursor: u64,
+        end_cursor: u64,
+        acc: Stage02ScanSummary
+    ) -> Stage02ScanSummary
+        requires cursor <= end_cursor && end_cursor <= insts.length
+        requires fact_limit <= fact_rows.length
+        reaches none
+        terminates by end_cursor - cursor
+    {
+        let outcome: Stage02ScanSummary = match cursor == end_cursor {
+            true -> acc,
+            false -> {
+                let inst: @|selected_ir|::SelectedInstructionEntry = @insts[cursor];
+                let direct_inc: u64 = match inst.opcode == |selected_ir|::SEL_OP_CALL_DIRECT {
+                    true -> 1u64,
+                    false -> 0u64
+                };
+                let ext_inc: u64 = match inst.opcode == |selected_ir|::SEL_OP_CALL_EXTERNAL {
+                    true -> 1u64,
+                    false -> 0u64
+                };
+                let mem_inc: u64 = match is_selected_memory_opcode(inst.opcode) {
+                    true -> 1u64,
+                    false -> 0u64
+                };
+                let trap_inc: u64 = match inst.trapping_index != 0u16 {
+                    true -> 1u64,
+                    false -> 0u64
+                };
+                let has_obl: bool8 = inst.psi_obligation != 0u32;
+                let is_local_obl: bool8 = has_obl && inst.psi_owner_machine == enclosing_u32;
+                let is_inlined_obl: bool8 = has_obl && inst.psi_owner_machine != enclosing_u32;
+                let inlined_backed: bool8 = match is_inlined_obl {
+                    false -> true,
+                    true ->
+                        fact_table_contains_backed(
+                            fact_rows,
+                            fact_limit,
+                            inst.psi_owner_machine as u64,
+                            inst.psi_operation as u64,
+                            inst.psi_obligation as u64,
+                            false
+                        )
+                };
+                let next_local_digest: [u8; 32] = match is_local_obl {
+                    true ->
+                        |retained|::multiset_digest_add_obligation(acc.local_obligation_digest, inst.psi_owner_machine, inst.psi_operation, inst.psi_obligation),
+                    false -> acc.local_obligation_digest
+                };
+                let next_total_digest: [u8; 32] = match has_obl {
+                    true ->
+                        |retained|::multiset_digest_add_obligation(acc.total_obligation_digest, inst.psi_owner_machine, inst.psi_operation, inst.psi_obligation),
+                    false -> acc.total_obligation_digest
+                };
+                let next_acc: Stage02ScanSummary = Stage02ScanSummary {
+                    instruction_count: acc.instruction_count +| 1u64,
+                    direct_call_count: acc.direct_call_count +| direct_inc,
+                    external_call_count: acc.external_call_count +| ext_inc,
+                    memory_op_count: acc.memory_op_count +| mem_inc,
+                    branch_terminator_count: acc.branch_terminator_count,
+                    jump_terminator_count: acc.jump_terminator_count,
+                    return_terminator_count: acc.return_terminator_count,
+                    crash_terminator_count: acc.crash_terminator_count,
+                    trapping_count: acc.trapping_count +| trap_inc,
+                    local_obligation_count: acc.local_obligation_count +| (
+                        match is_local_obl {
+                            true -> 1u64,
+                            false -> 0u64
+                        }
+                    ),
+                    inlined_obligation_count: acc.inlined_obligation_count +| (
+                        match is_inlined_obl && inlined_backed {
+                            true -> 1u64,
+                            false -> 0u64
+                        }
+                    ),
+                    total_obligation_count: acc.total_obligation_count +| (
+                        match has_obl {
+                            true -> 1u64,
+                            false -> 0u64
+                        }
+                    ),
+                    unbacked_inlined_count: acc.unbacked_inlined_count +| (
+                        match is_inlined_obl && !inlined_backed {
+                            true -> 1u64,
+                            false -> 0u64
+                        }
+                    ),
+                    local_obligation_digest: next_local_digest,
+                    total_obligation_digest: next_total_digest
+                };
+                scan_insts(enclosing_u32, insts, fact_rows, fact_limit, cursor + 1u64, end_cursor, next_acc)
+            }
+        };
+        outcome
+    }
+
+    machine scan_blocks(
+        enclosing_u32: u32,
+        blks: @[|selected_ir|::SelectedBlockEntry],
+        insts: @[|selected_ir|::SelectedInstructionEntry],
+        terms: @[|selected_ir|::SelectedTerminatorEntry],
+        fact_rows: @[|proof|::AcceptedObligationFactRecord],
+        fact_limit: u64,
+        block_cursor: u64,
+        block_end: u64,
+        acc: Stage02ScanSummary
+    ) -> Stage02ScanSummary
+        requires block_cursor <= block_end && block_end <= blks.length && block_end <= terms.length
+        requires fact_limit <= fact_rows.length
+        reaches none
+        terminates by block_end - block_cursor
+    {
+        let outcome: Stage02ScanSummary = match block_cursor == block_end {
+            true -> acc,
+            false -> {
+                let blk: @|selected_ir|::SelectedBlockEntry = @blks[block_cursor];
+                let inst_start: u64 = blk.instructions_start;
+                let inst_len: u64 = blk.instructions_len;
+                let after_insts: Stage02ScanSummary = match inst_start <= insts.length && inst_len <= insts.length - inst_start {
+                    true -> scan_insts(enclosing_u32, insts, fact_rows, fact_limit, inst_start, inst_start + inst_len, acc),
+                    false -> acc
+                };
+                let term_kind: u8 = terms[block_cursor].terminator_kind;
+                let is_ret: bool8 = term_kind == |selected_ir|::SEL_TERM_RETURN_VALUE || term_kind == |selected_ir|::SEL_TERM_RETURN_UNIT;
+                let is_jump: bool8 = term_kind == |selected_ir|::SEL_TERM_JUMP;
+                let is_branch: bool8 = term_kind == |selected_ir|::SEL_TERM_COND_BRANCH || term_kind == |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH
+                    || term_kind == |selected_ir|::SEL_TERM_TEST_BIT_BRANCH;
+                let is_crash: bool8 = term_kind == |selected_ir|::SEL_TERM_CRASH;
+                let with_term: Stage02ScanSummary = Stage02ScanSummary {
+                    instruction_count: after_insts.instruction_count,
+                    direct_call_count: after_insts.direct_call_count,
+                    external_call_count: after_insts.external_call_count,
+                    memory_op_count: after_insts.memory_op_count,
+                    branch_terminator_count: after_insts.branch_terminator_count +| (
+                        match is_branch {
+                            true -> 1u64,
+                            false -> 0u64
+                        }
+                    ),
+                    jump_terminator_count: after_insts.jump_terminator_count +| (
+                        match is_jump {
+                            true -> 1u64,
+                            false -> 0u64
+                        }
+                    ),
+                    return_terminator_count: after_insts.return_terminator_count +| (
+                        match is_ret {
+                            true -> 1u64,
+                            false -> 0u64
+                        }
+                    ),
+                    crash_terminator_count: after_insts.crash_terminator_count +| (
+                        match is_crash {
+                            true -> 1u64,
+                            false -> 0u64
+                        }
+                    ),
+                    trapping_count: after_insts.trapping_count,
+                    local_obligation_count: after_insts.local_obligation_count,
+                    inlined_obligation_count: after_insts.inlined_obligation_count,
+                    total_obligation_count: after_insts.total_obligation_count,
+                    unbacked_inlined_count: after_insts.unbacked_inlined_count,
+                    local_obligation_digest: after_insts.local_obligation_digest,
+                    total_obligation_digest: after_insts.total_obligation_digest
+                };
+                scan_blocks(enclosing_u32, blks, insts, terms, fact_rows, fact_limit, block_cursor + 1u64, block_end, with_term)
+            }
+        };
+        outcome
+    }
+}
+
+data Stage03ScanSummary [copy] {
+    instruction_count: u64;
+    call_count: u64;
+    return_count: u64;
+    branch_count: u64;
+    jump_count: u64;
+    crash_count: u64;
+    trapping_count: u64;
+    local_obligation_count: u64;
+    total_obligation_count: u64;
+    local_obligation_digest: [u8; 32];
+    total_obligation_digest: [u8; 32];
+}
+
+machine scan_stage03_bound(
+    enclosing_machine_u32: u32,
+    bf_blocks: @[|bound_ir|::BoundBlockEntry],
+    bf_instructions: @[|bound_ir|::BoundInstructionEntry],
+    bf_terminators: @[|bound_ir|::BoundTerminatorEntry],
+    blocks_start: u64,
+    blocks_end: u64
+) -> Stage03ScanSummary
+    requires blocks_start <= blocks_end && blocks_end <= bf_blocks.length && blocks_end <= bf_terminators.length
+    reaches none
+{
+    scan_blocks(enclosing_machine_u32, bf_blocks, bf_instructions, bf_terminators, blocks_start, blocks_end, Stage03ScanSummary { .. })
+
+    machine scan_insts(
+        enclosing_u32: u32,
+        insts: @[|bound_ir|::BoundInstructionEntry],
+        cursor: u64,
+        end_cursor: u64,
+        acc: Stage03ScanSummary
+    ) -> Stage03ScanSummary
+        requires cursor <= end_cursor && end_cursor <= insts.length
+        reaches none
+        terminates by end_cursor - cursor
+    {
+        let outcome: Stage03ScanSummary = match cursor == end_cursor {
+            true -> acc,
+            false -> {
+                let inst: @|bound_ir|::BoundInstructionEntry = @insts[cursor];
+                let is_call: bool8 = inst.opcode == |machine_forms|::OP_CALL_DIRECT || inst.opcode == |machine_forms|::OP_CALL_EXTERNAL;
+                let has_trap: bool8 = inst.trapping_index != 0u16;
+                let has_obl: bool8 = inst.psi_obligation != 0u32;
+                let is_local_obl: bool8 = has_obl && inst.psi_owner_machine == enclosing_u32;
+                let next_local_digest: [u8; 32] = match is_local_obl {
+                    true ->
+                        |retained|::multiset_digest_add_obligation(acc.local_obligation_digest, inst.psi_owner_machine, inst.psi_operation, inst.psi_obligation),
+                    false -> acc.local_obligation_digest
+                };
+                let next_total_digest: [u8; 32] = match has_obl {
+                    true ->
+                        |retained|::multiset_digest_add_obligation(acc.total_obligation_digest, inst.psi_owner_machine, inst.psi_operation, inst.psi_obligation),
+                    false -> acc.total_obligation_digest
+                };
+                let next_acc: Stage03ScanSummary = Stage03ScanSummary {
+                    instruction_count: acc.instruction_count +| 1u64,
+                    call_count: acc.call_count +| (
+                        match is_call {
+                            true -> 1u64,
+                            false -> 0u64
+                        }
+                    ),
+                    return_count: acc.return_count,
+                    branch_count: acc.branch_count,
+                    jump_count: acc.jump_count,
+                    crash_count: acc.crash_count,
+                    trapping_count: acc.trapping_count +| (
+                        match has_trap {
+                            true -> 1u64,
+                            false -> 0u64
+                        }
+                    ),
+                    local_obligation_count: acc.local_obligation_count +| (
+                        match is_local_obl {
+                            true -> 1u64,
+                            false -> 0u64
+                        }
+                    ),
+                    total_obligation_count: acc.total_obligation_count +| (
+                        match has_obl {
+                            true -> 1u64,
+                            false -> 0u64
+                        }
+                    ),
+                    local_obligation_digest: next_local_digest,
+                    total_obligation_digest: next_total_digest
+                };
+                scan_insts(enclosing_u32, insts, cursor + 1u64, end_cursor, next_acc)
+            }
+        };
+        outcome
+    }
+
+    machine scan_blocks(
+        enclosing_u32: u32,
+        blks: @[|bound_ir|::BoundBlockEntry],
+        insts: @[|bound_ir|::BoundInstructionEntry],
+        terms: @[|bound_ir|::BoundTerminatorEntry],
+        block_cursor: u64,
+        block_end: u64,
+        acc: Stage03ScanSummary
+    ) -> Stage03ScanSummary
+        requires block_cursor <= block_end && block_end <= blks.length && block_end <= terms.length
+        reaches none
+        terminates by block_end - block_cursor
+    {
+        let outcome: Stage03ScanSummary = match block_cursor == block_end {
+            true -> acc,
+            false -> {
+                let blk: @|bound_ir|::BoundBlockEntry = @blks[block_cursor];
+                let inst_start: u64 = blk.instructions_start;
+                let inst_len: u64 = blk.instructions_len;
+                let after_insts: Stage03ScanSummary = match inst_start <= insts.length && inst_len <= insts.length - inst_start {
+                    true -> scan_insts(enclosing_u32, insts, inst_start, inst_start + inst_len, acc),
+                    false -> acc
+                };
+                let term_kind: u8 = terms[block_cursor].terminator_kind;
+                let is_ret: bool8 = term_kind == |machine_forms|::TERM_RETURN_VALUE || term_kind == |machine_forms|::TERM_RETURN_UNIT;
+                let is_jump: bool8 = term_kind == |machine_forms|::TERM_JUMP;
+                let is_branch: bool8 = term_kind == |machine_forms|::TERM_COND_BRANCH || term_kind == |machine_forms|::TERM_FUSED_CMP_BRANCH || term_kind == |machine_forms|::TERM_TEST_BIT_BRANCH;
+                let is_crash: bool8 = term_kind == |machine_forms|::TERM_CRASH;
+                let with_term: Stage03ScanSummary = Stage03ScanSummary {
+                    instruction_count: after_insts.instruction_count,
+                    call_count: after_insts.call_count,
+                    return_count: after_insts.return_count +| (
+                        match is_ret {
+                            true -> 1u64,
+                            false -> 0u64
+                        }
+                    ),
+                    branch_count: after_insts.branch_count +| (
+                        match is_branch {
+                            true -> 1u64,
+                            false -> 0u64
+                        }
+                    ),
+                    jump_count: after_insts.jump_count +| (
+                        match is_jump {
+                            true -> 1u64,
+                            false -> 0u64
+                        }
+                    ),
+                    crash_count: after_insts.crash_count +| (
+                        match is_crash {
+                            true -> 1u64,
+                            false -> 0u64
+                        }
+                    ),
+                    trapping_count: after_insts.trapping_count,
+                    local_obligation_count: after_insts.local_obligation_count,
+                    total_obligation_count: after_insts.total_obligation_count,
+                    local_obligation_digest: after_insts.local_obligation_digest,
+                    total_obligation_digest: after_insts.total_obligation_digest
+                };
+                scan_blocks(enclosing_u32, blks, insts, terms, block_cursor + 1u64, block_end, with_term)
+            }
+        };
+        outcome
+    }
+}
+
+// Captures real per-function Stage 00/01/02/03/04 outputs for one streamed
+// hosted function when `capture` is `Active`. No-op when `Disabled`.
+public machine record_hosted_streamed_body(
+    capture: @mutable RetainedStageCapture,
+    emit_seq: u64,
+    selected_profile: u8,
+    abi: u8,
+    entry_machine_id: u64,
+    admitted_operation_count: u64,
+    pre_rewrite_selected_instruction_count: u64,
+    abstract_batch: @|abstract_ir|::AbstractBatchProgram,
+    bt_functions: @[|abstract_ir|::AbstractFunctionEntry],
+    bt_blocks: @[|abstract_ir|::AbstractBlockEntry],
+    bt_operations: @[|abstract_ir|::AbstractOperationEntry],
+    bt_facts: @[|proof|::AcceptedObligationFactRecord],
+    selected_program: @|selected_ir|::SelectedInstructionProgram,
+    si_functions: @[|selected_ir|::SelectedFunctionEntry],
+    si_blocks: @[|selected_ir|::SelectedBlockEntry],
+    si_instructions: @[|selected_ir|::SelectedInstructionEntry],
+    si_terminators: @[|selected_ir|::SelectedTerminatorEntry],
+    bound_program: @|bound_ir|::BoundFramedMachineProgram,
+    bf_functions: @[|bound_ir|::BoundFunctionEntry],
+    bf_blocks: @[|bound_ir|::BoundBlockEntry],
+    bf_instructions: @[|bound_ir|::BoundInstructionEntry],
+    bf_terminators: @[|bound_ir|::BoundTerminatorEntry],
+    emitted_function: @|physical|::PhysicalStackFunction,
+    code_offset: u64,
+    code_byte_length: u64,
+    body_encoded_instructions: u64
+)
+    reaches none
+{
+    match !capture.active {
+        true -> {},
+        false -> {
+            let target_slice: @mutable [RetainedTargetOperationBody] = |dynamic_buffer|::as_mut_slice::<RetainedTargetOperationBody>(@mutable capture.target_op_bodies);
+            let frame_slice: @mutable [RetainedFixedFrameBody] = |dynamic_buffer|::as_mut_slice::<RetainedFixedFrameBody>(@mutable capture.fixed_frame_bodies);
+            let fact_slice: @mutable [RetainedFactTransportBody] = |dynamic_buffer|::as_mut_slice::<RetainedFactTransportBody>(@mutable capture.fact_bodies);
+            let slots_ok: bool8 = emit_seq < capture.capacity && emit_seq < target_slice.length && emit_seq < frame_slice.length && emit_seq < fact_slice.length
+                && abstract_batch.function_count > 0u64 && bt_functions.length > 0u64 && selected_program.function_count == 1u64 && si_functions.length > 0u64
+                && bound_program.function_count == 1u64 && bf_functions.length > 0u64;
+            match !slots_ok {
+                true -> {
+                    capture.capture_overflow = true;
+                },
+                false -> {
+                    let bt_fn: @|abstract_ir|::AbstractFunctionEntry = @bt_functions[0u64];
+                    let si_fn: @|selected_ir|::SelectedFunctionEntry = @si_functions[0u64];
+                    let bf_fn: @|bound_ir|::BoundFunctionEntry = @bf_functions[0u64];
+                    let machine_id: u64 = bf_fn.machine_id;
+                    let enclosing_u32: u32 = clamp_provenance_u32(machine_id);
+                    let fact_limit: u64 = match abstract_batch.fact_count <= bt_facts.length {
+                        true -> abstract_batch.fact_count,
+                        false -> bt_facts.length
+                    };
+                    let bt_bstart: u64 = bt_fn.row.blocks_start as u64;
+                    let bt_blen: u64 = bt_fn.row.blocks_len as u64;
+                    let stage00: Stage00ScanSummary = match bt_bstart <= bt_blocks.length && bt_blen <= bt_blocks.length - bt_bstart {
+                        true -> scan_stage00_slot0(machine_id, bt_blocks, bt_operations, bt_facts, fact_limit, bt_bstart, bt_bstart + bt_blen),
+                        false -> Stage00ScanSummary { .. }
+                    };
+                    let si_bstart: u64 = si_fn.blocks_start;
+                    let si_blen: u64 = si_fn.blocks_len;
+                    let stage02: Stage02ScanSummary = match si_bstart <= si_blocks.length && si_blen <= si_blocks.length - si_bstart && si_bstart <= si_terminators.length
+                            && si_blen <= si_terminators.length - si_bstart {
+                        true ->
+                            scan_stage02_selected(
+                                enclosing_u32,
+                                si_blocks,
+                                si_instructions,
+                                si_terminators,
+                                bt_facts,
+                                fact_limit,
+                                si_bstart,
+                                si_bstart + si_blen
+                            ),
+                        false -> Stage02ScanSummary { .. }
+                    };
+                    let bf_bstart: u64 = bf_fn.blocks_start;
+                    let bf_blen: u64 = bf_fn.blocks_len;
+                    let stage03: Stage03ScanSummary = match bf_bstart <= bf_blocks.length && bf_blen <= bf_blocks.length - bf_bstart && bf_bstart <= bf_terminators.length
+                            && bf_blen <= bf_terminators.length - bf_bstart {
+                        true -> scan_stage03_bound(enclosing_u32, bf_blocks, bf_instructions, bf_terminators, bf_bstart, bf_bstart + bf_blen),
+                        false -> Stage03ScanSummary { .. }
+                    };
+                    let retained_arch: u8 = retained_arch_from_bound(bound_program.target_arch);
+                    let retained_abi: u8 = retained_abi_from_frame_abi(abi);
+                    let zero_digest: [u8; 32];
+                    mutable target_row: RetainedTargetOperationBody = RetainedTargetOperationBody {
+                        machine_id: machine_id,
+                        entry_block_id: bf_fn.entry_block_id,
+                        target_arch: retained_arch,
+                        abi: retained_abi,
+                        parameter_count: bf_fn.parameter_count,
+                        abstract_block_count: bt_blen,
+                        selected_block_count: si_blen,
+                        admitted_operation_count: admitted_operation_count,
+                        abstract_operation_count: stage00.live_operation_count,
+                        pre_rewrite_selected_instruction_count: pre_rewrite_selected_instruction_count,
+                        selected_instruction_count: stage02.instruction_count,
+                        direct_call_count: stage02.direct_call_count,
+                        external_call_count: stage02.external_call_count,
+                        memory_op_count: stage02.memory_op_count,
+                        branch_terminator_count: stage02.branch_terminator_count,
+                        jump_terminator_count: stage02.jump_terminator_count,
+                        return_terminator_count: stage02.return_terminator_count,
+                        crash_terminator_count: stage02.crash_terminator_count,
+                        encoded_instruction_count: body_encoded_instructions,
+                        code_byte_length: code_byte_length,
+                        body_summary_digest: zero_digest
+                    };
+                    target_row.body_summary_digest = |retained|::compute_target_op_body_digest(@target_row);
+                    target_slice[emit_seq] = target_row;
+
+                    let frame_row: RetainedFixedFrameBody = RetainedFixedFrameBody {
+                        machine_id: emitted_function.machine_id,
+                        target_arch: retained_arch,
+                        abi: retained_abi,
+                        frame_protocol_codec: retained_codec_from_frame_codec(bf_fn.frame_protocol_codec),
+                        return_custody_kind: retained_custody_from_frame_custody(bf_fn.return_custody_kind),
+                        is_entry_function: machine_id == entry_machine_id,
+                        is_linux_x64_profile: selected_profile == |target_profile_mod|::PROFILE_LINUX_X64,
+                        has_calls: bf_fn.has_calls,
+                        allocated_frame_bytes: bf_fn.frame_size_bytes,
+                        emitted_frame_bytes: emitted_function.local.bytes,
+                        local_stack_extent_kind: emitted_function.local.kind,
+                        spill_slot_count: bf_fn.spill_slot_count,
+                        vec_spill_slot_count: bf_fn.vec_spill_slot_count,
+                        outgoing_storage_bytes: bf_fn.outgoing_storage_bytes,
+                        callee_saved_gpr_mask: bf_fn.callee_saved_mask,
+                        callee_saved_gpr_count: bf_fn.callee_saved_count,
+                        callee_saved_vec_mask: bf_fn.callee_saved_vec_mask,
+                        callee_saved_vec_count: bf_fn.callee_saved_vec_count,
+                        code_offset: code_offset,
+                        code_byte_length: code_byte_length,
+                        encoded_instruction_count: body_encoded_instructions,
+                        code_digest: zero_digest
+                    };
+                    frame_slice[emit_seq] = frame_row;
+
+                    let fact_row: RetainedFactTransportBody = RetainedFactTransportBody {
+                        machine_id: machine_id,
+                        admitted_parameter_count: bt_fn.signature.scalar_params.count as u64,
+                        selected_parameter_count: si_fn.parameter_count,
+                        bound_parameter_count: bf_fn.parameter_count,
+                        admitted_block_count: bt_blen,
+                        selected_block_count: si_blen,
+                        bound_block_count: bf_blen,
+                        selected_instruction_count: stage02.instruction_count,
+                        bound_instruction_count: stage03.instruction_count,
+                        selected_call_count: stage02.direct_call_count +| stage02.external_call_count,
+                        bound_call_count: stage03.call_count,
+                        selected_return_count: stage02.return_terminator_count,
+                        bound_return_count: stage03.return_count,
+                        selected_branch_count: stage02.branch_terminator_count,
+                        bound_branch_count: stage03.branch_count,
+                        selected_jump_count: stage02.jump_terminator_count,
+                        bound_jump_count: stage03.jump_count,
+                        selected_crash_count: stage02.crash_terminator_count,
+                        bound_crash_count: stage03.crash_count,
+                        selected_trapping_count: stage02.trapping_count,
+                        bound_trapping_count: stage03.trapping_count,
+                        admitted_local_obligation_count: stage00.local_obligation_count,
+                        selected_local_obligation_count: stage02.local_obligation_count,
+                        bound_local_obligation_count: stage03.local_obligation_count,
+                        selected_inlined_obligation_count: stage02.inlined_obligation_count,
+                        selected_total_obligation_count: stage02.total_obligation_count,
+                        bound_total_obligation_count: stage03.total_obligation_count,
+                        unbacked_admitted_fact_count: stage00.unbacked_fact_count,
+                        unbacked_inlined_obligation_count: stage02.unbacked_inlined_count,
+                        dropped_fact_count: 0u64,
+                        substituted_fact_count: 0u64,
+                        admitted_local_obligation_digest: stage00.local_obligation_digest,
+                        selected_local_obligation_digest: stage02.local_obligation_digest,
+                        bound_local_obligation_digest: stage03.local_obligation_digest,
+                        selected_total_obligation_digest: stage02.total_obligation_digest,
+                        bound_total_obligation_digest: stage03.total_obligation_digest
+                    };
+                    fact_slice[emit_seq] = fact_row;
+
+                    capture.recorded_count = capture.recorded_count +| 1u64;
+                    capture.total_post_rewrite_instructions = capture.total_post_rewrite_instructions +| stage02.instruction_count;
+                    capture.total_admitted_local_obligations = capture.total_admitted_local_obligations +| stage00.local_obligation_count;
+                    capture.total_bound_total_obligations = capture.total_bound_total_obligations +| stage03.total_obligation_count;
+                    capture.body_roster_digest = |retained|::multiset_digest_add_machine_id(capture.body_roster_digest, machine_id);
+                }
+            };
+        }
+    };
+}
+
+// =========================================================================
+// O(N log N) In-Place Heapsorts by `machine_id` (Strictly Increasing Order)
+// =========================================================================
+
+machine sort_target_op_bodies_by_machine_id(
+    rows: @mutable [RetainedTargetOperationBody],
+    count: u64
+)
+    requires count <= rows.length
+    reaches none
+{
+    match count > 1u64 {
+        true -> {
+            build_heap(rows, count, count / 2u64);
+            drain_heap(rows, count - 1u64);
+        },
+        false -> {}
+    };
+
+    machine sift_down(
+        items: @mutable [RetainedTargetOperationBody],
+        heap_len: u64,
+        root_index: u64,
+        budget: u64
+    )
+        requires heap_len <= items.length && root_index <= heap_len
+        reaches none
+        terminates by budget
+    {
+        match budget > 0u64 && root_index < heap_len {
+            false -> {},
+            true -> {
+                let left_child: u64 = match root_index < 4611686018427387903u64 {
+                    true -> root_index * 2u64 + 1u64,
+                    false -> heap_len
+                };
+                match left_child < heap_len {
+                    false -> {},
+                    true -> {
+                        let right_child: u64 = left_child + 1u64;
+                        let best_child: u64 = match right_child < heap_len && items[right_child].machine_id > items[left_child].machine_id {
+                            true -> right_child,
+                            false -> left_child
+                        };
+                        match items[best_child].machine_id > items[root_index].machine_id {
+                            false -> {},
+                            true -> {
+                                let saved: RetainedTargetOperationBody = items[root_index];
+                                items[root_index] = items[best_child];
+                                items[best_child] = saved;
+                                sift_down(items, heap_len, best_child, budget - 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        };
+    }
+
+    machine build_heap(
+        items: @mutable [RetainedTargetOperationBody],
+        heap_len: u64,
+        remaining: u64
+    )
+        requires heap_len <= items.length && remaining <= heap_len
+        reaches none
+        terminates by remaining
+    {
+        match remaining > 0u64 {
+            false -> {},
+            true -> {
+                let position: u64 = remaining - 1u64;
+                sift_down(items, heap_len, position, 64u64);
+                build_heap(items, heap_len, position)
+            }
+        };
+    }
+
+    machine drain_heap(
+        items: @mutable [RetainedTargetOperationBody],
+        end_position: u64
+    )
+        requires end_position < items.length
+        reaches none
+        terminates by end_position
+    {
+        match end_position > 0u64 {
+            false -> {},
+            true -> {
+                let top_item: RetainedTargetOperationBody = items[0u64];
+                items[0u64] = items[end_position];
+                items[end_position] = top_item;
+                sift_down(items, end_position, 0u64, 64u64);
+                drain_heap(items, end_position - 1u64)
+            }
+        };
+    }
+}
+
+machine sort_fact_bodies_by_machine_id(
+    rows: @mutable [RetainedFactTransportBody],
+    count: u64
+)
+    requires count <= rows.length
+    reaches none
+{
+    match count > 1u64 {
+        true -> {
+            build_heap(rows, count, count / 2u64);
+            drain_heap(rows, count - 1u64);
+        },
+        false -> {}
+    };
+
+    machine sift_down(
+        items: @mutable [RetainedFactTransportBody],
+        heap_len: u64,
+        root_index: u64,
+        budget: u64
+    )
+        requires heap_len <= items.length && root_index <= heap_len
+        reaches none
+        terminates by budget
+    {
+        match budget > 0u64 && root_index < heap_len {
+            false -> {},
+            true -> {
+                let left_child: u64 = match root_index < 4611686018427387903u64 {
+                    true -> root_index * 2u64 + 1u64,
+                    false -> heap_len
+                };
+                match left_child < heap_len {
+                    false -> {},
+                    true -> {
+                        let right_child: u64 = left_child + 1u64;
+                        let best_child: u64 = match right_child < heap_len && items[right_child].machine_id > items[left_child].machine_id {
+                            true -> right_child,
+                            false -> left_child
+                        };
+                        match items[best_child].machine_id > items[root_index].machine_id {
+                            false -> {},
+                            true -> {
+                                let saved: RetainedFactTransportBody = items[root_index];
+                                items[root_index] = items[best_child];
+                                items[best_child] = saved;
+                                sift_down(items, heap_len, best_child, budget - 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        };
+    }
+
+    machine build_heap(
+        items: @mutable [RetainedFactTransportBody],
+        heap_len: u64,
+        remaining: u64
+    )
+        requires heap_len <= items.length && remaining <= heap_len
+        reaches none
+        terminates by remaining
+    {
+        match remaining > 0u64 {
+            false -> {},
+            true -> {
+                let position: u64 = remaining - 1u64;
+                sift_down(items, heap_len, position, 64u64);
+                build_heap(items, heap_len, position)
+            }
+        };
+    }
+
+    machine drain_heap(
+        items: @mutable [RetainedFactTransportBody],
+        end_position: u64
+    )
+        requires end_position < items.length
+        reaches none
+        terminates by end_position
+    {
+        match end_position > 0u64 {
+            false -> {},
+            true -> {
+                let top_item: RetainedFactTransportBody = items[0u64];
+                items[0u64] = items[end_position];
+                items[end_position] = top_item;
+                sift_down(items, end_position, 0u64, 64u64);
+                drain_heap(items, end_position - 1u64)
+            }
+        };
+    }
+}
+
+machine seal_fixed_frame_code_digests(
+    patched_text: @[u8],
+    rows: @mutable [RetainedFixedFrameBody],
+    count: u64,
+    body_index: u64
+)
+    requires count <= rows.length && body_index <= count
+    reaches none
+    terminates by count - body_index
+{
+    match body_index == count {
+        true -> {},
+        false -> {
+            let offset: u64 = rows[body_index].code_offset;
+            let byte_length: u64 = rows[body_index].code_byte_length;
+            match offset <= patched_text.length && byte_length <= patched_text.length - offset {
+                true -> {
+                    rows[body_index].code_digest = |retained|::digest_bytes(@patched_text[offset..offset + byte_length]);
+                },
+                false -> {}
+            };
+            seal_fixed_frame_code_digests(patched_text, rows, count, body_index + 1u64)
+        }
+    };
+}
+
+machine copy_target_op_bodies(
+    source: @[RetainedTargetOperationBody],
+    destination: @mutable [RetainedTargetOperationBody],
+    count: u64,
+    index: u64
+)
+    requires count <= source.length && count <= destination.length && index <= count
+    reaches none
+    terminates by count - index
+{
+    match index == count {
+        true -> {},
+        false -> {
+            destination[index] = source[index];
+            copy_target_op_bodies(source, destination, count, index + 1u64)
+        }
+    };
+}
+
+machine copy_fixed_frame_bodies(
+    source: @[RetainedFixedFrameBody],
+    destination: @mutable [RetainedFixedFrameBody],
+    count: u64,
+    index: u64
+)
+    requires count <= source.length && count <= destination.length && index <= count
+    reaches none
+    terminates by count - index
+{
+    match index == count {
+        true -> {},
+        false -> {
+            destination[index] = source[index];
+            copy_fixed_frame_bodies(source, destination, count, index + 1u64)
+        }
+    };
+}
+
+machine copy_fact_bodies(
+    source: @[RetainedFactTransportBody],
+    destination: @mutable [RetainedFactTransportBody],
+    count: u64,
+    index: u64
+)
+    requires count <= source.length && count <= destination.length && index <= count
+    reaches none
+    terminates by count - index
+{
+    match index == count {
+        true -> {},
+        false -> {
+            destination[index] = source[index];
+            copy_fact_bodies(source, destination, count, index + 1u64)
+        }
+    };
+}
+
+// =========================================================================
+// Phase 2 Hosted Finalization and Independent Validation
+// =========================================================================
+
+public machine finalize_and_evaluate_hosted_stage_validators(
+    config: StageValidatorCaptureConfig,
+    capture: @mutable RetainedStageCapture,
+    emitted: @|stage04_emit|::EmittedNativeImage,
+    selected_profile: u8,
+    abi: u8,
+    entry_machine_id: u64,
+    function_count: u64,
+    total_abstract_operations: u64,
+    total_selected_instructions: u64,
+    total_allocated_frame_bytes: u64,
+    all_text: @[u8],
+    image_output: @[u8],
+    out_inputs: @mutable [RetainedStageInputs],
+    out_target_bodies: @mutable [RetainedTargetOperationBody],
+    out_frame_bodies: @mutable [RetainedFixedFrameBody],
+    out_fact_bodies: @mutable [RetainedFactTransportBody]
+) -> StageValidatorVerdicts
+    reaches none
+{
+    let outcome: StageValidatorVerdicts = match {
+        config.validator_mask == VALIDATOR_MASK_NONE -> empty_stage_validator_verdicts(),
+        !config.retain_stage_inputs || (config.validator_mask & VALIDATOR_MASK_UNKNOWN_BITS) != 0u8 -> fail_closed_unretained_verdicts(config.validator_mask),
+        _ ->
+            match !capture.active {
+                true -> fail_closed_unretained_verdicts(config.validator_mask),
+                false -> {
+                    let count: u64 = capture.recorded_count;
+                    let target_mut: @mutable [RetainedTargetOperationBody] = |dynamic_buffer|::as_mut_slice::<RetainedTargetOperationBody>(@mutable capture.target_op_bodies);
+                    let frame_mut: @mutable [RetainedFixedFrameBody] = |dynamic_buffer|::as_mut_slice::<RetainedFixedFrameBody>(@mutable capture.fixed_frame_bodies);
+                    let fact_mut: @mutable [RetainedFactTransportBody] = |dynamic_buffer|::as_mut_slice::<RetainedFactTransportBody>(@mutable capture.fact_bodies);
+                    let ready: bool8 = !capture.capture_overflow && count == function_count && count <= target_mut.length && count <= frame_mut.length
+                        && count <= fact_mut.length && emitted.image_byte_length > 0u64 && emitted.image_byte_length <= image_output.length && emitted.text_byte_length > 0u64
+                        && emitted.text_byte_length <= all_text.length && emitted.pcc_text_byte_length > 0u64 && emitted.pcc_text_byte_length <= emitted.text_byte_length;
+                    match !ready {
+                        true -> fail_closed_unretained_verdicts(config.validator_mask),
+                        false -> {
+                            sort_target_op_bodies_by_machine_id(target_mut, count);
+                            sort_fact_bodies_by_machine_id(fact_mut, count);
+                            seal_fixed_frame_code_digests(@all_text[..emitted.pcc_text_byte_length], frame_mut, count, 0u64);
+                            let emitted_image: @[u8] = @image_output[..emitted.image_byte_length];
+                            let emitted_text: @[u8] = @all_text[..emitted.text_byte_length];
+                            let retained_header: RetainedStageInputs = RetainedStageInputs {
+                                retained: true,
+                                pipeline_mode: |retained|::PIPELINE_MODE_HOSTED_NATIVE,
+                                target_profile: selected_profile,
+                                target_arch: retained_arch_from_target(emitted.architecture),
+                                object_format: retained_format_from_object_format(emitted.object_format),
+                                abi: retained_abi_from_frame_abi(abi),
+                                entry_machine_id: entry_machine_id,
+                                function_count: function_count,
+                                entry_address: emitted.entry_address,
+                                image_byte_length: emitted.image_byte_length,
+                                text_file_offset: emitted.text_file_offset,
+                                text_byte_length: emitted.text_byte_length,
+                                pcc_text_byte_length: emitted.pcc_text_byte_length,
+                                object_digest: |retained|::digest_bytes(emitted_image),
+                                text_digest: |retained|::digest_bytes(emitted_text),
+                                body_roster_digest: capture.body_roster_digest,
+                                total_abstract_operations: total_abstract_operations,
+                                total_selected_instructions: total_selected_instructions,
+                                total_post_rewrite_instructions: capture.total_post_rewrite_instructions,
+                                total_encoded_instructions: emitted.encoded_instruction_count,
+                                total_allocated_frame_bytes: total_allocated_frame_bytes,
+                                total_admitted_local_obligations: capture.total_admitted_local_obligations,
+                                total_bound_total_obligations: capture.total_bound_total_obligations,
+                                target_op_body_count: count,
+                                fixed_frame_body_count: count,
+                                fact_transport_body_count: count
+                            };
+                            match out_inputs.length >= 1u64 {
+                                true -> {
+                                    out_inputs[0u64] = retained_header;
+                                },
+                                false -> {}
+                            };
+                            match out_target_bodies.length >= count {
+                                true -> copy_target_op_bodies(@target_mut[..count], out_target_bodies, count, 0u64),
+                                false -> {}
+                            };
+                            match out_frame_bodies.length >= count {
+                                true -> copy_fixed_frame_bodies(@frame_mut[..count], out_frame_bodies, count, 0u64),
+                                false -> {}
+                            };
+                            match out_fact_bodies.length >= count {
+                                true -> copy_fact_bodies(@fact_mut[..count], out_fact_bodies, count, 0u64),
+                                false -> {}
+                            };
+                            let summary: RetainedStageVerdictSummary = |retained|::evaluate_retained_stage_validators(
+                                emitted_image,
+                                @retained_header,
+                                @target_mut[..count],
+                                @frame_mut[..count],
+                                @fact_mut[..count],
+                                config.validator_mask
+                            );
+                            verdicts_from_summary(summary)
+                        }
+                    }
+                }
+            }
+    };
+    outcome
+}
+
+// =========================================================================
+// Scalar RISC-V RV64IMFD Capture and Independent Validation
+// =========================================================================
+
+data RiscvBlockScan [copy] {
+    op_count: u64;
+    direct_call_count: u64;
+    memory_op_count: u64;
+    branch_count: u64;
+    jump_count: u64;
+    return_count: u64;
+    crash_count: u64;
+}
+
+machine scan_riscv_function_blocks(
+    ad_blks: @[|abstract_ir|::AdmittedBlockInput],
+    ad_ops: @[|abstract_ir|::AdmittedOpInput],
+    block_start: u64,
+    block_end: u64
+) -> RiscvBlockScan
+    requires block_start <= block_end && block_end <= ad_blks.length
+    reaches none
+{
+    scan_blks(ad_blks, ad_ops, block_start, block_end, RiscvBlockScan { .. })
+
+    machine scan_ops(
+        ops: @[|abstract_ir|::AdmittedOpInput],
+        cursor: u64,
+        end_cursor: u64,
+        acc: RiscvBlockScan
+    ) -> RiscvBlockScan
+        requires cursor <= end_cursor && end_cursor <= ops.length
+        reaches none
+        terminates by end_cursor - cursor
+    {
+        let outcome: RiscvBlockScan = match cursor == end_cursor {
+            true -> acc,
+            false -> {
+                let kind: u8 = ops[cursor].operation_kind;
+                let call_inc: u64 = match kind == |abstract_ir|::ADMIT_OP_CALL_MACHINE {
+                    true -> 1u64,
+                    false -> 0u64
+                };
+                let mem_inc: u64 = match kind == |abstract_ir|::ADMIT_OP_LOAD_FIELD || kind == |abstract_ir|::ADMIT_OP_STORE_FIELD || kind == |abstract_ir|::ADMIT_OP_CORE_RESIDENT_ZERO_BYTES
+                        || kind == |abstract_ir|::ADMIT_OP_CORE_RESIDENT_COPY_BYTES {
+                    true -> 1u64,
+                    false -> 0u64
+                };
+                let next_acc: RiscvBlockScan = RiscvBlockScan {
+                    op_count: acc.op_count +| 1u64,
+                    direct_call_count: acc.direct_call_count +| call_inc,
+                    memory_op_count: acc.memory_op_count +| mem_inc,
+                    branch_count: acc.branch_count,
+                    jump_count: acc.jump_count,
+                    return_count: acc.return_count,
+                    crash_count: acc.crash_count
+                };
+                scan_ops(ops, cursor + 1u64, end_cursor, next_acc)
+            }
+        };
+        outcome
+    }
+
+    machine scan_blks(
+        blks: @[|abstract_ir|::AdmittedBlockInput],
+        ops: @[|abstract_ir|::AdmittedOpInput],
+        cursor: u64,
+        end_cursor: u64,
+        acc: RiscvBlockScan
+    ) -> RiscvBlockScan
+        requires cursor <= end_cursor && end_cursor <= blks.length
+        reaches none
+        terminates by end_cursor - cursor
+    {
+        let outcome: RiscvBlockScan = match cursor == end_cursor {
+            true -> acc,
+            false -> {
+                let blk: @|abstract_ir|::AdmittedBlockInput = @blks[cursor];
+                let op_start: u64 = blk.operations_start as u64;
+                let op_len: u64 = blk.operations_len as u64;
+                let after_ops: RiscvBlockScan = match op_start <= ops.length && op_len <= ops.length - op_start {
+                    true -> scan_ops(ops, op_start, op_start + op_len, acc),
+                    false -> acc
+                };
+                let tk: u8 = blk.terminator_kind;
+                let is_ret: bool8 = tk == |abstract_ir|::ADMIT_TERM_RETURN_VALUE || tk == |abstract_ir|::ADMIT_TERM_RETURN_UNIT;
+                let is_jump: bool8 = tk == |abstract_ir|::ADMIT_TERM_JUMP;
+                let is_branch: bool8 = tk == |abstract_ir|::ADMIT_TERM_BRANCH;
+                let is_crash: bool8 = tk == |abstract_ir|::ADMIT_TERM_CRASH;
+                let with_term: RiscvBlockScan = RiscvBlockScan {
+                    op_count: after_ops.op_count,
+                    direct_call_count: after_ops.direct_call_count,
+                    memory_op_count: after_ops.memory_op_count,
+                    branch_count: after_ops.branch_count +| (
+                        match is_branch {
+                            true -> 1u64,
+                            false -> 0u64
+                        }
+                    ),
+                    jump_count: after_ops.jump_count +| (
+                        match is_jump {
+                            true -> 1u64,
+                            false -> 0u64
+                        }
+                    ),
+                    return_count: after_ops.return_count +| (
+                        match is_ret {
+                            true -> 1u64,
+                            false -> 0u64
+                        }
+                    ),
+                    crash_count: after_ops.crash_count +| (
+                        match is_crash {
+                            true -> 1u64,
+                            false -> 0u64
+                        }
+                    )
+                };
+                scan_blks(blks, ops, cursor + 1u64, end_cursor, with_term)
+            }
+        };
+        outcome
+    }
+}
+
+data RiscvPopulateResult [copy] {
+    ok: bool8;
+    total_body_words: u64;
+    roster_digest: [u8; 32];
+}
+
+machine populate_riscv_target_bodies(
+    ad_fns: @[|abstract_ir|::AdmittedFunctionInput],
+    ad_blks: @[|abstract_ir|::AdmittedBlockInput],
+    ad_ops: @[|abstract_ir|::AdmittedOpInput],
+    function_offsets: @[u64],
+    total_words: u64,
+    fn_count: u64,
+    out_bodies: @mutable [RetainedTargetOperationBody],
+    index: u64,
+    total_body_words: u64,
+    roster_digest: [u8; 32]
+) -> RiscvPopulateResult
+    requires fn_count <= ad_fns.length && fn_count <= function_offsets.length && fn_count <= out_bodies.length && index <= fn_count
+    reaches none
+    terminates by fn_count - index
+{
+    let outcome: RiscvPopulateResult = match index == fn_count {
+        true -> RiscvPopulateResult {
+                ok: true,
+                total_body_words: total_body_words,
+                roster_digest: roster_digest
+            },
+        false -> {
+            let fn_row: @|abstract_ir|::AdmittedFunctionInput = @ad_fns[index];
+            let start_word: u64 = function_offsets[index];
+            let end_word: u64 = match index + 1u64 < fn_count {
+                true -> function_offsets[index + 1u64],
+                false -> total_words
+            };
+            let span_ok: bool8 = start_word <= end_word && end_word <= total_words && fn_row.blocks_start <= ad_blks.length && fn_row.blocks_len <= ad_blks.length - fn_row.blocks_start;
+            match !span_ok {
+                true -> RiscvPopulateResult {
+                        ok: false,
+                        total_body_words: total_body_words,
+                        roster_digest: roster_digest
+                    },
+                false -> {
+                    let body_words: u64 = end_word - start_word;
+                    let scanned: RiscvBlockScan = scan_riscv_function_blocks(ad_blks, ad_ops, fn_row.blocks_start, fn_row.blocks_start + fn_row.blocks_len);
+                    let zero_digest: [u8; 32];
+                    mutable body: RetainedTargetOperationBody = RetainedTargetOperationBody {
+                        machine_id: fn_row.machine_id,
+                        entry_block_id: fn_row.entry_block_id,
+                        target_arch: |retained|::RETAINED_ARCH_RISCV64,
+                        abi: |retained|::RETAINED_ABI_RISCV_LP64D,
+                        parameter_count: fn_row.parameter_types.count as u64,
+                        abstract_block_count: fn_row.blocks_len,
+                        selected_block_count: fn_row.blocks_len,
+                        admitted_operation_count: scanned.op_count,
+                        abstract_operation_count: scanned.op_count,
+                        pre_rewrite_selected_instruction_count: body_words,
+                        selected_instruction_count: body_words,
+                        direct_call_count: scanned.direct_call_count,
+                        external_call_count: 0u64,
+                        memory_op_count: scanned.memory_op_count,
+                        branch_terminator_count: scanned.branch_count,
+                        jump_terminator_count: scanned.jump_count,
+                        return_terminator_count: scanned.return_count,
+                        crash_terminator_count: scanned.crash_count,
+                        encoded_instruction_count: body_words,
+                        code_byte_length: body_words *| 4u64,
+                        body_summary_digest: zero_digest
+                    };
+                    body.body_summary_digest = |retained|::compute_target_op_body_digest(@body);
+                    out_bodies[index] = body;
+                    let next_roster: [u8; 32] = |retained|::multiset_digest_add_machine_id(roster_digest, fn_row.machine_id);
+                    populate_riscv_target_bodies(
+                        ad_fns,
+                        ad_blks,
+                        ad_ops,
+                        function_offsets,
+                        total_words,
+                        fn_count,
+                        out_bodies,
+                        index + 1u64,
+                        total_body_words +| body_words,
+                        next_roster
+                    )
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public machine evaluate_riscv64_stage_validators(
+    config: StageValidatorCaptureConfig,
+    selected_profile: u8,
+    entry_machine_id: u64,
+    function_count: u64,
+    total_op_count: u64,
+    total_words: u64,
+    entry_address: u64,
+    text_file_offset: u64,
+    text_byte_length: u64,
+    image_byte_length: u64,
+    ad_fns: @[|abstract_ir|::AdmittedFunctionInput],
+    ad_blks: @[|abstract_ir|::AdmittedBlockInput],
+    ad_ops: @[|abstract_ir|::AdmittedOpInput],
+    function_offsets: @[u64],
+    text_bytes: @[u8],
+    image_output: @[u8],
+    out_inputs: @mutable [RetainedStageInputs],
+    out_target_bodies: @mutable [RetainedTargetOperationBody]
+) -> StageValidatorVerdicts
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: StageValidatorVerdicts = match {
+        config.validator_mask == VALIDATOR_MASK_NONE -> empty_stage_validator_verdicts(),
+        !config.retain_stage_inputs || (config.validator_mask & VALIDATOR_MASK_UNKNOWN_BITS) != 0u8 -> fail_closed_unretained_verdicts(config.validator_mask),
+        function_count == 0u64 || function_count > ad_fns.length || function_count > function_offsets.length || image_byte_length == 0u64 || image_byte_length > image_output.length || text_byte_length == 0u64 || text_byte_length > text_bytes.length ->
+            fail_closed_unretained_verdicts(config.validator_mask),
+        _ ->
+            match |dynamic_buffer|::allocate_zeroed::<RetainedTargetOperationBody>(function_count) {
+                |dynamic_buffer|::CreateOutcome::Failed -> fail_closed_unretained_verdicts(config.validator_mask),
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as raw_targets } -> {
+                    mutable target_buf: |dynamic_buffer|::DynamicBuffer<RetainedTargetOperationBody> = move raw_targets;
+                    let target_mut: @mutable [RetainedTargetOperationBody] = |dynamic_buffer|::as_mut_slice::<RetainedTargetOperationBody>(@mutable target_buf);
+                    let verdicts: StageValidatorVerdicts = match function_count > target_mut.length {
+                        true -> fail_closed_unretained_verdicts(config.validator_mask),
+                        false -> {
+                            let zero_digest: [u8; 32];
+                            let populated: RiscvPopulateResult = populate_riscv_target_bodies(
+                                ad_fns,
+                                ad_blks,
+                                ad_ops,
+                                function_offsets,
+                                total_words,
+                                function_count,
+                                target_mut,
+                                0u64,
+                                0u64,
+                                zero_digest
+                            );
+                            match !populated.ok {
+                                true -> fail_closed_unretained_verdicts(config.validator_mask),
+                                false -> {
+                                    sort_target_op_bodies_by_machine_id(target_mut, function_count);
+                                    let emitted_image: @[u8] = @image_output[..image_byte_length];
+                                    let emitted_text: @[u8] = @text_bytes[..text_byte_length];
+                                    let header: RetainedStageInputs = RetainedStageInputs {
+                                        retained: true,
+                                        pipeline_mode: |retained|::PIPELINE_MODE_SCALAR_RISCV64,
+                                        target_profile: selected_profile,
+                                        target_arch: |retained|::RETAINED_ARCH_RISCV64,
+                                        object_format: |retained|::RETAINED_FORMAT_ELF64,
+                                        abi: |retained|::RETAINED_ABI_RISCV_LP64D,
+                                        entry_machine_id: entry_machine_id,
+                                        function_count: function_count,
+                                        entry_address: entry_address,
+                                        image_byte_length: image_byte_length,
+                                        text_file_offset: text_file_offset,
+                                        text_byte_length: text_byte_length,
+                                        pcc_text_byte_length: 0u64,
+                                        object_digest: |retained|::digest_bytes(emitted_image),
+                                        text_digest: |retained|::digest_bytes(emitted_text),
+                                        body_roster_digest: populated.roster_digest,
+                                        total_abstract_operations: total_op_count,
+                                        total_selected_instructions: populated.total_body_words,
+                                        total_post_rewrite_instructions: populated.total_body_words,
+                                        total_encoded_instructions: total_words,
+                                        total_allocated_frame_bytes: 0u64,
+                                        total_admitted_local_obligations: 0u64,
+                                        total_bound_total_obligations: 0u64,
+                                        target_op_body_count: function_count,
+                                        fixed_frame_body_count: 0u64,
+                                        fact_transport_body_count: 0u64
+                                    };
+                                    match out_inputs.length >= 1u64 {
+                                        true -> {
+                                            out_inputs[0u64] = header;
+                                        },
+                                        false -> {}
+                                    };
+                                    match out_target_bodies.length >= function_count {
+                                        true -> copy_target_op_bodies(@target_mut[..function_count], out_target_bodies, function_count, 0u64),
+                                        false -> {}
+                                    };
+                                    let empty_frames: [RetainedFixedFrameBody; 0] = [];
+                                    let empty_facts: [RetainedFactTransportBody; 0] = [];
+                                    let summary: RetainedStageVerdictSummary = |retained|::evaluate_retained_stage_validators(
+                                        emitted_image,
+                                        @header,
+                                        @target_mut[..function_count],
+                                        @empty_frames[..],
+                                        @empty_facts[..],
+                                        config.validator_mask
+                                    );
+                                    verdicts_from_summary(summary)
+                                }
+                            }
+                        }
+                    };
+                    |dynamic_buffer|::release::<RetainedTargetOperationBody>(move target_buf);
+                    verdicts
+                }
+            }
+    };
+    outcome
+}

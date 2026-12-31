@@ -873,6 +873,120 @@ public machine compile_saved_psi_capture_pcc(
     outcome
 }
 
+public machine compile_saved_psi_with_stage_validators(
+    artifact_bytes: @[u8],
+    request: SavedPsiRequest,
+    workspace: @mutable PsiartCanonicalNativeWorkspace,
+    image_output: @mutable [u8],
+    ids: @mutable [|semantic_prefix|::IdentitySlot],
+    scratch: @mutable |scalar_inspection|::InspectionWorkspace,
+    retain_stage_inputs: bool8,
+    validator_mask: u8
+) -> |driver|::CanonicalNativeResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: |driver|::CanonicalNativeResult = match allocate_imports() {
+        ExternalImportsOutcome::Failed -> failed_bridge(BRIDGE_ERR_INVALID_PSIART, 0u64, request.selected_profile),
+        ExternalImportsOutcome::Ok { imports as raw_imports } -> {
+            let result: |driver|::CanonicalNativeResult = compile_saved_psi_with_imports_and_stage_validators(
+                artifact_bytes,
+                request,
+                @raw_imports,
+                workspace,
+                image_output,
+                ids,
+                scratch,
+                retain_stage_inputs,
+                validator_mask
+            );
+            release_imports(move raw_imports);
+            result
+        }
+    };
+    outcome
+}
+
+public machine compile_saved_psi_with_imports_and_stage_validators(
+    artifact_bytes: @[u8],
+    request: SavedPsiRequest,
+    imports: @ExternalImports,
+    workspace: @mutable PsiartCanonicalNativeWorkspace,
+    image_output: @mutable [u8],
+    ids: @mutable [|semantic_prefix|::IdentitySlot],
+    scratch: @mutable |scalar_inspection|::InspectionWorkspace,
+    retain_stage_inputs: bool8,
+    validator_mask: u8
+) -> |driver|::CanonicalNativeResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    mutable empty_text: [u8; 0];
+    mutable empty_wit: [u8; 0];
+    mutable no_inputs: [|driver|::RetainedStageInputs; 0];
+    mutable no_targets: [|driver|::RetainedTargetOperationBody; 0];
+    mutable no_frames: [|driver|::RetainedFixedFrameBody; 0];
+    mutable no_facts: [|driver|::RetainedFactTransportBody; 0];
+    compile_saved_psi_with_imports_capture_pcc_and_validators(
+        artifact_bytes,
+        request,
+        imports,
+        workspace,
+        image_output,
+        ids,
+        scratch,
+        @mutable empty_text[..],
+        @mutable empty_wit[..],
+        |driver|::stage_validator_config(retain_stage_inputs, validator_mask),
+        @mutable no_inputs[..],
+        @mutable no_targets[..],
+        @mutable no_frames[..],
+        @mutable no_facts[..]
+    )
+}
+
+public machine compile_saved_psi_with_stage_validator_snapshot(
+    artifact_bytes: @[u8],
+    request: SavedPsiRequest,
+    workspace: @mutable PsiartCanonicalNativeWorkspace,
+    image_output: @mutable [u8],
+    ids: @mutable [|semantic_prefix|::IdentitySlot],
+    scratch: @mutable |scalar_inspection|::InspectionWorkspace,
+    retain_stage_inputs: bool8,
+    validator_mask: u8,
+    out_inputs: @mutable [|driver|::RetainedStageInputs],
+    out_target_bodies: @mutable [|driver|::RetainedTargetOperationBody],
+    out_frame_bodies: @mutable [|driver|::RetainedFixedFrameBody],
+    out_fact_bodies: @mutable [|driver|::RetainedFactTransportBody]
+) -> |driver|::CanonicalNativeResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: |driver|::CanonicalNativeResult = match allocate_imports() {
+        ExternalImportsOutcome::Failed -> failed_bridge(BRIDGE_ERR_INVALID_PSIART, 0u64, request.selected_profile),
+        ExternalImportsOutcome::Ok { imports as raw_imports } -> {
+            mutable empty_text: [u8; 0];
+            mutable empty_wit: [u8; 0];
+            let result: |driver|::CanonicalNativeResult = compile_saved_psi_with_imports_capture_pcc_and_validators(
+                artifact_bytes,
+                request,
+                @raw_imports,
+                workspace,
+                image_output,
+                ids,
+                scratch,
+                @mutable empty_text[..],
+                @mutable empty_wit[..],
+                |driver|::stage_validator_config(retain_stage_inputs, validator_mask),
+                out_inputs,
+                out_target_bodies,
+                out_frame_bodies,
+                out_fact_bodies
+            );
+            release_imports(move raw_imports);
+            result
+        }
+    };
+    outcome
+}
+
 public machine compile_saved_psi_with_imports_capture_pcc(
     artifact_bytes: @[u8],
     request: SavedPsiRequest,
@@ -883,6 +997,46 @@ public machine compile_saved_psi_with_imports_capture_pcc(
     scratch: @mutable |scalar_inspection|::InspectionWorkspace,
     pcc_text_out: @mutable [u8],
     pcc_witness_out: @mutable [u8]
+) -> |driver|::CanonicalNativeResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    mutable no_inputs: [|driver|::RetainedStageInputs; 0];
+    mutable no_targets: [|driver|::RetainedTargetOperationBody; 0];
+    mutable no_frames: [|driver|::RetainedFixedFrameBody; 0];
+    mutable no_facts: [|driver|::RetainedFactTransportBody; 0];
+    compile_saved_psi_with_imports_capture_pcc_and_validators(
+        artifact_bytes,
+        request,
+        imports,
+        workspace,
+        image_output,
+        ids,
+        scratch,
+        pcc_text_out,
+        pcc_witness_out,
+        |driver|::disabled_stage_validator_config(),
+        @mutable no_inputs[..],
+        @mutable no_targets[..],
+        @mutable no_frames[..],
+        @mutable no_facts[..]
+    )
+}
+
+machine compile_saved_psi_with_imports_capture_pcc_and_validators(
+    artifact_bytes: @[u8],
+    request: SavedPsiRequest,
+    imports: @ExternalImports,
+    workspace: @mutable PsiartCanonicalNativeWorkspace,
+    image_output: @mutable [u8],
+    ids: @mutable [|semantic_prefix|::IdentitySlot],
+    scratch: @mutable |scalar_inspection|::InspectionWorkspace,
+    pcc_text_out: @mutable [u8],
+    pcc_witness_out: @mutable [u8],
+    validator_config: |driver|::StageValidatorCaptureConfig,
+    out_inputs: @mutable [|driver|::RetainedStageInputs],
+    out_target_bodies: @mutable [|driver|::RetainedTargetOperationBody],
+    out_frame_bodies: @mutable [|driver|::RetainedFixedFrameBody],
+    out_fact_bodies: @mutable [|driver|::RetainedFactTransportBody]
 ) -> |driver|::CanonicalNativeResult
     reaches |virtual_memory|::OsPageMemory
 {
@@ -983,7 +1137,7 @@ public machine compile_saved_psi_with_imports_capture_pcc(
                                                     match |pcc_gate|::profile_requires_native_pcc(request.selected_profile) {
                                                         false -> {
                                                             |psiart_storage|::release_rows(move rows);
-                                                            |driver|::run_canonical_native_pipeline_with_imports(
+                                                            |driver|::run_canonical_native_pipeline_with_imports_and_stage_validators(
                                                                 |dynamic_buffer|::as_slice::<u8>(admitted_literals),
                                                                 @workspace.input_program,
                                                                 |admission|::storage_entries(@completed_imports),
@@ -1000,7 +1154,12 @@ public machine compile_saved_psi_with_imports_capture_pcc(
                                                                 request.selected_profile,
                                                                 request.optimizations,
                                                                 @mutable workspace.pipeline_workspace,
-                                                                image_output
+                                                                image_output,
+                                                                validator_config,
+                                                                out_inputs,
+                                                                out_target_bodies,
+                                                                out_frame_bodies,
+                                                                out_fact_bodies
                                                             )
                                                         },
                                                         true -> {
@@ -1021,7 +1180,7 @@ public machine compile_saved_psi_with_imports_capture_pcc(
                                                                         ..
                                                                     },
                                                                 |pcc_psi|::PsiExtractOutcome::Ok { index as checked_psi } -> {
-                                                                    let pcc_res: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline_with_checked_psi(
+                                                                    let pcc_res: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline_with_checked_psi_and_stage_validators(
                                                                         |dynamic_buffer|::as_slice::<u8>(admitted_literals),
                                                                         @workspace.input_program,
                                                                         |admission|::storage_entries(@completed_imports),
@@ -1041,7 +1200,12 @@ public machine compile_saved_psi_with_imports_capture_pcc(
                                                                         image_output,
                                                                         @checked_psi,
                                                                         pcc_text_out,
-                                                                        pcc_witness_out
+                                                                        pcc_witness_out,
+                                                                        validator_config,
+                                                                        out_inputs,
+                                                                        out_target_bodies,
+                                                                        out_frame_bodies,
+                                                                        out_fact_bodies
                                                                     );
                                                                     |pcc_psi|::psi_index_release(move checked_psi);
                                                                     pcc_res
@@ -1357,6 +1521,63 @@ public machine compile_program_into_mapped_slice_with_imports_and_optimizations(
 ) -> |driver|::CanonicalNativeResult
     reaches |virtual_memory|::OsPageMemory
 {
+    compile_program_into_mapped_slice_with_stage_validators(
+        selected_profile,
+        optimizations,
+        imports,
+        program,
+        rl_places,
+        rl_fields,
+        rl_key_segments,
+        rl_domains,
+        rl_clauses,
+        machines,
+        parameters,
+        operations,
+        arguments,
+        block_rows,
+        block_params,
+        block_literals,
+        record_rows,
+        proof_rows,
+        rt_rows,
+        rr_rows,
+        workspace,
+        mapped_output,
+        false,
+        |driver|::VALIDATOR_MASK_NONE
+    )
+}
+
+public machine compile_program_into_mapped_slice_with_stage_validators(
+    selected_profile: u8,
+    optimizations: SavedOptimizationSelections,
+    imports: @ExternalImports,
+    program: @mutable |scalar_inspection|::ScalarProgram,
+    rl_places: @[|retained|::Place],
+    rl_fields: @[|retained|::Field],
+    rl_key_segments: @[u64],
+    rl_domains: @[|retained|::DomainRow],
+    rl_clauses: @[|conditions|::Comparison],
+    machines: @[|scalar_inspection|::MachineSummary],
+    parameters: @mutable [|scalar_body|::ScalarValue],
+    operations: @mutable [|scalar_body|::ScalarOperation],
+    arguments: @mutable [u64],
+    block_rows: @mutable [|scalar_body|::ScalarBlock],
+    block_params: @mutable [|scalar_body|::ScalarValue],
+    block_literals: @[u8],
+    record_rows: @[|inputs|::Input],
+    proof_rows: @[[u64; 4]],
+    rt_rows: @mutable [|scalar_body|::RuntimeIndex],
+    rr_rows: @[|inputs|::RecordResult],
+    workspace: @mutable PsiartCanonicalNativeWorkspace,
+    mapped_output: @mutable [u8],
+    retain_stage_inputs: bool8,
+    validator_mask: u8
+) -> |driver|::CanonicalNativeResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    let validator_config: |driver|::StageValidatorCaptureConfig = |driver|::stage_validator_config(retain_stage_inputs, validator_mask);
     transition mapped_output.length == 0u64 {
         true ->
             |driver|::CanonicalNativeResult {
@@ -1391,7 +1612,8 @@ public machine compile_program_into_mapped_slice_with_imports_and_optimizations(
                 rr_rows,
                 @mutable workspace.input_program,
                 @mutable workspace.pipeline_workspace,
-                mapped_output
+                mapped_output,
+                validator_config
             )
     }
 }
@@ -1477,7 +1699,8 @@ machine emit_inspected_program(
     rr_rows: @[|inputs|::RecordResult],
     input_program: @mutable |abstract_ir|::AdmittedNativeInputProgram,
     pipeline_workspace: @mutable |driver|::CanonicalNativeWorkspace,
-    image_output: @mutable [u8]
+    image_output: @mutable [u8],
+    validator_config: |driver|::StageValidatorCaptureConfig
 ) -> |driver|::CanonicalNativeResult
     reaches |virtual_memory|::OsPageMemory
 {
@@ -1530,7 +1753,8 @@ machine emit_inspected_program(
                         admitted_blocks,
                         admitted_operations,
                         pipeline_workspace,
-                        image_output
+                        image_output,
+                        validator_config
                     )
             };
             ad_release(move admitted_buffers);
@@ -1571,7 +1795,8 @@ machine emit_inspected_program_with_ad(
     admitted_blocks: @mutable [|abstract_ir|::AdmittedBlockInput],
     admitted_operations: @mutable [|abstract_ir|::AdmittedOpInput],
     pipeline: @mutable |driver|::CanonicalNativeWorkspace,
-    output: @mutable [u8]
+    output: @mutable [u8],
+    validator_config: |driver|::StageValidatorCaptureConfig
 ) -> |driver|::CanonicalNativeResult
     requires admitted_operations.length <= ADMITTED_SLICE_U32_LIMIT
         && admitted_blocks.length <= ADMITTED_SLICE_U32_LIMIT
@@ -1632,8 +1857,12 @@ machine emit_inspected_program_with_ad(
                         literal_count > block_literals.length -> failed_bridge(BRIDGE_ERR_INVALID_PSIART, literal_count, profile),
                         _ ->
                             match |pcc_gate|::profile_requires_native_pcc(profile) {
-                                false ->
-                                    |driver|::run_canonical_native_pipeline_with_imports(
+                                false -> {
+                                    mutable no_inputs: [|driver|::RetainedStageInputs; 0];
+                                    mutable no_targets: [|driver|::RetainedTargetOperationBody; 0];
+                                    mutable no_frames: [|driver|::RetainedFixedFrameBody; 0];
+                                    mutable no_facts: [|driver|::RetainedFactTransportBody; 0];
+                                    |driver|::run_canonical_native_pipeline_with_imports_and_stage_validators(
                                         @block_literals[..literal_count],
                                         input,
                                         |admission|::storage_entries(@completed_imports),
@@ -1650,8 +1879,14 @@ machine emit_inspected_program_with_ad(
                                         profile,
                                         optimizations,
                                         pipeline,
-                                        output
-                                    ),
+                                        output,
+                                        validator_config,
+                                        @mutable no_inputs[..],
+                                        @mutable no_targets[..],
+                                        @mutable no_frames[..],
+                                        @mutable no_facts[..]
+                                    )
+                                },
                                 true ->
                                     match |pcc_psi|::extract_psi_index_from_verified_tables(
                                             program,
@@ -1675,7 +1910,11 @@ machine emit_inspected_program_with_ad(
                                         |pcc_psi|::PsiExtractOutcome::Ok { index as checked_psi } -> {
                                             mutable empty_text: [u8; 0];
                                             mutable empty_wit: [u8; 0];
-                                            let pcc_res: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline_with_checked_psi(
+                                            mutable no_inputs: [|driver|::RetainedStageInputs; 0];
+                                            mutable no_targets: [|driver|::RetainedTargetOperationBody; 0];
+                                            mutable no_frames: [|driver|::RetainedFixedFrameBody; 0];
+                                            mutable no_facts: [|driver|::RetainedFactTransportBody; 0];
+                                            let pcc_res: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline_with_checked_psi_and_stage_validators(
                                                 @block_literals[..literal_count],
                                                 input,
                                                 |admission|::storage_entries(@completed_imports),
@@ -1695,7 +1934,12 @@ machine emit_inspected_program_with_ad(
                                                 output,
                                                 @checked_psi,
                                                 @mutable empty_text[..],
-                                                @mutable empty_wit[..]
+                                                @mutable empty_wit[..],
+                                                validator_config,
+                                                @mutable no_inputs[..],
+                                                @mutable no_targets[..],
+                                                @mutable no_frames[..],
+                                                @mutable no_facts[..]
                                             );
                                             |pcc_psi|::psi_index_release(move checked_psi);
                                             pcc_res

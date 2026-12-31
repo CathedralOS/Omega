@@ -1,8 +1,10 @@
 use containers/obj_verify_test.omg as ovtest;
+use retained_stage_inputs_test.omg as retained_test;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "published_object_verification" };
     _ = builder.tests.group::<|ovtest|::ObjVerifyTests::run, |ovtest|::run_obj_verify_test>();
+    _ = builder.tests.group::<|retained_test|::RetainedStageInputsTests::run, |retained_test|::run_retained_stage_inputs_test>();
 }
