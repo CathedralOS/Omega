@@ -1612,3 +1612,187 @@ public machine test_const_bytes_view_extent_fact_and_twins()
         outcome
     }
 }
+
+public machine test_boundary_call_symbolic_ensures_twins()
+    satisfies WaveObligationsTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |lowered_program|::lowered_program_create() {
+        |lowered_program|::LoweredProgramCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |lowered_program|::LoweredProgramCreateOutcome::Ok { program as prog_init } -> {
+            mutable program: |lowered_program|::LoweredProgram = move prog_init;
+            |lowered_program|::init_lowered_program(@mutable program);
+
+            // Register boundary contract for boundary_sym = 501u32 with param_sym = 9001u32
+            // and `ensures result.length == param_0`.
+            let u64_sty: u32 = |sa|::symbolic_arena_intern_scalar_type(
+                @mutable program.symbolic_catalog.contract_props,
+                |sa|::ScalarTypeRow {
+                    kind: |lp_val|::SCALAR_TYPE_INTEGER,
+                    int_carrier: |lp_val|::INT_CARRIER_FIXED,
+                    int_sign: |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED,
+                    float_format: |lp_val|::IEEE_FMT_NONE,
+                    int_bits: 64u16,
+                    callable_contract_id: 0u64
+                }
+            );
+            let u64_ity: u32 = |sa|::symbolic_arena_intern_int_type(
+                @mutable program.symbolic_catalog.contract_props,
+                |sa|::IntTypeRow {
+                    carrier: |lp_val|::INT_CARRIER_FIXED,
+                    sign: |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED,
+                    bits: 64u16
+                }
+            );
+            let empty_segs: [|sa|::PathSegmentRow; 0] = [];
+            let res_len: u32 = |sa|::symbolic_arena_intern_scalar_field_or_extent(
+                @mutable program.symbolic_catalog.contract_props,
+                |st|::SCALAR_KIND_VIEW_EXTENT,
+                |st|::PLACE_VERSION_CURRENT,
+                0u8,
+                2147483640u64,
+                u64_ity,
+                @empty_segs[..]
+            );
+            let param_term: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable program.symbolic_catalog.contract_props, 9001u32, u64_sty);
+            let ens_prop: u32 = |sa|::symbolic_arena_intern_scalar_relation(
+                @mutable program.symbolic_catalog.contract_props,
+                |sa|::PROP_NODE_EQUAL,
+                res_len,
+                param_term
+            );
+            assert_true(ens_prop != |sa|::SYMBOLIC_NONE);
+            let empty_reqs: [u32; 0] = [];
+            let ens_arr: [u32; 1] = [ens_prop];
+            let empty_doms: [|sym_tables|::BoundaryDomainReqRow; 0] = [];
+            let param_syms: [u32; 1] = [9001u32];
+            let pushed_id: u32 = |sym_tables|::symbolic_catalog_push_boundary_contract_with_params(
+                @mutable program.symbolic_catalog,
+                501u32,
+                @empty_reqs[..],
+                @ens_arr[..],
+                @empty_doms[..],
+                @param_syms[..],
+                0u8,
+                1u8
+            );
+            assert_true(pushed_id == 1u32);
+
+            // Build a 1-block machine with:
+            //   inst 1: OP_CONST_UINT 64u64
+            //   inst 2: OP_BOUNDARY_CALL boundary_sym = 501u32 (arg 0 = inst 1) -> positive twin
+            //   inst 3: OP_BOUNDARY_CALL boundary_sym = 502u32 (arg 0 = inst 1) -> fail-closed negative twin
+            let inst_count: u32 = |lowered_program|::append_inst(
+                @mutable program,
+                1u32,
+                |lowered_program|::OP_CONST_UINT,
+                |typed_side|::TYPE_U64,
+                0u32,
+                0u32,
+                64u64
+            );
+            assert_true(|lowered_program|::set_args_at(@mutable program, 0u64, inst_count));
+            assert_true(|lowered_program|::set_args_at(@mutable program, 1u64, inst_count));
+            program.arg_count = 2u32;
+            let inst_pos: u32 = |lowered_program|::append_inst(
+                @mutable program,
+                1u32,
+                |lowered_program|::OP_BOUNDARY_CALL,
+                |typed_side|::TYPE_U64,
+                501u32,
+                0u32,
+                1u64
+            );
+            let inst_neg: u32 = |lowered_program|::append_inst(
+                @mutable program,
+                1u32,
+                |lowered_program|::OP_BOUNDARY_CALL,
+                |typed_side|::TYPE_U64,
+                502u32,
+                1u32,
+                1u64
+            );
+            let insts_mut: @mutable [|lowered_program|::LoweredInst] = |lowered_program|::insts_mut_slice(@mutable program);
+            assert_true(inst_pos > 0u32 && (inst_pos as u64) <= insts_mut.length);
+            assert_true(inst_neg > 0u32 && (inst_neg as u64) <= insts_mut.length);
+            insts_mut[(inst_pos - 1u32) as u64].selection = 501u32;
+            insts_mut[(inst_neg - 1u32) as u64].selection = 502u32;
+
+            assert_true(|dynamic_buffer|::push_in_place::<|lowered_program|::LoweredBlock>(
+                @mutable program.blocks,
+                |lowered_program|::LoweredBlock {
+                    inst_start: 0u32,
+                    inst_count: 3u32,
+                    terminator_kind: |lowered_program|::TERM_RETURN,
+                    ..
+                }
+            ));
+            program.block_count = 1u32;
+            assert_true(|dynamic_buffer|::push_in_place::<|lowered_program|::LoweredMachine>(
+                @mutable program.machines,
+                |lowered_program|::LoweredMachine {
+                    local_start: 0u32,
+                    local_count: 0u32,
+                    param_count: 0u32,
+                    entry_block: 1u32,
+                    block_start: 0u32,
+                    block_count: 1u32,
+                    return_type: |typed_side|::TYPE_UNIT,
+                    ..
+                }
+            ));
+            program.machine_count = 1u32;
+
+            let res: |wave_builder|::WaveBuildOutcome = |wave_builder|::build_wave_tables(@mutable program, 0u64, 1u64);
+            assert_true(res.ok && res.machines_built == 1u32);
+
+            let rows: @[|lp_val|::KnowledgeRow] = |dynamic_buffer|::as_slice::<|lp_val|::KnowledgeRow>(@program.wave_tables.knowledge.rows);
+            // Positive twin: boundary_sym 501u32 emitted JUST_CALLEE_GUARANTEE with `VIEW_EXTENT(res) == arg0`.
+            assert_true(has_boundary_guarantee_extent_eq(@program.wave_tables.body_props, rows, inst_pos, 0u64));
+            // Fail-closed negative twin: unregistered boundary_sym 502u32 emitted NO guarantee.
+            assert_true(!has_boundary_guarantee_extent_eq(@program.wave_tables.body_props, rows, inst_neg, 0u64));
+
+            |lowered_program|::lowered_program_release(move program);
+        }
+    };
+
+    machine has_boundary_guarantee_extent_eq(
+        arena: @|sa|::SymbolicPropArena,
+        rows: @[|lp_val|::KnowledgeRow],
+        op_id: u32,
+        cursor: u64
+    ) -> bool8
+        requires cursor <= rows.length
+        reaches none
+        terminates by rows.length - cursor
+    {
+        let outcome: bool8 = match cursor == rows.length {
+            true -> false,
+            false -> {
+                let row: |lp_val|::KnowledgeRow = rows[cursor];
+                let hit: bool8 = match row.available_from.kind == |lp_obl|::PT_AFTER_OPERATION && row.available_from.primary_id == op_id && row.justification.kind == |lp_val|::JUST_CALLEE_GUARANTEE {
+                    false -> false,
+                    true -> {
+                        let plk: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, row.proposition);
+                        match plk.found && plk.node.kind == |sa|::PROP_NODE_EQUAL {
+                            false -> false,
+                            true -> {
+                                let lhs: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, plk.node.a);
+                                let rhs: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, plk.node.b);
+                                lhs.found && rhs.found && lhs.node.kind == |st|::SCALAR_KIND_VIEW_EXTENT && rhs.node.kind == |st|::SCALAR_KIND_VALUE
+                            }
+                        }
+                    }
+                };
+                match hit {
+                    true -> true,
+                    false -> has_boundary_guarantee_extent_eq(arena, rows, op_id, cursor + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+}
