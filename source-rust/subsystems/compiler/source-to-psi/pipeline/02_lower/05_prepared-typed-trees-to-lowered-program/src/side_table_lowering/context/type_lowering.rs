@@ -1220,6 +1220,13 @@ impl<'a> SideTableContext<'a> {
                     | symbol_resolved_trees::side_table::IntrinsicDeclaration::UniverseLevel
                     | symbol_resolved_trees::side_table::IntrinsicDeclaration::Identity
                     | symbol_resolved_trees::side_table::IntrinsicDeclaration::Strict
+                    | symbol_resolved_trees::side_table::IntrinsicDeclaration::ProofEmpty
+                    | symbol_resolved_trees::side_table::IntrinsicDeclaration::ProofAbsurd
+                    | symbol_resolved_trees::side_table::IntrinsicDeclaration::ProofBoxIntro
+                    | symbol_resolved_trees::side_table::IntrinsicDeclaration::ProofUnbox
+                    | symbol_resolved_trees::side_table::IntrinsicDeclaration::ProofOpenBox
+                    | symbol_resolved_trees::side_table::IntrinsicDeclaration::ProofSquashIntro
+                    | symbol_resolved_trees::side_table::IntrinsicDeclaration::ProofOpenSquash
             )
         ) {
             return Ok(Some(None));

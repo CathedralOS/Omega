@@ -262,16 +262,30 @@ impl<'input> SideTableTyper<'input> {
                                 0,
                             ))
                         }
-                    } else if matches!(
-                        self.resolved.intrinsic(symbol.raw()),
-                        Some(
-                            IntrinsicDeclaration::Proposition
-                                | IntrinsicDeclaration::UniverseLevel
-                                | IntrinsicDeclaration::Strict
-                                | IntrinsicDeclaration::Identity
-                                | IntrinsicDeclaration::TypeWitness
+                    } else if ((self.in_contract || self.in_mathematical_definition)
+                        && self
+                            .resolved
+                            .mathematical_definitions
+                            .iter()
+                            .any(|(definition_symbol, _)| *definition_symbol == symbol))
+                        || matches!(
+                            self.resolved.intrinsic(symbol.raw()),
+                            Some(
+                                IntrinsicDeclaration::Proposition
+                                    | IntrinsicDeclaration::UniverseLevel
+                                    | IntrinsicDeclaration::Strict
+                                    | IntrinsicDeclaration::Identity
+                                    | IntrinsicDeclaration::TypeWitness
+                                    | IntrinsicDeclaration::ProofEmpty
+                                    | IntrinsicDeclaration::ProofAbsurd
+                                    | IntrinsicDeclaration::ProofBoxIntro
+                                    | IntrinsicDeclaration::ProofUnbox
+                                    | IntrinsicDeclaration::ProofOpenBox
+                                    | IntrinsicDeclaration::ProofSquashIntro
+                                    | IntrinsicDeclaration::ProofOpenSquash
+                            )
                         )
-                    ) {
+                    {
                         Some(TypeId::BOOL)
                     } else if matches!(
                         name_text,

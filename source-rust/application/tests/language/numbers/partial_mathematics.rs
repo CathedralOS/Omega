@@ -532,8 +532,6 @@ public machine main() {{
 fn cross_module_mathematical_definitions_support_squash_box_empty_levels_and_refuse_mismatches() {
     const LOGIC: &str = r#"use {omega}/language/core/proof/foundation.omg as proof;
 
-public data Empty {}
-
 public data Both<Left, Right> {
     case Pair(left: Left, right: Right);
 }
@@ -543,7 +541,7 @@ public data Either<Left, Right> {
     case Right(value: Right);
 }
 
-public let False(): |proof|::Strict<0> = Empty;
+public let False(): |proof|::Strict<0> = |proof|::Empty;
 
 public let Not<v: |proof|::Level>(Claim: |proof|::Strict<v>): |proof|::Strict<v> =
     (witness: Claim) -> False();
@@ -959,4 +957,220 @@ public machine nat_add_succ_right(
         report.contains("cannot prove ensures contract for `rat_mul_one_right`"),
         "{report}"
     );
+}
+
+#[test]
+fn proof_foundation_empty_box_and_squash_operations_check_and_reject_invalid_uses() {
+    const POSITIVE_SOURCE: &str = r#"use {omega}/language/core/proof/foundation.omg as proof;
+
+public data Both<Left, Right> {
+    case Pair(left: Left, right: Right);
+}
+
+public data Either<Left, Right> {
+    case Left(value: Left);
+    case Right(value: Right);
+}
+
+public let And<level: |proof|::Level>(
+    Left: |proof|::Strict<level>,
+    Right: |proof|::Strict<level>
+): |proof|::Strict<level> =
+    |proof|::Squash::<Both<|proof|::Box::<Left>, |proof|::Box::<Right>>>;
+
+public let Or<level: |proof|::Level>(
+    Left: |proof|::Strict<level>,
+    Right: |proof|::Strict<level>
+): |proof|::Strict<level> =
+    |proof|::Squash::<Either<|proof|::Box::<Left>, |proof|::Box::<Right>>>;
+
+public let absurd_strict<level: |proof|::Level, Goal: |proof|::Strict<level>>(
+    contradiction: |proof|::Empty
+): Goal =
+    |proof|::absurd(contradiction);
+
+public let absurd_type<level: |proof|::Level, Goal: |proof|::Type<level>>(
+    contradiction: |proof|::Empty
+): Goal =
+    |proof|::absurd(contradiction);
+
+public let absurd_explicit<level: |proof|::Level, Goal: |proof|::Type<level>>(
+    contradiction: |proof|::Empty
+): Goal =
+    |proof|::absurd::<Goal>(contradiction);
+
+public let consume_dependent<
+    level: |proof|::Level,
+    Carrier: |proof|::Type<level>
+>(
+    family: Carrier -> |proof|::Strict<level>,
+    target: Carrier,
+    evidence: family(target)
+): family(target) = evidence;
+
+public let propagate_absurd_through_dependent_call<
+    level: |proof|::Level,
+    Carrier: |proof|::Type<level>
+>(
+    family: Carrier -> |proof|::Strict<level>,
+    target: Carrier,
+    contradiction: |proof|::Empty
+): family(target) =
+    consume_dependent::<level, Carrier>(family, target, |proof|::absurd(contradiction));
+
+public let box_roundtrip<level: |proof|::Level, Claim: |proof|::Strict<level>>(
+    evidence: Claim
+): Claim =
+    |proof|::unbox(|proof|::box(evidence));
+
+public let open_box_into_type<
+    claim_level: |proof|::Level,
+    result_level: |proof|::Level,
+    Claim: |proof|::Strict<claim_level>
+>(
+    boxed: |proof|::Box<Claim>,
+    motive: |proof|::Box<Claim> -> |proof|::Type<result_level>,
+    prove: (evidence: Claim) -> motive(|proof|::box(evidence))
+): motive(boxed) =
+    |proof|::open_box(boxed, motive, prove);
+
+public let open_box_into_strict<
+    claim_level: |proof|::Level,
+    result_level: |proof|::Level,
+    Claim: |proof|::Strict<claim_level>
+>(
+    boxed: |proof|::Box<Claim>,
+    motive: |proof|::Box<Claim> -> |proof|::Strict<result_level>,
+    prove: (evidence: Claim) -> motive(|proof|::box(evidence))
+): motive(boxed) =
+    |proof|::open_box(boxed, motive, prove);
+
+public let and_intro<
+    level: |proof|::Level,
+    Left: |proof|::Strict<level>,
+    Right: |proof|::Strict<level>
+>(
+    left: Left,
+    right: Right
+): And<level>(Left, Right) =
+    |proof|::squash(Both::Pair {
+        left: |proof|::box(left),
+        right: |proof|::box(right),
+    });
+
+let pair_left<
+    level: |proof|::Level,
+    Left: |proof|::Strict<level>,
+    Right: |proof|::Strict<level>
+>(
+    pair: Both<|proof|::Box<Left>, |proof|::Box<Right>>
+): Left =
+    match pair {
+        Both::Pair { left, right as _ } -> |proof|::unbox(left)
+    };
+
+public let and_left<
+    level: |proof|::Level,
+    Left: |proof|::Strict<level>,
+    Right: |proof|::Strict<level>
+>(
+    both: And<level>(Left, Right)
+): Left =
+    |proof|::open_squash(both, pair_left::<level, Left, Right>);
+
+public let or_left<
+    level: |proof|::Level,
+    Left: |proof|::Strict<level>,
+    Right: |proof|::Strict<level>
+>(
+    left: Left
+): Or<level>(Left, Right) =
+    |proof|::squash(Either::Left { value: |proof|::box(left) });
+
+let squash_converted<
+    input_level: |proof|::Level,
+    output_level: |proof|::Level,
+    Input: |proof|::Type<input_level>,
+    Output: |proof|::Type<output_level>
+>(
+    convert: Input -> Output,
+    witness: Input
+): |proof|::Squash<Output> =
+    |proof|::squash(convert(witness));
+
+public let map_existence<
+    input_level: |proof|::Level,
+    output_level: |proof|::Level,
+    Input: |proof|::Type<input_level>,
+    Output: |proof|::Type<output_level>
+>(
+    present: |proof|::Squash<Input>,
+    convert: Input -> Output
+): |proof|::Squash<Output> =
+    |proof|::open_squash(
+        present,
+        squash_converted::<input_level, output_level, Input, Output>(convert)
+    );
+"#;
+
+    for flags in [&["--check"][..], &["--check", "--verify"]] {
+        let (output, report) = invoke(POSITIVE_SOURCE, flags);
+        assert!(output.status.success(), "{report}");
+    }
+
+    // Negative 1: Squash witness extraction into `Type` must reject.
+    const BAD_SQUASH_EXTRACT: &str = r#"use {omega}/language/core/proof/foundation.omg as proof;
+
+let identity_value<Carrier: |proof|::Type<0>>(value: Carrier): Carrier = value;
+
+public let extract<Carrier: |proof|::Type<0>>(
+    present: |proof|::Squash<Carrier>
+): Carrier =
+    |proof|::open_squash(present, identity_value::<Carrier>);
+"#;
+    let (output, report) = invoke(BAD_SQUASH_EXTRACT, &["--check", "--verify"]);
+    assert_eq!(output.status.code(), Some(1), "{report}");
+
+    // Negative 2: Ordinary fieldless record `data Tag {}` is NOT `|proof|::Empty`.
+    const BAD_EMPTY_RECORD: &str = r#"use {omega}/language/core/proof/foundation.omg as proof;
+
+public data Tag {}
+
+public let fake_false(): |proof|::Strict<0> = Tag;
+"#;
+    let (output, report) = invoke(BAD_EMPTY_RECORD, &["--check", "--verify"]);
+    assert_eq!(output.status.code(), Some(1), "{report}");
+
+    // Negative 3: `|proof|::box` requires a `Strict` proposition, not a `Type` carrier.
+    const BAD_BOX_OF_TYPE: &str = r#"use {omega}/language/core/proof/foundation.omg as proof;
+
+public let bad_box<Carrier: |proof|::Type<0>>(
+    value: Carrier
+): |proof|::Box<Carrier> =
+    |proof|::box(value);
+"#;
+    let (output, report) = invoke(BAD_BOX_OF_TYPE, &["--check", "--verify"]);
+    assert_eq!(output.status.code(), Some(1), "{report}");
+
+    // Negative 4: `|proof|::squash` requires a `Type` carrier, not a `Strict` proposition.
+    const BAD_SQUASH_OF_STRICT: &str = r#"use {omega}/language/core/proof/foundation.omg as proof;
+
+public let bad_squash<Claim: |proof|::Strict<0>>(
+    evidence: Claim
+): |proof|::Squash<Claim> =
+    |proof|::squash(evidence);
+"#;
+    let (output, report) = invoke(BAD_SQUASH_OF_STRICT, &["--check", "--verify"]);
+    assert_eq!(output.status.code(), Some(1), "{report}");
+
+    // Negative 5: Calling proof foundation operations from an executable machine must reject.
+    const BAD_EXECUTABLE_CALL: &str = r#"use {omega}/language/core/proof/foundation.omg as proof;
+
+public machine bad(value: u64) -> u64 {
+    let _ = |proof|::squash(value);
+    value
+}
+"#;
+    let (output, report) = invoke(BAD_EXECUTABLE_CALL, &["--check"]);
+    assert_eq!(output.status.code(), Some(1), "{report}");
 }

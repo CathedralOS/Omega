@@ -1246,6 +1246,39 @@ impl<'input> SideTableTyper<'input> {
                         Some(TypeId::BOOL)
                     }
                     Some(
+                        IntrinsicDeclaration::ProofAbsurd
+                        | IntrinsicDeclaration::ProofBoxIntro
+                        | IntrinsicDeclaration::ProofUnbox
+                        | IntrinsicDeclaration::ProofOpenBox
+                        | IntrinsicDeclaration::ProofSquashIntro
+                        | IntrinsicDeclaration::ProofOpenSquash,
+                    ) => {
+                        if !self.in_contract && !self.in_mathematical_definition {
+                            self.record_refusal(TypeRefusalKind::NotCallable, span, None, None);
+                            return None;
+                        }
+                        if call.callee.is_valid()
+                            && let ExpressionNode::Name {
+                                application: Some(application),
+                                ..
+                            } = self.ast.expressions.expression(call.callee)
+                        {
+                            for static_argument in application.arguments.iter() {
+                                if static_argument.type_reference.is_valid() {
+                                    let _ = self
+                                        .lower_type_reference(static_argument.type_reference, span);
+                                }
+                            }
+                        }
+                        for static_argument in call.machine_arguments.iter() {
+                            if static_argument.type_reference.is_valid() {
+                                let _ =
+                                    self.lower_type_reference(static_argument.type_reference, span);
+                            }
+                        }
+                        Some(TypeId::BOOL)
+                    }
+                    Some(
                         IntrinsicDeclaration::Snapshot
                         | IntrinsicDeclaration::Old
                         | IntrinsicDeclaration::Remainder,
@@ -1313,6 +1346,7 @@ impl<'input> SideTableTyper<'input> {
                                                 | IntrinsicDeclaration::UniverseLevel
                                                 | IntrinsicDeclaration::Identity
                                                 | IntrinsicDeclaration::TypeWitness
+                                                | IntrinsicDeclaration::ProofEmpty
                                         )
                                     );
                                     if is_prop_sort {

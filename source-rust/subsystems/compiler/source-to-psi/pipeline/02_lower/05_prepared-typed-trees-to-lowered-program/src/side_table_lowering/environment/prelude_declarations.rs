@@ -420,6 +420,13 @@ impl BuildPreludeDeclarations {
                 | IntrinsicDeclaration::Proposition
                 | IntrinsicDeclaration::UniverseLevel
                 | IntrinsicDeclaration::Identity
+                | IntrinsicDeclaration::ProofEmpty
+                | IntrinsicDeclaration::ProofAbsurd
+                | IntrinsicDeclaration::ProofBoxIntro
+                | IntrinsicDeclaration::ProofUnbox
+                | IntrinsicDeclaration::ProofOpenBox
+                | IntrinsicDeclaration::ProofSquashIntro
+                | IntrinsicDeclaration::ProofOpenSquash
                 | IntrinsicDeclaration::Boolean
                 | IntrinsicDeclaration::Accessor
                 | IntrinsicDeclaration::LayoutStorage
@@ -1052,6 +1059,13 @@ pub(super) fn preregister_appended_builtin_atomics(
             | IntrinsicDeclaration::Proposition
             | IntrinsicDeclaration::UniverseLevel
             | IntrinsicDeclaration::Identity
+            | IntrinsicDeclaration::ProofEmpty
+            | IntrinsicDeclaration::ProofAbsurd
+            | IntrinsicDeclaration::ProofBoxIntro
+            | IntrinsicDeclaration::ProofUnbox
+            | IntrinsicDeclaration::ProofOpenBox
+            | IntrinsicDeclaration::ProofSquashIntro
+            | IntrinsicDeclaration::ProofOpenSquash
             | IntrinsicDeclaration::Boolean
             | IntrinsicDeclaration::Accessor
             | IntrinsicDeclaration::LayoutStorage

@@ -105,12 +105,25 @@ pub(super) fn index_scoped_aliases(
         symbols.ensure_source_module(*source_id);
     }
 
-    // Seed compiler-supplied proof-kernel declarations (`Level`, `Type`, `Strict`, `Squash`,
-    // `Box`, `Identity`) into any toolchain `proof/foundation.omg` module scope, and mark
-    // `<build-prelude>` + `DependencyScope::Build` sources + designated `Build::*` operations.
+    // Seed compiler-supplied proof-kernel declarations into any toolchain
+    // `proof/foundation.omg` module scope, and mark `<build-prelude>` +
+    // `DependencyScope::Build` sources + designated `Build::*` operations.
     if let Some(source_map) = sources {
-        const PROOF_FOUNDATION_DECLARATIONS: &[&str] =
-            &["Level", "Type", "Strict", "Squash", "Box", "Identity"];
+        const PROOF_FOUNDATION_DECLARATIONS: &[&str] = &[
+            "Level",
+            "Type",
+            "Strict",
+            "Empty",
+            "Squash",
+            "Box",
+            "Identity",
+            "absurd",
+            "box",
+            "unbox",
+            "open_box",
+            "squash",
+            "open_squash",
+        ];
         let prelude_root = source_admission::source_identity::BUILD_PRELUDE_ROOT;
         let mut user_build_files: Vec<&source_admission::SourceFile> = Vec::new();
         for_each_source_map_file(source_map, selected_only, |file| {
@@ -370,6 +383,7 @@ pub(super) fn index_scoped_aliases(
             }
             if core == Some(BundledFile::CoreFoundation) {
                 let module_scope = symbols.ensure_source_module(file.source_id);
+                symbols.local.proof_foundation_modules.push(module_scope);
                 for &declaration_name in PROOF_FOUNDATION_DECLARATIONS {
                     let name_id = symbols.names.intern(declaration_name);
                     if symbols

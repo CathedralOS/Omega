@@ -43,6 +43,59 @@ fn foundation_wrapper(
     }
 }
 
+fn is_proof_foundation_operation(intrinsic: IntrinsicDeclaration) -> bool {
+    matches!(
+        intrinsic,
+        IntrinsicDeclaration::ProofAbsurd
+            | IntrinsicDeclaration::ProofBoxIntro
+            | IntrinsicDeclaration::ProofUnbox
+            | IntrinsicDeclaration::ProofOpenBox
+            | IntrinsicDeclaration::ProofSquashIntro
+            | IntrinsicDeclaration::ProofOpenSquash
+    )
+}
+
+fn expression_uses_proof_foundation(
+    context: &SideTableContext<'_>,
+    expression: ExpressionHandle,
+) -> bool {
+    let expressions = &context.syntax.expressions;
+    match expressions.expression(expression) {
+        ExpressionNode::Name { .. } => context
+            .resolved
+            .expression_symbol(context.dense_index, expression)
+            .and_then(|symbol| context.resolved.intrinsic(symbol.raw()))
+            .is_some_and(|intrinsic| {
+                intrinsic == IntrinsicDeclaration::ProofEmpty
+                    || is_proof_foundation_operation(intrinsic)
+            }),
+        ExpressionNode::Call(call) => {
+            let callee_uses = call.callee.is_valid()
+                && context
+                    .resolved
+                    .expression_symbol(context.dense_index, call.callee)
+                    .and_then(|symbol| context.resolved.intrinsic(symbol.raw()))
+                    .is_some_and(is_proof_foundation_operation);
+            callee_uses
+                || (call.callee.is_valid()
+                    && expression_uses_proof_foundation(context, call.callee))
+                || expressions
+                    .expression_handles(call.arguments)
+                    .iter()
+                    .any(|&arg| expression_uses_proof_foundation(context, arg))
+        }
+        ExpressionNode::StructLiteral(literal_handle) => expressions
+            .struct_fields(expressions.struct_literal(*literal_handle).fields)
+            .iter()
+            .any(|field| expression_uses_proof_foundation(context, field.value)),
+        ExpressionNode::Match(matched) => expressions
+            .match_arms(matched.arms)
+            .iter()
+            .any(|arm| expression_uses_proof_foundation(context, arm.value)),
+        _ => false,
+    }
+}
+
 #[derive(Clone, PartialEq, Eq)]
 pub(super) enum BinderKind<'syntax> {
     Parameter,
@@ -175,13 +228,15 @@ pub(in crate::side_table_lowering) fn append(
                                     .resolved
                                     .expression_symbol(context.dense_index, body)
                                     .is_some_and(|sym| {
-                                        context.resolved.intrinsic(sym.raw())
-                                            == Some(IntrinsicDeclaration::Identity)
-                                            || context.item_for_symbol(sym.raw()).is_some_and(
-                                                |item| {
-                                                    matches!(syntax.items.item(item), Item::Data(_))
-                                                },
+                                        matches!(
+                                            context.resolved.intrinsic(sym.raw()),
+                                            Some(
+                                                IntrinsicDeclaration::Identity
+                                                    | IntrinsicDeclaration::ProofEmpty
                                             )
+                                        ) || context.item_for_symbol(sym.raw()).is_some_and(
+                                            |item| matches!(syntax.items.item(item), Item::Data(_)),
+                                        )
                                     })
                         }
                         ExpressionNode::Call(call) => {
@@ -190,9 +245,10 @@ pub(in crate::side_table_lowering) fn append(
                                 && context
                                     .resolved
                                     .expression_symbol(context.dense_index, callee)
-                                    .is_some_and(|sym| {
-                                        context.resolved.intrinsic(sym.raw())
-                                            == Some(IntrinsicDeclaration::Identity)
+                                    .and_then(|sym| context.resolved.intrinsic(sym.raw()))
+                                    .is_some_and(|intrinsic| {
+                                        intrinsic == IntrinsicDeclaration::Identity
+                                            || is_proof_foundation_operation(intrinsic)
                                     })
                         }
                         _ => false,
@@ -200,13 +256,28 @@ pub(in crate::side_table_lowering) fn append(
                 }
                 MathematicalDefinitionBody::Assumption => false,
             };
+        let uses_proof_foundation_body = match definition.body {
+            MathematicalDefinitionBody::Definition(body) => {
+                expression_uses_proof_foundation(context, body)
+            }
+            MathematicalDefinitionBody::DependentArrow { body, .. } => {
+                expression_uses_proof_foundation(context, body)
+            }
+            MathematicalDefinitionBody::Assumption => false,
+        };
         if !parameters::has_sort_or_level_parameter(context, generics_params)
             && !is_pure_nullary_strict
+            && !uses_proof_foundation_body
             && !parameters.iter().any(|&parameter| {
                 let domain = syntax.items.mathematical_parameter(parameter).ty;
                 matches!(syntax.items.mathematical_type(domain),
                     MathematicalTypeNode::Ordinary(reference)
-                        if context.resolved.is_strict_type(context.dense_index, *reference))
+                        if context.resolved.is_strict_type(context.dense_index, *reference)
+                            || context
+                                .resolved
+                                .type_symbol(context.dense_index, *reference)
+                                .and_then(|sym| context.resolved.intrinsic(sym.raw()))
+                                == Some(IntrinsicDeclaration::ProofEmpty))
             })
         {
             continue;
@@ -333,7 +404,9 @@ impl<'syntax> Reader<'_, 'syntax> {
     fn needs_expected_argument_type(&self, input: ExpressionHandle) -> bool {
         let expressions = &self.context.syntax.expressions;
         match expressions.expression(input) {
-            ExpressionNode::Match(_) | ExpressionNode::StructLiteral(_) => true,
+            ExpressionNode::Match(_)
+            | ExpressionNode::StructLiteral(_)
+            | ExpressionNode::Call(_) => true,
             ExpressionNode::Name {
                 application: None, ..
             } => self
@@ -344,6 +417,55 @@ impl<'syntax> Reader<'_, 'syntax> {
                 .is_some(),
             _ => false,
         }
+    }
+
+    pub(super) fn whnf_in_context(
+        &mut self,
+        binders: &[Binder<'syntax>],
+        term: TermHandle,
+    ) -> Option<TermHandle> {
+        let context = self.kernel_context(binders)?;
+        mathematical_kernel::weak_head_normalize(
+            &mut self.signature.arena,
+            context.signature(),
+            term,
+            &mut Default::default(),
+        )
+        .ok()
+    }
+
+    fn infer_type_in_context(
+        &mut self,
+        binders: &[Binder<'syntax>],
+        term: TermHandle,
+    ) -> Option<TermHandle> {
+        let context = self.kernel_context(binders)?;
+        mathematical_kernel::infer_type(
+            &mut self.signature.arena,
+            &context,
+            term,
+            &mut Default::default(),
+        )
+        .ok()
+    }
+
+    fn infer_whnf_type_in_context(
+        &mut self,
+        binders: &[Binder<'syntax>],
+        term: TermHandle,
+    ) -> Option<TermHandle> {
+        let context = self.kernel_context(binders)?;
+        let mut budget = Default::default();
+        let inferred =
+            mathematical_kernel::infer_type(&mut self.signature.arena, &context, term, &mut budget)
+                .ok()?;
+        mathematical_kernel::weak_head_normalize(
+            &mut self.signature.arena,
+            context.signature(),
+            inferred,
+            &mut budget,
+        )
+        .ok()
     }
 
     fn expected_application_domain(
@@ -517,26 +639,6 @@ impl<'syntax> Reader<'_, 'syntax> {
         }
     }
 
-    fn is_empty_data(&self, symbol: SymbolId) -> bool {
-        let context = self.context;
-        let syntax = context.syntax;
-        let Some(item_handle) = context.item_for_symbol(symbol.raw()) else {
-            return false;
-        };
-        let Item::Data(data) = syntax.items.item(item_handle) else {
-            return false;
-        };
-        data.supply_mode == language_core::DataSupplyMode::CheckedShape
-            && data.generic_instance.is_none()
-            && data.type_parameters.is_empty()
-            && data.lifetime_parameters.is_empty()
-            && data.requires_facts.is_empty()
-            && data.quotient.is_none()
-            && data.access_policy.is_none()
-            && data.properties == syntax_trees::item::DataProperties::default()
-            && syntax.items.data_members(data.members).is_empty()
-    }
-
     pub(super) fn named_type_or_variable(
         &mut self,
         binders: &[Binder<'syntax>],
@@ -545,7 +647,7 @@ impl<'syntax> Reader<'_, 'syntax> {
         if let Some(term) = self.variable(binders, symbol) {
             return Some(term);
         }
-        if self.is_empty_data(symbol) {
+        if self.context.resolved.intrinsic(symbol.raw()) == Some(IntrinsicDeclaration::ProofEmpty) {
             return Some(self.signature.arena.insert(Term::Empty));
         }
         self.named_data_type(binders, symbol, &[])
@@ -635,14 +737,17 @@ impl<'syntax> Reader<'_, 'syntax> {
         let symbol = context
             .resolved
             .type_symbol(context.dense_index, reference)?;
-        if let Some(intrinsic) = context.resolved.intrinsic(symbol.raw())
-            && matches!(
+        if let Some(intrinsic) = context.resolved.intrinsic(symbol.raw()) {
+            if matches!(
                 intrinsic,
                 IntrinsicDeclaration::Strict | IntrinsicDeclaration::TypeWitness
-            )
-        {
-            let sort = self.sort(reference, intrinsic)?;
-            return Some(self.signature.arena.insert(Term::Sort(sort)));
+            ) {
+                let sort = self.sort(reference, intrinsic)?;
+                return Some(self.signature.arena.insert(Term::Sort(sort)));
+            }
+            if intrinsic == IntrinsicDeclaration::ProofEmpty {
+                return Some(self.signature.arena.insert(Term::Empty));
+            }
         }
         match syntax.type_references.type_reference(reference) {
             TypeReferenceNode::Named(identifier) => {
@@ -652,11 +757,24 @@ impl<'syntax> Reader<'_, 'syntax> {
                 self.named_type_or_variable(binders, symbol)
             }
             TypeReferenceNode::Generic {
+                base_name,
                 arguments,
                 lifetime_arguments,
-                ..
             } if lifetime_arguments.is_empty() => {
                 let arg_handles = syntax.type_references.type_reference_handles(*arguments);
+                if let Some(wrapper) = foundation_wrapper(context, std::slice::from_ref(base_name))
+                {
+                    let [arg_ref] = arg_handles else {
+                        return None;
+                    };
+                    let ty = self.reference_ty(binders, *arg_ref)?;
+                    return Some(match wrapper {
+                        FoundationWrapper::Squash => {
+                            self.signature.arena.insert(Term::Squash { ty })
+                        }
+                        FoundationWrapper::Box => self.signature.arena.insert(Term::Box { ty }),
+                    });
+                }
                 if self
                     .definitions
                     .binary_search_by_key(&symbol, |row| row.0)
@@ -833,7 +951,7 @@ impl<'syntax> Reader<'_, 'syntax> {
                 if application.is_none()
                     && let Some((owner, ordinal)) = context.resolved.variant_owner(symbol)
                 {
-                    return self.named_unit_constructor(expected, owner, ordinal as usize);
+                    return self.named_unit_constructor(binders, expected, owner, ordinal as usize);
                 }
                 match application {
                     None => {
@@ -841,8 +959,9 @@ impl<'syntax> Reader<'_, 'syntax> {
                             let spelling = path[0].as_str(context.syntax);
                             self.variable_with_name(binders, symbol, Some(spelling))
                                 .or_else(|| {
-                                    self.is_empty_data(symbol)
-                                        .then(|| self.signature.arena.insert(Term::Empty))
+                                    (context.resolved.intrinsic(symbol.raw())
+                                        == Some(IntrinsicDeclaration::ProofEmpty))
+                                    .then(|| self.signature.arena.insert(Term::Empty))
                                 })
                                 .or_else(|| self.named_data_type(binders, symbol, &[]))
                                 .ok_or_else(|| {
@@ -886,54 +1005,86 @@ impl<'syntax> Reader<'_, 'syntax> {
                         Unserved::Expression("named implication proof term").at_machine(self.entry)
                     );
                 }
-                let direct_callee = match expressions.expression(call.callee) {
+                let (direct_callee, static_arguments): (
+                    Option<SymbolId>,
+                    &[syntax_trees::expression::StaticMachineArgument],
+                ) = match expressions.expression(call.callee) {
                     ExpressionNode::Name {
                         members,
                         application: None,
-                    } if !expressions.identifier_path_members(*members).is_empty() => context
-                        .resolved
-                        .expression_symbol(context.dense_index, call.callee),
-                    _ => None,
+                    } if !expressions.identifier_path_members(*members).is_empty() => (
+                        context
+                            .resolved
+                            .expression_symbol(context.dense_index, call.callee),
+                        &call.machine_arguments,
+                    ),
+                    ExpressionNode::Name {
+                        members,
+                        application: Some(application),
+                    } if !expressions.identifier_path_members(*members).is_empty()
+                        && call.machine_arguments.is_empty()
+                        && application.lifetime_arguments.is_empty()
+                        && !application.member.is_valid() =>
+                    {
+                        (
+                            context
+                                .resolved
+                                .expression_symbol(context.dense_index, call.callee),
+                            &application.arguments,
+                        )
+                    }
+                    _ => (None, &call.machine_arguments),
                 };
                 if let Some(callee_symbol) = direct_callee {
-                    if context.resolved.intrinsic(callee_symbol.raw())
-                        == Some(IntrinsicDeclaration::Identity)
-                    {
-                        let [type_argument] = call.machine_arguments.as_ref() else {
-                            return Err(Unserved::Expression("identity needs its carrier type")
+                    if let Some(intrinsic) = context.resolved.intrinsic(callee_symbol.raw()) {
+                        if intrinsic == IntrinsicDeclaration::Identity {
+                            let [type_argument] = static_arguments else {
+                                return Err(Unserved::Expression(
+                                    "identity needs its carrier type",
+                                )
                                 .at_machine(self.entry));
-                        };
-                        let [left_expr, right_expr] =
-                            expressions.expression_handles(call.arguments)
-                        else {
-                            return Err(Unserved::Expression("identity needs both endpoints")
-                                .at_machine(self.entry));
-                        };
-                        let carrier = self
-                            .static_carrier_type(binders, type_argument)
-                            .ok_or_else(|| {
-                                Unserved::Expression("identity needs its carrier type")
-                                    .at_machine(self.entry)
-                            })?;
-                        let left = self.term(binders, *left_expr, Some(carrier), None)?;
-                        let right = self.term(binders, *right_expr, Some(carrier), None)?;
-                        return Ok(self.signature.arena.insert(Term::Id {
-                            ty: carrier,
-                            left,
-                            right,
-                        }));
+                            };
+                            let [left_expr, right_expr] =
+                                expressions.expression_handles(call.arguments)
+                            else {
+                                return Err(Unserved::Expression("identity needs both endpoints")
+                                    .at_machine(self.entry));
+                            };
+                            let carrier = self
+                                .static_carrier_type(binders, type_argument)
+                                .ok_or_else(|| {
+                                    Unserved::Expression("identity needs its carrier type")
+                                        .at_machine(self.entry)
+                                })?;
+                            let left = self.term(binders, *left_expr, Some(carrier), None)?;
+                            let right = self.term(binders, *right_expr, Some(carrier), None)?;
+                            return Ok(self.signature.arena.insert(Term::Id {
+                                ty: carrier,
+                                left,
+                                right,
+                            }));
+                        }
+                        if is_proof_foundation_operation(intrinsic) {
+                            return self.lower_proof_foundation_call(
+                                binders,
+                                intrinsic,
+                                static_arguments,
+                                expressions.expression_handles(call.arguments),
+                                expected,
+                            );
+                        }
                     }
                     if callee_symbol == self.current_definition {
                         return self.named_recursive_call(binders, call);
                     }
                 }
-                let function = if call.machine_arguments.is_empty() {
+                let function = if static_arguments.is_empty() {
                     self.term(binders, call.callee, None, None)?
                 } else {
                     let symbol = direct_callee.ok_or_else(|| {
                         Unserved::Expression("named implication proof term").at_machine(self.entry)
                     })?;
-                    self.instantiate(binders, symbol, &call.machine_arguments)
+                    self.instantiate(binders, symbol, static_arguments)
                         .ok_or_else(|| {
                             Unserved::Expression("named implication proof term")
                                 .at_machine(self.entry)
@@ -946,6 +1097,368 @@ impl<'syntax> Reader<'_, 'syntax> {
                 )
             }
             _ => Err(Unserved::Expression("named implication proof term").at_machine(self.entry)),
+        }
+    }
+
+    fn lower_proof_foundation_call(
+        &mut self,
+        binders: &[Binder<'syntax>],
+        intrinsic: IntrinsicDeclaration,
+        static_arguments: &[syntax_trees::expression::StaticMachineArgument],
+        arguments: &[ExpressionHandle],
+        expected: Option<TermHandle>,
+    ) -> Checked<TermHandle> {
+        match intrinsic {
+            IntrinsicDeclaration::ProofAbsurd => {
+                let [contradiction_expression] = arguments else {
+                    return Err(Unserved::Expression(
+                        "absurd requires one Empty contradiction argument",
+                    )
+                    .at_machine(self.entry));
+                };
+                let target_type = match static_arguments {
+                    [] => expected.ok_or_else(|| {
+                        Unserved::Expression(
+                            "absurd requires an explicit or expected mathematical target type",
+                        )
+                        .at_machine(self.entry)
+                    })?,
+                    [type_argument] => self
+                        .static_carrier_type(binders, type_argument)
+                        .ok_or_else(|| {
+                            Unserved::Expression("absurd target type is not a mathematical type")
+                                .at_machine(self.entry)
+                        })?,
+                    _ => {
+                        return Err(Unserved::Expression(
+                            "absurd accepts at most one explicit target type argument",
+                        )
+                        .at_machine(self.entry));
+                    }
+                };
+                let empty_type = self.signature.arena.insert(Term::Empty);
+                let scrutinee =
+                    self.term(binders, *contradiction_expression, Some(empty_type), None)?;
+                Ok(self.signature.arena.insert(Term::EmptyElim {
+                    ty: target_type,
+                    scrutinee,
+                }))
+            }
+            IntrinsicDeclaration::ProofBoxIntro => {
+                let [evidence_expression] = arguments else {
+                    return Err(Unserved::Expression("box requires one evidence argument")
+                        .at_machine(self.entry));
+                };
+                let explicit_claim = match static_arguments {
+                    [] => None,
+                    [type_argument] => Some(
+                        self.static_carrier_type(binders, type_argument)
+                            .ok_or_else(|| {
+                                Unserved::Expression("box claim type is not a mathematical type")
+                                    .at_machine(self.entry)
+                            })?,
+                    ),
+                    _ => {
+                        return Err(Unserved::Expression(
+                            "box accepts at most one explicit claim type argument",
+                        )
+                        .at_machine(self.entry));
+                    }
+                };
+                let expected_claim = explicit_claim.or_else(|| {
+                    let expected_ty = expected?;
+                    let normalized = self.whnf_in_context(binders, expected_ty)?;
+                    match self.signature.arena.get(normalized) {
+                        Term::Box { ty } => Some(ty),
+                        _ => None,
+                    }
+                });
+                let evidence = self.term(binders, *evidence_expression, expected_claim, None)?;
+                let claim_type = match expected_claim {
+                    Some(claim) => claim,
+                    None => self
+                        .infer_type_in_context(binders, evidence)
+                        .ok_or_else(|| {
+                            Unserved::Expression("box needs an explicit or inferable claim type")
+                                .at_machine(self.entry)
+                        })?,
+                };
+                Ok(self.signature.arena.insert(Term::BoxIntro {
+                    ty: claim_type,
+                    value: evidence,
+                }))
+            }
+            IntrinsicDeclaration::ProofUnbox => {
+                let [boxed_expression] = arguments else {
+                    return Err(Unserved::Expression("unbox requires one Box argument")
+                        .at_machine(self.entry));
+                };
+                let expected_claim = match static_arguments {
+                    [] => expected,
+                    [type_argument] => Some(
+                        self.static_carrier_type(binders, type_argument)
+                            .ok_or_else(|| {
+                                Unserved::Expression("unbox claim type is not a mathematical type")
+                                    .at_machine(self.entry)
+                            })?,
+                    ),
+                    _ => {
+                        return Err(Unserved::Expression(
+                            "unbox accepts at most one explicit claim type argument",
+                        )
+                        .at_machine(self.entry));
+                    }
+                };
+                let expected_boxed =
+                    expected_claim.map(|ty| self.signature.arena.insert(Term::Box { ty }));
+                let scrutinee = self.term(binders, *boxed_expression, expected_boxed, None)?;
+                let scrutinee_type = self
+                    .infer_whnf_type_in_context(binders, scrutinee)
+                    .ok_or_else(|| {
+                        Unserved::Expression("unbox requires a Box argument").at_machine(self.entry)
+                    })?;
+                let Term::Box { ty: claim_type } = self.signature.arena.get(scrutinee_type) else {
+                    return Err(Unserved::Expression("unbox requires a Box argument")
+                        .at_machine(self.entry));
+                };
+                Ok(self.open_strict_result(claim_type, scrutinee_type, scrutinee))
+            }
+            IntrinsicDeclaration::ProofOpenBox => {
+                let [boxed_expression, motive_expression, prove_expression] = arguments else {
+                    return Err(Unserved::Expression(
+                        "open_box requires boxed, motive, and prove arguments",
+                    )
+                    .at_machine(self.entry));
+                };
+                let expected_boxed = match static_arguments {
+                    [] => None,
+                    [type_argument] => {
+                        let claim = self
+                            .static_carrier_type(binders, type_argument)
+                            .ok_or_else(|| {
+                                Unserved::Expression(
+                                    "open_box claim type is not a mathematical type",
+                                )
+                                .at_machine(self.entry)
+                            })?;
+                        Some(self.signature.arena.insert(Term::Box { ty: claim }))
+                    }
+                    _ => {
+                        return Err(Unserved::Expression(
+                            "open_box accepts at most one explicit claim type argument",
+                        )
+                        .at_machine(self.entry));
+                    }
+                };
+                let scrutinee = self.term(binders, *boxed_expression, expected_boxed, None)?;
+                let motive = self.term(binders, *motive_expression, None, None)?;
+                let expected_prove = self
+                    .infer_whnf_type_in_context(binders, scrutinee)
+                    .and_then(
+                        |scrutinee_type| match self.signature.arena.get(scrutinee_type) {
+                            Term::Box { ty: claim_type } => {
+                                let shifted_motive = mathematical_kernel::shift(
+                                    &mut self.signature.arena,
+                                    motive,
+                                    0,
+                                    1,
+                                );
+                                let shifted_claim = mathematical_kernel::shift(
+                                    &mut self.signature.arena,
+                                    claim_type,
+                                    0,
+                                    1,
+                                );
+                                let bound_evidence = self.signature.arena.insert(Term::Variable(0));
+                                let boxed_evidence = self.signature.arena.insert(Term::BoxIntro {
+                                    ty: shifted_claim,
+                                    value: bound_evidence,
+                                });
+                                let codomain = self.signature.arena.insert(Term::Apply {
+                                    function: shifted_motive,
+                                    argument: boxed_evidence,
+                                });
+                                Some(self.signature.arena.insert(Term::Pi {
+                                    domain: claim_type,
+                                    codomain,
+                                }))
+                            }
+                            _ => None,
+                        },
+                    );
+                let body = self.term(binders, *prove_expression, expected_prove, None)?;
+                Ok(self.signature.arena.insert(Term::BoxElim {
+                    motive,
+                    body,
+                    scrutinee,
+                }))
+            }
+            IntrinsicDeclaration::ProofSquashIntro => {
+                let [witness_expression] = arguments else {
+                    return Err(Unserved::Expression("squash requires one witness argument")
+                        .at_machine(self.entry));
+                };
+                let explicit_carrier = match static_arguments {
+                    [] => None,
+                    [type_argument] => Some(
+                        self.static_carrier_type(binders, type_argument)
+                            .ok_or_else(|| {
+                                Unserved::Expression(
+                                    "squash carrier type is not a mathematical type",
+                                )
+                                .at_machine(self.entry)
+                            })?,
+                    ),
+                    _ => {
+                        return Err(Unserved::Expression(
+                            "squash accepts at most one explicit carrier type argument",
+                        )
+                        .at_machine(self.entry));
+                    }
+                };
+                let expected_carrier = explicit_carrier.or_else(|| {
+                    let expected_ty = expected?;
+                    let normalized = self.whnf_in_context(binders, expected_ty)?;
+                    match self.signature.arena.get(normalized) {
+                        Term::Squash { ty } => Some(ty),
+                        _ => None,
+                    }
+                });
+                let witness = self.term(binders, *witness_expression, expected_carrier, None)?;
+                let carrier_type = match expected_carrier {
+                    Some(carrier) => carrier,
+                    None => self
+                        .infer_type_in_context(binders, witness)
+                        .ok_or_else(|| {
+                            Unserved::Expression(
+                                "squash needs an explicit or inferable carrier type",
+                            )
+                            .at_machine(self.entry)
+                        })?,
+                };
+                Ok(self.signature.arena.insert(Term::SquashIntro {
+                    ty: carrier_type,
+                    value: witness,
+                }))
+            }
+            IntrinsicDeclaration::ProofOpenSquash => {
+                let [present_expression, prove_expression] = arguments else {
+                    return Err(Unserved::Expression(
+                        "open_squash requires present and prove arguments",
+                    )
+                    .at_machine(self.entry));
+                };
+                let (explicit_carrier, explicit_goal) = match static_arguments {
+                    [] => (None, None),
+                    [goal_argument] => (
+                        None,
+                        Some(
+                            self.static_carrier_type(binders, goal_argument)
+                                .ok_or_else(|| {
+                                    Unserved::Expression(
+                                        "open_squash target type is not a mathematical type",
+                                    )
+                                    .at_machine(self.entry)
+                                })?,
+                        ),
+                    ),
+                    [carrier_argument, goal_argument] => (
+                        Some(
+                            self.static_carrier_type(binders, carrier_argument)
+                                .ok_or_else(|| {
+                                    Unserved::Expression(
+                                        "open_squash carrier type is not a mathematical type",
+                                    )
+                                    .at_machine(self.entry)
+                                })?,
+                        ),
+                        Some(
+                            self.static_carrier_type(binders, goal_argument)
+                                .ok_or_else(|| {
+                                    Unserved::Expression(
+                                        "open_squash target type is not a mathematical type",
+                                    )
+                                    .at_machine(self.entry)
+                                })?,
+                        ),
+                    ),
+                    _ => {
+                        return Err(Unserved::Expression(
+                            "open_squash accepts at most two explicit type arguments",
+                        )
+                        .at_machine(self.entry));
+                    }
+                };
+                let expected_present =
+                    explicit_carrier.map(|ty| self.signature.arena.insert(Term::Squash { ty }));
+                let scrutinee = self.term(binders, *present_expression, expected_present, None)?;
+                let carrier_type = explicit_carrier.or_else(|| {
+                    let scrutinee_type = self.infer_whnf_type_in_context(binders, scrutinee)?;
+                    match self.signature.arena.get(scrutinee_type) {
+                        Term::Squash { ty } => Some(ty),
+                        _ => None,
+                    }
+                });
+                let goal_type = explicit_goal.or(expected);
+                let (proposition, function) = match goal_type {
+                    Some(proposition) => {
+                        let expected_prove = carrier_type.map(|carrier| {
+                            let shifted_goal = mathematical_kernel::shift(
+                                &mut self.signature.arena,
+                                proposition,
+                                0,
+                                1,
+                            );
+                            self.signature.arena.insert(Term::Pi {
+                                domain: carrier,
+                                codomain: shifted_goal,
+                            })
+                        });
+                        let function =
+                            self.term(binders, *prove_expression, expected_prove, None)?;
+                        (proposition, function)
+                    }
+                    None => {
+                        let function = self.term(binders, *prove_expression, None, None)?;
+                        let function_type = self
+                            .infer_whnf_type_in_context(binders, function)
+                            .ok_or_else(|| {
+                                Unserved::Expression(
+                                    "open_squash requires an explicit or expected strict target proposition",
+                                )
+                                .at_machine(self.entry)
+                            })?;
+                        let Term::Pi { codomain, .. } = self.signature.arena.get(function_type)
+                        else {
+                            return Err(Unserved::Expression(
+                                "open_squash prove handler must be a mathematical function",
+                            )
+                            .at_machine(self.entry));
+                        };
+                        if inductives::term_mentions_var(&self.signature.arena, codomain, 0) {
+                            return Err(Unserved::Expression(
+                                "open_squash requires an explicit or expected non-dependent strict target proposition",
+                            )
+                            .at_machine(self.entry));
+                        }
+                        let proposition = mathematical_kernel::substitute(
+                            &mut self.signature.arena,
+                            codomain,
+                            scrutinee,
+                        );
+                        (proposition, function)
+                    }
+                };
+                Ok(self.signature.arena.insert(Term::SquashElim {
+                    proposition,
+                    function,
+                    scrutinee,
+                }))
+            }
+            _ => Err(
+                Unserved::Expression("unsupported proof foundation operation")
+                    .at_machine(self.entry),
+            ),
         }
     }
 }

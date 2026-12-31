@@ -345,10 +345,24 @@ pub enum FixedCoreDeclaration {
     Identity,
     /* `core::Box` — the relevant type of a strict proposition. */
     Box,
+    /* `core::Empty` — uninhabited strict proposition in `Strict<0>`. */
+    Empty,
+    /* `core::absurd` — eliminates `Empty` into any mathematical type or proposition. */
+    Absurd,
+    /* `core::box` — wraps strict evidence into `Box<Claim>`. */
+    BoxIntro,
+    /* `core::unbox` — non-dependent elimination of `Box<Claim>`. */
+    Unbox,
+    /* `core::open_box` — dependent elimination of `Box<Claim>`. */
+    OpenBox,
+    /* `core::squash` — establishes witness-hidden existence in `Squash<Carrier>`. */
+    SquashIntro,
+    /* `core::open_squash` — eliminates `Squash<Carrier>` into a strict proposition. */
+    OpenSquash,
 }
 
 impl FixedCoreDeclaration {
-    pub const COUNT: usize = 6;
+    pub const COUNT: usize = 13;
 
     /// The fixed vocabulary in root-child order: every member's
     /// [`ordinal`](Self::ordinal) is its index here.
@@ -359,6 +373,13 @@ impl FixedCoreDeclaration {
         Self::Squash,
         Self::Identity,
         Self::Box,
+        Self::Empty,
+        Self::Absurd,
+        Self::BoxIntro,
+        Self::Unbox,
+        Self::OpenBox,
+        Self::SquashIntro,
+        Self::OpenSquash,
     ];
 
     /// Stable atoms for qualified type identities. Only sealed declarations
@@ -371,6 +392,13 @@ impl FixedCoreDeclaration {
             Self::Squash => "proof-squash",
             Self::Identity => "proof-identity",
             Self::Box => "proof-box",
+            Self::Empty => "proof-empty",
+            Self::Absurd => "proof-absurd",
+            Self::BoxIntro => "proof-box-intro",
+            Self::Unbox => "proof-unbox",
+            Self::OpenBox => "proof-open-box",
+            Self::SquashIntro => "proof-squash-intro",
+            Self::OpenSquash => "proof-open-squash",
         }
     }
 
@@ -383,6 +411,13 @@ impl FixedCoreDeclaration {
             Self::Squash => "core::Squash",
             Self::Identity => "core::Identity",
             Self::Box => "core::Box",
+            Self::Empty => "core::Empty",
+            Self::Absurd => "core::absurd",
+            Self::BoxIntro => "core::box",
+            Self::Unbox => "core::unbox",
+            Self::OpenBox => "core::open_box",
+            Self::SquashIntro => "core::squash",
+            Self::OpenSquash => "core::open_squash",
         }
     }
 
@@ -399,6 +434,13 @@ impl FixedCoreDeclaration {
             Self::Squash => 3,
             Self::Identity => 4,
             Self::Box => 5,
+            Self::Empty => 6,
+            Self::Absurd => 7,
+            Self::BoxIntro => 8,
+            Self::Unbox => 9,
+            Self::OpenBox => 10,
+            Self::SquashIntro => 11,
+            Self::OpenSquash => 12,
         }
     }
 
@@ -419,6 +461,13 @@ impl FixedCoreDeclaration {
             "Squash" => Some(Self::Squash),
             "Identity" => Some(Self::Identity),
             "Box" => Some(Self::Box),
+            "Empty" => Some(Self::Empty),
+            "absurd" => Some(Self::Absurd),
+            "box" => Some(Self::BoxIntro),
+            "unbox" => Some(Self::Unbox),
+            "open_box" => Some(Self::OpenBox),
+            "squash" => Some(Self::SquashIntro),
+            "open_squash" => Some(Self::OpenSquash),
             _ => None,
         }
     }
