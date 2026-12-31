@@ -27,6 +27,7 @@ use self::arena::{INLINE_RECURSION_DEPTH, Rows, SharedColumn, Slices, Span, post
 use self::operands::{Identities, Mathematics};
 use self::scalar::Terms;
 pub use self::scalar::{ScalarTermView, TermId};
+use ::arena::FlatFnvMap;
 use numerics::float_projection::FloatProjectionContractIdentity;
 use numerics::float_semantics::FloatSemanticContractIdentity;
 use semantic_vocabulary::{
@@ -34,7 +35,7 @@ use semantic_vocabulary::{
     IeeeFloatStructuralField, IntegerType, PlaceId, Proposition, PropositionId, StructuralCaseId,
     StructuralCaseSubject, StructuralTypeId, ValueId,
 };
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct PropId(u32);
@@ -139,36 +140,29 @@ type Conversion = (
     FloatSemanticContractIdentity,
 );
 
-/// Lowering needs no proposition columns until a machine is checked. Share
-/// one empty arena, then detach the columns on the first write. A frozen
-/// body retains its shared prefix when a later proof adds phase rows.
-#[derive(Debug, Clone, Hash)]
+/// Lowering needs no proposition columns until a machine is checked. Empty
+/// arenas hold `None` (zero heap allocation and zero shared refcount traffic),
+/// allocating `PropositionColumns` lazily on first write. A frozen body retains
+/// its shared prefix when a later proof adds phase rows.
+#[derive(Debug, Clone, Default)]
 pub struct MachinePropositions {
-    columns: Arc<PropositionColumns>,
+    columns: Option<Arc<PropositionColumns>>,
 }
 
-impl Default for MachinePropositions {
-    fn default() -> Self {
-        static EMPTY: OnceLock<Arc<PropositionColumns>> = OnceLock::new();
-        Self {
-            columns: Arc::clone(EMPTY.get_or_init(|| Arc::new(PropositionColumns::default()))),
+const _: () = assert!(std::mem::size_of::<MachinePropositions>() == 8);
+
+impl std::hash::Hash for MachinePropositions {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        match &self.columns {
+            Some(columns) => columns.hash(state),
+            None => PropositionColumns::hash_empty(state),
         }
     }
 }
 
-#[derive(Debug, Clone, Default, Hash)]
-struct PropositionColumns {
-    rows: Rows<Node>,
-    // Dense per-node value and case-subject dependencies computed bottom-up
-    // once when a node is first interned, so compound propositions reuse their
-    // children's slices. The bool tracks whether dependency tracking saw every
-    // operand (false for opaque forms like `Atom`, `CpuSupports`,
-    // `IeeeFloatComparison`, `ContentConservation`, or structural reads).
-    inputs: SharedColumn<((Span, Span, bool), terminal_psi::PropositionFeatures)>, // Parallel to `rows`; pushed whenever `rows.intern` allocates a new ID.
-    input_values: Slices<ValueId>, // Sorted, deduplicated `ValueId` slices addressed by `inputs`.
+#[derive(Debug, Clone, Default)]
+struct ColdPropositionColumns {
     input_case_subjects: Slices<u32>, // Sorted, deduplicated `subjects` row IDs addressed by `inputs`.
-    members: Slices<PropId>, // Child lists for `Node::Conjunction` and `Node::Disjunction`.
-    terms: Terms,
     math: Mathematics,
     identities: Identities,
     subjects: Rows<StructuralCaseSubject>,
@@ -179,30 +173,217 @@ struct PropositionColumns {
     universals: Rows<(StructuralTypeId, PlaceId, PropId)>,
 }
 
+impl ColdPropositionColumns {
+    fn share_body(&mut self) {
+        self.input_case_subjects.share_body();
+        self.math.share_body();
+        self.identities.share_body();
+        self.subjects.share_body();
+        self.float_fields.share_body();
+        self.contents.share_body();
+        self.conversions.share_body();
+        self.float_int_exacts.share_body();
+        self.universals.share_body();
+    }
+
+    fn is_body_packed(&self) -> bool {
+        self.input_case_subjects.is_body_packed()
+            && self.math.is_body_packed()
+            && self.identities.is_body_packed()
+            && self.subjects.is_body_packed()
+            && self.float_fields.is_body_packed()
+            && self.contents.is_body_packed()
+            && self.conversions.is_body_packed()
+            && self.float_int_exacts.is_body_packed()
+            && self.universals.is_body_packed()
+    }
+}
+
+#[derive(Debug, Clone, Default)]
+struct PropositionColumns {
+    rows: Rows<Node>,
+    // Dense per-node value and case-subject dependencies computed bottom-up
+    // once when a node is first interned, so compound propositions reuse their
+    // children's slices. The bool tracks whether dependency tracking saw every
+    // operand (false for opaque forms like `Atom`, `CpuSupports`,
+    // `IeeeFloatComparison`, `ContentConservation`, or structural reads).
+    inputs: SharedColumn<((Span, Span, bool), terminal_psi::PropositionFeatures)>, // Parallel to `rows`; pushed whenever `rows.intern` allocates a new ID.
+    input_values: Slices<ValueId>, // Sorted, deduplicated `ValueId` slices addressed by `inputs`.
+    members: Slices<PropId>,       // Child lists for `Node::Conjunction` and `Node::Disjunction`.
+    terms: Terms,
+    cold: Option<Box<ColdPropositionColumns>>,
+}
+
+const _: () = assert!(std::mem::size_of::<PropositionColumns>() <= 256);
+
+impl std::hash::Hash for PropositionColumns {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.rows.hash(state);
+        self.inputs.hash(state);
+        self.input_values.hash(state);
+        self.members.hash(state);
+        self.terms.hash(state);
+        if let Some(cold) = &self.cold {
+            cold.input_case_subjects.hash(state);
+            cold.math.hash(state);
+            cold.identities.hash(state);
+            cold.subjects.hash(state);
+            cold.float_fields.hash(state);
+            cold.contents.hash(state);
+            cold.conversions.hash(state);
+            cold.float_int_exacts.hash(state);
+            cold.universals.hash(state);
+        } else {
+            // 1 input_case_subjects + 1 math + 6 identities + 6 cold Rows = 14 empty arenas.
+            for _ in 0..14 {
+                0usize.hash(state);
+            }
+        }
+    }
+}
+
+impl PropositionColumns {
+    fn hash_empty<H: std::hash::Hasher>(state: &mut H) {
+        use std::hash::Hash as _;
+        // 4 hot arenas (rows, inputs, input_values, members) + Terms + 14 cold arenas.
+        for _ in 0..4 {
+            0usize.hash(state);
+        }
+        Terms::hash_empty(state);
+        for _ in 0..14 {
+            0usize.hash(state);
+        }
+    }
+
+    fn is_body_packed(&self) -> bool {
+        self.rows.is_body_packed()
+            && self.inputs.is_body_packed()
+            && self.input_values.is_body_packed()
+            && self.members.is_body_packed()
+            && self.terms.is_body_packed()
+            && self
+                .cold
+                .as_deref()
+                .is_none_or(ColdPropositionColumns::is_body_packed)
+    }
+
+    fn pack_wave(columns_list: &mut [&mut Self]) {
+        if columns_list.iter().all(|columns| columns.is_body_packed()) {
+            return;
+        }
+        Rows::pack_wave(columns_list.iter_mut().map(|c| &mut c.rows));
+        SharedColumn::pack_wave(columns_list.iter_mut().map(|c| &mut c.inputs));
+        Slices::pack_wave(columns_list.iter_mut().map(|c| &mut c.input_values));
+        Slices::pack_wave(columns_list.iter_mut().map(|c| &mut c.members));
+        let mut terms: Vec<&mut Terms> = columns_list.iter_mut().map(|c| &mut c.terms).collect();
+        Terms::pack_wave(&mut terms);
+
+        let mut cold_list: Vec<&mut ColdPropositionColumns> = columns_list
+            .iter_mut()
+            .filter_map(|c| c.cold.as_deref_mut())
+            .collect();
+        if cold_list.is_empty() || cold_list.iter().all(|c| c.is_body_packed()) {
+            return;
+        }
+        Slices::pack_wave(cold_list.iter_mut().map(|c| &mut c.input_case_subjects));
+        Mathematics::pack_wave(cold_list.iter_mut().map(|c| &mut c.math));
+        let mut identities: Vec<&mut Identities> =
+            cold_list.iter_mut().map(|c| &mut c.identities).collect();
+        Identities::pack_wave(&mut identities);
+        Rows::pack_wave(cold_list.iter_mut().map(|c| &mut c.subjects));
+        Rows::pack_wave(cold_list.iter_mut().map(|c| &mut c.float_fields));
+        Rows::pack_wave(cold_list.iter_mut().map(|c| &mut c.contents));
+        Rows::pack_wave(cold_list.iter_mut().map(|c| &mut c.conversions));
+        Rows::pack_wave(cold_list.iter_mut().map(|c| &mut c.float_int_exacts));
+        Rows::pack_wave(cold_list.iter_mut().map(|c| &mut c.universals));
+    }
+}
+
 impl MachinePropositions {
     pub fn is_empty(&self) -> bool {
-        self.columns.rows.len() == 0
+        self.columns
+            .as_deref()
+            .is_none_or(|columns| columns.rows.len() == 0)
+    }
+
+    pub fn is_packed(&self) -> bool {
+        self.columns
+            .as_deref()
+            .is_none_or(PropositionColumns::is_body_packed)
+    }
+
+    /// Wave-packs frozen body columns across a wave of `MachinePropositions`
+    /// into shared wave slabs while preserving `Arc` sharing between clones.
+    pub fn pack_wave<'a>(tables: impl Iterator<Item = &'a mut Self>) {
+        let mut tables: Vec<&'a mut Self> = tables.collect();
+        if tables.iter().all(|table| table.is_packed()) {
+            return;
+        }
+        let mut seen: FlatFnvMap<usize, usize> = FlatFnvMap::default();
+        let mut duplicates: Vec<(usize, usize)> = Vec::new();
+        let mut leader_indices: Vec<usize> = Vec::new();
+
+        for (index, table) in tables.iter_mut().enumerate() {
+            let Some(columns) = &table.columns else {
+                continue;
+            };
+            if columns.rows.len() == 0 {
+                table.columns = None;
+                continue;
+            }
+            if columns.is_body_packed() {
+                continue;
+            }
+            let ptr = Arc::as_ptr(columns) as usize;
+            if let Some(&leader) = seen.get(ptr) {
+                duplicates.push((index, leader));
+                continue;
+            }
+            if Arc::strong_count(columns) > 1 {
+                seen.insert(ptr, index);
+            }
+            leader_indices.push(index);
+        }
+
+        if leader_indices.is_empty() {
+            return;
+        }
+        let mut owned_columns: Vec<PropositionColumns> = Vec::with_capacity(leader_indices.len());
+        for &leader in &leader_indices {
+            let arc = tables[leader].columns.take().expect("leader has columns");
+            let owned = match Arc::try_unwrap(arc) {
+                Ok(owned) => owned,
+                Err(still_shared) => (*still_shared).clone(),
+            };
+            owned_columns.push(owned);
+        }
+        let mut refs: Vec<&mut PropositionColumns> = owned_columns.iter_mut().collect();
+        PropositionColumns::pack_wave(&mut refs);
+        for (leader, packed) in leader_indices.into_iter().zip(owned_columns) {
+            tables[leader].columns = Some(Arc::new(packed));
+        }
+        for (dup_index, leader) in duplicates {
+            tables[dup_index].columns = tables[leader].columns.clone();
+        }
     }
 
     pub fn share_body(&mut self) {
-        if self.columns.rows.len() == 0 {
+        let Some(columns_arc) = &mut self.columns else {
+            return;
+        };
+        if columns_arc.rows.len() == 0 {
+            self.columns = None;
             return;
         }
-        let columns = Arc::make_mut(&mut self.columns);
+        let columns = Arc::make_mut(columns_arc);
         columns.rows.share_body();
         columns.inputs.share_body();
         columns.input_values.share_body();
-        columns.input_case_subjects.share_body();
         columns.members.share_body();
         columns.terms.share_body();
-        columns.math.share_body();
-        columns.identities.share_body();
-        columns.subjects.share_body();
-        columns.float_fields.share_body();
-        columns.contents.share_body();
-        columns.conversions.share_body();
-        columns.float_int_exacts.share_body();
-        columns.universals.share_body();
+        if let Some(cold) = &mut columns.cold {
+            cold.share_body();
+        }
     }
 
     pub fn intern(&mut self, value: Proposition) -> PropId {
@@ -210,7 +391,10 @@ impl MachinePropositions {
     }
 
     pub fn intern_ref(&mut self, value: &Proposition) -> PropId {
-        let columns = Arc::make_mut(&mut self.columns);
+        let columns = Arc::make_mut(
+            self.columns
+                .get_or_insert_with(|| Arc::new(PropositionColumns::default())),
+        );
         columns.intern_bounded(
             value,
             INLINE_RECURSION_DEPTH,
@@ -321,6 +505,10 @@ impl PropositionColumns {
             single_case_span.unwrap_or(Span::EMPTY)
         } else {
             case_scratch.clear();
+            let cold = self
+                .cold
+                .as_deref_mut()
+                .expect("case subjects allocated before merging");
             for &child in parts {
                 let (_, span, _) = self
                     .inputs
@@ -328,12 +516,12 @@ impl PropositionColumns {
                     .expect("child proposition interned before parent")
                     .0;
                 if !span.is_empty() {
-                    case_scratch.extend_from_slice(self.input_case_subjects.get(span));
+                    case_scratch.extend_from_slice(cold.input_case_subjects.get(span));
                 }
             }
             case_scratch.sort_unstable();
             case_scratch.dedup();
-            self.input_case_subjects.intern(case_scratch)
+            cold.input_case_subjects.intern(case_scratch)
         };
         (value_span, case_span, complete)
     }
@@ -364,7 +552,11 @@ impl PropositionColumns {
                     let Node::Case(subject_row, _) = node else {
                         unreachable!("structural case membership interns to Node::Case");
                     };
-                    let case_span = self.input_case_subjects.intern(&[subject_row]);
+                    let case_span = self
+                        .cold
+                        .get_or_insert_with(|| Box::new(ColdPropositionColumns::default()))
+                        .input_case_subjects
+                        .intern(&[subject_row]);
                     (Span::EMPTY, case_span, true)
                 }
                 P::Atom(_)
@@ -431,7 +623,10 @@ impl PropositionColumns {
                             if let semantic_vocabulary::ClauseOperand::Input(subject) =
                                 &clause_value.operand
                             {
-                                case_scratch.push(self.subjects.intern_ref(subject));
+                                let cold = self.cold.get_or_insert_with(|| {
+                                    Box::new(ColdPropositionColumns::default())
+                                });
+                                case_scratch.push(cold.subjects.intern_ref(subject));
                             }
                         }
                         if case_scratch.is_empty() {
@@ -441,7 +636,10 @@ impl PropositionColumns {
                                 case_scratch.sort_unstable();
                                 case_scratch.dedup();
                             }
-                            self.input_case_subjects.intern(case_scratch)
+                            self.cold
+                                .get_or_insert_with(|| Box::new(ColdPropositionColumns::default()))
+                                .input_case_subjects
+                                .intern(case_scratch)
                         }
                     } else {
                         Span::EMPTY
@@ -496,29 +694,41 @@ impl PropositionColumns {
             P::LessOrEqual(left, right) => {
                 Node::LessOrEqual(self.terms.find(left)?, self.terms.find(right)?)
             }
-            P::IntegerMathEqual(left, right) => Node::MathEqual(
-                self.math.find(left, &self.terms)?,
-                self.math.find(right, &self.terms)?,
-            ),
-            P::IntegerMathLessThan(left, right) => Node::MathLessThan(
-                self.math.find(left, &self.terms)?,
-                self.math.find(right, &self.terms)?,
-            ),
-            P::IntegerMathLessOrEqual(left, right) => Node::MathLessOrEqual(
-                self.math.find(left, &self.terms)?,
-                self.math.find(right, &self.terms)?,
-            ),
+            P::IntegerMathEqual(left, right) => {
+                let cold = self.cold.as_deref()?;
+                Node::MathEqual(
+                    cold.math.find(left, &self.terms)?,
+                    cold.math.find(right, &self.terms)?,
+                )
+            }
+            P::IntegerMathLessThan(left, right) => {
+                let cold = self.cold.as_deref()?;
+                Node::MathLessThan(
+                    cold.math.find(left, &self.terms)?,
+                    cold.math.find(right, &self.terms)?,
+                )
+            }
+            P::IntegerMathLessOrEqual(left, right) => {
+                let cold = self.cold.as_deref()?;
+                Node::MathLessOrEqual(
+                    cold.math.find(left, &self.terms)?,
+                    cold.math.find(right, &self.terms)?,
+                )
+            }
             P::IeeeFloatComparison {
                 kind,
                 format,
                 left,
                 right,
-            } => Node::FloatFields(
-                *kind,
-                *format,
-                self.float_fields.find(left)?,
-                self.float_fields.find(right)?,
-            ),
+            } => {
+                let cold = self.cold.as_deref()?;
+                Node::FloatFields(
+                    *kind,
+                    *format,
+                    cold.float_fields.find(left)?,
+                    cold.float_fields.find(right)?,
+                )
+            }
             P::ScalarIeeeFloatComparison {
                 kind,
                 format,
@@ -531,25 +741,35 @@ impl PropositionColumns {
                 self.terms.find(right)?,
             ),
             P::StructuralCaseMembership { subject, case } => {
-                Node::Case(self.subjects.find(subject)?, *case)
+                Node::Case(self.cold.as_deref()?.subjects.find(subject)?, *case)
             }
-            P::ContentConservation(content) => Node::Content(self.contents.find(content)?),
-            P::FloatIntegerConversion(conversion) => Node::Conversion(self.conversions.find(&(
-                self.terms.find(&conversion.source)?,
-                self.terms.find(&conversion.result)?,
-                conversion.projection,
-                conversion.operation,
-            ))?),
+            P::ContentConservation(content) => {
+                Node::Content(self.cold.as_deref()?.contents.find(content)?)
+            }
+            P::FloatIntegerConversion(conversion) => {
+                let cold = self.cold.as_deref()?;
+                Node::Conversion(cold.conversions.find(&(
+                    self.terms.find(&conversion.source)?,
+                    self.terms.find(&conversion.result)?,
+                    conversion.projection,
+                    conversion.operation,
+                ))?)
+            }
             P::IeeeFloatIntegerExact { source, target } => Node::FloatIntegerExact(
-                self.float_int_exacts
+                self.cold
+                    .as_deref()?
+                    .float_int_exacts
                     .find(&(self.terms.find(source)?, *target))?,
             ),
             P::IntegerIeeeFloatExact { source, target } => {
                 Node::IntegerFloatExact(self.terms.find(source)?, *target)
             }
-            P::DeclarationIdentity(identity) => {
-                Node::Identity(self.identities.find(identity, &self.terms)?)
-            }
+            P::DeclarationIdentity(identity) => Node::Identity(
+                self.cold
+                    .as_deref()?
+                    .identities
+                    .find(identity, &self.terms)?,
+            ),
             P::PortWritten { port, byte } => {
                 Node::PortWritten(self.terms.find(port)?, self.terms.find(byte)?)
             }
@@ -586,10 +806,11 @@ impl PropositionColumns {
                 carrier,
                 binder,
                 body,
-            } => Node::Universal(
-                self.universals
-                    .find(&(*carrier, *binder, child(0, body)?))?,
-            ),
+            } => Node::Universal(self.cold.as_deref()?.universals.find(&(
+                *carrier,
+                *binder,
+                child(0, body)?,
+            ))?),
         };
         self.rows.find(&node).map(PropId)
     }
@@ -608,29 +829,49 @@ impl PropositionColumns {
             P::LessOrEqual(left, right) => {
                 Node::LessOrEqual(self.terms.intern(left), self.terms.intern(right))
             }
-            P::IntegerMathEqual(left, right) => Node::MathEqual(
-                self.math.intern(left, &mut self.terms),
-                self.math.intern(right, &mut self.terms),
-            ),
-            P::IntegerMathLessThan(left, right) => Node::MathLessThan(
-                self.math.intern(left, &mut self.terms),
-                self.math.intern(right, &mut self.terms),
-            ),
-            P::IntegerMathLessOrEqual(left, right) => Node::MathLessOrEqual(
-                self.math.intern(left, &mut self.terms),
-                self.math.intern(right, &mut self.terms),
-            ),
+            P::IntegerMathEqual(left, right) => {
+                let cold = self
+                    .cold
+                    .get_or_insert_with(|| Box::new(ColdPropositionColumns::default()));
+                Node::MathEqual(
+                    cold.math.intern(left, &mut self.terms),
+                    cold.math.intern(right, &mut self.terms),
+                )
+            }
+            P::IntegerMathLessThan(left, right) => {
+                let cold = self
+                    .cold
+                    .get_or_insert_with(|| Box::new(ColdPropositionColumns::default()));
+                Node::MathLessThan(
+                    cold.math.intern(left, &mut self.terms),
+                    cold.math.intern(right, &mut self.terms),
+                )
+            }
+            P::IntegerMathLessOrEqual(left, right) => {
+                let cold = self
+                    .cold
+                    .get_or_insert_with(|| Box::new(ColdPropositionColumns::default()));
+                Node::MathLessOrEqual(
+                    cold.math.intern(left, &mut self.terms),
+                    cold.math.intern(right, &mut self.terms),
+                )
+            }
             P::IeeeFloatComparison {
                 kind,
                 format,
                 left,
                 right,
-            } => Node::FloatFields(
-                *kind,
-                *format,
-                self.float_fields.intern_ref(left),
-                self.float_fields.intern_ref(right),
-            ),
+            } => {
+                let cold = self
+                    .cold
+                    .get_or_insert_with(|| Box::new(ColdPropositionColumns::default()));
+                Node::FloatFields(
+                    *kind,
+                    *format,
+                    cold.float_fields.intern_ref(left),
+                    cold.float_fields.intern_ref(right),
+                )
+            }
             P::ScalarIeeeFloatComparison {
                 kind,
                 format,
@@ -643,24 +884,45 @@ impl PropositionColumns {
                 self.terms.intern(right),
             ),
             P::StructuralCaseMembership { subject, case } => {
-                Node::Case(self.subjects.intern_ref(subject), *case)
+                let cold = self
+                    .cold
+                    .get_or_insert_with(|| Box::new(ColdPropositionColumns::default()));
+                Node::Case(cold.subjects.intern_ref(subject), *case)
             }
-            P::ContentConservation(content) => Node::Content(self.contents.intern_ref(content)),
-            P::FloatIntegerConversion(conversion) => Node::Conversion(self.conversions.intern((
-                self.terms.intern(&conversion.source),
-                self.terms.intern(&conversion.result),
-                conversion.projection,
-                conversion.operation,
-            ))),
-            P::IeeeFloatIntegerExact { source, target } => Node::FloatIntegerExact(
-                self.float_int_exacts
-                    .intern((self.terms.intern(source), *target)),
-            ),
+            P::ContentConservation(content) => {
+                let cold = self
+                    .cold
+                    .get_or_insert_with(|| Box::new(ColdPropositionColumns::default()));
+                Node::Content(cold.contents.intern_ref(content))
+            }
+            P::FloatIntegerConversion(conversion) => {
+                let source = self.terms.intern(&conversion.source);
+                let result = self.terms.intern(&conversion.result);
+                let cold = self
+                    .cold
+                    .get_or_insert_with(|| Box::new(ColdPropositionColumns::default()));
+                Node::Conversion(cold.conversions.intern((
+                    source,
+                    result,
+                    conversion.projection,
+                    conversion.operation,
+                )))
+            }
+            P::IeeeFloatIntegerExact { source, target } => {
+                let source = self.terms.intern(source);
+                let cold = self
+                    .cold
+                    .get_or_insert_with(|| Box::new(ColdPropositionColumns::default()));
+                Node::FloatIntegerExact(cold.float_int_exacts.intern((source, *target)))
+            }
             P::IntegerIeeeFloatExact { source, target } => {
                 Node::IntegerFloatExact(self.terms.intern(source), *target)
             }
             P::DeclarationIdentity(identity) => {
-                Node::Identity(self.identities.intern(identity, &mut self.terms))
+                let cold = self
+                    .cold
+                    .get_or_insert_with(|| Box::new(ColdPropositionColumns::default()));
+                Node::Identity(cold.identities.intern(identity, &mut self.terms))
             }
             P::PortWritten { port, byte } => {
                 Node::PortWritten(self.terms.intern(port), self.terms.intern(byte))
@@ -771,7 +1033,11 @@ impl PropositionColumns {
                 body,
             } => {
                 let body_id = self.intern_bounded(body, next, value_scratch, case_scratch);
-                let row = self.universals.intern((*carrier, *binder, body_id));
+                let row = self
+                    .cold
+                    .get_or_insert_with(|| Box::new(ColdPropositionColumns::default()))
+                    .universals
+                    .intern((*carrier, *binder, body_id));
                 self.record_interned_node(
                     term,
                     &[body_id],
@@ -826,7 +1092,12 @@ impl PropositionColumns {
                 P::Boxed(_) => Node::Boxed(parts[0]),
                 P::Universal {
                     carrier, binder, ..
-                } => Node::Universal(self.universals.intern((*carrier, *binder, parts[0]))),
+                } => Node::Universal(
+                    self.cold
+                        .get_or_insert_with(|| Box::new(ColdPropositionColumns::default()))
+                        .universals
+                        .intern((*carrier, *binder, parts[0])),
+                ),
                 P::Truth
                 | P::Falsehood
                 | P::Atom(_)
@@ -872,37 +1143,74 @@ impl PropositionColumns {
             Node::LessOrEqual(left, right) => {
                 P::LessOrEqual(self.terms.term(left), self.terms.term(right))
             }
-            Node::MathEqual(left, right) => P::IntegerMathEqual(
-                self.math.term(left, &self.terms),
-                self.math.term(right, &self.terms),
-            ),
-            Node::MathLessThan(left, right) => P::IntegerMathLessThan(
-                self.math.term(left, &self.terms),
-                self.math.term(right, &self.terms),
-            ),
-            Node::MathLessOrEqual(left, right) => P::IntegerMathLessOrEqual(
-                self.math.term(left, &self.terms),
-                self.math.term(right, &self.terms),
-            ),
-            Node::FloatFields(kind, format, left, right) => P::IeeeFloatComparison {
-                kind,
-                format,
-                left: self.float_fields.get(left).clone(),
-                right: self.float_fields.get(right).clone(),
-            },
+            Node::MathEqual(left, right) => {
+                let cold = self
+                    .cold
+                    .as_deref()
+                    .expect("cold columns exist for MathEqual");
+                P::IntegerMathEqual(
+                    cold.math.term(left, &self.terms),
+                    cold.math.term(right, &self.terms),
+                )
+            }
+            Node::MathLessThan(left, right) => {
+                let cold = self
+                    .cold
+                    .as_deref()
+                    .expect("cold columns exist for MathLessThan");
+                P::IntegerMathLessThan(
+                    cold.math.term(left, &self.terms),
+                    cold.math.term(right, &self.terms),
+                )
+            }
+            Node::MathLessOrEqual(left, right) => {
+                let cold = self
+                    .cold
+                    .as_deref()
+                    .expect("cold columns exist for MathLessOrEqual");
+                P::IntegerMathLessOrEqual(
+                    cold.math.term(left, &self.terms),
+                    cold.math.term(right, &self.terms),
+                )
+            }
+            Node::FloatFields(kind, format, left, right) => {
+                let cold = self
+                    .cold
+                    .as_deref()
+                    .expect("cold columns exist for FloatFields");
+                P::IeeeFloatComparison {
+                    kind,
+                    format,
+                    left: cold.float_fields.get(left).clone(),
+                    right: cold.float_fields.get(right).clone(),
+                }
+            }
             Node::FloatScalars(kind, format, left, right) => P::ScalarIeeeFloatComparison {
                 kind,
                 format,
                 left: self.terms.term(left),
                 right: self.terms.term(right),
             },
-            Node::Case(subject, case) => P::StructuralCaseMembership {
-                subject: self.subjects.get(subject).clone(),
-                case,
-            },
-            Node::Content(id) => P::ContentConservation(self.contents.get(id).clone()),
+            Node::Case(subject, case) => {
+                let cold = self.cold.as_deref().expect("cold columns exist for Case");
+                P::StructuralCaseMembership {
+                    subject: cold.subjects.get(subject).clone(),
+                    case,
+                }
+            }
+            Node::Content(id) => {
+                let cold = self
+                    .cold
+                    .as_deref()
+                    .expect("cold columns exist for Content");
+                P::ContentConservation(cold.contents.get(id).clone())
+            }
             Node::Conversion(id) => {
-                let (source, result, projection, operation) = *self.conversions.get(id);
+                let cold = self
+                    .cold
+                    .as_deref()
+                    .expect("cold columns exist for Conversion");
+                let (source, result, projection, operation) = *cold.conversions.get(id);
                 P::FloatIntegerConversion(Box::new(FloatIntegerConversion {
                     source: self.terms.term(source),
                     result: self.terms.term(result),
@@ -911,7 +1219,11 @@ impl PropositionColumns {
                 }))
             }
             Node::FloatIntegerExact(row) => {
-                let (id, target) = *self.float_int_exacts.get(row);
+                let cold = self
+                    .cold
+                    .as_deref()
+                    .expect("cold columns exist for FloatIntegerExact");
+                let (id, target) = *cold.float_int_exacts.get(row);
                 P::IeeeFloatIntegerExact {
                     source: self.terms.term(id),
                     target,
@@ -922,7 +1234,11 @@ impl PropositionColumns {
                 target,
             },
             Node::Identity(identity) => {
-                P::DeclarationIdentity(self.identities.value(identity, &self.terms))
+                let cold = self
+                    .cold
+                    .as_deref()
+                    .expect("cold columns exist for Identity");
+                P::DeclarationIdentity(cold.identities.value(identity, &self.terms))
             }
             Node::PortWritten(port, byte) => P::PortWritten {
                 port: self.terms.term(port),
@@ -972,7 +1288,12 @@ impl PropositionColumns {
             Node::Squash(body_id) => P::Squash(Box::new(self.get_bounded(body_id, next))),
             Node::Boxed(body_id) => P::Boxed(Box::new(self.get_bounded(body_id, next))),
             Node::Universal(row) => {
-                let (carrier, binder, body_id) = *self.universals.get(row);
+                let (carrier, binder, body_id) = *self
+                    .cold
+                    .as_deref()
+                    .expect("cold columns exist for Universal")
+                    .universals
+                    .get(row);
                 P::Universal {
                     carrier,
                     binder,
@@ -1017,7 +1338,14 @@ impl PropositionColumns {
                 Node::IsMere(body_id) | Node::Squash(body_id) | Node::Boxed(body_id) => {
                     work.push(body_id)
                 }
-                Node::Universal(row) => work.push(self.universals.get(row).2),
+                Node::Universal(row) => work.push(
+                    self.cold
+                        .as_deref()
+                        .expect("cold columns exist for Universal")
+                        .universals
+                        .get(row)
+                        .2,
+                ),
                 Node::Truth
                 | Node::Falsehood
                 | Node::CpuSupports(_)
@@ -1055,7 +1383,12 @@ impl PropositionColumns {
                     Node::Squash(_) => P::Squash(child()),
                     Node::Boxed(_) => P::Boxed(child()),
                     Node::Universal(row) => {
-                        let (carrier, binder, _) = *self.universals.get(row);
+                        let (carrier, binder, _) = *self
+                            .cold
+                            .as_deref()
+                            .expect("cold columns exist for Universal")
+                            .universals
+                            .get(row);
                         P::Universal {
                             carrier,
                             binder,
@@ -1090,47 +1423,50 @@ impl PropositionColumns {
 
 impl MachinePropositions {
     pub fn features(&self, id: PropId) -> Option<terminal_psi::PropositionFeatures> {
-        self.columns.features(id)
+        self.columns.as_deref()?.features(id)
     }
 
     /// Only the left scalar leaf is read. A defining right-hand expression
     /// was checked for self-reference when the equality was interned.
     pub fn defined_value(&self, id: PropId) -> Option<ValueId> {
-        if !self.features(id)?.defines_value {
+        let columns = self.columns.as_deref()?;
+        if !columns.features(id)?.defines_value {
             return None;
         }
-        let Node::Equal(left, _) = *self.columns.rows.get(id.0) else {
+        let Node::Equal(left, _) = *columns.rows.get(id.0) else {
             unreachable!("only an equality defines a value")
         };
-        self.columns.terms.as_value_id(left)
+        columns.terms.as_value_id(left)
     }
 
     /// A copy between distinct values can be peeled too, even though it
     /// does not count as a defining expression in PropositionFeatures.
     pub fn equal_lhs_value_not_in_rhs(&self, id: PropId) -> Option<ValueId> {
+        let columns = self.columns.as_deref()?;
         let (left, right) = self.view(id)?.equality()?;
-        let value = self.columns.terms.as_value_id(left)?;
-        if let Some(other) = self.columns.terms.as_value_id(right) {
+        let value = columns.terms.as_value_id(left)?;
+        if let Some(other) = columns.terms.as_value_id(right) {
             return (other != value).then_some(value);
         }
-        self.features(id)?.defines_value.then_some(value)
+        columns.features(id)?.defines_value.then_some(value)
     }
 
     pub fn scalar_view(&self, id: TermId) -> Option<ScalarTermView> {
-        self.columns.terms.view(id)
+        self.columns.as_deref()?.terms.view(id)
     }
     pub fn lookup_scalar(&self, term: &semantic_vocabulary::ScalarTerm) -> Option<TermId> {
-        self.columns.terms.find(term)
+        self.columns.as_deref()?.terms.find(term)
     }
     pub fn lookup_existing(&self, value: &Proposition) -> Option<PropId> {
-        self.columns.find(value, INLINE_RECURSION_DEPTH)
+        self.columns.as_deref()?.find(value, INLINE_RECURSION_DEPTH)
     }
 
     pub fn view(&self, id: PropId) -> Option<FactView<'_>> {
-        if id.offset() >= self.columns.rows.len() {
+        let columns = self.columns.as_deref()?;
+        if id.offset() >= columns.rows.len() {
             return None;
         }
-        Some(match *self.columns.rows.get(id.0) {
+        Some(match *columns.rows.get(id.0) {
             Node::Truth => FactView::Truth,
             Node::Falsehood => FactView::Falsehood,
             Node::Atom(atom) => FactView::Atom(atom),
@@ -1148,8 +1484,8 @@ impl MachinePropositions {
                 FactView::MathLessOrEqual(MathTermId(left), MathTermId(right))
             }
             Node::Case(subject_row, case) => FactView::Case { subject_row, case },
-            Node::Conjunction(span) => FactView::Conjunction(self.columns.members.get(span)),
-            Node::Disjunction(span) => FactView::Disjunction(self.columns.members.get(span)),
+            Node::Conjunction(span) => FactView::Conjunction(columns.members.get(span)),
+            Node::Disjunction(span) => FactView::Disjunction(columns.members.get(span)),
             Node::Implication(left, right) => FactView::Implication(left, right),
             Node::FloatFields(..)
             | Node::FloatScalars(..)
@@ -1168,8 +1504,9 @@ impl MachinePropositions {
     }
 
     pub fn value_inputs(&self, id: PropId) -> Option<(&[ValueId], bool)> {
-        let ((value_span, _, complete), _) = self.columns.inputs.get(id.0)?;
-        Some((self.columns.input_values.get(value_span), complete))
+        let columns = self.columns.as_deref()?;
+        let ((value_span, _, complete), _) = columns.inputs.get(id.0)?;
+        Some((columns.input_values.get(value_span), complete))
     }
 
     /// Returns the sorted, deduplicated `(ValueId, CaseSubjectRow)` dependencies
@@ -1177,34 +1514,55 @@ impl MachinePropositions {
     /// `StructuralCaseMembership` is tracked via its `subjects` row ID and marks
     /// `complete = true` so sum-type matches remain partitioned during narrowing.
     pub fn dependency_inputs(&self, id: PropId) -> Option<(&[ValueId], &[u32], bool)> {
-        let ((value_span, case_span, complete), _) = self.columns.inputs.get(id.0)?;
+        let columns = self.columns.as_deref()?;
+        let ((value_span, case_span, complete), _) = columns.inputs.get(id.0)?;
+        let case_subjects = if case_span.is_empty() {
+            &[]
+        } else {
+            columns
+                .cold
+                .as_deref()
+                .expect("cold columns exist for non-empty case span")
+                .input_case_subjects
+                .get(case_span)
+        };
         Some((
-            self.columns.input_values.get(value_span),
-            self.columns.input_case_subjects.get(case_span),
+            columns.input_values.get(value_span),
+            case_subjects,
             complete,
         ))
     }
 
     pub fn lookup_case_subject(&self, subject: &StructuralCaseSubject) -> Option<u32> {
-        self.columns.subjects.find(subject)
+        self.columns
+            .as_deref()?
+            .cold
+            .as_deref()?
+            .subjects
+            .find(subject)
     }
 
     pub fn get(&self, id: PropId) -> Option<Proposition> {
-        if id.0 as usize >= self.columns.rows.len() {
+        let columns = self.columns.as_deref()?;
+        if id.0 as usize >= columns.rows.len() {
             return None;
         }
-        Some(self.columns.get_bounded(id, INLINE_RECURSION_DEPTH))
+        Some(columns.get_bounded(id, INLINE_RECURSION_DEPTH))
     }
 
     pub fn is_declaration_identity(&self, id: PropId) -> bool {
-        (id.0 as usize) < self.columns.rows.len()
-            && matches!(self.columns.rows.get(id.0), Node::Identity(_))
+        let Some(columns) = self.columns.as_deref() else {
+            return false;
+        };
+        (id.0 as usize) < columns.rows.len() && matches!(columns.rows.get(id.0), Node::Identity(_))
     }
 
     /// Preserve conjunct order while extracting just the premises consumed by
     /// entry inference. Parent conjunctions stay in the arena.
     pub fn conjuncts(&self, id: PropId, output: &mut Vec<Proposition>) -> bool {
-        let columns = &self.columns;
+        let Some(columns) = self.columns.as_deref() else {
+            return false;
+        };
         if id.0 as usize >= columns.rows.len() {
             return false;
         }
@@ -1332,7 +1690,10 @@ mod tests {
             assert_eq!(table.get(id).as_ref(), Some(prop));
         }
         assert_eq!(table.lookup_existing(&Proposition::Falsehood), None);
-        assert!(Arc::ptr_eq(&shared.columns, &table.columns));
+        assert!(Arc::ptr_eq(
+            shared.columns.as_ref().unwrap(),
+            table.columns.as_ref().unwrap()
+        ));
         assert_eq!(table.defined_value(second), ValueId::new(1));
         let (_, right) = table.view(second).unwrap().equality().unwrap();
         assert!(matches!(
@@ -1403,18 +1764,25 @@ mod tests {
     }
 
     #[test]
-    fn empty_columns_are_shared_until_the_first_fact() {
+    fn empty_columns_are_unallocated_until_the_first_fact() {
+        use std::hash::BuildHasher;
         let empty = MachinePropositions::default();
         let mut first = MachinePropositions::default();
         first.share_body();
-        assert!(Arc::ptr_eq(&empty.columns, &first.columns));
+        assert!(empty.columns.is_none());
+        assert!(first.columns.is_none());
+        assert_eq!(
+            ::arena::BuildIndexHasher.hash_one(&empty),
+            ::arena::BuildIndexHasher.hash_one(PropositionColumns::default())
+        );
 
         let id = first.intern(Proposition::Truth);
         assert_eq!(id.offset(), 0);
-        assert!(!Arc::ptr_eq(&empty.columns, &first.columns));
+        assert!(first.columns.is_some());
+        assert!(first.columns.as_deref().unwrap().cold.is_none());
         assert_eq!(empty.get(id), None);
         let another = MachinePropositions::default();
-        assert!(Arc::ptr_eq(&empty.columns, &another.columns));
+        assert!(another.columns.is_none());
         assert!(another.features(id).is_none());
     }
 
@@ -1427,12 +1795,21 @@ mod tests {
         let mut original = MachinePropositions::default();
         let first = original.intern_ref(&equality);
         let original_hash = hasher.hash_one(&original);
-        assert_eq!(original_hash, hasher.hash_one(original.columns.as_ref()));
+        assert_eq!(
+            original_hash,
+            hasher.hash_one(original.columns.as_deref().unwrap())
+        );
 
         let mut edited = original.clone();
-        assert!(Arc::ptr_eq(&original.columns, &edited.columns));
+        assert!(Arc::ptr_eq(
+            original.columns.as_ref().unwrap(),
+            edited.columns.as_ref().unwrap()
+        ));
         let second = edited.intern(Proposition::Falsehood);
-        assert!(!Arc::ptr_eq(&original.columns, &edited.columns));
+        assert!(!Arc::ptr_eq(
+            original.columns.as_ref().unwrap(),
+            edited.columns.as_ref().unwrap()
+        ));
         assert_eq!(edited.intern_ref(&equality), first);
         assert_eq!(edited.value_inputs(first), original.value_inputs(first));
         assert_eq!(second.offset(), first.offset() + 1);
@@ -1445,7 +1822,7 @@ mod tests {
         assert_eq!(hasher.hash_one(&original), hasher.hash_one(&edited));
         assert_eq!(
             hasher.hash_one(&edited),
-            hasher.hash_one(edited.columns.as_ref())
+            hasher.hash_one(edited.columns.as_deref().unwrap())
         );
     }
 
@@ -1723,5 +2100,75 @@ mod tests {
         let (expected, expected_complete) = expected_inputs(&wide);
         assert_eq!(actual, expected.as_slice());
         assert_eq!(complete, expected_complete);
+    }
+
+    #[test]
+    fn wave_pack_and_cold_boxing_preserve_propositions_inputs_and_hashes() {
+        use std::hash::BuildHasher;
+        let hasher = ::arena::BuildIndexHasher;
+
+        // Verify None vs Some(empty ColdPropositionColumns) hash identically.
+        let bare = PropositionColumns::default();
+        let with_empty_cold = PropositionColumns {
+            cold: Some(Box::new(ColdPropositionColumns::default())),
+            ..Default::default()
+        };
+        assert_eq!(hasher.hash_one(&bare), hasher.hash_one(&with_empty_cold));
+
+        let mut hot_only = MachinePropositions::default();
+        let eq = Proposition::Equal(scalar_for_value_id(1), scalar_for_value_id(2));
+        let eq_id = hot_only.intern_ref(&eq);
+        assert!(hot_only.columns.as_deref().unwrap().cold.is_none());
+        hot_only.share_body();
+
+        let mut with_cold = MachinePropositions::default();
+        let case_subject = StructuralCaseSubject::new(PlaceId::new(1).unwrap(), Vec::new());
+        let case_prop = Proposition::StructuralCaseMembership {
+            subject: case_subject.clone(),
+            case: StructuralCaseId::new(2).unwrap(),
+        };
+        let math_prop = Proposition::IntegerMathEqual(
+            IntegerMathTerm::embed(scalar_for_value_id(3)).unwrap(),
+            IntegerMathTerm::embed(scalar_for_value_id(4)).unwrap(),
+        );
+        let case_id = with_cold.intern_ref(&case_prop);
+        let math_id = with_cold.intern_ref(&math_prop);
+        with_cold.share_body();
+
+        let shared_clone = with_cold.clone();
+        let empty = MachinePropositions::default();
+
+        let hashes_before = [
+            hasher.hash_one(&hot_only),
+            hasher.hash_one(&with_cold),
+            hasher.hash_one(&shared_clone),
+            hasher.hash_one(&empty),
+        ];
+
+        let mut wave = [hot_only, with_cold, shared_clone, empty];
+        MachinePropositions::pack_wave(wave.iter_mut());
+        assert!(wave.iter().all(MachinePropositions::is_packed));
+        assert!(Arc::ptr_eq(
+            wave[1].columns.as_ref().unwrap(),
+            wave[2].columns.as_ref().unwrap()
+        ));
+        assert!(wave[3].columns.is_none());
+
+        for (table, expected_hash) in wave.iter().zip(hashes_before) {
+            assert_eq!(hasher.hash_one(table), expected_hash);
+        }
+
+        assert_eq!(wave[0].get(eq_id), Some(eq.clone()));
+        assert_eq!(wave[0].lookup_existing(&eq), Some(eq_id));
+        assert_eq!(wave[1].get(case_id), Some(case_prop.clone()));
+        assert_eq!(wave[1].get(math_id), Some(math_prop.clone()));
+        assert!(wave[1].lookup_case_subject(&case_subject).is_some());
+
+        // Appending phase propositions after wave-pack keeps packed body intact.
+        let extra = Proposition::LessThan(scalar_for_value_id(2), scalar_for_value_id(5));
+        let extra_id = wave[0].intern_ref(&extra);
+        assert_eq!(wave[0].get(extra_id), Some(extra.clone()));
+        assert_eq!(wave[0].lookup_existing(&eq), Some(eq_id));
+        assert_eq!(wave[0].lookup_existing(&extra), Some(extra_id));
     }
 }

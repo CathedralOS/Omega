@@ -46,6 +46,14 @@ impl Mathematics {
         self.0.share_body();
     }
 
+    pub fn is_body_packed(&self) -> bool {
+        self.0.is_body_packed()
+    }
+
+    pub fn pack_wave<'a>(items: impl Iterator<Item = &'a mut Self>) {
+        Rows::pack_wave(items.map(|math| &mut math.0));
+    }
+
     pub fn intern(&mut self, term: &IntegerMathTerm, terms: &mut Terms) -> u32 {
         self.intern_bounded(term, terms, INLINE_RECURSION_DEPTH)
     }
@@ -300,6 +308,27 @@ impl Identities {
         self.arguments.share_body();
         self.operands.share_body();
         self.values.share_body();
+    }
+
+    pub fn is_body_packed(&self) -> bool {
+        self.identity_rows.is_body_packed()
+            && self.inputs.is_body_packed()
+            && self.projected_inputs.is_body_packed()
+            && self.arguments.is_body_packed()
+            && self.operands.is_body_packed()
+            && self.values.is_body_packed()
+    }
+
+    pub fn pack_wave(items: &mut [&mut Self]) {
+        if items.iter().all(|identities| identities.is_body_packed()) {
+            return;
+        }
+        Rows::pack_wave(items.iter_mut().map(|id| &mut id.identity_rows));
+        Rows::pack_wave(items.iter_mut().map(|id| &mut id.inputs));
+        Rows::pack_wave(items.iter_mut().map(|id| &mut id.projected_inputs));
+        Slices::pack_wave(items.iter_mut().map(|id| &mut id.arguments));
+        Slices::pack_wave(items.iter_mut().map(|id| &mut id.operands));
+        Slices::pack_wave(items.iter_mut().map(|id| &mut id.values));
     }
 
     pub fn intern(&mut self, identity: &ClauseIdentity, terms: &mut Terms) -> u32 {

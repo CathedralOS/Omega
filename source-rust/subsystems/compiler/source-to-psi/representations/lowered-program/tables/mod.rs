@@ -457,7 +457,7 @@ fn hash_crash_summary_machine(machine: semantic_vocabulary::MachineId) -> u64 {
 }
 
 #[derive(Debug, Clone, Default)]
-pub struct CrashSummaryTable {
+struct CrashSummaryInner {
     entries: Vec<(
         semantic_vocabulary::MachineId,
         Vec<terminal_psi::CrashRouteBucket>,
@@ -465,94 +465,7 @@ pub struct CrashSummaryTable {
     slots: Option<std::sync::Arc<[Option<usize>]>>, // `None` while `entries.len() <= 16`; power-of-two open-addressed index into `entries` once promoted.
 }
 
-impl std::hash::Hash for CrashSummaryTable {
-    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        self.entries.hash(state);
-    }
-}
-
-impl CrashSummaryTable {
-    pub fn len(&self) -> usize {
-        self.entries.len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.entries.is_empty()
-    }
-
-    pub fn get(
-        &self,
-        machine: semantic_vocabulary::MachineId,
-    ) -> Option<&[terminal_psi::CrashRouteBucket]> {
-        let Some(slots) = &self.slots else {
-            return self
-                .entries
-                .iter()
-                .find(|(entry_machine, _)| *entry_machine == machine)
-                .map(|(_, routes)| routes.as_slice());
-        };
-        let mask = slots.len() - 1;
-        let mut slot_position = (hash_crash_summary_machine(machine) as usize) & mask;
-        loop {
-            let entry_index = slots[slot_position]?;
-            let (entry_machine, routes) = &self.entries[entry_index];
-            if *entry_machine == machine {
-                return Some(routes.as_slice());
-            }
-            slot_position = (slot_position + 1) & mask;
-        }
-    }
-
-    pub fn upsert(
-        &mut self,
-        machine: semantic_vocabulary::MachineId,
-        routes: Vec<terminal_psi::CrashRouteBucket>,
-    ) {
-        if self.slots.is_none() {
-            if let Some((_, existing_routes)) = self
-                .entries
-                .iter_mut()
-                .find(|(entry_machine, _)| *entry_machine == machine)
-            {
-                *existing_routes = routes;
-                return;
-            }
-            self.entries.push((machine, routes));
-            if self.entries.len() > CRASH_SUMMARY_INLINE_LIMIT {
-                self.rebuild_slots((CRASH_SUMMARY_INLINE_LIMIT * 2).next_power_of_two() * 2);
-            }
-            return;
-        }
-        if let Some(slots) = &self.slots
-            // Keep open-addressed load factor <= 70% using integer math to avoid division.
-            && (self.entries.len() + 1) * 10 > slots.len() * 7
-        {
-            self.rebuild_slots(slots.len() * 2);
-        }
-        let slot_capacity = self.slots.as_ref().expect("promoted slots exist").len();
-        let mask = slot_capacity - 1;
-        let mut slot_position = (hash_crash_summary_machine(machine) as usize) & mask;
-        loop {
-            match self.slots.as_ref().expect("promoted slots exist")[slot_position] {
-                Some(entry_index) if self.entries[entry_index].0 == machine => {
-                    self.entries[entry_index].1 = routes;
-                    return;
-                }
-                Some(_) => slot_position = (slot_position + 1) & mask,
-                None => {
-                    let entry_index = self.entries.len();
-                    self.entries.push((machine, routes));
-                    if let Some(slots) = self.slots.as_mut().and_then(std::sync::Arc::get_mut) {
-                        slots[slot_position] = Some(entry_index);
-                    } else {
-                        self.rebuild_slots(slot_capacity);
-                    }
-                    return;
-                }
-            }
-        }
-    }
-
+impl CrashSummaryInner {
     fn rebuild_slots(&mut self, capacity: usize) {
         let mut slots = vec![None; capacity];
         let mask = capacity - 1;
@@ -565,16 +478,130 @@ impl CrashSummaryTable {
         }
         self.slots = Some(std::sync::Arc::from(slots));
     }
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct CrashSummaryTable {
+    inner: Option<Box<CrashSummaryInner>>,
+}
+
+const _: () = assert!(std::mem::size_of::<CrashSummaryTable>() == 8);
+
+impl std::hash::Hash for CrashSummaryTable {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        match &self.inner {
+            Some(inner) => inner.entries.as_slice().hash(state),
+            None => (&[] as &[(
+                semantic_vocabulary::MachineId,
+                Vec<terminal_psi::CrashRouteBucket>,
+            )])
+                .hash(state),
+        }
+    }
+}
+
+impl CrashSummaryTable {
+    pub fn len(&self) -> usize {
+        self.inner.as_deref().map_or(0, |inner| inner.entries.len())
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    pub fn get(
+        &self,
+        machine: semantic_vocabulary::MachineId,
+    ) -> Option<&[terminal_psi::CrashRouteBucket]> {
+        let inner = self.inner.as_deref()?;
+        let Some(slots) = &inner.slots else {
+            return inner
+                .entries
+                .iter()
+                .find(|(entry_machine, _)| *entry_machine == machine)
+                .map(|(_, routes)| routes.as_slice());
+        };
+        let mask = slots.len() - 1;
+        let mut slot_position = (hash_crash_summary_machine(machine) as usize) & mask;
+        loop {
+            let entry_index = slots[slot_position]?;
+            let (entry_machine, routes) = &inner.entries[entry_index];
+            if *entry_machine == machine {
+                return Some(routes.as_slice());
+            }
+            slot_position = (slot_position + 1) & mask;
+        }
+    }
+
+    pub fn upsert(
+        &mut self,
+        machine: semantic_vocabulary::MachineId,
+        routes: Vec<terminal_psi::CrashRouteBucket>,
+    ) {
+        let inner = self
+            .inner
+            .get_or_insert_with(|| Box::new(CrashSummaryInner::default()));
+        if inner.slots.is_none() {
+            if let Some((_, existing_routes)) = inner
+                .entries
+                .iter_mut()
+                .find(|(entry_machine, _)| *entry_machine == machine)
+            {
+                *existing_routes = routes;
+                return;
+            }
+            inner.entries.push((machine, routes));
+            if inner.entries.len() > CRASH_SUMMARY_INLINE_LIMIT {
+                inner.rebuild_slots((CRASH_SUMMARY_INLINE_LIMIT * 2).next_power_of_two() * 2);
+            }
+            return;
+        }
+        if let Some(slots) = &inner.slots
+            // Keep open-addressed load factor <= 70% using integer math to avoid division.
+            && (inner.entries.len() + 1) * 10 > slots.len() * 7
+        {
+            inner.rebuild_slots(slots.len() * 2);
+        }
+        let slot_capacity = inner.slots.as_ref().expect("promoted slots exist").len();
+        let mask = slot_capacity - 1;
+        let mut slot_position = (hash_crash_summary_machine(machine) as usize) & mask;
+        loop {
+            match inner.slots.as_ref().expect("promoted slots exist")[slot_position] {
+                Some(entry_index) if inner.entries[entry_index].0 == machine => {
+                    inner.entries[entry_index].1 = routes;
+                    return;
+                }
+                Some(_) => slot_position = (slot_position + 1) & mask,
+                None => {
+                    let entry_index = inner.entries.len();
+                    inner.entries.push((machine, routes));
+                    if let Some(slots) = inner.slots.as_mut().and_then(std::sync::Arc::get_mut) {
+                        slots[slot_position] = Some(entry_index);
+                    } else {
+                        inner.rebuild_slots(slot_capacity);
+                    }
+                    return;
+                }
+            }
+        }
+    }
 
     fn rehome_compact(&mut self) {
-        rehome_vec(&mut self.entries);
-        for (_, routes) in &mut self.entries {
+        let Some(inner) = self.inner.as_deref_mut() else {
+            return;
+        };
+        if inner.entries.is_empty() {
+            self.inner = None;
+            return;
+        }
+        rehome_vec(&mut inner.entries);
+        for (_, routes) in &mut inner.entries {
             rehome_vec(routes);
             for route in routes.iter_mut() {
                 rehome_vec(&mut route.alternatives);
             }
         }
-        if let Some(slots) = &mut self.slots {
+        if let Some(slots) = &mut inner.slots {
             *slots = std::sync::Arc::from(slots.as_ref());
         }
     }
@@ -780,8 +807,29 @@ impl MachineTables {
         trim_vec(&mut self.forwarded_suppliers);
     }
 
+    /// Releases all heap-backed storage for this machine once Stage 06 has
+    /// finished checking it, restoring zero-alloc default shells.
+    pub fn clear_storage(&mut self) {
+        let has_body_law_contract = self.has_body_law_contract;
+        *self = Self {
+            has_body_law_contract,
+            ..Self::default()
+        };
+    }
+
+    fn is_core_packed(&self) -> bool {
+        self.places.is_packed()
+            && self.values.is_packed()
+            && self.knowledge.is_packed()
+            && self.propositions.is_packed()
+            && self.roots.is_packed()
+            && self.obligations.is_packed()
+            && self.edges.is_packed()
+            && self.invocations.is_packed()
+            && self.collection_contracts.is_packed()
+    }
+
     fn rehome_auxiliary_vecs(&mut self) {
-        self.knowledge.rehome_compact();
         self.crash_summaries.rehome_compact();
         rehome_vec(&mut self.cpu_obligations);
         rehome_vec(&mut self.erased_field_terms);
@@ -831,9 +879,21 @@ impl CheckTables {
         }
     }
 
+    /// Releases per-machine heap storage for a verified wave of machines so
+    /// Stage 06 can shed checking tables incrementally without dropping the
+    /// `IdTable` slot map.
+    pub fn release_machine_wave(&mut self, machines: &[MachineId]) {
+        for &machine in machines {
+            if let Some(tables) = self.machines.get_mut(machine) {
+                tables.clear_storage();
+            }
+        }
+    }
+
     /// Wave-packs the checking-table columns that stay read-only across Stage 05b
-    /// (`places`, `roots`, `invocations`, `collection_contracts`) right inside Stage 05a
-    /// so Stage 05a/05b never stack hundreds of thousands of unpacked per-machine vecs,
+    /// (`places`, `roots`, `invocations`, `collection_contracts`, plus any already
+    /// populated `knowledge` / `propositions`) right inside Stage 05a so Stage
+    /// 05a/05b never stack hundreds of thousands of unpacked per-machine vecs,
     /// while leaving `obligations`, `edges`, and `values` mutable until `pack_for_checking`.
     pub fn pack_stage05a_immutable_wave(wave: &mut [MachineTables]) {
         if wave.is_empty() {
@@ -859,26 +919,33 @@ impl CheckTables {
             wave.iter_mut()
                 .map(|machine| &mut machine.collection_contracts),
         );
+        MachineKnowledge::pack_wave(wave);
+        MachinePropositions::pack_wave(wave.iter_mut().map(|machine| &mut machine.propositions));
     }
 
     /// True when every machine's core checking rows are already wave-packed.
     pub fn is_packed_for_checking(&self) -> bool {
-        self.machines.values().all(|machine| {
-            machine.roots.is_packed()
-                && machine.obligations.is_packed()
-                && machine.edges.is_packed()
-                && machine.invocations.is_packed()
-                && machine.collection_contracts.is_packed()
-        })
+        self.machines.values().all(MachineTables::is_core_packed)
     }
 
-    /// Wave-packs `PlaceRows` and re-homes all per-machine checking tables onto
-    /// clean coordinator pages so Stage 05 worker pages can be purged before
-    /// Stage 06 checking begins.
+    /// Wave-packs `PlaceRows`, `MachineValues`, `MachineKnowledge`,
+    /// `MachinePropositions`, and `CheckingRows` slabs onto clean pages so
+    /// Stage 05 worker pages can be purged before Stage 06 checking begins.
+    /// Already wave-packed tables and waves are skipped in O(1).
     pub fn pack_for_checking(&mut self) {
         const PARALLEL_PACK_CHUNK: usize = 256;
-        self.machines.rehome_exact();
-        rehome_vec(&mut self.evidence_field_citations);
+        if self.is_packed_for_checking()
+            && self.machines.capacity() == self.machines.len()
+            && self.evidence_field_citations.capacity() == self.evidence_field_citations.len()
+        {
+            return;
+        }
+        if self.machines.capacity() != self.machines.len() {
+            self.machines.rehome_exact();
+        }
+        if self.evidence_field_citations.capacity() != self.evidence_field_citations.len() {
+            rehome_vec(&mut self.evidence_field_citations);
+        }
 
         let machines = self.machines.values_mut();
         let parallel = machines.len() > PARALLEL_PACK_CHUNK && worker_budget::current_workers() > 1;
@@ -905,8 +972,18 @@ impl CheckTables {
     /// callers can purge freed thread-local allocator pages incrementally.
     pub fn pack_for_checking_with_wave_hook(&mut self, mut on_wave: impl FnMut(usize)) {
         const PLACE_PACK_WAVE: usize = 512;
-        self.machines.rehome_exact();
-        rehome_vec(&mut self.evidence_field_citations);
+        if self.is_packed_for_checking()
+            && self.machines.capacity() == self.machines.len()
+            && self.evidence_field_citations.capacity() == self.evidence_field_citations.len()
+        {
+            return;
+        }
+        if self.machines.capacity() != self.machines.len() {
+            self.machines.rehome_exact();
+        }
+        if self.evidence_field_citations.capacity() != self.evidence_field_citations.len() {
+            rehome_vec(&mut self.evidence_field_citations);
+        }
 
         let mut shared_places = arena::FlatFnvMap::default();
         let mut value_state = machine_values::MachineValueRehomeState::default();
@@ -928,13 +1005,7 @@ impl CheckTables {
         shared_places: &mut arena::FlatFnvMap<(u64, u64), PlaceRows>,
         value_state: &mut machine_values::MachineValueRehomeState,
     ) -> bool {
-        if wave.iter().all(|machine| {
-            machine.roots.is_packed()
-                && machine.obligations.is_packed()
-                && machine.edges.is_packed()
-                && machine.invocations.is_packed()
-                && machine.collection_contracts.is_packed()
-        }) {
+        if wave.iter().all(MachineTables::is_core_packed) {
             return false;
         }
         PlaceRows::pack_wave(wave, shared_places);
@@ -965,8 +1036,10 @@ impl CheckTables {
             wave.iter_mut()
                 .map(|machine| &mut machine.collection_contracts),
         );
+        MachineValues::pack_wave(wave, value_state);
+        MachineKnowledge::pack_wave(wave);
+        MachinePropositions::pack_wave(wave.iter_mut().map(|machine| &mut machine.propositions));
         for machine in wave.iter_mut() {
-            machine.values.rehome_preserving_sharing(value_state);
             machine.rehome_auxiliary_vecs();
         }
         true
@@ -1037,7 +1110,13 @@ mod tests {
         for raw in (10..=36u64).rev() {
             tables.summarize_crashes(m(raw), vec![trap.clone()]);
         }
-        assert!(tables.crash_summaries.slots.is_some());
+        assert!(
+            tables
+                .crash_summaries
+                .inner
+                .as_ref()
+                .is_some_and(|inner| inner.slots.is_some())
+        );
         assert_eq!(tables.crash_summaries.len(), 30);
         tables.summarize_crashes(m(20), vec![abort.clone()]);
         assert_eq!(tables.crash_summaries.len(), 30);
@@ -1093,5 +1172,102 @@ mod tests {
                 assert_eq!(l_inv, r_inv);
             }
         }
+    }
+
+    #[test]
+    fn stage05a_immutable_wave_skips_repacking_places_and_release_wave_clears_storage() {
+        use std::hash::BuildHasher;
+        let mut tables = CheckTables::default();
+        let mut ids = Vec::new();
+        for index in 0..8u64 {
+            let mut machine = MachineTables::default();
+            machine.places.push(crate::bindings::PlaceRow {
+                origin: crate::bindings::PlaceOrigin::Root(
+                    semantic_vocabulary::PlaceId::new(index + 1).unwrap(),
+                ),
+                children: crate::bindings::Children::Empty,
+            });
+            machine.values.push(crate::values::ValueRow {
+                scalar_type: semantic_vocabulary::ScalarType::BooleanBits(
+                    semantic_vocabulary::BooleanWidth::BYTE,
+                ),
+                origin: crate::values::ValueOrigin::MachineParameter {
+                    position: index as u32,
+                },
+                rigid: None,
+            });
+            let prop = machine
+                .propositions
+                .intern(semantic_vocabulary::Proposition::Truth);
+            machine.propositions.share_body();
+            machine.knowledge.push(crate::values::KnowledgeRow {
+                proposition: prop,
+                available_from: crate::ProgramPoint::BlockEntry(
+                    semantic_vocabulary::BlockId::new(1).unwrap(),
+                ),
+                justification: crate::values::Justification::EntryRequirement { clause: 0 },
+                premises: Vec::new(),
+            });
+            machine.obligations.push(crate::obligations::ObligationRow {
+                kind: crate::obligations::ObligationKind::IntegerWidthPositive {
+                    parameter: semantic_vocabulary::ValueId::new(1).unwrap(),
+                },
+                created_at: crate::ProgramPoint::BlockEntry(
+                    semantic_vocabulary::BlockId::new(1).unwrap(),
+                ),
+            });
+            ids.push(tables.machines.push(machine));
+        }
+
+        let hashes_before: Vec<u64> = tables
+            .machines
+            .values()
+            .map(|machine| arena::BuildIndexHasher.hash_one(machine))
+            .collect();
+
+        // Seal immutable columns in Stage 05a.
+        CheckTables::pack_stage05a_immutable_wave(tables.machines.values_mut());
+        assert!(tables.machines.values().all(|m| m.places.is_packed()));
+        assert!(tables.machines.values().all(|m| m.knowledge.is_packed()));
+        assert!(tables.machines.values().all(|m| m.propositions.is_packed()));
+        let places_snapshot = tables.machines.get(ids[0]).unwrap().places.clone();
+
+        // Final `pack_for_checking` seals remaining columns without copying `places`.
+        tables.pack_for_checking();
+        assert!(tables.is_packed_for_checking());
+        assert!(
+            tables
+                .machines
+                .get(ids[0])
+                .unwrap()
+                .places
+                .shares_storage(&places_snapshot)
+        );
+        for (machine, expected_hash) in tables.machines.values().zip(hashes_before) {
+            assert_eq!(arena::BuildIndexHasher.hash_one(machine), expected_hash);
+        }
+
+        // Repeat `pack_for_checking` is a fast no-op.
+        tables.pack_for_checking();
+        assert!(
+            tables
+                .machines
+                .get(ids[0])
+                .unwrap()
+                .places
+                .shares_storage(&places_snapshot)
+        );
+
+        // Incremental wave release resets storage cleanly without breaking table IDs.
+        tables.release_machine_wave(&ids[..4]);
+        for &id in &ids[..4] {
+            let released = tables.machines.get(id).unwrap();
+            assert!(released.places.is_empty());
+            assert!(released.values.is_empty());
+            assert!(released.knowledge.is_empty());
+            assert!(released.propositions.is_empty());
+            assert!(released.obligations.is_empty());
+        }
+        assert!(!tables.machines.get(ids[4]).unwrap().places.is_empty());
     }
 }

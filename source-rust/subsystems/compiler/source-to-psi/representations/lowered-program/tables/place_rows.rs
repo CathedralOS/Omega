@@ -7,20 +7,10 @@ use super::indices::Indices;
 use super::{Checked, Construct, ExactPlaceId, MachineId, MachineTables, checked_row};
 use arena::{FlatFnvMap, IdTable, NumericId};
 use semantic_vocabulary::PlaceId;
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
-#[derive(Debug)]
-pub(super) struct CompactPlaceSlab<Node, Child> {
-    // Parent (zero for a root), segment index or root ID, and machine-local
-    // offset in this slice's child list.
-    nodes: Box<[[Node; 3]]>,
-    labels: Box<[Segment]>,
-    children: Box<[[Child; 1]]>,
-}
-
-#[derive(Debug)]
-pub(super) struct PackedPlaceSlice<Node, Child> {
-    slab: Arc<CompactPlaceSlab<Node, Child>>,
+#[derive(Debug, Clone, Copy)]
+struct PackedPlaceEntry {
     node_start: u32,
     node_len: u32,
     label_start: u32,
@@ -29,87 +19,76 @@ pub(super) struct PackedPlaceSlice<Node, Child> {
     child_len: u32,
 }
 
-impl<Node, Child> Clone for PackedPlaceSlice<Node, Child> {
-    fn clone(&self) -> Self {
-        Self {
-            slab: Arc::clone(&self.slab),
-            node_start: self.node_start,
-            node_len: self.node_len,
-            label_start: self.label_start,
-            label_len: self.label_len,
-            child_start: self.child_start,
-            child_len: self.child_len,
-        }
-    }
+#[derive(Debug)]
+pub(super) struct CompactPlaceSlab<Node, Child> {
+    entries: Box<[PackedPlaceEntry]>,
+    // Parent (zero for a root), segment index or root ID, and machine-local
+    // offset in this slice's child list.
+    nodes: Box<[[Node; 3]]>,
+    labels: Box<[Segment]>,
+    children: Box<[[Child; 1]]>,
+    wave_packed: bool,
 }
 
-impl<Node, Child> PackedPlaceSlice<Node, Child> {
+impl<Node, Child> CompactPlaceSlab<Node, Child> {
     fn single(
         nodes: Box<[[Node; 3]]>,
         labels: Vec<Segment>,
         children: Box<[[Child; 1]]>,
-    ) -> Option<Self> {
-        let node_len = u32::try_from(nodes.len()).ok()?;
-        let label_len = u32::try_from(labels.len()).ok()?;
-        let child_len = u32::try_from(children.len()).ok()?;
-        let slab = Arc::new(CompactPlaceSlab {
+    ) -> Option<Arc<Self>> {
+        let entry = PackedPlaceEntry {
+            node_start: 0,
+            node_len: u32::try_from(nodes.len()).ok()?,
+            label_start: 0,
+            label_len: u32::try_from(labels.len()).ok()?,
+            child_start: 0,
+            child_len: u32::try_from(children.len()).ok()?,
+        };
+        Some(Arc::new(Self {
+            entries: Box::new([entry]),
             nodes,
             labels: labels.into_boxed_slice(),
             children,
-        });
-        Some(Self {
-            slab,
-            node_start: 0,
-            node_len,
-            label_start: 0,
-            label_len,
-            child_start: 0,
-            child_len,
-        })
+            wave_packed: false,
+        }))
     }
 
     #[inline(always)]
-    fn nodes(&self) -> &[[Node; 3]] {
-        let start = self.node_start as usize;
-        &self.slab.nodes[start..start + self.node_len as usize]
+    fn entry(&self, entry: u32) -> PackedPlaceEntry {
+        self.entries[entry as usize]
     }
 
     #[inline(always)]
-    fn labels(&self) -> &[Segment] {
-        let start = self.label_start as usize;
-        &self.slab.labels[start..start + self.label_len as usize]
+    fn nodes(&self, entry: u32) -> &[[Node; 3]] {
+        let entry = self.entry(entry);
+        let start = entry.node_start as usize;
+        &self.nodes[start..start + entry.node_len as usize]
     }
 
     #[inline(always)]
-    fn children(&self) -> &[[Child; 1]] {
-        let start = self.child_start as usize;
-        &self.slab.children[start..start + self.child_len as usize]
+    fn labels(&self, entry: u32) -> &[Segment] {
+        let entry = self.entry(entry);
+        let start = entry.label_start as usize;
+        &self.labels[start..start + entry.label_len as usize]
+    }
+
+    #[inline(always)]
+    fn children(&self, entry: u32) -> &[[Child; 1]] {
+        let entry = self.entry(entry);
+        let start = entry.child_start as usize;
+        &self.children[start..start + entry.child_len as usize]
     }
 
     #[inline]
-    fn shares_storage(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.slab, &other.slab)
-            && self.node_start == other.node_start
-            && self.node_len == other.node_len
-            && self.label_start == other.label_start
-            && self.label_len == other.label_len
-            && self.child_start == other.child_start
-            && self.child_len == other.child_len
-    }
-
-    #[inline]
-    fn identity_key(&self) -> (u64, u64) {
-        (
-            Arc::as_ptr(&self.slab) as usize as u64,
-            (u64::from(self.node_start) << 32) | u64::from(self.node_len),
-        )
+    fn identity_key(slab: &Arc<Self>, entry: u32) -> (u64, u64) {
+        (Arc::as_ptr(slab) as usize as u64, u64::from(entry))
     }
 }
 
-impl<Node: Copy + Into<u32>, Child> PackedPlaceSlice<Node, Child> {
-    fn child(&self, children: ChildIds<'_>, segment: Segment) -> Option<ExactPlaceId> {
-        let nodes = self.nodes();
-        let labels = self.labels();
+impl<Node: Copy + Into<u32>, Child> CompactPlaceSlab<Node, Child> {
+    fn child(&self, entry: u32, children: ChildIds<'_>, segment: Segment) -> Option<ExactPlaceId> {
+        let nodes = self.nodes(entry);
+        let labels = self.labels(entry);
         children.find(segment, |child| {
             let &[parent, label, _] = nodes.get(usize::try_from(child.get() - 1).ok()?)?;
             if parent.into() == 0 {
@@ -122,21 +101,22 @@ impl<Node: Copy + Into<u32>, Child> PackedPlaceSlice<Node, Child> {
     #[inline(always)]
     fn get<'rows>(
         &'rows self,
+        entry: u32,
         slot: usize,
-        child_ids: impl FnOnce(&'rows [[Child; 1]]) -> ChildIds<'rows>,
+        child_ids: fn(&'rows [[Child; 1]]) -> ChildIds<'rows>,
     ) -> Option<PlaceView<'rows>> {
-        let nodes = self.nodes();
+        let nodes = self.nodes(entry);
         let &[parent, label, first_child] = nodes.get(slot)?;
-        let all_children = self.children();
+        let all_children = self.children(entry);
         let end = nodes
             .get(slot + 1)
-            .map_or(all_children.len(), |next| next[2].into() as usize);
+            .map_or(all_children.len(), |&[_, _, next]| next.into() as usize);
         let children = child_ids(&all_children[first_child.into() as usize..end]);
         let label = label.into();
         let origin = match ExactPlaceId::new(u64::from(parent.into())) {
             Some(parent) => PlaceOrigin::Projection {
                 parent,
-                segment: self.labels()[label as usize],
+                segment: self.labels(entry)[label as usize],
             },
             None => PlaceOrigin::Root(PlaceId::new(u64::from(label)).expect("root ID")),
         };
@@ -146,16 +126,32 @@ impl<Node: Copy + Into<u32>, Child> PackedPlaceSlice<Node, Child> {
 
 #[derive(Debug, Clone)]
 pub(super) enum PlaceRowsRepr {
+    Empty,
     Open(Arc<IdTable<ExactPlaceId, PlaceRow>>),
-    // One dispatch and one `Arc` dereference for every compact width class.
-    Narrow(PackedPlaceSlice<u16, u16>),
-    Wide(PackedPlaceSlice<u32, u32>),
-    WideNodes(PackedPlaceSlice<u32, u16>),
-    WideChildren(PackedPlaceSlice<u16, u32>),
+    // Inline `(Arc, u32)` on enum variants lets rustc pack the enum tag into the
+    // 4-byte padding next to `entry`, keeping `PlaceRows` at 16 bytes inline.
+    Narrow {
+        slab: Arc<CompactPlaceSlab<u16, u16>>,
+        entry: u32,
+    },
+    Wide {
+        slab: Arc<CompactPlaceSlab<u32, u32>>,
+        entry: u32,
+    },
+    WideNodes {
+        slab: Arc<CompactPlaceSlab<u32, u16>>,
+        entry: u32,
+    },
+    WideChildren {
+        slab: Arc<CompactPlaceSlab<u16, u32>>,
+        entry: u32,
+    },
 }
 
 #[derive(Debug, Clone)]
 pub struct PlaceRows(pub(super) PlaceRowsRepr);
+
+const _: () = assert!(std::mem::size_of::<PlaceRows>() == 16);
 
 impl PartialEq for PlaceRows {
     fn eq(&self, other: &Self) -> bool {
@@ -178,14 +174,9 @@ impl std::hash::Hash for PlaceRows {
     }
 }
 
-fn empty_open_table() -> Arc<IdTable<ExactPlaceId, PlaceRow>> {
-    static EMPTY: OnceLock<Arc<IdTable<ExactPlaceId, PlaceRow>>> = OnceLock::new();
-    Arc::clone(EMPTY.get_or_init(|| Arc::new(IdTable::default())))
-}
-
 impl Default for PlaceRows {
     fn default() -> Self {
-        Self(PlaceRowsRepr::Open(empty_open_table()))
+        Self(PlaceRowsRepr::Empty)
     }
 }
 
@@ -282,6 +273,7 @@ impl PlaceView<'_> {
         // A view can be queried against another table. Select both layouts
         // outside the search and reject missing or non-projected children.
         match &places.0 {
+            PlaceRowsRepr::Empty => None,
             PlaceRowsRepr::Open(table) => {
                 self.children
                     .find(segment, |child| match &table.get(child)?.origin {
@@ -289,10 +281,12 @@ impl PlaceView<'_> {
                         PlaceOrigin::Root(_) => None,
                     })
             }
-            PlaceRowsRepr::Narrow(rows) => rows.child(self.children, segment),
-            PlaceRowsRepr::Wide(rows) => rows.child(self.children, segment),
-            PlaceRowsRepr::WideNodes(rows) => rows.child(self.children, segment),
-            PlaceRowsRepr::WideChildren(rows) => rows.child(self.children, segment),
+            PlaceRowsRepr::Narrow { slab, entry } => slab.child(*entry, self.children, segment),
+            PlaceRowsRepr::Wide { slab, entry } => slab.child(*entry, self.children, segment),
+            PlaceRowsRepr::WideNodes { slab, entry } => slab.child(*entry, self.children, segment),
+            PlaceRowsRepr::WideChildren { slab, entry } => {
+                slab.child(*entry, self.children, segment)
+            }
         }
     }
 }
@@ -384,61 +378,56 @@ impl PlaceRowsRepr {
                 nodes,
                 labels,
                 children,
-            } => Some(Self::Narrow(PackedPlaceSlice::single(
-                nodes, labels, children,
-            )?)),
+            } => Some(Self::Narrow {
+                slab: CompactPlaceSlab::single(nodes, labels, children)?,
+                entry: 0,
+            }),
             CompactColumns::Wide {
                 nodes,
                 labels,
                 children,
-            } => Some(Self::Wide(PackedPlaceSlice::single(
-                nodes, labels, children,
-            )?)),
+            } => Some(Self::Wide {
+                slab: CompactPlaceSlab::single(nodes, labels, children)?,
+                entry: 0,
+            }),
             CompactColumns::WideNodes {
                 nodes,
                 labels,
                 children,
-            } => Some(Self::WideNodes(PackedPlaceSlice::single(
-                nodes, labels, children,
-            )?)),
+            } => Some(Self::WideNodes {
+                slab: CompactPlaceSlab::single(nodes, labels, children)?,
+                entry: 0,
+            }),
             CompactColumns::WideChildren {
                 nodes,
                 labels,
                 children,
-            } => Some(Self::WideChildren(PackedPlaceSlice::single(
-                nodes, labels, children,
-            )?)),
+            } => Some(Self::WideChildren {
+                slab: CompactPlaceSlab::single(nodes, labels, children)?,
+                entry: 0,
+            }),
         }
     }
 }
 
 struct SlabBuilder<Node, Child> {
+    entries: Vec<PackedPlaceEntry>,
     nodes: Vec<[Node; 3]>,
     labels: Vec<Segment>,
     children: Vec<[Child; 1]>,
-    pending: Vec<PendingSlice>,
+    pending: Vec<(usize, Option<(u64, u64)>, u32)>,
 }
 
 impl<Node, Child> Default for SlabBuilder<Node, Child> {
     fn default() -> Self {
         Self {
+            entries: Vec::new(),
             nodes: Vec::new(),
             labels: Vec::new(),
             children: Vec::new(),
             pending: Vec::new(),
         }
     }
-}
-
-struct PendingSlice {
-    machine_index: usize,
-    source_key: Option<(u64, u64)>,
-    node_start: u32,
-    node_len: u32,
-    label_start: u32,
-    label_len: u32,
-    child_start: u32,
-    child_len: u32,
 }
 
 impl<Node: Copy, Child: Copy> SlabBuilder<Node, Child> {
@@ -450,6 +439,8 @@ impl<Node: Copy, Child: Copy> SlabBuilder<Node, Child> {
         labels: &[Segment],
         children: &[[Child; 1]],
     ) {
+        let entry_index =
+            u32::try_from(self.entries.len()).expect("packed place entry count fits in u32");
         let node_start =
             u32::try_from(self.nodes.len()).expect("packed place node offset fits in u32");
         let node_len = u32::try_from(nodes.len()).expect("packed place node count fits in u32");
@@ -463,9 +454,7 @@ impl<Node: Copy, Child: Copy> SlabBuilder<Node, Child> {
         self.nodes.extend_from_slice(nodes);
         self.labels.extend_from_slice(labels);
         self.children.extend_from_slice(children);
-        self.pending.push(PendingSlice {
-            machine_index,
-            source_key,
+        self.entries.push(PackedPlaceEntry {
             node_start,
             node_len,
             label_start,
@@ -473,49 +462,57 @@ impl<Node: Copy, Child: Copy> SlabBuilder<Node, Child> {
             child_start,
             child_len,
         });
+        self.pending.push((machine_index, source_key, entry_index));
     }
 
     fn finish(
         self,
         machines: &mut [MachineTables],
         shared: &mut FlatFnvMap<(u64, u64), PlaceRows>,
-        wrap: fn(PackedPlaceSlice<Node, Child>) -> PlaceRowsRepr,
+        wrap: fn(Arc<CompactPlaceSlab<Node, Child>>, u32) -> PlaceRowsRepr,
     ) {
         if self.pending.is_empty() {
             return;
         }
         let slab = Arc::new(CompactPlaceSlab {
+            entries: self.entries.into_boxed_slice(),
             nodes: self.nodes.into_boxed_slice(),
             labels: self.labels.into_boxed_slice(),
             children: self.children.into_boxed_slice(),
+            wave_packed: true,
         });
-        for entry in self.pending {
-            let packed = PlaceRows(wrap(PackedPlaceSlice {
-                slab: Arc::clone(&slab),
-                node_start: entry.node_start,
-                node_len: entry.node_len,
-                label_start: entry.label_start,
-                label_len: entry.label_len,
-                child_start: entry.child_start,
-                child_len: entry.child_len,
-            }));
-            if let Some(source_key) = entry.source_key {
+        for (machine_index, source_key, entry) in self.pending {
+            let packed = PlaceRows(wrap(Arc::clone(&slab), entry));
+            if let Some(source_key) = source_key {
                 shared.insert(source_key, packed.clone());
             }
-            machines[entry.machine_index].places = packed;
+            machines[machine_index].places = packed;
         }
     }
 }
 
 impl PlaceRows {
     #[inline]
+    pub fn is_packed(&self) -> bool {
+        match &self.0 {
+            PlaceRowsRepr::Empty => true,
+            PlaceRowsRepr::Open(table) => table.is_empty() && table.capacity() == 0,
+            PlaceRowsRepr::Narrow { slab, .. } => slab.wave_packed,
+            PlaceRowsRepr::Wide { slab, .. } => slab.wave_packed,
+            PlaceRowsRepr::WideNodes { slab, .. } => slab.wave_packed,
+            PlaceRowsRepr::WideChildren { slab, .. } => slab.wave_packed,
+        }
+    }
+
+    #[inline]
     pub fn len(&self) -> usize {
         match &self.0 {
+            PlaceRowsRepr::Empty => 0,
             PlaceRowsRepr::Open(table) => table.len(),
-            PlaceRowsRepr::Narrow(rows) => rows.node_len as usize,
-            PlaceRowsRepr::Wide(rows) => rows.node_len as usize,
-            PlaceRowsRepr::WideNodes(rows) => rows.node_len as usize,
-            PlaceRowsRepr::WideChildren(rows) => rows.node_len as usize,
+            PlaceRowsRepr::Narrow { slab, entry } => slab.entry(*entry).node_len as usize,
+            PlaceRowsRepr::Wide { slab, entry } => slab.entry(*entry).node_len as usize,
+            PlaceRowsRepr::WideNodes { slab, entry } => slab.entry(*entry).node_len as usize,
+            PlaceRowsRepr::WideChildren { slab, entry } => slab.entry(*entry).node_len as usize,
         }
     }
 
@@ -525,23 +522,55 @@ impl PlaceRows {
 
     pub(crate) fn shares_storage(&self, other: &Self) -> bool {
         match (&self.0, &other.0) {
+            (PlaceRowsRepr::Empty, PlaceRowsRepr::Empty) => true,
             (PlaceRowsRepr::Open(left), PlaceRowsRepr::Open(right)) => Arc::ptr_eq(left, right),
-            (PlaceRowsRepr::Narrow(left), PlaceRowsRepr::Narrow(right)) => {
-                left.shares_storage(right)
-            }
-            (PlaceRowsRepr::Wide(left), PlaceRowsRepr::Wide(right)) => left.shares_storage(right),
-            (PlaceRowsRepr::WideNodes(left), PlaceRowsRepr::WideNodes(right)) => {
-                left.shares_storage(right)
-            }
-            (PlaceRowsRepr::WideChildren(left), PlaceRowsRepr::WideChildren(right)) => {
-                left.shares_storage(right)
-            }
             (
-                PlaceRowsRepr::Open(_)
-                | PlaceRowsRepr::Narrow(_)
-                | PlaceRowsRepr::Wide(_)
-                | PlaceRowsRepr::WideNodes(_)
-                | PlaceRowsRepr::WideChildren(_),
+                PlaceRowsRepr::Narrow {
+                    slab: ls,
+                    entry: le,
+                },
+                PlaceRowsRepr::Narrow {
+                    slab: rs,
+                    entry: re,
+                },
+            ) => Arc::ptr_eq(ls, rs) && le == re,
+            (
+                PlaceRowsRepr::Wide {
+                    slab: ls,
+                    entry: le,
+                },
+                PlaceRowsRepr::Wide {
+                    slab: rs,
+                    entry: re,
+                },
+            ) => Arc::ptr_eq(ls, rs) && le == re,
+            (
+                PlaceRowsRepr::WideNodes {
+                    slab: ls,
+                    entry: le,
+                },
+                PlaceRowsRepr::WideNodes {
+                    slab: rs,
+                    entry: re,
+                },
+            ) => Arc::ptr_eq(ls, rs) && le == re,
+            (
+                PlaceRowsRepr::WideChildren {
+                    slab: ls,
+                    entry: le,
+                },
+                PlaceRowsRepr::WideChildren {
+                    slab: rs,
+                    entry: re,
+                },
+            ) => Arc::ptr_eq(ls, rs) && le == re,
+            (
+                PlaceRowsRepr::Empty
+                | PlaceRowsRepr::Open(_)
+                | PlaceRowsRepr::Narrow { .. }
+                | PlaceRowsRepr::Wide { .. }
+                | PlaceRowsRepr::WideNodes { .. }
+                | PlaceRowsRepr::WideChildren { .. },
                 _,
             ) => false,
         }
@@ -549,18 +578,27 @@ impl PlaceRows {
 
     fn identity_key(&self) -> ((u64, u64), bool) {
         match &self.0 {
+            PlaceRowsRepr::Empty => ((0, 0), false),
             PlaceRowsRepr::Open(table) => (
                 (Arc::as_ptr(table) as usize as u64, 0),
                 Arc::strong_count(table) > 1,
             ),
-            PlaceRowsRepr::Narrow(rows) => (rows.identity_key(), Arc::strong_count(&rows.slab) > 1),
-            PlaceRowsRepr::Wide(rows) => (rows.identity_key(), Arc::strong_count(&rows.slab) > 1),
-            PlaceRowsRepr::WideNodes(rows) => {
-                (rows.identity_key(), Arc::strong_count(&rows.slab) > 1)
-            }
-            PlaceRowsRepr::WideChildren(rows) => {
-                (rows.identity_key(), Arc::strong_count(&rows.slab) > 1)
-            }
+            PlaceRowsRepr::Narrow { slab, entry } => (
+                CompactPlaceSlab::identity_key(slab, *entry),
+                Arc::strong_count(slab) > 1,
+            ),
+            PlaceRowsRepr::Wide { slab, entry } => (
+                CompactPlaceSlab::identity_key(slab, *entry),
+                Arc::strong_count(slab) > 1,
+            ),
+            PlaceRowsRepr::WideNodes { slab, entry } => (
+                CompactPlaceSlab::identity_key(slab, *entry),
+                Arc::strong_count(slab) > 1,
+            ),
+            PlaceRowsRepr::WideChildren { slab, entry } => (
+                CompactPlaceSlab::identity_key(slab, *entry),
+                Arc::strong_count(slab) > 1,
+            ),
         }
     }
 
@@ -579,14 +617,15 @@ impl PlaceRows {
     pub fn get(&self, id: ExactPlaceId) -> Option<PlaceView<'_>> {
         let slot = usize::try_from(id.get() - 1).ok()?;
         match &self.0 {
+            PlaceRowsRepr::Empty => None,
             PlaceRowsRepr::Open(table) => table.get(id).map(|row| PlaceView {
                 origin: row.origin,
                 children: ChildIds::Open(row.children.as_slice()),
             }),
-            PlaceRowsRepr::Narrow(rows) => rows.get(slot, ChildIds::Narrow),
-            PlaceRowsRepr::Wide(rows) => rows.get(slot, ChildIds::Wide),
-            PlaceRowsRepr::WideNodes(rows) => rows.get(slot, ChildIds::Narrow),
-            PlaceRowsRepr::WideChildren(rows) => rows.get(slot, ChildIds::Wide),
+            PlaceRowsRepr::Narrow { slab, entry } => slab.get(*entry, slot, ChildIds::Narrow),
+            PlaceRowsRepr::Wide { slab, entry } => slab.get(*entry, slot, ChildIds::Wide),
+            PlaceRowsRepr::WideNodes { slab, entry } => slab.get(*entry, slot, ChildIds::Narrow),
+            PlaceRowsRepr::WideChildren { slab, entry } => slab.get(*entry, slot, ChildIds::Wide),
         }
     }
 
@@ -603,15 +642,18 @@ impl PlaceRows {
     pub(super) fn open(&self) -> Option<&IdTable<ExactPlaceId, PlaceRow>> {
         match &self.0 {
             PlaceRowsRepr::Open(table) => Some(table),
-            PlaceRowsRepr::Narrow(_)
-            | PlaceRowsRepr::Wide(_)
-            | PlaceRowsRepr::WideNodes(_)
-            | PlaceRowsRepr::WideChildren(_) => None,
+            PlaceRowsRepr::Empty
+            | PlaceRowsRepr::Narrow { .. }
+            | PlaceRowsRepr::Wide { .. }
+            | PlaceRowsRepr::WideNodes { .. }
+            | PlaceRowsRepr::WideChildren { .. } => None,
         }
     }
 
     pub(super) fn edit(&mut self) -> &mut IdTable<ExactPlaceId, PlaceRow> {
-        if self.open().is_none() {
+        if matches!(self.0, PlaceRowsRepr::Empty) {
+            self.0 = PlaceRowsRepr::Open(Arc::new(IdTable::default()));
+        } else if self.open().is_none() {
             let table = IdTable::from_rows(self.iter().map(|(id, view)| {
                 let children = match view.children.len() {
                     0 => Children::Empty,
@@ -674,6 +716,10 @@ impl PlaceRows {
         let PlaceRowsRepr::Open(table_arc) = &mut self.0 else {
             return;
         };
+        if table_arc.is_empty() {
+            self.0 = PlaceRowsRepr::Empty;
+            return;
+        }
         let Some(table) = Arc::get_mut(table_arc) else {
             return;
         };
@@ -694,10 +740,14 @@ impl PlaceRows {
     /// Consolidates one wave of machines' `PlaceRows` into up to 4 width-matched
     /// contiguous `CompactPlaceSlab` allocations on the current thread, preserving
     /// sharing across machines and immediately dropping prior worker-thread buffers.
+    /// Already wave-packed machines are skipped in O(1).
     pub(super) fn pack_wave(
         machines: &mut [MachineTables],
         shared: &mut FlatFnvMap<(u64, u64), PlaceRows>,
     ) {
+        if machines.iter().all(|machine| machine.places.is_packed()) {
+            return;
+        }
         let mut narrow = SlabBuilder::<u16, u16>::default();
         let mut wide = SlabBuilder::<u32, u32>::default();
         let mut wide_nodes = SlabBuilder::<u32, u16>::default();
@@ -708,6 +758,9 @@ impl PlaceRows {
         for (machine_index, machine) in machines.iter_mut().enumerate() {
             if machine.places.is_empty() {
                 machine.places = Self::default();
+                continue;
+            }
+            if machine.places.is_packed() {
                 continue;
             }
             let (source_key, is_shared) = machine.places.identity_key();
@@ -724,6 +777,7 @@ impl PlaceRows {
                 wave_seen.insert(source_key, machine_index);
             }
             match &machine.places.0 {
+                PlaceRowsRepr::Empty => {}
                 PlaceRowsRepr::Open(table) => {
                     if let Some(columns) = compact_open_columns(table) {
                         match columns {
@@ -779,49 +833,60 @@ impl PlaceRows {
                         machine.places = rehomed;
                     }
                 }
-                PlaceRowsRepr::Narrow(rows) => {
+                PlaceRowsRepr::Narrow { slab, entry } => {
                     narrow.push(
                         machine_index,
                         shared_record,
-                        rows.nodes(),
-                        rows.labels(),
-                        rows.children(),
+                        slab.nodes(*entry),
+                        slab.labels(*entry),
+                        slab.children(*entry),
                     );
                 }
-                PlaceRowsRepr::Wide(rows) => {
+                PlaceRowsRepr::Wide { slab, entry } => {
                     wide.push(
                         machine_index,
                         shared_record,
-                        rows.nodes(),
-                        rows.labels(),
-                        rows.children(),
+                        slab.nodes(*entry),
+                        slab.labels(*entry),
+                        slab.children(*entry),
                     );
                 }
-                PlaceRowsRepr::WideNodes(rows) => {
+                PlaceRowsRepr::WideNodes { slab, entry } => {
                     wide_nodes.push(
                         machine_index,
                         shared_record,
-                        rows.nodes(),
-                        rows.labels(),
-                        rows.children(),
+                        slab.nodes(*entry),
+                        slab.labels(*entry),
+                        slab.children(*entry),
                     );
                 }
-                PlaceRowsRepr::WideChildren(rows) => {
+                PlaceRowsRepr::WideChildren { slab, entry } => {
                     wide_children.push(
                         machine_index,
                         shared_record,
-                        rows.nodes(),
-                        rows.labels(),
-                        rows.children(),
+                        slab.nodes(*entry),
+                        slab.labels(*entry),
+                        slab.children(*entry),
                     );
                 }
             }
         }
 
-        narrow.finish(machines, shared, PlaceRowsRepr::Narrow);
-        wide.finish(machines, shared, PlaceRowsRepr::Wide);
-        wide_nodes.finish(machines, shared, PlaceRowsRepr::WideNodes);
-        wide_children.finish(machines, shared, PlaceRowsRepr::WideChildren);
+        narrow.finish(machines, shared, |slab, entry| PlaceRowsRepr::Narrow {
+            slab,
+            entry,
+        });
+        wide.finish(machines, shared, |slab, entry| PlaceRowsRepr::Wide {
+            slab,
+            entry,
+        });
+        wide_nodes.finish(machines, shared, |slab, entry| PlaceRowsRepr::WideNodes {
+            slab,
+            entry,
+        });
+        wide_children.finish(machines, shared, |slab, entry| {
+            PlaceRowsRepr::WideChildren { slab, entry }
+        });
 
         for (machine_index, leader_machine_index) in wave_duplicates {
             machines[machine_index].places = machines[leader_machine_index].places.clone();
@@ -940,9 +1005,16 @@ mod tests {
         let mut shared = FlatFnvMap::default();
         PlaceRows::pack_wave(&mut machines, &mut shared);
 
-        // Shared tables stay shared after packing; empty tables use singleton.
+        // Shared tables stay shared after packing; empty tables stay zero-alloc Empty.
         assert!(machines[1].places.shares_storage(&machines[2].places));
-        assert!(machines[6].places.is_empty());
+        assert!(matches!(machines[6].places.0, PlaceRowsRepr::Empty));
+        assert!(machines.iter().all(|entry| entry.places.is_packed()));
+
+        // A second wave-pack pass is an O(1) no-op and preserves exact slab identity.
+        let snapshot_before_repack = machines[1].places.clone();
+        let mut shared_second = FlatFnvMap::default();
+        PlaceRows::pack_wave(&mut machines, &mut shared_second);
+        assert!(machines[1].places.shares_storage(&snapshot_before_repack));
 
         for (original, packed_machine) in originals.iter().zip(machines.iter()) {
             let packed = &packed_machine.places;
@@ -958,23 +1030,25 @@ mod tests {
                 for index in [1u64, 2, 3, 4, 6, 7] {
                     let segment = Segment::FixedIndex(index);
                     assert_eq!(
-                        view.child(packed, segment),
-                        original.get(root).unwrap().child(original, segment)
+                        original.get(root).unwrap().child(original, segment),
+                        view.child(packed, segment)
                     );
                 }
             }
         }
 
-        // Copy-on-write edit detaches only the edited machine without affecting its peer.
-        let root = ExactPlaceId::new(1).unwrap();
+        // Editing one wave-packed machine detaches only that machine.
+        let original_len = machines[1].places.len();
         let added = intern_projection(
             machine,
             &mut machines[1].places,
-            root,
+            ExactPlaceId::new(1).unwrap(),
             Segment::FixedIndex(9),
         )
         .unwrap();
+        assert_eq!(machines[1].places.len(), original_len + 1);
         assert!(machines[1].places.get(added).is_some());
+        assert_eq!(machines[2].places.len(), original_len);
         assert!(machines[2].places.get(added).is_none());
     }
 }
