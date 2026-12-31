@@ -19,6 +19,7 @@ use {lowered_program_names}/publication_facts.omg as publication;
 use {lowered_program_names}/values/bindings.omg as lp_bind;
 use {lowered_program_names}/values/values.omg as lp_val;
 use {stage06_obligations}/minted.omg;
+use {stage06_proof_arithmetic}/symbolic_adapter.omg as arith_adapt;
 use {stage06_proof_prove}/dominator_trail.omg as trail;
 use {stage06_verdict_checks}/verdict_bridge.omg as bridge;
 use {system}/virtual_memory/dynamic_buffer.omg;
@@ -2540,6 +2541,79 @@ public machine test_bitwise_and_call_ensures_interval_twins()
             assert_coord(!|sf|::extract_call_result_interval(@program, 999u32).known);
 
             |lp_ir|::lowered_program_release(move program);
+        }
+    };
+}
+
+// Positive + fail-closed negative twins for multivariate polynomial equality
+// (`proofs/arithmetic/ranges.omg::prove_math_polynomial_equality` via
+// `proofs/arithmetic/symbolic_adapter.omg::symbolic_prove_polynomial_equality`):
+// - Positive: `lemma_mul_pred` (`(next + 1) * step == next * step + step`),
+//   `lemma_mul_twice_left` (`(half + half) * step == half * step + half * step`).
+// - Negative fail-closed: `(next + 1) * step == next * step + 2 * step` and
+//   `(half + half) * step == half * step` MUST return `false`.
+public machine test_polynomial_equality_twins()
+    satisfies SymbolicMachineCoordinatorTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |sa|::symbolic_arena_create() {
+        |sa|::SymbolicPropArenaCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |sa|::SymbolicPropArenaCreateOutcome::Ok { arena as raw } -> {
+            mutable a: |sa|::SymbolicPropArena = move raw;
+            let u64_sty: u32 = |sa|::symbolic_arena_intern_scalar_type(
+                @mutable a,
+                |sa|::ScalarTypeRow {
+                    kind: |lp_val|::SCALAR_TYPE_INTEGER,
+                    int_carrier: |lp_val|::INT_CARRIER_FIXED,
+                    int_sign: |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED,
+                    int_bits: 64u16,
+                    ..
+                }
+            );
+            let s_rem: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable a, 1u32, u64_sty);
+            let s_next: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable a, 2u32, u64_sty);
+            let s_step: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable a, 3u32, u64_sty);
+            let s_half: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable a, 4u32, u64_sty);
+            let m_rem: u32 = |sa|::symbolic_arena_intern_math_embed(@mutable a, s_rem);
+            let m_next: u32 = |sa|::symbolic_arena_intern_math_embed(@mutable a, s_next);
+            let m_step: u32 = |sa|::symbolic_arena_intern_math_embed(@mutable a, s_step);
+            let m_half: u32 = |sa|::symbolic_arena_intern_math_embed(@mutable a, s_half);
+            let m_one: u32 = |sa|::symbolic_arena_intern_math_literal_inline(@mutable a, 1u64, false);
+
+            // 1. Positive twin: `embed(next) + 1 == embed(rem)` |- `embed(rem) * embed(step) == embed(next) * embed(step) + embed(step)`.
+            let m_next_p1: u32 = |sa|::symbolic_arena_intern_math_binary(@mutable a, |st|::MATH_KIND_ADD, m_next, m_one);
+            let p_pred: u32 = |sa|::symbolic_arena_intern_math_relation(@mutable a, |sa|::PROP_NODE_MATH_EQUAL, m_next_p1, m_rem);
+            let m_rem_step: u32 = |sa|::symbolic_arena_intern_math_binary(@mutable a, |st|::MATH_KIND_MULTIPLY, m_rem, m_step);
+            let m_next_step: u32 = |sa|::symbolic_arena_intern_math_binary(@mutable a, |st|::MATH_KIND_MULTIPLY, m_next, m_step);
+            let m_pred_rhs: u32 = |sa|::symbolic_arena_intern_math_binary(@mutable a, |st|::MATH_KIND_ADD, m_next_step, m_step);
+            let g_pred: u32 = |sa|::symbolic_arena_intern_math_relation(@mutable a, |sa|::PROP_NODE_MATH_EQUAL, m_rem_step, m_pred_rhs);
+            let a_pred: [u32; 1] = [p_pred];
+            let empty_ax: [u32; 0] = [];
+            let ok_pred: bool8 = |arith_adapt|::symbolic_prove_polynomial_equality(@a, g_pred, @a_pred[..], @empty_ax[..]);
+
+            // 2. Negative fail-closed twin: `embed(rem) * embed(step) == embed(next) * embed(step) + embed(step) + embed(step)`.
+            let m_pred_bad_rhs: u32 = |sa|::symbolic_arena_intern_math_binary(@mutable a, |st|::MATH_KIND_ADD, m_pred_rhs, m_step);
+            let g_pred_bad: u32 = |sa|::symbolic_arena_intern_math_relation(@mutable a, |sa|::PROP_NODE_MATH_EQUAL, m_rem_step, m_pred_bad_rhs);
+            let bad_pred: bool8 = |arith_adapt|::symbolic_prove_polynomial_equality(@a, g_pred_bad, @a_pred[..], @empty_ax[..]);
+
+            // 3. Positive twin: `embed(rem) == embed(half) + embed(half)` |- `embed(rem) * embed(step) == embed(half) * embed(step) + embed(half) * embed(step)`.
+            let m_2half: u32 = |sa|::symbolic_arena_intern_math_binary(@mutable a, |st|::MATH_KIND_ADD, m_half, m_half);
+            let p_twice: u32 = |sa|::symbolic_arena_intern_math_relation(@mutable a, |sa|::PROP_NODE_MATH_EQUAL, m_rem, m_2half);
+            let m_half_step: u32 = |sa|::symbolic_arena_intern_math_binary(@mutable a, |st|::MATH_KIND_MULTIPLY, m_half, m_step);
+            let m_2half_step: u32 = |sa|::symbolic_arena_intern_math_binary(@mutable a, |st|::MATH_KIND_ADD, m_half_step, m_half_step);
+            let g_twice: u32 = |sa|::symbolic_arena_intern_math_relation(@mutable a, |sa|::PROP_NODE_MATH_EQUAL, m_rem_step, m_2half_step);
+            let a_twice: [u32; 1] = [p_twice];
+            let ok_twice: bool8 = |arith_adapt|::symbolic_prove_polynomial_equality(@a, g_twice, @a_twice[..], @empty_ax[..]);
+
+            // 4. Negative fail-closed twin: `embed(rem) * embed(step) == embed(half) * embed(step)`.
+            let g_twice_bad: u32 = |sa|::symbolic_arena_intern_math_relation(@mutable a, |sa|::PROP_NODE_MATH_EQUAL, m_rem_step, m_half_step);
+            let bad_twice: bool8 = |arith_adapt|::symbolic_prove_polynomial_equality(@a, g_twice_bad, @a_twice[..], @empty_ax[..]);
+
+            |sa|::symbolic_arena_release(move a);
+            assert_coord(ok_pred && !bad_pred && ok_twice && !bad_twice);
         }
     };
 }

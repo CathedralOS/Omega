@@ -48,6 +48,9 @@ public const WAVE_AUX_HAS_RANK_OBLIGATIONS: u32 = 1u32 << 3u32;
 // Matches `symbolic_contracts/scope.omg::PLACE_ID_RESULT_BASE` and `PLACE_ID_SELF_BASE`.
 const CONTRACT_RESULT_PLACE_ID: u32 = 2147483640u32;
 const CONTRACT_SELF_PLACE_ID: u64 = 2147483641u64;
+// Matches `symbolic_contracts/terms.omg::LAYOUT_{SIZE,ALIGN}_DECL_BASE`.
+const LAYOUT_SIZE_DECL_BASE: u64 = 4294967296u64;
+const LAYOUT_ALIGN_DECL_BASE: u64 = 8589934592u64;
 
 // Sentinel flag bits for versioned places so they never collide with real `SEG_CASE` symbols or each other.
 const POST_CALL_PLACE_TAG_BIT: u64 = 4611686018427387904u64;
@@ -11970,8 +11973,89 @@ machine build_machine_with_scratch(
                 };
                 mapped_bytes && eq_cb != |sa|::SYMBOLIC_NONE && emit_op_semantics_fact(program, @$scratch, inst_id, pt_after, eq_cb)
             },
-            op == |lowered_program|::OP_SIZE_OF || op == |lowered_program|::OP_ALIGN_OF || op == |lowered_program|::OP_MACHINE_VALUE || op == |lowered_program|::OP_STORAGE_ALIGNMENT || op == |lowered_program|::OP_STORAGE_ADDRESS ->
-                true,
+            op == |lowered_program|::OP_SIZE_OF || op == |lowered_program|::OP_ALIGN_OF -> {
+                let queried_ty: u32 = inst.arg_a;
+                match queried_ty == 0u32 {
+                    true -> true,
+                    false -> {
+                        let is_align: bool8 = op == |lowered_program|::OP_ALIGN_OF;
+                        let decl_base: u64 = match is_align {
+                            true -> LAYOUT_ALIGN_DECL_BASE,
+                            false -> LAYOUT_SIZE_DECL_BASE
+                        };
+                        let u64_sty: u32 = intern_body_scalar_type_for(@program.types.pool, @mutable program.wave_tables.body_props, |typed_side|::TYPE_U64);
+                        let u64_ity: u32 = intern_body_int_type_for(@mutable program.wave_tables.body_props, |typed_side|::TYPE_U64);
+                        let empty_args_lo: [u32; 0] = [];
+                        let layout_app: u32 = match u64_sty != |sa|::SYMBOLIC_NONE {
+                            true ->
+                                |sa|::symbolic_arena_intern_scalar_decl_app(
+                                    @mutable program.wave_tables.body_props,
+                                    decl_base | (queried_ty as u64),
+                                    u64_sty,
+                                    @empty_args_lo[..]
+                                ),
+                            false -> |sa|::SYMBOLIC_NONE
+                        };
+                        let app_eq: u32 = match layout_app != |sa|::SYMBOLIC_NONE {
+                            true ->
+                                |sa|::symbolic_arena_intern_scalar_relation(
+                                    @mutable program.wave_tables.body_props,
+                                    |sa|::PROP_NODE_EQUAL,
+                                    val_term,
+                                    layout_app
+                                ),
+                            false -> |sa|::SYMBOLIC_NONE
+                        };
+                        let ok_app: bool8 = match app_eq != |sa|::SYMBOLIC_NONE {
+                            true -> emit_op_semantics_fact(program, @$scratch, inst_id, pt_after, app_eq),
+                            false -> false
+                        };
+                        let ok_const: bool8 = match !ok_app {
+                            true -> false,
+                            false ->
+                                match |lowered_types|::primitive_geometry(@program.types.pool, queried_ty, false) {
+                                    |lowered_types|::PrimitiveGeometry::Known { size, align } -> {
+                                        let bytes: u64 = match is_align {
+                                            true -> align,
+                                            false -> size
+                                        };
+                                        let rhs_c: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable program.wave_tables.body_props, u64_ity, bytes, false);
+                                        let eq_c: u32 = match rhs_c != |sa|::SYMBOLIC_NONE {
+                                            true ->
+                                                |sa|::symbolic_arena_intern_scalar_relation(
+                                                    @mutable program.wave_tables.body_props,
+                                                    |sa|::PROP_NODE_EQUAL,
+                                                    val_term,
+                                                    rhs_c
+                                                ),
+                                            false -> |sa|::SYMBOLIC_NONE
+                                        };
+                                        eq_c != |sa|::SYMBOLIC_NONE && emit_op_semantics_fact(program, @$scratch, inst_id, pt_after, eq_c)
+                                    },
+                                    |lowered_types|::PrimitiveGeometry::Unknown -> true
+                                }
+                        };
+                        match ok_const && is_align {
+                            false -> ok_const,
+                            true -> {
+                                let one_c: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable program.wave_tables.body_props, u64_ity, 1u64, false);
+                                let ge_one: u32 = match one_c != |sa|::SYMBOLIC_NONE {
+                                    true ->
+                                        |sa|::symbolic_arena_intern_scalar_relation(
+                                            @mutable program.wave_tables.body_props,
+                                            |sa|::PROP_NODE_LESS_OR_EQUAL,
+                                            one_c,
+                                            val_term
+                                        ),
+                                    false -> |sa|::SYMBOLIC_NONE
+                                };
+                                ge_one != |sa|::SYMBOLIC_NONE && emit_op_semantics_fact(program, @$scratch, inst_id, pt_after, ge_one)
+                            }
+                        }
+                    }
+                }
+            },
+            op == |lowered_program|::OP_MACHINE_VALUE || op == |lowered_program|::OP_STORAGE_ALIGNMENT || op == |lowered_program|::OP_STORAGE_ADDRESS -> true,
 
             // --- Locals & Parameters ---
             op == |lowered_program|::OP_PARAM || op == |lowered_program|::OP_LOAD_LOCAL -> {

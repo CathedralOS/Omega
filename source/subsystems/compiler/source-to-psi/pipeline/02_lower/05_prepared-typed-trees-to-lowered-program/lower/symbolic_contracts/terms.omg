@@ -33,6 +33,76 @@ public const CARRIER_EVAL_TRUE: u8 = 1u8;
 public const CARRIER_EVAL_FALSE: u8 = 2u8;
 public const CARRIER_EVAL_UNRESOLVED: u8 = 3u8;
 
+// Canonical high-bit `declaration_id` bases for `size_of::<T>()` and `align_of::<T>()`
+// layout observations (disjoint from 32-bit symbol IDs; matched 1:1 by
+// `wave_obligations/builder.omg` on `OP_SIZE_OF` / `OP_ALIGN_OF`).
+public const LAYOUT_SIZE_DECL_BASE: u64 = 4294967296u64;
+public const LAYOUT_ALIGN_DECL_BASE: u64 = 8589934592u64;
+
+machine is_layout_query_call(
+    prepared: @|prepared_side|::PreparedSyntaxSideTable,
+    slot: u64
+) -> bool8
+    reaches none
+{
+    let outcome: bool8 = match slot >= prepared.calls.length {
+        true -> false,
+        false ->
+            match |prepared_side|::calls_get(prepared, slot).target {
+                |prepared_side|::CallTarget::Layout { .. } -> true,
+                _ -> false
+            }
+    };
+    outcome
+}
+
+machine try_lower_layout_query_call(
+    resolved: @|resolved_side|::ResolvedSyntaxSideTable,
+    typed: @|typed_side|::TypedSyntaxSideTable,
+    prepared: @|prepared_side|::PreparedSyntaxSideTable,
+    scope: @|sc|::ClauseScope,
+    slot: u64,
+    arena: @mutable |sa|::SymbolicPropArena
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: u32 = match slot >= prepared.calls.length {
+        true -> |sa|::SYMBOLIC_NONE,
+        false -> {
+            let prep_call: |prepared_side|::PreparedCall = |prepared_side|::calls_get(prepared, slot);
+            match prep_call.target {
+                |prepared_side|::CallTarget::Layout { type_argument, alignment } -> {
+                    let ta_idx: u64 = type_argument as u64;
+                    match ta_idx == 0u64 || ta_idx > typed.static_types.length {
+                        true -> |sa|::SYMBOLIC_NONE,
+                        false -> {
+                            let declared_ty: u32 = |typed_side|::static_types_get(typed, ta_idx - 1u64);
+                            let queried_ty: u32 = substitute_scope_generic_type(resolved, typed, @prepared.specs, scope, declared_ty);
+                            match queried_ty == |typed_side|::TYPE_NONE {
+                                true -> |sa|::SYMBOLIC_NONE,
+                                false -> {
+                                    let decl_base: u64 = match alignment {
+                                        true -> LAYOUT_ALIGN_DECL_BASE,
+                                        false -> LAYOUT_SIZE_DECL_BASE
+                                    };
+                                    let u64_sty: u32 = |sc|::intern_typed_scalar_type(arena, @typed.pool, |typed_side|::TYPE_U64);
+                                    let empty_args: [u32; 0] = [];
+                                    match u64_sty == |sa|::SYMBOLIC_NONE {
+                                        true -> |sa|::SYMBOLIC_NONE,
+                                        false -> |sa|::symbolic_arena_intern_scalar_decl_app(arena, decl_base | (queried_ty as u64), u64_sty, @empty_args[..])
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                _ -> |sa|::SYMBOLIC_NONE
+            }
+        }
+    };
+    outcome
+}
+
 machine substitute_scope_generic_type(
     resolved: @|resolved_side|::ResolvedSyntaxSideTable,
     typed: @|typed_side|::TypedSyntaxSideTable,
@@ -2074,6 +2144,28 @@ public machine lower_scalar_term(
                                                         ScalarEvalSlot { term_id: folded.term_id, type_id: folded.type_id }
                                                     ) {
                                                     true -> scalar_err(folded.error_kind),
+                                                    false ->
+                                                        run_scalar_worklist(
+                                                            tables,
+                                                            resolved,
+                                                            typed,
+                                                            prepared,
+                                                            scope,
+                                                            scratch,
+                                                            arena,
+                                                            work_stack,
+                                                            eval_stack,
+                                                            fuel - 1u64
+                                                        )
+                                                }
+                                            },
+                                            is_layout_query_call(prepared, slot) -> {
+                                                let layout_tid: u32 = try_lower_layout_query_call(resolved, typed, prepared, @$scope, slot, arena);
+                                                match layout_tid == |sa|::SYMBOLIC_NONE || !|dynamic_buffer|::push_in_place::<ScalarEvalSlot>(
+                                                        eval_stack,
+                                                        ScalarEvalSlot { term_id: layout_tid, type_id: |typed_side|::TYPE_U64 }
+                                                    ) {
+                                                    true -> scalar_err(|sc|::SYM_LOWER_ERR_UNSUPPORTED_EXPR),
                                                     false ->
                                                         run_scalar_worklist(
                                                             tables,
