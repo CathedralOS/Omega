@@ -1761,3 +1761,45 @@ public machine classify_inductive_machine_lowering(
     };
     outcome
 }
+
+public const GENERIC_IDENTITY_SKIP: u8 = 0u8;
+public const GENERIC_IDENTITY_ABSTRACT_LAW: u8 = 1u8;
+public const GENERIC_IDENTITY_INSTANTIATED: u8 = 2u8;
+public const GENERIC_IDENTITY_REFUSE_UNCHECKED: u8 = 3u8;
+
+public data GenericIdentityAdmissionInput [copy] {
+    in_checked_file: bool8;
+    is_bodyless_or_boundary: bool8;
+    is_nested: bool8;
+    has_type_parameters: bool8;
+    has_identity_ensures: bool8;
+    has_monomorphic_instance: bool8;
+    has_single_carrier_type_param: bool8;
+    all_trait_params_bind_carrier: bool8;
+    all_value_params_bare_carrier: bool8;
+    has_return_type: bool8;
+    is_callable_generic_proof: bool8;
+}
+
+// Mirrors Rust `trait_laws.rs::abstract_trait_law_info` (allowing zero or more
+// trait parameters over one bare carrier type parameter) and
+// `declarations.rs` fail-closed refusal for uninstantiated generic machines
+// declaring an `Identity` ensures contract that cannot be checked abstractly.
+public machine classify_generic_identity_law_admission(
+    input: GenericIdentityAdmissionInput
+) -> u8 {
+    let ineligible: bool8 = !input.in_checked_file || input.is_bodyless_or_boundary || input.is_nested || !input.has_type_parameters || !input.has_identity_ensures;
+    let outcome: u8 = match ineligible {
+        true -> GENERIC_IDENTITY_SKIP,
+        false -> {
+            let abstract_checkable: bool8 = input.has_single_carrier_type_param && input.all_trait_params_bind_carrier && input.all_value_params_bare_carrier
+                && !input.has_return_type;
+            match {
+                abstract_checkable -> GENERIC_IDENTITY_ABSTRACT_LAW,
+                input.has_monomorphic_instance || input.is_callable_generic_proof -> GENERIC_IDENTITY_INSTANTIATED,
+                _ -> GENERIC_IDENTITY_REFUSE_UNCHECKED
+            }
+        }
+    };
+    outcome
+}

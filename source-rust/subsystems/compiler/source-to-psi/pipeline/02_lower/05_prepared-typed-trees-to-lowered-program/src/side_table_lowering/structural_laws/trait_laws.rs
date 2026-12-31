@@ -185,7 +185,7 @@ fn abstract_trait_law_info<'syntax>(
         return None;
     }
     let type_parameters = syntax.items.type_parameters(machine.type_parameters);
-    if type_parameters.len() < 2 {
+    if type_parameters.is_empty() {
         return None;
     }
     let mut carrier_param_name: Option<&'syntax str> = None;
@@ -236,9 +236,6 @@ fn abstract_trait_law_info<'syntax>(
         }
     }
     let carrier_param_name = carrier_param_name?;
-    if trait_params.is_empty() {
-        return None;
-    }
     let mut validated_trait_params = Vec::with_capacity(trait_params.len());
     for (param_name, bound_sym_raw, trait_def, type_reference) in trait_params {
         let syntax_trees::types::TypeReferenceNode::Generic { arguments, .. } =
@@ -301,6 +298,37 @@ pub(in crate::side_table_lowering) fn is_abstract_trait_law(
     machine: &Machine,
 ) -> bool {
     abstract_trait_law_info(context, machine).is_some()
+}
+
+/// Returns `true` when `machine` declares at least one `ensures |proof|::Identity`
+/// contract clause on its entry state.
+pub(in crate::side_table_lowering) fn has_identity_ensures_clause(
+    context: &SideTableContext<'_>,
+    machine: &Machine,
+) -> bool {
+    let syntax = context.syntax;
+    let Some(state) = entry(syntax, machine) else {
+        return false;
+    };
+    for contract in syntax
+        .items
+        .capability_contracts(machine.contracts)
+        .iter()
+        .chain(syntax.items.capability_contracts(state.contracts).iter())
+    {
+        if contract.kind != CapabilityContractKind::Ensures {
+            continue;
+        }
+        for fact in syntax.items.proof_facts(contract.facts) {
+            if let ProofFact::Expression(expr) = fact
+                && let ExpressionNode::Call(call) = syntax.expressions.expression(*expr)
+                && super::super::contracts::is_identity(context, *expr, call)
+            {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 fn trait_call_members<'syntax>(

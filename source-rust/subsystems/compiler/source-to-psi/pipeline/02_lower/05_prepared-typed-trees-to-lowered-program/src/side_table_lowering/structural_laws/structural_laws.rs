@@ -181,7 +181,9 @@ use law_clauses::*;
 use proof_machines::*;
 use reader::*;
 
-pub(in crate::side_table_lowering) use trait_laws::is_abstract_trait_law;
+pub(in crate::side_table_lowering) use trait_laws::{
+    has_identity_ensures_clause, is_abstract_trait_law,
+};
 pub(super) mod quotient_contracts;
 use crate::Unserved;
 use semantic_vocabulary::MachineId;

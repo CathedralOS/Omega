@@ -846,3 +846,87 @@ public machine cycle_b<T, const Structure: |group_lib|::Group<T>>(x: T)
         "{report}"
     );
 }
+
+#[test]
+fn generic_identity_laws_check_pure_carrier_and_refuse_unchecked_generic_struct() {
+    const PURE_CARRIER_PASS: &str = r#"use {omega}/language/core/proof/foundation.omg as proof;
+
+public machine identity_refl<Carrier>(value: Carrier)
+    ensures |proof|::Identity::<Carrier>(value, value)
+{
+}
+
+public machine identity_symm<Carrier>(left: Carrier, right: Carrier)
+    requires |proof|::Identity::<Carrier>(left, right)
+    ensures |proof|::Identity::<Carrier>(right, left)
+{
+}
+
+public machine identity_trans<Carrier>(left: Carrier, middle: Carrier, right: Carrier)
+    requires |proof|::Identity::<Carrier>(left, middle), |proof|::Identity::<Carrier>(middle, right)
+    ensures |proof|::Identity::<Carrier>(left, right)
+{
+}
+"#;
+    let (accepted, report) = project::check(
+        "generic_identity_pure_carrier_pass",
+        &[("main.omg", PURE_CARRIER_PASS)],
+        &["--check", "--verify", "main.omg"],
+    );
+    assert!(accepted, "{report}");
+
+    const PURE_CARRIER_FALSE: &str = r#"use {omega}/language/core/proof/foundation.omg as proof;
+
+public machine false_carrier_law<Carrier>(left: Carrier, right: Carrier)
+    ensures |proof|::Identity::<Carrier>(left, right)
+{
+}
+"#;
+    let (accepted, report) = project::check(
+        "generic_identity_pure_carrier_false",
+        &[("main.omg", PURE_CARRIER_FALSE)],
+        &["--check", "--verify", "main.omg"],
+    );
+    assert!(
+        !accepted && report.contains("no available equality proves the stated Identity"),
+        "{report}"
+    );
+
+    const UNCHECKED_GENERIC_STRUCT: &str = r#"use {omega}/language/core/proof/foundation.omg as proof;
+
+public trait Ring<T> {
+    machine zero() -> T reaches none;
+    machine add(a: T, b: T) -> T reaches none;
+}
+
+public data Pair<R> {
+    re: R;
+    im: R;
+}
+
+public machine pair_zero<R, const S: Ring<R>>() -> Pair<R> reaches none {
+    Pair { re: S::zero(), im: S::zero() }
+}
+
+public machine pair_add<R, const S: Ring<R>>(a: Pair<R>, b: Pair<R>) -> Pair<R> reaches none {
+    Pair { re: S::add(a.re, b.re), im: S::add(a.im, b.im) }
+}
+
+public machine false_theorem<R, const S: Ring<R>>(a: Pair<R>, b: Pair<R>)
+    ensures |proof|::Identity::<Pair<R>>(pair_add::<R, S>(a, b), pair_zero::<R, S>())
+{
+}
+"#;
+    let (accepted, report) = project::check(
+        "generic_identity_unchecked_struct_refused",
+        &[("main.omg", UNCHECKED_GENERIC_STRUCT)],
+        &["--check", "--verify", "main.omg"],
+    );
+    assert!(
+        !accepted
+            && report.contains(
+                "uninstantiated generic machine `false_theorem` declares an `Identity` ensures contract"
+            ),
+        "{report}"
+    );
+}

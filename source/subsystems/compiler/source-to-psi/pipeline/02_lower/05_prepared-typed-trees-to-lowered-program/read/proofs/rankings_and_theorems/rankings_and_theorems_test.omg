@@ -1203,3 +1203,56 @@ public machine test_indexed_integer_clauses_and_inductive_routing_twins()
     };
     assert_true(|rankings_and_theorems|::classify_inductive_machine_lowering(exec_ind) == |theorems|::INDUCTIVE_ROUTE_STANDARD_BODY);
 }
+
+public machine test_generic_identity_law_admission_twins()
+    satisfies Stage05RankingsAndTheoremsTests::run
+    crashes? Trap
+{
+    // Pure-carrier generic Identity law with zero trait bounds (`identity_refl<Carrier>`) checks abstractly.
+    let pure_carrier: |theorems|::GenericIdentityAdmissionInput = |theorems|::GenericIdentityAdmissionInput {
+        in_checked_file: true,
+        is_bodyless_or_boundary: false,
+        is_nested: false,
+        has_type_parameters: true,
+        has_identity_ensures: true,
+        has_monomorphic_instance: false,
+        has_single_carrier_type_param: true,
+        all_trait_params_bind_carrier: true,
+        all_value_params_bare_carrier: true,
+        has_return_type: false,
+        is_callable_generic_proof: false
+    };
+    assert_true(|theorems|::classify_generic_identity_law_admission(pure_carrier) == |theorems|::GENERIC_IDENTITY_ABSTRACT_LAW);
+
+    // Uninstantiated generic struct Identity law (`Pair<R>`) fails closed instead of silently skipping.
+    let unchecked_struct: |theorems|::GenericIdentityAdmissionInput = |theorems|::GenericIdentityAdmissionInput {
+        in_checked_file: true,
+        is_bodyless_or_boundary: false,
+        is_nested: false,
+        has_type_parameters: true,
+        has_identity_ensures: true,
+        has_monomorphic_instance: false,
+        has_single_carrier_type_param: true,
+        all_trait_params_bind_carrier: true,
+        all_value_params_bare_carrier: false,
+        has_return_type: false,
+        is_callable_generic_proof: false
+    };
+    assert_true(|theorems|::classify_generic_identity_law_admission(unchecked_struct) == |theorems|::GENERIC_IDENTITY_REFUSE_UNCHECKED);
+
+    // Instantiated generic struct Identity law is checked via its monomorphic specialization.
+    let instantiated_struct: |theorems|::GenericIdentityAdmissionInput = |theorems|::GenericIdentityAdmissionInput {
+        in_checked_file: true,
+        is_bodyless_or_boundary: false,
+        is_nested: false,
+        has_type_parameters: true,
+        has_identity_ensures: true,
+        has_monomorphic_instance: true,
+        has_single_carrier_type_param: true,
+        all_trait_params_bind_carrier: true,
+        all_value_params_bare_carrier: false,
+        has_return_type: false,
+        is_callable_generic_proof: false
+    };
+    assert_true(|theorems|::classify_generic_identity_law_admission(instantiated_struct) == |theorems|::GENERIC_IDENTITY_INSTANTIATED);
+}
