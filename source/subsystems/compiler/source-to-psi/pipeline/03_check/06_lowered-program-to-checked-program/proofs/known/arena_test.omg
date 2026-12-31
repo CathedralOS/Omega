@@ -823,3 +823,82 @@ public machine truth_does_not_merge_distinct_boolean_storage_widths()
     |facts|::release_known(move context);
     |arena|::symbolic_arena_release(move storage);
 }
+
+public machine structural_read_integer_alias_transports_symmetrically_and_rejects_cycles()
+    satisfies ArenaTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    mutable storage: |arena|::SymbolicPropArena = new_arena();
+    mutable context: |facts|::Known = |facts|::create_known();
+    mutable scratch: |facts|::KnownScratch = |facts|::create_scratch();
+
+    let int_scalar: u32 = |arena|::symbolic_arena_intern_scalar_type(
+        @mutable storage,
+        |arena|::ScalarTypeRow {
+            kind: |terms|::INTEGER,
+            int_carrier: |terms|::FIXED,
+            int_bits: 64u16,
+            ..
+        }
+    );
+    let word: u32 = |arena|::symbolic_arena_intern_int_type(@mutable storage, |arena|::IntTypeRow { carrier: |terms|::FIXED, bits: 64u16,.. });
+    let shape_index: u32 = |arena|::symbolic_arena_intern_scalar_value(@mutable storage, 10u32, int_scalar);
+    let member_size: u32 = |arena|::symbolic_arena_intern_scalar_value(@mutable storage, 11u32, int_scalar);
+    let four: u32 = |arena|::symbolic_arena_intern_scalar_int(@mutable storage, word, 4u64, false);
+    let eight: u32 = |arena|::symbolic_arena_intern_scalar_int(@mutable storage, word, 8u64, false);
+    let read_steps: [|arena|::ReadStepRow; 1] = [|arena|::ReadStepRow { proj_kind: |kinds|::PROJ_INDEX, path_seg_kind: 0u8, payload: 0u64, index_term_id: shape_index }];
+    let byte_size_read: u32 = |arena|::symbolic_arena_intern_scalar_structural_read(
+        @mutable storage,
+        |kinds|::PLACE_VERSION_CURRENT,
+        100u64,
+        int_scalar,
+        @read_steps[..]
+    );
+    let read_is_four: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_EQUAL, byte_size_read, four);
+    let read_is_eight: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_EQUAL, byte_size_read, eight);
+    let read_disj_parts: [u32; 2] = [read_is_four, read_is_eight];
+    let read_bound: u32 = |arena|::symbolic_arena_intern_disjunction(@mutable storage, @read_disj_parts[..]);
+
+    let member_is_four: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_EQUAL, member_size, four);
+    let member_is_eight: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_EQUAL, member_size, eight);
+    let member_disj_parts: [u32; 2] = [member_is_four, member_is_eight];
+    let member_bound: u32 = |arena|::symbolic_arena_intern_disjunction(@mutable storage, @member_disj_parts[..]);
+
+    let read_eq_member: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_EQUAL, byte_size_read, member_size);
+    let member_eq_read: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_EQUAL, member_size, byte_size_read);
+    let none: [u32; 0] = [];
+    let base_assumptions: [u32; 1] = [read_bound];
+
+    // Negative twin: without equality, member_size has no alias and does not transport to read_bound.
+    expect(|known|::prepare(@mutable storage, @base_assumptions[..], @none[..], @mutable context, @mutable scratch));
+    expect(|facts|::definition(@context, member_size).equation == 0u32);
+    expect(|transport|::transported_goal(@mutable storage, @context, @mutable scratch, member_bound, false) != read_bound);
+
+    // Positive twin 1: incremental branch `StructuralRead == Value` orients via symmetry and transports disjunctive bound.
+    let saved_state: |assembly|::IncrementalBranchState = |assembly|::branch_state(@context, @scratch);
+    let branch_left_read: [u32; 1] = [read_eq_member];
+    expect(|assembly|::append_branch_premises(@mutable storage, @mutable context, @mutable scratch, @branch_left_read[..], 1u64));
+    expect(|facts|::definition(@context, member_size).equation != 0u32);
+    expect(|transport|::transported_goal(@mutable storage, @context, @mutable scratch, member_bound, false) == read_bound);
+    expect(|assembly|::rewind(@storage, @mutable context, @mutable scratch, saved_state));
+    expect(|facts|::definition(@context, member_size).equation == 0u32);
+
+    // Positive twin 2: incremental branch `Value == StructuralRead` registers alias directly and transports disjunctive bound.
+    let branch_left_val: [u32; 1] = [member_eq_read];
+    expect(|assembly|::append_branch_premises(@mutable storage, @mutable context, @mutable scratch, @branch_left_val[..], 1u64));
+    expect(|facts|::definition(@context, member_size).equation != 0u32);
+    expect(|transport|::transported_goal(@mutable storage, @context, @mutable scratch, member_bound, false) == read_bound);
+    expect(|assembly|::rewind(@storage, @mutable context, @mutable scratch, saved_state));
+
+    // Cycle-safety twin: `values[index] == index` in either orientation must reject the cycle cleanly.
+    let self_read_eq_index: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_EQUAL, byte_size_read, shape_index);
+    let index_eq_self_read: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_EQUAL, shape_index, byte_size_read);
+    let cyclic_assumptions: [u32; 2] = [self_read_eq_index, index_eq_self_read];
+    expect(|known|::prepare(@mutable storage, @cyclic_assumptions[..], @none[..], @mutable context, @mutable scratch));
+    expect(|facts|::definition(@context, shape_index).equation == 0u32);
+
+    |facts|::release_scratch(move scratch);
+    |facts|::release_known(move context);
+    |arena|::symbolic_arena_release(move storage);
+}

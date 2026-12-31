@@ -644,3 +644,232 @@ public machine resolve_provider_call_value_supply(
     };
     outcome
 }
+
+// ---------------------------------------------------------------------------
+// Canonical entry-snapshot representative (`#30543`, `provenance.rs::entry_snapshot_value`)
+// and requested loop-entry preservation filter (`#30547`, `provenance.rs`).
+// ---------------------------------------------------------------------------
+
+public data EntryObservation [copy] {
+    path: BackingPath;
+    value_id: u64;
+}
+
+public data RequestedEntryCell [copy] {
+    root_id: u64;
+    selector_value_id: u64;
+}
+
+machine exact_segments_equal_step(
+    segments: @[BackingSegment],
+    left_offset: u64,
+    right_offset: u64,
+    length: u64,
+    index: u64
+) -> bool8
+    requires left_offset <= segments.length
+    requires length <= segments.length - left_offset
+    requires right_offset <= segments.length
+    requires length <= segments.length - right_offset
+    requires index <= length
+    terminates by length - index
+{
+    let outcome: bool8 = match index < length {
+        false -> true,
+        true ->
+            match segment_eq(segments[left_offset + index], segments[right_offset + index]) {
+                false -> false,
+                true -> exact_segments_equal_step(segments, left_offset, right_offset, length, index + 1u64)
+            }
+    };
+    outcome
+}
+
+machine exact_entry_snapshot_step(
+    segments: @[BackingSegment],
+    observations: @[EntryObservation],
+    target_path: BackingPath,
+    index: u64
+) -> u64
+    requires index <= observations.length
+    requires target_path.seg_offset <= segments.length
+    requires target_path.seg_len <= segments.length - target_path.seg_offset
+    terminates by observations.length - index
+{
+    let outcome: u64 = match index < observations.length {
+        false -> |lattice_and_solver|::NO_ID,
+        true -> {
+            let candidate: EntryObservation = observations[index];
+            match candidate.path.root_id == target_path.root_id && candidate.path.seg_len == target_path.seg_len && candidate.path.seg_offset <= segments.length
+                    && candidate.path.seg_len <= segments.length - candidate.path.seg_offset {
+                true ->
+                    match exact_segments_equal_step(segments, candidate.path.seg_offset, target_path.seg_offset, target_path.seg_len, 0u64) {
+                        true -> candidate.value_id,
+                        false -> exact_entry_snapshot_step(segments, observations, target_path, index + 1u64)
+                    },
+                false -> exact_entry_snapshot_step(segments, observations, target_path, index + 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+machine same_indexed_snapshot(
+    segments: @[BackingSegment],
+    first_path: BackingPath,
+    second_path: BackingPath,
+    block_id: u64,
+    stabilities: @[SelectorStability],
+    relations: @[IndexRelationFact]
+) -> bool8 {
+    let outcome: bool8 = match first_path.root_id == second_path.root_id && first_path.seg_len == second_path.seg_len && first_path.seg_offset <= segments.length
+            && first_path.seg_len <= segments.length - first_path.seg_offset && second_path.seg_offset <= segments.length && second_path.seg_len <= segments.length - second_path.seg_offset {
+        false -> false,
+        true -> {
+            let stable: bool8 = all_runtime_selectors_stable_step(segments, first_path.seg_offset, first_path.seg_len, block_id, block_id, stabilities, 0u64)
+                && all_runtime_selectors_stable_step(segments, second_path.seg_offset, second_path.seg_len, block_id, block_id, stabilities, 0u64);
+            stable && equal_prefix_segments_step(segments, first_path.seg_offset, second_path.seg_offset, first_path.seg_len, block_id, relations, 0u64)
+        }
+    };
+    outcome
+}
+
+machine min_matching_entry_snapshot_step(
+    segments: @[BackingSegment],
+    observations: @[EntryObservation],
+    target_path: BackingPath,
+    exact_value_id: u64,
+    block_id: u64,
+    stabilities: @[SelectorStability],
+    relations: @[IndexRelationFact],
+    index: u64,
+    best: u64
+) -> u64
+    requires index <= observations.length
+    requires target_path.seg_offset <= segments.length
+    requires target_path.seg_len <= segments.length - target_path.seg_offset
+    terminates by observations.length - index
+{
+    let outcome: u64 = match index < observations.length {
+        false -> best,
+        true -> {
+            let candidate: EntryObservation = observations[index];
+            let exact_match: bool8 = match exact_value_id != |lattice_and_solver|::NO_ID && candidate.value_id == exact_value_id && candidate.path.root_id == target_path.root_id
+                    && candidate.path.seg_len == target_path.seg_len && candidate.path.seg_offset <= segments.length && candidate.path.seg_len <= segments.length - candidate.path.seg_offset {
+                true -> exact_segments_equal_step(segments, candidate.path.seg_offset, target_path.seg_offset, target_path.seg_len, 0u64),
+                false -> false
+            };
+            let matches: bool8 = exact_match || (candidate.path.root_id == target_path.root_id && same_indexed_snapshot(
+                segments,
+                candidate.path,
+                target_path,
+                block_id,
+                stabilities,
+                relations
+            ));
+            let next_best: u64 = match matches && candidate.value_id < best {
+                true -> candidate.value_id,
+                false -> best
+            };
+            min_matching_entry_snapshot_step(segments, observations, target_path, exact_value_id, block_id, stabilities, relations, index + 1u64, next_best)
+        }
+    };
+    outcome
+}
+
+// Mirrors `provenance.rs::entry_snapshot_value` (`#30543`): selects the minimum
+// ValueId representative among exact or proved-equal stable indexed snapshots at
+// a loop header so local and invocation selectors share one canonical name.
+public machine canonical_entry_snapshot_value(
+    segments: @[BackingSegment],
+    observations: @[EntryObservation],
+    target_path: BackingPath,
+    block_id: u64,
+    stabilities: @[SelectorStability],
+    relations: @[IndexRelationFact]
+) -> u64 {
+    let outcome: u64 = match target_path.seg_offset <= segments.length && target_path.seg_len <= segments.length - target_path.seg_offset {
+        false -> |lattice_and_solver|::NO_ID,
+        true -> {
+            let exact: u64 = exact_entry_snapshot_step(segments, observations, target_path, 0u64);
+            match observations.length == 0u64 || !has_runtime_index_step(segments, target_path.seg_offset, target_path.seg_len, 0u64) {
+                true -> exact,
+                false ->
+                    min_matching_entry_snapshot_step(
+                        segments,
+                        observations,
+                        target_path,
+                        exact,
+                        block_id,
+                        stabilities,
+                        relations,
+                        0u64,
+                        |lattice_and_solver|::NO_ID
+                    )
+            }
+        }
+    };
+    outcome
+}
+
+machine requested_mentions_root_step(
+    requested: @[RequestedEntryCell],
+    root_id: u64,
+    index: u64
+) -> bool8
+    requires index <= requested.length
+    terminates by requested.length - index
+{
+    let outcome: bool8 = match index < requested.length {
+        false -> false,
+        true ->
+            match requested[index].root_id == root_id {
+                true -> true,
+                false -> requested_mentions_root_step(requested, root_id, index + 1u64)
+            }
+    };
+    outcome
+}
+
+machine requested_contains_cell_step(
+    requested: @[RequestedEntryCell],
+    root_id: u64,
+    selector_value_id: u64,
+    index: u64
+) -> bool8
+    requires index <= requested.length
+    terminates by requested.length - index
+{
+    let outcome: bool8 = match index < requested.length {
+        false -> false,
+        true ->
+            match requested[index].root_id == root_id && requested[index].selector_value_id == selector_value_id {
+                true -> true,
+                false -> requested_contains_cell_step(requested, root_id, selector_value_id, index + 1u64)
+            }
+    };
+    outcome
+}
+
+// Mirrors `provenance.rs` (`#30547`): when postconditions request specific
+// invocation entry snapshots on an array root, propose loop-header preservation
+// only for those requested runtime-indexed cells on that root.
+public machine should_propose_entry_preservation_cell(
+    segments: @[BackingSegment],
+    leaf_path: BackingPath,
+    requested: @[RequestedEntryCell]
+) -> bool8 {
+    let outcome: bool8 = match leaf_path.seg_offset <= segments.length && leaf_path.seg_len <= segments.length - leaf_path.seg_offset {
+        false -> false,
+        true ->
+            match leaf_path.seg_len == 1u64 && leaf_path.seg_offset < segments.length && segments[leaf_path.seg_offset].kind == SEG_RUNTIME_INDEX {
+                false -> true,
+                true ->
+                    match requested_mentions_root_step(requested, leaf_path.root_id, 0u64) {
+                        false -> true,
+                        true -> requested_contains_cell_step(requested, leaf_path.root_id, segments[leaf_path.seg_offset].value, 0u64)
+                    }
+            }
+    };
+    outcome
+}

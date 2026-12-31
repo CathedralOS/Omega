@@ -1233,6 +1233,55 @@ public machine test_capacity_bounds_and_acyclic_value_equality_refusals()
     assert_condition(kept_linear_result.succeeded && kept_linear_result.kept_count == 2u64);
     assert_condition(kept_linear[0u64] == 10u64 && kept_linear[1u64] == 11u64);
 
+    // 6. Substitution::LiftedOrder admits StructuralRead RHS while skipping opaque applications
+    //    and keeping scalar Substitution::Linear strict (`#30568`):
+    mutable lifted_definitions: [|linear|::ValueEqualityDef; 3] = [
+        make_value_equality_definition(20u64, 10u64, true, false, 0u64, 0u64),
+        make_value_equality_definition(21u64, 11u64, false, false, 0u64, 0u64),
+        make_value_equality_definition(22u64, 12u64, false, false, 0u64, 0u64)
+    ];
+    lifted_definitions[1u64].is_structural_read_rhs = true;
+    let empty_deps: [u64; 0] = [];
+
+    mutable kept_lifted_order: [u64; 8];
+    let kept_lifted_res: |linear|::AcyclicFilterResult = |arithmetic|::arithmetic_filter_acyclic_value_equalities_with_mode_slice(
+        @empty_deps[..],
+        @lifted_definitions[..],
+        3u64,
+        |linear|::SUBSTITUTION_LIFTED_ORDER,
+        @mutable kept_definitions_scratch[..],
+        @mutable worklist_scratch[..],
+        @mutable seen_scratch[..],
+        @mutable kept_lifted_order[..]
+    );
+    assert_condition(kept_lifted_res.succeeded && kept_lifted_res.kept_count == 2u64);
+    assert_condition(kept_lifted_order[0u64] == 20u64 && kept_lifted_order[1u64] == 21u64);
+
+    mutable kept_linear_strict: [u64; 8];
+    let kept_strict_res: |linear|::AcyclicFilterResult = |arithmetic|::arithmetic_filter_acyclic_value_equalities_with_mode_slice(
+        @empty_deps[..],
+        @lifted_definitions[..],
+        3u64,
+        |linear|::SUBSTITUTION_LINEAR,
+        @mutable kept_definitions_scratch[..],
+        @mutable worklist_scratch[..],
+        @mutable seen_scratch[..],
+        @mutable kept_linear_strict[..]
+    );
+    assert_condition(kept_strict_res.succeeded && kept_strict_res.kept_count == 1u64 && kept_linear_strict[0u64] == 20u64);
+
+    let invalid_mode_res: |linear|::AcyclicFilterResult = |arithmetic|::arithmetic_filter_acyclic_value_equalities_with_mode_slice(
+        @empty_deps[..],
+        @lifted_definitions[..],
+        3u64,
+        99u8,
+        @mutable kept_definitions_scratch[..],
+        @mutable worklist_scratch[..],
+        @mutable seen_scratch[..],
+        @mutable kept_linear_strict[..]
+    );
+    assert_condition(!invalid_mode_res.succeeded && invalid_mode_res.kept_count == 0u64);
+
     |dynamic_buffer|::release::<|linear|::LinearTerm>(move term_store);
 }
 

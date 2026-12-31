@@ -495,6 +495,31 @@ public machine arithmetic_check_linear_equality_contradiction_slice(
     )
 }
 
+public machine arithmetic_filter_acyclic_value_equalities_with_mode_slice(
+    dependencies: @[u64],
+    definitions: @[|linear|::ValueEqualityDef],
+    definition_count: u64,
+    substitution_mode: u8,
+    kept_def_indices: @mutable [u64],
+    worklist: @mutable [u64],
+    seen: @mutable [u64],
+    kept_fact_indices: @mutable [u64]
+) -> |linear|::AcyclicFilterResult
+    requires definition_count <= definitions.length
+    ensures result.kept_count <= kept_fact_indices.length
+{
+    |linear|::filter_acyclic_value_equalities_with_mode_slice(
+        dependencies,
+        definitions,
+        definition_count,
+        substitution_mode,
+        kept_def_indices,
+        worklist,
+        seen,
+        kept_fact_indices
+    )
+}
+
 public machine arithmetic_filter_acyclic_value_equalities_slice(
     dependencies: @[u64],
     definitions: @[|linear|::ValueEqualityDef],

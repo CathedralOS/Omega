@@ -122,6 +122,7 @@ machine phase_for(
     let carrier: |terms|::Carrier = |terms|::carrier(storage, equation.a);
     let compatible: bool8 = left.found && right.found && |terms|::compatible_equality(carrier, |terms|::carrier(storage, equation.b));
     let literal: bool8 = |terms|::literal_kind(right.node.kind);
+    let structural_read: bool8 = carrier.kind == |terms|::INTEGER && right.node.kind == |kinds|::SCALAR_KIND_STRUCTURAL_READ;
     transition {
         !compatible || equation.a == equation.b -> NO_DEFINITION,
         left.node.kind == |kinds|::SCALAR_KIND_APPLICATION -> APPLICATIONS,
@@ -129,7 +130,7 @@ machine phase_for(
         axiom && (carrier.kind == |terms|::INTEGER || carrier.kind == |terms|::BOOLEAN || literal || right.node.kind == |kinds|::SCALAR_KIND_VALUE) ->
             OPERATIONS,
         right.node.kind == |kinds|::SCALAR_KIND_BOOLEAN -> BRANCH,
-        right.node.kind == |kinds|::SCALAR_KIND_VALUE || literal || carrier.kind == |terms|::BOOLEAN -> COPIES,
+        right.node.kind == |kinds|::SCALAR_KIND_VALUE || structural_read || literal || carrier.kind == |terms|::BOOLEAN -> COPIES,
         carrier.kind != |terms|::INTEGER || axiom -> NO_DEFINITION,
         _ -> ARRIVALS
     }
@@ -163,10 +164,16 @@ machine orient(
 {
     let left: |arena|::ScalarNodeLookup = |arena|::symbolic_arena_get_scalar(@$storage, node.a);
     let right: |arena|::ScalarNodeLookup = |arena|::symbolic_arena_get_scalar(@$storage, node.b);
+    let left_carrier: |terms|::Carrier = |terms|::carrier(@$storage, node.a);
     let application: bool8 = right.node.kind == |kinds|::SCALAR_KIND_APPLICATION && left.node.kind != |kinds|::SCALAR_KIND_APPLICATION;
     let fixed_subject: bool8 = (right.node.kind == |kinds|::SCALAR_KIND_VALUE || application) && |terms|::literal_kind(left.node.kind);
+    let structural_read_alias: bool8 = left.found && right.found && left.node.kind == |kinds|::SCALAR_KIND_STRUCTURAL_READ && right.node.kind == |kinds|::SCALAR_KIND_VALUE
+        && left_carrier.kind == |terms|::INTEGER && |terms|::compatible_equality(left_carrier, |terms|::carrier(@$storage, node.b)) && |facts|::definition(
+        @$context,
+        node.b
+    ).equation == 0u32;
     let keep_storage: bool8 = deferred && |facts|::definition(@$context, node.b).equation == 0u32;
-    transition fixed_subject || application || keep_storage {
+    transition fixed_subject || application || structural_read_alias || keep_storage {
         true -> symmetric_fact(storage, context, node, source),
         false -> source
     }

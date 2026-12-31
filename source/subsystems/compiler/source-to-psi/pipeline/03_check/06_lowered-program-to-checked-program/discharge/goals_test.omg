@@ -1721,3 +1721,261 @@ machine test_each_custody_symbolic_twins()
             }
     };
 }
+
+// Positive + fail-closed negative twins for `#30547` (`wrap_goal_with_indexed_entry_names`).
+machine test_wrap_goal_with_indexed_entry_names_twins()
+    satisfies SymbolicGoalsTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |sym_tables|::wave_check_tables_create() {
+        |sym_tables|::WaveCheckTablesCreateOutcome::Failed -> assert_goals(false),
+        |sym_tables|::WaveCheckTablesCreateOutcome::Ok { tables as tables_init } -> {
+            mutable tables: |sym_tables|::WaveCheckTables = move tables_init;
+
+            let u64_sty: u32 = |sa|::symbolic_arena_intern_scalar_type(
+                @mutable tables.body_props,
+                |sa|::ScalarTypeRow {
+                    kind: |scalars|::SCALAR_TYPE_INTEGER,
+                    int_carrier: |scalars|::INT_CARRIER_FIXED,
+                    int_sign: 0u8,
+                    float_format: 0u8,
+                    int_bits: 64u16,
+                    callable_contract_id: 0u64
+                }
+            );
+            let u64_ity: u32 = |sa|::symbolic_arena_intern_int_type(
+                @mutable tables.body_props,
+                |sa|::IntTypeRow {
+                    carrier: |scalars|::INT_CARRIER_FIXED,
+                    sign: 0u8,
+                    bits: 64u16
+                }
+            );
+            let i64_sty: u32 = |sa|::symbolic_arena_intern_scalar_type(
+                @mutable tables.body_props,
+                |sa|::ScalarTypeRow {
+                    kind: |scalars|::SCALAR_TYPE_INTEGER,
+                    int_carrier: |scalars|::INT_CARRIER_FIXED,
+                    int_sign: 1u8,
+                    float_format: 0u8,
+                    int_bits: 64u16,
+                    callable_contract_id: 0u64
+                }
+            );
+            let i64_ity: u32 = |sa|::symbolic_arena_intern_int_type(
+                @mutable tables.body_props,
+                |sa|::IntTypeRow {
+                    carrier: |scalars|::INT_CARRIER_FIXED,
+                    sign: 1u8,
+                    bits: 64u16
+                }
+            );
+            let addr_sty: u32 = |sa|::symbolic_arena_intern_scalar_type(
+                @mutable tables.body_props,
+                |sa|::ScalarTypeRow {
+                    kind: |scalars|::SCALAR_TYPE_INTEGER,
+                    int_carrier: |scalars|::INT_CARRIER_ADDRESS,
+                    int_sign: 0u8,
+                    float_format: 0u8,
+                    int_bits: 64u16,
+                    callable_contract_id: 0u64
+                }
+            );
+            let addr_ity: u32 = |sa|::symbolic_arena_intern_int_type(
+                @mutable tables.body_props,
+                |sa|::IntTypeRow {
+                    carrier: |scalars|::INT_CARRIER_ADDRESS,
+                    sign: 0u8,
+                    bits: 64u16
+                }
+            );
+            let bool_sty: u32 = |sa|::symbolic_arena_intern_scalar_type(
+                @mutable tables.body_props,
+                |sa|::ScalarTypeRow {
+                    kind: |scalars|::SCALAR_TYPE_BOOLEAN,
+                    int_carrier: 0u8,
+                    int_sign: 0u8,
+                    float_format: 0u8,
+                    int_bits: 0u16,
+                    callable_contract_id: 0u64
+                }
+            );
+
+            // Value 1: unsigned parameter selector `idx`
+            let v_idx: u32 = |sym_tables|::wave_tables_push_value(@mutable tables, goals_test_value_row(false));
+            // Value 2: entry storage snapshot `array[idx]` (`ORIGIN_STORAGE_CONTENT`, `place = 10`, `after = 0`)
+            let v_entry: u32 = |sym_tables|::wave_tables_push_value(
+                @mutable tables,
+                |lp_val|::ValueRow {
+                    scalar_type: |scalars|::SCALAR_TYPE_INTEGER,
+                    origin: |lp_val|::ValueOrigin {
+                        kind: |lp_val|::ORIGIN_STORAGE_CONTENT,
+                        primary_id: 10u64,
+                        secondary_id: 0u64,
+                        after_op: 0u64
+                    },
+                    is_rigid: false,
+                    rigid_param: 0u32
+                }
+            );
+            // Value 3: post-store read (`ORIGIN_STORAGE_CONTENT`, `place = 10`, `after = 5`)
+            let v_post_store: u32 = |sym_tables|::wave_tables_push_value(
+                @mutable tables,
+                |lp_val|::ValueRow {
+                    scalar_type: |scalars|::SCALAR_TYPE_INTEGER,
+                    origin: |lp_val|::ValueOrigin {
+                        kind: |lp_val|::ORIGIN_STORAGE_CONTENT,
+                        primary_id: 10u64,
+                        secondary_id: 5u64,
+                        after_op: 0u64
+                    },
+                    is_rigid: false,
+                    rigid_param: 0u32
+                }
+            );
+            // Value 4: call result (`ORIGIN_OPERATION`)
+            let v_call: u32 = |sym_tables|::wave_tables_push_value(
+                @mutable tables,
+                |lp_val|::ValueRow {
+                    scalar_type: |scalars|::SCALAR_TYPE_INTEGER,
+                    origin: |lp_val|::ValueOrigin {
+                        kind: |lp_val|::ORIGIN_OPERATION,
+                        primary_id: 9u64,
+                        secondary_id: 0u64,
+                        after_op: 0u64
+                    },
+                    is_rigid: false,
+                    rigid_param: 0u32
+                }
+            );
+            // Value 5: signed parameter selector
+            let v_signed_idx: u32 = |sym_tables|::wave_tables_push_value(@mutable tables, goals_test_value_row(false));
+            // Value 6: address-carrier parameter selector
+            let v_addr_idx: u32 = |sym_tables|::wave_tables_push_value(@mutable tables, goals_test_value_row(false));
+            // Value 7: boolean guard flag
+            let v_flag: u32 = |sym_tables|::wave_tables_push_value(
+                @mutable tables,
+                |lp_val|::ValueRow {
+                    scalar_type: |scalars|::SCALAR_TYPE_BOOLEAN,
+                    origin: |lp_val|::ValueOrigin {
+                        kind: |lp_val|::ORIGIN_MACHINE_PARAMETER,
+                        primary_id: 7u64,
+                        secondary_id: 0u64,
+                        after_op: 0u64
+                    },
+                    is_rigid: false,
+                    rigid_param: 0u32
+                }
+            );
+
+            let t_idx: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable tables.body_props, v_idx, u64_sty);
+            let t_entry: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable tables.body_props, v_entry, u64_sty);
+            let t_post_store: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable tables.body_props, v_post_store, u64_sty);
+            let t_call: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable tables.body_props, v_call, u64_sty);
+            let t_signed_idx: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable tables.body_props, v_signed_idx, i64_sty);
+            let t_addr_idx: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable tables.body_props, v_addr_idx, addr_sty);
+            let t_flag: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable tables.body_props, v_flag, bool_sty);
+
+            let lit16_u64: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable tables.body_props, u64_ity, 16u64, false);
+            let lit16_i64: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable tables.body_props, i64_ity, 16u64, false);
+            let lit16_addr: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable tables.body_props, addr_ity, 16u64, false);
+            let lit0_u64: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable tables.body_props, u64_ity, 0u64, false);
+
+            let req_bound_direct: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable tables.body_props, |sa|::PROP_NODE_LESS_THAN, t_idx, lit16_u64);
+            let req_bound_signed: u32 = |sa|::symbolic_arena_intern_scalar_relation(
+                @mutable tables.body_props,
+                |sa|::PROP_NODE_LESS_THAN,
+                t_signed_idx,
+                lit16_i64
+            );
+            let req_bound_addr: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable tables.body_props, |sa|::PROP_NODE_LESS_THAN, t_addr_idx, lit16_addr);
+            let bool_true: u32 = |sa|::symbolic_arena_intern_scalar_bool(@mutable tables.body_props, true);
+            let prop_flag: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable tables.body_props, |sa|::PROP_NODE_EQUAL, t_flag, bool_true);
+            let req_conj_parts: [u32; 2] = [prop_flag, req_bound_direct];
+            let req_bound_conj: u32 = |sa|::symbolic_arena_intern_conjunction(@mutable tables.body_props, @req_conj_parts[..]);
+            let req_bound_guarded: u32 = |sa|::symbolic_arena_intern_implication(@mutable tables.body_props, prop_flag, req_bound_direct);
+
+            let goal_entry: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable tables.body_props, |sa|::PROP_NODE_LESS_OR_EQUAL, lit0_u64, t_entry);
+            let goal_post: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable tables.body_props, |sa|::PROP_NODE_LESS_OR_EQUAL, lit0_u64, t_post_store);
+            let goal_call: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable tables.body_props, |sa|::PROP_NODE_LESS_OR_EQUAL, lit0_u64, t_call);
+
+            let valid_snap: |g_sym|::IndexedEntrySnapshotRow = |g_sym|::IndexedEntrySnapshotRow {
+                value_id: v_entry,
+                place_id: 10u64,
+                root_place_id: 1u64,
+                selector_value_id: v_idx,
+                value_scalar_type_id: u64_sty,
+                selector_scalar_type_id: u64_sty,
+                selector_int_type_id: u64_ity,
+                fixed_array_length: 16u64,
+                is_entry_snapshot: true,
+                is_fixed_array: true,
+                is_single_runtime_index: true,
+                is_unwritten_input: true
+            };
+            let snaps_valid: [|g_sym|::IndexedEntrySnapshotRow; 1] = [valid_snap];
+
+            // Positive 1: Direct unconditional `requires idx < 16` wraps `goal_entry` in
+            // `Implication(v_entry == StructuralRead(root 1, [Index(idx)]), goal_entry)`.
+            let reqs_direct: [u32; 1] = [req_bound_direct];
+            let wrapped_direct: u32 = |g_sym|::wrap_goal_with_indexed_entry_names(@mutable tables, goal_entry, @reqs_direct[..], @snaps_valid[..]);
+            let wrapped_node: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(@tables.body_props, wrapped_direct);
+            assert_goals(wrapped_direct != goal_entry && wrapped_node.found && wrapped_node.node.kind == |sa|::PROP_NODE_IMPLICATION && wrapped_node.node.b == goal_entry);
+            let prem_node: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(@tables.body_props, wrapped_node.node.a);
+            assert_goals(prem_node.found && prem_node.node.kind == |sa|::PROP_NODE_EQUAL && prem_node.node.a == t_entry);
+
+            // Positive 2: Conjunctive `requires flag && (idx < 16)` wraps identically.
+            let reqs_conj: [u32; 1] = [req_bound_conj];
+            let wrapped_conj: u32 = |g_sym|::wrap_goal_with_indexed_entry_names(@mutable tables, goal_entry, @reqs_conj[..], @snaps_valid[..]);
+            assert_goals(wrapped_conj == wrapped_direct);
+
+            // Negative 1: Guarded `requires flag => (idx < 16)` MUST NOT wrap!
+            let reqs_guarded: [u32; 1] = [req_bound_guarded];
+            assert_goals(|g_sym|::wrap_goal_with_indexed_entry_names(@mutable tables, goal_entry, @reqs_guarded[..], @snaps_valid[..]) == goal_entry);
+
+            // Negative 2: Post-store snapshot (`secondary_id != 0`) MUST NOT wrap!
+            mutable post_snap: |g_sym|::IndexedEntrySnapshotRow = valid_snap;
+            post_snap.value_id = v_post_store;
+            let snaps_post: [|g_sym|::IndexedEntrySnapshotRow; 1] = [post_snap];
+            assert_goals(|g_sym|::wrap_goal_with_indexed_entry_names(@mutable tables, goal_post, @reqs_direct[..], @snaps_post[..]) == goal_post);
+
+            // Negative 3: Call result (`ORIGIN_OPERATION`) MUST NOT wrap!
+            mutable call_snap: |g_sym|::IndexedEntrySnapshotRow = valid_snap;
+            call_snap.value_id = v_call;
+            let snaps_call: [|g_sym|::IndexedEntrySnapshotRow; 1] = [call_snap];
+            assert_goals(|g_sym|::wrap_goal_with_indexed_entry_names(@mutable tables, goal_call, @reqs_direct[..], @snaps_call[..]) == goal_call);
+
+            // Negative 4: Signed selector MUST NOT wrap!
+            mutable signed_snap: |g_sym|::IndexedEntrySnapshotRow = valid_snap;
+            signed_snap.selector_value_id = v_signed_idx;
+            signed_snap.selector_scalar_type_id = i64_sty;
+            signed_snap.selector_int_type_id = i64_ity;
+            let snaps_signed: [|g_sym|::IndexedEntrySnapshotRow; 1] = [signed_snap];
+            let reqs_signed: [u32; 1] = [req_bound_signed];
+            assert_goals(|g_sym|::wrap_goal_with_indexed_entry_names(@mutable tables, goal_entry, @reqs_signed[..], @snaps_signed[..]) == goal_entry);
+
+            // Negative 5: Address-carrier selector MUST NOT wrap!
+            mutable addr_snap: |g_sym|::IndexedEntrySnapshotRow = valid_snap;
+            addr_snap.selector_value_id = v_addr_idx;
+            addr_snap.selector_scalar_type_id = addr_sty;
+            addr_snap.selector_int_type_id = addr_ity;
+            let snaps_addr: [|g_sym|::IndexedEntrySnapshotRow; 1] = [addr_snap];
+            let reqs_addr: [u32; 1] = [req_bound_addr];
+            assert_goals(|g_sym|::wrap_goal_with_indexed_entry_names(@mutable tables, goal_entry, @reqs_addr[..], @snaps_addr[..]) == goal_entry);
+
+            // Negative 6: Non-fixed-array or written input MUST NOT wrap!
+            mutable non_fixed_snap: |g_sym|::IndexedEntrySnapshotRow = valid_snap;
+            non_fixed_snap.is_fixed_array = false;
+            let snaps_non_fixed: [|g_sym|::IndexedEntrySnapshotRow; 1] = [non_fixed_snap];
+            assert_goals(|g_sym|::wrap_goal_with_indexed_entry_names(@mutable tables, goal_entry, @reqs_direct[..], @snaps_non_fixed[..]) == goal_entry);
+
+            mutable written_snap: |g_sym|::IndexedEntrySnapshotRow = valid_snap;
+            written_snap.is_unwritten_input = false;
+            let snaps_written: [|g_sym|::IndexedEntrySnapshotRow; 1] = [written_snap];
+            assert_goals(|g_sym|::wrap_goal_with_indexed_entry_names(@mutable tables, goal_entry, @reqs_direct[..], @snaps_written[..]) == goal_entry);
+
+            |sym_tables|::wave_check_tables_release(move tables);
+        }
+    };
+}

@@ -675,3 +675,201 @@ public machine test_erased_collection_float_source_and_published_twins()
             }
     };
 }
+
+// 4. Positive + fail-closed negative twins for `#30543` indexed-store goal
+//    trichotomy splitting (`goal_observation_after_store` + `substitute_goal_with_observations`).
+public machine test_indexed_store_goal_trichotomy_split_and_refusal_twins()
+    satisfies SubstitutionTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |sa|::symbolic_arena_create() {
+        |sa|::SymbolicPropArenaCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |sa|::SymbolicPropArenaCreateOutcome::Ok { arena as arena_in } ->
+            match |subst|::subst_bindings_create(|subst|::BINDING_MODE_STORAGE) {
+                |subst|::SubstBindingsCreateOutcome::Failed -> {
+                    |sa|::symbolic_arena_release(move arena_in);
+                    crash Trap;
+                },
+                |subst|::SubstBindingsCreateOutcome::Ok { bindings as bindings_in } ->
+                    match |dynamic_buffer|::allocate::<u32>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |subst|::subst_bindings_release(move bindings_in);
+                            |sa|::symbolic_arena_release(move arena_in);
+                            crash Trap;
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as obs_vals_in } -> {
+                            mutable arena: |sa|::SymbolicPropArena = move arena_in;
+                            mutable bindings: |subst|::SubstBindings = move bindings_in;
+                            mutable obs_vals: |dynamic_buffer|::DynamicBuffer<u32> = move obs_vals_in;
+
+                            let u64_int: u32 = intern_u64_int_type(@mutable arena);
+                            let u64_ty: u32 = intern_u64_scalar_type(@mutable arena);
+                            let bool_ty: u32 = intern_bool_scalar_type(@mutable arena);
+                            let u16_ty: u32 = |sa|::symbolic_arena_intern_scalar_type(
+                                @mutable arena,
+                                |sa|::ScalarTypeRow {
+                                    kind: |scalars|::SCALAR_TYPE_INTEGER,
+                                    int_carrier: |scalars|::INT_CARRIER_FIXED,
+                                    int_sign: 0u8,
+                                    float_format: 0u8,
+                                    int_bits: 16u16,
+                                    callable_contract_id: 0u64
+                                }
+                            );
+
+                            let formal_cell: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 10u32, u64_ty);
+                            let formal_other: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 11u32, u64_ty);
+                            let written_sel: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 20u32, u64_ty);
+                            let read_sel: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 21u32, u64_ty);
+                            let narrow_sel: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 22u32, u16_ty);
+                            let bool_sel: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 23u32, bool_ty);
+                            let stored_val: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 30u32, u64_ty);
+                            let prev_val: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 31u32, u64_ty);
+                            let limit_ten: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable arena, u64_int, 10u64, false);
+
+                            let goal_clause: u32 = |sa|::symbolic_arena_intern_scalar_relation(
+                                @mutable arena,
+                                |sa|::PROP_NODE_LESS_THAN,
+                                formal_cell,
+                                limit_ten
+                            );
+
+                            // Positive 1: Single indexed store splits into 3-arm trichotomy conjunction:
+                            //   `(w == s => stored < 10) && (w < s => prev < 10) && (s < w => prev < 10)`.
+                            let built_split: |subst|::GoalObservationBuildOutcome = |subst|::goal_observation_after_store(
+                                10u32,
+                                u64_ty,
+                                written_sel,
+                                read_sel,
+                                stored_val,
+                                prev_val,
+                                @mutable obs_vals
+                            );
+                            require_true(built_split.ok && built_split.binding.has_selectors && built_split.binding.values_len == 2u32);
+                            let split_rows: [|subst|::GoalObservationBinding; 1] = [built_split.binding];
+                            let split_out: |subst|::SubstPropOutcome = |subst|::substitute_goal_with_observations(
+                                @mutable arena,
+                                @mutable bindings,
+                                goal_clause,
+                                @split_rows[..],
+                                |dynamic_buffer|::as_slice::<u32>(@obs_vals)
+                            );
+                            let expected_stored: u32 = |sa|::symbolic_arena_intern_scalar_relation(
+                                @mutable arena,
+                                |sa|::PROP_NODE_LESS_THAN,
+                                stored_val,
+                                limit_ten
+                            );
+                            let expected_prev: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_THAN, prev_val, limit_ten);
+                            let eq_prem: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_EQUAL, written_sel, read_sel);
+                            let lt_prem: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_THAN, written_sel, read_sel);
+                            let gt_prem: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_THAN, read_sel, written_sel);
+                            let expected_arms: [u32; 3] = [
+                                |sa|::symbolic_arena_intern_implication(@mutable arena, eq_prem, expected_stored),
+                                |sa|::symbolic_arena_intern_implication(@mutable arena, lt_prem, expected_prev),
+                                |sa|::symbolic_arena_intern_implication(@mutable arena, gt_prem, expected_prev)
+                            ];
+                            let expected_split: u32 = |sa|::symbolic_arena_intern_conjunction(@mutable arena, @expected_arms[..]);
+                            require_true(split_out.status == |subst|::SUBST_OK && split_out.prop_id == expected_split);
+                            require_true(bindings.value_bindings.length == 0u64);
+
+                            // Positive 2: When `stored == previous`, `goal_observation_after_store` collapses to
+                            // a single direct goal without selector trichotomy.
+                            let built_same: |subst|::GoalObservationBuildOutcome = |subst|::goal_observation_after_store(
+                                10u32,
+                                u64_ty,
+                                written_sel,
+                                read_sel,
+                                stored_val,
+                                stored_val,
+                                @mutable obs_vals
+                            );
+                            require_true(built_same.ok && !built_same.binding.has_selectors && built_same.binding.values_len == 1u32);
+                            let same_rows: [|subst|::GoalObservationBinding; 1] = [built_same.binding];
+                            let same_out: |subst|::SubstPropOutcome = |subst|::substitute_goal_with_observations(
+                                @mutable arena,
+                                @mutable bindings,
+                                goal_clause,
+                                @same_rows[..],
+                                |dynamic_buffer|::as_slice::<u32>(@obs_vals)
+                            );
+                            require_true(same_out.status == |subst|::SUBST_OK && same_out.prop_id == expected_stored);
+
+                            // Negative 1: Two unrelated uncertain observations in one atom refuse (no Cartesian product).
+                            let built_other: |subst|::GoalObservationBuildOutcome = |subst|::goal_observation_after_store(
+                                11u32,
+                                u64_ty,
+                                written_sel,
+                                read_sel,
+                                stored_val,
+                                prev_val,
+                                @mutable obs_vals
+                            );
+                            require_true(built_other.ok);
+                            let pair_clause: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_EQUAL, formal_cell, formal_other);
+                            let two_rows: [|subst|::GoalObservationBinding; 2] = [built_split.binding, built_other.binding];
+                            let two_out: |subst|::SubstPropOutcome = |subst|::substitute_goal_with_observations(
+                                @mutable arena,
+                                @mutable bindings,
+                                pair_clause,
+                                @two_rows[..],
+                                |dynamic_buffer|::as_slice::<u32>(@obs_vals)
+                            );
+                            require_true(two_out.status == |subst|::SUBST_UNPROVED);
+
+                            // Negative 2: Mismatched selector types (u64 vs u16) fail closed.
+                            let built_mismatch: |subst|::GoalObservationBuildOutcome = |subst|::goal_observation_after_store(
+                                10u32,
+                                u64_ty,
+                                written_sel,
+                                narrow_sel,
+                                stored_val,
+                                prev_val,
+                                @mutable obs_vals
+                            );
+                            require_true(built_mismatch.ok);
+                            let mismatch_rows: [|subst|::GoalObservationBinding; 1] = [built_mismatch.binding];
+                            let mismatch_out: |subst|::SubstPropOutcome = |subst|::substitute_goal_with_observations(
+                                @mutable arena,
+                                @mutable bindings,
+                                goal_clause,
+                                @mismatch_rows[..],
+                                |dynamic_buffer|::as_slice::<u32>(@obs_vals)
+                            );
+                            require_true(mismatch_out.status == |subst|::SUBST_UNPROVED);
+
+                            // Negative 3: Non-integer selector types (bool vs bool) fail closed.
+                            let built_bool_sel: |subst|::GoalObservationBuildOutcome = |subst|::goal_observation_after_store(
+                                10u32,
+                                u64_ty,
+                                bool_sel,
+                                bool_sel,
+                                stored_val,
+                                prev_val,
+                                @mutable obs_vals
+                            );
+                            require_true(built_bool_sel.ok);
+                            let bool_sel_rows: [|subst|::GoalObservationBinding; 1] = [built_bool_sel.binding];
+                            let bool_sel_out: |subst|::SubstPropOutcome = |subst|::substitute_goal_with_observations(
+                                @mutable arena,
+                                @mutable bindings,
+                                goal_clause,
+                                @bool_sel_rows[..],
+                                |dynamic_buffer|::as_slice::<u32>(@obs_vals)
+                            );
+                            require_true(bool_sel_out.status == |subst|::SUBST_UNPROVED);
+
+                            // Negative 4: Ordinary strict `substitute_clause` still refuses unbound observations.
+                            require_true(|subst|::substitute_clause(@mutable arena, @bindings, goal_clause).status == |subst|::SUBST_UNPROVED);
+
+                            |dynamic_buffer|::release::<u32>(move obs_vals);
+                            |subst|::subst_bindings_release(move bindings);
+                            |sa|::symbolic_arena_release(move arena);
+                        }
+                    }
+            }
+    };
+}

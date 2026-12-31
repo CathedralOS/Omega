@@ -4068,6 +4068,641 @@ public machine discharge_goal_symbolic(
     }
 }
 
+// ---------------------------------------------------------------------------
+// `#30547`: Bounded indexed entry-cell naming in normal return goals
+// (`Storage::with_indexed_entry_names` / `indexed_entry_name` in `entry.rs` + `goals.rs`).
+// ---------------------------------------------------------------------------
+
+// Authenticated entry-boundary metadata for one runtime-indexed fixed-array
+// cell snapshot (`Storage::indexed_entry_name` in `#30547`).
+public data IndexedEntrySnapshotRow [copy] {
+    value_id: u32;
+    place_id: u64;
+    root_place_id: u64;
+    selector_value_id: u32;
+    value_scalar_type_id: u32;
+    selector_scalar_type_id: u32;
+    selector_int_type_id: u32;
+    fixed_array_length: u64;
+    is_entry_snapshot: bool8;
+    is_fixed_array: bool8;
+    is_single_runtime_index: bool8;
+    is_unwritten_input: bool8;
+}
+
+// Mirrors `Storage::with_indexed_entry_names` (`#30547`): relates a checked
+// invocation entry snapshot `value` on a fixed array to its symbolic
+// `StructuralRead(root, [Index(selector)])` ONLY locally inside a normal return
+// goal, after verifying:
+//   1. `value` has `ORIGIN_STORAGE_CONTENT` with `secondary_id == 0` (`after: None`),
+//      integer scalar type, and is the authenticated entry snapshot for `place_id`.
+//   2. `place_id` is a 1-segment `[RuntimeIndex(selector)]` on an unwritten fixed array.
+//   3. `selector` has `ORIGIN_MACHINE_PARAMETER` and unsigned non-address integer type.
+//   4. `requires_props` unconditionally contains `Value(selector) < fixed_array_length`
+//      directly or as a top-level conjunct (never under an `Implication` guard).
+public machine wrap_goal_with_indexed_entry_names(
+    tables: @mutable |sym_tables|::WaveCheckTables,
+    goal_prop_id: u32,
+    requires_props: @[u32],
+    snapshots: @[IndexedEntrySnapshotRow]
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let goal_lookup: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(@tables.body_props, goal_prop_id);
+    let outcome: u32 = match !goal_lookup.found || snapshots.length == 0u64 {
+        true -> goal_prop_id,
+        false -> run_wrap_indexed_entry_names(tables, goal_prop_id, requires_props, snapshots)
+    };
+    outcome
+
+    machine requires_has_unconditional_bound(
+        arena: @|sa|::SymbolicPropArena,
+        requires_props: @[u32],
+        within_prop_id: u32,
+        entry_index: u64
+    ) -> bool8
+        requires entry_index <= requires_props.length
+        reaches none
+        terminates by requires_props.length - entry_index
+    {
+        let found: bool8 = match entry_index < requires_props.length {
+            false -> false,
+            true -> {
+                let req_id: u32 = requires_props[entry_index];
+                let matched_direct: bool8 = req_id == within_prop_id;
+                let matched_conj: bool8 = match matched_direct {
+                    true -> true,
+                    false -> {
+                        let req_lookup: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, req_id);
+                        match req_lookup.found && req_lookup.node.kind == |sa|::PROP_NODE_CONJUNCTION {
+                            true -> conj_contains_member(arena, req_lookup.node, within_prop_id, 0u32),
+                            false -> false
+                        }
+                    }
+                };
+                match matched_conj {
+                    true -> true,
+                    false -> requires_has_unconditional_bound(arena, requires_props, within_prop_id, entry_index + 1u64)
+                }
+            }
+        };
+        found
+
+        machine conj_contains_member(
+            p_arena: @|sa|::SymbolicPropArena,
+            conj_node: |sa|::PropositionNode,
+            target_prop_id: u32,
+            offset: u32
+        ) -> bool8
+            requires offset <= conj_node.b
+            reaches none
+            terminates by conj_node.b - offset
+        {
+            let hit: bool8 = match offset < conj_node.b {
+                false -> false,
+                true -> {
+                    let member: |sa|::U32HandleLookup = |sa|::symbolic_arena_member_at(p_arena, conj_node, offset);
+                    match member.found && member.handle == target_prop_id {
+                        true -> true,
+                        false -> conj_contains_member(p_arena, conj_node, target_prop_id, offset + 1u32)
+                    }
+                }
+            };
+            hit
+        }
+    }
+
+    machine find_snapshot_row(
+        snapshots: @[IndexedEntrySnapshotRow],
+        value_id: u32,
+        entry_index: u64
+    ) -> u64
+        requires entry_index <= snapshots.length
+        reaches none
+        terminates by snapshots.length - entry_index
+    {
+        let found: u64 = match entry_index < snapshots.length {
+            false -> snapshots.length,
+            true ->
+                match snapshots[entry_index].value_id == value_id {
+                    true -> entry_index,
+                    false -> find_snapshot_row(snapshots, value_id, entry_index + 1u64)
+                }
+        };
+        found
+    }
+
+    machine insert_sorted_unique_u32(
+        items: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        value: u32
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let slice: @[u32] = |dynamic_buffer|::as_slice::<u32>(@$items);
+        let already: bool8 = contains_u32_loop(slice, value, 0u64);
+        let ok: bool8 = match already {
+            true -> true,
+            false ->
+                match |dynamic_buffer|::push_in_place::<u32>(items, value) {
+                    false -> false,
+                    true -> {
+                        let mut_data: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(items);
+                        match mut_data.length > 0u64 {
+                            true -> bubble_last_u32(mut_data, mut_data.length - 1u64),
+                            false -> {}
+                        };
+                        true
+                    }
+                }
+        };
+        ok
+
+        machine contains_u32_loop(
+            data: @[u32],
+            target: u32,
+            entry_index: u64
+        ) -> bool8
+            requires entry_index <= data.length
+            reaches none
+            terminates by data.length - entry_index
+        {
+            let hit: bool8 = match entry_index < data.length {
+                false -> false,
+                true ->
+                    match data[entry_index] == target {
+                        true -> true,
+                        false -> contains_u32_loop(data, target, entry_index + 1u64)
+                    }
+            };
+            hit
+        }
+
+        machine bubble_last_u32(
+            data: @mutable [u32],
+            cursor: u64
+        )
+            requires cursor < data.length
+            reaches none
+            terminates by cursor
+        {
+            let prev: u64 = match cursor > 0u64 {
+                true -> cursor - 1u64,
+                false -> 0u64
+            };
+            let should_swap: bool8 = cursor > 0u64 && data[prev] > data[cursor];
+            match should_swap {
+                false -> {},
+                true -> {
+                    let tmp: u32 = data[prev];
+                    data[prev] = data[cursor];
+                    data[cursor] = tmp;
+                }
+            };
+            transition should_swap {
+                false -> {},
+                true -> bubble_last_u32(data, prev)
+            }
+        }
+    }
+
+    machine try_indexed_entry_equation(
+        tables: @mutable |sym_tables|::WaveCheckTables,
+        requires_props: @[u32],
+        row: IndexedEntrySnapshotRow
+    ) -> u32
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let values: @[|lp_val|::ValueRow] = |dynamic_buffer|::as_slice::<|lp_val|::ValueRow>(@tables.values);
+        let val_idx_ok: bool8 = row.value_id > 0u32 && (row.value_id as u64) <= values.length;
+        let sel_idx_ok: bool8 = row.selector_value_id > 0u32 && (row.selector_value_id as u64) <= values.length;
+        let pre_ok: bool8 = val_idx_ok && sel_idx_ok && row.is_entry_snapshot && row.is_fixed_array && row.is_single_runtime_index && row.is_unwritten_input
+            && row.root_place_id != 0u64 && row.place_id != 0u64;
+        let equation_id: u32 = match pre_ok {
+            false -> |sa|::SYMBOLIC_NONE,
+            true -> {
+                let value_row: |lp_val|::ValueRow = values[(row.value_id - 1u32) as u64];
+                let selector_row: |lp_val|::ValueRow = values[(row.selector_value_id - 1u32) as u64];
+                let value_origin_ok: bool8 = value_row.origin.kind == |lp_val|::ORIGIN_STORAGE_CONTENT && value_row.origin.primary_id == row.place_id
+                    && value_row.origin.secondary_id == 0u64 && value_row.scalar_type == |lp_val|::SCALAR_TYPE_INTEGER;
+                let selector_origin_ok: bool8 = selector_row.origin.kind == |lp_val|::ORIGIN_MACHINE_PARAMETER && selector_row.scalar_type == |lp_val|::SCALAR_TYPE_INTEGER;
+                let val_ty: |sa|::ScalarTypeLookup = |sa|::symbolic_arena_get_scalar_type(@tables.body_props, row.value_scalar_type_id);
+                let sel_ty: |sa|::ScalarTypeLookup = |sa|::symbolic_arena_get_scalar_type(@tables.body_props, row.selector_scalar_type_id);
+                let sel_int: |sa|::IntTypeLookup = |sa|::symbolic_arena_get_int_type(@tables.body_props, row.selector_int_type_id);
+                let types_ok: bool8 = value_origin_ok && selector_origin_ok && val_ty.found && sel_ty.found && sel_int.found && val_ty.row.kind == |lp_val|::SCALAR_TYPE_INTEGER
+                    && sel_ty.row.kind == |lp_val|::SCALAR_TYPE_INTEGER && sel_ty.row.int_sign == |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED && sel_ty.row.int_carrier != |lp_val|::INT_CARRIER_ADDRESS
+                    && sel_int.row.carrier == sel_ty.row.int_carrier && sel_int.row.sign == sel_ty.row.int_sign && sel_int.row.bits == sel_ty.row.int_bits;
+                match types_ok {
+                    false -> |sa|::SYMBOLIC_NONE,
+                    true -> {
+                        let sel_term: u32 = |sa|::symbolic_arena_intern_scalar_value(
+                            @mutable tables.body_props,
+                            row.selector_value_id,
+                            row.selector_scalar_type_id
+                        );
+                        let bound_term: u32 = |sa|::symbolic_arena_intern_scalar_int(
+                            @mutable tables.body_props,
+                            row.selector_int_type_id,
+                            row.fixed_array_length,
+                            false
+                        );
+                        let within_prop: u32 = match sel_term != |sa|::SYMBOLIC_NONE && bound_term != |sa|::SYMBOLIC_NONE {
+                            true -> |sa|::symbolic_arena_intern_scalar_relation(@mutable tables.body_props, |sa|::PROP_NODE_LESS_THAN, sel_term, bound_term),
+                            false -> |sa|::SYMBOLIC_NONE
+                        };
+                        match within_prop != |sa|::SYMBOLIC_NONE && requires_has_unconditional_bound(@tables.body_props, requires_props, within_prop, 0u64) {
+                            false -> |sa|::SYMBOLIC_NONE,
+                            true -> {
+                                let val_term: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable tables.body_props, row.value_id, row.value_scalar_type_id);
+                                let read_steps: [|sa|::ReadStepRow; 1] = [|sa|::ReadStepRow { proj_kind: |st|::PROJ_INDEX, path_seg_kind: 0u8, payload: 0u64, index_term_id: sel_term }];
+                                let read_term: u32 = |sa|::symbolic_arena_intern_scalar_structural_read(
+                                    @mutable tables.body_props,
+                                    |st|::PLACE_VERSION_CURRENT,
+                                    row.root_place_id,
+                                    row.value_scalar_type_id,
+                                    @read_steps[..]
+                                );
+                                match val_term != |sa|::SYMBOLIC_NONE && read_term != |sa|::SYMBOLIC_NONE {
+                                    true -> |sa|::symbolic_arena_intern_scalar_relation(@mutable tables.body_props, |sa|::PROP_NODE_EQUAL, val_term, read_term),
+                                    false -> |sa|::SYMBOLIC_NONE
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        equation_id
+    }
+
+    machine push_goal_scalar_children(
+        arena: @|sa|::SymbolicPropArena,
+        node: |sa|::ScalarTermNode,
+        scalar_work: @mutable |dynamic_buffer|::DynamicBuffer<u32>
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let ok: bool8 = match {
+            node.kind == |st|::SCALAR_KIND_DECL_APP -> {
+                let cold: |sa|::ScalarColdLookup = |sa|::symbolic_arena_get_scalar_cold(arena, node.a);
+                cold.found && push_u32_span(
+                    |dynamic_buffer|::as_slice::<u32>(@arena.scalars.cold_children),
+                    cold.row.span_start as u64,
+                    cold.row.span_len as u64,
+                    0u64,
+                    scalar_work
+                )
+            },
+            node.kind == |st|::SCALAR_KIND_STRUCTURAL_READ -> {
+                let cold: |sa|::ScalarColdLookup = |sa|::symbolic_arena_get_scalar_cold(arena, node.a);
+                cold.found && push_step_indices(
+                    |dynamic_buffer|::as_slice::<|sa|::ReadStepRow>(@arena.scalars.read_steps),
+                    cold.row.span_start as u64,
+                    cold.row.span_len as u64,
+                    0u64,
+                    scalar_work
+                )
+            },
+            node.kind == |st|::SCALAR_KIND_BYTE_SEQUENCE_PREDICATE -> {
+                let cold: |sa|::ScalarColdLookup = |sa|::symbolic_arena_get_scalar_cold(arena, node.a);
+                cold.found && |dynamic_buffer|::push_in_place::<u32>(scalar_work, cold.row.secondary_id)
+            },
+            node.kind == |st|::SCALAR_KIND_BOOLEAN_NOT || node.kind == |st|::SCALAR_KIND_INTEGER_BITWISE_NOT || node.kind == |st|::SCALAR_KIND_INTEGER_WIDEN || node.kind == |st|::SCALAR_KIND_INTEGER_EXACT_CAST || node.kind == |st|::SCALAR_KIND_IEEE_FLOAT_BITS ->
+                |dynamic_buffer|::push_in_place::<u32>(scalar_work, node.a),
+            node.kind == |st|::SCALAR_KIND_BOOLEAN_EQUAL || (node.kind >= |st|::SCALAR_KIND_INTEGER_EQUAL && node.kind <= |st|::SCALAR_KIND_INTEGER_BITWISE_AND) || node.kind == |st|::SCALAR_KIND_INTEGER_BITWISE_OR || node.kind == |st|::SCALAR_KIND_INTEGER_BITWISE_XOR || (node.kind >= |st|::SCALAR_KIND_WRAPPING_SHIFT_LEFT && node.kind <= |st|::SCALAR_KIND_SATURATING_REMAINDER) || (node.kind >= |st|::SCALAR_KIND_WRAPPING_ADD && node.kind <= |st|::SCALAR_KIND_SATURATING_MULTIPLY) ->
+                |dynamic_buffer|::push_in_place::<u32>(scalar_work, node.a) && |dynamic_buffer|::push_in_place::<u32>(scalar_work, node.b),
+            node.kind == |st|::SCALAR_KIND_BOOLEAN || node.kind == |st|::SCALAR_KIND_INTEGER || node.kind == |st|::SCALAR_KIND_IEEE_FLOAT_LITERAL || node.kind == |st|::SCALAR_KIND_WIDE_INTEGER || node.kind == |st|::SCALAR_KIND_APPLICATION || node.kind == |st|::SCALAR_KIND_VALUE || node.kind == |st|::SCALAR_KIND_BOOLEAN_FIELD || node.kind == |st|::SCALAR_KIND_INTEGER_FIELD || node.kind == |st|::SCALAR_KIND_IEEE_FLOAT_FIELD || node.kind == |st|::SCALAR_KIND_VIEW_EXTENT ->
+                true,
+            _ -> false
+        };
+        ok
+
+        machine push_u32_span(
+            pool: @[u32],
+            start: u64,
+            count: u64,
+            offset: u64,
+            out_buf: @mutable |dynamic_buffer|::DynamicBuffer<u32>
+        ) -> bool8
+            requires offset <= count
+            reaches |virtual_memory|::OsPageMemory
+            terminates by count - offset
+        {
+            let pushed: bool8 = match offset < count {
+                false -> true,
+                true ->
+                    match start <= pool.length && offset < pool.length - start && |dynamic_buffer|::push_in_place::<u32>(out_buf, pool[start + offset]) {
+                        true -> push_u32_span(pool, start, count, offset + 1u64, out_buf),
+                        false -> false
+                    }
+            };
+            pushed
+        }
+
+        machine push_step_indices(
+            steps: @[|sa|::ReadStepRow],
+            start: u64,
+            count: u64,
+            offset: u64,
+            out_buf: @mutable |dynamic_buffer|::DynamicBuffer<u32>
+        ) -> bool8
+            requires offset <= count
+            reaches |virtual_memory|::OsPageMemory
+            terminates by count - offset
+        {
+            let pushed: bool8 = match offset < count {
+                false -> true,
+                true ->
+                    match start <= steps.length && offset < steps.length - start {
+                        false -> false,
+                        true -> {
+                            let step: |sa|::ReadStepRow = steps[start + offset];
+                            let step_ok: bool8 = match step.proj_kind == |st|::PROJ_INDEX {
+                                true -> |dynamic_buffer|::push_in_place::<u32>(out_buf, step.index_term_id),
+                                false -> true
+                            };
+                            match step_ok {
+                                true -> push_step_indices(steps, start, count, offset + 1u64, out_buf),
+                                false -> false
+                            }
+                        }
+                    }
+            };
+            pushed
+        }
+    }
+
+    machine walk_props(
+        arena: @|sa|::SymbolicPropArena,
+        prop_work: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        math_work: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        scalar_work: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        budget: u64
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+        terminates by budget
+    {
+        let ok: bool8 = match prop_work.length == 0u64 {
+            true -> true,
+            false ->
+                match budget == 0u64 {
+                    true -> false,
+                    false -> {
+                        let top: u64 = prop_work.length - 1u64;
+                        let prop_id: u32 = |dynamic_buffer|::as_slice::<u32>(@$prop_work)[top];
+                        |dynamic_buffer|::truncate::<u32>(prop_work, top);
+                        let lookup: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, prop_id);
+                        match lookup.found {
+                            false -> false,
+                            true -> {
+                                let node: |sa|::PropositionNode = lookup.node;
+                                let pushed: bool8 = match {
+                                    node.kind == |sa|::PROP_NODE_CONJUNCTION || node.kind == |sa|::PROP_NODE_DISJUNCTION ->
+                                        push_members(arena, node, 0u32, prop_work),
+                                    node.kind == |sa|::PROP_NODE_IMPLICATION ->
+                                        |dynamic_buffer|::push_in_place::<u32>(prop_work, node.a) && |dynamic_buffer|::push_in_place::<u32>(prop_work, node.b),
+                                    node.kind == |sa|::PROP_NODE_IS_MERE || node.kind == |sa|::PROP_NODE_SQUASH || node.kind == |sa|::PROP_NODE_BOXED ->
+                                        |dynamic_buffer|::push_in_place::<u32>(prop_work, node.a),
+                                    node.kind == |sa|::PROP_NODE_UNIVERSAL -> {
+                                        let univ: |sa|::UniversalLookup = |sa|::symbolic_arena_get_universal(arena, node.a);
+                                        univ.found && |dynamic_buffer|::push_in_place::<u32>(prop_work, univ.row.body_prop_id)
+                                    },
+                                    node.kind == |sa|::PROP_NODE_EQUAL || node.kind == |sa|::PROP_NODE_LESS_THAN || node.kind == |sa|::PROP_NODE_LESS_OR_EQUAL || node.kind == |sa|::PROP_NODE_FLOAT_SCALARS || node.kind == |sa|::PROP_NODE_PORT_WRITTEN || node.kind == |sa|::PROP_NODE_MODEL_SPECIFIC_WRITTEN ->
+                                        |dynamic_buffer|::push_in_place::<u32>(scalar_work, node.a) && |dynamic_buffer|::push_in_place::<u32>(
+                                            scalar_work,
+                                            node.b
+                                        ),
+                                    node.kind == |sa|::PROP_NODE_MATH_EQUAL || node.kind == |sa|::PROP_NODE_MATH_LESS_THAN || node.kind == |sa|::PROP_NODE_MATH_LESS_OR_EQUAL ->
+                                        |dynamic_buffer|::push_in_place::<u32>(math_work, node.a) && |dynamic_buffer|::push_in_place::<u32>(math_work, node.b),
+                                    node.kind == |sa|::PROP_NODE_CONVERSION -> {
+                                        let conv: |sa|::FloatConversionLookup = |sa|::symbolic_arena_get_conversion(arena, node.a);
+                                        conv.found && |dynamic_buffer|::push_in_place::<u32>(scalar_work, conv.row.source_term_id) && |dynamic_buffer|::push_in_place::<u32>(
+                                            scalar_work,
+                                            conv.row.result_term_id
+                                        )
+                                    },
+                                    node.kind == |sa|::PROP_NODE_FLOAT_INTEGER_EXACT || node.kind == |sa|::PROP_NODE_INTEGER_FLOAT_EXACT -> {
+                                        let exact: |sa|::FloatIntExactLookup = |sa|::symbolic_arena_get_float_int_exact(arena, node.a);
+                                        exact.found && |dynamic_buffer|::push_in_place::<u32>(scalar_work, exact.row.source_term_id)
+                                    },
+                                    node.kind == |sa|::PROP_NODE_TRUTH || node.kind == |sa|::PROP_NODE_FALSEHOOD || node.kind == |sa|::PROP_NODE_CPU_SUPPORTS || node.kind == |sa|::PROP_NODE_ATOM || node.kind == |sa|::PROP_NODE_FLOAT_FIELDS || node.kind == |sa|::PROP_NODE_CASE || node.kind == |sa|::PROP_NODE_CONTENT || node.kind == |sa|::PROP_NODE_IDENTITY ->
+                                        true,
+                                    _ -> false
+                                };
+                                pushed && walk_props(arena, prop_work, math_work, scalar_work, budget - 1u64)
+                            }
+                        }
+                    }
+                }
+        };
+        ok
+
+        machine push_members(
+            p_arena: @|sa|::SymbolicPropArena,
+            p_node: |sa|::PropositionNode,
+            offset: u32,
+            out_buf: @mutable |dynamic_buffer|::DynamicBuffer<u32>
+        ) -> bool8
+            requires offset <= p_node.b
+            reaches |virtual_memory|::OsPageMemory
+            terminates by p_node.b - offset
+        {
+            let pushed: bool8 = match offset < p_node.b {
+                false -> true,
+                true -> {
+                    let member: |sa|::U32HandleLookup = |sa|::symbolic_arena_member_at(p_arena, p_node, offset);
+                    member.found && |dynamic_buffer|::push_in_place::<u32>(out_buf, member.handle) && push_members(p_arena, p_node, offset + 1u32, out_buf)
+                }
+            };
+            pushed
+        }
+    }
+
+    machine walk_maths(
+        arena: @|sa|::SymbolicPropArena,
+        math_work: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        scalar_work: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        budget: u64
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+        terminates by budget
+    {
+        let ok: bool8 = match math_work.length == 0u64 {
+            true -> true,
+            false ->
+                match budget == 0u64 {
+                    true -> false,
+                    false -> {
+                        let top: u64 = math_work.length - 1u64;
+                        let math_id: u32 = |dynamic_buffer|::as_slice::<u32>(@$math_work)[top];
+                        |dynamic_buffer|::truncate::<u32>(math_work, top);
+                        let lookup: |sa|::MathNodeLookup = |sa|::symbolic_arena_get_math(arena, math_id);
+                        match lookup.found {
+                            false -> false,
+                            true -> {
+                                let pushed: bool8 = match {
+                                    lookup.node.kind == |st|::MATH_KIND_EMBED -> |dynamic_buffer|::push_in_place::<u32>(scalar_work, lookup.node.a),
+                                    lookup.node.kind == |st|::MATH_KIND_ADD || lookup.node.kind == |st|::MATH_KIND_SUBTRACT || lookup.node.kind == |st|::MATH_KIND_MULTIPLY || lookup.node.kind == |st|::MATH_KIND_SHIFT_LEFT || lookup.node.kind == |st|::MATH_KIND_QUOTIENT || lookup.node.kind == |st|::MATH_KIND_REMAINDER ->
+                                        |dynamic_buffer|::push_in_place::<u32>(math_work, lookup.node.a) && |dynamic_buffer|::push_in_place::<u32>(
+                                            math_work,
+                                            lookup.node.b
+                                        ),
+                                    lookup.node.kind == |st|::MATH_KIND_LITERAL || lookup.node.kind == |st|::MATH_KIND_VALUE -> true,
+                                    _ -> false
+                                };
+                                pushed && walk_maths(arena, math_work, scalar_work, budget - 1u64)
+                            }
+                        }
+                    }
+                }
+        };
+        ok
+    }
+
+    machine walk_scalars_collect_equations(
+        tables: @mutable |sym_tables|::WaveCheckTables,
+        requires_props: @[u32],
+        snapshots: @[IndexedEntrySnapshotRow],
+        scalar_work: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        equations_out: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        budget: u64
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+        terminates by budget
+    {
+        let ok: bool8 = match scalar_work.length == 0u64 {
+            true -> true,
+            false ->
+                match budget == 0u64 {
+                    true -> false,
+                    false -> {
+                        let top: u64 = scalar_work.length - 1u64;
+                        let term_id: u32 = |dynamic_buffer|::as_slice::<u32>(@$scalar_work)[top];
+                        |dynamic_buffer|::truncate::<u32>(scalar_work, top);
+                        let lookup: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(@tables.body_props, term_id);
+                        match lookup.found {
+                            false -> false,
+                            true ->
+                                match lookup.node.kind == |st|::SCALAR_KIND_VALUE {
+                                    true -> {
+                                        let snap_idx: u64 = find_snapshot_row(snapshots, lookup.node.a, 0u64);
+                                        let eq_ok: bool8 = match snap_idx < snapshots.length {
+                                            false -> true,
+                                            true -> {
+                                                let eq_id: u32 = try_indexed_entry_equation(tables, requires_props, snapshots[snap_idx]);
+                                                match eq_id != |sa|::SYMBOLIC_NONE {
+                                                    true -> insert_sorted_unique_u32(equations_out, eq_id),
+                                                    false -> true
+                                                }
+                                            }
+                                        };
+                                        eq_ok && walk_scalars_collect_equations(tables, requires_props, snapshots, scalar_work, equations_out, budget - 1u64)
+                                    },
+                                    false ->
+                                        push_goal_scalar_children(@tables.body_props, lookup.node, scalar_work) && walk_scalars_collect_equations(
+                                            tables,
+                                            requires_props,
+                                            snapshots,
+                                            scalar_work,
+                                            equations_out,
+                                            budget - 1u64
+                                        )
+                                }
+                        }
+                    }
+                }
+        };
+        ok
+    }
+
+    machine run_wrap_indexed_entry_names(
+        tables: @mutable |sym_tables|::WaveCheckTables,
+        goal_prop_id: u32,
+        requires_props: @[u32],
+        snapshots: @[IndexedEntrySnapshotRow]
+    ) -> u32
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let wrapped: u32 = match |dynamic_buffer|::allocate::<u32>(0u64) {
+            |dynamic_buffer|::CreateOutcome::Failed -> goal_prop_id,
+            |dynamic_buffer|::CreateOutcome::Ok { buffer as prop_work_in } ->
+                match |dynamic_buffer|::allocate::<u32>(0u64) {
+                    |dynamic_buffer|::CreateOutcome::Failed -> {
+                        |dynamic_buffer|::release::<u32>(move prop_work_in);
+                        goal_prop_id
+                    },
+                    |dynamic_buffer|::CreateOutcome::Ok { buffer as math_work_in } ->
+                        match |dynamic_buffer|::allocate::<u32>(0u64) {
+                            |dynamic_buffer|::CreateOutcome::Failed -> {
+                                |dynamic_buffer|::release::<u32>(move math_work_in);
+                                |dynamic_buffer|::release::<u32>(move prop_work_in);
+                                goal_prop_id
+                            },
+                            |dynamic_buffer|::CreateOutcome::Ok { buffer as scalar_work_in } ->
+                                match |dynamic_buffer|::allocate::<u32>(0u64) {
+                                    |dynamic_buffer|::CreateOutcome::Failed -> {
+                                        |dynamic_buffer|::release::<u32>(move scalar_work_in);
+                                        |dynamic_buffer|::release::<u32>(move math_work_in);
+                                        |dynamic_buffer|::release::<u32>(move prop_work_in);
+                                        goal_prop_id
+                                    },
+                                    |dynamic_buffer|::CreateOutcome::Ok { buffer as eqs_in } -> {
+                                        mutable prop_work: |dynamic_buffer|::DynamicBuffer<u32> = move prop_work_in;
+                                        mutable math_work: |dynamic_buffer|::DynamicBuffer<u32> = move math_work_in;
+                                        mutable scalar_work: |dynamic_buffer|::DynamicBuffer<u32> = move scalar_work_in;
+                                        mutable equations: |dynamic_buffer|::DynamicBuffer<u32> = move eqs_in;
+
+                                        let walked: bool8 = |dynamic_buffer|::push_in_place::<u32>(@mutable prop_work, goal_prop_id) && walk_props(
+                                            @tables.body_props,
+                                            @mutable prop_work,
+                                            @mutable math_work,
+                                            @mutable scalar_work,
+                                            GOAL_WALK_BUDGET
+                                        ) && walk_maths(@tables.body_props, @mutable math_work, @mutable scalar_work, GOAL_WALK_BUDGET) && walk_scalars_collect_equations(
+                                            tables,
+                                            requires_props,
+                                            snapshots,
+                                            @mutable scalar_work,
+                                            @mutable equations,
+                                            GOAL_WALK_BUDGET
+                                        );
+                                        let eq_slice: @[u32] = |dynamic_buffer|::as_slice::<u32>(@equations);
+                                        let final_prop: u32 = match !walked || eq_slice.length == 0u64 {
+                                            true -> goal_prop_id,
+                                            false -> {
+                                                let premise: u32 = match eq_slice.length == 1u64 {
+                                                    true -> eq_slice[0u64],
+                                                    false -> |sa|::symbolic_arena_intern_conjunction(@mutable tables.body_props, eq_slice)
+                                                };
+                                                match premise != |sa|::SYMBOLIC_NONE {
+                                                    true -> {
+                                                        let impl_prop: u32 = |sa|::symbolic_arena_intern_implication(
+                                                            @mutable tables.body_props,
+                                                            premise,
+                                                            goal_prop_id
+                                                        );
+                                                        match impl_prop != |sa|::SYMBOLIC_NONE {
+                                                            true -> impl_prop,
+                                                            false -> goal_prop_id
+                                                        }
+                                                    },
+                                                    false -> goal_prop_id
+                                                }
+                                            }
+                                        };
+                                        |dynamic_buffer|::release::<u32>(move equations);
+                                        |dynamic_buffer|::release::<u32>(move scalar_work);
+                                        |dynamic_buffer|::release::<u32>(move math_work);
+                                        |dynamic_buffer|::release::<u32>(move prop_work);
+                                        final_prop
+                                    }
+                                }
+                        }
+                }
+        };
+        wrapped
+    }
+}
+
 // `#30384` Batched obligation discharge sharing the unified `discharge_goal_symbolic` core.
 public data BatchedObligationRequest [copy] {
     machine_id: u32;
