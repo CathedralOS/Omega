@@ -234,8 +234,13 @@ impl Analysis<'_> {
                     self.read(state, place, &selected, site)?;
                     return Ok(true);
                 }
-                let mut rel =
-                    Self::relation_fn(&mut self.index_relations, self.body, self.module, block);
+                let mut rel = Self::relation_fn(
+                    &mut self.index_relations,
+                    self.body,
+                    self.body_view,
+                    self.module,
+                    block,
+                );
                 if !self.regions.base(region)
                     || self
                         .regions

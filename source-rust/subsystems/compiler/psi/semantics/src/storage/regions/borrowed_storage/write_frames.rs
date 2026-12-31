@@ -1,9 +1,22 @@
 // Infers, validates, and converts per-machine published write frames and
 // generic write-frame dependencies across a module's call graph.
 
-use crate::descriptor_results::{DescriptorAnalysis, DescriptorGraphError};
+use crate::descriptor_results::{
+    DescriptorAnalysis, DescriptorGraphError, DescriptorInvocationTarget, DescriptorMachine,
+    GenericCallInputs, terminal_flow,
+};
 use arena::IdTable;
 use semantic_vocabulary::MachineId;
+use terminal_psi::machines::body_slab::{MachineBodySpan, OpTag, TermTag, WaveBodySlab};
+
+#[derive(Clone, Copy)]
+enum ModuleBodies<'a> {
+    Blocks,
+    Slab {
+        slab: &'a WaveBodySlab,
+        spans: &'a [MachineBodySpan],
+    },
+}
 
 /// A bodyless contract belongs to the program. Every error in a body names its machine.
 #[derive(Debug)]
@@ -49,6 +62,15 @@ pub fn inferred_write_frames(
     derive_write_frames(&mut frame_analyses(module)?, &|_| true, &|_| Ok(()))
 }
 
+/// Slab-backed twin of [`inferred_write_frames`] reading directly from `(slab, spans)`.
+pub fn inferred_write_frames_slab(
+    module: &terminal_psi::TerminalModule,
+    slab: &WaveBodySlab,
+    spans: &[MachineBodySpan],
+) -> Result<IdTable<MachineId, terminal_psi::PublishedWriteFrame>, WriteFrameError> {
+    derive_write_frames_slab_standalone(module, slab, spans, &|_, _| true, &|_| Ok(()))
+}
+
 /// Every checked body infers and publishes its write frame. Bodyless headers
 /// retain `None` (the conservative ceiling); a checked body that writes only
 /// locals publishes `Some([])` (an empty frame).
@@ -59,6 +81,22 @@ pub fn inferred_published_write_frames(
     derive_write_frames(
         &mut frame_analyses(module)?,
         &|machine| !machine.blocks.is_empty(),
+        &|_| Ok(()),
+    )
+}
+
+/// Slab-backed twin of [`inferred_published_write_frames`] reading directly from `(slab, spans)`.
+pub fn inferred_published_write_frames_slab(
+    module: &terminal_psi::TerminalModule,
+    _selected_operations: impl Iterator<Item = MachineId>,
+    slab: &WaveBodySlab,
+    spans: &[MachineBodySpan],
+) -> Result<IdTable<MachineId, terminal_psi::PublishedWriteFrame>, WriteFrameError> {
+    derive_write_frames_slab_standalone(
+        module,
+        slab,
+        spans,
+        &|slot, _| spans.get(slot).is_some_and(|span| span.blocks_len != 0),
         &|_| Ok(()),
     )
 }
@@ -74,6 +112,26 @@ pub fn inferred_published_write_frames_in(
     })
 }
 
+/// Slab-backed twin of [`inferred_published_write_frames_in`] reusing prebuilt
+/// module indices from `analyses` while reading bodies directly from `(slab, spans)`.
+pub fn inferred_published_write_frames_in_slab(
+    analyses: &mut crate::module_analyses::ModuleAnalyses<'_>,
+    _selected_operations: impl Iterator<Item = MachineId>,
+    slab: &WaveBodySlab,
+    spans: &[MachineBodySpan],
+) -> Result<IdTable<MachineId, terminal_psi::PublishedWriteFrame>, WriteFrameError> {
+    let module = analyses.module();
+    derive_write_frames_slab_with_analyses(
+        analyses,
+        slab,
+        spans,
+        &|slot, _| {
+            slot < module.machines.len() && spans.get(slot).is_some_and(|span| span.blocks_len != 0)
+        },
+        &|_| Ok(()),
+    )
+}
+
 /// Orders `slots` (indices into `module.machines`) into bottom-up static
 /// call-graph waves of at most `max_wave` machines so callees run before their
 /// callers and `ModuleAnalyses::evict_descriptor_rows` can release
@@ -83,7 +141,26 @@ pub fn bottom_up_slot_waves(
     slots: &[usize],
     max_wave: usize,
 ) -> Vec<Vec<usize>> {
-    slot_waves(module, slots, max_wave, None, 1)
+    slot_waves(module, slots, max_wave, None, 1, ModuleBodies::Blocks)
+}
+
+/// Slab-backed twin of [`bottom_up_slot_waves`] scanning direct and cleanup
+/// callees directly from `(slab, spans)` with zero operation decoding.
+pub fn bottom_up_slot_waves_slab(
+    module: &terminal_psi::TerminalModule,
+    slots: &[usize],
+    max_wave: usize,
+    slab: &WaveBodySlab,
+    spans: &[MachineBodySpan],
+) -> Vec<Vec<usize>> {
+    slot_waves(
+        module,
+        slots,
+        max_wave,
+        None,
+        1,
+        ModuleBodies::Slab { slab, spans },
+    )
 }
 
 impl crate::module_analyses::ModuleSummaryTable {
@@ -139,7 +216,14 @@ impl crate::module_analyses::ModuleSummaryTable {
         } else {
             (worker_budget::current_workers() * 4).max(64).min(max_wave)
         };
-        slot_waves(module, slots, max_wave, self.get(0).map(|_| self), min_wave)
+        slot_waves(
+            module,
+            slots,
+            max_wave,
+            self.get(0).map(|_| self),
+            min_wave,
+            ModuleBodies::Blocks,
+        )
     }
 }
 
@@ -149,6 +233,7 @@ fn slot_waves(
     max_wave: usize,
     tiles: Option<&crate::module_analyses::ModuleSummaryTable>,
     min_wave: usize,
+    bodies: ModuleBodies<'_>,
 ) -> Vec<Vec<usize>> {
     let max_wave = max_wave.max(1);
     if tiles.is_none() && slots.len() <= max_wave {
@@ -192,8 +277,7 @@ fn slot_waves(
                 record(callee as usize);
             }
         } else {
-            for call in machine.module_invocations() {
-                let id = call.inputs.callee;
+            let mut record_id = |id: MachineId| {
                 let target = if dense_ids {
                     usize::try_from(id.get() - 1).ok()
                 } else {
@@ -201,6 +285,31 @@ fn slot_waves(
                 };
                 if let Some(target) = target.filter(|&target| target < machine_count) {
                     record(target);
+                }
+            };
+            match bodies {
+                ModuleBodies::Blocks => {
+                    for call in machine.module_invocations() {
+                        record_id(call.inputs.callee);
+                    }
+                }
+                ModuleBodies::Slab { slab, spans } => {
+                    if let Some(&span) = spans.get(slot) {
+                        for op_row in slab.ops(span) {
+                            if let Some(callee) = op_row.direct_callee(slab) {
+                                record_id(callee);
+                            }
+                        }
+                        for block_row in slab.blocks(span) {
+                            let term_row = slab.terminator(block_row);
+                            if term_row.term_tag().is_some() {
+                                if let Some(callee) = term_row.direct_callee(slab) {
+                                    record_id(callee);
+                                }
+                                term_row.visit_cleanup_callees(slab, &mut record_id);
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -397,6 +506,24 @@ pub fn inferred_published_write_frames_for_in(
     include: &(impl Fn(&terminal_psi::TerminalMachine) -> bool + Sync),
 ) -> Result<IdTable<MachineId, terminal_psi::PublishedWriteFrame>, WriteFrameError> {
     derive_write_frames(analyses, include, &|_| Ok(()))
+}
+
+/// Slab-backed twin of [`inferred_published_write_frames_for_in`] reusing
+/// prebuilt indices from `analyses` while reading bodies directly from `(slab, spans)`.
+pub fn inferred_published_write_frames_for_in_slab(
+    analyses: &mut crate::module_analyses::ModuleAnalyses<'_>,
+    _selected_operations: impl Iterator<Item = MachineId>,
+    include: &(impl Fn(&terminal_psi::TerminalMachine) -> bool + Sync),
+    slab: &WaveBodySlab,
+    spans: &[MachineBodySpan],
+) -> Result<IdTable<MachineId, terminal_psi::PublishedWriteFrame>, WriteFrameError> {
+    derive_write_frames_slab_with_analyses(
+        analyses,
+        slab,
+        spans,
+        &|_, machine| include(machine),
+        &|_| Ok(()),
+    )
 }
 
 fn derive_write_frames(
@@ -674,8 +801,32 @@ fn publish_scalar_leaf(
     rows: crate::DescriptorRowView<'_>,
     summaries: Option<&crate::descriptors::dataflow::ModuleSummaries<'_>>,
 ) -> bool {
+    publish_scalar_leaf_with_check(machine, rows, summaries, scalar_leaf(machine))
+}
+
+fn publish_scalar_leaf_slab(
+    machine: &terminal_psi::TerminalMachine,
+    slab: &WaveBodySlab,
+    span: MachineBodySpan,
+    rows: crate::DescriptorRowView<'_>,
+    summaries: Option<&crate::descriptors::dataflow::ModuleSummaries<'_>>,
+) -> bool {
+    publish_scalar_leaf_with_check(
+        machine,
+        rows,
+        summaries,
+        scalar_leaf_slab(machine, slab, span),
+    )
+}
+
+fn publish_scalar_leaf_with_check(
+    machine: &terminal_psi::TerminalMachine,
+    rows: crate::DescriptorRowView<'_>,
+    summaries: Option<&crate::descriptors::dataflow::ModuleSummaries<'_>>,
+    is_leaf: bool,
+) -> bool {
     use crate::descriptors::dataflow::module_summaries::CalleeWriteFrameMeta;
-    if !scalar_leaf(machine) {
+    if !is_leaf {
         return false;
     }
     let Some(row) = rows.find(machine.id) else {
@@ -689,6 +840,632 @@ fn publish_scalar_leaf(
         );
     }
     true
+}
+
+fn scalar_leaf_slab(
+    machine: &terminal_psi::TerminalMachine,
+    slab: &WaveBodySlab,
+    span: MachineBodySpan,
+) -> bool {
+    use semantic_vocabulary::ScalarType;
+    let [block_row] = slab.blocks(span) else {
+        return false;
+    };
+    let fields = slab.block_fields(span, 0);
+    let ops = slab.block_ops(block_row);
+    if machine.entry != fields.id
+        || machine.assembly_verbatim
+        || fields.assembly_exit.is_some()
+        || !machine.structural_parameters.is_empty()
+        || !machine.structural_places.is_empty()
+        || !fields.structural_parameters.is_empty()
+        || !fields.parameters.is_empty()
+        || !machine.erased_scalar_formals.is_empty()
+        || !fields.erased_scalar_formals.is_empty()
+        || machine.parameters.len() > 16
+        || ops.len() > 64
+        || !machine
+            .parameters
+            .iter()
+            .all(|parameter| match parameter.scalar_type {
+                ScalarType::Integer(_) | ScalarType::BooleanBits(_) | ScalarType::IeeeFloat(_) => {
+                    true
+                }
+                ScalarType::Callable(_) => false,
+            })
+    {
+        return false;
+    }
+    let term_row = slab.terminator(block_row);
+    let returns_directly = match term_row.term_tag() {
+        Some(TermTag::Return | TermTag::ReturnUnit) => term_row.aux_b == 0,
+        Some(
+            TermTag::EliminateEmpty
+            | TermTag::InvokeNoNormal
+            | TermTag::ExternalCompletion
+            | TermTag::Jump
+            | TermTag::Conditional
+            | TermTag::StructuralCase
+            | TermTag::ReturnStructural
+            | TermTag::Crash
+            | TermTag::PrivilegeExit,
+        )
+        | None => false,
+    };
+    returns_directly
+        && ops
+            .iter()
+            .all(|row| row.result_kind == 1 && row.op_tag().is_some_and(scalar_op_tag))
+}
+
+fn scalar_op_tag(tag: OpTag) -> bool {
+    match tag {
+        OpTag::IntegerConstant
+        | OpTag::BooleanConstant
+        | OpTag::IeeeFloatConstant
+        | OpTag::FloatResultPolicy
+        | OpTag::IeeeFloatCompare
+        | OpTag::NearestIeeeFloatFusedMultiplyAdd
+        | OpTag::BooleanNot
+        | OpTag::BooleanEqual
+        | OpTag::IntegerEqual
+        | OpTag::IntegerLessThan
+        | OpTag::IntegerLessOrEqual
+        | OpTag::IntegerBitwiseNot
+        | OpTag::IntegerBitOp
+        | OpTag::IntegerWiden
+        | OpTag::IntegerExactCast
+        | OpTag::IntegerBitwiseAnd
+        | OpTag::IntegerBitwiseOr
+        | OpTag::IntegerBitwiseXor
+        | OpTag::WrappingIntegerShiftLeft
+        | OpTag::WrappingIntegerShiftRight
+        | OpTag::ExactIntegerShiftLeft
+        | OpTag::ExactIntegerShiftRight
+        | OpTag::ExactIntegerAdd
+        | OpTag::ExactIntegerSubtract
+        | OpTag::ExactIntegerMultiply
+        | OpTag::ExactIntegerDivide
+        | OpTag::ExactIntegerRemainder
+        | OpTag::WrappingIntegerDivide
+        | OpTag::WrappingIntegerRemainder
+        | OpTag::SaturatingIntegerDivide
+        | OpTag::SaturatingIntegerRemainder
+        | OpTag::WrappingIntegerAdd
+        | OpTag::SaturatingIntegerAdd
+        | OpTag::WrappingIntegerSubtract
+        | OpTag::SaturatingIntegerSubtract
+        | OpTag::WrappingIntegerMultiply
+        | OpTag::SaturatingIntegerMultiply
+        | OpTag::PackedIntegerUnary
+        | OpTag::PackedIntegerBinary
+        | OpTag::PackedIntegerTernary
+        | OpTag::PackedFloatUnary
+        | OpTag::PackedFloatBinary
+        | OpTag::PackedFloatTernary => true,
+        OpTag::CpuSupports
+        | OpTag::ActivateTaskRegister
+        | OpTag::ReadTaskRegister
+        | OpTag::ReloadSegmentDescriptors
+        | OpTag::ReadSegmentSelector
+        | OpTag::ReadScalarApplication
+        | OpTag::EstablishNativeCodeLayout
+        | OpTag::MachineAddress
+        | OpTag::BorrowAt
+        | OpTag::UpgradeMutability
+        | OpTag::StorageAddress
+        | OpTag::StorageAlignment
+        | OpTag::FixedArrayLength
+        | OpTag::GlobalDescriptorTable
+        | OpTag::FxState
+        | OpTag::EstablishAccessReference
+        | OpTag::EstablishReference
+        | OpTag::ReleaseReference
+        | OpTag::EstablishScalarArray
+        | OpTag::EstablishActivationClaim
+        | OpTag::ReleaseActivationClaim
+        | OpTag::SplitActivationClaim
+        | OpTag::MergeActivationClaim
+        | OpTag::EstablishStructuralArray
+        | OpTag::EstablishZeroedStructural
+        | OpTag::EstablishStructuralLocal
+        | OpTag::EstablishPrimitiveLocal
+        | OpTag::PrimitiveScalarRead
+        | OpTag::StructuralByteSequenceFieldLength
+        | OpTag::StructuralByteSequenceFieldByteStore
+        | OpTag::WriteOnlyPrimitiveStore
+        | OpTag::ByteSequenceStore
+        | OpTag::StructuralByteSequenceFieldStore
+        | OpTag::StructuralByteViewFieldStore
+        | OpTag::StructuralByteSequenceFieldRead
+        | OpTag::StructuralScalarFieldStore
+        | OpTag::MoveStructuralField
+        | OpTag::StoreStructuralField
+        | OpTag::EstablishScalarCase
+        | OpTag::EstablishStructuralCase
+        | OpTag::StructuralCaseMembership
+        | OpTag::MoveStructuralValue
+        | OpTag::DecomposeStructuralValue
+        | OpTag::TransformContent
+        | OpTag::StructuralLeafCopy
+        | OpTag::StructuralCaseLeafCopy
+        | OpTag::EstablishByteSequenceConcatenation
+        | OpTag::EstablishByteSequenceLiteral
+        | OpTag::ByteSequenceLength
+        | OpTag::ByteSequenceRead
+        | OpTag::ByteSequenceWrite
+        | OpTag::ByteSequenceSubslice
+        | OpTag::ByteSequencePredicate
+        | OpTag::ByteSequenceEqual
+        | OpTag::EstablishElementView
+        | OpTag::EstablishMutableElementView
+        | OpTag::ElementViewLength
+        | OpTag::ElementViewRead
+        | OpTag::ElementViewSubslice
+        | OpTag::ElementViewFixedArray
+        | OpTag::ElementViewWrite
+        | OpTag::EstablishTrivialAffineLocal
+        | OpTag::EstablishRecord
+        | OpTag::SelectMachine
+        | OpTag::CallMachine
+        | OpTag::Call
+        | OpTag::CallUnit
+        | OpTag::CallStructuralScalar
+        | OpTag::CallStructural
+        | OpTag::CallStructuralWithScalarArguments
+        | OpTag::BoundaryCall
+        | OpTag::PortWrite
+        | OpTag::RegisterAccess
+        | OpTag::ScalarRepresentationView
+        | OpTag::ScalarStructuralField
+        | OpTag::TrappingInteger
+        | OpTag::AtomicAccess
+        | OpTag::AtomicFence => false,
+    }
+}
+
+fn slab_tracks_native_addresses(slab: &WaveBodySlab, spans: &[MachineBodySpan]) -> bool {
+    spans.iter().any(|&span| {
+        slab.ops(span)
+            .iter()
+            .any(|row| row.op_tag() == Some(OpTag::BorrowAt))
+    })
+}
+
+fn validate_slab_declared_callees(
+    module: &terminal_psi::TerminalModule,
+    machine_slots: &crate::module_analyses::MachineSlots,
+    slab: &WaveBodySlab,
+    spans: &[MachineBodySpan],
+) -> Result<(), WriteFrameError> {
+    let mut missing: Option<MachineId> = None;
+    let mut check_id = |target: MachineId| {
+        if machine_slots.slot(target).is_none() {
+            missing = Some(missing.map_or(target, |prior| prior.min(target)));
+        }
+    };
+    for (slot, machine) in module.machines.iter().enumerate() {
+        let Some(&span) = spans.get(slot) else {
+            return Err(WriteFrameError::at(
+                machine.id,
+                "write-frame machine is outside the wave body slab",
+            ));
+        };
+        for op_row in slab.ops(span) {
+            if let Some(callee) = op_row.direct_callee(slab) {
+                check_id(callee);
+            }
+        }
+        for block_row in slab.blocks(span) {
+            let term_row = slab.terminator(block_row);
+            if term_row.term_tag().is_some() {
+                if let Some(callee) = term_row.direct_callee(slab) {
+                    check_id(callee);
+                }
+                term_row.visit_cleanup_callees(slab, &mut check_id);
+            }
+        }
+    }
+    if let Some(missing) = missing {
+        return Err(WriteFrameError::at(
+            missing,
+            "write frame has no unique machine",
+        ));
+    }
+    Ok(())
+}
+
+fn slab_sorted_roster(
+    module: &terminal_psi::TerminalModule,
+) -> Vec<&terminal_psi::TerminalMachine> {
+    let mut roster: Vec<&terminal_psi::TerminalMachine> = module.machines.iter().collect();
+    if roster.len() > 1 && !roster.is_sorted_by_key(|machine| machine.id) {
+        roster.sort_unstable_by_key(|machine| machine.id);
+    }
+    roster
+}
+
+#[allow(clippy::too_many_arguments)]
+fn adapt_write_frame_closure_slab(
+    module: &terminal_psi::TerminalModule,
+    roster: &[&terminal_psi::TerminalMachine],
+    roots: &[usize],
+    slab: &WaveBodySlab,
+    spans: &[MachineBodySpan],
+    machine_slots: &crate::module_analyses::MachineSlots,
+    zeroed_cases: &crate::module_analyses::ZeroedCases<'_>,
+    unsafe_write_services: Option<[Option<semantic_vocabulary::ServiceId>; 2]>,
+    boundary_providers: Option<&crate::module_analyses::BoundaryProviderIndex>,
+    tracks_native: bool,
+    unreadable: &impl Fn(DescriptorGraphError) -> Result<(), WriteFrameError>,
+) -> Result<Vec<DescriptorMachine>, WriteFrameError> {
+    let machine_count = module.machines.len();
+    let mut visited = vec![false; machine_count];
+    let mut worklist: Vec<usize> = Vec::with_capacity(roots.len());
+    for &slot in roots {
+        if slot < machine_count && !visited[slot] {
+            visited[slot] = true;
+            worklist.push(slot);
+        }
+    }
+    let mut adapted: Vec<(usize, DescriptorMachine)> = Vec::with_capacity(worklist.len());
+    let mut missing: Option<MachineId> = None;
+    let mut cursor = 0usize;
+    while cursor < worklist.len() {
+        let slot = worklist[cursor];
+        cursor += 1;
+        let machine = &module.machines[slot];
+        let Some(&span) = spans.get(slot) else {
+            return Err(WriteFrameError::at(
+                machine.id,
+                "write-frame machine is outside the wave body slab",
+            ));
+        };
+        match terminal_flow::adapt_slab_with_callee_spans(
+            tracks_native,
+            module,
+            roster,
+            machine,
+            slab,
+            span,
+            spans,
+            terminal_flow::RowPurpose::WriteFrame,
+            &[],
+            None,
+            GenericCallInputs::default(),
+            zeroed_cases,
+            Some(machine_slots),
+            unsafe_write_services,
+            boundary_providers,
+        ) {
+            Ok(row) => {
+                let mut push_callee = |id: MachineId| {
+                    if let Some(callee_slot) = machine_slots.slot(id) {
+                        if !visited[callee_slot] {
+                            visited[callee_slot] = true;
+                            worklist.push(callee_slot);
+                        }
+                    } else {
+                        missing = Some(missing.map_or(id, |prior| prior.min(id)));
+                    }
+                };
+                for (_, call) in row.known_invocations() {
+                    match &call.target {
+                        DescriptorInvocationTarget::Machine(callee)
+                        | DescriptorInvocationTarget::PrepareWorker { worker: callee, .. } => {
+                            push_callee(*callee);
+                        }
+                        DescriptorInvocationTarget::Public {
+                            effects_machine,
+                            realizations,
+                            ..
+                        } => {
+                            if let Some(callee) = effects_machine {
+                                push_callee(*callee);
+                            }
+                            for &callee in realizations.iter() {
+                                push_callee(callee);
+                            }
+                        }
+                        DescriptorInvocationTarget::Provider {
+                            write_effect:
+                                crate::descriptor_results::ProviderWriteEffect::CheckedProvider(callee),
+                            ..
+                        } => push_callee(*callee),
+                        DescriptorInvocationTarget::Provider { .. } => {}
+                    }
+                }
+                adapted.push((slot, row));
+            }
+            Err(DescriptorGraphError::MissingOrAmbiguousMachine(identity)) => {
+                return Err(WriteFrameError::at(
+                    identity,
+                    "write frame has no unique machine",
+                ));
+            }
+            Err(
+                error @ (DescriptorGraphError::IncompleteMachine { .. }
+                | DescriptorGraphError::InexactReferenceBacking { .. }),
+            ) => unreadable(error)?,
+        }
+    }
+    if let Some(identity) = missing {
+        return Err(WriteFrameError::at(
+            identity,
+            "write frame has no unique machine",
+        ));
+    }
+    if adapted.len() > 1 && !adapted.is_sorted_by_key(|(slot, _)| *slot) {
+        adapted.sort_unstable_by_key(|(slot, _)| *slot);
+    }
+    Ok(adapted.into_iter().map(|(_, row)| row).collect())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn validate_slab_write_frame_targets(
+    module: &terminal_psi::TerminalModule,
+    roster: &[&terminal_psi::TerminalMachine],
+    slab: &WaveBodySlab,
+    spans: &[MachineBodySpan],
+    machine_slots: &crate::module_analyses::MachineSlots,
+    zeroed_cases: &crate::module_analyses::ZeroedCases<'_>,
+    unsafe_write_services: Option<[Option<semantic_vocabulary::ServiceId>; 2]>,
+    boundary_providers: Option<&crate::module_analyses::BoundaryProviderIndex>,
+    tracks_native: bool,
+    unreadable: &impl Fn(DescriptorGraphError) -> Result<(), WriteFrameError>,
+) -> Result<(), WriteFrameError> {
+    let count = module.machines.len();
+    let mut missing: Option<MachineId> = None;
+    for slot in 0..count {
+        let machine = &module.machines[slot];
+        if machine.id.get() != slot as u64 + 1 {
+            return Err(WriteFrameError::at(
+                machine.id,
+                "write-frame machines are not at their declared positions",
+            ));
+        }
+        let Some(&span) = spans.get(slot) else {
+            return Err(WriteFrameError::at(
+                machine.id,
+                "write-frame machine is outside the wave body slab",
+            ));
+        };
+        match terminal_flow::adapt_slab_with_callee_spans(
+            tracks_native,
+            module,
+            roster,
+            machine,
+            slab,
+            span,
+            spans,
+            terminal_flow::RowPurpose::WriteFrame,
+            &[],
+            None,
+            GenericCallInputs::default(),
+            zeroed_cases,
+            Some(machine_slots),
+            unsafe_write_services,
+            boundary_providers,
+        ) {
+            Ok(row) => {
+                let mut check_callee = |callee: MachineId| {
+                    if callee.get() > count as u64 {
+                        missing = Some(missing.map_or(callee, |prior| prior.min(callee)));
+                    }
+                };
+                for (_, call) in row.known_invocations() {
+                    match &call.target {
+                        DescriptorInvocationTarget::Machine(callee)
+                        | DescriptorInvocationTarget::PrepareWorker { worker: callee, .. } => {
+                            check_callee(*callee);
+                        }
+                        DescriptorInvocationTarget::Public {
+                            effects_machine,
+                            realizations,
+                            ..
+                        } => {
+                            if let Some(callee) = effects_machine {
+                                check_callee(*callee);
+                            }
+                            for &callee in realizations.iter() {
+                                check_callee(callee);
+                            }
+                        }
+                        DescriptorInvocationTarget::Provider {
+                            write_effect:
+                                crate::descriptor_results::ProviderWriteEffect::CheckedProvider(callee),
+                            ..
+                        } => check_callee(*callee),
+                        DescriptorInvocationTarget::Provider { .. } => {}
+                    }
+                }
+            }
+            Err(DescriptorGraphError::MissingOrAmbiguousMachine(identity)) => {
+                return Err(WriteFrameError::at(
+                    identity,
+                    "write frame has no unique machine",
+                ));
+            }
+            Err(
+                error @ (DescriptorGraphError::IncompleteMachine { .. }
+                | DescriptorGraphError::InexactReferenceBacking { .. }),
+            ) => unreadable(error)?,
+        }
+    }
+    if let Some(identity) = missing {
+        return Err(WriteFrameError::at(
+            identity,
+            "write frame has no unique machine",
+        ));
+    }
+    Ok(())
+}
+
+fn derive_write_frames_slab_standalone(
+    module: &terminal_psi::TerminalModule,
+    slab: &WaveBodySlab,
+    spans: &[MachineBodySpan],
+    include: &(impl Fn(usize, &terminal_psi::TerminalMachine) -> bool + Sync),
+    unreadable: &impl Fn(DescriptorGraphError) -> Result<(), WriteFrameError>,
+) -> Result<IdTable<MachineId, terminal_psi::PublishedWriteFrame>, WriteFrameError> {
+    let machine_slots = crate::module_analyses::MachineSlots::new(module).map_err(|error| {
+        WriteFrameError::at(error.machine(), "write frame has no unique machine")
+    })?;
+    validate_slab_declared_callees(module, &machine_slots, slab, spans)?;
+    let types =
+        crate::descriptor_lifetimes::StructuralTypeIndex::new(&module.types.structural_types);
+    let zeroed_cases = crate::module_analyses::ZeroedCases::new(&module.types.structural_types);
+    let boundary_providers =
+        crate::module_analyses::BoundaryProviderIndex::new(module, &machine_slots);
+    derive_write_frames_slab_core(
+        module,
+        &types,
+        &machine_slots,
+        &zeroed_cases,
+        None,
+        Some(&boundary_providers),
+        true,
+        slab,
+        spans,
+        include,
+        unreadable,
+    )
+}
+
+fn derive_write_frames_slab_with_analyses(
+    analyses: &mut crate::module_analyses::ModuleAnalyses<'_>,
+    slab: &WaveBodySlab,
+    spans: &[MachineBodySpan],
+    include: &(impl Fn(usize, &terminal_psi::TerminalMachine) -> bool + Sync),
+    unreadable: &impl Fn(DescriptorGraphError) -> Result<(), WriteFrameError>,
+) -> Result<IdTable<MachineId, terminal_psi::PublishedWriteFrame>, WriteFrameError> {
+    let module = analyses.module();
+    let machine_slots = analyses.machine_slots();
+    validate_slab_declared_callees(module, machine_slots, slab, spans)?;
+    let zeroed_cases = crate::module_analyses::ZeroedCases::new(&module.types.structural_types);
+    derive_write_frames_slab_core(
+        module,
+        analyses.types(),
+        machine_slots,
+        &zeroed_cases,
+        Some(analyses.unsafe_write_services()),
+        Some(analyses.boundary_providers()),
+        analyses.write_frames_only(),
+        slab,
+        spans,
+        include,
+        unreadable,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn derive_write_frames_slab_core(
+    module: &terminal_psi::TerminalModule,
+    type_index: &crate::descriptor_lifetimes::StructuralTypeIndex<'_>,
+    machine_slots: &crate::module_analyses::MachineSlots,
+    zeroed_cases: &crate::module_analyses::ZeroedCases<'_>,
+    unsafe_write_services: Option<[Option<semantic_vocabulary::ServiceId>; 2]>,
+    boundary_providers: Option<&crate::module_analyses::BoundaryProviderIndex>,
+    validate_all_targets: bool,
+    slab: &WaveBodySlab,
+    spans: &[MachineBodySpan],
+    include: &(impl Fn(usize, &terminal_psi::TerminalMachine) -> bool + Sync),
+    unreadable: &impl Fn(DescriptorGraphError) -> Result<(), WriteFrameError>,
+) -> Result<IdTable<MachineId, terminal_psi::PublishedWriteFrame>, WriteFrameError> {
+    let mut frames = IdTable::default();
+    let mut included_slots = Vec::new();
+    for (slot, machine) in module.machines.iter().enumerate() {
+        if frames.push(None) != machine.id {
+            return Err(WriteFrameError::at(
+                machine.id,
+                "write-frame machines are not at their declared positions",
+            ));
+        }
+        if include(slot, machine) {
+            included_slots.push(slot);
+        }
+    }
+    if included_slots.is_empty() {
+        return Ok(frames);
+    }
+    let roster = slab_sorted_roster(module);
+    let tracks_native = slab_tracks_native_addresses(slab, spans);
+    if validate_all_targets && included_slots.len() < module.machines.len() {
+        validate_slab_write_frame_targets(
+            module,
+            &roster,
+            slab,
+            spans,
+            machine_slots,
+            zeroed_cases,
+            unsafe_write_services,
+            boundary_providers,
+            tracks_native,
+            unreadable,
+        )?;
+    }
+    let waves = bottom_up_slot_waves_slab(
+        module,
+        &included_slots,
+        WRITE_FRAME_WAVE_MACHINES,
+        slab,
+        spans,
+    );
+    let summaries = crate::descriptors::dataflow::ModuleSummaries::for_replaced_rows(module);
+    for wave_slots in waves {
+        let rows = adapt_write_frame_closure_slab(
+            module,
+            &roster,
+            &wave_slots,
+            slab,
+            spans,
+            machine_slots,
+            zeroed_cases,
+            unsafe_write_services,
+            boundary_providers,
+            tracks_native,
+            unreadable,
+        )?;
+        let row_view = crate::DescriptorRowView::from(rows.as_slice());
+        let new_analysis = || {
+            let mut analysis = DescriptorAnalysis::with_borrowed_storage_slots_indexed(
+                &module.types.structural_types,
+                type_index,
+                row_view,
+            );
+            analysis.share_summaries(&summaries, &[]);
+            analysis
+        };
+        let mut serial_worker = None;
+        let infer = |worker: &mut Option<_>, slot: usize| {
+            let machine = &module.machines[slot];
+            let span = spans[slot];
+            if publish_scalar_leaf_slab(machine, slab, span, row_view, Some(&summaries)) {
+                return Ok((machine.id, Some(Vec::new())));
+            }
+            let analysis = worker.get_or_insert_with(new_analysis);
+            let result = machine_write_frame(machine, analysis)
+                .map_err(|detail| WriteFrameError::at(machine.id, detail));
+            analysis.release_storage_snapshots();
+            result.map(|frame| (machine.id, frame))
+        };
+        let results = if crate::ordered_work::workers_for(wave_slots.len()) == 1 {
+            wave_slots
+                .into_iter()
+                .map(|slot| infer(&mut serial_worker, slot))
+                .collect()
+        } else {
+            crate::ordered_work::map_in_order(wave_slots, || None, infer)
+        };
+        for result in results {
+            let (identity, frame) = result?;
+            *frames
+                .get_mut(identity)
+                .ok_or_else(|| WriteFrameError::at(identity, "write-frame owner disappeared"))? =
+                frame;
+        }
+    }
+    Ok(frames)
 }
 
 // Tile masks do not cover every external effect. Bound both scans so the
@@ -1262,15 +2039,246 @@ fn translate_raw_target(
 /// Derive direct write-frame dependencies (fixed writes, direct callback
 /// projections, and forwarded generic call argument mappings) for a batch of
 /// machines sharing one `TerminalModule` using the existing descriptor flow graph.
-pub fn direct_write_frame_dependencies(
+/// Slab-backed twin of [`direct_write_frame_dependencies`] reading directly from `(slab, spans)`.
+pub fn direct_write_frame_dependencies_slab(
     module: &terminal_psi::TerminalModule,
     requests: &[DirectWriteFrameRequest<'_>],
+    slab: &WaveBodySlab,
+    spans: &[MachineBodySpan],
 ) -> Result<Vec<DirectWriteFrameDependency>, WriteFrameError> {
+    if requests.is_empty() {
+        return Ok(Vec::new());
+    }
+    let machine_slots = crate::module_analyses::MachineSlots::new(module).map_err(|error| {
+        WriteFrameError::at(error.machine(), "write frame has no unique machine")
+    })?;
+    validate_slab_declared_callees(module, &machine_slots, slab, spans)?;
+    let types =
+        crate::descriptor_lifetimes::StructuralTypeIndex::new(&module.types.structural_types);
+    let zeroed_cases = crate::module_analyses::ZeroedCases::new(&module.types.structural_types);
+    let boundary_providers =
+        crate::module_analyses::BoundaryProviderIndex::new(module, &machine_slots);
+    let roster = slab_sorted_roster(module);
+    let tracks_native_addresses = slab_tracks_native_addresses(slab, spans);
+    validate_slab_write_frame_targets(
+        module,
+        &roster,
+        slab,
+        spans,
+        &machine_slots,
+        &zeroed_cases,
+        None,
+        Some(&boundary_providers),
+        tracks_native_addresses,
+        &|_| Ok(()),
+    )?;
+    let summaries = crate::descriptors::dataflow::ModuleSummaries::for_replaced_rows(module);
+    let mut results = Vec::with_capacity(requests.len());
+    for batch in requests.chunks(WRITE_FRAME_WAVE_MACHINES) {
+        let slots: Vec<_> = batch
+            .iter()
+            .filter_map(|request| machine_slots.slot(request.owner))
+            .collect();
+        let rows = adapt_write_frame_closure_slab(
+            module,
+            &roster,
+            &slots,
+            slab,
+            spans,
+            &machine_slots,
+            &zeroed_cases,
+            None,
+            Some(&boundary_providers),
+            tracks_native_addresses,
+            &|_| Ok(()),
+        )?;
+        let mut analysis = DescriptorAnalysis::with_borrowed_storage_slots_indexed(
+            &module.types.structural_types,
+            &types,
+            crate::DescriptorRowView::from(rows.as_slice()),
+        );
+        analysis.share_summaries(&summaries, &[]);
+        append_direct_write_frame_batch(
+            module,
+            batch,
+            &mut analysis,
+            tracks_native_addresses,
+            &mut results,
+        )?;
+    }
+    Ok(results)
+}
+
+fn append_direct_write_frame_batch(
+    module: &terminal_psi::TerminalModule,
+    batch: &[DirectWriteFrameRequest<'_>],
+    analysis: &mut DescriptorAnalysis<'_>,
+    tracks_native_addresses: bool,
+    results: &mut Vec<DirectWriteFrameDependency>,
+) -> Result<(), WriteFrameError> {
     use crate::descriptors::dataflow::StorageWriteTarget;
     use crate::descriptors::dataflow::engine::{
         ForwardedWriteSite, RawWriteFrameMapping, StaticCallbackWriteSite,
     };
+    let mut scalar_storage_ids: Vec<semantic_vocabulary::ValueId> = Vec::new();
+    let mut site_scalar_spans: Vec<(usize, usize, usize)> = Vec::new();
+    for request in batch {
+        let machine = frame_owner(module, request.owner)?;
+        if !analysis.has_machine(request.owner) {
+            results.push(DirectWriteFrameDependency {
+                term: None,
+                forwarded: Vec::new(),
+            });
+            continue;
+        }
+        scalar_storage_ids.clear();
+        site_scalar_spans.clear();
+        for &(_, _, callee_id) in request.static_callbacks {
+            let callee = frame_owner(module, callee_id)?;
+            let start_index = scalar_storage_ids.len();
+            scalar_storage_ids.extend(callee.parameters.iter().map(|parameter| parameter.id));
+            site_scalar_spans.push((
+                start_index,
+                scalar_storage_ids.len(),
+                callee.structural_parameters.len(),
+            ));
+        }
+        let forwarded_offset = site_scalar_spans.len();
+        for call in request.forwarded_calls {
+            let callee = frame_owner(module, call.callee)?;
+            let start_index = scalar_storage_ids.len();
+            scalar_storage_ids.extend(callee.parameters.iter().map(|parameter| parameter.id));
+            site_scalar_spans.push((
+                start_index,
+                scalar_storage_ids.len(),
+                callee.structural_parameters.len(),
+            ));
+        }
+        let mut static_sites = Vec::with_capacity(request.static_callbacks.len());
+        for (site_index, &(site, binder, _)) in request.static_callbacks.iter().enumerate() {
+            let (start_index, end_index, callee_structural_count) = site_scalar_spans[site_index];
+            static_sites.push(StaticCallbackWriteSite {
+                site,
+                binder,
+                callee_structural_count,
+                callee_scalar_ids: &scalar_storage_ids[start_index..end_index],
+            });
+        }
+        let mut forwarded_sites = Vec::with_capacity(request.forwarded_calls.len());
+        for (site_index, call) in request.forwarded_calls.iter().enumerate() {
+            let (start_index, end_index, callee_structural_count) =
+                site_scalar_spans[forwarded_offset + site_index];
+            forwarded_sites.push(ForwardedWriteSite {
+                call,
+                callee_structural_count,
+                callee_scalar_ids: &scalar_storage_ids[start_index..end_index],
+            });
+        }
+        let raw = analysis
+            .direct_write_frame_dependency(
+                request.owner,
+                &static_sites,
+                &forwarded_sites,
+                tracks_native_addresses,
+            )
+            .map_err(|detail| WriteFrameError::at(request.owner, detail))?;
+        analysis.release_storage_snapshots();
+        let Some((fixed, projections)) = raw.fixed else {
+            results.push(DirectWriteFrameDependency {
+                term: None,
+                forwarded: Vec::new(),
+            });
+            continue;
+        };
+        let mut concrete = Vec::with_capacity(fixed.len());
+        let mut opaque = false;
+        for target in fixed {
+            match target {
+                StorageWriteTarget::Storage(region) => {
+                    concrete.push(
+                        translate_storage_location(machine, &region)
+                            .map_err(|detail| WriteFrameError::at(request.owner, detail))?,
+                    );
+                }
+                StorageWriteTarget::NativeAddress(formal) => {
+                    let ordinal = translate_native_formal(machine, formal)
+                        .map_err(|detail| WriteFrameError::at(request.owner, detail))?;
+                    concrete.push((ordinal, Vec::new()));
+                }
+                StorageWriteTarget::Unlocated => {
+                    opaque = true;
+                    break;
+                }
+            }
+        }
+        if opaque {
+            results.push(DirectWriteFrameDependency {
+                term: None,
+                forwarded: Vec::new(),
+            });
+            continue;
+        }
+        let mut translated_projections = Vec::with_capacity(projections.len());
+        for projection in projections {
+            match projection {
+                RawWriteFrameMapping::Invoked { binder } => {
+                    translated_projections
+                        .push(terminal_psi::WriteFrameBinderMapping::Invoked { binder });
+                }
+                RawWriteFrameMapping::Formal {
+                    binder,
+                    callee_formal,
+                    target,
+                } => {
+                    let target = translate_raw_target(machine, &target)
+                        .map_err(|detail| WriteFrameError::at(request.owner, detail))?;
+                    translated_projections.push(terminal_psi::WriteFrameBinderMapping::Formal {
+                        binder,
+                        callee_formal,
+                        target,
+                    });
+                }
+            }
+        }
+        let mut term = Some(terminal_psi::ContractDependency {
+            concrete,
+            parameters: translated_projections,
+        });
+        terminal_psi::normalize_write_frame_dependency(&mut term);
+        let mut forwarded = Vec::with_capacity(raw.forwarded.len());
+        for site in raw.forwarded {
+            let slot_count = site.arg_targets.slot_count();
+            let mut arg_targets = ForwardedWriteFrameArgTargets::with_capacity(
+                slot_count,
+                site.arg_targets.targets.len(),
+            );
+            for formal in 0..slot_count {
+                for target in site.arg_targets.slot(formal) {
+                    arg_targets.push_target(
+                        translate_raw_target(machine, target)
+                            .map_err(|detail| WriteFrameError::at(request.owner, detail))?,
+                    );
+                }
+                arg_targets
+                    .finish_slot()
+                    .map_err(|detail| WriteFrameError::at(request.owner, detail))?;
+            }
+            forwarded.push(ForwardedWriteFrameSite {
+                site: site.site,
+                callee: site.callee,
+                bindings: site.bindings,
+                arg_targets,
+            });
+        }
+        results.push(DirectWriteFrameDependency { term, forwarded });
+    }
+    Ok(())
+}
 
+pub fn direct_write_frame_dependencies(
+    module: &terminal_psi::TerminalModule,
+    requests: &[DirectWriteFrameRequest<'_>],
+) -> Result<Vec<DirectWriteFrameDependency>, WriteFrameError> {
     if requests.is_empty() {
         return Ok(Vec::new());
     }
@@ -1278,8 +2286,6 @@ pub fn direct_write_frame_dependencies(
     analyses.validate_write_frame_targets(WRITE_FRAME_WAVE_MACHINES, &|_| Ok(()))?;
     let tracks_native_addresses = analyses.tracks_native_addresses();
     let mut results = Vec::with_capacity(requests.len());
-    let mut scalar_storage_ids: Vec<semantic_vocabulary::ValueId> = Vec::new();
-    let mut site_scalar_spans: Vec<(usize, usize, usize)> = Vec::new();
     for batch in requests.chunks(WRITE_FRAME_WAVE_MACHINES) {
         // Validate request identities below, in request order, so an invalid
         // later owner cannot mask an earlier invalid callback.
@@ -1292,159 +2298,13 @@ pub fn direct_write_frame_dependencies(
             crate::descriptor_results::DescriptorSlotKind::BorrowedStorage,
             &rows,
         );
-        for request in batch {
-            let machine = frame_owner(module, request.owner)?;
-            if !analysis.has_machine(request.owner) {
-                results.push(DirectWriteFrameDependency {
-                    term: None,
-                    forwarded: Vec::new(),
-                });
-                continue;
-            }
-            scalar_storage_ids.clear();
-            site_scalar_spans.clear();
-            for &(_, _, callee_id) in request.static_callbacks {
-                let callee = frame_owner(module, callee_id)?;
-                let start_index = scalar_storage_ids.len();
-                scalar_storage_ids.extend(callee.parameters.iter().map(|parameter| parameter.id));
-                site_scalar_spans.push((
-                    start_index,
-                    scalar_storage_ids.len(),
-                    callee.structural_parameters.len(),
-                ));
-            }
-            let forwarded_offset = site_scalar_spans.len();
-            for call in request.forwarded_calls {
-                let callee = frame_owner(module, call.callee)?;
-                let start_index = scalar_storage_ids.len();
-                scalar_storage_ids.extend(callee.parameters.iter().map(|parameter| parameter.id));
-                site_scalar_spans.push((
-                    start_index,
-                    scalar_storage_ids.len(),
-                    callee.structural_parameters.len(),
-                ));
-            }
-            let mut static_sites = Vec::with_capacity(request.static_callbacks.len());
-            for (site_index, &(site, binder, _)) in request.static_callbacks.iter().enumerate() {
-                let (start_index, end_index, callee_structural_count) =
-                    site_scalar_spans[site_index];
-                static_sites.push(StaticCallbackWriteSite {
-                    site,
-                    binder,
-                    callee_structural_count,
-                    callee_scalar_ids: &scalar_storage_ids[start_index..end_index],
-                });
-            }
-            let mut forwarded_sites = Vec::with_capacity(request.forwarded_calls.len());
-            for (site_index, call) in request.forwarded_calls.iter().enumerate() {
-                let (start_index, end_index, callee_structural_count) =
-                    site_scalar_spans[forwarded_offset + site_index];
-                forwarded_sites.push(ForwardedWriteSite {
-                    call,
-                    callee_structural_count,
-                    callee_scalar_ids: &scalar_storage_ids[start_index..end_index],
-                });
-            }
-            let raw = analysis
-                .direct_write_frame_dependency(
-                    request.owner,
-                    &static_sites,
-                    &forwarded_sites,
-                    tracks_native_addresses,
-                )
-                .map_err(|detail| WriteFrameError::at(request.owner, detail))?;
-            analysis.release_storage_snapshots();
-            let Some((fixed, projections)) = raw.fixed else {
-                results.push(DirectWriteFrameDependency {
-                    term: None,
-                    forwarded: Vec::new(),
-                });
-                continue;
-            };
-            let mut concrete = Vec::with_capacity(fixed.len());
-            let mut opaque = false;
-            for target in fixed {
-                match target {
-                    StorageWriteTarget::Storage(region) => {
-                        concrete.push(
-                            translate_storage_location(machine, &region)
-                                .map_err(|detail| WriteFrameError::at(request.owner, detail))?,
-                        );
-                    }
-                    StorageWriteTarget::NativeAddress(formal) => {
-                        let ordinal = translate_native_formal(machine, formal)
-                            .map_err(|detail| WriteFrameError::at(request.owner, detail))?;
-                        concrete.push((ordinal, Vec::new()));
-                    }
-                    StorageWriteTarget::Unlocated => {
-                        opaque = true;
-                        break;
-                    }
-                }
-            }
-            if opaque {
-                results.push(DirectWriteFrameDependency {
-                    term: None,
-                    forwarded: Vec::new(),
-                });
-                continue;
-            }
-            let mut translated_projections = Vec::with_capacity(projections.len());
-            for projection in projections {
-                match projection {
-                    RawWriteFrameMapping::Invoked { binder } => {
-                        translated_projections
-                            .push(terminal_psi::WriteFrameBinderMapping::Invoked { binder });
-                    }
-                    RawWriteFrameMapping::Formal {
-                        binder,
-                        callee_formal,
-                        target,
-                    } => {
-                        let target = translate_raw_target(machine, &target)
-                            .map_err(|detail| WriteFrameError::at(request.owner, detail))?;
-                        translated_projections.push(
-                            terminal_psi::WriteFrameBinderMapping::Formal {
-                                binder,
-                                callee_formal,
-                                target,
-                            },
-                        );
-                    }
-                }
-            }
-            let mut term = Some(terminal_psi::ContractDependency {
-                concrete,
-                parameters: translated_projections,
-            });
-            terminal_psi::normalize_write_frame_dependency(&mut term);
-            let mut forwarded = Vec::with_capacity(raw.forwarded.len());
-            for site in raw.forwarded {
-                let slot_count = site.arg_targets.slot_count();
-                let mut arg_targets = ForwardedWriteFrameArgTargets::with_capacity(
-                    slot_count,
-                    site.arg_targets.targets.len(),
-                );
-                for formal in 0..slot_count {
-                    for target in site.arg_targets.slot(formal) {
-                        arg_targets.push_target(
-                            translate_raw_target(machine, target)
-                                .map_err(|detail| WriteFrameError::at(request.owner, detail))?,
-                        );
-                    }
-                    arg_targets
-                        .finish_slot()
-                        .map_err(|detail| WriteFrameError::at(request.owner, detail))?;
-                }
-                forwarded.push(ForwardedWriteFrameSite {
-                    site: site.site,
-                    callee: site.callee,
-                    bindings: site.bindings,
-                    arg_targets,
-                });
-            }
-            results.push(DirectWriteFrameDependency { term, forwarded });
-        }
+        append_direct_write_frame_batch(
+            module,
+            batch,
+            &mut analysis,
+            tracks_native_addresses,
+            &mut results,
+        )?;
         analyses.evict_storage_if_over_budget();
     }
     Ok(results)
@@ -1457,12 +2317,40 @@ pub fn validate_write_frames(module: &terminal_psi::TerminalModule) -> Result<()
     validate_write_frames_with_analyses(&mut frame_analyses(module)?)
 }
 
+/// Slab-backed twin of [`validate_write_frames`] reading directly from `(slab, spans)`.
+pub fn validate_write_frames_slab(
+    module: &terminal_psi::TerminalModule,
+    slab: &WaveBodySlab,
+    spans: &[MachineBodySpan],
+) -> Result<(), WriteFrameError> {
+    if !validate_write_frames_needs_check(module, None)? {
+        return Ok(());
+    }
+    let inferred = derive_write_frames_slab_standalone(
+        module,
+        slab,
+        spans,
+        &|_, machine| machine.contract.published_writes.is_some(),
+        &|error| validate_write_frames_unreadable(module, error),
+    )?;
+    validate_write_frames_compare(module, None, &inferred)
+}
+
 /// Like [`validate_write_frames`], reusing prebuilt module indices and shared
 /// borrowed-storage rows from `analyses` instead of re-adapting the module.
 pub fn validate_write_frames_with_analyses(
     analyses: &mut crate::module_analyses::ModuleAnalyses<'_>,
 ) -> Result<(), WriteFrameError> {
     validate_write_frames_for_machines_with_analyses(analyses, None)
+}
+
+/// Slab-backed twin of [`validate_write_frames_with_analyses`] reading directly from `(slab, spans)`.
+pub fn validate_write_frames_with_analyses_slab(
+    analyses: &mut crate::module_analyses::ModuleAnalyses<'_>,
+    slab: &WaveBodySlab,
+    spans: &[MachineBodySpan],
+) -> Result<(), WriteFrameError> {
+    validate_write_frames_for_machines_with_analyses_slab(analyses, None, slab, spans)
 }
 
 /// Revalidate every changed body. Only a complete scalar-only edit mask
@@ -1472,6 +2360,64 @@ pub fn validate_write_frames_for_machines_with_analyses(
     changed_non_scalar: Option<&[bool]>,
 ) -> Result<(), WriteFrameError> {
     let module = analyses.module();
+    if !validate_write_frames_needs_check(module, changed_non_scalar)? {
+        return Ok(());
+    }
+    let inferred = derive_write_frames(
+        analyses,
+        &|machine| {
+            machine.contract.published_writes.is_some()
+                && write_frame_matches_mask(module, changed_non_scalar, machine)
+        },
+        &|error| validate_write_frames_unreadable(module, error),
+    )?;
+    validate_write_frames_compare(module, changed_non_scalar, &inferred)
+}
+
+/// Slab-backed twin of [`validate_write_frames_for_machines_with_analyses`]
+/// reading directly from `(slab, spans)`.
+pub fn validate_write_frames_for_machines_with_analyses_slab(
+    analyses: &mut crate::module_analyses::ModuleAnalyses<'_>,
+    changed_non_scalar: Option<&[bool]>,
+    slab: &WaveBodySlab,
+    spans: &[MachineBodySpan],
+) -> Result<(), WriteFrameError> {
+    let module = analyses.module();
+    if !validate_write_frames_needs_check(module, changed_non_scalar)? {
+        return Ok(());
+    }
+    let inferred = derive_write_frames_slab_with_analyses(
+        analyses,
+        slab,
+        spans,
+        &|_, machine| {
+            machine.contract.published_writes.is_some()
+                && write_frame_matches_mask(module, changed_non_scalar, machine)
+        },
+        &|error| validate_write_frames_unreadable(module, error),
+    )?;
+    validate_write_frames_compare(module, changed_non_scalar, &inferred)
+}
+
+#[inline]
+fn write_frame_matches_mask(
+    module: &terminal_psi::TerminalModule,
+    changed_non_scalar: Option<&[bool]>,
+    machine: &terminal_psi::TerminalMachine,
+) -> bool {
+    let Some(mask) = changed_non_scalar else {
+        return true;
+    };
+    if mask.len() != module.machines.len() {
+        return true;
+    }
+    !matches!(usize::try_from(machine.id.get() - 1), Ok(slot) if mask.get(slot) == Some(&false))
+}
+
+fn validate_write_frames_needs_check(
+    module: &terminal_psi::TerminalModule,
+    changed_non_scalar: Option<&[bool]>,
+) -> Result<bool, WriteFrameError> {
     if module
         .execution
         .declaration_contracts
@@ -1483,44 +2429,39 @@ pub fn validate_write_frames_for_machines_with_analyses(
             detail: "a bodyless contract claims an inferred write frame",
         });
     }
-    let matches_mask = |machine: &terminal_psi::TerminalMachine| {
-        let Some(mask) = changed_non_scalar else {
-            return true;
-        };
-        if mask.len() != module.machines.len() {
-            return true;
-        }
-        !matches!(usize::try_from(machine.id.get() - 1), Ok(slot) if mask.get(slot) == Some(&false))
-    };
-    if module
-        .machines
-        .iter()
-        .all(|machine| machine.contract.published_writes.is_none() || !matches_mask(machine))
+    Ok(!module.machines.iter().all(|machine| {
+        machine.contract.published_writes.is_none()
+            || !write_frame_matches_mask(module, changed_non_scalar, machine)
+    }))
+}
+
+fn validate_write_frames_unreadable(
+    module: &terminal_psi::TerminalModule,
+    error: DescriptorGraphError,
+) -> Result<(), WriteFrameError> {
+    let machine = error.machine();
+    if frame_owner(module, machine)?
+        .contract
+        .published_writes
+        .is_some()
     {
-        return Ok(());
+        return Err(WriteFrameError::at(
+            machine,
+            error
+                .detail()
+                .unwrap_or("cannot read the storage used by a body with a published write frame"),
+        ));
     }
-    let inferred = derive_write_frames(
-        analyses,
-        &|machine| machine.contract.published_writes.is_some() && matches_mask(machine),
-        &|error| {
-            let machine = error.machine();
-            if frame_owner(module, machine)?
-                .contract
-                .published_writes
-                .is_some()
-            {
-                return Err(WriteFrameError::at(
-                    machine,
-                    error.detail().unwrap_or(
-                        "cannot read the storage used by a body with a published write frame",
-                    ),
-                ));
-            }
-            Ok(())
-        },
-    )?;
+    Ok(())
+}
+
+fn validate_write_frames_compare(
+    module: &terminal_psi::TerminalModule,
+    changed_non_scalar: Option<&[bool]>,
+    inferred: &IdTable<MachineId, terminal_psi::PublishedWriteFrame>,
+) -> Result<(), WriteFrameError> {
     for machine in &module.machines {
-        if !matches_mask(machine) {
+        if !write_frame_matches_mask(module, changed_non_scalar, machine) {
             continue;
         }
         let Some(published) = &machine.contract.published_writes else {
@@ -2755,5 +3696,391 @@ mod tests {
         module.machines[0].contract.published_writes = Some(Vec::new());
         module.machines[1].contract.published_writes = None;
         assert!(validate_write_frames(&module).is_ok());
+    }
+
+    fn pack_write_frame_module_cleared(
+        module: &TerminalModule,
+    ) -> (WaveBodySlab, Vec<MachineBodySpan>, TerminalModule) {
+        let mut builder = terminal_psi::machines::body_slab::WaveBodyBuilder::new(0);
+        let spans: Vec<MachineBodySpan> = module
+            .machines
+            .iter()
+            .map(|machine| builder.push_blocks(&machine.blocks))
+            .collect();
+        let slab = builder.finish();
+        let mut cleared = module.clone();
+        for machine in &mut cleared.machines {
+            machine.blocks.clear();
+        }
+        assert!(cleared.machines.iter().all(|m| m.blocks.is_empty()));
+        (slab, spans, cleared)
+    }
+
+    #[test]
+    fn slab_write_frames_waves_and_validation_match_blocks_with_cleared_machine_blocks() {
+        use crate::module_analyses::tests::machine;
+        use semantic_vocabulary::{
+            BlockId, ContractId, EdgeId, IntegerSign, IntegerType, IntegerValue, OperationId,
+            PlaceId, StructuralFieldId, StructuralPlaceKind, StructuralTypeId,
+        };
+        use terminal_psi::{
+            BindingRelevance, Block, MachineContract, Operation, OperationKind, OperationResult,
+            RegisterTargetApplicability, StructuralAccess, StructuralFieldDeclaration,
+            StructuralFieldType, StructuralMultiplicity, StructuralParameterDeclaration,
+            StructuralPlaceDeclaration, StructuralRecordStorage, StructuralTypeDeclaration,
+            StructuralTypeShape, TerminalIdentityIndex, TerminalMachine, Terminator,
+        };
+
+        let u64_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+        let record_ty = StructuralTypeId::new(1).unwrap();
+        let field_id = StructuralFieldId::new(1).unwrap();
+        let mut module = TerminalModule::declarations();
+        module.types.structural_types = vec![StructuralTypeDeclaration {
+            declaration_identity: Default::default(),
+            id: record_ty,
+            identity: TerminalIdentityIndex(1),
+            quotient_carrier: None,
+            owns_linear_claim: false,
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            no_code_affine_cleanup: true,
+            descriptor_cleanup: true,
+            has_erased_lifetimes: false,
+            nominal_cleanup: None,
+            scalar_restriction: None,
+            requires: Vec::new(),
+            shape: StructuralTypeShape::Record {
+                fields: vec![StructuralFieldDeclaration {
+                    declaration_identity: Default::default(),
+                    inline_carrier: None,
+                    id: field_id,
+                    field_type: StructuralFieldType::Scalar(u64_ty),
+                    identity: TerminalIdentityIndex(2),
+                    relevance: BindingRelevance::Relevant,
+                    storage: None,
+                }],
+                storage: StructuralRecordStorage::Packed,
+            },
+        }];
+
+        // Slot 0 (M1): pure scalar leaf (`scalar_leaf_slab == true`).
+        let mut m1 = machine(
+            1,
+            vec![Operation::unsuspended(
+                OperationId::new(1).unwrap(),
+                OperationResult::Scalar(ValueDeclaration {
+                    id: ValueId::new(1).unwrap(),
+                    scalar_type: u64_ty,
+                    qualifications: Default::default(),
+                }),
+                OperationKind::IntegerConstant {
+                    value: IntegerValue::Unsigned(7),
+                },
+            )],
+        );
+        m1.blocks[0].terminator = Terminator::ReturnUnit {
+            edge: EdgeId::new(1).unwrap(),
+            cleanup_actions: Vec::new().into(),
+        };
+
+        // Slot 1 (M2): writes field 1 of mutable borrow parameter place 1.
+        let mut m2_contract = MachineContract::empty(ContractId::new(2).unwrap());
+        m2_contract.structural_parameters = vec![StructuralParameterDeclaration {
+            place: PlaceId::new(1).unwrap(),
+            position: 0,
+            structural_type: record_ty,
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            access: StructuralAccess::MutableBorrow,
+            qualifications: Default::default(),
+            projected_qualifications: Default::default(),
+            additional_input_qualifications: Default::default(),
+        }];
+        let mut m2_block = Block::plain(
+            BlockId::new(1).unwrap(),
+            Vec::new(),
+            Terminator::ReturnUnit {
+                edge: EdgeId::new(1).unwrap(),
+                cleanup_actions: Vec::new().into(),
+            },
+        );
+        m2_block.operations = vec![
+            Operation::unsuspended(
+                OperationId::new(1).unwrap(),
+                OperationResult::Scalar(ValueDeclaration {
+                    id: ValueId::new(1).unwrap(),
+                    scalar_type: u64_ty,
+                    qualifications: Default::default(),
+                }),
+                OperationKind::IntegerConstant {
+                    value: IntegerValue::Unsigned(9),
+                },
+            ),
+            Operation::unsuspended(
+                OperationId::new(2).unwrap(),
+                OperationResult::Unit,
+                OperationKind::StructuralScalarFieldStore {
+                    destination: PlaceId::new(1).unwrap(),
+                    path: Vec::new(),
+                    field: field_id,
+                    value: ValueId::new(1).unwrap(),
+                    range_obligation: None,
+                },
+            ),
+        ]
+        .into();
+        let m2 = TerminalMachine {
+            assembly_target_requirement: RegisterTargetApplicability::Any,
+            assembly_verbatim: false,
+            id: MachineId::new(2).unwrap(),
+            attachment: None,
+            ranked_scc: None,
+            structural_places: vec![StructuralPlaceDeclaration {
+                id: PlaceId::new(1).unwrap(),
+                kind: StructuralPlaceKind::Parameter { position: 0 },
+            }]
+            .into(),
+            block_entry_claims: Default::default(),
+            call_formations: Default::default(),
+            loan_completions: Default::default(),
+            content_identity_reshuffles: Default::default(),
+            content_partition_compositions: Default::default(),
+            entry: BlockId::new(1).unwrap(),
+            blocks: vec![m2_block].into(),
+            contract: m2_contract,
+        };
+
+        // Slot 2 (M3): caller invoking M1 then forwarding mutable borrow to M2.
+        let mut m3_contract = MachineContract::empty(ContractId::new(3).unwrap());
+        m3_contract.structural_parameters = m2.contract.structural_parameters.clone();
+        let mut m3_block = Block::plain(
+            BlockId::new(1).unwrap(),
+            Vec::new(),
+            Terminator::ReturnUnit {
+                edge: EdgeId::new(1).unwrap(),
+                cleanup_actions: Vec::new().into(),
+            },
+        );
+        m3_block.operations = vec![
+            Operation::unsuspended(
+                OperationId::new(1).unwrap(),
+                OperationResult::Unit,
+                OperationKind::CallUnit {
+                    callee: MachineId::new(1).unwrap(),
+                    arguments: Default::default(),
+                    erased_arguments: Default::default(),
+                    erased_proof_arguments: Default::default(),
+                    structural_arguments: Default::default(),
+                    claim_transfers: Default::default(),
+                    requirement_obligations: Default::default(),
+                    crash_continuations: Default::default(),
+                },
+            ),
+            Operation::unsuspended(
+                OperationId::new(2).unwrap(),
+                OperationResult::Unit,
+                OperationKind::CallUnit {
+                    callee: MachineId::new(2).unwrap(),
+                    arguments: Default::default(),
+                    erased_arguments: Default::default(),
+                    erased_proof_arguments: Default::default(),
+                    structural_arguments: vec![terminal_psi::StructuralArgument::whole(
+                        PlaceId::new(1).unwrap(),
+                        StructuralAccess::MutableBorrow,
+                    )]
+                    .into(),
+                    claim_transfers: Default::default(),
+                    requirement_obligations: Default::default(),
+                    crash_continuations: Default::default(),
+                },
+            ),
+        ]
+        .into();
+        let m3 = TerminalMachine {
+            assembly_target_requirement: RegisterTargetApplicability::Any,
+            assembly_verbatim: false,
+            id: MachineId::new(3).unwrap(),
+            attachment: None,
+            ranked_scc: None,
+            structural_places: m2.structural_places.clone(),
+            block_entry_claims: Default::default(),
+            call_formations: Default::default(),
+            loan_completions: Default::default(),
+            content_identity_reshuffles: Default::default(),
+            content_partition_compositions: Default::default(),
+            entry: BlockId::new(1).unwrap(),
+            blocks: vec![m3_block].into(),
+            contract: m3_contract,
+        };
+
+        // Slot 3 (M4): bodyless header (retains `None` for published write frames).
+        let mut m4 = machine(4, Vec::new());
+        m4.blocks.clear();
+
+        module.machines.push(m1);
+        module.machines.push(m2);
+        module.machines.push(m3);
+        module.machines.push(m4);
+
+        let (slab, spans, mut cleared) = pack_write_frame_module_cleared(&module);
+
+        // 1. `bottom_up_slot_waves_slab` parity (callees M1, M2 before caller M3).
+        let slots = [0, 1, 2, 3];
+        assert_eq!(
+            bottom_up_slot_waves(&module, &slots, 2),
+            bottom_up_slot_waves_slab(&cleared, &slots, 2, &slab, &spans)
+        );
+
+        // 2. `scalar_leaf_slab` parity on every machine.
+        for (slot, orig) in module.machines.iter().enumerate() {
+            assert_eq!(
+                scalar_leaf(orig),
+                scalar_leaf_slab(&cleared.machines[slot], &slab, spans[slot]),
+                "scalar_leaf mismatch at slot {slot}"
+            );
+        }
+        assert!(scalar_leaf_slab(&cleared.machines[0], &slab, spans[0]));
+        assert!(!scalar_leaf_slab(&cleared.machines[1], &slab, spans[1]));
+
+        // 3. `inferred_write_frames_slab`, `inferred_published_write_frames_slab`,
+        //    `inferred_published_write_frames_in_slab`, and `for_in_slab` parity.
+        let wf_blk = inferred_write_frames(&module).expect("inferred_write_frames");
+        let wf_slb = inferred_write_frames_slab(&cleared, &slab, &spans)
+            .expect("inferred_write_frames_slab");
+        assert_eq!(wf_blk, wf_slb);
+
+        let pub_blk =
+            inferred_published_write_frames(&module, std::iter::empty()).expect("pub blocks");
+        let pub_slb =
+            inferred_published_write_frames_slab(&cleared, std::iter::empty(), &slab, &spans)
+                .expect("pub slab");
+        assert_eq!(pub_blk, pub_slb);
+        assert_eq!(
+            pub_slb.get(MachineId::new(1).unwrap()),
+            Some(&Some(Vec::new()))
+        );
+        assert_eq!(pub_slb.get(MachineId::new(4).unwrap()), Some(&None));
+        assert!(
+            pub_slb
+                .get(MachineId::new(2).unwrap())
+                .and_then(Option::as_ref)
+                .is_some_and(|rows| !rows.is_empty())
+        );
+        assert_eq!(
+            pub_slb.get(MachineId::new(2).unwrap()),
+            pub_slb.get(MachineId::new(3).unwrap())
+        );
+
+        let mut analyses_blk = crate::ModuleAnalyses::new(&module).unwrap();
+        let mut analyses_slb = crate::ModuleAnalyses::new(&cleared).unwrap();
+        let in_blk =
+            inferred_published_write_frames_in(&mut analyses_blk, std::iter::empty()).unwrap();
+        let in_slb = inferred_published_write_frames_in_slab(
+            &mut analyses_slb,
+            std::iter::empty(),
+            &slab,
+            &spans,
+        )
+        .unwrap();
+        assert_eq!(in_blk, in_slb);
+
+        let for_blk =
+            inferred_published_write_frames_for_in(&mut analyses_blk, std::iter::empty(), &|m| {
+                m.id == MachineId::new(3).unwrap()
+            })
+            .unwrap();
+        let for_slb = inferred_published_write_frames_for_in_slab(
+            &mut analyses_slb,
+            std::iter::empty(),
+            &|m| m.id == MachineId::new(3).unwrap(),
+            &slab,
+            &spans,
+        )
+        .unwrap();
+        assert_eq!(for_blk, for_slb);
+
+        // 4. `validate_write_frames*` slab parity + tampering refusal + mask skipping.
+        for (orig, clr) in module.machines.iter_mut().zip(&mut cleared.machines) {
+            let frame = pub_blk.get(orig.id).cloned().flatten();
+            orig.contract.published_writes = frame.clone();
+            clr.contract.published_writes = frame;
+        }
+        assert!(validate_write_frames(&module).is_ok());
+        assert!(validate_write_frames_slab(&cleared, &slab, &spans).is_ok());
+        let mut val_analyses_slb = crate::ModuleAnalyses::new(&cleared).unwrap();
+        assert!(
+            validate_write_frames_with_analyses_slab(&mut val_analyses_slb, &slab, &spans).is_ok()
+        );
+
+        // Tamper M3: both block and slab refuse with identical WriteFrameError.
+        module.machines[2].contract.published_writes = Some(Vec::new());
+        cleared.machines[2].contract.published_writes = Some(Vec::new());
+        let err_blk = validate_write_frames(&module).unwrap_err();
+        let err_slb = validate_write_frames_slab(&cleared, &slab, &spans).unwrap_err();
+        assert_eq!(err_blk.machine, err_slb.machine);
+        assert_eq!(err_blk.detail, err_slb.detail);
+        assert_eq!(err_slb.machine, Some(MachineId::new(3).unwrap()));
+
+        // Partial mask skipping M3 succeeds on both block and slab.
+        let mask = [true, true, false, false];
+        let mut m_blk = crate::ModuleAnalyses::new(&module).unwrap();
+        let mut m_slb = crate::ModuleAnalyses::new(&cleared).unwrap();
+        assert!(validate_write_frames_for_machines_with_analyses(&mut m_blk, Some(&mask)).is_ok());
+        assert!(
+            validate_write_frames_for_machines_with_analyses_slab(
+                &mut m_slb,
+                Some(&mask),
+                &slab,
+                &spans
+            )
+            .is_ok()
+        );
+
+        // 5. `direct_write_frame_dependencies_slab` parity with cleared blocks.
+        let reqs = [
+            DirectWriteFrameRequest {
+                owner: MachineId::new(2).unwrap(),
+                static_callbacks: &[],
+                forwarded_calls: &[],
+            },
+            DirectWriteFrameRequest {
+                owner: MachineId::new(3).unwrap(),
+                static_callbacks: &[],
+                forwarded_calls: &[],
+            },
+        ];
+        let dep_blk = direct_write_frame_dependencies(&module, &reqs).expect("dep blocks");
+        let dep_slb =
+            direct_write_frame_dependencies_slab(&cleared, &reqs, &slab, &spans).expect("dep slab");
+        assert_eq!(dep_blk.len(), dep_slb.len());
+        for (l, r) in dep_blk.iter().zip(&dep_slb) {
+            assert_eq!(l.term, r.term);
+            assert_eq!(l.forwarded.len(), r.forwarded.len());
+        }
+
+        // 6. Negative twin: undeclared callee ID in slab body refuses identically.
+        let mut bad_mod = TerminalModule::declarations();
+        bad_mod.machines.push(machine(
+            1,
+            vec![Operation::unsuspended(
+                OperationId::new(1).unwrap(),
+                OperationResult::Unit,
+                OperationKind::CallUnit {
+                    callee: MachineId::new(99).unwrap(),
+                    arguments: Default::default(),
+                    erased_arguments: Default::default(),
+                    erased_proof_arguments: Default::default(),
+                    structural_arguments: Default::default(),
+                    claim_transfers: Default::default(),
+                    requirement_obligations: Default::default(),
+                    crash_continuations: Default::default(),
+                },
+            )],
+        ));
+        let (bad_slab, bad_spans, cleared_bad) = pack_write_frame_module_cleared(&bad_mod);
+        let bad_blk_err = inferred_write_frames(&bad_mod).unwrap_err();
+        let bad_slb_err =
+            inferred_write_frames_slab(&cleared_bad, &bad_slab, &bad_spans).unwrap_err();
+        assert_eq!(bad_blk_err.machine, bad_slb_err.machine);
+        assert_eq!(bad_blk_err.detail, bad_slb_err.detail);
+        assert_eq!(bad_slb_err.machine, Some(MachineId::new(99).unwrap()));
     }
 }

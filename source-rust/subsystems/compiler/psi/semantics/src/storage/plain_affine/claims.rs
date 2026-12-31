@@ -80,8 +80,8 @@ mod plan_and_catalogues;
 mod state;
 
 use plan_and_catalogues::{
-    backing, fresh, is_disposable_type_parameter, prepare_loan_completions, publish_entry_claims,
-    validate_binding_paths, validate_bindings,
+    backing, fresh, is_disposable_type_parameter, prepare_loan_completions_body,
+    publish_entry_claims, validate_binding_paths, validate_bindings,
 };
 pub use plan_and_catalogues::{publish_callable_claims, publish_contract_claims};
 

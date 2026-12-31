@@ -59,11 +59,7 @@ impl FlowAdapter<'_> {
             if descriptor.contract != contract_id {
                 continue;
             }
-            if descriptor.machine == self.machine.id
-                || !self
-                    .callee_machine(descriptor.machine)
-                    .is_some_and(|body| !body.blocks.is_empty())
-            {
+            if descriptor.machine == self.machine.id || !self.callee_has_body(descriptor.machine) {
                 closed = false;
                 break;
             }
@@ -152,12 +148,16 @@ impl FlowAdapter<'_> {
                 .ok_or("requirement reference call has no callee declaration")
                 .inspect_err(|detail| *self.failure_detail = Some(*detail))
                 .ok()?;
-            crate::requirement_reference_result_for_machine_indexed(
-                self.zeroed_cases.types(),
-                callee_machine,
-            )
-            .inspect_err(|detail| *self.failure_detail = Some(*detail))
-            .ok()?
+            if self.callee_has_body(callee) {
+                None
+            } else {
+                crate::requirement_reference_result_for_machine_indexed(
+                    self.zeroed_cases.types(),
+                    callee_machine,
+                )
+                .inspect_err(|detail| *self.failure_detail = Some(*detail))
+                .ok()?
+            }
         };
         let implemented = operation.required_contract.is_some();
         if let Some(public) = public {

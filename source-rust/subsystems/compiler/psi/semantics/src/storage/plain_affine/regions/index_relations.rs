@@ -2,11 +2,12 @@
 // between array index selectors from exact integer arithmetic, entry `requires`,
 // callee `ensures`, and dominating branch guards.
 
-use crate::control_graph::{DominatorTree, checked_dominators};
+use super::body_view::{BodyView, PlainDominators, op_tag_for_index_relations};
 use semantic_vocabulary::{
     BlockId, IntegerMathTerm as Term, IntegerValue, Proposition, ScalarTerm, ScalarType, ValueId,
 };
 use std::cmp::Ordering;
+use terminal_psi::machines::body_slab::{MachineBodySpan, OpTag, TermTag, WaveBodySlab};
 use terminal_psi::{
     OperationKind as Op, TerminalMachine, TerminalMachineResult, TerminalModule, Terminator,
 };
@@ -1164,7 +1165,7 @@ enum ValueDef {
 }
 
 pub struct IndexRelations {
-    dominators: Option<DominatorTree>,
+    dominators: Option<PlainDominators>,
     /// Where each scalar `ValueId` is defined.
     definitions: ValueTable<ValueDef>,
     /// Exact integer term for each integer `ValueId`, expanded through
@@ -1182,26 +1183,70 @@ impl IndexRelations {
         Self::with_module(machine, None)
     }
 
+    pub fn new_slab(machine: &TerminalMachine, slab: &WaveBodySlab, span: MachineBodySpan) -> Self {
+        Self::with_module_slab(machine, slab, span, None)
+    }
+
     pub fn with_module(machine: &TerminalMachine, module: Option<&TerminalModule>) -> Self {
-        Self::build(machine, module, &[])
+        Self::build(machine, BodyView::Blocks(&machine.blocks), module, &[])
+    }
+
+    pub fn with_module_slab(
+        machine: &TerminalMachine,
+        slab: &WaveBodySlab,
+        span: MachineBodySpan,
+        module: Option<&TerminalModule>,
+    ) -> Self {
+        Self::build(machine, BodyView::Slab { slab, span }, module, &[])
+    }
+
+    pub(super) fn with_module_body(
+        machine: &TerminalMachine,
+        body: BodyView<'_>,
+        module: Option<&TerminalModule>,
+    ) -> Self {
+        Self::build(machine, body, module, &[])
     }
 
     /// For storage proofs whose checker requires every arrival of each
     /// declared block invariant. The initial edge into a loop cannot use
     /// the destination's predicate. Only dominated sources have that fact.
     pub fn with_arrival_obligations(machine: &TerminalMachine, module: &TerminalModule) -> Self {
+        Self::with_arrival_obligations_body(machine, BodyView::Blocks(&machine.blocks), module)
+    }
+
+    pub fn with_arrival_obligations_slab(
+        machine: &TerminalMachine,
+        slab: &WaveBodySlab,
+        span: MachineBodySpan,
+        module: &TerminalModule,
+    ) -> Self {
+        Self::with_arrival_obligations_body(machine, BodyView::Slab { slab, span }, module)
+    }
+
+    fn with_arrival_obligations_body(
+        machine: &TerminalMachine,
+        body: BodyView<'_>,
+        module: &TerminalModule,
+    ) -> Self {
         let invariants = &module.proofs.scalar_block_invariants;
         let start = invariants.partition_point(|row| row.machine < machine.id);
         let count = invariants[start..].partition_point(|row| row.machine == machine.id);
-        Self::build(machine, Some(module), &invariants[start..start + count])
+        Self::build(
+            machine,
+            body,
+            Some(module),
+            &invariants[start..start + count],
+        )
     }
 
     fn build(
         machine: &TerminalMachine,
+        body: BodyView<'_>,
         module: Option<&TerminalModule>,
         invariants: &[terminal_psi::ScalarBlockInvariant],
     ) -> Self {
-        let dominators = checked_dominators(machine).ok();
+        let dominators = body.checked_dominators(machine.entry).ok();
         let mut definitions = ValueTable::default();
         let mut scalar_types = ValueTable::default();
         // A selector used only by a contract has the same binding lifetime
@@ -1214,14 +1259,20 @@ impl IndexRelations {
             definitions.insert_if_absent(value.id, ValueDef::Parameter);
             scalar_types.insert_if_absent(value.id, value.scalar_type);
         }
-        for block in &machine.blocks {
-            for value in block.parameters.iter().chain(&block.erased_scalar_formals) {
-                definitions.insert_if_absent(value.id, ValueDef::Block(block.id));
+        let block_count = body.block_count();
+        for block_slot in 0..block_count {
+            let block_id = body.block_id_at(block_slot);
+            for value in body
+                .block_parameters(block_slot)
+                .iter()
+                .chain(body.block_erased_scalar_formals(block_slot))
+            {
+                definitions.insert_if_absent(value.id, ValueDef::Block(block_id));
                 scalar_types.insert_if_absent(value.id, value.scalar_type);
             }
-            for operation in &block.operations {
-                if let Some(result) = operation.result.as_scalar() {
-                    definitions.insert_if_absent(result.id, ValueDef::Block(block.id));
+            for op_index in 0..body.block_op_count(block_slot) {
+                if let Some(result) = body.op_scalar_result_at(block_slot, op_index) {
+                    definitions.insert_if_absent(result.id, ValueDef::Block(block_id));
                     scalar_types.insert_if_absent(result.id, result.scalar_type);
                 }
             }
@@ -1237,8 +1288,17 @@ impl IndexRelations {
         }
         let mut booleans: ValueTable<BoolFact> = ValueTable::default();
         for _ in 0..2 {
-            for block in &machine.blocks {
-                for operation in &block.operations {
+            for block_slot in 0..block_count {
+                for op_index in 0..body.block_op_count(block_slot) {
+                    if let Some((_, op_row)) = body.slab_op_row(block_slot, op_index)
+                        && (op_row.result_kind != 1
+                            || !op_row.op_tag().is_some_and(op_tag_for_index_relations))
+                    {
+                        continue;
+                    }
+                    let Ok(operation) = body.op_ref_at(block_slot, op_index) else {
+                        continue;
+                    };
                     let Some(result) = operation.result.as_scalar() else {
                         continue;
                     };
@@ -1444,7 +1504,6 @@ impl IndexRelations {
                 }
             }
         }
-        let block_count = machine.blocks.len();
         let slot_of = |block: BlockId| {
             usize::try_from(block.get())
                 .ok()
@@ -1452,12 +1511,12 @@ impl IndexRelations {
                 .filter(|slot| *slot < block_count)
         };
         let mut incoming_count = vec![0usize; block_count];
-        for block in &machine.blocks {
-            for target in block.terminator.successor_target_iter() {
+        for block_slot in 0..block_count {
+            let _ = body.visit_successor_targets_at(block_slot, |target| {
                 if let Some(slot) = slot_of(target) {
                     incoming_count[slot] += 1;
                 }
-            }
+            });
         }
         let mut raw_edge_facts: Vec<(usize, BoolFact, bool)> = Vec::new();
         // Translate only integer comparisons over available scalar bindings.
@@ -1482,11 +1541,24 @@ impl IndexRelations {
                 Vec<(semantic_vocabulary::MachineId, &TerminalMachine)>,
             > = None;
             let mut call_facts: Vec<(BoolFact, bool)> = Vec::new();
-            for block in &machine.blocks {
-                let Some(slot) = slot_of(block.id) else {
+            for block_slot in 0..block_count {
+                let block_id = body.block_id_at(block_slot);
+                let Some(slot) = slot_of(block_id) else {
                     continue;
                 };
-                for operation in &block.operations {
+                for op_index in 0..body.block_op_count(block_slot) {
+                    if let Some((_, op_row)) = body.slab_op_row(block_slot, op_index)
+                        && (op_row.result_kind != 1
+                            || !matches!(
+                                op_row.op_tag(),
+                                Some(OpTag::Call | OpTag::CallStructuralScalar)
+                            ))
+                    {
+                        continue;
+                    }
+                    let Ok(operation) = body.op_ref_at(block_slot, op_index) else {
+                        continue;
+                    };
                     let Some(result) = operation.result.as_scalar() else {
                         continue;
                     };
@@ -1692,11 +1764,10 @@ impl IndexRelations {
             if incoming_count[slot] != 1 {
                 return;
             }
-            let Some(destination) = machine.blocks.get(slot).filter(|block| block.id == target)
-            else {
+            if body.block_at_identity(target) != Some(slot) {
                 return;
-            };
-            for (parameter, argument) in destination.parameters.iter().zip(arguments) {
+            }
+            for (parameter, argument) in body.block_parameters(slot).iter().zip(arguments) {
                 if let (Some(param_term), Some(arg_term)) = (
                     terms.get(parameter.id).cloned(),
                     terms.get(*argument).cloned(),
@@ -1705,8 +1776,19 @@ impl IndexRelations {
                 }
             }
         };
-        for block in &machine.blocks {
-            match &block.terminator {
+        for block_slot in 0..block_count {
+            if let Some((_, term_row)) = body.slab_term_row(block_slot)
+                && !matches!(
+                    term_row.term_tag(),
+                    Some(TermTag::Jump | TermTag::Conditional)
+                )
+            {
+                continue;
+            }
+            let Ok(term) = body.term_ref_at(block_slot) else {
+                continue;
+            };
+            match &*term {
                 Terminator::Jump {
                     target, arguments, ..
                 } => {
@@ -1776,13 +1858,14 @@ impl IndexRelations {
             && let Some(doms) = &dominators
         {
             block_bounds.resize(block_count, None);
-            for block in &machine.blocks {
-                let Some(slot) = slot_of(block.id) else {
+            for block_slot in 0..block_count {
+                let block_id = body.block_id_at(block_slot);
+                let Some(slot) = slot_of(block_id) else {
                     continue;
                 };
                 let mut bounds: Option<IndexBounds> = None;
                 for &(guarded, start, end) in &block_fact_spans {
-                    if doms.dominates(guarded, block.id) {
+                    if doms.dominates(guarded, block_id) {
                         let target = bounds.get_or_insert_with(|| entry_bounds.clone());
                         for (_, fact, truth) in &raw_edge_facts[start..end] {
                             fact.assume(*truth, target);

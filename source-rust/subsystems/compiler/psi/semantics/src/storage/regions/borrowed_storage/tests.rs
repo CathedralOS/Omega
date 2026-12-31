@@ -1716,3 +1716,256 @@ fn write_frame_actual_compatible_application_admits_lifetime_views_and_rejects_m
         Some(u16_array.id),
     );
 }
+
+#[test]
+fn precise_call_write_regions_slab_matches_blocks_with_cleared_callee_blocks() {
+    use semantic_vocabulary::{
+        BlockId, ContractId, EdgeId, IntegerSign, IntegerType, MachineId, OperationId, PlaceId,
+        StructuralCaseId, StructuralFieldId, StructuralPlaceKind, StructuralTypeId,
+    };
+    use terminal_psi::machines::body_slab::WaveBodyBuilder;
+    use terminal_psi::{
+        BindingRelevance, Block, MachineContract, Operation, OperationKind, OperationResult,
+        RegisterTargetApplicability, StructuralAccess, StructuralArgument,
+        StructuralCaseDeclaration, StructuralFieldDeclaration, StructuralFieldType,
+        StructuralMultiplicity, StructuralParameterDeclaration, StructuralPlaceDeclaration,
+        StructuralTypeShape, TerminalIdentityIndex, TerminalMachine, TerminalModule, Terminator,
+    };
+
+    let sum_ty = StructuralTypeId::new(1).unwrap();
+    let case_id = StructuralCaseId::new(1).unwrap();
+    let field_id = StructuralFieldId::new(1).unwrap();
+    let u8_ty = semantic_vocabulary::ScalarType::Integer(
+        IntegerType::new(IntegerSign::Unsigned, 8).unwrap(),
+    );
+
+    let mut module = TerminalModule::declarations();
+    module.types.structural_types = vec![structural_decl(
+        sum_ty.get(),
+        StructuralTypeShape::Sum {
+            cases: vec![StructuralCaseDeclaration {
+                declaration_identity: Default::default(),
+                id: case_id,
+                identity: TerminalIdentityIndex(2),
+                fields: vec![StructuralFieldDeclaration {
+                    declaration_identity: Default::default(),
+                    inline_carrier: None,
+                    id: field_id,
+                    field_type: StructuralFieldType::Scalar(u8_ty),
+                    identity: TerminalIdentityIndex(3),
+                    relevance: BindingRelevance::Relevant,
+                    storage: None,
+                }],
+            }],
+        },
+    )];
+
+    let param_decl = StructuralParameterDeclaration {
+        place: PlaceId::new(1).unwrap(),
+        position: 0,
+        structural_type: sum_ty,
+        multiplicity: StructuralMultiplicity::Unrestricted,
+        access: StructuralAccess::MutableBorrow,
+        qualifications: Default::default(),
+        projected_qualifications: Default::default(),
+        additional_input_qualifications: Default::default(),
+    };
+    let place_decl = StructuralPlaceDeclaration {
+        id: PlaceId::new(1).unwrap(),
+        kind: StructuralPlaceKind::Parameter { position: 0 },
+    };
+
+    let call_op = Operation::unsuspended(
+        OperationId::new(1).unwrap(),
+        OperationResult::Unit,
+        OperationKind::CallUnit {
+            callee: MachineId::new(2).unwrap(),
+            arguments: Default::default(),
+            erased_arguments: Default::default(),
+            erased_proof_arguments: Default::default(),
+            structural_arguments: vec![StructuralArgument::whole(
+                PlaceId::new(1).unwrap(),
+                StructuralAccess::MutableBorrow,
+            )]
+            .into(),
+            claim_transfers: Default::default(),
+            requirement_obligations: Default::default(),
+            crash_continuations: Default::default(),
+        },
+    );
+
+    let mut caller_contract = MachineContract::empty(ContractId::new(1).unwrap());
+    caller_contract.structural_parameters = vec![param_decl.clone()];
+    let mut caller_block = Block::plain(
+        BlockId::new(1).unwrap(),
+        Vec::new(),
+        Terminator::ReturnUnit {
+            edge: EdgeId::new(1).unwrap(),
+            cleanup_actions: Vec::new().into(),
+        },
+    );
+    caller_block.operations = vec![call_op.clone()].into();
+    let caller = TerminalMachine {
+        assembly_target_requirement: RegisterTargetApplicability::Any,
+        assembly_verbatim: false,
+        id: MachineId::new(1).unwrap(),
+        attachment: None,
+        ranked_scc: None,
+        structural_places: vec![place_decl].into(),
+        block_entry_claims: Default::default(),
+        call_formations: Default::default(),
+        loan_completions: Default::default(),
+        content_identity_reshuffles: Default::default(),
+        content_partition_compositions: Default::default(),
+        entry: BlockId::new(1).unwrap(),
+        blocks: vec![caller_block].into(),
+        contract: caller_contract,
+    };
+
+    let mut callee_contract = MachineContract::empty(ContractId::new(2).unwrap());
+    callee_contract.structural_parameters = vec![param_decl];
+    callee_contract.published_writes = Some(vec![(0, Vec::new())]);
+    let mut callee_block = Block::plain(
+        BlockId::new(1).unwrap(),
+        Vec::new(),
+        Terminator::ReturnUnit {
+            edge: EdgeId::new(1).unwrap(),
+            cleanup_actions: Vec::new().into(),
+        },
+    );
+    callee_block.operations = vec![
+        Operation::unsuspended(
+            OperationId::new(1).unwrap(),
+            OperationResult::Scalar(terminal_psi::ValueDeclaration {
+                id: ValueId::new(1).unwrap(),
+                scalar_type: u8_ty,
+                qualifications: Default::default(),
+            }),
+            OperationKind::IntegerConstant {
+                value: semantic_vocabulary::IntegerValue::Unsigned(3),
+            },
+        ),
+        Operation::unsuspended(
+            OperationId::new(2).unwrap(),
+            OperationResult::Unit,
+            OperationKind::StructuralScalarFieldStore {
+                destination: PlaceId::new(1).unwrap(),
+                path: vec![StructuralPathSegment::Case(case_id)],
+                field: field_id,
+                value: ValueId::new(1).unwrap(),
+                range_obligation: None,
+            },
+        ),
+    ]
+    .into();
+    let callee = TerminalMachine {
+        assembly_target_requirement: RegisterTargetApplicability::Any,
+        assembly_verbatim: false,
+        id: MachineId::new(2).unwrap(),
+        attachment: None,
+        ranked_scc: None,
+        structural_places: vec![place_decl].into(),
+        block_entry_claims: Default::default(),
+        call_formations: Default::default(),
+        loan_completions: Default::default(),
+        content_identity_reshuffles: Default::default(),
+        content_partition_compositions: Default::default(),
+        entry: BlockId::new(1).unwrap(),
+        blocks: vec![callee_block].into(),
+        contract: callee_contract,
+    };
+
+    module.machines.push(caller);
+    module.machines.push(callee);
+
+    let mut builder = WaveBodyBuilder::new(0);
+    let spans: Vec<_> = module
+        .machines
+        .iter()
+        .map(|m| builder.push_blocks(&m.blocks))
+        .collect();
+    let slab = builder.finish();
+    let mut cleared = module.clone();
+    for m in &mut cleared.machines {
+        m.blocks.clear();
+    }
+
+    let rows = crate::descriptor_results::terminal_borrowed_storage_graph_from(
+        &module,
+        [MachineId::new(1).unwrap(), MachineId::new(2).unwrap()],
+        &[],
+    )
+    .expect("borrowed storage graph");
+    let mut analysis_blk =
+        crate::descriptors::dataflow::DescriptorAnalysis::with_borrowed_storage_slots(
+            &module.types.structural_types,
+            crate::DescriptorRowView::from(rows.as_slice()),
+        );
+    let mut analysis_slb =
+        crate::descriptors::dataflow::DescriptorAnalysis::with_borrowed_storage_slots(
+            &cleared.types.structural_types,
+            crate::DescriptorRowView::from(rows.as_slice()),
+        );
+
+    let assert_regions_eq = |left: &Option<Vec<CallWriteRegion>>,
+                             right: &Option<Vec<CallWriteRegion>>| {
+        match (left, right) {
+            (None, None) => {}
+            (Some(l), Some(r)) => {
+                assert_eq!(l.len(), r.len());
+                for (a, b) in l.iter().zip(r) {
+                    assert_eq!(a.region.root, b.region.root);
+                    assert_eq!(a.written_storage_path(), b.written_storage_path());
+                    assert_eq!(a.shared_atomic, b.shared_atomic);
+                    assert_eq!(a.referent_path, b.referent_path);
+                }
+            }
+            _ => panic!("mismatched Option<Vec<CallWriteRegion>>"),
+        }
+    };
+
+    let expected =
+        precise_call_write_regions(&module, &module.machines[0], &call_op, &mut analysis_blk)
+            .expect("block precise call write regions");
+    let actual = precise_call_write_regions_slab(
+        &cleared,
+        &cleared.machines[0],
+        &call_op,
+        &slab,
+        &spans,
+        &mut analysis_slb,
+    )
+    .expect("slab precise call write regions");
+    assert_regions_eq(&expected, &actual);
+
+    // Bodyless callee parity (span.blocks_len == 0 matches callee.blocks.is_empty()).
+    let mut bodyless_module = module.clone();
+    bodyless_module.machines[1].blocks.clear();
+    let mut bodyless_builder = WaveBodyBuilder::new(0);
+    let bodyless_spans: Vec<_> = bodyless_module
+        .machines
+        .iter()
+        .map(|m| bodyless_builder.push_blocks(&m.blocks))
+        .collect();
+    let bodyless_slab = bodyless_builder.finish();
+    let mut bodyless_cleared = bodyless_module.clone();
+    bodyless_cleared.machines[0].blocks.clear();
+
+    let expected_bodyless = precise_call_write_regions(
+        &bodyless_module,
+        &bodyless_module.machines[0],
+        &call_op,
+        &mut analysis_blk,
+    )
+    .expect("bodyless block");
+    let actual_bodyless = precise_call_write_regions_slab(
+        &bodyless_cleared,
+        &bodyless_cleared.machines[0],
+        &call_op,
+        &bodyless_slab,
+        &bodyless_spans,
+        &mut analysis_slb,
+    )
+    .expect("bodyless slab");
+    assert_regions_eq(&expected_bodyless, &actual_bodyless);
+}

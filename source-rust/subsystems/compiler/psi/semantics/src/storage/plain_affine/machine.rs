@@ -60,6 +60,8 @@ pub struct MachineAffine<'s> {
     pub(super) nominal_calls: &'s [terminal_psi::generic_calls::NominalCallType],
     pub(super) module: &'s terminal_psi::TerminalModule,
     pub(super) machine: &'s TerminalMachine,
+    pub(super) body: BodyView<'s>,
+    pub(super) module_bodies: ModuleBodies<'s>,
     /// The bundle that builds this machine's closure, or `None` when the walk
     /// builds its own (`terminal_borrowed_storage_graph_from`).
     pub(super) analyses: Option<&'s crate::module_analyses::ModuleAnalyses<'s>>,
@@ -78,7 +80,7 @@ pub struct MachineAffine<'s> {
         &'s TypePermissions,
         &'s std::sync::OnceLock<Result<claims::SharedClaimCatalogue, Error>>,
     )>,
-    /// Used only without `shared`.
+    /// Used without `shared` or when slab-backed walks construct slab fences.
     pub(super) fences: Option<fences::CallFences<'s>>,
 }
 
@@ -119,9 +121,12 @@ impl<'s> MachineAffine<'s> {
         module: &'s terminal_psi::TerminalModule,
         identity: semantic_vocabulary::MachineId,
     ) -> Result<Self, Error> {
+        let machine = module_machine(module, identity)?;
         Ok(Self {
             module,
-            machine: module_machine(module, identity)?,
+            machine,
+            body: BodyView::Blocks(&machine.blocks),
+            module_bodies: ModuleBodies::Blocks,
             analyses: None,
             nominal_calls: &[],
             reference_history: None,
@@ -133,15 +138,47 @@ impl<'s> MachineAffine<'s> {
         })
     }
 
+    /// Slab-backed twin of [`Self::new`] reading all machine bodies from
+    /// `(slab, spans)` without accessing `TerminalMachine::blocks`.
+    pub fn new_slab(
+        module: &'s terminal_psi::TerminalModule,
+        identity: semantic_vocabulary::MachineId,
+        slab: &'s WaveBodySlab,
+        spans: &'s [MachineBodySpan],
+    ) -> Result<Self, Error> {
+        let slot = index(identity.get())?;
+        let machine = module_machine(module, identity)?;
+        let &span = spans.get(slot).ok_or(Error::malformed(
+            "a window's machine is outside its wave body slab",
+        ))?;
+        Ok(Self {
+            module,
+            machine,
+            body: BodyView::Slab { slab, span },
+            module_bodies: ModuleBodies::Slab { slab, spans },
+            analyses: None,
+            nominal_calls: &[],
+            reference_history: None,
+            wave: None,
+            graph: std::cell::OnceCell::new(),
+            type_index: MachineTypeIndex::Owned(std::cell::OnceCell::new()),
+            shared: None,
+            fences: Some(fences::CallFences::new_slab(module, slab, spans)),
+        })
+    }
+
     /// The walks of `identity` over the bundle's module (`ModuleAnalyses::affine`).
     pub(crate) fn from_analyses(
         analyses: &'s crate::module_analyses::ModuleAnalyses<'_>,
         identity: semantic_vocabulary::MachineId,
     ) -> Result<Self, Error> {
         let module = analyses.module();
+        let machine = module_machine(module, identity)?;
         Ok(Self {
             module,
-            machine: module_machine(module, identity)?,
+            machine,
+            body: BodyView::Blocks(&machine.blocks),
+            module_bodies: ModuleBodies::Blocks,
             analyses: Some(analyses),
             nominal_calls: analyses.nominal_calls,
             reference_history: None,
@@ -157,19 +194,70 @@ impl<'s> MachineAffine<'s> {
         })
     }
 
+    /// Slab-backed twin of [`Self::from_analyses`] reusing the bundle's
+    /// prebuilt type index, permissions, and claim catalogue while reading
+    /// bodies directly from `(slab, spans)`.
+    pub fn from_analyses_slab(
+        analyses: &'s crate::module_analyses::ModuleAnalyses<'_>,
+        identity: semantic_vocabulary::MachineId,
+        slab: &'s WaveBodySlab,
+        spans: &'s [MachineBodySpan],
+    ) -> Result<Self, Error> {
+        let module = analyses.module();
+        let slot = index(identity.get())?;
+        let machine = module_machine(module, identity)?;
+        let &span = spans.get(slot).ok_or(Error::malformed(
+            "a window's machine is outside its wave body slab",
+        ))?;
+        Ok(Self {
+            module,
+            machine,
+            body: BodyView::Slab { slab, span },
+            module_bodies: ModuleBodies::Slab { slab, spans },
+            analyses: Some(analyses),
+            nominal_calls: analyses.nominal_calls,
+            reference_history: None,
+            wave: None,
+            graph: std::cell::OnceCell::new(),
+            type_index: MachineTypeIndex::Borrowed(analyses.types()),
+            shared: Some((
+                &analyses.fences,
+                &analyses.type_permissions,
+                &analyses.claim_catalogue,
+            )),
+            fences: Some(fences::CallFences::new_slab(module, slab, spans)),
+        })
+    }
+
+    /// Rebinds this machine walk to read bodies directly from `(slab, spans)`.
+    pub fn with_body_slab(
+        mut self,
+        slab: &'s WaveBodySlab,
+        spans: &'s [MachineBodySpan],
+    ) -> Result<Self, Error> {
+        let slot = index(self.machine.id.get())?;
+        let &span = spans.get(slot).ok_or(Error::malformed(
+            "a window's machine is outside its wave body slab",
+        ))?;
+        self.body = BodyView::Slab { slab, span };
+        self.module_bodies = ModuleBodies::Slab { slab, spans };
+        self.fences = Some(fences::CallFences::new_slab(self.module, slab, spans));
+        Ok(self)
+    }
+
     pub(super) fn type_index(&self) -> &crate::descriptor_lifetimes::StructuralTypeIndex<'s> {
         self.type_index.get(&self.module.types.structural_types)
     }
 
-    /// The bundle's call fences, so every walk over the module shares one;
-    /// otherwise this walk's own.
+    /// The walk's slab-backed fences when present, else the bundle's shared
+    /// fences, else this standalone walk's own fences.
     pub(super) fn fences(&self) -> &fences::CallFences<'s> {
+        if let Some(fences) = self.fences.as_ref() {
+            return fences;
+        }
         match self.shared {
             Some((fences, _, _)) => fences,
-            None => self
-                .fences
-                .as_ref()
-                .expect("standalone MachineAffine initializes its own CallFences"),
+            None => unreachable!("standalone MachineAffine initializes its own CallFences"),
         }
     }
 
@@ -217,17 +305,33 @@ impl<'s> MachineAffine<'s> {
             if let Some(view) = self.wave.and_then(|wave| wave.view(self.machine.id)) {
                 return Ok(AffineRows::Wave(view));
             }
-            match self.analyses {
-                Some(analyses) => analyses.descriptor_closure(
-                    crate::descriptor_results::DescriptorSlotKind::BorrowedStorage,
-                    [self.machine.id],
-                ),
-                None => crate::descriptor_results::terminal_borrowed_storage_graph_from(
-                    self.module,
-                    [self.machine.id],
-                    &[],
-                )
-                .map(crate::module_analyses::DescriptorRows::Owned),
+            match self.module_bodies {
+                ModuleBodies::Slab { slab, spans } => {
+                    body_view::adapt_borrowed_storage_closure_slab(
+                        self.module,
+                        [self.machine.id],
+                        slab,
+                        spans,
+                        &[],
+                        crate::descriptor_results::GenericCallInputs {
+                            nominal: self.nominal_calls,
+                            scoped: None,
+                        },
+                    )
+                    .map(crate::module_analyses::DescriptorRows::Owned)
+                }
+                ModuleBodies::Blocks => match self.analyses {
+                    Some(analyses) => analyses.descriptor_closure(
+                        crate::descriptor_results::DescriptorSlotKind::BorrowedStorage,
+                        [self.machine.id],
+                    ),
+                    None => crate::descriptor_results::terminal_borrowed_storage_graph_from(
+                        self.module,
+                        [self.machine.id],
+                        &[],
+                    )
+                    .map(crate::module_analyses::DescriptorRows::Owned),
+                },
             }
             .map(AffineRows::Local)
         }) {
@@ -284,7 +388,12 @@ impl<'s> MachineAffine<'s> {
         )
         .map_err(|error| {
             if matches!(error, Error::Unconsumed { .. })
-                && let Some(moved) = transferred_input_at(self.module, self.machine, None)
+                && let Some(moved) = transferred_inputs::transferred_input_at_body(
+                    self.module,
+                    self.machine,
+                    self.body,
+                    None,
+                )
             {
                 return Error::Unavailable(moved);
             }
@@ -362,21 +471,14 @@ impl<'s> MachineAffine<'s> {
     /// walk with claims checks such a cleanup's transfers, so `verify` walks
     /// this machine with its claims.
     pub(super) fn has_owned_cleanup(&self) -> bool {
-        self.machine
-            .blocks
-            .iter()
-            .flat_map(|block| block.terminator.cleanup_rosters())
-            .any(|(_, actions)| {
-                actions
-                    .iter()
-                    .any(|action| matches!(action, TerminalAffineCleanupAction::InvokeOwned(_)))
-            })
+        self.body.has_owned_cleanup()
     }
 
     /// The receiving checker reconstructs both the exact backing and its schedule.
     pub fn verify(&self) -> Result<Plan, Error> {
         verify_schedule(
             self.machine,
+            self.body,
             self.analyze(
                 true,
                 None,
@@ -412,7 +514,7 @@ impl<'s> MachineAffine<'s> {
                     Ok(plain) if !plain.unavailable.is_empty() => {
                         let unavailable = plain.unavailable[0].clone();
                         return Ok((
-                            verify_schedule(self.machine, plain)?,
+                            verify_schedule(self.machine, self.body, plain)?,
                             Err(Error::Unavailable(unavailable)),
                         ));
                     }
@@ -442,7 +544,7 @@ impl<'s> MachineAffine<'s> {
                 ..Plan::default()
             };
         }
-        Ok((verify_schedule(self.machine, plan)?, claims))
+        Ok((verify_schedule(self.machine, self.body, plan)?, claims))
     }
 
     /// Emit logical claim rows from the same ownership walk that plans storage.
@@ -500,9 +602,22 @@ fn cleanup_actions_agree(
     }
 }
 
-pub(super) fn verify_schedule(machine: &TerminalMachine, plan: Plan) -> Result<Plan, Error> {
-    for block in &machine.blocks {
-        for (edge, actions) in block.terminator.cleanup_rosters() {
+pub(super) fn verify_schedule(
+    machine: &TerminalMachine,
+    body: BodyView<'_>,
+    plan: Plan,
+) -> Result<Plan, Error> {
+    for block_slot in 0..body.block_count() {
+        if let Some((_, term_row)) = body.slab_term_row(block_slot) {
+            let Some(zero_cleanup) = body_view::term_row_has_zero_cleanup(term_row) else {
+                return Err(Error::malformed("corrupt wave slab terminator tag"));
+            };
+            if plan.cleanup.is_empty() && zero_cleanup {
+                continue;
+            }
+        }
+        let term = body.term_ref_at(block_slot)?;
+        for (edge, actions) in term.cleanup_rosters() {
             let mut expected = plan
                 .cleanup
                 .binary_search_by_key(&edge, |(edge, _)| *edge)

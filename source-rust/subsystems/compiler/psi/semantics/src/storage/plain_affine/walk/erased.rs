@@ -36,8 +36,11 @@ fn observations(terms: &[ScalarTerm]) -> impl Iterator<Item = (PlaceId, &[Segmen
 
 pub(super) fn sources_into(
     machine: &TerminalMachine,
+    body: BodyView<'_>,
     tracked: &mut Vec<Option<bool>>,
 ) -> Result<(), Error> {
+    use super::body_view::op_tag_can_have_erased_arguments;
+    use terminal_psi::machines::body_slab::TermTag;
     tracked.clear();
     let mut add = |terms: &[ScalarTerm]| -> Result<(), Error> {
         if terms.is_empty() {
@@ -57,8 +60,17 @@ pub(super) fn sources_into(
         }
         Ok(())
     };
-    for block in &machine.blocks {
-        for operation in &block.operations {
+    for block_slot in 0..body.block_count() {
+        for op_index in 0..body.block_op_count(block_slot) {
+            if let Some((_, row)) = body.slab_op_row(block_slot, op_index) {
+                let Some(tag) = row.op_tag() else {
+                    return Err(Error::malformed("corrupt wave slab operation tag"));
+                };
+                if !op_tag_can_have_erased_arguments(tag) {
+                    continue;
+                }
+            }
+            let operation = body.op_ref_at(block_slot, op_index)?;
             if let Some(terms) = operation
                 .kind
                 .module_invocation()
@@ -73,7 +85,19 @@ pub(super) fn sources_into(
                 add(terms)?;
             }
         }
-        match &block.terminator {
+        if let Some((_, term_row)) = body.slab_term_row(block_slot) {
+            let Some(term_tag) = term_row.term_tag() else {
+                return Err(Error::malformed("corrupt wave slab terminator tag"));
+            };
+            if !matches!(
+                term_tag,
+                TermTag::InvokeNoNormal | TermTag::Jump | TermTag::Conditional
+            ) {
+                continue;
+            }
+        }
+        let term = body.term_ref_at(block_slot)?;
+        match &*term {
             terminal_psi::Terminator::InvokeNoNormal {
                 erased_arguments, ..
             }

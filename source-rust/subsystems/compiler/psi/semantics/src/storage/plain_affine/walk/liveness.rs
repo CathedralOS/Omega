@@ -214,6 +214,7 @@ impl BackingScratch {
 /// its authored name is dead invalidates a still-live reference.
 pub(super) fn populate_reference_backing_uses(
     machine: &TerminalMachine,
+    body: BodyView<'_>,
     graph: &crate::descriptor_results::DescriptorMachine,
     type_index: &crate::descriptor_lifetimes::StructuralTypeIndex<'_>,
     references: &mut crate::descriptor_results::DescriptorAnalysis<'_>,
@@ -235,15 +236,25 @@ pub(super) fn populate_reference_backing_uses(
         deferred_fallbacks,
         fallback_steps,
     } = scratch;
-    for block in &machine.blocks {
-        for (ordinal, operation) in block.operations.iter().enumerate() {
+    for block_slot in 0..body.block_count() {
+        let block_id = body.block_id_at(block_slot);
+        for ordinal in 0..body.block_op_count(block_slot) {
+            if let Some((_, row)) = body.slab_op_row(block_slot, ordinal) {
+                let Some(tag) = row.op_tag() else {
+                    return Err(Error::malformed("corrupt wave slab operation tag"));
+                };
+                if tag != terminal_psi::machines::body_slab::OpTag::EstablishAccessReference {
+                    continue;
+                }
+            }
+            let operation = body.op_ref_at(block_slot, ordinal)?;
             if let terminal_psi::OperationKind::EstablishAccessReference {
                 source,
                 resident: None,
             } = &operation.kind
             {
                 let position = (
-                    block.id,
+                    block_id,
                     u32::try_from(ordinal)
                         .map_err(|_| Error::malformed("access formation position overflows"))?,
                 );
@@ -824,8 +835,14 @@ impl LiveBits {
     }
 }
 
+enum LiveStoragePredecessors<'a> {
+    Blocks(crate::storage::arrival_storage::StoragePredecessors<'a>),
+    Body(super::body_view::BodyStoragePredecessors<'a>),
+}
+
 pub(super) fn populate_live_entries(
     machine: &TerminalMachine,
+    body: BodyView<'_>,
     types: &crate::descriptor_lifetimes::StructuralTypeIndex<'_>,
     reference_candidates: Option<&crate::reference_ends::Candidates>,
     reference_backing: &ReferenceBackingUses,
@@ -833,7 +850,7 @@ pub(super) fn populate_live_entries(
     summary: Option<&crate::module_analyses::MachineSummary>,
 ) -> Result<(), Error> {
     let place_count = machine.structural_places.len();
-    let block_count = machine.blocks.len();
+    let block_count = body.block_count();
     let summary = summary.filter(|_| place_count <= 64 && block_count <= 64);
     let tiled = summary.is_some();
     let words_per_block = place_count.div_ceil(64);
@@ -879,8 +896,9 @@ pub(super) fn populate_live_entries(
             Err(Error::malformed("live place is outside the machine"))
         }
     };
-    for block in &machine.blocks {
-        for parameter in &block.structural_parameters {
+    for block_slot in 0..block_count {
+        let block_id = body.block_id_at(block_slot);
+        for parameter in body.block_structural_parameters(block_slot) {
             if parameter.access == StructuralAccess::Owned
                 || types.is_descriptor(parameter.structural_type)
             {
@@ -889,7 +907,7 @@ pub(super) fn populate_live_entries(
             if let Ok(slot) = index(parameter.place.get())
                 && slot < place_count
             {
-                live.header_backing[slot] = Some((block.id, None));
+                live.header_backing[slot] = Some((block_id, None));
             }
         }
     }
@@ -899,23 +917,40 @@ pub(super) fn populate_live_entries(
     // A borrowed header observes its captured backing in any block that
     // uses it. Add those dependencies at each use, so preceding definitions
     // still stop the backward walk at their establishment points.
-    let mut predecessors = None;
+    let mut predecessors: Option<LiveStoragePredecessors<'_>> = None;
     let mut observe = |uses_slice: &mut [u64], place: PlaceId| -> Result<(), Error> {
         let slot = valid_slot(place)?;
         uses_slice[slot / 64] |= 1u64 << (slot % 64);
         if let Some((block, backing)) = header_backing[slot].as_mut() {
-            let roots = backing.get_or_insert_with(|| {
-                let incoming = predecessors.get_or_insert_with(|| {
-                    crate::storage::arrival_storage::StoragePredecessors::new(machine)
-                });
-                let names = incoming.storage_names(*block, place);
-                let mut roots: Vec<_> = names.captured_roots().collect();
-                if roots.len() > 1 && !roots.windows(2).all(|pair| pair[0] < pair[1]) {
-                    roots.sort_unstable();
-                    roots.dedup();
+            let roots = if let Some(cached) = backing.as_ref() {
+                cached
+            } else {
+                if predecessors.is_none() {
+                    predecessors = Some(match body {
+                        BodyView::Blocks(_) => LiveStoragePredecessors::Blocks(
+                            crate::storage::arrival_storage::StoragePredecessors::new(machine),
+                        ),
+                        BodyView::Slab { .. } => LiveStoragePredecessors::Body(
+                            super::body_view::BodyStoragePredecessors::new(machine, body)?,
+                        ),
+                    });
                 }
-                roots
-            });
+                let computed = match predecessors.as_ref().expect("initialized above") {
+                    LiveStoragePredecessors::Blocks(incoming) => {
+                        let names = incoming.storage_names(*block, place);
+                        let mut roots: Vec<_> = names.captured_roots().collect();
+                        if roots.len() > 1 && !roots.windows(2).all(|pair| pair[0] < pair[1]) {
+                            roots.sort_unstable();
+                            roots.dedup();
+                        }
+                        roots
+                    }
+                    LiveStoragePredecessors::Body(incoming) => {
+                        incoming.captured_roots(*block, place)?
+                    }
+                };
+                backing.insert(computed)
+            };
             for &root in roots.iter() {
                 let root_slot = valid_slot(root)?;
                 uses_slice[root_slot / 64] |= 1u64 << (root_slot % 64);
@@ -926,8 +961,9 @@ pub(super) fn populate_live_entries(
 
     // First pass: validate block indices, count successor degrees & predecessor degrees,
     // and populate per-block `uses_words` / `defs_words`.
-    for (block_slot, block) in machine.blocks.iter().enumerate().rev() {
-        let block_index = index(block.id.get())?;
+    for block_slot in (0..block_count).rev() {
+        let block_id = body.block_id_at(block_slot);
+        let block_index = index(block_id.get())?;
         if block_index >= block_count {
             return Err(Error::malformed("block is outside the machine"));
         }
@@ -940,11 +976,22 @@ pub(super) fn populate_live_entries(
         }
 
         let mut succ_degree = 0u32;
-        for target in block.terminator.successor_target_iter() {
-            let target_slot = index(target.get())?;
-            if target_slot >= block_count {
-                return Err(Error::malformed("edge target is outside the machine"));
+        let mut target_outcome = Ok(());
+        body.visit_successor_targets_at(block_slot, |target| {
+            if target_outcome.is_err() {
+                return;
             }
+            let target_slot = match index(target.get()) {
+                Ok(slot) if slot < block_count => slot,
+                Ok(_) => {
+                    target_outcome = Err(Error::malformed("edge target is outside the machine"));
+                    return;
+                }
+                Err(error) => {
+                    target_outcome = Err(error);
+                    return;
+                }
+            };
             if tiled {
                 // Until the fixed point is complete the output buffer holds
                 // predecessor masks. Duplicate edges coalesce by construction.
@@ -955,7 +1002,8 @@ pub(super) fn populate_live_entries(
                 succ_degree += 1;
                 live.pred_offsets[target_slot + 1] += 1;
             }
-        }
+        })?;
+        target_outcome?;
         if !tiled {
             live.succ_offsets[block_index + 1] = succ_degree;
         }
@@ -965,21 +1013,17 @@ pub(super) fn populate_live_entries(
         let block_uses = &mut uses_words[word_start..word_end];
         let block_defs = &mut defs_words[word_start..word_end];
         let mut outcome = Ok(());
-        block
-            .terminator
-            .visit_execution_storage_uses_with_arguments(
-                |_| true,
-                |projection| {
-                    if outcome.is_ok() {
-                        outcome = observe(block_uses, projection.root);
-                    }
-                },
-            );
+        body.visit_terminator_storage_roots_at(block_slot, |root| {
+            if outcome.is_ok() {
+                outcome = observe(block_uses, root);
+            }
+        })?;
         outcome?;
-        let end = u32::try_from(block.operations.len())
+        let op_count = body.block_op_count(block_slot);
+        let end = u32::try_from(op_count)
             .map_err(|_| Error::malformed("reference observation position overflows"))?;
         if !reference_backing.is_empty() {
-            for &root in reference_backing.get((block.id, end)) {
+            for &root in reference_backing.get((block_id, end)) {
                 observe(block_uses, root)?;
             }
         }
@@ -989,46 +1033,37 @@ pub(super) fn populate_live_entries(
             row.block_masks_valid() && row.scalar_blocks & (1 << block_slot) != 0
         }) && reference_backing.is_empty()
             && reference_candidates.is_none();
-        let operations = if skip {
-            &[][..]
-        } else {
-            block.operations.as_slice()
-        };
-        for (position, operation) in operations.iter().enumerate().rev() {
-            if let Some(result) = operation.result.as_structural() {
+        let visited_ops = if skip { 0 } else { op_count };
+        for position in (0..visited_ops).rev() {
+            if let Some(result) = body.op_structural_result_at(block_slot, position) {
                 let slot = valid_slot(result.place)?;
                 let mask = 1u64 << (slot % 64);
                 block_uses[slot / 64] &= !mask;
                 block_defs[slot / 64] |= mask;
             }
             let mut outcome = Ok(());
-            operation.kind.visit_storage_uses_with_arguments(
-                |_| true,
-                |storage, _| {
-                    if outcome.is_ok()
-                        && let Some(used) = crate::storage::storage_use_root(storage)
-                    {
-                        outcome = observe(block_uses, used);
-                    }
-                },
-            );
+            body.visit_op_storage_roots_at(block_slot, position, |used| {
+                if outcome.is_ok() {
+                    outcome = observe(block_uses, used);
+                }
+            })?;
             outcome?;
             let position = u32::try_from(position)
                 .map_err(|_| Error::malformed("reference end position overflows"))?;
             if !reference_backing.is_empty() {
-                for &root in reference_backing.get((block.id, position)) {
+                for &root in reference_backing.get((block_id, position)) {
                     observe(block_uses, root)?;
                 }
             }
             for candidate in reference_candidates
-                .and_then(|candidates| candidates.get(&(block.id, position)))
+                .and_then(|candidates| candidates.get(&(block_id, position)))
                 .into_iter()
                 .flatten()
             {
                 observe(block_uses, candidate.argument.place)?;
             }
         }
-        for parameter in &block.structural_parameters {
+        for parameter in body.block_structural_parameters(block_slot) {
             if parameter.access != StructuralAccess::Owned {
                 observe(block_uses, parameter.place)?;
             }
@@ -1057,16 +1092,27 @@ pub(super) fn populate_live_entries(
     live.pred_write_cursors.clear();
     live.pred_write_cursors
         .extend_from_slice(&live.pred_offsets[..block_count]);
-    for block in &machine.blocks {
-        let block_index = index(block.id.get())?;
+    for block_slot in 0..block_count {
+        let block_index = index(body.block_id_at(block_slot).get())?;
         let succ_start = live.succ_offsets[block_index] as usize;
-        for (offset, target) in block.terminator.successor_target_iter().enumerate() {
-            let target_slot = index(target.get())?;
-            live.succ_targets[succ_start + offset] = target_slot as u32;
-            let pred_cursor = live.pred_write_cursors[target_slot] as usize;
-            live.pred_sources[pred_cursor] = block_index as u32;
-            live.pred_write_cursors[target_slot] = (pred_cursor + 1) as u32;
-        }
+        let mut offset = 0usize;
+        let mut outcome = Ok(());
+        body.visit_successor_targets_at(block_slot, |target| {
+            if outcome.is_err() {
+                return;
+            }
+            match index(target.get()) {
+                Ok(target_slot) => {
+                    live.succ_targets[succ_start + offset] = target_slot as u32;
+                    let pred_cursor = live.pred_write_cursors[target_slot] as usize;
+                    live.pred_sources[pred_cursor] = block_index as u32;
+                    live.pred_write_cursors[target_slot] = (pred_cursor + 1) as u32;
+                    offset += 1;
+                }
+                Err(error) => outcome = Err(error),
+            }
+        })?;
+        outcome?;
     }
 
     if words_per_block == 0 {
@@ -1160,6 +1206,7 @@ pub(super) fn live_entries(
     let mut live = LiveBits::default();
     populate_live_entries(
         machine,
+        BodyView::Blocks(&machine.blocks),
         types,
         reference_candidates,
         reference_backing,
@@ -1208,23 +1255,42 @@ pub fn borrowed_address_liveness(
     machine: &TerminalMachine,
     types: &[StructuralTypeDeclaration],
 ) -> Result<BorrowedAddressLiveness, Error> {
-    let has_borrowed_block_parameter = machine.blocks.iter().any(|block| {
-        block
-            .structural_parameters
+    borrowed_address_liveness_body(machine, BodyView::Blocks(&machine.blocks), types)
+}
+
+/// Slab-backed twin of [`borrowed_address_liveness`] reading directly from `(slab, span)`.
+pub fn borrowed_address_liveness_slab(
+    machine: &TerminalMachine,
+    types: &[StructuralTypeDeclaration],
+    slab: &WaveBodySlab,
+    span: MachineBodySpan,
+) -> Result<BorrowedAddressLiveness, Error> {
+    borrowed_address_liveness_body(machine, BodyView::Slab { slab, span }, types)
+}
+
+fn borrowed_address_liveness_body(
+    machine: &TerminalMachine,
+    body: BodyView<'_>,
+    types: &[StructuralTypeDeclaration],
+) -> Result<BorrowedAddressLiveness, Error> {
+    let block_count = body.block_count();
+    let has_borrowed_block_parameter = (0..block_count).any(|block_slot| {
+        body.block_structural_parameters(block_slot)
             .iter()
             .any(|parameter| parameter.access != StructuralAccess::Owned)
     });
     if !has_borrowed_block_parameter {
         return Ok(BorrowedAddressLiveness {
             headers: IdSet::new(),
-            blocks: (0..machine.blocks.len()).map(|_| None).collect(),
+            blocks: (0..block_count).map(|_| None).collect(),
         });
     }
     let type_index = crate::descriptor_lifetimes::StructuralTypeIndex::new(types);
     let mut headers = IdSet::new();
     let mut header_places = Vec::new();
-    for block in &machine.blocks {
-        for parameter in &block.structural_parameters {
+    for block_slot in 0..block_count {
+        let block_id = body.block_id_at(block_slot);
+        for parameter in body.block_structural_parameters(block_slot) {
             if parameter.access == StructuralAccess::Owned {
                 continue;
             }
@@ -1237,7 +1303,7 @@ pub fn borrowed_address_liveness(
             if place.id != parameter.place
                 || !matches!(place.kind,
                 semantic_vocabulary::StructuralPlaceKind::BlockParameter { block: owner, position }
-                if owner == block.id && position == parameter.position)
+                if owner == block_id && position == parameter.position)
             {
                 return Err(Error::malformed(
                     "borrowed address header has another block owner",
@@ -1262,7 +1328,7 @@ pub fn borrowed_address_liveness(
     }
     let mut result = BorrowedAddressLiveness {
         headers,
-        blocks: (0..machine.blocks.len()).map(|_| None).collect(),
+        blocks: (0..block_count).map(|_| None).collect(),
     };
     if header_places.is_empty() {
         return Ok(result);
@@ -1270,9 +1336,11 @@ pub fn borrowed_address_liveness(
     let mut arena_lease = crate::machine_arena::MachineSemanticArena::acquire(&PLAIN_AFFINE_POOL);
     let PlainAffineArena { live, backing, .. } = &mut *arena_lease;
     backing.clear();
-    populate_live_entries(machine, &type_index, None, backing, live, None)?;
-    for block in &machine.blocks {
-        let end = u32::try_from(block.operations.len())
+    populate_live_entries(machine, body, &type_index, None, backing, live, None)?;
+    for block_slot in 0..block_count {
+        let block_id = body.block_id_at(block_slot);
+        let op_count = body.block_op_count(block_slot);
+        let end = u32::try_from(op_count)
             .map_err(|_| Error::malformed("reference observation position overflows"))?;
         let mut last_uses = Vec::new();
         let mut retain = |place, at| {
@@ -1280,46 +1348,44 @@ pub fn borrowed_address_liveness(
                 last_uses.push((place, at));
             }
         };
-        for target in block.terminator.successor_target_iter() {
-            let target_slot = index(target.get())?;
-            if target_slot >= live.block_count() {
-                return Err(Error::malformed("edge target is outside the machine"));
+        let mut target_outcome = Ok(());
+        body.visit_successor_targets_at(block_slot, |target| {
+            if target_outcome.is_err() {
+                return;
             }
-            for &place in &header_places {
-                if live.contains(target_slot, place) {
-                    retain(place, end);
+            match index(target.get()) {
+                Ok(target_slot) if target_slot < live.block_count() => {
+                    for &place in &header_places {
+                        if live.contains(target_slot, place) {
+                            retain(place, end);
+                        }
+                    }
                 }
+                Ok(_) => {
+                    target_outcome = Err(Error::malformed("edge target is outside the machine"));
+                }
+                Err(error) => target_outcome = Err(error),
             }
-        }
-        block
-            .terminator
-            .visit_execution_storage_uses_with_arguments(
-                |_| true,
-                |projection| {
-                    retain(projection.root, end);
-                },
-            );
-        for (position, operation) in block.operations.iter().enumerate() {
+        })?;
+        target_outcome?;
+        body.visit_terminator_storage_roots_at(block_slot, |root| {
+            retain(root, end);
+        })?;
+        for position in 0..op_count {
             // A block parameter cannot be defined again by an operation.
-            if operation
-                .result
-                .as_structural()
+            if body
+                .op_structural_result_at(block_slot, position)
                 .is_some_and(|result_place| result.headers.contains(result_place.place))
             {
                 return Err(Error::malformed(
                     "borrowed address header is redefined inside its block",
                 ));
             }
-            let position = u32::try_from(position)
+            let position_u32 = u32::try_from(position)
                 .map_err(|_| Error::malformed("reference observation position overflows"))?;
-            operation.kind.visit_storage_uses_with_arguments(
-                |_| true,
-                |storage, _| {
-                    if let Some(place) = crate::storage::storage_use_root(storage) {
-                        retain(place, position);
-                    }
-                },
-            );
+            body.visit_op_storage_roots_at(block_slot, position, |place| {
+                retain(place, position_u32);
+            })?;
         }
         if last_uses.len() > 1 && !last_uses.windows(2).all(|pair| pair[0].0 < pair[1].0) {
             last_uses
@@ -1328,7 +1394,7 @@ pub fn borrowed_address_liveness(
         }
         let row = result
             .blocks
-            .get_mut(index(block.id.get())?)
+            .get_mut(index(block_id.get())?)
             .ok_or(Error::malformed("block is outside the machine"))?;
         if row.is_some() {
             return Err(Error::malformed("borrowed address block is repeated"));
