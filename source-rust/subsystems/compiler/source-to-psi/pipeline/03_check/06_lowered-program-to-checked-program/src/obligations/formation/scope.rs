@@ -15,7 +15,7 @@ use terminal_check_tables::{Checked, Construct, Refusal, RefusalReason};
 use terminal_psi::{StructuralAccess, TerminalModule, ValueDeclaration};
 use terminal_semantics::substitution::clauses::{ClauseBindings, substitute_clause};
 
-use super::checking::{owes, roots};
+use super::checking::{owes, roots as parameter_roots};
 
 #[derive(Clone, Copy)]
 pub(super) struct Root {
@@ -274,6 +274,28 @@ impl Facts {
         }
     }
 
+    /// Drop every fact and keep the allocations. The exhaustive pattern makes
+    /// a new field choose how it resets.
+    fn clear(&mut self) {
+        let Self {
+            values,
+            value_types,
+            premises,
+            equations,
+            pending,
+            proved_goals: ProvedGoals { entries, slots },
+            proved_log,
+        } = self;
+        values.clear();
+        value_types.clear();
+        premises.clear();
+        equations.clear();
+        *pending = None;
+        entries.clear();
+        *slots = None;
+        proved_log.clear();
+    }
+
     fn restore(&mut self, checkpoint: ClauseCheckpoint) {
         self.values.truncate(checkpoint.values);
         self.value_types.truncate(checkpoint.values);
@@ -311,6 +333,15 @@ impl From<&'static str> for BindingError {
     }
 }
 
+/// Allocations one worker task hands from each contract's scope to the next.
+/// Only capacity carries over: a scope empties all three before it starts.
+#[derive(Default)]
+pub(super) struct FormationScopeScratch {
+    roots: Vec<Root>,
+    subject_prefix: Vec<Segment>,
+    facts: Facts,
+}
+
 pub(super) struct Scope<'a, 'activity> {
     pub(super) module: &'a TerminalModule,
     pub(super) type_index: &'a terminal_semantics::descriptor_lifetimes::StructuralTypeIndex<'a>,
@@ -336,7 +367,38 @@ impl<'a, 'activity> Scope<'a, 'activity> {
         result: &terminal_psi::TerminalMachineResult,
         activity: &'activity mut crate::ProofSearchActivity,
     ) -> Self {
-        let mut roots = roots(structural_parameters);
+        Self::for_signature_reusing(
+            FormationScopeScratch::default(),
+            module,
+            type_index,
+            diagnostic,
+            inputs,
+            structural_parameters,
+            result,
+            activity,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn for_signature_reusing(
+        scratch: FormationScopeScratch,
+        module: &'a TerminalModule,
+        type_index: &'a terminal_semantics::descriptor_lifetimes::StructuralTypeIndex<'a>,
+        diagnostic: MachineId,
+        inputs: &'a [ValueDeclaration],
+        structural_parameters: &[terminal_psi::StructuralParameterDeclaration],
+        result: &terminal_psi::TerminalMachineResult,
+        activity: &'activity mut crate::ProofSearchActivity,
+    ) -> Self {
+        let FormationScopeScratch {
+            mut roots,
+            mut subject_prefix,
+            mut facts,
+        } = scratch;
+        subject_prefix.clear();
+        facts.clear();
+        roots.clear();
+        roots.extend(parameter_roots(structural_parameters));
         if let Some(result) = result.structural() {
             roots.push(Root {
                 place: result.place,
@@ -354,11 +416,19 @@ impl<'a, 'activity> Scope<'a, 'activity> {
             result: result.scalar(),
             roots,
             subject_root: None,
-            subject_prefix: Vec::new(),
+            subject_prefix,
             completion: false,
             connective_premises: true,
-            facts: Facts::default(),
+            facts,
             activity,
+        }
+    }
+
+    pub(super) fn into_scratch(self) -> FormationScopeScratch {
+        FormationScopeScratch {
+            roots: self.roots,
+            subject_prefix: self.subject_prefix,
+            facts: self.facts,
         }
     }
 
