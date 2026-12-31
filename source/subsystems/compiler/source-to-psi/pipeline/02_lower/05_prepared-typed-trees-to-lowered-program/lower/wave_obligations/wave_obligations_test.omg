@@ -1476,3 +1476,139 @@ public machine test_mutable_scalar_local_equated_across_branch_and_join_edge_twi
         outcome
     }
 }
+
+// Verifies that `OP_CONST_BYTES` interns a root place and emits an exact
+// `SCALAR_KIND_VIEW_EXTENT(place) == inst.arg_b` semantics fact (`S3-STR-LIT-LEN`),
+// with positive (`"TEMP"` length 4, `""` length 0) and fail-closed negative checks
+// (does not claim wrong length 5 or 3).
+public machine test_const_bytes_view_extent_fact_and_twins()
+    satisfies WaveObligationsTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |lowered_program|::lowered_program_create() {
+        |lowered_program|::LoweredProgramCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |lowered_program|::LoweredProgramCreateOutcome::Ok { program as prog_init } -> {
+            mutable program: |lowered_program|::LoweredProgram = move prog_init;
+            |lowered_program|::init_lowered_program(@mutable program);
+
+            let inst_temp: u32 = |lowered_program|::append_inst(
+                @mutable program,
+                1u32,
+                |lowered_program|::OP_CONST_BYTES,
+                |typed_side|::TYPE_U64,
+                0u32,
+                4u32,
+                0u64
+            );
+            let inst_empty: u32 = |lowered_program|::append_inst(
+                @mutable program,
+                1u32,
+                |lowered_program|::OP_CONST_BYTES,
+                |typed_side|::TYPE_U64,
+                4u32,
+                0u32,
+                0u64
+            );
+            assert_true(|dynamic_buffer|::push_in_place::<|lowered_program|::LoweredBlock>(
+                @mutable program.blocks,
+                |lowered_program|::LoweredBlock {
+                    inst_start: 0u32,
+                    inst_count: 2u32,
+                    terminator_kind: |lowered_program|::TERM_RETURN,
+                    ..
+                }
+            ));
+            program.block_count = 1u32;
+            assert_true(|dynamic_buffer|::push_in_place::<|lowered_program|::LoweredMachine>(
+                @mutable program.machines,
+                |lowered_program|::LoweredMachine {
+                    local_start: 0u32,
+                    local_count: 0u32,
+                    param_count: 0u32,
+                    entry_block: 1u32,
+                    block_start: 0u32,
+                    block_count: 1u32,
+                    return_type: |typed_side|::TYPE_UNIT,
+                    ..
+                }
+            ));
+            program.machine_count = 1u32;
+
+            let res: |wave_builder|::WaveBuildOutcome = |wave_builder|::build_wave_tables(@mutable program, 0u64, 1u64);
+            assert_true(res.ok && res.machines_built == 1u32);
+
+            let rows: @[|lp_val|::KnowledgeRow] = |dynamic_buffer|::as_slice::<|lp_val|::KnowledgeRow>(@program.wave_tables.knowledge.rows);
+            // Positive twin 1: `"TEMP"` (arg_b == 4) emits `VIEW_EXTENT(place) == 4`.
+            assert_true(has_const_bytes_extent_eq(@program.wave_tables.body_props, rows, inst_temp as u64, 4u64, 0u64));
+            // Negative twins 1 & 2: `"TEMP"` does NOT emit wrong lengths 5 or 3.
+            assert_true(!has_const_bytes_extent_eq(@program.wave_tables.body_props, rows, inst_temp as u64, 5u64, 0u64));
+            assert_true(!has_const_bytes_extent_eq(@program.wave_tables.body_props, rows, inst_temp as u64, 3u64, 0u64));
+            // Positive twin 2: `""` (arg_b == 0) emits `VIEW_EXTENT(place) == 0`.
+            assert_true(has_const_bytes_extent_eq(@program.wave_tables.body_props, rows, inst_empty as u64, 0u64, 0u64));
+            // Negative twin 3: `""` does NOT emit length 1.
+            assert_true(!has_const_bytes_extent_eq(@program.wave_tables.body_props, rows, inst_empty as u64, 1u64, 0u64));
+
+            |lowered_program|::lowered_program_release(move program);
+        }
+    };
+
+    machine is_view_extent_and_lit(
+        arena: @|sa|::SymbolicPropArena,
+        extent_term: u32,
+        lit_term: u32,
+        expected_len: u64
+    ) -> bool8
+        reaches none
+    {
+        let elk: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, extent_term);
+        let llk: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, lit_term);
+        let ok: bool8 = match elk.found && elk.node.kind == |st|::SCALAR_KIND_VIEW_EXTENT && llk.found && llk.node.kind == |st|::SCALAR_KIND_INTEGER {
+            false -> false,
+            true -> (llk.node.b as u64) == expected_len && (llk.node.flags & 1u16) == 0u16
+        };
+        ok
+    }
+
+    machine has_const_bytes_extent_eq(
+        arena: @|sa|::SymbolicPropArena,
+        rows: @[|lp_val|::KnowledgeRow],
+        op_id: u64,
+        expected_len: u64,
+        cursor: u64
+    ) -> bool8
+        requires cursor <= rows.length
+        reaches none
+        terminates by rows.length - cursor
+    {
+        let outcome: bool8 = match cursor == rows.length {
+            true -> false,
+            false -> {
+                let row: |lp_val|::KnowledgeRow = rows[cursor];
+                let hit: bool8 = match row.available_from.kind == |lp_obl|::PT_AFTER_OPERATION && row.available_from.primary_id == op_id {
+                    false -> false,
+                    true -> {
+                        let plk: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, row.proposition);
+                        match plk.found && plk.node.kind == |sa|::PROP_NODE_EQUAL {
+                            false -> false,
+                            true ->
+                                is_view_extent_and_lit(arena, plk.node.a, plk.node.b, expected_len) || is_view_extent_and_lit(
+                                    arena,
+                                    plk.node.b,
+                                    plk.node.a,
+                                    expected_len
+                                )
+                        }
+                    }
+                };
+                match hit {
+                    true -> true,
+                    false -> has_const_bytes_extent_eq(arena, rows, op_id, expected_len, cursor + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+}
