@@ -3,22 +3,15 @@
 
 use super::*;
 
-pub(super) fn has_poolable_aggregate_candidates(operations: FunctionOperations<'_>) -> bool {
-    operations.iter().any(|operation| {
-        matches!(
-            operation,
-            Operation::EstablishScalarArray { .. }
-                | Operation::EstablishRecord { .. }
-                | Operation::EstablishStructuralArray { .. }
-        )
-    })
-}
-
-pub(super) fn scalar_constant_definitions(
-    operations: FunctionOperations<'_>,
-) -> Option<DenseIdMap<ValueId, &Operation>> {
-    let mut definitions = DenseIdMap::new();
-    for operation in operations.iter() {
+fn scalar_constant_definitions<'a>(
+    operations: FunctionOperations<'a>,
+) -> Option<EpochValueMap<&'a Operation>> {
+    let mut definitions = EpochValueMap::new();
+    let mut duplicate = false;
+    operations.for_each_op(|operation| {
+        if duplicate {
+            return;
+        }
         let value = match operation {
             Operation::IntegerConstant {
                 observed: None,
@@ -127,13 +120,13 @@ pub(super) fn scalar_constant_definitions(
             | Operation::InvokeNoNormal { .. }
             | Operation::ExternalCompletion { .. }
             | Operation::Crash { .. }
-            | Operation::PrivilegeExit { .. } => continue,
+            | Operation::PrivilegeExit { .. } => return,
         };
-        if definitions.insert(value, operation).is_some() {
-            return None;
+        if definitions.insert(value.get(), operation).is_some() {
+            duplicate = true;
         }
-    }
-    Some(definitions)
+    });
+    (!duplicate).then_some(definitions)
 }
 
 pub(super) fn analyze_shared_borrow_escapes<
@@ -150,18 +143,24 @@ pub(super) fn analyze_shared_borrow_escapes<
             returned_borrow_escapes: DenseIdSet::new(),
         };
     }
-    let mut machine_to_index: DenseIdMap<MachineId, u32> = DenseIdMap::new();
+    let mut machine_to_index: arena::DirectProbeTable<FastId, u32> =
+        arena::DirectProbeTable::with_capacity(function_count);
     for (function_index, &(_, ops)) in sources.iter().enumerate() {
-        machine_to_index.insert(ops.machine(), function_index as u32);
+        machine_to_index.insert(FastId(ops.machine().get()), function_index as u32);
     }
-    // Scan all functions to seed directly-escaping machines and extract compact
-    // inter-procedural call edges (in parallel when multiple workers are available).
-    let scan_function = |ops: FunctionOperations<'_>| {
-        let mut directly_escapes = false;
-        let mut forward: Vec<MachineId> = Vec::new();
-        let mut reverse: Vec<u32> = Vec::new();
-        for operation in ops.iter() {
-            match operation {
+    // Scan each worker chunk into flat chunk-local buffers (zero per-function
+    // Vec heap allocations across thousands of functions).
+    let scan_range = |range: std::ops::Range<usize>| {
+        let slice = &sources[range];
+        let mut direct_escape_machines: Vec<MachineId> = Vec::new();
+        let mut forward_counts: Vec<u32> = Vec::with_capacity(slice.len());
+        let mut forward_targets: Vec<MachineId> = Vec::new();
+        let mut reverse_edges: Vec<(u32, MachineId)> = Vec::new();
+        for &(_, ops) in slice {
+            let machine = ops.machine();
+            let mut directly_escapes = false;
+            let forward_start = forward_targets.len();
+            ops.for_each_op(|operation| match operation {
                 Operation::ObserveStorageLocation { .. }
                 | Operation::UpgradeMutability { .. }
                 | Operation::BoundaryCall { .. }
@@ -170,9 +169,9 @@ pub(super) fn analyze_shared_borrow_escapes<
                 }
                 Operation::CallStructural { callee, .. } => match callee {
                     target_vocabulary::AbstractCallTarget::Machine(target) => {
-                        forward.push(*target);
-                        if let Some(&callee_index) = machine_to_index.get(target) {
-                            reverse.push(callee_index);
+                        forward_targets.push(*target);
+                        if let Some(callee_index) = machine_to_index.get(FastId(target.get())) {
+                            reverse_edges.push((callee_index, machine));
                         }
                     }
                     _ => {
@@ -180,8 +179,8 @@ pub(super) fn analyze_shared_borrow_escapes<
                     }
                 },
                 Operation::InvokeNoNormal { callee, .. } => {
-                    if let Some(&callee_index) = machine_to_index.get(callee) {
-                        reverse.push(callee_index);
+                    if let Some(callee_index) = machine_to_index.get(FastId(callee.get())) {
+                        reverse_edges.push((callee_index, machine));
                     }
                 }
                 Operation::EstablishActivationClaim { .. }
@@ -281,36 +280,43 @@ pub(super) fn analyze_shared_borrow_escapes<
                 | Operation::EliminateEmpty { .. }
                 | Operation::Crash { .. }
                 | Operation::PrivilegeExit { .. } => {}
+            });
+            forward_counts.push((forward_targets.len() - forward_start) as u32);
+            if directly_escapes {
+                direct_escape_machines.push(machine);
             }
         }
-        (directly_escapes, forward, reverse)
+        (
+            direct_escape_machines,
+            forward_counts,
+            forward_targets,
+            reverse_edges,
+        )
     };
     let scanned = optimization_core::function_ranges::ordered::<Workers, _, _>(
         ranges.iter().cloned(),
-        |range| {
-            sources[range]
-                .iter()
-                .map(|&(_, ops)| scan_function(ops))
-                .collect::<Vec<_>>()
-        },
+        scan_range,
     );
+    let total_forward: usize = scanned.iter().map(|part| part.2.len()).sum();
+    let total_reverse: usize = scanned.iter().map(|part| part.3.len()).sum();
     let mut escape_worklist: Vec<MachineId> = Vec::new();
-    let mut reverse_edges: Vec<(u32, MachineId)> = Vec::new();
+    let mut reverse_edges: Vec<(u32, MachineId)> = Vec::with_capacity(total_reverse);
     let mut forward_offsets: Vec<u32> = Vec::with_capacity(function_count + 1);
-    let mut forward_targets: Vec<MachineId> = Vec::new();
+    let mut forward_targets: Vec<MachineId> = Vec::with_capacity(total_forward);
     forward_offsets.push(0u32);
-    for (&(_, ops), (directly_escapes, forward, reverse)) in
-        sources.iter().zip(scanned.into_iter().flatten())
-    {
-        let machine = ops.machine();
-        forward_targets.extend(forward);
-        forward_offsets.push(forward_targets.len() as u32);
-        for callee_index in reverse {
-            reverse_edges.push((callee_index, machine));
+    let mut running_forward = 0u32;
+    for (direct_escapes, counts, targets, rev) in scanned {
+        for machine in direct_escapes {
+            if escaping_machines.insert(machine) {
+                escape_worklist.push(machine);
+            }
         }
-        if directly_escapes && escaping_machines.insert(machine) {
-            escape_worklist.push(machine);
+        for count in counts {
+            running_forward += count;
+            forward_offsets.push(running_forward);
         }
+        forward_targets.extend(targets);
+        reverse_edges.extend(rev);
     }
     assert_eq!(
         forward_offsets.len(),
@@ -347,7 +353,7 @@ pub(super) fn analyze_shared_borrow_escapes<
         rev_counts[callee_slot] = (slot + 1) as u32;
     }
     while let Some(machine) = escape_worklist.pop() {
-        let Some(&callee_u32) = machine_to_index.get(&machine) else {
+        let Some(callee_u32) = machine_to_index.get(FastId(machine.get())) else {
             continue;
         };
         let callee_index = callee_u32 as usize;
@@ -374,7 +380,7 @@ pub(super) fn analyze_shared_borrow_escapes<
         let end = forward_offsets[caller_index + 1] as usize;
         for &target in &forward_targets[start..end] {
             if returned_borrow_escapes.insert(target)
-                && let Some(&target_index) = machine_to_index.get(&target)
+                && let Some(target_index) = machine_to_index.get(FastId(target.get()))
             {
                 forward_worklist.push(target_index);
             }
@@ -417,41 +423,146 @@ fn checked_align_up_u32(offset: u32, alignment: u32) -> Option<u32> {
     offset.checked_add(mask).map(|aligned| aligned & !mask)
 }
 
-pub(super) fn constant_aggregate_literals(
+pub(super) fn collect_constant_aggregate_literals(
     plan: &AbstractOperationPlan,
     function: &AbstractFunction,
     operations: FunctionOperations<'_>,
     layouts: Option<&StructuralLayouts<'_>>,
-    constants: Option<&DenseIdMap<ValueId, &Operation>>,
     escape_facts: &SharedBorrowEscapeFacts,
-) -> DenseIdMap<OperationId, NativeByteLiteral> {
-    let mut literals = DenseIdMap::new();
-    let (Some(layouts), Some(constants)) = (layouts, constants) else {
-        return literals;
+    scratch: &mut ConstantAggregateScratch,
+) {
+    scratch.literals.clear();
+    let Some(layouts) = layouts else {
+        return;
     };
-    let candidates: Vec<(OperationId, &Operation)> = operations
-        .iter()
-        .filter_map(|operation| {
-            let psi_operation = operation.psi_operation()?;
-            matches!(
-                operation,
-                Operation::EstablishScalarArray { .. }
-                    | Operation::EstablishRecord { .. }
-                    | Operation::EstablishStructuralArray { .. }
-                    | Operation::EstablishZeroedStructural { .. }
-            )
-            .then_some((psi_operation, operation))
-        })
-        .collect();
-    if candidates.is_empty() {
-        return literals;
+    // Single pass collects all aggregate candidates and tracks whether any
+    // non-zeroed poolable aggregate exists before scanning scalar constants.
+    let mut candidates: Vec<(OperationId, &Operation)> = Vec::new();
+    let mut has_poolable = false;
+    operations.for_each_op(|operation| match operation {
+        Operation::EstablishScalarArray { psi_operation, .. }
+        | Operation::EstablishRecord { psi_operation, .. }
+        | Operation::EstablishStructuralArray { psi_operation, .. } => {
+            has_poolable = true;
+            candidates.push((*psi_operation, operation));
+        }
+        Operation::EstablishZeroedStructural { psi_operation, .. } => {
+            candidates.push((*psi_operation, operation));
+        }
+        Operation::EstablishActivationClaim { .. }
+        | Operation::ReleaseActivationClaim { .. }
+        | Operation::SplitActivationClaim { .. }
+        | Operation::MergeActivationClaim { .. }
+        | Operation::EstablishNativeCodeLayout { .. }
+        | Operation::MachineAddress { .. }
+        | Operation::ActivateTaskRegister { .. }
+        | Operation::ReloadSegmentDescriptors { .. }
+        | Operation::ReadSegmentSelector { .. }
+        | Operation::ReadTaskRegister { .. }
+        | Operation::GlobalDescriptorTable { .. }
+        | Operation::FxState { .. }
+        | Operation::ObserveStorageLocation { .. }
+        | Operation::EstablishPrimitiveLocal { .. }
+        | Operation::PrimitiveLocalStore { .. }
+        | Operation::PrimitiveScalarRead { .. }
+        | Operation::StructuralCaseMembership { .. }
+        | Operation::ByteSequenceSubslice { .. }
+        | Operation::ByteSequenceRead { .. }
+        | Operation::ByteSequencePredicate { .. }
+        | Operation::ByteSequenceEqual { .. }
+        | Operation::ByteSequenceWrite { .. }
+        | Operation::StructuralByteSequenceFieldByteStore { .. }
+        | Operation::ByteSequenceStore { .. }
+        | Operation::StructuralByteSequenceFieldStore { .. }
+        | Operation::StructuralByteViewFieldStore { .. }
+        | Operation::StructuralByteSequenceFieldRead { .. }
+        | Operation::StructuralByteSequenceFieldLength { .. }
+        | Operation::ByteSequenceLength { .. }
+        | Operation::EstablishElementView { .. }
+        | Operation::ElementViewLength { .. }
+        | Operation::ElementViewRead { .. }
+        | Operation::ElementViewWrite { .. }
+        | Operation::ElementViewSubslice { .. }
+        | Operation::ElementViewFixedArray { .. }
+        | Operation::WriteOnlyPrimitiveStore { .. }
+        | Operation::StructuralScalarFieldStore { .. }
+        | Operation::MoveStructuralField { .. }
+        | Operation::MoveStructuralValue { .. }
+        | Operation::DecomposeStructuralValue { .. }
+        | Operation::TransformContent { .. }
+        | Operation::PackedIntegerUnary { .. }
+        | Operation::PackedIntegerBinary { .. }
+        | Operation::PackedFloatUnary { .. }
+        | Operation::PackedFloatBinary { .. }
+        | Operation::PackedIntegerTernary { .. }
+        | Operation::PackedFloatTernary { .. }
+        | Operation::StructuralLeafCopy { .. }
+        | Operation::StoreStructuralField { .. }
+        | Operation::AtomicEvent { .. }
+        | Operation::EstablishCase { .. }
+        | Operation::EstablishByteSequenceConcatenation { .. }
+        | Operation::EstablishByteSequenceLiteral { .. }
+        | Operation::EstablishTrivialAffineLocal { .. }
+        | Operation::EstablishStructuralLocal { .. }
+        | Operation::CallStructural { .. }
+        | Operation::SelectMachine { .. }
+        | Operation::BoundaryCall { .. }
+        | Operation::PortWrite { .. }
+        | Operation::RegisterAccess { .. }
+        | Operation::IntegerConstant { .. }
+        | Operation::IeeeFloatConstant { .. }
+        | Operation::FloatResultPolicy { .. }
+        | Operation::NearestIeeeFloatFusedMultiplyAdd { .. }
+        | Operation::IeeeFloatCompare { .. }
+        | Operation::BooleanConstant { .. }
+        | Operation::StructuralScalarFieldRead { .. }
+        | Operation::BooleanNot { .. }
+        | Operation::BooleanEqual { .. }
+        | Operation::IntegerEqual { .. }
+        | Operation::IntegerLessThan { .. }
+        | Operation::IntegerLessOrEqual { .. }
+        | Operation::IntegerBitwiseNot { .. }
+        | Operation::IntegerBitOp { .. }
+        | Operation::IntegerWiden { .. }
+        | Operation::IntegerExactCast { .. }
+        | Operation::ScalarRepresentationView { .. }
+        | Operation::IntegerBitwiseAnd { .. }
+        | Operation::IntegerBitwiseOr { .. }
+        | Operation::IntegerBitwiseXor { .. }
+        | Operation::IntegerShift { .. }
+        | Operation::IntegerArithmetic { .. }
+        | Operation::TrappingInteger { .. }
+        | Operation::Jump { .. }
+        | Operation::Conditional { .. }
+        | Operation::StructuralCase { .. }
+        | Operation::Return { .. }
+        | Operation::ReturnUnit { .. }
+        | Operation::ReturnStructural { .. }
+        | Operation::EstablishAccessReference { .. }
+        | Operation::BorrowAt { .. }
+        | Operation::UpgradeMutability { .. }
+        | Operation::EstablishReference { .. }
+        | Operation::ReleaseReference { .. }
+        | Operation::EliminateEmpty { .. }
+        | Operation::InvokeNoNormal { .. }
+        | Operation::ExternalCompletion { .. }
+        | Operation::Crash { .. }
+        | Operation::PrivilegeExit { .. } => {}
+    });
+    if !has_poolable || candidates.is_empty() {
+        return;
     }
+    let Some(constants) = scalar_constant_definitions(operations) else {
+        return;
+    };
+    let constants = &constants;
 
     // Build a candidate dependency CSR (`producer_candidate -> waiting_candidates`)
     // so each constant aggregate candidate is evaluated at most once when all of
     // its nested structural dependencies have joined `constant_places`.
     let candidate_count = candidates.len();
-    let mut producer_by_slot: DenseIdMap<PlaceId, u32> = DenseIdMap::new();
+    let producer_by_slot = &mut scratch.producer_by_slot;
+    producer_by_slot.clear();
     for (candidate_index, &(_, operation)) in candidates.iter().enumerate() {
         let result_place = match operation {
             Operation::EstablishScalarArray { result, .. }
@@ -558,7 +669,7 @@ pub(super) fn constant_aggregate_literals(
             | Operation::Crash { .. }
             | Operation::PrivilegeExit { .. } => continue,
         };
-        producer_by_slot.insert(result_place, candidate_index as u32);
+        producer_by_slot.insert(FastId(result_place.get()), candidate_index as u32);
     }
 
     let mut remaining_deps = vec![0u32; candidate_count];
@@ -581,7 +692,8 @@ pub(super) fn constant_aggregate_literals(
                             resolvable = false;
                             break;
                         }
-                        let Some(&producer_index) = producer_by_slot.get(&arg.place) else {
+                        let Some(producer_index) = producer_by_slot.get(FastId(arg.place.get()))
+                        else {
                             resolvable = false;
                             break;
                         };
@@ -602,7 +714,7 @@ pub(super) fn constant_aggregate_literals(
                         resolvable = false;
                         break;
                     }
-                    let Some(&producer_index) = producer_by_slot.get(&arg.place) else {
+                    let Some(producer_index) = producer_by_slot.get(FastId(arg.place.get())) else {
                         resolvable = false;
                         break;
                     };
@@ -733,12 +845,14 @@ pub(super) fn constant_aggregate_literals(
 
     let (waiter_offsets, waiter_candidates) = build_u32_csr(candidate_count, &dep_edges);
 
-    let mut constant_places: DenseIdMap<PlaceId, Arc<[u8]>> = DenseIdMap::new();
+    let constant_places = &mut scratch.constant_places;
+    constant_places.clear();
+    let literals = &mut scratch.literals;
     let mut read_only_index: Option<ReadOnlyAliasIndex<'_>> = None;
     while let Some(candidate_u32) = ready_queue.pop_front() {
         let candidate_index = candidate_u32 as usize;
         let (psi_operation, operation) = candidates[candidate_index];
-        if literals.contains_key(&psi_operation) {
+        if literals.contains_key(psi_operation.get()) {
             continue;
         }
         let is_zeroed_only = matches!(operation, Operation::EstablishZeroedStructural { .. });
@@ -762,7 +876,7 @@ pub(super) fn constant_aggregate_literals(
                 plan,
                 layouts,
                 constants,
-                &constant_places,
+                constant_places,
                 is_plain_poolable_aggregate(
                     plan,
                     result.structural_type,
@@ -780,7 +894,7 @@ pub(super) fn constant_aggregate_literals(
             } => encode_constant_structural_array(
                 plan,
                 layouts,
-                &constant_places,
+                constant_places,
                 is_plain_poolable_aggregate(
                     plan,
                     result.structural_type,
@@ -916,10 +1030,10 @@ pub(super) fn constant_aggregate_literals(
             continue;
         }
         let bytes: Arc<[u8]> = Arc::from(bytes);
-        constant_places.insert(place, Arc::clone(&bytes));
+        constant_places.insert(place.get(), Arc::clone(&bytes));
         if !is_zeroed_only {
             literals.insert(
-                psi_operation,
+                psi_operation.get(),
                 NativeByteLiteral {
                     operation: psi_operation,
                     place,
@@ -940,12 +1054,11 @@ pub(super) fn constant_aggregate_literals(
             }
         }
     }
-    literals
 }
 
 fn encode_constant_scalar_array(
     layouts: &StructuralLayouts<'_>,
-    constants: &DenseIdMap<ValueId, &Operation>,
+    constants: &EpochValueMap<&Operation>,
     is_unrestricted_plain: bool,
     place: PlaceId,
     structural_type: StructuralTypeId,
@@ -968,7 +1081,8 @@ fn encode_constant_scalar_array(
     let mut bytes = vec![0u8; byte_size];
     for (ordinal, value) in elements.iter().enumerate() {
         let offset = usize::try_from(storage.element_byte_offset(ordinal)?).ok()?;
-        let (width, encoded) = encode_scalar_constant(constants.get(value)?, storage.element())?;
+        let (width, encoded) =
+            encode_scalar_constant(constants.get(value.get())?, storage.element())?;
         let end = offset.checked_add(width)?;
         if end > bytes.len() {
             return None;
@@ -981,8 +1095,8 @@ fn encode_constant_scalar_array(
 fn encode_constant_record<'a>(
     plan: &AbstractOperationPlan,
     layouts: &StructuralLayouts<'_>,
-    constants: &DenseIdMap<ValueId, &Operation>,
-    constant_places: &DenseIdMap<PlaceId, Arc<[u8]>>,
+    constants: &EpochValueMap<&Operation>,
+    constant_places: &EpochValueMap<Arc<[u8]>>,
     is_unrestricted_plain: bool,
     place: PlaceId,
     structural_type: StructuralTypeId,
@@ -1045,7 +1159,7 @@ fn encode_constant_record<'a>(
                 terminal_psi::StructuralFieldType::Scalar(scalar),
             ) => {
                 let closed = ClosedScalarType::try_from(*scalar).ok()?;
-                let (width, encoded) = encode_scalar_constant(constants.get(value)?, closed)?;
+                let (width, encoded) = encode_scalar_constant(constants.get(value.get())?, closed)?;
                 if width != field_size {
                     return None;
                 }
@@ -1056,7 +1170,7 @@ fn encode_constant_record<'a>(
                 terminal_psi::StructuralFieldType::RefinedScalar(refinement),
             ) => {
                 let closed = ClosedScalarType::try_from(refinement.carrier()).ok()?;
-                let (width, encoded) = encode_scalar_constant(constants.get(value)?, closed)?;
+                let (width, encoded) = encode_scalar_constant(constants.get(value.get())?, closed)?;
                 if width != field_size {
                     return None;
                 }
@@ -1070,7 +1184,7 @@ fn encode_constant_record<'a>(
                     bounds.integer_type(),
                 ))
                 .ok()?;
-                let (width, encoded) = encode_scalar_constant(constants.get(value)?, closed)?;
+                let (width, encoded) = encode_scalar_constant(constants.get(value.get())?, closed)?;
                 if width != field_size {
                     return None;
                 }
@@ -1081,7 +1195,7 @@ fn encode_constant_record<'a>(
                 terminal_psi::StructuralFieldType::IeeeFloat(format),
             ) => {
                 let closed = ClosedScalarType::IeeeFloat(*format);
-                let (width, encoded) = encode_scalar_constant(constants.get(value)?, closed)?;
+                let (width, encoded) = encode_scalar_constant(constants.get(value.get())?, closed)?;
                 if width != field_size {
                     return None;
                 }
@@ -1094,7 +1208,7 @@ fn encode_constant_record<'a>(
                 if !arg.path.is_empty() || arg.access == StructuralAccess::MutableBorrow {
                     return None;
                 }
-                let nested = constant_places.get(&arg.place)?;
+                let nested = constant_places.get(arg.place.get())?;
                 if nested.len() != field_size {
                     return None;
                 }
@@ -1115,7 +1229,7 @@ fn encode_constant_record<'a>(
 fn encode_constant_structural_array(
     plan: &AbstractOperationPlan,
     layouts: &StructuralLayouts<'_>,
-    constant_places: &DenseIdMap<PlaceId, Arc<[u8]>>,
+    constant_places: &EpochValueMap<Arc<[u8]>>,
     is_unrestricted_plain: bool,
     place: PlaceId,
     structural_type: StructuralTypeId,
@@ -1153,7 +1267,7 @@ fn encode_constant_structural_array(
         if !argument.path.is_empty() || argument.access == StructuralAccess::MutableBorrow {
             return None;
         }
-        let nested = constant_places.get(&argument.place)?;
+        let nested = constant_places.get(argument.place.get())?;
         if nested.len() != elem_size {
             return None;
         }

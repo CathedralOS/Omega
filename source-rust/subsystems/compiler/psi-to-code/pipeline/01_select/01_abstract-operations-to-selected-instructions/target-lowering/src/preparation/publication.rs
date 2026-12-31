@@ -21,7 +21,7 @@
 use std::collections::VecDeque;
 use std::sync::Arc;
 
-use crate::target_lowering::dense_id_map::{DenseIdMap, DenseIdSet};
+use crate::target_lowering::dense_id_map::DenseIdSet;
 use abstract_operations::{
     AbstractFunction, AbstractOperation as Operation, AbstractOperationPlan,
 };
@@ -70,6 +70,49 @@ impl<'a> FunctionOperations<'a> {
             Self::Unit(function) => function.blocks.iter().try_fold(0usize, |count, block| {
                 count.checked_add(block.operations().len())
             }),
+        }
+    }
+
+    #[inline]
+    fn for_each_block_slice<E>(
+        self,
+        mut visit: impl FnMut(&'a [Operation]) -> Result<(), E>,
+    ) -> Result<(), E> {
+        match self {
+            #[cfg(any(test, feature = "test-support"))]
+            Self::Abstract(function) => {
+                for block in &function.blocks {
+                    visit(block.operations.as_slice())?;
+                }
+                Ok(())
+            }
+            Self::Unit(function) => {
+                for block in &function.blocks {
+                    visit(block.operations())?;
+                }
+                Ok(())
+            }
+        }
+    }
+
+    #[inline]
+    fn for_each_op(self, mut visit: impl FnMut(&'a Operation)) {
+        match self {
+            #[cfg(any(test, feature = "test-support"))]
+            Self::Abstract(function) => {
+                for block in &function.blocks {
+                    for operation in &block.operations {
+                        visit(operation);
+                    }
+                }
+            }
+            Self::Unit(function) => {
+                for block in &function.blocks {
+                    for operation in block.operations() {
+                        visit(operation);
+                    }
+                }
+            }
         }
     }
 
@@ -197,7 +240,9 @@ fn capture_source_publication_with_sources<
     let capture_one =
         |layouts: Option<&StructuralLayouts<'_>>,
          function: &AbstractFunction,
-         ops: FunctionOperations<'_>|
+         ops: FunctionOperations<'_>,
+         edge_sites: &mut Vec<(PsiProvenance, u32)>,
+         aggr_scratch: &mut ConstantAggregateScratch|
          -> Result<(NativeFunctionPublication, EmissionFunctionFacts, bool), String> {
             let count = ops
                 .operation_count()
@@ -205,36 +250,34 @@ fn capture_source_publication_with_sources<
             let operation_count = u32::try_from(count)
                 .map_err(|_| "publication operation count exceeds its wire range")?;
             let mut sites = Vec::with_capacity(count);
-            let constant_aggregates = if has_poolable_aggregate_candidates(ops) {
-                let constants = scalar_constant_definitions(ops);
-                constant_aggregate_literals(
-                    plan,
-                    function,
-                    ops,
-                    layouts,
-                    constants.as_ref(),
-                    &escape_facts,
-                )
-            } else {
-                DenseIdMap::new()
-            };
+            edge_sites.clear();
+            collect_constant_aggregate_literals(
+                plan,
+                function,
+                ops,
+                layouts,
+                &escape_facts,
+                aggr_scratch,
+            );
+            let constant_aggregates = &aggr_scratch.literals;
             let mut byte_literals = Vec::new();
             let mut call_targets = Vec::new();
             let mut owns_boundary = false;
-            let emission = crate::emission_facts::capture_function(
+            let has_constant_aggregates = !constant_aggregates.is_empty();
+            let emission = crate::emission_facts::capture_function_by_blocks(
                 function,
                 count,
-                ops.iter(),
+                |visit| ops.for_each_block_slice(visit),
                 |ordinal, operation, identity| {
                     owns_boundary |= is_boundary_occurrence(operation);
                     if let Some(identity) = identity {
                         sites.push((PsiProvenance::Operation(identity), ordinal));
                     } else {
-                        let before = sites.len();
+                        let before = edge_sites.len();
                         for (edge, _) in operation.cleanup_rosters() {
-                            sites.push((PsiProvenance::Edge(edge), ordinal));
+                            edge_sites.push((PsiProvenance::Edge(edge), ordinal));
                         }
-                        if sites.len() == before {
+                        if edge_sites.len() == before {
                             #[allow(
                                 clippy::wildcard_enum_match_arm,
                                 reason = "subset dispatch over full 100+ variant operation catalog"
@@ -251,7 +294,7 @@ fn capture_source_publication_with_sources<
                                     );
                                 }
                             };
-                            sites.push((PsiProvenance::Edge(edge), ordinal));
+                            edge_sites.push((PsiProvenance::Edge(edge), ordinal));
                         }
                     }
                     if let Operation::EstablishByteSequenceLiteral {
@@ -267,9 +310,9 @@ fn capture_source_publication_with_sources<
                             alignment: 1,
                             bytes: Arc::from(bytes.as_slice()),
                         });
-                    } else if !constant_aggregates.is_empty()
+                    } else if has_constant_aggregates
                         && let Some(psi_operation) = identity
-                        && let Some(literal) = constant_aggregates.get(&psi_operation)
+                        && let Some(literal) = constant_aggregates.get(psi_operation.get())
                     {
                         byte_literals.push(literal.clone());
                     }
@@ -284,14 +327,24 @@ fn capture_source_publication_with_sources<
                     Ok(())
                 },
             )?;
+            // `PsiProvenance::Operation(_)` always orders strictly before `PsiProvenance::Edge(_)`.
+            // Separating them keeps ordered `Operation` rows already sorted on unmodified
+            // functions and shrinks edge sorting to only terminator edges.
             if sites.len() > 1 {
                 if !sites.is_sorted_by_key(|row| row.0) {
                     sites.sort_unstable_by_key(|row| row.0);
                 }
-                // A conditional or case dispatch may repeat one edge within that same
-                // source operation. Reusing it at another ordinal remains an error.
                 sites.dedup();
             }
+            if edge_sites.len() > 1 {
+                if !edge_sites.is_sorted_by_key(|row| row.0) {
+                    edge_sites.sort_unstable_by_key(|row| row.0);
+                }
+                // A conditional or case dispatch may repeat one edge within that same
+                // source operation. Reusing it at another ordinal remains an error.
+                edge_sites.dedup();
+            }
+            sites.extend_from_slice(edge_sites);
             if byte_literals.len() > 1 && !byte_literals.is_sorted_by_key(|row| row.operation) {
                 byte_literals.sort_unstable_by_key(|row| row.operation);
             }
@@ -313,9 +366,19 @@ fn capture_source_publication_with_sources<
     let captured = optimization_core::function_ranges::ordered::<Workers, _, _>(
         ranges.iter().cloned(),
         |range| {
+            let mut edge_sites = Vec::new();
+            let mut aggr_scratch = ConstantAggregateScratch::default();
             sources[range]
                 .iter()
-                .map(|&(function, ops)| capture_one(layouts.as_ref(), function, ops))
+                .map(|&(function, ops)| {
+                    capture_one(
+                        layouts.as_ref(),
+                        function,
+                        ops,
+                        &mut edge_sites,
+                        &mut aggr_scratch,
+                    )
+                })
                 .collect::<Result<Vec<_>, String>>()
         },
     );
@@ -406,19 +469,16 @@ fn verify_source_publication_with_sources(
         {
             return Err("publication function or operation count differs from its source");
         }
-        let constant_aggregates = if has_poolable_aggregate_candidates(ops) {
-            let constants = scalar_constant_definitions(ops);
-            constant_aggregate_literals(
-                plan,
-                source,
-                ops,
-                layouts.as_ref(),
-                constants.as_ref(),
-                &escape_facts,
-            )
-        } else {
-            DenseIdMap::new()
-        };
+        let mut aggr_scratch = ConstantAggregateScratch::default();
+        collect_constant_aggregate_literals(
+            plan,
+            source,
+            ops,
+            layouts.as_ref(),
+            &escape_facts,
+            &mut aggr_scratch,
+        );
+        let constant_aggregates = &aggr_scratch.literals;
         let mut expected_site_count = 0usize;
         let mut expected_literal_count = 0usize;
         let mut expected_call_count = 0usize;
@@ -503,7 +563,7 @@ fn verify_source_publication_with_sources(
                 expected_literal_count += 1;
             } else if !constant_aggregates.is_empty()
                 && let Some(psi_operation) = operation.psi_operation()
-                && let Some(expected) = constant_aggregates.get(&psi_operation)
+                && let Some(expected) = constant_aggregates.get(psi_operation.get())
             {
                 let row = current
                     .byte_literal(expected.operation)
@@ -529,6 +589,78 @@ fn verify_source_publication_with_sources(
     Ok(())
 }
 
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+struct FastId(u64);
+
+impl arena::FnvKey for FastId {
+    #[inline(always)]
+    fn fnv1a_hash(self) -> u64 {
+        let mixed = self.0.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        mixed ^ (mixed >> 32)
+    }
+}
+
+struct EpochValueMap<V> {
+    index: arena::DirectProbeTable<FastId, arena::Handle<Option<V>>>,
+    values: arena::Arena<Option<V>>,
+}
+
+impl<V> Default for EpochValueMap<V> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<V> EpochValueMap<V> {
+    #[inline]
+    fn new() -> Self {
+        Self {
+            index: arena::DirectProbeTable::new(),
+            values: arena::Arena::new(),
+        }
+    }
+
+    #[inline]
+    fn is_empty(&self) -> bool {
+        self.values.is_empty()
+    }
+
+    #[inline]
+    fn clear(&mut self) {
+        self.index.clear();
+        self.values.reset_retain_capacity();
+    }
+
+    #[inline]
+    fn contains_key(&self, key: u64) -> bool {
+        self.index.contains_key(FastId(key))
+    }
+
+    #[inline]
+    fn get(&self, key: u64) -> Option<&V> {
+        let handle = self.index.get(FastId(key))?;
+        self.values.try_get(handle)?.as_ref()
+    }
+
+    #[inline]
+    fn insert(&mut self, key: u64, value: V) -> Option<V> {
+        if let Some(handle) = self.index.get(FastId(key)) {
+            self.values.get_mut(handle).replace(value)
+        } else {
+            let handle = self.values.insert(Some(value));
+            self.index.insert(FastId(key), handle);
+            None
+        }
+    }
+}
+
+#[derive(Default)]
+struct ConstantAggregateScratch {
+    producer_by_slot: arena::DirectProbeTable<FastId, u32>,
+    constant_places: EpochValueMap<Arc<[u8]>>,
+    literals: EpochValueMap<NativeByteLiteral>,
+}
+
 struct SharedBorrowEscapeFacts {
     escaping_machines: DenseIdSet<MachineId>, // Machines that may observe addresses, upgrade mutability, or cross a boundary/callable, closed backward over callers.
     returned_borrow_escapes: DenseIdSet<MachineId>, // Machines whose returned shared borrows can reach an escaping caller, closed forward over `CallStructural` edges.
@@ -542,7 +674,7 @@ struct ReadOnlyAliasIndex<'a> {
     function: &'a AbstractFunction,
     escape_facts: &'a SharedBorrowEscapeFacts,
     operations: Box<[&'a Operation]>,
-    slot_by_id: DenseIdMap<PlaceId, u32>, // Maps each `PlaceId` to a dense `0..slot_count` CSR node index.
+    slot_by_id: arena::DirectProbeTable<FastId, u32>, // Maps each `PlaceId` to a dense `0..slot_count` CSR node index.
     slot_op_offsets: Box<[u32]>, // CSR offsets into `slot_op_indices` (length `slot_count + 1`).
     slot_op_indices: Box<[u32]>, // Indices into `operations` that touch each slot.
     alias_edge_offsets: Box<[u32]>, // CSR offsets into `alias_edge_targets` (length `slot_count + 1`).
@@ -560,7 +692,6 @@ mod read_only_alias_index;
 mod tests;
 
 use constant_aggregates::{
-    analyze_shared_borrow_escapes, constant_aggregate_literals, has_poolable_aggregate_candidates,
-    is_shared_borrow_type, scalar_constant_definitions,
+    analyze_shared_borrow_escapes, collect_constant_aggregate_literals, is_shared_borrow_type,
 };
 use read_only_alias_index::build_u32_csr;

@@ -238,12 +238,26 @@ impl NativePublicationFacts {
                 }
                 prev_site = Some(site);
             }
+            // `function.sites` is verified strictly sorted with all `Operation`
+            // entries preceding `Edge` entries; validate sorted `call_targets`
+            // and `byte_literals` with a monotonic O(N) scan instead of per-row
+            // binary searches.
             let mut prev_call: Option<OperationId> = None;
+            let mut call_site_cursor = 0usize;
             for &(operation, _) in &function.call_targets {
-                if prev_call.is_some_and(|prev| prev >= operation)
-                    || function
-                        .ordinal(PsiProvenance::Operation(operation))
-                        .is_none()
+                if prev_call.is_some_and(|prev| prev >= operation) {
+                    return Err(
+                        "publication calls are repeated, unordered or have no source occurrence",
+                    );
+                }
+                let target = PsiProvenance::Operation(operation);
+                while call_site_cursor < function.sites.len()
+                    && function.sites[call_site_cursor].0 < target
+                {
+                    call_site_cursor += 1;
+                }
+                if call_site_cursor >= function.sites.len()
+                    || function.sites[call_site_cursor].0 != target
                 {
                     return Err(
                         "publication calls are repeated, unordered or have no source occurrence",
@@ -252,13 +266,19 @@ impl NativePublicationFacts {
                 prev_call = Some(operation);
             }
             let mut prev_literal: Option<OperationId> = None;
+            let mut literal_site_cursor = 0usize;
             for literal in &function.byte_literals {
                 if prev_literal.is_some_and(|prev| prev >= literal.operation) {
                     return Err("publication literals are unordered or repeated");
                 }
-                if function
-                    .ordinal(PsiProvenance::Operation(literal.operation))
-                    .is_none()
+                let target = PsiProvenance::Operation(literal.operation);
+                while literal_site_cursor < function.sites.len()
+                    && function.sites[literal_site_cursor].0 < target
+                {
+                    literal_site_cursor += 1;
+                }
+                if literal_site_cursor >= function.sites.len()
+                    || function.sites[literal_site_cursor].0 != target
                 {
                     return Err("publication literal has no source occurrence");
                 }
@@ -270,10 +290,30 @@ impl NativePublicationFacts {
         }
         // `encode` already prepends `NATIVE_PUBLICATION_DOMAIN`, so we pass an
         // empty domain here to keep `identity` equal to `content_identity(&encoded)`.
+        // Buffer small canonical chunks on the stack so BLAKE3 hashes large SIMD
+        // blocks instead of millions of 1â€“13 byte updates.
         let mut digest = DomainDigestEncoder::new(b"");
+        let mut buffer = [0u8; 16_384];
+        let mut buffered = 0usize;
         encode(&functions, &code_catalogs, &boundary_owners, |bytes| {
-            digest.raw(bytes)
+            if bytes.len() >= buffer.len() {
+                if buffered != 0 {
+                    digest.raw(&buffer[..buffered]);
+                    buffered = 0;
+                }
+                digest.raw(bytes);
+                return;
+            }
+            if buffered + bytes.len() > buffer.len() {
+                digest.raw(&buffer[..buffered]);
+                buffered = 0;
+            }
+            buffer[buffered..buffered + bytes.len()].copy_from_slice(bytes);
+            buffered += bytes.len();
         });
+        if buffered != 0 {
+            digest.raw(&buffer[..buffered]);
+        }
         Ok(Self {
             functions: functions.into(),
             boundary_owners: boundary_owners.into(),
@@ -367,24 +407,30 @@ fn encode(
     write(NATIVE_PUBLICATION_DOMAIN);
     write(&(functions.len() as u64).to_le_bytes());
     for function in functions {
-        write(&function.machine.get().to_le_bytes());
-        write(&function.operation_count.to_le_bytes());
-        write(&(function.sites.len() as u64).to_le_bytes());
+        let mut header = [0u8; 20];
+        header[0..8].copy_from_slice(&function.machine.get().to_le_bytes());
+        header[8..12].copy_from_slice(&function.operation_count.to_le_bytes());
+        header[12..20].copy_from_slice(&(function.sites.len() as u64).to_le_bytes());
+        write(&header);
         for (site, ordinal) in &function.sites {
             let (tag, identity) = match site {
-                PsiProvenance::Operation(operation) => (0, operation.get()),
-                PsiProvenance::Edge(edge) => (1, edge.get()),
+                PsiProvenance::Operation(operation) => (0u8, operation.get()),
+                PsiProvenance::Edge(edge) => (1u8, edge.get()),
             };
-            write(&[tag]);
-            write(&identity.to_le_bytes());
-            write(&ordinal.to_le_bytes());
+            let mut row = [0u8; 13];
+            row[0] = tag;
+            row[1..9].copy_from_slice(&identity.to_le_bytes());
+            row[9..13].copy_from_slice(&ordinal.to_le_bytes());
+            write(&row);
         }
         write(&(function.byte_literals.len() as u64).to_le_bytes());
         for literal in &function.byte_literals {
-            write(&literal.operation.get().to_le_bytes());
-            write(&literal.place.get().to_le_bytes());
-            write(&[literal.alignment]);
-            write(&(literal.bytes.len() as u64).to_le_bytes());
+            let mut literal_header = [0u8; 25];
+            literal_header[0..8].copy_from_slice(&literal.operation.get().to_le_bytes());
+            literal_header[8..16].copy_from_slice(&literal.place.get().to_le_bytes());
+            literal_header[16] = literal.alignment;
+            literal_header[17..25].copy_from_slice(&(literal.bytes.len() as u64).to_le_bytes());
+            write(&literal_header);
             write(&literal.bytes);
         }
         write(&(function.call_targets.len() as u64).to_le_bytes());
@@ -402,3 +448,113 @@ fn encode(
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod buffered_seal_tests {
+    use super::*;
+
+    #[test]
+    fn buffered_publication_seal_matches_encoded_identity_and_refuses_missing_site() {
+        let machine = MachineId::new(42).unwrap();
+        // Build >1,600 sites (>20 KiB encoded) so the 16 KiB stack hash buffer flushes multiple times.
+        let site_count = 1_600u32;
+        let mut sites = Vec::with_capacity(site_count as usize + 1);
+        let mut call_targets = Vec::new();
+        let mut byte_literals = Vec::new();
+        for index in 0..site_count {
+            let op = OperationId::new(u64::from(index) + 1).unwrap();
+            sites.push((PsiProvenance::Operation(op), index));
+            if index % 7 == 0 {
+                call_targets.push((op, crate::AbstractCallTarget::Machine(machine)));
+            }
+            if index % 11 == 0 {
+                byte_literals.push(NativeByteLiteral {
+                    operation: op,
+                    place: PlaceId::new(u64::from(index) + 100).unwrap(),
+                    alignment: 4,
+                    bytes: Arc::from(&[1u8, 2, 3, 4][..]),
+                });
+            }
+        }
+        sites.push((
+            PsiProvenance::Edge(semantic_vocabulary::EdgeId::new(1).unwrap()),
+            site_count,
+        ));
+
+        let valid_row = NativeFunctionPublication {
+            machine,
+            operation_count: site_count + 1,
+            sites: sites.clone(),
+            byte_literals: byte_literals.clone(),
+            call_targets: call_targets.clone(),
+        };
+        let sealed = NativePublicationFacts::seal_with_boundary_owners(
+            vec![valid_row],
+            crate::code_catalogs::NativeCodeCatalogs::default(),
+            vec![machine],
+        )
+        .expect("ordered large publication row seals cleanly");
+
+        let mut encoded = Vec::new();
+        sealed.encode(&mut encoded);
+        assert!(
+            encoded.len() > 16_384,
+            "test must cross the 16 KiB hash buffer boundary"
+        );
+        let mut expected = DomainDigestEncoder::new(b"");
+        expected.raw(&encoded);
+        assert_eq!(
+            sealed.identity_bytes(),
+            expected.finish(),
+            "buffered streaming seal identity must match full canonical byte encoding"
+        );
+
+        // Negative twin 1: call target referencing a missing site must fail closed.
+        let mut missing_call_targets = call_targets;
+        missing_call_targets.push((
+            OperationId::new(u64::from(site_count) + 50).unwrap(),
+            crate::AbstractCallTarget::Machine(machine),
+        ));
+        let bad_call_row = NativeFunctionPublication {
+            machine,
+            operation_count: site_count + 1,
+            sites: sites.clone(),
+            byte_literals: byte_literals.clone(),
+            call_targets: missing_call_targets,
+        };
+        assert!(
+            NativePublicationFacts::seal_with_boundary_owners(
+                vec![bad_call_row],
+                crate::code_catalogs::NativeCodeCatalogs::default(),
+                vec![machine],
+            )
+            .is_err(),
+            "monotonic cursor validation must refuse call targets absent from sites"
+        );
+
+        // Negative twin 2: byte literal referencing a missing site must fail closed.
+        let mut missing_literals = byte_literals;
+        missing_literals.push(NativeByteLiteral {
+            operation: OperationId::new(u64::from(site_count) + 51).unwrap(),
+            place: PlaceId::new(9999).unwrap(),
+            alignment: 1,
+            bytes: Arc::from(&[9u8][..]),
+        });
+        let bad_lit_row = NativeFunctionPublication {
+            machine,
+            operation_count: site_count + 1,
+            sites,
+            byte_literals: missing_literals,
+            call_targets: Vec::new(),
+        };
+        assert!(
+            NativePublicationFacts::seal_with_boundary_owners(
+                vec![bad_lit_row],
+                crate::code_catalogs::NativeCodeCatalogs::default(),
+                vec![machine],
+            )
+            .is_err(),
+            "monotonic cursor validation must refuse byte literals absent from sites"
+        );
+    }
+}

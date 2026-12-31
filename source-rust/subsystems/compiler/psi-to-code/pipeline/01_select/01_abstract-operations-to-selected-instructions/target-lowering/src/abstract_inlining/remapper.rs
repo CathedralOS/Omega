@@ -242,7 +242,10 @@ pub(super) fn scan_op_max_ids(
 
 impl<'a> Remapper<'a> {
     pub(super) fn map_value(&self, value: ValueId) -> ValueId {
-        self.value_map.get(&value).copied().unwrap_or(value)
+        self.value_map
+            .get(FastId(value.get()))
+            .map(|raw| ValueId::new(raw).expect("remapped value id must be nonzero"))
+            .unwrap_or(value)
     }
 
     pub(super) fn map_result(&self, result: AbstractResult) -> AbstractResult {
@@ -253,19 +256,28 @@ impl<'a> Remapper<'a> {
     }
 
     pub(super) fn map_op(&self, operation: OperationId) -> OperationId {
-        self.op_map.get(&operation).copied().unwrap_or(operation)
+        self.op_map
+            .get(FastId(operation.get()))
+            .map(|raw| OperationId::new(raw).expect("remapped operation id must be nonzero"))
+            .unwrap_or(operation)
     }
 
     pub(super) fn map_edge(&self, edge: EdgeId) -> EdgeId {
-        self.edge_map.get(&edge).copied().unwrap_or(edge)
+        self.edge_map
+            .get(FastId(edge.get()))
+            .map(|raw| EdgeId::new(raw).expect("remapped edge id must be nonzero"))
+            .unwrap_or(edge)
     }
 
     pub(super) fn map_block(&self, block: BlockId) -> BlockId {
-        self.block_map.get(&block).copied().unwrap_or(block)
+        self.block_map
+            .get(FastId(block.get()))
+            .map(|raw| BlockId::new(raw).expect("remapped block id must be nonzero"))
+            .unwrap_or(block)
     }
 
     pub(super) fn map_fresh_place(&self, place: PlaceId) -> PlaceId {
-        match self.place_map.get(&place) {
+        match self.place_map.get(place.get()) {
             Some(PlaceSubst::Fresh(fresh)) => *fresh,
             Some(PlaceSubst::CallerArg { arg, .. }) => arg.place,
             None => place,
@@ -310,12 +322,20 @@ impl<'a> Remapper<'a> {
         out: &mut Vec<StructuralPathSegment>,
         caller_path: &[StructuralPathSegment],
     ) {
-        if self.caller_obligation_origins.is_empty() {
+        if self.caller_obligation_origins.is_empty() && self.pending_value_substs.is_empty() {
             out.extend_from_slice(caller_path);
             return;
         }
         for seg in caller_path {
             if let StructuralPathSegment::RuntimeIndex { index, obligation } = seg {
+                let resolved_index = resolve_pending_value(self.pending_value_substs, *index);
+                if self.caller_obligation_origins.is_empty() {
+                    out.push(StructuralPathSegment::RuntimeIndex {
+                        index: resolved_index,
+                        obligation: *obligation,
+                    });
+                    continue;
+                }
                 let current_op = self
                     .current_op
                     .get()
@@ -338,7 +358,7 @@ impl<'a> Remapper<'a> {
                         origin_obligation,
                     });
                 out.push(StructuralPathSegment::RuntimeIndex {
-                    index: *index,
+                    index: resolved_index,
                     obligation: fresh_obligation,
                 });
             } else {
@@ -349,7 +369,7 @@ impl<'a> Remapper<'a> {
 
     pub(super) fn map_structural_arg(&self, formal: &StructuralArgument) -> StructuralArgument {
         let mapped_tail = self.map_path_segments(&formal.path);
-        match self.place_map.get(&formal.place) {
+        match self.place_map.get(formal.place.get()) {
             Some(PlaceSubst::CallerArg { arg, .. }) => {
                 let mut path = Vec::with_capacity(arg.path.len() + mapped_tail.len());
                 self.push_caller_arg_path(&mut path, &arg.path);
@@ -379,7 +399,7 @@ impl<'a> Remapper<'a> {
         path: &[StructuralPathSegment],
     ) -> (PlaceId, Vec<StructuralPathSegment>) {
         let mapped_tail = self.map_path_segments(path);
-        match self.place_map.get(&place) {
+        match self.place_map.get(place.get()) {
             Some(PlaceSubst::CallerArg { arg, .. }) => {
                 let mut out = Vec::with_capacity(arg.path.len() + mapped_tail.len());
                 self.push_caller_arg_path(&mut out, &arg.path);
@@ -396,7 +416,7 @@ impl<'a> Remapper<'a> {
         place: PlaceId,
         path: &[CanonicalStructuralPathSegment],
     ) -> (PlaceId, Vec<CanonicalStructuralPathSegment>) {
-        match self.place_map.get(&place) {
+        match self.place_map.get(place.get()) {
             Some(PlaceSubst::CallerArg { arg, root }) => {
                 if arg.path.is_empty() {
                     return (arg.place, path.to_vec());
@@ -423,7 +443,7 @@ impl<'a> Remapper<'a> {
     ) -> (StructuralScalarStoreDestination, Vec<StructuralPathSegment>) {
         let mapped_tail = self.map_path_segments(path);
         let orig_place = destination.place();
-        match self.place_map.get(&orig_place) {
+        match self.place_map.get(orig_place.get()) {
             Some(PlaceSubst::CallerArg { arg, root }) => {
                 let caller_root = root
                     .as_ref()
@@ -435,7 +455,7 @@ impl<'a> Remapper<'a> {
                 (caller_root, out)
             }
             Some(PlaceSubst::Fresh(fresh)) => {
-                if let Some(remapped_root) = self.new_window_roots.get(fresh) {
+                if let Some(remapped_root) = self.new_window_roots.get(fresh.get()) {
                     return (remapped_root.clone(), mapped_tail);
                 }
                 let remapped_root = match destination {

@@ -392,7 +392,16 @@ pub(super) fn callee_is_sound_to_inline(
 /// calls out of those arms into the baseline dispatcher would leak
 /// feature-specialized code (`shlx`/`ymm`/`zmm`) into the dispatcher and break
 /// inter-procedural entry feature proofs on the guarded callees.
+#[cfg(test)]
 pub(super) fn collect_feature_probe_branch_blocks(caller: &AbstractFunction) -> Option<Vec<bool>> {
+    let mut block_pos = arena::DirectProbeTable::new();
+    collect_feature_probe_branch_blocks_with_scratch(caller, &mut block_pos).1
+}
+
+pub(super) fn collect_feature_probe_branch_blocks_with_scratch(
+    caller: &AbstractFunction,
+    block_index_by_id: &mut arena::DirectProbeTable<FastId, u32>,
+) -> (bool, Option<Vec<bool>>) {
     let mut probe_values: Vec<ValueId> = Vec::new();
     for block in &caller.blocks {
         for operation in &block.operations {
@@ -406,6 +415,7 @@ pub(super) fn collect_feature_probe_branch_blocks(caller: &AbstractFunction) -> 
             } else if let AbstractOperation::BooleanNot {
                 operand, result, ..
             } = operation
+                && !probe_values.is_empty()
                 && probe_values.contains(operand)
             {
                 probe_values.push(*result);
@@ -413,11 +423,11 @@ pub(super) fn collect_feature_probe_branch_blocks(caller: &AbstractFunction) -> 
         }
     }
     if probe_values.is_empty() {
-        return None;
+        return (false, None);
     }
-    let mut block_index_by_id: DenseIdMap<BlockId, usize> = DenseIdMap::new();
+    block_index_by_id.clear();
     for (block_index, block) in caller.blocks.iter().enumerate() {
-        block_index_by_id.insert(block.block, block_index);
+        block_index_by_id.insert(FastId(block.block.get()), block_index as u32);
     }
     let mut in_degree = vec![0u32; caller.blocks.len()];
     let mut targets = Vec::new();
@@ -425,8 +435,9 @@ pub(super) fn collect_feature_probe_branch_blocks(caller: &AbstractFunction) -> 
         targets.clear();
         block_successor_targets(block, &mut targets);
         for target_id in &targets {
-            if let Some(&target_idx) = block_index_by_id.get(target_id) {
-                in_degree[target_idx] = in_degree[target_idx].saturating_add(1);
+            if let Some(target_idx) = block_index_by_id.get(FastId(target_id.get())) {
+                let idx = target_idx as usize;
+                in_degree[idx] = in_degree[idx].saturating_add(1);
             }
         }
     }
@@ -442,17 +453,17 @@ pub(super) fn collect_feature_probe_branch_blocks(caller: &AbstractFunction) -> 
             && probe_values.contains(condition)
         {
             for target_id in [when_true.target, when_false.target] {
-                if let Some(&target_idx) = block_index_by_id.get(&target_id)
-                    && target_id != caller.entry
-                    && in_degree[target_idx] == 1
-                {
-                    guarded[target_idx] = true;
-                    any_guarded = true;
+                if let Some(target_idx) = block_index_by_id.get(FastId(target_id.get())) {
+                    let idx = target_idx as usize;
+                    if target_id != caller.entry && in_degree[idx] == 1 {
+                        guarded[idx] = true;
+                        any_guarded = true;
+                    }
                 }
             }
         }
     }
-    any_guarded.then_some(guarded)
+    (true, any_guarded.then_some(guarded))
 }
 
 #[derive(Clone, Copy)]
@@ -492,7 +503,7 @@ pub(super) fn find_next_inline_site(
     caller: &AbstractFunction,
     context: InlineSearchContext<'_>,
     scan: CallerScanState,
-    caller_roots: &mut Option<DenseIdMap<PlaceId, StructuralScalarStoreDestination>>,
+    scratch: &mut InlineScratch,
     analysis_cache: &mut CallerInlineAnalysisCache,
 ) -> Option<InlineSite> {
     let InlineSearchContext {
@@ -516,52 +527,14 @@ pub(super) fn find_next_inline_site(
         start_block,
         start_op,
     } = scan;
-    let has_any_remaining_call =
-        caller
-            .blocks
-            .iter()
-            .enumerate()
-            .skip(start_block)
-            .any(|(block_index, block)| {
-                let first_op = if block_index == start_block {
-                    start_op
-                } else {
-                    0
-                };
-                block.operations[first_op..].iter().any(|operation| {
-                    matches!(
-                        operation,
-                        AbstractOperation::CallStructural {
-                            suspension_crossing: None,
-                            callee: AbstractCallTarget::Machine(_),
-                            opening: None,
-                            ..
-                        }
-                    )
-                })
-            });
-    if !has_any_remaining_call {
-        return None;
-    }
-    let has_probe_arms = analysis_cache.feature_probe_arms(caller).is_some();
     for (block_index, block) in caller.blocks.iter().enumerate().skip(start_block) {
-        if has_probe_arms
-            && analysis_cache
-                .feature_probe_arms(caller)
-                .is_some_and(|arms| arms[block_index])
-        {
-            continue;
-        }
-        let site_hotness = analysis_cache
-            .block_hotness(caller, pgo_profile)
-            .get(block_index)
-            .copied()
-            .unwrap_or(CallSiteHotness::Warm);
         let first_op = if block_index == start_block {
             start_op
         } else {
             0
         };
+        let mut block_probe_checked = false;
+        let mut block_hotness_cached: Option<CallSiteHotness> = None;
         for (op_idx, operation) in block.operations.iter().enumerate().skip(first_op) {
             let (callee_machine, scalar_args, structural_args, call_result_multiplicity) =
                 match operation {
@@ -704,12 +677,43 @@ pub(super) fn find_next_inline_site(
             };
             let callee = &completed_callee.function;
             let mut facts = completed_callee.facts;
-            if scalar_args.len() != callee.parameters.len()
+            if facts.sound == Some(false)
+                || scalar_args.len() != callee.parameters.len()
                 || structural_args.len() != callee.structural_parameters.len()
             {
                 continue;
             }
-            let within_budget = |candidate: &mut CalleeInlineFacts| {
+            if !block_probe_checked {
+                block_probe_checked = true;
+                if analysis_cache
+                    .feature_probe_arms(caller, &mut scratch.block_pos)
+                    .is_some_and(|arms| arms[block_index])
+                {
+                    break;
+                }
+            }
+            let check_budget = |candidate: &mut CalleeInlineFacts,
+                                block_hotness_cached: &mut Option<CallSiteHotness>,
+                                analysis_cache: &mut CallerInlineAnalysisCache,
+                                block_pos: &mut arena::DirectProbeTable<FastId, u32>|
+             -> bool {
+                if let Some(decision) = candidate.within_budget_without_hotness(
+                    callee,
+                    layouts,
+                    call_site_counts[callee_idx],
+                    mode,
+                    caller_ops,
+                    caller_local_bytes,
+                ) {
+                    return decision;
+                }
+                let site_hotness = *block_hotness_cached.get_or_insert_with(|| {
+                    analysis_cache
+                        .block_hotness(caller, pgo_profile, block_pos)
+                        .get(block_index)
+                        .copied()
+                        .unwrap_or(CallSiteHotness::Warm)
+                });
                 candidate.within_budget_at_hotness(
                     callee,
                     layouts,
@@ -720,7 +724,12 @@ pub(super) fn find_next_inline_site(
                     caller_local_bytes,
                 )
             };
-            if !within_budget(&mut facts) {
+            if !check_budget(
+                &mut facts,
+                &mut block_hotness_cached,
+                analysis_cache,
+                &mut scratch.block_pos,
+            ) {
                 continue;
             }
             if !facts.is_sound(
@@ -732,11 +741,24 @@ pub(super) fn find_next_inline_site(
             ) {
                 continue;
             }
-            let roots = caller_roots.get_or_insert_with(|| collect_caller_window_roots(caller));
-            let Some(copies) =
-                plan_borrow_copies(callee, structural_args, roots, structural_types, layouts)
-            else {
-                continue;
+            let copies = if structural_args.is_empty() {
+                BorrowCopies::default()
+            } else {
+                if !scratch.caller_roots_ready {
+                    collect_caller_window_roots_into(caller, &mut scratch.caller_roots);
+                    scratch.caller_roots_ready = true;
+                }
+                let Some(copies) = plan_borrow_copies_with_scratch(
+                    callee,
+                    structural_args,
+                    &scratch.caller_roots,
+                    &scratch.pending_value_substs,
+                    structural_types,
+                    layouts,
+                ) else {
+                    continue;
+                };
+                copies
             };
             // The first check rejects costly callees before scanning their
             // uses. Only a call introducing actual copies changes these costs.
@@ -744,18 +766,24 @@ pub(super) fn find_next_inline_site(
                 && (copies
                     .charge(&mut facts, callee, layouts, caller_local_bytes)
                     .is_none()
-                    || !within_budget(&mut facts))
+                    || !check_budget(
+                        &mut facts,
+                        &mut block_hotness_cached,
+                        analysis_cache,
+                        &mut scratch.block_pos,
+                    ))
             {
                 continue;
             }
-            if !call_site_arguments_compatible(
+            if !call_site_arguments_compatible_with_scratch(
                 callee,
                 structural_args,
                 call_result_multiplicity,
-                roots,
+                &scratch.caller_roots,
                 structural_types,
                 type_index,
                 &copies,
+                &mut scratch.param_arg_by_place,
             ) {
                 continue;
             }
@@ -1569,6 +1597,37 @@ impl BorrowCopies {
     }
 }
 
+fn paths_equal_with_pending_values(
+    left: &[StructuralPathSegment],
+    right: &[StructuralPathSegment],
+    pending_value_substs: &PendingValueSubsts,
+) -> bool {
+    if pending_value_substs.is_empty() {
+        return left == right;
+    }
+    if left.len() != right.len() {
+        return false;
+    }
+    left.iter().zip(right).all(|(a, b)| match (a, b) {
+        (
+            StructuralPathSegment::RuntimeIndex {
+                index: a_idx,
+                obligation: a_obl,
+            },
+            StructuralPathSegment::RuntimeIndex {
+                index: b_idx,
+                obligation: b_obl,
+            },
+        ) => {
+            a_obl == b_obl
+                && resolve_pending_value(pending_value_substs, *a_idx)
+                    == resolve_pending_value(pending_value_substs, *b_idx)
+        }
+        _ => a == b,
+    })
+}
+
+#[cfg(test)]
 pub(super) fn plan_borrow_copies(
     callee: &AbstractFunction,
     structural_arguments: &[StructuralArgument],
@@ -1576,8 +1635,34 @@ pub(super) fn plan_borrow_copies(
     structural_types: &[StructuralTypeDeclaration],
     layouts: &StructuralLayouts<'_>,
 ) -> Option<BorrowCopies> {
+    let mut flat_roots = EpochValueMap::new();
+    for (place, root) in caller_roots.iter() {
+        flat_roots.insert(place.get(), root.clone());
+    }
+    let empty_pending = PendingValueSubsts::default();
+    plan_borrow_copies_with_scratch(
+        callee,
+        structural_arguments,
+        &flat_roots,
+        &empty_pending,
+        structural_types,
+        layouts,
+    )
+}
+
+pub(super) fn plan_borrow_copies_with_scratch(
+    callee: &AbstractFunction,
+    structural_arguments: &[StructuralArgument],
+    caller_roots: &EpochValueMap<StructuralScalarStoreDestination>,
+    pending_value_substs: &PendingValueSubsts,
+    structural_types: &[StructuralTypeDeclaration],
+    layouts: &StructuralLayouts<'_>,
+) -> Option<BorrowCopies> {
     let mut copies = BorrowCopies::default();
-    let mut sources = Vec::new();
+    let mut sources: Vec<(
+        (StructuralTypeId, PlaceId, &[StructuralPathSegment]),
+        (u32, u16),
+    )> = Vec::new();
     for (parameter, argument) in callee
         .structural_parameters
         .iter()
@@ -1600,7 +1685,7 @@ pub(super) fn plan_borrow_copies(
         {
             continue;
         }
-        let Some(caller_root) = caller_roots.get(&argument.place) else {
+        let Some(caller_root) = caller_roots.get(argument.place.get()) else {
             continue;
         };
         if !is_materializable_shared_borrow_path(
@@ -1617,29 +1702,50 @@ pub(super) fn plan_borrow_copies(
             continue;
         }
         let source = (type_id, argument.place, argument.path.as_slice());
-        let index =
-            if let Some(index) = sources.iter().position(|(existing, _)| *existing == source) {
-                index
-            } else {
-                // Place classification can omit padding or report zero. Only
-                // resolved storage geometry gives the cost of the new local.
-                let shape = layouts.shape(type_id).ok()?;
-                if shape.byte_size == 0 {
-                    return None;
-                }
-                copies.bytes = append_slot(copies.bytes, shape.byte_size, shape.alignment)?;
-                if copies.bytes > MAX_INLINED_CALLEE_FRAME_BYTES {
-                    return None;
-                }
-                sources.push((source, (shape.byte_size, shape.alignment)));
-                sources.len() - 1
-            };
+        let index = if let Some(index) = sources.iter().position(|(existing, _)| {
+            existing.0 == source.0
+                && existing.1 == source.1
+                && paths_equal_with_pending_values(existing.2, source.2, pending_value_substs)
+        }) {
+            index
+        } else {
+            // Place classification can omit padding or report zero. Only
+            // resolved storage geometry gives the cost of the new local.
+            let shape = layouts.shape(type_id).ok()?;
+            if shape.byte_size == 0 {
+                return None;
+            }
+            copies.bytes = append_slot(copies.bytes, shape.byte_size, shape.alignment)?;
+            if copies.bytes > MAX_INLINED_CALLEE_FRAME_BYTES {
+                return None;
+            }
+            sources.push((source, (shape.byte_size, shape.alignment)));
+            sources.len() - 1
+        };
         copies.by_parameter.insert(parameter.place, index);
     }
     copies.slots = sources.into_iter().map(|(_, slot)| slot).collect();
     Some(copies)
 }
 
+struct ParamArgLookup<'a> {
+    parameters: &'a [StructuralParameterDeclaration],
+    arguments: &'a [StructuralArgument],
+    index_by_place: &'a arena::DirectProbeTable<FastId, u32>,
+}
+
+impl<'a> ParamArgLookup<'a> {
+    #[inline]
+    fn get(
+        &self,
+        place: &PlaceId,
+    ) -> Option<(&'a StructuralParameterDeclaration, &'a StructuralArgument)> {
+        let index = self.index_by_place.get(FastId(place.get()))? as usize;
+        Some((&self.parameters[index], &self.arguments[index]))
+    }
+}
+
+#[cfg(test)]
 pub(super) fn call_site_arguments_compatible(
     callee: &AbstractFunction,
     structural_arguments: &[StructuralArgument],
@@ -1649,14 +1755,39 @@ pub(super) fn call_site_arguments_compatible(
     type_index: &terminal_semantics::descriptor_lifetimes::StructuralTypeIndex<'_>,
     copies: &BorrowCopies,
 ) -> bool {
-    let mut param_arg_by_place: DenseIdMap<
-        PlaceId,
-        (&StructuralParameterDeclaration, &StructuralArgument),
-    > = DenseIdMap::new();
-    for (parameter, argument) in callee
+    let mut flat_roots = EpochValueMap::new();
+    for (place, root) in caller_roots.iter() {
+        flat_roots.insert(place.get(), root.clone());
+    }
+    let mut scratch = arena::DirectProbeTable::new();
+    call_site_arguments_compatible_with_scratch(
+        callee,
+        structural_arguments,
+        call_result_multiplicity,
+        &flat_roots,
+        structural_types,
+        type_index,
+        copies,
+        &mut scratch,
+    )
+}
+
+pub(super) fn call_site_arguments_compatible_with_scratch(
+    callee: &AbstractFunction,
+    structural_arguments: &[StructuralArgument],
+    call_result_multiplicity: Option<terminal_psi::StructuralMultiplicity>,
+    caller_roots: &EpochValueMap<StructuralScalarStoreDestination>,
+    structural_types: &[StructuralTypeDeclaration],
+    type_index: &terminal_semantics::descriptor_lifetimes::StructuralTypeIndex<'_>,
+    copies: &BorrowCopies,
+    param_index_scratch: &mut arena::DirectProbeTable<FastId, u32>,
+) -> bool {
+    param_index_scratch.clear();
+    for (param_index, (parameter, argument)) in callee
         .structural_parameters
         .iter()
         .zip(structural_arguments)
+        .enumerate()
     {
         if copies.by_parameter.contains_key(&parameter.place) {
             continue;
@@ -1683,7 +1814,7 @@ pub(super) fn call_site_arguments_compatible(
                 )
             );
             let compatible_descriptor = argument.path.is_empty()
-                && caller_roots.get(&argument.place).is_some_and(|root| {
+                && caller_roots.get(argument.place.get()).is_some_and(|root| {
                     if root.structural_type() == parameter.structural_type
                         && (descriptor_has_access
                             || root_access(root, type_index) == Some(parameter.access))
@@ -1721,14 +1852,19 @@ pub(super) fn call_site_arguments_compatible(
             }
             if argument.path.is_empty()
                 && !caller_roots
-                    .get(&argument.place)
+                    .get(argument.place.get())
                     .is_some_and(|root| root_multiplicity(root) == parameter.multiplicity)
             {
                 return false;
             }
         }
-        param_arg_by_place.insert(parameter.place, (parameter, argument));
+        param_index_scratch.insert(FastId(parameter.place.get()), param_index as u32);
     }
+    let param_arg_by_place = ParamArgLookup {
+        parameters: callee.structural_parameters.as_ref(),
+        arguments: structural_arguments,
+        index_by_place: param_index_scratch,
+    };
 
     for block in &callee.blocks {
         for operation in &block.operations {
@@ -1742,7 +1878,7 @@ pub(super) fn call_site_arguments_compatible(
                 } => {
                     let place = destination.place();
                     if let Some((_, argument)) = param_arg_by_place.get(&place)
-                        && !caller_roots.contains_key(&argument.place)
+                        && !caller_roots.contains_key(argument.place.get())
                     {
                         return false;
                     }
@@ -1751,7 +1887,7 @@ pub(super) fn call_site_arguments_compatible(
                     if let Some((_, argument)) = param_arg_by_place.get(source)
                         && !argument.path.is_empty()
                     {
-                        let Some(root) = caller_roots.get(&argument.place) else {
+                        let Some(root) = caller_roots.get(argument.place.get()) else {
                             return false;
                         };
                         if try_convert_path_to_canonical(
@@ -1777,7 +1913,7 @@ pub(super) fn call_site_arguments_compatible(
                         }
                         if !argument.path.is_empty() && matches!(path, StructuralCopyPath::Case(_))
                         {
-                            let Some(root) = caller_roots.get(&argument.place) else {
+                            let Some(root) = caller_roots.get(argument.place.get()) else {
                                 return false;
                             };
                             if try_convert_path_to_canonical(
@@ -1837,7 +1973,7 @@ pub(super) fn call_site_arguments_compatible(
                 AbstractOperation::ReturnStructural { source, .. } => {
                     if let Some((parameter, argument)) = param_arg_by_place.get(source)
                         && (!argument.path.is_empty()
-                            || caller_roots.get(&argument.place).is_none_or(|root| {
+                            || caller_roots.get(argument.place.get()).is_none_or(|root| {
                                 root.structural_type() != parameter.structural_type
                             }))
                     {
@@ -1952,7 +2088,7 @@ pub(super) fn call_site_arguments_compatible(
                             .path
                             .iter()
                             .any(|seg| matches!(seg, StructuralPathSegment::RuntimeIndex { .. }))
-                            || caller_roots.get(&argument.place).is_none_or(|root| {
+                            || caller_roots.get(argument.place.get()).is_none_or(|root| {
                                 arg_path_crosses_canonical_view(
                                     type_index,
                                     root.structural_type(),
@@ -2081,7 +2217,7 @@ pub(super) fn call_site_arguments_compatible(
                 | AbstractOperation::UpgradeMutability { source, .. } => {
                     if let Some((parameter, argument)) = param_arg_by_place.get(&source.place)
                         && (!argument.path.is_empty()
-                            || caller_roots.get(&argument.place).is_none_or(|root| {
+                            || caller_roots.get(argument.place.get()).is_none_or(|root| {
                                 root.structural_type() != parameter.structural_type
                             }))
                     {
@@ -2141,11 +2277,8 @@ pub(super) fn call_site_arguments_compatible(
 
 fn structural_binding_compatible(
     binding: &AbstractStructuralBinding,
-    parameter_argument_by_place: &DenseIdMap<
-        PlaceId,
-        (&StructuralParameterDeclaration, &StructuralArgument),
-    >,
-    caller_roots: &DenseIdMap<PlaceId, StructuralScalarStoreDestination>,
+    parameter_argument_by_place: &ParamArgLookup<'_>,
+    caller_roots: &EpochValueMap<StructuralScalarStoreDestination>,
     structural_types: &[StructuralTypeDeclaration],
 ) -> bool {
     let Some((param, arg)) = parameter_argument_by_place.get(&binding.argument.place) else {
@@ -2158,7 +2291,7 @@ fn structural_binding_compatible(
     {
         return false;
     }
-    let Some(root) = caller_roots.get(&arg.place) else {
+    let Some(root) = caller_roots.get(arg.place.get()) else {
         return false;
     };
     if arg.path.is_empty() && root.structural_type() != param.structural_type {
@@ -2221,10 +2354,7 @@ fn structural_binding_compatible(
 
 fn cleanup_actions_compatible(
     actions: &[TerminalAffineCleanupAction],
-    parameter_argument_by_place: &DenseIdMap<
-        PlaceId,
-        (&StructuralParameterDeclaration, &StructuralArgument),
-    >,
+    parameter_argument_by_place: &ParamArgLookup<'_>,
 ) -> bool {
     for action in actions {
         match action {
@@ -2243,13 +2373,14 @@ fn cleanup_actions_compatible(
     true
 }
 
-fn collect_caller_window_roots(
+fn collect_caller_window_roots_into(
     caller: &AbstractFunction,
-) -> DenseIdMap<PlaceId, StructuralScalarStoreDestination> {
-    let mut roots = DenseIdMap::new();
+    roots: &mut EpochValueMap<StructuralScalarStoreDestination>,
+) {
+    roots.clear();
     for structural_parameter in caller.structural_parameters.iter() {
         roots.insert(
-            structural_parameter.place,
+            structural_parameter.place.get(),
             StructuralScalarStoreDestination::Parameter(structural_parameter.clone()),
         );
     }
@@ -2263,12 +2394,12 @@ fn collect_caller_window_roots(
             } else {
                 StructuralScalarStoreDestination::Parameter(structural_parameter.clone())
             };
-            roots.insert(structural_parameter.place, root);
+            roots.insert(structural_parameter.place.get(), root);
         }
         for operation in &block.operations {
             if let Some((op_id, result)) = operation_structural_result(operation) {
                 roots.insert(
-                    result.place,
+                    result.place.get(),
                     StructuralScalarStoreDestination::OwnedResult {
                         producer: op_id,
                         result: result.clone(),
@@ -2277,7 +2408,6 @@ fn collect_caller_window_roots(
             }
         }
     }
-    roots
 }
 
 pub(super) fn operation_structural_result(
