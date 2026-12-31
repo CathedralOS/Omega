@@ -33,6 +33,7 @@ mod code_layout;
 mod difference;
 mod layout_replay;
 mod scalar;
+mod wide_integer_constants;
 
 fn check_missing_framed_reference(
     physical: &crate::driver::register::compile_body::StreamedPhysicalBody,

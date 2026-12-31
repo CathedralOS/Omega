@@ -686,6 +686,7 @@ pub(crate) fn resolve_element_view(
             | AbstractOperation::PortWrite { .. }
             | AbstractOperation::RegisterAccess { .. }
             | AbstractOperation::IntegerConstant { .. }
+            | AbstractOperation::WideIntegerConstant { .. }
             | AbstractOperation::IeeeFloatConstant { .. }
             | AbstractOperation::FloatResultPolicy { .. }
             | AbstractOperation::NearestIeeeFloatFusedMultiplyAdd { .. }

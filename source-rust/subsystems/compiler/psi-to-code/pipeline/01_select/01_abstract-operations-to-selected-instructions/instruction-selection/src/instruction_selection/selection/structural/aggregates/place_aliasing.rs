@@ -858,6 +858,7 @@ impl PlaceAliasingFacts {
                     | Kind::BitwiseXor { .. }
                     | Kind::BitwiseNot { .. }
                     | Kind::BitOp { .. }
+                    | Kind::WideIntegerConstant { .. }
                     | Kind::Compare { .. } => {}
                 }
             }
@@ -1219,6 +1220,7 @@ impl PlaceAliasingFacts {
                         | Kind::BitwiseXor { .. }
                         | Kind::BitwiseNot { .. }
                         | Kind::BitOp { .. }
+                        | Kind::WideIntegerConstant { .. }
                         | Kind::Compare { .. } => continue,
                     };
                     let dest = result.place;

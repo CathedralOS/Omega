@@ -477,6 +477,7 @@ pub(in crate::wasm::lower) fn lower_worker_coroutine(
                 | AbstractOperation::PortWrite { .. }
                 | AbstractOperation::RegisterAccess { .. }
                 | AbstractOperation::IntegerConstant { .. }
+                | AbstractOperation::WideIntegerConstant { .. }
                 | AbstractOperation::IeeeFloatConstant { .. }
                 | AbstractOperation::FloatResultPolicy { .. }
                 | AbstractOperation::NearestIeeeFloatFusedMultiplyAdd { .. }

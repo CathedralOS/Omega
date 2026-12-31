@@ -137,6 +137,7 @@ pub(crate) fn abstract_boundary_invocation(
         | AbstractOperation::PortWrite { .. }
         | AbstractOperation::RegisterAccess { .. }
         | AbstractOperation::IntegerConstant { .. }
+        | AbstractOperation::WideIntegerConstant { .. }
         | AbstractOperation::IeeeFloatConstant { .. }
         | AbstractOperation::FloatResultPolicy { .. }
         | AbstractOperation::NearestIeeeFloatFusedMultiplyAdd { .. }

@@ -210,6 +210,7 @@ pub(super) fn scan_op_max_ids(
         | AbstractOperation::PortWrite { .. }
         | AbstractOperation::RegisterAccess { .. }
         | AbstractOperation::IntegerConstant { .. }
+        | AbstractOperation::WideIntegerConstant { .. }
         | AbstractOperation::IeeeFloatConstant { .. }
         | AbstractOperation::FloatResultPolicy { .. }
         | AbstractOperation::NearestIeeeFloatFusedMultiplyAdd { .. }
@@ -1545,6 +1546,17 @@ impl<'a> Remapper<'a> {
                 result: self.map_value(*result),
                 scalar_type: *scalar_type,
                 value: *value,
+            },
+            AbstractOperation::WideIntegerConstant {
+                psi_operation,
+                result,
+                scalar_type,
+                limbs,
+            } => AbstractOperation::WideIntegerConstant {
+                psi_operation: self.map_op(*psi_operation),
+                result: self.map_value(*result),
+                scalar_type: *scalar_type,
+                limbs: std::sync::Arc::clone(limbs),
             },
             AbstractOperation::IeeeFloatConstant {
                 psi_operation,

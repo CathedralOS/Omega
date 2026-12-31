@@ -354,6 +354,7 @@ pub(super) fn packed_op_uses_zmm(
         | LegalizedScalarInstructionKind::StructuralLeafCopy { .. }
         | LegalizedScalarInstructionKind::StoreStructuralField { .. }
         | LegalizedScalarInstructionKind::Constant(_)
+        | LegalizedScalarInstructionKind::WideIntegerConstant { .. }
         | LegalizedScalarInstructionKind::ElementViewFixedArray { .. }
         | LegalizedScalarInstructionKind::BorrowAt { .. }
         | LegalizedScalarInstructionKind::UpgradeMutability { .. }
@@ -1507,6 +1508,7 @@ pub(super) fn instruction_admits_vector_place<'op>(
         | LegalizedScalarInstructionKind::ElementViewWrite { .. }
         | LegalizedScalarInstructionKind::ElementViewRead { .. }
         | LegalizedScalarInstructionKind::Constant(_)
+        | LegalizedScalarInstructionKind::WideIntegerConstant { .. }
         | LegalizedScalarInstructionKind::BooleanNot { .. }
         | LegalizedScalarInstructionKind::IntegerWiden { .. }
         | LegalizedScalarInstructionKind::ScalarRepresentationView { .. }

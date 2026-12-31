@@ -896,6 +896,9 @@ pub(crate) fn project_kind<'a>(
             accepted_fact: fact(*obligation)?,
         },
         Operation::IntegerConstant { value, .. } => Kind::Constant(*value),
+        Operation::WideIntegerConstant { limbs, .. } => Kind::WideIntegerConstant {
+            limbs: std::sync::Arc::clone(limbs),
+        },
         Operation::BooleanConstant { value, .. } => Kind::Constant(
             semantic_vocabulary::IntegerValue::Unsigned(u128::from(*value)),
         ),

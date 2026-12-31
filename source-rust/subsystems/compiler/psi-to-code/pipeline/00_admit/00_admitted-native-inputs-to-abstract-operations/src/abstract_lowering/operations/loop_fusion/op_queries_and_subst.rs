@@ -9,6 +9,7 @@ pub(in crate::abstract_lowering::operations) fn is_pure_header_op(
     matches!(
         operation,
         AbstractOperation::IntegerConstant { .. }
+            | AbstractOperation::WideIntegerConstant { .. }
             | AbstractOperation::BooleanConstant { .. }
             | AbstractOperation::IeeeFloatConstant { .. }
             | AbstractOperation::ByteSequenceLength { .. }
@@ -211,6 +212,11 @@ pub(super) fn defined_scalar_value_and_type(
 ) -> Option<(ValueId, ScalarType)> {
     match operation {
         AbstractOperation::IntegerConstant {
+            result,
+            scalar_type,
+            ..
+        }
+        | AbstractOperation::WideIntegerConstant {
             result,
             scalar_type,
             ..
@@ -664,6 +670,7 @@ pub(super) fn visit_used_scalar_values(
         | AbstractOperation::SelectMachine { .. }
         | AbstractOperation::PortWrite { .. }
         | AbstractOperation::IntegerConstant { .. }
+        | AbstractOperation::WideIntegerConstant { .. }
         | AbstractOperation::IeeeFloatConstant { .. }
         | AbstractOperation::BooleanConstant { .. }
         | AbstractOperation::StructuralScalarFieldRead { .. }
@@ -809,6 +816,7 @@ pub(super) fn substitute_op(
             sub_arg(obs, place_map);
         }
         AbstractOperation::IntegerConstant { observed: None, .. }
+        | AbstractOperation::WideIntegerConstant { .. }
         | AbstractOperation::BooleanConstant { .. }
         | AbstractOperation::IeeeFloatConstant { .. }
         | AbstractOperation::EstablishNativeCodeLayout { .. }

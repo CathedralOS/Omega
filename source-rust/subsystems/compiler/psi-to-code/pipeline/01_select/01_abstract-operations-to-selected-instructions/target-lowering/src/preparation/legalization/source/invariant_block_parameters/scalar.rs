@@ -387,7 +387,8 @@ fn audit_kind_unsupported_scalars(
         | Kind::EstablishStructuralLocal { .. }
         | Kind::EstablishTrivialAffineLocal { .. }
         | Kind::EstablishByteSequenceLiteral { .. }
-        | Kind::Constant(_) => {}
+        | Kind::Constant(_)
+        | Kind::WideIntegerConstant { .. } => {}
     }
 }
 
@@ -970,6 +971,7 @@ fn rewrite_kind_scalars(kind: &mut Kind, map: &DenseIdMap<ValueId, ValueId>) {
         | Kind::EstablishTrivialAffineLocal { .. }
         | Kind::EstablishByteSequenceLiteral { .. }
         | Kind::Constant(_)
+        | Kind::WideIntegerConstant { .. }
         | Kind::BoundarySettlement(_)
         | Kind::NormalizedForeignCall(_) => {}
         Kind::CoreResidentStore { address, value, .. } => {

@@ -348,6 +348,7 @@ pub(super) fn collect_backed_non_exact_facts(
                 | LegalizedScalarInstructionKind::ByteSequenceEqual { .. }
                 | LegalizedScalarInstructionKind::ElementViewLength { .. }
                 | LegalizedScalarInstructionKind::Constant(_)
+                | LegalizedScalarInstructionKind::WideIntegerConstant { .. }
                 | LegalizedScalarInstructionKind::BooleanNot { .. }
                 | LegalizedScalarInstructionKind::IntegerWiden { .. }
                 | LegalizedScalarInstructionKind::ScalarRepresentationView { .. }

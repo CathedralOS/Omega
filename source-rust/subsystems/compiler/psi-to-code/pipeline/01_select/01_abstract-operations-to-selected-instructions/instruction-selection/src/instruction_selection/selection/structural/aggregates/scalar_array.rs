@@ -381,6 +381,7 @@ impl ByteSliceArrayAliasPlan {
                     | Kind::BitwiseXor { .. }
                     | Kind::BitwiseNot { .. }
                     | Kind::BitOp { .. }
+                    | Kind::WideIntegerConstant { .. }
                     | Kind::Compare { .. } => {}
                 }
             }
@@ -636,6 +637,7 @@ impl ByteSliceArrayAliasPlan {
                     | Kind::BitwiseXor { .. }
                     | Kind::BitwiseNot { .. }
                     | Kind::BitOp { .. }
+                    | Kind::WideIntegerConstant { .. }
                     | Kind::Compare { .. } => {}
                 }
             }
@@ -1064,6 +1066,7 @@ fn instruction_preserves_scalar_reads(kind: &Kind) -> bool {
         | Kind::PackedFloatBinary { .. }
         | Kind::PackedFloatTernary { .. }
         | Kind::Constant(_)
+        | Kind::WideIntegerConstant { .. }
         | Kind::BooleanNot { .. }
         | Kind::IntegerWiden { .. }
         | Kind::ScalarRepresentationView { .. }

@@ -168,6 +168,7 @@ impl<'a> TargetInterruptAuthorization<'a> {
             | TargetUnitOperation::EstablishByteSequenceConcatenation { .. }
             | TargetUnitOperation::EstablishByteSequenceLiteral { .. }
             | TargetUnitOperation::IntegerConstant { .. }
+            | TargetUnitOperation::WideIntegerConstant { .. }
             | TargetUnitOperation::BooleanConstant { .. }
             | TargetUnitOperation::WriteOnlyPrimitiveStore { .. }
             | TargetUnitOperation::StructuralScalarFieldStore { .. }

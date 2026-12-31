@@ -259,6 +259,7 @@ pub(crate) fn physical_authority_use(operation: &AbstractOperation) -> PhysicalA
         | AbstractOperation::DecomposeStructuralValue { .. }
         | AbstractOperation::TransformContent { .. }
         | AbstractOperation::IntegerConstant { .. }
+        | AbstractOperation::WideIntegerConstant { .. }
         | AbstractOperation::IeeeFloatConstant { .. }
         | AbstractOperation::IeeeFloatCompare { .. }
         | AbstractOperation::NearestIeeeFloatFusedMultiplyAdd { .. }

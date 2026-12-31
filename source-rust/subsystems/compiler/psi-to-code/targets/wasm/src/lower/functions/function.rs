@@ -1774,6 +1774,7 @@ pub(in crate::wasm::lower) fn try_lower_terminator_op(
         | AbstractOperation::PortWrite { .. }
         | AbstractOperation::RegisterAccess { .. }
         | AbstractOperation::IntegerConstant { .. }
+        | AbstractOperation::WideIntegerConstant { .. }
         | AbstractOperation::IeeeFloatConstant { .. }
         | AbstractOperation::FloatResultPolicy { .. }
         | AbstractOperation::NearestIeeeFloatFusedMultiplyAdd { .. }

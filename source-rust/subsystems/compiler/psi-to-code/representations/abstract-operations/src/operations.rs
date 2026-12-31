@@ -553,6 +553,14 @@ define_abstract_operations! {
         scalar_type: ScalarType,
         value: IntegerValue,
     },
+    /// Fixed-width (`65..=4096`-bit) compile-time integer constant stored as
+    /// canonical little-endian two's-complement 64-bit limbs.
+    WideIntegerConstant {
+        psi_operation: OperationId,
+        result: ValueId,
+        scalar_type: ScalarType,
+        limbs: std::sync::Arc<[u64]>,
+    },
     IeeeFloatConstant {
         psi_operation: OperationId,
         result: ValueId,
@@ -1046,6 +1054,7 @@ macro_rules! visit_structural_paths {
             | AbstractOperation::PortWrite { .. }
             | AbstractOperation::RegisterAccess { .. }
             | AbstractOperation::IntegerConstant { .. }
+            | AbstractOperation::WideIntegerConstant { .. }
             | AbstractOperation::IeeeFloatConstant { .. }
             | AbstractOperation::FloatResultPolicy { .. }
             | AbstractOperation::NearestIeeeFloatFusedMultiplyAdd { .. }
@@ -1186,6 +1195,7 @@ impl AbstractOperation {
             | Self::PortWrite { .. }
             | Self::RegisterAccess { .. }
             | Self::IntegerConstant { .. }
+            | Self::WideIntegerConstant { .. }
             | Self::IeeeFloatConstant { .. }
             | Self::FloatResultPolicy { .. }
             | Self::NearestIeeeFloatFusedMultiplyAdd { .. }
@@ -1316,6 +1326,7 @@ impl AbstractOperation {
             | Self::PortWrite { .. }
             | Self::RegisterAccess { .. }
             | Self::IntegerConstant { .. }
+            | Self::WideIntegerConstant { .. }
             | Self::IeeeFloatConstant { .. }
             | Self::FloatResultPolicy { .. }
             | Self::NearestIeeeFloatFusedMultiplyAdd { .. }
@@ -1451,6 +1462,7 @@ impl AbstractOperation {
             | Self::PortWrite { .. }
             | Self::RegisterAccess { .. }
             | Self::IntegerConstant { .. }
+            | Self::WideIntegerConstant { .. }
             | Self::IeeeFloatConstant { .. }
             | Self::FloatResultPolicy { .. }
             | Self::NearestIeeeFloatFusedMultiplyAdd { .. }
@@ -1576,6 +1588,7 @@ impl AbstractOperation {
             | Self::PortWrite { .. }
             | Self::RegisterAccess { .. }
             | Self::IntegerConstant { .. }
+            | Self::WideIntegerConstant { .. }
             | Self::IeeeFloatConstant { .. }
             | Self::FloatResultPolicy { .. }
             | Self::NearestIeeeFloatFusedMultiplyAdd { .. }
@@ -1743,6 +1756,7 @@ impl AbstractOperation {
             | Self::PortWrite { .. }
             | Self::RegisterAccess { .. }
             | Self::IntegerConstant { .. }
+            | Self::WideIntegerConstant { .. }
             | Self::IeeeFloatConstant { .. }
             | Self::FloatResultPolicy { .. }
             | Self::NearestIeeeFloatFusedMultiplyAdd { .. }
@@ -1856,6 +1870,7 @@ impl AbstractOperation {
             | Self::PortWrite { .. }
             | Self::RegisterAccess { .. }
             | Self::IntegerConstant { .. }
+            | Self::WideIntegerConstant { .. }
             | Self::IeeeFloatConstant { .. }
             | Self::FloatResultPolicy { .. }
             | Self::NearestIeeeFloatFusedMultiplyAdd { .. }
@@ -1998,6 +2013,7 @@ impl AbstractOperation {
             | Self::PortWrite { psi_operation, .. }
             | Self::RegisterAccess { psi_operation, .. }
             | Self::IntegerConstant { psi_operation, .. }
+            | Self::WideIntegerConstant { psi_operation, .. }
             | Self::IeeeFloatConstant { psi_operation, .. }
             | Self::IeeeFloatCompare { psi_operation, .. }
             | Self::FloatResultPolicy { psi_operation, .. }
@@ -2091,6 +2107,40 @@ impl AbstractOperation {
             value: *value,
             count: *count,
         })
+    }
+}
+
+/// Validates that `limbs` is a canonical little-endian two's-complement
+/// representation of a `65..=4096`-bit fixed-width integer `scalar_type`
+/// (exact limb count `ceil(bits / 64)`, zero-extended top bits for unsigned,
+/// sign-extended top bits for signed).
+pub fn wide_integer_limbs_valid(scalar_type: IntegerType, limbs: &[u64]) -> bool {
+    if scalar_type.carrier() != semantic_vocabulary::IntegerCarrier::Fixed {
+        return false;
+    }
+    let Some(bits) = scalar_type.bits() else {
+        return false;
+    };
+    if bits <= 64 || bits > semantic_vocabulary::MAXIMUM_FIXED_INTEGER_WIDTH {
+        return false;
+    }
+    let expected_limb_count = usize::from(bits.div_ceil(64));
+    if limbs.len() != expected_limb_count {
+        return false;
+    }
+    let remainder_bits = bits % 64;
+    if remainder_bits == 0 {
+        return true;
+    }
+    let Some(&top_limb) = limbs.last() else {
+        return false;
+    };
+    match scalar_type.sign() {
+        semantic_vocabulary::IntegerSign::Unsigned => (top_limb >> remainder_bits) == 0,
+        semantic_vocabulary::IntegerSign::Signed => {
+            let shift = 64 - remainder_bits;
+            (((top_limb as i64) << shift) >> shift) == (top_limb as i64)
+        }
     }
 }
 

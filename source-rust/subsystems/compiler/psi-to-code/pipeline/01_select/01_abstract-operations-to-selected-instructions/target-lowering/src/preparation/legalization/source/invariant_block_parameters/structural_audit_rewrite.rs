@@ -473,6 +473,7 @@ pub(super) fn audit_kind_places(
         | Kind::BitwiseXor { .. }
         | Kind::BitwiseNot { .. }
         | Kind::BitOp { .. }
+        | Kind::WideIntegerConstant { .. }
         | Kind::Compare { .. } => {}
     }
 }
@@ -876,6 +877,7 @@ pub(super) fn rewrite_kind_places(
         | Kind::BitwiseXor { .. }
         | Kind::BitwiseNot { .. }
         | Kind::BitOp { .. }
+        | Kind::WideIntegerConstant { .. }
         | Kind::Compare { .. } => {}
     }
 }

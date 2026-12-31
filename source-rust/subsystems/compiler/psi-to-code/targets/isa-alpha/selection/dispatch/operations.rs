@@ -33,6 +33,9 @@ impl Selector<'_> {
                     self.code.push(Instruction::Imm(Value(destination), bits));
                 }
             }
+            Operation::WideIntegerConstant { .. } => {
+                return Err("wide integer constant >128-bit is not supported on Alpha".into());
+            }
             Operation::MachineAddress { machine } => {
                 self.indirect_targets.push(*machine);
                 self.code
@@ -1086,6 +1089,7 @@ impl Selector<'_> {
                     | Operation::ElementViewRead { .. }
                     | Operation::ElementViewLength { .. }
                     | Operation::Constant(_)
+                    | Operation::WideIntegerConstant { .. }
                     | Operation::BooleanNot { .. }
                     | Operation::IntegerWiden { .. }
                     | Operation::ScalarRepresentationView { .. }

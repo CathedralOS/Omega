@@ -262,6 +262,7 @@ LegalizedScalarInstructionKind::ReloadSegmentDescriptors { gdt, scratch, .. } =>
                 | LegalizedScalarInstructionKind::AlphaConsoleWriteByte { .. }
                 | LegalizedScalarInstructionKind::EstablishByteSequenceLiteral { .. }
                 | LegalizedScalarInstructionKind::Constant(_)
+                | LegalizedScalarInstructionKind::WideIntegerConstant { .. }
                 | LegalizedScalarInstructionKind::BooleanNot { .. }
                 | LegalizedScalarInstructionKind::IntegerWiden { .. }
                 | LegalizedScalarInstructionKind::ScalarRepresentationView { .. }

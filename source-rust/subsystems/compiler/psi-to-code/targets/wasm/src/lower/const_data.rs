@@ -408,7 +408,8 @@ fn record_scalar_def(
         | AbstractOperation::IntegerBitwiseXor { result, .. }
         | AbstractOperation::IntegerShift { result, .. }
         | AbstractOperation::IntegerArithmetic { result, .. }
-        | AbstractOperation::TrappingInteger { result, .. } => Some(*result),
+        | AbstractOperation::TrappingInteger { result, .. }
+        | AbstractOperation::WideIntegerConstant { result, .. } => Some(*result),
         AbstractOperation::CallStructural { result, .. } => match result {
             AbstractStructuralCallResult::Scalar(entry) => Some(entry.value),
             AbstractStructuralCallResult::Unit
@@ -1039,6 +1040,7 @@ fn analyze_place_mutability(
                 | AbstractOperation::PortWrite { .. }
                 | AbstractOperation::RegisterAccess { .. }
                 | AbstractOperation::IntegerConstant { .. }
+                | AbstractOperation::WideIntegerConstant { .. }
                 | AbstractOperation::IeeeFloatConstant { .. }
                 | AbstractOperation::FloatResultPolicy { .. }
                 | AbstractOperation::NearestIeeeFloatFusedMultiplyAdd { .. }
@@ -1357,6 +1359,7 @@ fn try_fold_constant_producer(
         | AbstractOperation::PortWrite { .. }
         | AbstractOperation::RegisterAccess { .. }
         | AbstractOperation::IntegerConstant { .. }
+        | AbstractOperation::WideIntegerConstant { .. }
         | AbstractOperation::IeeeFloatConstant { .. }
         | AbstractOperation::FloatResultPolicy { .. }
         | AbstractOperation::NearestIeeeFloatFusedMultiplyAdd { .. }
@@ -1906,6 +1909,7 @@ fn collect_runtime_live_places(
                 | AbstractOperation::SelectMachine { .. }
                 | AbstractOperation::PortWrite { .. }
                 | AbstractOperation::RegisterAccess { .. }
+                | AbstractOperation::WideIntegerConstant { .. }
                 | AbstractOperation::IeeeFloatConstant { .. }
                 | AbstractOperation::FloatResultPolicy { .. }
                 | AbstractOperation::NearestIeeeFloatFusedMultiplyAdd { .. }

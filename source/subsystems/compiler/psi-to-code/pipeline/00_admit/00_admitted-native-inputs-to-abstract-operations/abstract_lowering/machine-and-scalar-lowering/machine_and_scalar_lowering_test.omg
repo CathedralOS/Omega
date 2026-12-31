@@ -234,65 +234,120 @@ public machine test_ported_scalar_lowering_admission_rules()
         true,
         1u32,
         1u32,
-        |machine_and_scalar_lowering|::SCALAR_APP_VALUE_INTEGER
+        |machine_and_scalar_lowering|::SCALAR_APP_VALUE_INTEGER,
+        true,
+        64u32
     ) == |machine_and_scalar_lowering|::SCALAR_APP_ERR_UNCLOSED);
     assert_true(|machine_and_scalar_lowering|::classify_scalar_application_lowering(
         true,
         true,
         1u32,
         2u32,
-        |machine_and_scalar_lowering|::SCALAR_APP_VALUE_INTEGER
+        |machine_and_scalar_lowering|::SCALAR_APP_VALUE_INTEGER,
+        true,
+        64u32
     ) == |machine_and_scalar_lowering|::SCALAR_APP_ERR_CARRIER_MISMATCH);
     assert_true(|machine_and_scalar_lowering|::classify_scalar_application_lowering(
         true,
         true,
         1u32,
         1u32,
-        |machine_and_scalar_lowering|::SCALAR_APP_VALUE_BOOLEAN
+        |machine_and_scalar_lowering|::SCALAR_APP_VALUE_BOOLEAN,
+        false,
+        0u32
     ) == |machine_and_scalar_lowering|::SCALAR_APP_ADMIT_BOOLEAN);
     assert_true(|machine_and_scalar_lowering|::classify_scalar_application_lowering(
         true,
         true,
         2u32,
         2u32,
-        |machine_and_scalar_lowering|::SCALAR_APP_VALUE_INTEGER
+        |machine_and_scalar_lowering|::SCALAR_APP_VALUE_INTEGER,
+        true,
+        64u32
     ) == |machine_and_scalar_lowering|::SCALAR_APP_ADMIT_INTEGER);
     assert_true(|machine_and_scalar_lowering|::classify_scalar_application_lowering(
         true,
         true,
         3u32,
         3u32,
-        |machine_and_scalar_lowering|::SCALAR_APP_VALUE_IEEE_FLOAT
+        |machine_and_scalar_lowering|::SCALAR_APP_VALUE_IEEE_FLOAT,
+        false,
+        0u32
     ) == |machine_and_scalar_lowering|::SCALAR_APP_ADMIT_IEEE_FLOAT);
     assert_true(|machine_and_scalar_lowering|::classify_scalar_application_lowering(
         true,
         true,
         4u32,
         4u32,
-        |machine_and_scalar_lowering|::SCALAR_APP_VALUE_CALLABLE
+        |machine_and_scalar_lowering|::SCALAR_APP_VALUE_CALLABLE,
+        false,
+        0u32
     ) == |machine_and_scalar_lowering|::SCALAR_APP_ERR_UNADMITTED_CALLABLE);
     assert_true(|machine_and_scalar_lowering|::classify_scalar_application_lowering(
         true,
         true,
         5u32,
         5u32,
-        |machine_and_scalar_lowering|::SCALAR_APP_VALUE_HOST_ADDRESS
+        |machine_and_scalar_lowering|::SCALAR_APP_VALUE_HOST_ADDRESS,
+        false,
+        0u32
     ) == |machine_and_scalar_lowering|::SCALAR_APP_ERR_UNMATERIALIZABLE_HOST_ADDRESS);
     assert_true(|machine_and_scalar_lowering|::classify_scalar_application_lowering(
         true,
         true,
         6u32,
         6u32,
-        |machine_and_scalar_lowering|::SCALAR_APP_VALUE_UNDETERMINED_NAN
+        |machine_and_scalar_lowering|::SCALAR_APP_VALUE_UNDETERMINED_NAN,
+        false,
+        0u32
     ) == |machine_and_scalar_lowering|::SCALAR_APP_ERR_UNMATERIALIZABLE_NAN);
+    // Wide integer constants: fixed-width <= 4096 bits admit; unbounded i/u, 0-bit, or > 4096 fail closed.
     assert_true(|machine_and_scalar_lowering|::classify_scalar_application_lowering(
         true,
         true,
         7u32,
         7u32,
-        |machine_and_scalar_lowering|::SCALAR_APP_VALUE_WIDE_INTEGER
+        |machine_and_scalar_lowering|::SCALAR_APP_VALUE_WIDE_INTEGER,
+        true,
+        256u32
+    ) == |machine_and_scalar_lowering|::SCALAR_APP_ADMIT_WIDE_INTEGER);
+    assert_true(|machine_and_scalar_lowering|::classify_scalar_application_lowering(
+        true,
+        true,
+        7u32,
+        7u32,
+        |machine_and_scalar_lowering|::SCALAR_APP_VALUE_WIDE_INTEGER,
+        true,
+        4096u32
+    ) == |machine_and_scalar_lowering|::SCALAR_APP_ADMIT_WIDE_INTEGER);
+    assert_true(|machine_and_scalar_lowering|::classify_scalar_application_lowering(
+        true,
+        true,
+        7u32,
+        7u32,
+        |machine_and_scalar_lowering|::SCALAR_APP_VALUE_WIDE_INTEGER,
+        false,
+        0u32
     ) == |machine_and_scalar_lowering|::SCALAR_APP_ERR_UNMATERIALIZABLE_WIDE_INT);
-    assert_true(|machine_and_scalar_lowering|::classify_scalar_application_lowering(true, true, 8u32, 8u32, 99u8) == |machine_and_scalar_lowering|::SCALAR_APP_ERR_INVALID_VALUE_KIND);
+    assert_true(|machine_and_scalar_lowering|::classify_scalar_application_lowering(
+        true,
+        true,
+        7u32,
+        7u32,
+        |machine_and_scalar_lowering|::SCALAR_APP_VALUE_WIDE_INTEGER,
+        true,
+        4097u32
+    ) == |machine_and_scalar_lowering|::SCALAR_APP_ERR_UNMATERIALIZABLE_WIDE_INT);
+    assert_true(|machine_and_scalar_lowering|::classify_scalar_application_lowering(
+        true,
+        true,
+        7u32,
+        7u32,
+        |machine_and_scalar_lowering|::SCALAR_APP_VALUE_WIDE_INTEGER,
+        true,
+        0u32
+    ) == |machine_and_scalar_lowering|::SCALAR_APP_ERR_UNMATERIALIZABLE_WIDE_INT);
+    assert_true(|machine_and_scalar_lowering|::classify_scalar_application_lowering(true, true, 8u32, 8u32, 99u8, false, 0u32) == |machine_and_scalar_lowering|::SCALAR_APP_ERR_INVALID_VALUE_KIND);
 }
 
 public machine test_calls_and_routing_operation_admission()

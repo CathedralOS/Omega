@@ -1443,6 +1443,7 @@ fn select_function(
                 | LegalizedScalarInstructionKind::ElementViewRead { .. }
                 | LegalizedScalarInstructionKind::ElementViewLength { .. }
                 | LegalizedScalarInstructionKind::Constant(_)
+                | LegalizedScalarInstructionKind::WideIntegerConstant { .. }
                 | LegalizedScalarInstructionKind::BooleanNot { .. }
                 | LegalizedScalarInstructionKind::IntegerWiden { .. }
                 | LegalizedScalarInstructionKind::ScalarRepresentationView { .. }
@@ -1595,6 +1596,7 @@ fn select_function(
                             | LegalizedScalarInstructionKind::ElementViewRead { .. }
                             | LegalizedScalarInstructionKind::ElementViewLength { .. }
                             | LegalizedScalarInstructionKind::Constant(_)
+                            | LegalizedScalarInstructionKind::WideIntegerConstant { .. }
                             | LegalizedScalarInstructionKind::BooleanNot { .. }
                             | LegalizedScalarInstructionKind::IntegerWiden { .. }
                             | LegalizedScalarInstructionKind::ScalarRepresentationView { .. }
@@ -1680,7 +1682,8 @@ fn select_function(
                     | LegalizedScalarInstructionKind::RegisterAccess { .. }
                     | LegalizedScalarInstructionKind::AtomicFence { .. }
                     | LegalizedScalarInstructionKind::AtomicAccess { .. }
-                    | LegalizedScalarInstructionKind::AccessorScalarAccess { .. } => {
+                    | LegalizedScalarInstructionKind::AccessorScalarAccess { .. }
+                    | LegalizedScalarInstructionKind::WideIntegerConstant { .. } => {
                         return Err(invalid());
                     }
                     LegalizedScalarInstructionKind::IeeeFloatCompare { .. } => {

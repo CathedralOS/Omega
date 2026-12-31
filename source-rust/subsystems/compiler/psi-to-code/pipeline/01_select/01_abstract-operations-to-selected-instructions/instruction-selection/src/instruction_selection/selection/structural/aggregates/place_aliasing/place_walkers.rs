@@ -261,6 +261,7 @@ pub(super) fn for_each_instruction_place(
         | Kind::AlphaConsoleWriteByte { .. }
         | Kind::BoundarySettlement(_)
         | Kind::Constant(_)
+        | Kind::WideIntegerConstant { .. }
         | Kind::BooleanNot { .. }
         | Kind::IntegerWiden { .. }
         | Kind::ScalarRepresentationView { .. }

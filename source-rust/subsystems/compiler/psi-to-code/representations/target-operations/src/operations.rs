@@ -379,6 +379,12 @@ pub enum TargetUnitOperation {
         scalar_type: IntegerType,
         value: IntegerValue,
     },
+    WideIntegerConstant {
+        psi_operation: OperationId,
+        result: ValueId,
+        scalar_type: IntegerType,
+        limbs: std::sync::Arc<[u64]>,
+    },
     BooleanConstant {
         result_type: semantic_vocabulary::ScalarType,
         psi_operation: OperationId,
@@ -763,6 +769,7 @@ impl TargetUnitOperation {
             | Self::ElementViewWrite { .. }
             | Self::EstablishByteSequenceLiteral { .. }
             | Self::IntegerConstant { .. }
+            | Self::WideIntegerConstant { .. }
             | Self::BooleanConstant { .. }
             | Self::WriteOnlyPrimitiveStore { .. }
             | Self::StructuralScalarFieldStore { .. }
@@ -1022,6 +1029,7 @@ impl TargetUnitOperation {
             | Self::EstablishByteSequenceConcatenation { .. }
             | Self::EstablishByteSequenceLiteral { .. }
             | Self::IntegerConstant { .. }
+            | Self::WideIntegerConstant { .. }
             | Self::BooleanConstant { .. }
             | Self::WriteOnlyPrimitiveStore { .. }
             | Self::StructuralScalarFieldStore { .. }

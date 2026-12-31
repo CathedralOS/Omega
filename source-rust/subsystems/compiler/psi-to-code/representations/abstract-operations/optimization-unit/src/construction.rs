@@ -870,6 +870,7 @@ pub(super) fn operation_edges(operation: &AbstractOperation) -> Box<[Optimizatio
         | O::PortWrite { .. }
         | O::RegisterAccess { .. }
         | O::IntegerConstant { .. }
+        | O::WideIntegerConstant { .. }
         | O::IeeeFloatConstant { .. }
         | O::FloatResultPolicy { .. }
         | O::NearestIeeeFloatFusedMultiplyAdd { .. }
@@ -1143,6 +1144,7 @@ fn operation_obligation(operation: &AbstractOperation) -> Option<(ObligationId, 
         | O::PortWrite { .. }
         | O::RegisterAccess { .. }
         | O::IntegerConstant { .. }
+        | O::WideIntegerConstant { .. }
         | O::IeeeFloatConstant { .. }
         | O::FloatResultPolicy { .. }
         | O::NearestIeeeFloatFusedMultiplyAdd { .. }
@@ -1273,6 +1275,7 @@ pub(super) fn operation_node_provenance(
         | O::PortWrite { .. }
         | O::RegisterAccess { .. }
         | O::IntegerConstant { .. }
+        | O::WideIntegerConstant { .. }
         | O::IeeeFloatConstant { .. }
         | O::FloatResultPolicy { .. }
         | O::NearestIeeeFloatFusedMultiplyAdd { .. }
@@ -1320,6 +1323,11 @@ pub fn operation_definition(operation: &AbstractOperation) -> Option<(ValueId, S
         | O::ReloadSegmentDescriptors { result, .. }
         | O::ReadSegmentSelector { result, .. } => Some((result.value, result.scalar_type)),
         O::IntegerConstant {
+            result,
+            scalar_type,
+            ..
+        }
+        | O::WideIntegerConstant {
             result,
             scalar_type,
             ..
@@ -1730,6 +1738,7 @@ fn for_each_direct_use(operation: &AbstractOperation, visit: &mut impl FnMut(Val
         | O::MachineAddress { .. }
         | O::PortWrite { .. }
         | O::IntegerConstant { .. }
+        | O::WideIntegerConstant { .. }
         | O::IeeeFloatConstant { .. }
         | O::BooleanConstant { .. }
         | O::StructuralScalarFieldRead { .. }
@@ -1994,6 +2003,7 @@ pub(super) fn collect_places(operation: &AbstractOperation, places: &mut Vec<Pla
         | abstract_operations::AbstractOperation::PortWrite { .. }
         | abstract_operations::AbstractOperation::RegisterAccess { .. }
         | abstract_operations::AbstractOperation::IntegerConstant { .. }
+        | abstract_operations::AbstractOperation::WideIntegerConstant { .. }
         | abstract_operations::AbstractOperation::IeeeFloatConstant { .. }
         | abstract_operations::AbstractOperation::FloatResultPolicy { .. }
         | abstract_operations::AbstractOperation::NearestIeeeFloatFusedMultiplyAdd { .. }
@@ -2154,6 +2164,7 @@ pub fn operation_ownership(operation: &AbstractOperation) -> InlineList<Ownershi
         | O::PortWrite { .. }
         | O::RegisterAccess { .. }
         | O::IntegerConstant { .. }
+        | O::WideIntegerConstant { .. }
         | O::IeeeFloatConstant { .. }
         | O::FloatResultPolicy { .. }
         | O::NearestIeeeFloatFusedMultiplyAdd { .. }

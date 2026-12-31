@@ -2248,6 +2248,7 @@ fn prescan_one_legalized_function(
                 | Kind::EstablishElementView { .. }
                 | Kind::ElementViewSubslice { .. }
                 | Kind::Constant(_)
+                | Kind::WideIntegerConstant { .. }
                 | Kind::BooleanNot { .. }
                 | Kind::IntegerWiden { .. }
                 | Kind::ScalarRepresentationView { .. }

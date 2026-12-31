@@ -1678,6 +1678,7 @@ impl Selector<'_> {
             | Kind::AlphaConsoleReadByte { .. }
             | Kind::AlphaConsoleWriteByte { .. }
             | Kind::Constant(_)
+            | Kind::WideIntegerConstant { .. }
             | Kind::BooleanNot { .. }
             | Kind::IntegerWiden { .. }
             | Kind::ScalarRepresentationView { .. }

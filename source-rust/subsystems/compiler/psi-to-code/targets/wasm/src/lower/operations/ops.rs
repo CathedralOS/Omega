@@ -137,6 +137,11 @@ pub(in crate::wasm::lower) fn lower_operation(
             }
             output_instructions.push(Instruction::LocalSet(destination));
         }
+        AbstractOperation::WideIntegerConstant { scalar_type, .. } => {
+            return Err(vec![Diagnostic::error(format!(
+                "wide integer constant ({scalar_type:?}) >128-bit is not supported on Wasm target"
+            ))]);
+        }
         AbstractOperation::IntegerBitOp {
             result,
             scalar_type,

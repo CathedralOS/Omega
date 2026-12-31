@@ -622,6 +622,7 @@ fn invocation(kind: &O) -> CallableValueResult<Option<CallableInvocation<'_>>> {
         | O::PortWrite { .. }
         | O::RegisterAccess { .. }
         | O::IntegerConstant { .. }
+        | O::WideIntegerConstant { .. }
         | O::IeeeFloatConstant { .. }
         | O::FloatResultPolicy { .. }
         | O::NearestIeeeFloatFusedMultiplyAdd { .. }

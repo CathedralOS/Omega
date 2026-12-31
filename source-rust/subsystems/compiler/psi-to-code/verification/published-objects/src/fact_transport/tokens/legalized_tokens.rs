@@ -223,6 +223,7 @@ pub(super) fn collect_legalized_exact_tokens(
                 | LegalizedScalarInstructionKind::ElementViewRead { .. }
                 | LegalizedScalarInstructionKind::ElementViewLength { .. }
                 | LegalizedScalarInstructionKind::Constant(_)
+                | LegalizedScalarInstructionKind::WideIntegerConstant { .. }
                 | LegalizedScalarInstructionKind::BooleanNot { .. }
                 | LegalizedScalarInstructionKind::IntegerWiden { .. }
                 | LegalizedScalarInstructionKind::ScalarRepresentationView { .. }

@@ -1172,6 +1172,7 @@ dependencies = [
  "psi-provider-selections",
  "psi-publication-records",
  "psi-scalar-applications",
+ "psi-target-layouts",
  "published-object",
  "published-object-verification",
  "published-runtime-input",

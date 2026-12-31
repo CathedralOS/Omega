@@ -162,6 +162,7 @@ pub(super) fn steal_result_vectors(kind: &mut Target) -> Option<StolenResultVect
         | Target::ElementViewWrite { .. }
         | Target::EstablishByteSequenceLiteral { .. }
         | Target::IntegerConstant { .. }
+        | Target::WideIntegerConstant { .. }
         | Target::BooleanConstant { .. }
         | Target::WriteOnlyPrimitiveStore { .. }
         | Target::StructuralScalarFieldStore { .. }
@@ -302,6 +303,7 @@ pub(super) fn restore_result_vectors(kind: &mut Legalized, stolen: StolenResultV
         | Legalized::BitwiseXor { .. }
         | Legalized::BitwiseNot { .. }
         | Legalized::BitOp { .. }
+        | Legalized::WideIntegerConstant { .. }
         | Legalized::Compare { .. } => None,
     };
     let slot = destination.expect("restored result metadata matches its projected variant");

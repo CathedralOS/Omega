@@ -337,7 +337,8 @@ legalized_tags!(
     WrappingDivide,
     ExactShiftLeft,
     ExactShiftRight,
-    BitOp
+    BitOp,
+    WideIntegerConstant
 );
 
 impl LegalizedSlab {
@@ -1088,6 +1089,7 @@ impl<'a> NativeRow<'a> {
             | Kind::IeeeFloatClassify { .. }
             | Kind::BoundarySettlement(_)
             | Kind::Constant(_)
+            | Kind::WideIntegerConstant { .. }
             | Kind::BooleanNot { .. }
             | Kind::IntegerWiden { .. }
             | Kind::ScalarRepresentationView { .. }
@@ -1437,6 +1439,9 @@ mod tests {
             },
             Kind::Constant(IntegerValue::Unsigned(u128::MAX)),
             Kind::Constant(IntegerValue::Signed(-7)),
+            Kind::WideIntegerConstant {
+                limbs: Arc::from([u64::MAX, 0, 1, 1u64 << 63]),
+            },
         ] {
             let instruction = LegalizedScalarInstruction {
                 operation,
