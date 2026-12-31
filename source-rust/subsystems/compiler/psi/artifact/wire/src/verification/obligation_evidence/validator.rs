@@ -60,10 +60,17 @@ impl<'module, 'seals> EvidenceSealValidator<'module, 'seals> {
         let selected_machines = module
             .machines
             .iter()
-            .filter(|machine| contains_machine_id(&selected, machine.id))
+            .enumerate()
+            .filter(|(_, machine)| contains_machine_id(&selected, machine.id))
             .collect::<Vec<_>>();
-        let build = |machine: &'module terminal_psi::TerminalMachine| {
-            MachineEvidenceGoals::new(machine, module, &indexed_types, WantedObligations::All)
+        let build = |(slot, machine): (usize, &'module terminal_psi::TerminalMachine)| {
+            MachineEvidenceGoals::new_with_body(
+                machine,
+                module.machine_body(slot),
+                module,
+                &indexed_types,
+                WantedObligations::All,
+            )
         };
         let mut machines: Vec<_> = selected_machines.into_iter().map(build).collect();
         if machines.len() > 1 && !machines.is_sorted_by_key(|row| row.machine.id) {
@@ -127,11 +134,11 @@ impl<'module, 'seals> EvidenceSealValidator<'module, 'seals> {
             order
         };
         let machines_sorted = module.machines.is_sorted_by_key(|machine| machine.id);
-        let sorted_machines: Vec<&terminal_psi::TerminalMachine> = if machines_sorted {
+        let sorted_machines: Vec<(usize, &terminal_psi::TerminalMachine)> = if machines_sorted {
             Vec::new()
         } else {
-            let mut machines: Vec<_> = module.machines.iter().collect();
-            machines.sort_unstable_by_key(|machine| machine.id);
+            let mut machines: Vec<_> = module.machines.iter().enumerate().collect();
+            machines.sort_unstable_by_key(|(_, machine)| machine.id);
             machines
         };
         let indexed_types = std::sync::OnceLock::new();
@@ -178,13 +185,19 @@ impl<'module, 'seals> EvidenceSealValidator<'module, 'seals> {
                 unique_by_id(&module.machines, machine_id, |candidate_machine| {
                     candidate_machine.id
                 })
+                .map(|machine| {
+                    let slot = (machine as *const terminal_psi::TerminalMachine as usize
+                        - module.machines.as_ptr() as usize)
+                        / std::mem::size_of::<terminal_psi::TerminalMachine>();
+                    (slot, machine)
+                })
             } else {
-                unique_by_id(&sorted_machines, machine_id, |candidate_machine| {
+                unique_by_id(&sorted_machines, machine_id, |(_, candidate_machine)| {
                     candidate_machine.id
                 })
                 .copied()
             };
-            let Some(lowered) = lowered else {
+            let Some((machine_slot, lowered)) = lowered else {
                 let first_pos = match group {
                     SealGroup::Range(range) => range.start,
                     SealGroup::Indices(positions) => {
@@ -224,6 +237,7 @@ impl<'module, 'seals> EvidenceSealValidator<'module, 'seals> {
             let sites_strictly_unique = MachineEvidenceGoals::populate_into(
                 GoalTarget {
                     machine: lowered,
+                    body: module.machine_body(machine_slot),
                     module,
                     declarations,
                     wanted: WantedObligations::Only(&wanted_obligations),

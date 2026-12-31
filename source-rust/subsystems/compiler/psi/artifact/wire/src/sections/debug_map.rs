@@ -287,7 +287,17 @@ impl ModuleSubjectIndex {
             DebugSubject::Machine(id) => module.machine(id).is_some(),
             DebugSubject::Block(id) => {
                 let ids = self.blocks.get_or_insert_with(|| {
-                    let mut ids: Vec<_> = module.blocks().map(|block| block.id).collect();
+                    let mut ids = Vec::new();
+                    for (slot, machine) in module.machines.iter().enumerate() {
+                        if let Some((slab, span)) = module.machine_body(slot) {
+                            ids.extend(
+                                (0..slab.blocks(span).len())
+                                    .map(|position| slab.block_fields(span, position).id),
+                            );
+                        } else {
+                            ids.extend(machine.blocks.iter().map(|block| block.id));
+                        }
+                    }
                     finalize_sorted(&mut ids);
                     ids
                 });
@@ -295,8 +305,20 @@ impl ModuleSubjectIndex {
             }
             DebugSubject::Operation(id) => {
                 let ids = self.operations.get_or_insert_with(|| {
-                    let mut ids: Vec<_> =
-                        module.operations().map(|operation| operation.id).collect();
+                    let mut ids = Vec::new();
+                    for (slot, machine) in module.machines.iter().enumerate() {
+                        if let Some((slab, span)) = module.machine_body(slot) {
+                            ids.extend(slab.ops(span).iter().map(|op| op.header(slab).id));
+                        } else {
+                            ids.extend(
+                                machine
+                                    .blocks
+                                    .iter()
+                                    .flat_map(|block| &block.operations)
+                                    .map(|operation| operation.id),
+                            );
+                        }
+                    }
                     finalize_sorted(&mut ids);
                     ids
                 });
@@ -304,10 +326,21 @@ impl ModuleSubjectIndex {
             }
             DebugSubject::Edge(id) => {
                 let ids = self.edges.get_or_insert_with(|| {
-                    let mut ids: Vec<_> = module
-                        .blocks()
-                        .flat_map(|block| block.terminator.edges())
-                        .collect();
+                    let mut ids = Vec::new();
+                    for (slot, machine) in module.machines.iter().enumerate() {
+                        if let Some((slab, span)) = module.machine_body(slot) {
+                            for row in slab.blocks(span) {
+                                ids.extend(slab.terminator(row).decode_terminator(slab).edges());
+                            }
+                        } else {
+                            ids.extend(
+                                machine
+                                    .blocks
+                                    .iter()
+                                    .flat_map(|block| block.terminator.edges()),
+                            );
+                        }
+                    }
                     finalize_sorted(&mut ids);
                     ids
                 });
@@ -316,16 +349,31 @@ impl ModuleSubjectIndex {
             DebugSubject::Value(id) => {
                 let ids = self.values.get_or_insert_with(|| {
                     let mut ids = Vec::new();
-                    for machine in &module.machines {
+                    for (slot, machine) in module.machines.iter().enumerate() {
                         if let Some(result) = machine.result.scalar() {
                             ids.push(result.id);
                         }
                         ids.extend(machine.parameters.iter().map(|value| value.id));
-                        for block in &machine.blocks {
-                            ids.extend(block.parameters.iter().map(|value| value.id));
-                            for operation in &block.operations {
-                                if let Some(result) = operation.result.scalar() {
-                                    ids.push(result.id);
+                        if let Some((slab, span)) = module.machine_body(slot) {
+                            for (position, row) in slab.blocks(span).iter().enumerate() {
+                                let fields = slab.block_fields(span, position);
+                                ids.extend(fields.parameters.iter().map(|value| value.id));
+                                for operation in slab.block_ops(row) {
+                                    if let terminal_psi::machines::body_slab::ResultFields::Scalar(
+                                        result,
+                                    ) = operation.header(slab).result
+                                    {
+                                        ids.push(result.id);
+                                    }
+                                }
+                            }
+                        } else {
+                            for block in &machine.blocks {
+                                ids.extend(block.parameters.iter().map(|value| value.id));
+                                for operation in &block.operations {
+                                    if let Some(result) = operation.result.scalar() {
+                                        ids.push(result.id);
+                                    }
                                 }
                             }
                         }
@@ -410,26 +458,71 @@ fn finalize_sorted<T: Ord>(values: &mut [T]) {
 fn subject_exists(module: &TerminalModule, subject: DebugSubject) -> bool {
     match subject {
         DebugSubject::Machine(id) => module.machine(id).is_some(),
-        DebugSubject::Block(id) => module.blocks().any(|block| block.id == id),
-        DebugSubject::Operation(id) => module.operations().any(|operation| operation.id == id),
-        DebugSubject::Edge(id) => module
-            .blocks()
-            .any(|block| block.terminator.edges().any(|edge| edge == id)),
-        DebugSubject::Value(id) => module.machines.iter().any(|machine| {
+        DebugSubject::Block(id) => module.machines.iter().enumerate().any(|(slot, machine)| {
+            if let Some((slab, span)) = module.machine_body(slot) {
+                (0..slab.blocks(span).len())
+                    .any(|position| slab.block_fields(span, position).id == id)
+            } else {
+                machine.blocks.iter().any(|block| block.id == id)
+            }
+        }),
+        DebugSubject::Operation(id) => module.machines.iter().enumerate().any(|(slot, machine)| {
+            if let Some((slab, span)) = module.machine_body(slot) {
+                slab.ops(span).iter().any(|op| op.header(slab).id == id)
+            } else {
+                machine
+                    .blocks
+                    .iter()
+                    .flat_map(|block| &block.operations)
+                    .any(|operation| operation.id == id)
+            }
+        }),
+        DebugSubject::Edge(id) => module.machines.iter().enumerate().any(|(slot, machine)| {
+            if let Some((slab, span)) = module.machine_body(slot) {
+                slab.blocks(span).iter().any(|row| {
+                    slab.terminator(row)
+                        .decode_terminator(slab)
+                        .edges()
+                        .any(|edge| edge == id)
+                })
+            } else {
+                machine
+                    .blocks
+                    .iter()
+                    .any(|block| block.terminator.edges().any(|edge| edge == id))
+            }
+        }),
+        DebugSubject::Value(id) => module.machines.iter().enumerate().any(|(slot, machine)| {
             machine
                 .result
                 .scalar()
                 .is_some_and(|result| result.id == id)
                 || machine.parameters.iter().any(|value| value.id == id)
-                || machine.blocks.iter().any(|block| {
-                    block.parameters.iter().any(|value| value.id == id)
-                        || block.operations.iter().any(|operation| {
-                            operation
-                                .result
-                                .scalar()
-                                .is_some_and(|result| result.id == id)
-                        })
-                })
+                || if let Some((slab, span)) = module.machine_body(slot) {
+                    slab.blocks(span).iter().enumerate().any(|(position, row)| {
+                        slab.block_fields(span, position)
+                            .parameters
+                            .iter()
+                            .any(|value| value.id == id)
+                            || slab.block_ops(row).iter().any(|operation| {
+                                matches!(
+                                    operation.header(slab).result,
+                                    terminal_psi::machines::body_slab::ResultFields::Scalar(result)
+                                        if result.id == id
+                                )
+                            })
+                    })
+                } else {
+                    machine.blocks.iter().any(|block| {
+                        block.parameters.iter().any(|value| value.id == id)
+                            || block.operations.iter().any(|operation| {
+                                operation
+                                    .result
+                                    .scalar()
+                                    .is_some_and(|result| result.id == id)
+                            })
+                    })
+                }
         }),
         DebugSubject::Contract(id) => {
             module.declaration_contract(id).is_some()

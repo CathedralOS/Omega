@@ -104,8 +104,18 @@ pub(crate) fn module_positions(module: &TerminalModule) -> u64 {
     let bodies = module
         .machines
         .iter()
-        .flat_map(|machine| &machine.blocks)
-        .map(|block| block.operations.len() as u64 + 1)
+        .enumerate()
+        .map(|(slot, machine)| {
+            if let Some((_, span)) = module.machine_body(slot) {
+                u64::from(span.blocks_len).saturating_add(u64::from(span.ops_len))
+            } else {
+                machine
+                    .blocks
+                    .iter()
+                    .map(|block| block.operations.len() as u64 + 1)
+                    .fold(0_u64, u64::saturating_add)
+            }
+        })
         .fold(0_u64, u64::saturating_add);
     let packages = &module.execution.packages;
     let witnesses = packages

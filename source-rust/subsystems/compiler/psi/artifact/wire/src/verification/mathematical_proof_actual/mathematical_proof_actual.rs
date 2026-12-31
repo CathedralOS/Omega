@@ -375,7 +375,7 @@ pub fn verify_module_mathematical_actuals(
             .actuals
             .iter()
             .zip(trusted.formals)
-            .zip(trusted.actuals)
+            .zip(trusted.actuals.iter())
         {
             let carrier = find_carrier_by_id(&expected_carriers_by_id, formal.type_identity);
             match (term, carrier) {
@@ -426,10 +426,9 @@ pub fn verify_module_mathematical_actuals(
                         carrier,
                     )?;
                     let (caller, trusted_caller) = match formal_scope {
-                        semantic_vocabulary::ProofFormalScope::Block => (
-                            actual.block.erased_proof_formals.as_slice(),
-                            trusted.block.erased_proof_formals.as_slice(),
-                        ),
+                        semantic_vocabulary::ProofFormalScope::Block => {
+                            (actual.block_formals, trusted.block_formals)
+                        }
                         semantic_vocabulary::ProofFormalScope::Invocation => (
                             actual.owner.contract.erased_proof_formals.as_slice(),
                             trusted.owner.contract.erased_proof_formals.as_slice(),
@@ -466,7 +465,7 @@ pub fn verify_module_mathematical_actuals(
                         term,
                         source_term,
                         &actual.owner.contract.erased_proof_formals,
-                        &actual.block.erased_proof_formals,
+                        actual.block_formals,
                     )?;
                     let identity = expected
                         .identities
@@ -488,7 +487,7 @@ pub fn verify_module_mathematical_actuals(
                     if slots::contains_mathematical(
                         module,
                         term,
-                        &actual.block.erased_proof_formals,
+                        actual.block_formals,
                         &actual.owner.contract.erased_proof_formals,
                     ) =>
                 {

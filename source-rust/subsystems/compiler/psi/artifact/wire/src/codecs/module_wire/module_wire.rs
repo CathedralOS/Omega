@@ -170,8 +170,12 @@ macro_rules! module_wire_record {
                     tables[columns::$table].clear();
                 )*
                 tables[MACHINES].len("machines", $machines.len())?;
-                for machine in $machines {
-                    crate::machine_wire::write_machine_row(tables, machine)?;
+                for (slot, machine) in $machines.iter().enumerate() {
+                    if let Some(body) = module.machine_body(slot) {
+                        crate::machine_wire::write_machine_row_from_slab(tables, machine, body)?;
+                    } else {
+                        crate::machine_wire::write_machine_row(tables, machine)?;
+                    }
                     for column in &mut tables[MACHINES..] {
                         column.clear();
                     }
@@ -189,6 +193,31 @@ macro_rules! module_wire_record {
                     tables, MACHINES, count, crate::machine_wire::read_machine_row,
                 )?;
                 let $wave_bodies = terminal_psi::machines::WaveBodyTable::new();
+                Ok($model $layout)
+            }
+
+            fn read_into_wave_bodies(
+                tables: &mut Tables<Reader<'_>>,
+                $vocabulary: VocabularyMarker,
+            ) -> Result<$model, CodecError> {
+                $(let $field = <$codec as Field<_>>::read(&mut tables[columns::$table])?;)*
+                let count = tables[MACHINES].count()? as usize;
+                if count > tables[MACHINES].remaining() {
+                    return Err(CodecError::UnexpectedEnd);
+                }
+                let mut builder = terminal_psi::machines::body_slab::WaveBodyBuilder::new(0);
+                let mut $machines = Vec::with_capacity(count);
+                let mut spans = Vec::with_capacity(count);
+                for _ in 0..count {
+                    let (machine, span) =
+                        crate::machine_wire::read_machine_row_into_slab(tables, &mut builder)?;
+                    $machines.push(machine);
+                    spans.push(span);
+                }
+                let $wave_bodies = terminal_psi::machines::WaveBodyTable::from_parts(
+                    vec![std::sync::Arc::new(builder.finish())],
+                    spans,
+                );
                 Ok($model $layout)
             }
 
@@ -535,6 +564,20 @@ impl EncodedMachineFragment {
     pub fn encode(machine: &terminal_psi::TerminalMachine) -> Result<Self, CodecError> {
         let mut local = Tables::default();
         crate::machine_wire::write_machine_row(&mut local, machine)?;
+        Self::finish_tables(local)
+    }
+
+    pub fn encode_from_slab(
+        machine: &terminal_psi::TerminalMachine,
+        slab: &terminal_psi::machines::body_slab::WaveBodySlab,
+        span: terminal_psi::machines::body_slab::MachineBodySpan,
+    ) -> Result<Self, CodecError> {
+        let mut local = Tables::default();
+        crate::machine_wire::write_machine_row_from_slab(&mut local, machine, (slab, span))?;
+        Self::finish_tables(local)
+    }
+
+    fn finish_tables(local: Tables<Writer>) -> Result<Self, CodecError> {
         let mut integers = psi_declaration_encoding::EncodedIntegerTypes::default();
         let [_, _, _, machines, blocks, operations] = local.map(|writer| {
             let (bytes, types) = writer.finish_with_integer_types();
@@ -666,11 +709,81 @@ impl StreamingModuleEncoder {
         );
     }
 
+    fn encode_machine_batch_with_wave_bodies(
+        machines: &[terminal_psi::TerminalMachine],
+        wave_bodies: &terminal_psi::machines::WaveBodyTable,
+        start_slot: usize,
+    ) -> Result<
+        (
+            (Vec<u8>, psi_declaration_encoding::EncodedIntegerTypes),
+            (Vec<u8>, psi_declaration_encoding::EncodedIntegerTypes),
+            (Vec<u8>, psi_declaration_encoding::EncodedIntegerTypes),
+        ),
+        CodecError,
+    > {
+        let mut local = Tables::default();
+        for (offset, machine) in machines.iter().enumerate() {
+            if let Some(body) = wave_bodies.machine_body(start_slot + offset) {
+                crate::machine_wire::write_machine_row_from_slab(&mut local, machine, body)?;
+            } else {
+                crate::machine_wire::write_machine_row(&mut local, machine)?;
+            }
+        }
+        let [_, _, _, machines_part, blocks_part, operations_part] =
+            local.map(Writer::finish_with_integer_types);
+        Ok((machines_part, blocks_part, operations_part))
+    }
+
     pub fn push_machine(
         &mut self,
         machine: &terminal_psi::TerminalMachine,
     ) -> Result<(), CodecError> {
         self.push_machines_slice(std::slice::from_ref(machine))
+    }
+
+    pub fn push_machine_from_slab(
+        &mut self,
+        machine: &terminal_psi::TerminalMachine,
+        slab: &terminal_psi::machines::body_slab::WaveBodySlab,
+        span: terminal_psi::machines::body_slab::MachineBodySpan,
+    ) -> Result<(), CodecError> {
+        let fragment = EncodedMachineFragment::encode_from_slab(machine, slab, span)?;
+        self.push_fragment(fragment)
+    }
+
+    /// Encode a bounded slice of machines in parallel chunks, reading bodies
+    /// directly from `wave_bodies` when present without materializing `Vec<Block>`.
+    pub fn push_machines_slice_with_wave_bodies(
+        &mut self,
+        machines: &[terminal_psi::TerminalMachine],
+        wave_bodies: &terminal_psi::machines::WaveBodyTable,
+        start_slot: usize,
+    ) -> Result<(), CodecError> {
+        const CHUNK: usize = 16;
+        if self.emitted_machines + machines.len() > self.expected_machines {
+            return Err(CodecError::NonCanonicalEncoding);
+        }
+        if machines.len() <= CHUNK {
+            let batch =
+                Self::encode_machine_batch_with_wave_bodies(machines, wave_bodies, start_slot)?;
+            self.append_encoded_batch(batch);
+        } else {
+            let work: Vec<(usize, &[terminal_psi::TerminalMachine])> = machines
+                .chunks(CHUNK)
+                .enumerate()
+                .map(|(chunk_index, slice)| (start_slot + chunk_index * CHUNK, slice))
+                .collect();
+            let chunks =
+                terminal_semantics::ordered_work::map_batches(work, |(chunk_start, slice)| {
+                    Self::encode_machine_batch_with_wave_bodies(slice, wave_bodies, chunk_start)
+                });
+            for chunk in chunks {
+                self.append_encoded_batch(chunk?);
+            }
+        }
+        self.emitted_machines += machines.len();
+        self.maybe_flush_full_pages();
+        Ok(())
     }
 
     /// Encode a bounded slice of machines in parallel chunks and immediately
@@ -718,6 +831,42 @@ impl StreamingModuleEncoder {
         if machine_chunks.len() <= 1 {
             for chunk in machine_chunks {
                 let batch = encode_and_drop(chunk)?;
+                self.append_encoded_batch(batch);
+            }
+        } else {
+            let encoded_chunks =
+                terminal_semantics::ordered_work::map_batches(machine_chunks, encode_and_drop);
+            for encoded in encoded_chunks {
+                self.append_encoded_batch(encoded?);
+            }
+        }
+        self.emitted_machines += machine_count;
+        self.maybe_flush_full_pages();
+        Ok(())
+    }
+
+    /// Consumes a wave of owned machines in parallel chunks, reading packed
+    /// bodies directly from `wave_bodies` when present and dropping each chunk
+    /// immediately off the critical path.
+    fn push_owned_machines_wave_with_wave_bodies(
+        &mut self,
+        machine_chunks: Vec<(usize, Vec<terminal_psi::TerminalMachine>)>,
+        machine_count: usize,
+        wave_bodies: &terminal_psi::machines::WaveBodyTable,
+    ) -> Result<(), CodecError> {
+        if self.emitted_machines + machine_count > self.expected_machines {
+            return Err(CodecError::NonCanonicalEncoding);
+        }
+        let encode_and_drop =
+            |(chunk_start, chunk): (usize, Vec<terminal_psi::TerminalMachine>)| {
+                let batch =
+                    Self::encode_machine_batch_with_wave_bodies(&chunk, wave_bodies, chunk_start)?;
+                drop(chunk);
+                Ok::<_, CodecError>(batch)
+            };
+        if machine_chunks.len() <= 1 {
+            for item in machine_chunks {
+                let batch = encode_and_drop(item)?;
                 self.append_encoded_batch(batch);
             }
         } else {
@@ -789,8 +938,18 @@ pub(crate) fn encode_raw_closed(
     const STREAM_WAVE_MACHINES: usize = 512;
     let total_machines = module.machines.len();
     let mut encoder = StreamingModuleEncoder::new(total_machines)?;
-    for wave in module.machines.chunks(STREAM_WAVE_MACHINES) {
-        encoder.push_machines_slice(wave)?;
+    if module.wave_bodies.is_empty() {
+        for wave in module.machines.chunks(STREAM_WAVE_MACHINES) {
+            encoder.push_machines_slice(wave)?;
+        }
+    } else {
+        for (wave_index, wave) in module.machines.chunks(STREAM_WAVE_MACHINES).enumerate() {
+            encoder.push_machines_slice_with_wave_bodies(
+                wave,
+                &module.wave_bodies,
+                wave_index * STREAM_WAVE_MACHINES,
+            )?;
+        }
     }
     let result = encoder.finish(module)?;
     Ok(result)
@@ -812,28 +971,58 @@ pub(crate) fn encode_raw_closed_consuming(
     const STREAM_WAVE_MACHINES: usize = 256;
     const CHUNK_MACHINES: usize = 32;
     let machines = std::mem::take(&mut module.machines);
+    let wave_bodies = std::mem::take(&mut module.wave_bodies);
     let total_machines = machines.len();
     let mut encoder = StreamingModuleEncoder::new(total_machines)?;
     let mut drain = machines.into_iter();
-    loop {
-        let mut wave_chunks: Vec<Vec<terminal_psi::TerminalMachine>> =
-            Vec::with_capacity(STREAM_WAVE_MACHINES / CHUNK_MACHINES);
-        let mut wave_count = 0usize;
-        while wave_count < STREAM_WAVE_MACHINES {
-            let chunk: Vec<terminal_psi::TerminalMachine> =
-                drain.by_ref().take(CHUNK_MACHINES).collect();
-            if chunk.is_empty() {
+    if wave_bodies.is_empty() {
+        loop {
+            let mut wave_chunks: Vec<Vec<terminal_psi::TerminalMachine>> =
+                Vec::with_capacity(STREAM_WAVE_MACHINES / CHUNK_MACHINES);
+            let mut wave_count = 0usize;
+            while wave_count < STREAM_WAVE_MACHINES {
+                let chunk: Vec<terminal_psi::TerminalMachine> =
+                    drain.by_ref().take(CHUNK_MACHINES).collect();
+                if chunk.is_empty() {
+                    break;
+                }
+                wave_count += chunk.len();
+                wave_chunks.push(chunk);
+            }
+            if wave_count == 0 {
                 break;
             }
-            wave_count += chunk.len();
-            wave_chunks.push(chunk);
+            encoder.push_owned_machines_wave(wave_chunks, wave_count)?;
         }
-        if wave_count == 0 {
-            break;
+    } else {
+        let mut next_slot = 0usize;
+        loop {
+            let mut wave_chunks: Vec<(usize, Vec<terminal_psi::TerminalMachine>)> =
+                Vec::with_capacity(STREAM_WAVE_MACHINES / CHUNK_MACHINES);
+            let mut wave_count = 0usize;
+            while wave_count < STREAM_WAVE_MACHINES {
+                let chunk: Vec<terminal_psi::TerminalMachine> =
+                    drain.by_ref().take(CHUNK_MACHINES).collect();
+                if chunk.is_empty() {
+                    break;
+                }
+                let chunk_start = next_slot;
+                next_slot += chunk.len();
+                wave_count += chunk.len();
+                wave_chunks.push((chunk_start, chunk));
+            }
+            if wave_count == 0 {
+                break;
+            }
+            encoder.push_owned_machines_wave_with_wave_bodies(
+                wave_chunks,
+                wave_count,
+                &wave_bodies,
+            )?;
         }
-        encoder.push_owned_machines_wave(wave_chunks, wave_count)?;
     }
     drop(drain);
+    drop(wave_bodies);
     let (bytes, mut types) = encoder.finish(&module)?;
     types.record_callables(&module);
     let identity = terminal_psi::TerminalPsiIdentity {
@@ -920,6 +1109,37 @@ impl<'input> EncodedPsiTables<'input> {
         }
         Ok(ranges)
     }
+    /// Decodes a Format 332 semantic module directly into `Psi.wave_bodies`
+    /// without allocating or materializing per-machine `Vec<Block>`.
+    pub fn decode_module_to_wave_bodies(
+        bytes: &'input [u8],
+        account: &mut crate::LoadAccount,
+    ) -> Result<(TerminalModule, crate::ClosedTypeCatalog), CodecError> {
+        let ranges = Self::parse(bytes, account)?;
+        let storage: Tables<_> = [
+            ranges.identities.expand()?,
+            ranges.declarations.expand()?,
+            ranges.proofs.expand()?,
+            ranges.machines.expand()?,
+            ranges.blocks.expand()?,
+            ranges.operations.expand()?,
+        ];
+        let mut tables = storage.each_ref().map(|table| Reader::new(table));
+        let mut module = Module::read_into_wave_bodies(&mut tables, VocabularyMarker::CURRENT)?;
+        let mut integers = psi_declaration_encoding::EncodedIntegerTypes::default();
+        for table in tables {
+            if table.remaining() != 0 {
+                return Err(CodecError::TrailingBytes(table.remaining()));
+            }
+            integers.merge(table.finish_integer_types());
+        }
+        drop(storage);
+        module.pack_machine_columns();
+        Ok((
+            module,
+            crate::ClosedTypeCatalog::from_encoded_integers(integers),
+        ))
+    }
 }
 
 pub(crate) fn decode_module_body(
@@ -965,4 +1185,187 @@ pub fn encode_module_declarations_for_digest(
     let result = Module::write_declarations(&mut writer, module);
     *output_bytes = writer.finish();
     result
+}
+
+#[cfg(test)]
+mod wave_body_parity_tests {
+    use super::*;
+    use crate::semantic_module::entry_tests::{
+        identity_table, plain_value, u32_type, unit_machine,
+    };
+    use semantic_vocabulary::{BlockId, EdgeId, IntegerValue, MachineId, OperationId, ValueId};
+    use terminal_psi::{Block, Operation, OperationKind, OperationResult, Terminator};
+
+    fn sample_multi_block_module() -> TerminalModule {
+        let entry_id = MachineId::new(1).unwrap();
+        let mut module = TerminalModule::for_entry(entry_id);
+        module.identities = identity_table(4);
+        let mut machine = unit_machine(entry_id);
+        let scalar = u32_type();
+        let block1 = BlockId::new(1).unwrap();
+        let block2 = BlockId::new(2).unwrap();
+        let op1 = OperationId::new(1).unwrap();
+        let val1 = ValueId::new(1).unwrap();
+        let val2 = ValueId::new(2).unwrap();
+        let edge1 = EdgeId::new(1).unwrap();
+        let edge2 = EdgeId::new(2).unwrap();
+        machine.entry = block1;
+        machine.blocks = vec![
+            Block {
+                id: block1,
+                parameters: Vec::new().into(),
+                erased_scalar_formals: Vec::new().into(),
+                erased_proof_formals: Vec::new().into(),
+                structural_parameters: Vec::new().into(),
+                operations: vec![Operation {
+                    id: op1,
+                    static_reach_binding: None,
+                    result: OperationResult::Scalar(plain_value(val1.get(), scalar)),
+                    required_contract: None,
+                    suspension_crossing: None,
+                    kind: OperationKind::IntegerConstant {
+                        value: IntegerValue::Unsigned(7),
+                    },
+                }]
+                .into(),
+                terminator: Terminator::Jump {
+                    edge: edge1,
+                    target: block2,
+                    arguments: vec![val1].into(),
+                    erased_arguments: Vec::new().into(),
+                    erased_proof_arguments: Vec::new().into(),
+                    structural_arguments: Vec::new().into(),
+                    cleanup_actions: Vec::new().into(),
+                },
+                assembly_exit: None,
+            },
+            Block {
+                id: block2,
+                parameters: vec![plain_value(val2.get(), scalar)].into(),
+                erased_scalar_formals: Vec::new().into(),
+                erased_proof_formals: Vec::new().into(),
+                structural_parameters: Vec::new().into(),
+                operations: Vec::new().into(),
+                terminator: Terminator::ReturnUnit {
+                    edge: edge2,
+                    cleanup_actions: Vec::new().into(),
+                },
+                assembly_exit: None,
+            },
+        ]
+        .into();
+        module.machines.push(machine);
+        module
+    }
+
+    #[test]
+    fn wave_body_encode_decode_and_checks_match_block_path_bit_for_bit() {
+        let original = sample_multi_block_module();
+        let (expected_bytes, expected_types) = encode_raw_closed(&original).unwrap();
+        let expected_positions = crate::loading::module_positions(&original);
+        let expected_identity = crate::terminal_psi_identity(&original).unwrap();
+        let expected_profile = crate::derive_observation_profile(&original).unwrap();
+
+        let mut packed = original.clone();
+        packed.pack_wave_bodies_and_clear_blocks();
+        assert!(!packed.wave_bodies.is_empty());
+        assert!(
+            packed
+                .machines
+                .iter()
+                .all(|machine| machine.blocks.is_empty())
+        );
+
+        // Bit-identical wire bytes across encode_raw_closed, close_types, and consuming encode.
+        let (slab_bytes, slab_types) = encode_raw_closed(&packed).unwrap();
+        assert_eq!(slab_bytes, expected_bytes);
+        assert_eq!(slab_types, expected_types);
+        assert_eq!(close_types(&packed).unwrap(), expected_types);
+
+        let (consuming_bytes, consuming_types, consuming_identity) =
+            encode_raw_closed_consuming(packed.clone()).unwrap();
+        assert_eq!(consuming_bytes, expected_bytes);
+        assert_eq!(consuming_types, expected_types);
+        assert_eq!(consuming_identity, expected_identity);
+
+        // Direct decode into wave_bodies leaves machine.blocks empty and round-trips bit-identically.
+        let mut account =
+            crate::LoadAccount::open(Default::default(), expected_bytes.len()).unwrap();
+        let (decoded, decoded_types) =
+            EncodedPsiTables::decode_module_to_wave_bodies(&expected_bytes, &mut account).unwrap();
+        assert_eq!(decoded_types, expected_types);
+        assert!(!decoded.wave_bodies.is_empty());
+        assert!(
+            decoded
+                .machines
+                .iter()
+                .all(|machine| machine.blocks.is_empty())
+        );
+        let (slab, span) = decoded.machine_body(0).unwrap();
+        assert_eq!(
+            slab.materialize_blocks(span),
+            original.machines[0].blocks.as_slice()
+        );
+        assert_eq!(encode_raw_closed(&decoded).unwrap().0, expected_bytes);
+
+        // Downstream wire passes over cleared-blocks slab module match block path.
+        assert_eq!(
+            crate::loading::module_positions(&decoded),
+            expected_positions
+        );
+        crate::semantic_module::canonical_order::validate_canonical_order(&decoded).unwrap();
+        assert_eq!(
+            crate::derive_observation_profile(&decoded).unwrap(),
+            expected_profile
+        );
+        crate::theorem_citations::validate_received_theorems(&decoded).unwrap();
+        crate::EvidenceSealValidator::validate_all_seals(&decoded, &[], false).unwrap();
+        let mut budget = mathematical_kernel::Budget::new(10_000);
+        crate::verify_module_mathematical_actuals(
+            &decoded,
+            &original,
+            |_| Ok(Vec::new()),
+            &mut budget,
+        )
+        .unwrap();
+
+        // Debug map subject validation covers Block, Operation, Edge, and Value on slab modules.
+        let file_id = crate::DebugFileId::new(1).unwrap();
+        let span = crate::DebugSourceSpan {
+            file: file_id,
+            start: 0,
+            end: 4,
+        };
+        let mut sites = vec![
+            crate::DebugSite {
+                subject: crate::DebugSubject::Block(BlockId::new(1).unwrap()),
+                span,
+            },
+            crate::DebugSite {
+                subject: crate::DebugSubject::Operation(OperationId::new(1).unwrap()),
+                span,
+            },
+            crate::DebugSite {
+                subject: crate::DebugSubject::Edge(EdgeId::new(1).unwrap()),
+                span,
+            },
+            crate::DebugSite {
+                subject: crate::DebugSubject::Value(ValueId::new(2).unwrap()),
+                span,
+            },
+        ];
+        sites.sort_unstable_by_key(|site| site.subject);
+        let debug_map = crate::TerminalDebugMap {
+            semantic: expected_identity,
+            files: vec![crate::DebugSourceFile {
+                id: file_id,
+                origin: crate::DebugSourceOrigin::User,
+                byte_len: 16,
+                digest: crate::source_digest(b"machine main() {}"),
+                path: "test.omg".into(),
+            }],
+            sites,
+        };
+        crate::validate_debug_map(&decoded, &debug_map).unwrap();
+    }
 }

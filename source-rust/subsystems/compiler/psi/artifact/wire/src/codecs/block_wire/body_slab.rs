@@ -23,7 +23,7 @@ fn write_list<Row, Element: Field<Row>>(
 }
 
 /// Append one machine's rows to the block and operation tables.
-fn write_body_rows(
+pub(crate) fn write_body_rows(
     tables: &mut Tables<Writer>,
     slab: &WaveBodySlab,
     span: MachineBodySpan,
@@ -52,7 +52,7 @@ fn write_body_rows(
 }
 
 /// Read one machine's rows from the current table positions into the wave.
-fn read_body_rows(
+pub(crate) fn read_body_rows(
     tables: &mut Tables<Reader<'_>>,
     count: usize,
     builder: &mut WaveBodyBuilder,
@@ -93,6 +93,22 @@ fn read_body_rows(
 }
 
 impl crate::EncodedPsiTables<'_> {
+    pub(crate) fn write_body_rows_to_tables(
+        tables: &mut Tables<Writer>,
+        slab: &WaveBodySlab,
+        span: MachineBodySpan,
+    ) -> Result<(), CodecError> {
+        write_body_rows(tables, slab, span)
+    }
+
+    pub(crate) fn read_body_rows_from_tables(
+        tables: &mut Tables<Reader<'_>>,
+        count: usize,
+        builder: &mut WaveBodyBuilder,
+    ) -> Result<MachineBodySpan, CodecError> {
+        read_body_rows(tables, count, builder)
+    }
+
     /// Encode one machine's block and operation columns in publication order.
     pub fn encode_body_slab(
         slab: &WaveBodySlab,

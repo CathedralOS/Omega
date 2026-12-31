@@ -69,14 +69,66 @@ fn find_block_by_id(blocks: &[Block], id: semantic_vocabulary::BlockId) -> Optio
     interior.get(position).filter(|block| block.id == id)
 }
 
+fn find_slab_block_formals(
+    slab: &terminal_psi::machines::body_slab::WaveBodySlab,
+    span: terminal_psi::machines::body_slab::MachineBodySpan,
+    id: semantic_vocabulary::BlockId,
+) -> Option<&[ErasedProofFormal]> {
+    let blocks_len = slab.blocks(span).len();
+    if blocks_len == 0 {
+        return None;
+    }
+    let first_fields = slab.block_fields(span, 0);
+    if first_fields.id == id {
+        return Some(first_fields.erased_proof_formals);
+    }
+    let last_index = blocks_len - 1;
+    let last_fields = slab.block_fields(span, last_index);
+    if last_fields.id == id {
+        return Some(last_fields.erased_proof_formals);
+    }
+    if last_index <= 1 {
+        return None;
+    }
+    if let Some(slot) = id
+        .get()
+        .checked_sub(1)
+        .and_then(|slot| usize::try_from(slot).ok())
+        && slot < blocks_len
+    {
+        let fields = slab.block_fields(span, slot);
+        if fields.id == id {
+            return Some(fields.erased_proof_formals);
+        }
+    }
+    let mut low = 1usize;
+    let mut high = last_index;
+    while low < high {
+        let mid = low + (high - low) / 2;
+        if slab.block_fields(span, mid).id < id {
+            low = mid + 1;
+        } else {
+            high = mid;
+        }
+    }
+    if low < last_index {
+        let fields = slab.block_fields(span, low);
+        if fields.id == id {
+            return Some(fields.erased_proof_formals);
+        }
+    }
+    None
+}
+
 pub(crate) struct Slot<'a> {
     pub key: (u64, u64, u8, u64, u64), // `(machine_id, block_id, site_kind 1..=8, op_ordinal_or_edge, op_or_edge_id)` — unique per module.
     pub target: (u64, u64), // `(callee_machine_id, 0)` for calls, `(0, target_block_id)` for jumps/branches.
     pub owner: &'a TerminalMachine,
-    pub block: &'a Block,
+    pub block_parameters: &'a [terminal_psi::ValueDeclaration],
+    pub block_formals: &'a [ErasedProofFormal],
     pub callee: Option<&'a CheckedMachineDeclaration>, // Present for machine calls; `None` for intra-machine control edges.
     pub formals: &'a [ErasedProofFormal],
-    pub actuals: &'a [ProofTerm],
+    pub actuals: std::borrow::Cow<'a, [ProofTerm]>,
 }
 
 fn contains_mathematical_with(
@@ -207,9 +259,9 @@ pub(crate) fn bind_slot(
     same_formals(actual, actual_slot.formals, expected, expected_slot.formals)?;
     same_formals(
         actual,
-        &actual_slot.block.erased_proof_formals,
+        actual_slot.block_formals,
         expected,
-        &expected_slot.block.erased_proof_formals,
+        expected_slot.block_formals,
     )
 }
 
@@ -255,7 +307,214 @@ pub(crate) fn collect(module: &TerminalModule) -> Result<Vec<Slot<'_>>, Error> {
     }
     let mut block_ids = Vec::new();
     let mut slots = Vec::new();
-    for owner in &module.machines {
+    for (owner_slot, owner) in module.machines.iter().enumerate() {
+        let body = module.machine_body(owner_slot);
+        if let Some((slab, span)) = body {
+            if !all_distinct_fast(
+                (0..slab.blocks(span).len()).map(|position| slab.block_fields(span, position).id),
+                &mut block_ids,
+            ) {
+                return Err(Error::SourceCarrierMismatch);
+            }
+            for (block_position, row) in slab.blocks(span).iter().enumerate() {
+                let fields = slab.block_fields(span, block_position);
+                let block_id = fields.id;
+                for (ordinal, op) in slab.block_ops(row).iter().enumerate() {
+                    let operation = op.decode_operation(slab);
+                    let direct = operation.module_invocation().and_then(|invocation| {
+                        let kind = if matches!(operation.kind, OperationKind::Call { .. }) {
+                            1u8
+                        } else if matches!(operation.kind, OperationKind::CallUnit { .. }) {
+                            2u8
+                        } else if matches!(
+                            operation.kind,
+                            OperationKind::CallStructuralScalar { .. }
+                        ) {
+                            3u8
+                        } else if matches!(
+                            operation.kind,
+                            OperationKind::CallStructuralWithScalarArguments { .. }
+                        ) {
+                            4u8
+                        } else if matches!(operation.kind, OperationKind::CallStructural { .. }) {
+                            9u8
+                        } else {
+                            return None;
+                        };
+                        Some((kind, invocation.callee, invocation.erased_proof_arguments))
+                    });
+                    if let Some((kind, callee, actuals)) = direct {
+                        module.machine(callee).ok_or(Error::SourceCarrierMismatch)?;
+                        let contract = module
+                            .invocation_machine_contract(callee, operation.required_contract)
+                            .ok_or(Error::SourceCarrierMismatch)?;
+                        let formals = &contract.erased_proof_formals;
+                        if has_mathematical_with(&carriers, formals)
+                            || actuals.iter().any(|term| {
+                                contains_mathematical_with(
+                                    &carriers,
+                                    term,
+                                    fields.erased_proof_formals,
+                                    &owner.contract.erased_proof_formals,
+                                )
+                            })
+                        {
+                            slots.push(Slot {
+                                key: (
+                                    owner.id.get(),
+                                    block_id.get(),
+                                    kind,
+                                    ordinal as u64,
+                                    operation.id.get(),
+                                ),
+                                target: (callee.get(), 0),
+                                owner,
+                                block_parameters: fields.parameters,
+                                block_formals: fields.erased_proof_formals,
+                                callee: contract.declaration.as_ref(),
+                                formals,
+                                actuals: std::borrow::Cow::Owned(actuals.to_vec()),
+                            });
+                        }
+                    }
+                }
+                let terminator = slab.terminator(row).decode_terminator(slab);
+                if let Some(invocation) = terminator.module_invocation() {
+                    module
+                        .machine(invocation.callee)
+                        .ok_or(Error::SourceCarrierMismatch)?;
+                    let contract = module
+                        .invocation_machine_contract(
+                            invocation.callee,
+                            invocation.required_contract,
+                        )
+                        .ok_or(Error::SourceCarrierMismatch)?;
+                    let formals = &contract.erased_proof_formals;
+                    let actuals = invocation.erased_proof_arguments;
+                    if has_mathematical_with(&carriers, formals)
+                        || actuals.iter().any(|term| {
+                            contains_mathematical_with(
+                                &carriers,
+                                term,
+                                fields.erased_proof_formals,
+                                &owner.contract.erased_proof_formals,
+                            )
+                        })
+                    {
+                        slots.push(Slot {
+                            key: (
+                                owner.id.get(),
+                                block_id.get(),
+                                8,
+                                terminator.edge().get(),
+                                0,
+                            ),
+                            target: (invocation.callee.get(), 0),
+                            owner,
+                            block_parameters: fields.parameters,
+                            block_formals: fields.erased_proof_formals,
+                            callee: contract.declaration.as_ref(),
+                            formals,
+                            actuals: std::borrow::Cow::Owned(actuals.to_vec()),
+                        });
+                    }
+                }
+                let (edge_count, edges) = match &terminator {
+                    Terminator::Jump {
+                        edge,
+                        target,
+                        erased_proof_arguments,
+                        ..
+                    } => (
+                        1,
+                        [Some((5u8, *edge, *target, erased_proof_arguments)), None],
+                    ),
+                    Terminator::Conditional {
+                        when_true,
+                        when_false,
+                        ..
+                    } => (
+                        2,
+                        [
+                            Some((
+                                6u8,
+                                when_true.edge,
+                                when_true.target,
+                                &when_true.erased_proof_arguments,
+                            )),
+                            Some((
+                                7u8,
+                                when_false.edge,
+                                when_false.target,
+                                &when_false.erased_proof_arguments,
+                            )),
+                        ],
+                    ),
+                    Terminator::EliminateEmpty { .. }
+                    | Terminator::InvokeNoNormal { .. }
+                    | Terminator::ExternalCompletion { .. }
+                    | Terminator::StructuralCase { .. }
+                    | Terminator::Return { .. }
+                    | Terminator::ReturnUnit { .. }
+                    | Terminator::ReturnStructural { .. }
+                    | Terminator::Crash { .. }
+                    | Terminator::PrivilegeExit { .. } => (0, [None, None]),
+                };
+                for (kind, edge, target, actuals) in edges[..edge_count].iter().flatten().copied() {
+                    let formals = find_slab_block_formals(slab, span, target)
+                        .ok_or(Error::SourceCarrierMismatch)?;
+                    if has_mathematical_with(&carriers, formals)
+                        || actuals.iter().any(|term| {
+                            contains_mathematical_with(
+                                &carriers,
+                                term,
+                                fields.erased_proof_formals,
+                                &owner.contract.erased_proof_formals,
+                            )
+                        })
+                    {
+                        slots.push(Slot {
+                            key: (owner.id.get(), block_id.get(), kind, 0, edge.get()),
+                            target: (0, target.get()),
+                            owner,
+                            block_parameters: fields.parameters,
+                            block_formals: fields.erased_proof_formals,
+                            callee: None,
+                            formals,
+                            actuals: std::borrow::Cow::Owned(actuals.to_vec()),
+                        });
+                    }
+                }
+                if let Terminator::StructuralCase { cases, .. } = &terminator {
+                    for case in cases {
+                        let dest_formals = find_slab_block_formals(slab, span, case.target)
+                            .ok_or(Error::SourceCarrierMismatch)?;
+                        if has_mathematical_with(&carriers, dest_formals) {
+                            return Err(Error::SourceCarrierMismatch);
+                        }
+                    }
+                }
+                for (_, actions) in terminator.cleanup_rosters() {
+                    for action in actions {
+                        let terminal_psi::TerminalAffineCleanupAction::InvokeOwned(cleanup) =
+                            action
+                        else {
+                            continue;
+                        };
+                        module
+                            .machine(cleanup.cleanup_machine)
+                            .ok_or(Error::SourceCarrierMismatch)?;
+                        let contract = module
+                            .invocation_machine_contract(cleanup.cleanup_machine, None)
+                            .ok_or(Error::SourceCarrierMismatch)?;
+                        if has_mathematical_with(&carriers, &contract.erased_proof_formals) {
+                            return Err(Error::SourceCarrierMismatch);
+                        }
+                    }
+                }
+            }
+            continue;
+        }
         if !all_distinct_fast(owner.blocks.iter().map(|block| block.id), &mut block_ids) {
             return Err(Error::SourceCarrierMismatch);
         }
@@ -306,10 +565,11 @@ pub(crate) fn collect(module: &TerminalModule) -> Result<Vec<Slot<'_>>, Error> {
                             ),
                             target: (callee.get(), 0),
                             owner,
-                            block,
+                            block_parameters: &block.parameters,
+                            block_formals: &block.erased_proof_formals,
                             callee: contract.declaration.as_ref(),
                             formals,
-                            actuals,
+                            actuals: std::borrow::Cow::Borrowed(actuals),
                         });
                     }
                 }
@@ -343,10 +603,11 @@ pub(crate) fn collect(module: &TerminalModule) -> Result<Vec<Slot<'_>>, Error> {
                         ),
                         target: (invocation.callee.get(), 0),
                         owner,
-                        block,
+                        block_parameters: &block.parameters,
+                        block_formals: &block.erased_proof_formals,
                         callee: contract.declaration.as_ref(),
                         formals,
-                        actuals,
+                        actuals: std::borrow::Cow::Borrowed(actuals),
                     });
                 }
             }
@@ -409,10 +670,11 @@ pub(crate) fn collect(module: &TerminalModule) -> Result<Vec<Slot<'_>>, Error> {
                         key: (owner.id.get(), block.id.get(), kind, 0, edge.get()),
                         target: (0, target.get()),
                         owner,
-                        block,
+                        block_parameters: &block.parameters,
+                        block_formals: &block.erased_proof_formals,
                         callee: None,
                         formals,
-                        actuals,
+                        actuals: std::borrow::Cow::Borrowed(actuals),
                     });
                 }
             }
@@ -507,20 +769,38 @@ pub(crate) fn bind_rosters(
         if left_carriers.is_empty() {
             continue;
         }
-        for owner in &left.machines {
+        for (owner_slot, owner) in left.machines.iter().enumerate() {
             let math_contract =
                 has_mathematical_with(left_carriers, &owner.contract.erased_proof_formals);
-            let math_blocks = owner
-                .blocks
-                .iter()
-                .filter(|block| has_mathematical_with(left_carriers, &block.erased_proof_formals))
-                .collect::<Vec<_>>();
+            let math_blocks: Vec<(semantic_vocabulary::BlockId, &[ErasedProofFormal])> =
+                if let Some((slab, span)) = left.machine_body(owner_slot) {
+                    (0..slab.blocks(span).len())
+                        .filter_map(|position| {
+                            let fields = slab.block_fields(span, position);
+                            has_mathematical_with(left_carriers, fields.erased_proof_formals)
+                                .then_some((fields.id, fields.erased_proof_formals))
+                        })
+                        .collect()
+                } else {
+                    owner
+                        .blocks
+                        .iter()
+                        .filter_map(|block| {
+                            has_mathematical_with(left_carriers, &block.erased_proof_formals)
+                                .then_some((block.id, block.erased_proof_formals.as_slice()))
+                        })
+                        .collect()
+                };
             if !math_contract && math_blocks.is_empty() {
                 continue;
             }
             let other = right
                 .machine(owner.id)
                 .ok_or(Error::SourceCarrierMismatch)?;
+            let other_slot = (other as *const TerminalMachine as usize
+                - right.machines.as_ptr() as usize)
+                / std::mem::size_of::<TerminalMachine>();
+            let other_body = right.machine_body(other_slot);
             same_declaration(
                 left,
                 owner.declaration.as_ref(),
@@ -541,16 +821,18 @@ pub(crate) fn bind_rosters(
                     right_by_text,
                 )?;
             }
-            for block in math_blocks {
-                let other = find_block_by_id(&other.blocks, block.id)
-                    .ok_or(Error::SourceCarrierMismatch)?;
-                same_formals(
-                    left,
-                    &block.erased_proof_formals,
-                    right,
-                    &other.erased_proof_formals,
-                )?;
-                same_formal_carriers(left, left_by_id, &block.erased_proof_formals, right_by_text)?;
+            for (block_id, block_formals) in math_blocks {
+                let other_formals = if let Some((other_slab, other_span)) = other_body {
+                    find_slab_block_formals(other_slab, other_span, block_id)
+                        .ok_or(Error::SourceCarrierMismatch)?
+                } else {
+                    find_block_by_id(&other.blocks, block_id)
+                        .ok_or(Error::SourceCarrierMismatch)?
+                        .erased_proof_formals
+                        .as_slice()
+                };
+                same_formals(left, block_formals, right, other_formals)?;
+                same_formal_carriers(left, left_by_id, block_formals, right_by_text)?;
             }
         }
     }
