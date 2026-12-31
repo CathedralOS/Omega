@@ -3,6 +3,7 @@ use {wire}/numerics/intrinsics.omg as ni;
 use {psi_declaration_encoding}/error.omg as decl_err;
 use {psi_declaration_encoding}/tags.omg as decl_tags;
 use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg as acall;
+use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 use publication/canonical_publish.omg as canon;
 use {psi_artifact_wire}/codecs/sections/calling/boundary_execution.omg as execution;
@@ -930,6 +931,93 @@ machine checked_numeric(
     }
 }
 
+machine checked_core_memory_common(
+    spec: |canon|::PublishedBoundaryMachineSpec
+) -> bool8 {
+    spec.source.present && !spec.has_attachment && !spec.has_owning_service && spec.owning_service == 0u64 && spec.role == |acall|::BOUNDARY_ROLE_CALLABLE
+        && spec.kind == |acall|::BOUNDARY_REQUIREMENT_MACHINE && spec.completion == |acall|::BOUNDARY_COMPLETION_NORMAL_RETURN && !spec.source.may_suspend
+        && !spec.source.may_block && spec.crash_mask == 0u8 && spec.fixed_reach_count == 0u64 && spec.service_ceiling_count == 0u64 && spec.sync_entry_count == 0u64
+        && !spec.service_reach_is_installation_bound && spec.scalar_param_count <= spec.param_order_count && spec.struct_param_count == spec.param_order_count - spec.scalar_param_count
+}
+
+machine checked_core_resident(
+    spec: |canon|::PublishedBoundaryMachineSpec
+) -> bool8 {
+    let op_entry: |execution|::Execution = spec.source.execution;
+    let operation: u8 = op_entry.operation;
+    let result_tag: u8 = spec.result.tag;
+    let scalar_count: u64 = spec.scalar_param_count;
+    let structural_count: u64 = spec.struct_param_count;
+    let common_ok: bool8 = checked_core_memory_common(spec) && op_entry.tag == |execution|::CORE_RESIDENT && op_entry.id == 0u64 && op_entry.secondary_id == 0u64
+        && operation <= |scalar|::CORE_RESIDENT_OP_MAX;
+    let signature_ok: bool8 = match {
+        operation == |scalar|::CORE_RESIDENT_OP_INITIALIZE || operation == |scalar|::CORE_RESIDENT_OP_INITIALIZE_PINNED ->
+            (result_tag == |decl_tags|::CALL_RESULT_STRUCTURAL && ((scalar_count == 4u64 && (structural_count == 1u64 || structural_count == 2u64))
+                || (scalar_count == 3u64 && (structural_count == 2u64 || structural_count == 3u64)))) || (result_tag == |decl_tags|::CALL_RESULT_UNIT
+                && ((scalar_count == 2u64 && structural_count == 0u64) || (scalar_count == 1u64 && structural_count == 1u64))),
+        operation == |scalar|::CORE_RESIDENT_OP_MOVE_OUT || operation == |scalar|::CORE_RESIDENT_OP_DESTROY_TAKE ->
+            result_tag == |decl_tags|::CALL_RESULT_STRUCTURAL && ((scalar_count == 3u64 && (structural_count == 1u64 || structural_count == 2u64))
+                || (scalar_count == 1u64 && structural_count == 0u64)),
+        operation == |scalar|::CORE_RESIDENT_OP_BORROW_SHARED || operation == |scalar|::CORE_RESIDENT_OP_BORROW_MUT || operation == |scalar|::CORE_RESIDENT_OP_BORROW_PINNED_MUT ->
+            result_tag == |decl_tags|::CALL_RESULT_STRUCTURAL && ((scalar_count == 2u64 && (structural_count == 1u64 || structural_count == 2u64))
+                || (scalar_count == 1u64 && structural_count == 0u64)),
+        operation == |scalar|::CORE_RESIDENT_OP_PINNED_AS_REF || operation == |scalar|::CORE_RESIDENT_OP_STACK_BACKING_OPEN ->
+            result_tag == |decl_tags|::CALL_RESULT_STRUCTURAL && scalar_count == 0u64 && structural_count == 1u64,
+        operation == |scalar|::CORE_RESIDENT_OP_STACK_BACKING_CLOSE ->
+            result_tag == |decl_tags|::CALL_RESULT_UNIT && ((scalar_count == 2u64 && structural_count == 1u64) || (scalar_count == 0u64 && structural_count == 0u64)),
+        operation == |scalar|::CORE_RESIDENT_OP_BORROW_SLICE || operation == |scalar|::CORE_RESIDENT_OP_BORROW_SLICE_MUT ->
+            result_tag == |decl_tags|::CALL_RESULT_STRUCTURAL && ((scalar_count == 5u64 && (structural_count == 1u64 || structural_count == 2u64))
+                || (scalar_count == 2u64 && structural_count == 0u64)),
+        operation == |scalar|::CORE_RESIDENT_OP_ADOPT_ZEROED || operation == |scalar|::CORE_RESIDENT_OP_RETIRE_PLAIN ->
+            (result_tag == |decl_tags|::CALL_RESULT_STRUCTURAL && (scalar_count == 4u64 || scalar_count == 0u64) && structural_count == 1u64)
+                || (result_tag == |decl_tags|::CALL_RESULT_UNIT && scalar_count == 0u64 && structural_count == 0u64),
+        operation == |scalar|::CORE_RESIDENT_OP_ZERO_INITIALIZE ->
+            (result_tag == |decl_tags|::CALL_RESULT_STRUCTURAL && scalar_count == 6u64 && (structural_count == 1u64 || structural_count == 2u64))
+                || (result_tag == |decl_tags|::CALL_RESULT_UNIT && scalar_count == 2u64 && structural_count == 0u64),
+        operation == |scalar|::CORE_RESIDENT_OP_RELOCATE ->
+            (result_tag == |decl_tags|::CALL_RESULT_STRUCTURAL && scalar_count == 8u64 && (structural_count == 2u64 || structural_count == 4u64))
+                || (result_tag == |decl_tags|::CALL_RESULT_UNIT && scalar_count == 3u64 && structural_count == 0u64),
+        _ -> false
+    };
+    common_ok && signature_ok
+}
+
+machine checked_core_resident_pinned_field_mut(
+    spec: |canon|::PublishedBoundaryMachineSpec
+) -> bool8 {
+    let op_entry: |execution|::Execution = spec.source.execution;
+    checked_core_memory_common(spec) && op_entry.tag == |execution|::CORE_RESIDENT_PINNED_FIELD_MUT && op_entry.operation == 0u8 && op_entry.id != 0u64
+        && op_entry.secondary_id != 0u64 && spec.result.tag == |decl_tags|::CALL_RESULT_STRUCTURAL && spec.scalar_param_count == 0u64 && (spec.struct_param_count == 1u64
+        || spec.struct_param_count == 2u64)
+}
+
+machine checked_core_each(
+    spec: |canon|::PublishedBoundaryMachineSpec
+) -> bool8 {
+    let op_entry: |execution|::Execution = spec.source.execution;
+    let operation: u8 = op_entry.operation;
+    let result_tag: u8 = spec.result.tag;
+    let scalar_count: u64 = spec.scalar_param_count;
+    let structural_count: u64 = spec.struct_param_count;
+    let common_ok: bool8 = checked_core_memory_common(spec) && op_entry.tag == |execution|::CORE_EACH && op_entry.id == 0u64 && op_entry.secondary_id == 0u64
+        && operation <= |scalar|::CORE_EACH_OP_MAX;
+    let is_retire: bool8 = operation == |scalar|::CORE_EACH_OP_RETIRE_EMPTY_QUANTITY || operation == |scalar|::CORE_EACH_OP_RETIRE_EMPTY || operation == |scalar|::CORE_EACH_OP_SPARSE_RETIRE_EMPTY;
+    let expected_rust_result: u8 = match is_retire {
+        true -> |decl_tags|::CALL_RESULT_UNIT,
+        false -> |decl_tags|::CALL_RESULT_STRUCTURAL
+    };
+    let rust_structural_ok: bool8 = match {
+        operation == |scalar|::CORE_EACH_OP_EMPTY_QUANTITY || operation == |scalar|::CORE_EACH_OP_EMPTY || operation == |scalar|::CORE_EACH_OP_SPARSE_EMPTY ->
+            structural_count == 0u64,
+        operation == |scalar|::CORE_EACH_OP_MERGE_QUANTITY || operation == |scalar|::CORE_EACH_OP_MERGE || operation == |scalar|::CORE_EACH_OP_SPARSE_MERGE ->
+            structural_count == 2u64,
+        _ -> structural_count == 1u64
+    };
+    let rust_form: bool8 = result_tag == expected_rust_result && rust_structural_ok;
+    let erased_form: bool8 = result_tag == |decl_tags|::CALL_RESULT_UNIT && scalar_count == 0u64 && structural_count == 0u64;
+    common_ok && (rust_form || erased_form)
+}
+
 machine checked_execution(
     input: @|canon|::CanonicalPublishInput,
     spec: |canon|::PublishedBoundaryMachineSpec
@@ -938,13 +1026,10 @@ machine checked_execution(
     let outcome: bool8 = match {
         spec.source.numeric_intrinsic.some != (op_entry.tag == |execution|::NUMERIC_PRIMITIVE) -> false,
         op_entry.tag == |execution|::HOSTED_PRIMITIVE -> checked_exit(input, spec),
-        op_entry.id != 0 -> false,
-        op_entry.tag == |execution|::CORE_RESIDENT ->
-            (op_entry.operation == 10u8 || op_entry.operation == 11u8 || op_entry.operation == 12u8 || op_entry.operation == 14u8) && spec.source.present
-                && !spec.has_attachment && !spec.has_owning_service && spec.role == |acall|::BOUNDARY_ROLE_CALLABLE && spec.kind == |acall|::BOUNDARY_REQUIREMENT_MACHINE
-                && spec.completion == |acall|::BOUNDARY_COMPLETION_NORMAL_RETURN && !spec.source.may_suspend && !spec.source.may_block && spec.fixed_reach_count == 0
-                && spec.service_ceiling_count == 0,
-        op_entry.operation != 0 -> false,
+        op_entry.tag == |execution|::CORE_RESIDENT -> checked_core_resident(spec),
+        op_entry.tag == |execution|::CORE_RESIDENT_PINNED_FIELD_MUT -> checked_core_resident_pinned_field_mut(spec),
+        op_entry.tag == |execution|::CORE_EACH -> checked_core_each(spec),
+        op_entry.id != 0u64 || op_entry.secondary_id != 0u64 || op_entry.operation != 0u8 -> false,
         op_entry.tag == |execution|::NUMERIC_PRIMITIVE -> checked_numeric(input, spec),
         op_entry.tag == |execution|::PROVIDER -> true,
         !|execution|::is_alpha_stream(op_entry) || !spec.source.present || spec.has_attachment || spec.has_owning_service -> false,

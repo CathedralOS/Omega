@@ -838,3 +838,1058 @@ public machine test_process_exit_links_to_its_checked_requirement(
         @mutable encoded[..]
     ));
 }
+
+// Canonical sealing and reopening must admit every valid `CORE_RESIDENT`
+// (`0..=15`), `CORE_RESIDENT_PINNED_FIELD_MUT` (`0`), and `CORE_EACH`
+// (`0..=24`) operation in both Rust non-erased and Stage-07 erased shapes
+// while failing closed on out-of-range tags, invalid IDs, and malformed
+// contracts.
+public machine test_core_memory_canonical_seal_and_fail_closed_twins(
+    bufs: @mutable |fixture|::PublishTestBufs
+)
+    satisfies ProviderCandidateTests::run
+    crashes? Trap
+{
+    |test_storage|::require_test_input(@bufs.input);
+    |test_storage|::require_test_scratch(@bufs.scratch);
+
+    // Batch 1: All 16 CORE_RESIDENT ops (0..=15) in Rust and Stage-07 erased
+    // shapes (including both scalar and structural `initialize` variants) plus
+    // CORE_RESIDENT_PINNED_FIELD_MUT (1-struct and 2-struct shapes) = 38 rows.
+    let carrier_type: u64 = init_core_fixture(bufs);
+    let mut_index: u64 = append_all_core_resident_rows(bufs, carrier_type);
+    check(mut_index == 36u64);
+    append_core_boundary(
+        bufs,
+        36u64,
+        "core::memory::resident::pinned_field_mut_1",
+        |execution|::Execution {
+            tag: |execution|::CORE_RESIDENT_PINNED_FIELD_MUT,
+            operation: 0u8,
+            id: 42u64,
+            secondary_id: 7u64
+        },
+        0u64,
+        1u64,
+        |tags|::CALL_RESULT_STRUCTURAL,
+        carrier_type
+    );
+    append_core_boundary(
+        bufs,
+        37u64,
+        "core::memory::resident::pinned_field_mut_2",
+        |execution|::Execution {
+            tag: |execution|::CORE_RESIDENT_PINNED_FIELD_MUT,
+            operation: 0u8,
+            id: 42u64,
+            secondary_id: 9u64
+        },
+        0u64,
+        2u64,
+        |tags|::CALL_RESULT_STRUCTURAL,
+        carrier_type
+    );
+    bufs.input.boundary_machine_count = 38u64;
+    verify_core_seal_roundtrip(bufs, 38u64);
+
+    // Batch 2: All 25 CORE_EACH ops (0..=24, including borrow ops 14, 15, 23, 24)
+    // in BOTH Stage-07 erased shape (CALL_RESULT_UNIT, 0 scalar, 0 struct) and
+    // Rust non-erased shape = 50 rows, plus an actual OP_BOUNDARY_CALL to
+    // erased CORE_EACH op 14 (`borrow_one_at`).
+    let each_carrier: u64 = init_core_fixture(bufs);
+    append_all_core_each_erased_rows(bufs, each_carrier, 0u8);
+    append_all_core_each_rust_rows(bufs, each_carrier, 0u8);
+    bufs.input.boundary_machine_count = 50u64;
+    bufs.input.struct_ops[0] = |canon|::PublishedStructOp {
+        op_tag: |structural|::OP_BOUNDARY_CALL,
+        result_kind: |tags|::CALL_RESULT_UNIT,
+        id_a: 15u64,
+        ..
+    };
+    bufs.input.struct_op_count = 1u64;
+    bufs.input.ops[0] = |scalar|::ScalarOperation { id: 1u64, kind: |canon|::OP_STRUCTURAL_DISPATCH, .. };
+    bufs.input.op_count = 1u64;
+    bufs.input.blocks.rows[0].op_count = 1u64;
+    verify_core_seal_roundtrip(bufs, 50u64);
+
+    // Batch 3: Fail-closed negative twins on canonical wire sealing.
+    check_resident_negative_twins(bufs);
+    check_pinned_field_mut_negative_twins(bufs);
+    check_each_negative_twins(bufs);
+
+    machine init_core_fixture(
+        bufs: @mutable |fixture|::PublishTestBufs
+    ) -> u64
+        crashes? Trap
+    {
+        |test_storage|::require_test_input(@bufs.input);
+        |fixture|::unit_program(bufs);
+        let carrier_name: |wire|::ByteSpan = |program|::text(@mutable bufs.input, "CoreMemoryCarrier");
+        let slot: u64 = bufs.input.structural_type_count;
+        check(slot < bufs.input.structural_types.length);
+        bufs.input.structural_types[slot] = |canon|::PublishedStructuralTypeSpec {
+            id: slot + 1u64,
+            name_start: carrier_name.start,
+            name_len: carrier_name.len,
+            shape_tag: |stype|::TAG_RECORD_PACKED,
+            multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+            no_code_affine_cleanup: true,
+            descriptor_cleanup: true,
+            ..
+        };
+        bufs.input.structural_type_count = slot + 1u64;
+        slot + 1u64
+    }
+
+    machine push_scalar_params(
+        bufs: @mutable |fixture|::PublishTestBufs,
+        remaining: u64,
+        scalar_span: |wire|::ByteSpan
+    )
+        terminates by remaining
+        crashes? Trap
+    {
+        match remaining == 0u64 {
+            true -> {},
+            false -> {
+                let order_slot: u64 = bufs.input.boundary_param_order_count;
+                check(order_slot < bufs.input.boundary_param_order.length && order_slot < bufs.input.boundary_parameter_types.length);
+                bufs.input.boundary_param_order[order_slot] = |calling|::PARAMETER_KIND_SCALAR;
+                bufs.input.boundary_parameter_types[order_slot] = scalar_span;
+                bufs.input.boundary_param_order_count = order_slot + 1u64;
+                check(|canon|::push_boundary_scalar_spec_param(
+                    @mutable bufs.input,
+                    |canon|::PublishedScalarSpec { kind: |canon|::SCALAR_KIND_UNSIGNED, width: 64 }
+                ));
+                push_scalar_params(bufs, remaining - 1u64, scalar_span)
+            }
+        };
+    }
+
+    machine push_struct_params(
+        bufs: @mutable |fixture|::PublishTestBufs,
+        offset: u64,
+        total: u64,
+        carrier_type: u64,
+        place_span: |wire|::ByteSpan
+    )
+        requires offset <= total
+        terminates by total - offset
+        crashes? Trap
+    {
+        match offset == total {
+            true -> {},
+            false -> {
+                let order_slot: u64 = bufs.input.boundary_param_order_count;
+                let struct_slot: u64 = bufs.input.boundary_struct_param_count;
+                check(order_slot < bufs.input.boundary_param_order.length && order_slot < bufs.input.boundary_parameter_types.length && struct_slot < bufs.input.boundary_struct_params.length
+                    && offset <= 4294967295u64);
+                bufs.input.boundary_param_order[order_slot] = |calling|::PARAMETER_KIND_STRUCTURAL;
+                bufs.input.boundary_parameter_types[order_slot] = place_span;
+                bufs.input.boundary_param_order_count = order_slot + 1u64;
+                bufs.input.boundary_struct_params[struct_slot] = |canon|::PublishedBoundaryStructuralParam {
+                    place_id: offset + 1u64,
+                    position: offset as u32,
+                    structural_type: carrier_type,
+                    multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+                    access: |tags|::ACCESS_OWNED
+                };
+                bufs.input.boundary_struct_param_count = struct_slot + 1u64;
+                push_struct_params(bufs, offset + 1u64, total, carrier_type, place_span)
+            }
+        };
+    }
+
+    machine append_core_boundary(
+        bufs: @mutable |fixture|::PublishTestBufs,
+        slot: u64,
+        label: @[u8],
+        exec: |execution|::Execution,
+        scalar_count: u64,
+        structural_count: u64,
+        result_tag: u8,
+        carrier_type: u64
+    )
+        crashes? Trap
+    {
+        check(slot < bufs.input.boundary_machines.length);
+        let path: |wire|::ByteSpan = |program|::text(@mutable bufs.input, label);
+        let scalar_span: |wire|::ByteSpan = |program|::text(@mutable bufs.input, "u64");
+        let place_span: |wire|::ByteSpan = |program|::text(@mutable bufs.input, "CoreMemoryCarrier");
+        let result_span: |wire|::ByteSpan = match result_tag {
+            |tags|::CALL_RESULT_UNIT -> |program|::text(@mutable bufs.input, "unit"),
+            |tags|::CALL_RESULT_SCALAR -> scalar_span,
+            _ -> place_span
+        };
+        let first_order: u64 = bufs.input.boundary_param_order_count;
+        let first_scalar: u64 = bufs.input.boundary_scalar_param_count;
+        let first_struct: u64 = bufs.input.boundary_struct_param_count;
+        push_scalar_params(bufs, scalar_count, scalar_span);
+        push_struct_params(bufs, 0u64, structural_count, carrier_type, place_span);
+        let result_wire: |calling|::BoundaryCallResultWire = match result_tag {
+            |tags|::CALL_RESULT_UNIT -> |calling|::BoundaryCallResultWire { tag: |tags|::CALL_RESULT_UNIT, .. },
+            |tags|::CALL_RESULT_SCALAR ->
+                |canon|::boundary_call_result_scalar_spec(|canon|::PublishedScalarSpec { kind: |canon|::SCALAR_KIND_UNSIGNED, width: 64 }),
+            _ ->
+                |calling|::BoundaryCallResultWire {
+                    tag: |tags|::CALL_RESULT_STRUCTURAL,
+                    structural_type: carrier_type,
+                    multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+                    ..
+                }
+        };
+        bufs.input.boundary_machines[slot] = |canon|::PublishedBoundaryMachineSpec {
+            id: slot + 1u64,
+            name_start: path.start,
+            name_len: path.len,
+            owner_start: path.start,
+            owner_len: path.len,
+            role: |calling|::BOUNDARY_ROLE_CALLABLE,
+            kind: |calling|::BOUNDARY_REQUIREMENT_MACHINE,
+            completion: |calling|::BOUNDARY_COMPLETION_NORMAL_RETURN,
+            first_param_order: first_order,
+            param_order_count: scalar_count +| structural_count,
+            first_scalar_param: first_scalar,
+            scalar_param_count: scalar_count,
+            first_struct_param: first_struct,
+            struct_param_count: structural_count,
+            source: |canon|::PublishedBoundarySource {
+                present: true,
+                execution: exec,
+                package_key: |program|::sample_digest(23u8),
+                path: path,
+                requirement: path,
+                result: result_span,
+                ..
+            },
+            result: result_wire,
+            ..
+        };
+    }
+
+    machine push_indexed_label(
+        bufs: @mutable |fixture|::PublishTestBufs,
+        prefix_bytes: @[u8],
+        code: u8
+    ) -> |wire|::ByteSpan
+        crashes? Trap
+    {
+        mutable label_bytes: [u8; 40];
+        check(prefix_bytes.length <= label_bytes.length - 3u64);
+        copy_prefix(@mutable label_bytes[..], prefix_bytes, 0u64);
+        let tens: u8 = (code / 10u8) + 48u8;
+        let ones: u8 = (code % 10u8) + 48u8;
+        label_bytes[prefix_bytes.length] = 95u8;
+        label_bytes[prefix_bytes.length + 1u64] = tens;
+        label_bytes[prefix_bytes.length + 2u64] = ones;
+        |program|::text(@mutable bufs.input, @label_bytes[..prefix_bytes.length + 3u64])
+    }
+
+    machine copy_prefix(
+        destination: @mutable [u8],
+        source: @[u8],
+        offset: u64
+    )
+        requires offset <= source.length && source.length <= destination.length
+        terminates by source.length - offset
+    {
+        match offset == source.length {
+            true -> {},
+            false -> {
+                destination[offset] = source[offset];
+                copy_prefix(destination, source, offset + 1u64)
+            }
+        };
+    }
+
+    machine append_core_boundary_with_span(
+        bufs: @mutable |fixture|::PublishTestBufs,
+        slot: u64,
+        path: |wire|::ByteSpan,
+        exec: |execution|::Execution,
+        scalar_count: u64,
+        structural_count: u64,
+        result_tag: u8,
+        carrier_type: u64
+    )
+        crashes? Trap
+    {
+        check(slot < bufs.input.boundary_machines.length);
+        let scalar_span: |wire|::ByteSpan = |program|::text(@mutable bufs.input, "u64");
+        let place_span: |wire|::ByteSpan = |program|::text(@mutable bufs.input, "CoreMemoryCarrier");
+        let result_span: |wire|::ByteSpan = match result_tag {
+            |tags|::CALL_RESULT_UNIT -> |program|::text(@mutable bufs.input, "unit"),
+            |tags|::CALL_RESULT_SCALAR -> scalar_span,
+            _ -> place_span
+        };
+        let first_order: u64 = bufs.input.boundary_param_order_count;
+        let first_scalar: u64 = bufs.input.boundary_scalar_param_count;
+        let first_struct: u64 = bufs.input.boundary_struct_param_count;
+        push_scalar_params(bufs, scalar_count, scalar_span);
+        push_struct_params(bufs, 0u64, structural_count, carrier_type, place_span);
+        let result_wire: |calling|::BoundaryCallResultWire = match result_tag {
+            |tags|::CALL_RESULT_UNIT -> |calling|::BoundaryCallResultWire { tag: |tags|::CALL_RESULT_UNIT, .. },
+            |tags|::CALL_RESULT_SCALAR ->
+                |canon|::boundary_call_result_scalar_spec(|canon|::PublishedScalarSpec { kind: |canon|::SCALAR_KIND_UNSIGNED, width: 64 }),
+            _ ->
+                |calling|::BoundaryCallResultWire {
+                    tag: |tags|::CALL_RESULT_STRUCTURAL,
+                    structural_type: carrier_type,
+                    multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+                    ..
+                }
+        };
+        bufs.input.boundary_machines[slot] = |canon|::PublishedBoundaryMachineSpec {
+            id: slot + 1u64,
+            name_start: path.start,
+            name_len: path.len,
+            owner_start: path.start,
+            owner_len: path.len,
+            role: |calling|::BOUNDARY_ROLE_CALLABLE,
+            kind: |calling|::BOUNDARY_REQUIREMENT_MACHINE,
+            completion: |calling|::BOUNDARY_COMPLETION_NORMAL_RETURN,
+            first_param_order: first_order,
+            param_order_count: scalar_count +| structural_count,
+            first_scalar_param: first_scalar,
+            scalar_param_count: scalar_count,
+            first_struct_param: first_struct,
+            struct_param_count: structural_count,
+            source: |canon|::PublishedBoundarySource {
+                present: true,
+                execution: exec,
+                package_key: |program|::sample_digest(23u8),
+                path: path,
+                requirement: path,
+                result: result_span,
+                ..
+            },
+            result: result_wire,
+            ..
+        };
+    }
+
+    machine append_all_core_resident_rows(
+        bufs: @mutable |fixture|::PublishTestBufs,
+        carrier_type: u64
+    ) -> u64
+        crashes? Trap
+    {
+        append_resident_rust_loop(bufs, carrier_type, 0u8);
+        append_resident_erased_loop(bufs, carrier_type, 0u8);
+        // Structural-value `initialize` (0) and `initialize_pinned` (1) variants.
+        append_core_boundary(
+            bufs,
+            32u64,
+            "core::memory::resident::init_struct_rust",
+            |execution|::Execution {
+                tag: |execution|::CORE_RESIDENT,
+                operation: |scalar|::CORE_RESIDENT_OP_INITIALIZE,
+                ..
+            },
+            3u64,
+            2u64,
+            |tags|::CALL_RESULT_STRUCTURAL,
+            carrier_type
+        );
+        append_core_boundary(
+            bufs,
+            33u64,
+            "core::memory::resident::init_pin_struct_rust",
+            |execution|::Execution {
+                tag: |execution|::CORE_RESIDENT,
+                operation: |scalar|::CORE_RESIDENT_OP_INITIALIZE_PINNED,
+                ..
+            },
+            3u64,
+            3u64,
+            |tags|::CALL_RESULT_STRUCTURAL,
+            carrier_type
+        );
+        append_core_boundary(
+            bufs,
+            34u64,
+            "core::memory::resident::init_struct_erased",
+            |execution|::Execution {
+                tag: |execution|::CORE_RESIDENT,
+                operation: |scalar|::CORE_RESIDENT_OP_INITIALIZE,
+                ..
+            },
+            1u64,
+            1u64,
+            |tags|::CALL_RESULT_UNIT,
+            carrier_type
+        );
+        append_core_boundary(
+            bufs,
+            35u64,
+            "core::memory::resident::init_pin_struct_erased",
+            |execution|::Execution {
+                tag: |execution|::CORE_RESIDENT,
+                operation: |scalar|::CORE_RESIDENT_OP_INITIALIZE_PINNED,
+                ..
+            },
+            1u64,
+            1u64,
+            |tags|::CALL_RESULT_UNIT,
+            carrier_type
+        );
+        36u64
+    }
+
+    machine append_resident_rust_loop(
+        bufs: @mutable |fixture|::PublishTestBufs,
+        carrier_type: u64,
+        operation: u8
+    )
+        requires operation <= 16u8
+        terminates by 16u8 - operation
+        crashes? Trap
+    {
+        match operation == 16u8 {
+            true -> {},
+            false -> {
+                let scalar_count: u64 = match {
+                    operation == 0u8 || operation == 1u8 -> 4u64,
+                    operation == 2u8 || operation == 3u8 -> 3u64,
+                    operation == 4u8 || operation == 5u8 || operation == 6u8 || operation == 9u8 -> 2u64,
+                    operation == 7u8 || operation == 8u8 -> 0u64,
+                    operation == 10u8 || operation == 11u8 -> 5u64,
+                    operation == 12u8 || operation == 14u8 -> 4u64,
+                    operation == 13u8 -> 6u64,
+                    _ -> 8u64
+                };
+                let structural_count: u64 = match operation == 15u8 {
+                    true -> 2u64,
+                    false -> 1u64
+                };
+                let result_tag: u8 = match operation == |scalar|::CORE_RESIDENT_OP_STACK_BACKING_CLOSE {
+                    true -> |tags|::CALL_RESULT_UNIT,
+                    false -> |tags|::CALL_RESULT_STRUCTURAL
+                };
+                let path: |wire|::ByteSpan = push_indexed_label(bufs, "resident_rust", operation);
+                append_core_boundary_with_span(
+                    bufs,
+                    operation as u64,
+                    path,
+                    |execution|::Execution { tag: |execution|::CORE_RESIDENT, operation: operation, .. },
+                    scalar_count,
+                    structural_count,
+                    result_tag,
+                    carrier_type
+                );
+                append_resident_rust_loop(bufs, carrier_type, operation + 1u8)
+            }
+        };
+    }
+
+    machine append_resident_erased_loop(
+        bufs: @mutable |fixture|::PublishTestBufs,
+        carrier_type: u64,
+        operation: u8
+    )
+        requires operation <= 16u8
+        terminates by 16u8 - operation
+        crashes? Trap
+    {
+        match operation == 16u8 {
+            true -> {},
+            false -> {
+                let scalar_count: u64 = match {
+                    operation == 0u8 || operation == 1u8 || operation == 10u8 || operation == 11u8 || operation == 13u8 -> 2u64,
+                    operation == 2u8 || operation == 3u8 || operation == 4u8 || operation == 5u8 || operation == 6u8 -> 1u64,
+                    operation == 15u8 -> 3u64,
+                    _ -> 0u64
+                };
+                let structural_count: u64 = match operation == 7u8 || operation == 8u8 {
+                    true -> 1u64,
+                    false -> 0u64
+                };
+                let result_tag: u8 = match operation == 0u8 || operation == 1u8 || operation == 9u8 || operation == 12u8 || operation == 13u8
+                        || operation == 14u8 || operation == 15u8 {
+                    true -> |tags|::CALL_RESULT_UNIT,
+                    false -> |tags|::CALL_RESULT_STRUCTURAL
+                };
+                let path: |wire|::ByteSpan = push_indexed_label(bufs, "resident_erased", operation);
+                append_core_boundary_with_span(
+                    bufs,
+                    16u64 + (operation as u64),
+                    path,
+                    |execution|::Execution { tag: |execution|::CORE_RESIDENT, operation: operation, .. },
+                    scalar_count,
+                    structural_count,
+                    result_tag,
+                    carrier_type
+                );
+                append_resident_erased_loop(bufs, carrier_type, operation + 1u8)
+            }
+        };
+    }
+
+    machine append_all_core_each_erased_rows(
+        bufs: @mutable |fixture|::PublishTestBufs,
+        carrier_type: u64,
+        operation: u8
+    )
+        requires operation <= 25u8
+        terminates by 25u8 - operation
+        crashes? Trap
+    {
+        match operation == 25u8 {
+            true -> {},
+            false -> {
+                let path: |wire|::ByteSpan = push_indexed_label(bufs, "each_erased", operation);
+                append_core_boundary_with_span(
+                    bufs,
+                    operation as u64,
+                    path,
+                    |execution|::Execution { tag: |execution|::CORE_EACH, operation: operation, .. },
+                    0u64,
+                    0u64,
+                    |tags|::CALL_RESULT_UNIT,
+                    carrier_type
+                );
+                append_all_core_each_erased_rows(bufs, carrier_type, operation + 1u8)
+            }
+        };
+    }
+
+    machine append_all_core_each_rust_rows(
+        bufs: @mutable |fixture|::PublishTestBufs,
+        carrier_type: u64,
+        operation: u8
+    )
+        requires operation <= 25u8
+        terminates by 25u8 - operation
+        crashes? Trap
+    {
+        match operation == 25u8 {
+            true -> {},
+            false -> {
+                let is_retire: bool8 = operation == |scalar|::CORE_EACH_OP_RETIRE_EMPTY_QUANTITY || operation == |scalar|::CORE_EACH_OP_RETIRE_EMPTY
+                    || operation == |scalar|::CORE_EACH_OP_SPARSE_RETIRE_EMPTY;
+                let result_tag: u8 = match is_retire {
+                    true -> |tags|::CALL_RESULT_UNIT,
+                    false -> |tags|::CALL_RESULT_STRUCTURAL
+                };
+                let structural_count: u64 = match {
+                    operation == |scalar|::CORE_EACH_OP_EMPTY_QUANTITY || operation == |scalar|::CORE_EACH_OP_EMPTY || operation == |scalar|::CORE_EACH_OP_SPARSE_EMPTY ->
+                        0u64,
+                    operation == |scalar|::CORE_EACH_OP_MERGE_QUANTITY || operation == |scalar|::CORE_EACH_OP_MERGE || operation == |scalar|::CORE_EACH_OP_SPARSE_MERGE ->
+                        2u64,
+                    _ -> 1u64
+                };
+                let path: |wire|::ByteSpan = push_indexed_label(bufs, "each_rust", operation);
+                append_core_boundary_with_span(
+                    bufs,
+                    25u64 + (operation as u64),
+                    path,
+                    |execution|::Execution { tag: |execution|::CORE_EACH, operation: operation, .. },
+                    0u64,
+                    structural_count,
+                    result_tag,
+                    carrier_type
+                );
+                append_all_core_each_rust_rows(bufs, carrier_type, operation + 1u8)
+            }
+        };
+    }
+
+    machine verify_core_seal_roundtrip(
+        bufs: @mutable |fixture|::PublishTestBufs,
+        expected_count: u64
+    )
+        crashes? Trap
+    {
+        let published: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);
+        check(published.ok && published.written <= bufs.artifact.length);
+        let artifact: @[u8] = @bufs.artifact[..published.written];
+        let decoded: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within(artifact, |closed_module|::default_load_limits());
+        let start: u64 = decoded.slices.semantic_start;
+        let length: u64 = decoded.slices.semantic_len;
+        check(decoded.status == |env|::ENV_OK && start <= artifact.length && length <= artifact.length - start);
+        mutable ids: [|prefix|::IdentitySlot; 8192];
+        mutable tables: |catalog|::ModuleCatalogTables;
+        mutable slices: |fixture|::TestCatalogSlices;
+        let module: |catalog|::SemanticModuleResult = |fixture|::decode_test_semantic(
+            @artifact[start..start + length],
+            @mutable ids[..],
+            @mutable tables,
+            @mutable slices
+        );
+        check(module.status == 0u8 && module.counts.boundary_machine_count == expected_count && expected_count <= 64u64 && expected_count <= bufs.input.boundary_machines.length
+            && expected_count <= slices.boundary_machines.length);
+        mutable bodies: [|scope|::ProviderBody; 64];
+        let semantic: @[u8] = |catalog|::semantic(@tables);
+        check(|install|::install(
+            semantic,
+            "x86_64-unknown-linux-gnu",
+            @ids[..],
+            @module.counts,
+            @tables,
+            @slices.boundary_machines[..],
+            @slices.machines[..],
+            @mutable bodies[..expected_count]
+        ));
+        verify_decoded_boundaries(@bufs.input.boundary_machines[..expected_count], @slices.boundary_machines[..expected_count], @bodies[..expected_count], 0u64);
+    }
+
+    machine verify_decoded_boundaries(
+        expected_rows: @[|canon|::PublishedBoundaryMachineSpec],
+        decoded_rows: @[|calling|::BoundaryMachineRow],
+        bodies: @[|scope|::ProviderBody],
+        index: u64
+    )
+        requires index <= expected_rows.length && expected_rows.length == decoded_rows.length && expected_rows.length == bodies.length
+        terminates by expected_rows.length - index
+        crashes? Trap
+    {
+        match index == expected_rows.length {
+            true -> {},
+            false -> {
+                let wanted: |execution|::Execution = expected_rows[index].source.execution;
+                let actual: |execution|::Execution = decoded_rows[index].execution;
+                check(actual.tag == wanted.tag && actual.operation == wanted.operation && actual.id == wanted.id && actual.secondary_id == wanted.secondary_id);
+                let expected_external: |scalar|::ExternalCall = match {
+                    wanted.tag == |execution|::CORE_RESIDENT -> |scalar|::ExternalCall::CoreResident { operation: wanted.operation },
+                    wanted.tag == |execution|::CORE_RESIDENT_PINNED_FIELD_MUT ->
+                        |scalar|::ExternalCall::CoreResidentPinnedFieldMut { owner: wanted.id, field: wanted.secondary_id },
+                    wanted.tag == |execution|::CORE_EACH -> |scalar|::ExternalCall::CoreEach { operation: wanted.operation },
+                    _ -> |scalar|::ExternalCall::None
+                };
+                check(|scalar|::same_external(bodies[index].external, expected_external));
+                verify_decoded_boundaries(expected_rows, decoded_rows, bodies, index + 1u64)
+            }
+        };
+    }
+
+    machine check_single_boundary_publish(
+        bufs: @mutable |fixture|::PublishTestBufs,
+        exec: |execution|::Execution,
+        scalar_count: u64,
+        structural_count: u64,
+        result_tag: u8
+    ) -> bool8
+        crashes? Trap
+    {
+        let carrier_type: u64 = init_core_fixture(bufs);
+        append_core_boundary(bufs, 0u64, "core::memory::single_case", exec, scalar_count, structural_count, result_tag, carrier_type);
+        bufs.input.boundary_machine_count = 1u64;
+        publish(bufs)
+    }
+
+    machine check_resident_negative_twins(
+        bufs: @mutable |fixture|::PublishTestBufs
+    )
+        crashes? Trap
+    {
+        |test_storage|::require_test_input(@bufs.input);
+        // Out-of-range CORE_RESIDENT op codes (16, 255) fail closed.
+        check(!check_single_boundary_publish(
+            bufs,
+            |execution|::Execution { tag: |execution|::CORE_RESIDENT, operation: 16u8, .. },
+            0u64,
+            0u64,
+            |tags|::CALL_RESULT_UNIT
+        ));
+        check(!check_single_boundary_publish(
+            bufs,
+            |execution|::Execution { tag: |execution|::CORE_RESIDENT, operation: 255u8, .. },
+            0u64,
+            0u64,
+            |tags|::CALL_RESULT_UNIT
+        ));
+        // Non-zero execution IDs fail closed.
+        check(!check_single_boundary_publish(
+            bufs,
+            |execution|::Execution {
+                tag: |execution|::CORE_RESIDENT,
+                operation: |scalar|::CORE_RESIDENT_OP_ADOPT_ZEROED,
+                id: 1u64,
+                ..
+            },
+            0u64,
+            0u64,
+            |tags|::CALL_RESULT_UNIT
+        ));
+        check(!check_single_boundary_publish(
+            bufs,
+            |execution|::Execution {
+                tag: |execution|::CORE_RESIDENT,
+                operation: |scalar|::CORE_RESIDENT_OP_ADOPT_ZEROED,
+                secondary_id: 1u64,
+                ..
+            },
+            0u64,
+            0u64,
+            |tags|::CALL_RESULT_UNIT
+        ));
+        // Wrong result tags fail closed (STACK_BACKING_CLOSE structural, BORROW_SLICE unit, ADOPT_ZEROED scalar).
+        check(!check_single_boundary_publish(
+            bufs,
+            |execution|::Execution {
+                tag: |execution|::CORE_RESIDENT,
+                operation: |scalar|::CORE_RESIDENT_OP_STACK_BACKING_CLOSE,
+                ..
+            },
+            2u64,
+            1u64,
+            |tags|::CALL_RESULT_STRUCTURAL
+        ));
+        check(!check_single_boundary_publish(
+            bufs,
+            |execution|::Execution {
+                tag: |execution|::CORE_RESIDENT,
+                operation: |scalar|::CORE_RESIDENT_OP_BORROW_SLICE,
+                ..
+            },
+            2u64,
+            0u64,
+            |tags|::CALL_RESULT_UNIT
+        ));
+        check(!check_single_boundary_publish(
+            bufs,
+            |execution|::Execution {
+                tag: |execution|::CORE_RESIDENT,
+                operation: |scalar|::CORE_RESIDENT_OP_ADOPT_ZEROED,
+                ..
+            },
+            0u64,
+            0u64,
+            |tags|::CALL_RESULT_SCALAR
+        ));
+        // Wrong parameter arities fail closed.
+        check(!check_single_boundary_publish(
+            bufs,
+            |execution|::Execution {
+                tag: |execution|::CORE_RESIDENT,
+                operation: |scalar|::CORE_RESIDENT_OP_BORROW_SLICE,
+                ..
+            },
+            4u64,
+            1u64,
+            |tags|::CALL_RESULT_STRUCTURAL
+        ));
+        check(!check_single_boundary_publish(
+            bufs,
+            |execution|::Execution {
+                tag: |execution|::CORE_RESIDENT,
+                operation: |scalar|::CORE_RESIDENT_OP_BORROW_SHARED,
+                ..
+            },
+            0u64,
+            0u64,
+            |tags|::CALL_RESULT_STRUCTURAL
+        ));
+        check(!check_single_boundary_publish(
+            bufs,
+            |execution|::Execution {
+                tag: |execution|::CORE_RESIDENT,
+                operation: |scalar|::CORE_RESIDENT_OP_ZERO_INITIALIZE,
+                ..
+            },
+            1u64,
+            0u64,
+            |tags|::CALL_RESULT_UNIT
+        ));
+        check(!check_single_boundary_publish(
+            bufs,
+            |execution|::Execution {
+                tag: |execution|::CORE_RESIDENT,
+                operation: |scalar|::CORE_RESIDENT_OP_RELOCATE,
+                ..
+            },
+            2u64,
+            0u64,
+            |tags|::CALL_RESULT_UNIT
+        ));
+        check(!check_single_boundary_publish(
+            bufs,
+            |execution|::Execution {
+                tag: |execution|::CORE_RESIDENT,
+                operation: |scalar|::CORE_RESIDENT_OP_INITIALIZE,
+                ..
+            },
+            0u64,
+            0u64,
+            |tags|::CALL_RESULT_UNIT
+        ));
+        // Contract flag violations on CORE_RESIDENT fail closed.
+        check(check_single_boundary_publish(
+            bufs,
+            |execution|::Execution {
+                tag: |execution|::CORE_RESIDENT,
+                operation: |scalar|::CORE_RESIDENT_OP_ZERO_INITIALIZE,
+                ..
+            },
+            2u64,
+            0u64,
+            |tags|::CALL_RESULT_UNIT
+        ));
+        bufs.input.boundary_machines[0].source.present = false;
+        check(!publish(bufs));
+        bufs.input.boundary_machines[0].source.present = true;
+        bufs.input.boundary_machines[0].source.may_block = true;
+        check(!publish(bufs));
+        bufs.input.boundary_machines[0].source.may_block = false;
+        bufs.input.boundary_machines[0].source.may_suspend = true;
+        check(!publish(bufs));
+        bufs.input.boundary_machines[0].source.may_suspend = false;
+        bufs.input.boundary_machines[0].crash_mask = 1u8;
+        check(!publish(bufs));
+        bufs.input.boundary_machines[0].crash_mask = 0u8;
+        bufs.input.boundary_machines[0].has_owning_service = true;
+        check(!publish(bufs));
+        bufs.input.boundary_machines[0].has_owning_service = false;
+        bufs.input.boundary_machines[0].owning_service = 1u64;
+        check(!publish(bufs));
+        bufs.input.boundary_machines[0].owning_service = 0u64;
+        bufs.input.boundary_machines[0].sync_entry_count = 1u64;
+        check(!publish(bufs));
+        bufs.input.boundary_machines[0].sync_entry_count = 0u64;
+        bufs.input.boundary_machines[0].fixed_reach_count = 1u64;
+        check(!publish(bufs));
+        bufs.input.boundary_machines[0].fixed_reach_count = 0u64;
+        // Non-core PROVIDER tag with non-zero secondary_id or operation fails closed.
+        bufs.input.boundary_machines[0].source.execution = |execution|::Execution { tag: |execution|::PROVIDER, secondary_id: 1u64, .. };
+        check(!publish(bufs));
+        bufs.input.boundary_machines[0].source.execution = |execution|::Execution { tag: |execution|::PROVIDER, operation: 1u8, .. };
+        check(!publish(bufs));
+    }
+
+    machine check_pinned_field_mut_negative_twins(
+        bufs: @mutable |fixture|::PublishTestBufs
+    )
+        crashes? Trap
+    {
+        // Non-zero operation, zero owner ID, or zero field ID fail closed.
+        check(!check_single_boundary_publish(
+            bufs,
+            |execution|::Execution {
+                tag: |execution|::CORE_RESIDENT_PINNED_FIELD_MUT,
+                operation: 1u8,
+                id: 42u64,
+                secondary_id: 7u64
+            },
+            0u64,
+            1u64,
+            |tags|::CALL_RESULT_STRUCTURAL
+        ));
+        check(!check_single_boundary_publish(
+            bufs,
+            |execution|::Execution {
+                tag: |execution|::CORE_RESIDENT_PINNED_FIELD_MUT,
+                operation: 0u8,
+                id: 0u64,
+                secondary_id: 7u64
+            },
+            0u64,
+            1u64,
+            |tags|::CALL_RESULT_STRUCTURAL
+        ));
+        check(!check_single_boundary_publish(
+            bufs,
+            |execution|::Execution {
+                tag: |execution|::CORE_RESIDENT_PINNED_FIELD_MUT,
+                operation: 0u8,
+                id: 42u64,
+                secondary_id: 0u64
+            },
+            0u64,
+            1u64,
+            |tags|::CALL_RESULT_STRUCTURAL
+        ));
+        // Wrong result tag or parameter counts fail closed.
+        check(!check_single_boundary_publish(
+            bufs,
+            |execution|::Execution {
+                tag: |execution|::CORE_RESIDENT_PINNED_FIELD_MUT,
+                operation: 0u8,
+                id: 42u64,
+                secondary_id: 7u64
+            },
+            0u64,
+            1u64,
+            |tags|::CALL_RESULT_UNIT
+        ));
+        check(!check_single_boundary_publish(
+            bufs,
+            |execution|::Execution {
+                tag: |execution|::CORE_RESIDENT_PINNED_FIELD_MUT,
+                operation: 0u8,
+                id: 42u64,
+                secondary_id: 7u64
+            },
+            0u64,
+            0u64,
+            |tags|::CALL_RESULT_STRUCTURAL
+        ));
+        check(!check_single_boundary_publish(
+            bufs,
+            |execution|::Execution {
+                tag: |execution|::CORE_RESIDENT_PINNED_FIELD_MUT,
+                operation: 0u8,
+                id: 42u64,
+                secondary_id: 7u64
+            },
+            0u64,
+            3u64,
+            |tags|::CALL_RESULT_STRUCTURAL
+        ));
+        check(!check_single_boundary_publish(
+            bufs,
+            |execution|::Execution {
+                tag: |execution|::CORE_RESIDENT_PINNED_FIELD_MUT,
+                operation: 0u8,
+                id: 42u64,
+                secondary_id: 7u64
+            },
+            1u64,
+            1u64,
+            |tags|::CALL_RESULT_STRUCTURAL
+        ));
+    }
+
+    machine check_each_negative_twins(
+        bufs: @mutable |fixture|::PublishTestBufs
+    )
+        crashes? Trap
+    {
+        |test_storage|::require_test_input(@bufs.input);
+        // Out-of-range CORE_EACH op codes (25, 255) fail closed.
+        check(!check_single_boundary_publish(
+            bufs,
+            |execution|::Execution { tag: |execution|::CORE_EACH, operation: 25u8, .. },
+            0u64,
+            0u64,
+            |tags|::CALL_RESULT_UNIT
+        ));
+        check(!check_single_boundary_publish(
+            bufs,
+            |execution|::Execution { tag: |execution|::CORE_EACH, operation: 255u8, .. },
+            0u64,
+            0u64,
+            |tags|::CALL_RESULT_UNIT
+        ));
+        // Non-zero execution IDs fail closed.
+        check(!check_single_boundary_publish(
+            bufs,
+            |execution|::Execution {
+                tag: |execution|::CORE_EACH,
+                operation: |scalar|::CORE_EACH_OP_BORROW_ONE,
+                id: 1u64,
+                ..
+            },
+            0u64,
+            0u64,
+            |tags|::CALL_RESULT_UNIT
+        ));
+        check(!check_single_boundary_publish(
+            bufs,
+            |execution|::Execution {
+                tag: |execution|::CORE_EACH,
+                operation: |scalar|::CORE_EACH_OP_BORROW_ONE,
+                secondary_id: 1u64,
+                ..
+            },
+            0u64,
+            0u64,
+            |tags|::CALL_RESULT_UNIT
+        ));
+        // Invalid result tags / parameter arities fail closed.
+        check(!check_single_boundary_publish(
+            bufs,
+            |execution|::Execution {
+                tag: |execution|::CORE_EACH,
+                operation: |scalar|::CORE_EACH_OP_RETIRE_EMPTY,
+                ..
+            },
+            0u64,
+            1u64,
+            |tags|::CALL_RESULT_STRUCTURAL
+        ));
+        check(!check_single_boundary_publish(
+            bufs,
+            |execution|::Execution {
+                tag: |execution|::CORE_EACH,
+                operation: |scalar|::CORE_EACH_OP_BORROW_ONE,
+                ..
+            },
+            0u64,
+            0u64,
+            |tags|::CALL_RESULT_SCALAR
+        ));
+        check(!check_single_boundary_publish(
+            bufs,
+            |execution|::Execution {
+                tag: |execution|::CORE_EACH,
+                operation: |scalar|::CORE_EACH_OP_BORROW_ONE,
+                ..
+            },
+            1u64,
+            0u64,
+            |tags|::CALL_RESULT_UNIT
+        ));
+        check(!check_single_boundary_publish(
+            bufs,
+            |execution|::Execution {
+                tag: |execution|::CORE_EACH,
+                operation: |scalar|::CORE_EACH_OP_BORROW_ONE,
+                ..
+            },
+            0u64,
+            1u64,
+            |tags|::CALL_RESULT_UNIT
+        ));
+        check(!check_single_boundary_publish(
+            bufs,
+            |execution|::Execution {
+                tag: |execution|::CORE_EACH,
+                operation: |scalar|::CORE_EACH_OP_EMPTY,
+                ..
+            },
+            0u64,
+            1u64,
+            |tags|::CALL_RESULT_STRUCTURAL
+        ));
+        check(!check_single_boundary_publish(
+            bufs,
+            |execution|::Execution {
+                tag: |execution|::CORE_EACH,
+                operation: |scalar|::CORE_EACH_OP_MERGE,
+                ..
+            },
+            0u64,
+            1u64,
+            |tags|::CALL_RESULT_STRUCTURAL
+        ));
+        // Contract flag violations on CORE_EACH op 14 fail closed.
+        check(check_single_boundary_publish(
+            bufs,
+            |execution|::Execution {
+                tag: |execution|::CORE_EACH,
+                operation: |scalar|::CORE_EACH_OP_BORROW_ONE,
+                ..
+            },
+            0u64,
+            0u64,
+            |tags|::CALL_RESULT_UNIT
+        ));
+        bufs.input.boundary_machines[0].source.present = false;
+        check(!publish(bufs));
+        bufs.input.boundary_machines[0].source.present = true;
+        bufs.input.boundary_machines[0].source.may_block = true;
+        check(!publish(bufs));
+        bufs.input.boundary_machines[0].source.may_block = false;
+        bufs.input.boundary_machines[0].source.may_suspend = true;
+        check(!publish(bufs));
+        bufs.input.boundary_machines[0].source.may_suspend = false;
+        bufs.input.boundary_machines[0].crash_mask = 1u8;
+        check(!publish(bufs));
+        bufs.input.boundary_machines[0].crash_mask = 0u8;
+        bufs.input.boundary_machines[0].fixed_reach_count = 1u64;
+        check(!publish(bufs));
+        bufs.input.boundary_machines[0].fixed_reach_count = 0u64;
+        bufs.input.boundary_machines[0].sync_entry_count = 1u64;
+        check(!publish(bufs));
+    }
+}
