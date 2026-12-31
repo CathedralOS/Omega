@@ -295,3 +295,121 @@ public machine test_cross_block_byte_read_and_write_publish_cleanly(
     |checks|::require_true(!refused.ok && refused.written == 0u64 && !|frontend|::admitted(@workspace));
     |frontend|::stage06_workspace_release(move workspace);
 }
+
+// Multi-wave (257-machine) ranked call-graph reachability twins (`S3-UNRANKED-CYCLE`):
+// - Positive A (`order_dependencies` / `collect_all_packages` topology): Wave 0 ranked
+//   `m000` (`terminates by limit - head`) calls Wave 0 ranked `m001` (`terminates by rem`)
+//   which calls Wave 1 `m256` (whose 25-instruction Phase-1 `blk.inst_start..inst_count`
+//   aliases Wave 0's `program.insts` containing `OP_CALL m000`). MUST admit cleanly without
+//   fabricating a phantom cycle through stale `program.insts`.
+// - Positive B (true cross-wave mutual recursion): Wave 0 ranked `m000` and Wave 1 ranked
+//   `m256` call each other with strict rank descent. MUST admit via persistent `service_edges`.
+// - Negative C (fail-closed cross-wave non-decreasing mutual recursion): Wave 0 `m000(n)`
+//   calls Wave 1 `m256(n)` and `m256(n)` calls `m000(n)` without descent. MUST refuse with
+//   `CHECK_REFUSAL_UNRANKED_CYCLE` (kind 14).
+public machine test_cross_wave_ranked_call_graph_and_mutual_recursion_twins(
+    publication: @mutable |frontend|::CanonicalPsiartWorkspace
+)
+    satisfies WavePublicationTests::run
+    crashes? Trap
+{
+    mutable source: [u8; 32768];
+    mutable output: [u8; 1048576];
+    mutable workspace: |frontend|::Stage06Workspace = |fixtures|::open_stage06_workspace();
+
+    // Positive A: Wave 0 ranked m000 -> Wave 0 ranked m001 -> Wave 1 25-inst m256 (non-cyclic!).
+    let p_a0: u64 = append(
+        @mutable source[..],
+        0u64,
+        "machine m000(head: u64, limit: u64, acc: u64) -> u64 requires head <= limit terminates by limit - head { let out: u64 = match head == limit { true -> acc, false -> { let s: u64 = m001(2u64); m000(head + 1u64, limit, acc +| s) } }; out } ",
+        0u64
+    );
+    let p_a1: u64 = append(
+        @mutable source[..],
+        p_a0,
+        "machine m001(rem: u64) -> u64 terminates by rem { transition rem == 0u64 { true -> m256(1u64), false -> m001(rem - 1u64) } } ",
+        0u64
+    );
+    let p_a2: u64 = callers(@mutable source[..], p_a1, 2u64);
+    let p_a3: u64 = append(
+        @mutable source[..],
+        p_a2,
+        "machine m256(v: u64) -> u64 { let x0: u64 = v +| 0u64; let x1: u64 = v +| 1u64; let x2: u64 = v +| 2u64; let x3: u64 = v +| 3u64; let x4: u64 = v +| 4u64; let x5: u64 = v +| 5u64; let x6: u64 = v +| 6u64; let x7: u64 = v +| 7u64; let x8: u64 = v +| 8u64; let x9: u64 = v +| 9u64; let x10: u64 = v +| 10u64; let x11: u64 = v +| 11u64; let x12: u64 = v +| 12u64; let x13: u64 = v +| 13u64; let x14: u64 = v +| 14u64; let x15: u64 = v +| 15u64; let x16: u64 = v +| 16u64; let x17: u64 = v +| 17u64; let x18: u64 = v +| 18u64; let x19: u64 = v +| 19u64; let x20: u64 = v +| 20u64; let x21: u64 = v +| 21u64; let x22: u64 = v +| 22u64; let x23: u64 = v +| 23u64; let x24: u64 = v +| 24u64; x24 }",
+        0u64
+    );
+    match p_a0 > 0u64 && p_a1 > 0u64 && p_a2 > 0u64 && p_a3 > 0u64 && p_a3 <= source.length {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            let res_a: |frontend|::CanonicalPsiartResult = |frontend|::compile_source_to_canonical_psiart_v4(
+                @source[..p_a3],
+                @mutable workspace,
+                publication,
+                @mutable output[..]
+            );
+            |checks|::require_true(res_a.ok && res_a.written > 0u64 && res_a.machine_count == 257u32 && |frontend|::admitted(@workspace));
+        }
+    };
+
+    // Positive B: True cross-wave mutual recursion (Wave 0 m000 <-> Wave 1 m256) with strict descent.
+    let p_b0: u64 = append(
+        @mutable source[..],
+        0u64,
+        "machine m000(n: u64) -> u64 terminates by n { transition n == 0u64 { true -> 0u64, false -> m256(n - 1u64) } } ",
+        0u64
+    );
+    let p_b1: u64 = callers(@mutable source[..], p_b0, 1u64);
+    let p_b2: u64 = append(
+        @mutable source[..],
+        p_b1,
+        "machine m256(n: u64) -> u64 terminates by n { transition n == 0u64 { true -> 1u64, false -> m000(n - 1u64) } }",
+        0u64
+    );
+    match p_b0 > 0u64 && p_b1 > 0u64 && p_b2 > 0u64 && p_b2 <= source.length {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            let res_b: |frontend|::CanonicalPsiartResult = |frontend|::compile_source_to_canonical_psiart_v4(
+                @source[..p_b2],
+                @mutable workspace,
+                publication,
+                @mutable output[..]
+            );
+            |checks|::require_true(res_b.ok && res_b.written > 0u64 && res_b.machine_count == 257u32 && |frontend|::admitted(@workspace));
+        }
+    };
+
+    // Negative C: Fail-closed cross-wave non-decreasing mutual recursion (Wave 0 m000 <-> Wave 1 m256).
+    let p_c0: u64 = append(
+        @mutable source[..],
+        0u64,
+        "machine m000(n: u64) -> u64 terminates by n { transition n == 0u64 { true -> 0u64, false -> m256(n) } } ",
+        0u64
+    );
+    let p_c1: u64 = callers(@mutable source[..], p_c0, 1u64);
+    let p_c2: u64 = append(
+        @mutable source[..],
+        p_c1,
+        "machine m256(n: u64) -> u64 terminates by n { transition n == 0u64 { true -> 1u64, false -> m000(n) } }",
+        0u64
+    );
+    match p_c0 > 0u64 && p_c1 > 0u64 && p_c2 > 0u64 && p_c2 <= source.length {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            let res_c: |frontend|::CanonicalPsiartResult = |frontend|::compile_source_to_canonical_psiart_v4(
+                @source[..p_c2],
+                @mutable workspace,
+                publication,
+                @mutable output[..]
+            );
+            |checks|::require_true(!res_c.ok && res_c.written == 0u64 && !|frontend|::admitted(@workspace));
+            |checks|::require_true(workspace.verdict.refusal.kind == 14u8);
+        }
+    };
+
+    |frontend|::stage06_workspace_release(move workspace);
+}

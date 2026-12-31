@@ -855,9 +855,8 @@ public machine test_wave3a_builder_contracts_and_soundness()
             ));
             program.block_count = 2u32;
 
-            assert_true(|lowered_program|::set_machines_at(
+            assert_true(|lowered_program|::append_machine(
                 @mutable program,
-                0u64,
                 |lowered_program|::LoweredMachine {
                     sym_id: 500u32,
                     spec_id: 777u32,
@@ -871,8 +870,7 @@ public machine test_wave3a_builder_contracts_and_soundness()
                     local_count: 1u32,
                     assembly_verbatim: false
                 }
-            ));
-            program.machine_count = 1u32;
+            ) == 1u32);
 
             let res: |wave_builder|::WaveBuildOutcome = |wave_builder|::build_wave_tables(@mutable program, 0u64, 1u64);
             assert_true(res.ok && res.machines_built == 1u32);
@@ -3561,5 +3559,367 @@ public machine test_slice_local_join_edge_emits_view_extent_equality_twins()
             };
             outcome
         }
+    }
+}
+
+// Test 16: Cross-wave call-graph reachability in `machine_can_reach_target` (`S3-UNRANKED-CYCLE`).
+// In streaming wave mode (`wave_end != 0`), `clear_wave` clears `program.insts` while retaining
+// `program.blocks`; an out-of-wave machine's `LoweredBlock.inst_start` points to stale offsets
+// that alias the current wave's `program.insts`.
+// - Mode 0 (earlier-wave non-cyclic call with stale `inst_start` aliasing Wave 1's self-call):
+//   Slot 1 (Wave 1) calls earlier-wave Slot 0 (whose `service_edges` only self-calls 1001) and
+//   self-calls 1002. MUST emit ONLY 1 `OBL_RANK_COMPARISON` (self-call `aux_tag == 0`).
+// - Mode 1 (earlier-wave true mutual recursion via persistent `service_edges`):
+//   Slot 0's `service_edges` calls 1002 (Slot 1). MUST emit 2 `OBL_RANK_COMPARISON`s (1 self + 1 cross).
+// - Mode 2 (earlier-wave true mutual recursion via persistent `TERM_TAIL_CALL` on out-of-wave block):
+//   Slot 0 has empty `service_edges` but `TERM_TAIL_CALL` to 1002. MUST emit 2 `OBL_RANK_COMPARISON`s.
+// - Mode 3 (earlier-wave boundary `ServiceEdge` with `application != 0` and stale `inst_start`):
+//   MUST emit ONLY 1 `OBL_RANK_COMPARISON` (self-call only).
+// - Mode 4 (future-wave non-cyclic call with stale `inst_start` aliasing Wave 0's self-call):
+//   Slot 0 (Wave 0) calls future-wave Slot 1 (whose `service_edges` only self-calls 1002) and
+//   self-calls 1001. MUST emit ONLY 1 `OBL_RANK_COMPARISON` (self-call only).
+// - Mode 5 (future-wave true mutual recursion via persistent `service_edges`):
+//   Slot 1's `service_edges` calls 1001 (Slot 0). MUST emit 2 `OBL_RANK_COMPARISON`s (1 self + 1 cross).
+data CrossWaveRankCounts [copy] {
+    total: u64;
+    cross_cycle: u64;
+}
+
+public machine test_cross_wave_call_graph_reachability_twins()
+    satisfies WaveObligationsTests::run
+{
+    let non_cyclic_past: CrossWaveRankCounts = run_cross_wave_reach_case(0u8);
+    assert_true(non_cyclic_past.total == 1u64 && non_cyclic_past.cross_cycle == 0u64);
+
+    let mutual_service_past: CrossWaveRankCounts = run_cross_wave_reach_case(1u8);
+    assert_true(mutual_service_past.total == 2u64 && mutual_service_past.cross_cycle == 1u64);
+
+    let mutual_tail_past: CrossWaveRankCounts = run_cross_wave_reach_case(2u8);
+    assert_true(mutual_tail_past.total == 2u64 && mutual_tail_past.cross_cycle == 1u64);
+
+    let boundary_only_past: CrossWaveRankCounts = run_cross_wave_reach_case(3u8);
+    assert_true(boundary_only_past.total == 1u64 && boundary_only_past.cross_cycle == 0u64);
+
+    let non_cyclic_future: CrossWaveRankCounts = run_cross_wave_reach_case(4u8);
+    assert_true(non_cyclic_future.total == 1u64 && non_cyclic_future.cross_cycle == 0u64);
+
+    let mutual_service_future: CrossWaveRankCounts = run_cross_wave_reach_case(5u8);
+    assert_true(mutual_service_future.total == 2u64 && mutual_service_future.cross_cycle == 1u64);
+
+    machine count_rank_obligations(
+        rows: @[|lp_obl|::ObligationRow],
+        cursor: u64,
+        total_acc: u64,
+        cross_acc: u64
+    ) -> CrossWaveRankCounts
+        requires cursor <= rows.length
+        reaches none
+        terminates by rows.length - cursor
+    {
+        let outcome: CrossWaveRankCounts = match cursor == rows.length {
+            true -> CrossWaveRankCounts { total: total_acc, cross_cycle: cross_acc },
+            false -> {
+                let row: |lp_obl|::ObligationRow = rows[cursor];
+                let is_rank: bool8 = row.kind == |lp_obl|::OBL_RANK_COMPARISON;
+                let is_cross: bool8 = is_rank && row.aux_tag == 1u8 && row.primary_id != 0u64;
+                count_rank_obligations(
+                    rows,
+                    cursor + 1u64,
+                    match is_rank {
+                        true -> total_acc +| 1u64,
+                        false -> total_acc
+                    },
+                    match is_cross {
+                        true -> cross_acc +| 1u64,
+                        false -> cross_acc
+                    }
+                )
+            }
+        };
+        outcome
+    }
+
+    machine set_machine_body_edges(
+        program: @mutable |lowered_program|::LoweredProgram,
+        slot: u64,
+        first_edge: u64,
+        edge_count: u64
+    )
+        reaches none
+    {
+        let meta_mut: @mutable [|lowered_program|::MachineContractRow] = |lowered_program|::machine_meta_mut_slice(program);
+        match slot < meta_mut.length {
+            true -> {
+                meta_mut[slot].body = |lowered_program|::BodySummary { first_edge: first_edge, edge_count: edge_count, .. };
+            },
+            false -> {}
+        };
+    }
+
+    machine run_cross_wave_reach_case(
+        mode: u8
+    ) -> CrossWaveRankCounts
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        let is_future_wave: bool8 = mode == 4u8 || mode == 5u8;
+        let outcome: CrossWaveRankCounts = match |lowered_program|::lowered_program_create() {
+            |lowered_program|::LoweredProgramCreateOutcome::Failed -> {
+                crash Trap;
+            },
+            |lowered_program|::LoweredProgramCreateOutcome::Ok { program as prog_init } -> {
+                mutable program: |lowered_program|::LoweredProgram = move prog_init;
+                |lowered_program|::init_lowered_program(@mutable program);
+
+                // Seed rank terms for both Machine 1 (slot 0, spec 1001) and Machine 2 (slot 1, spec 1002).
+                let u64_ity: u32 = |sa|::symbolic_arena_intern_int_type(
+                    @mutable program.symbolic_catalog.contract_props,
+                    |sa|::IntTypeRow {
+                        carrier: |lp_val|::INT_CARRIER_FIXED,
+                        sign: |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED,
+                        bits: 64u16
+                    }
+                );
+                let m0_rank: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable program.symbolic_catalog.contract_props, u64_ity, 5u64, false);
+                let m1_rank: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable program.symbolic_catalog.contract_props, u64_ity, 7u64, false);
+                let _r0: u32 = |sym_tables|::symbolic_catalog_push_machine_rank(
+                    @mutable program.symbolic_catalog,
+                    |sym_tables|::MachineRankRow {
+                        machine_id: 1u32,
+                        component_index: 0u32,
+                        term_id: m0_rank,
+                        prop_id: 0u32,
+                        flags: 0u32
+                    }
+                );
+                let _r1: u32 = |sym_tables|::symbolic_catalog_push_machine_rank(
+                    @mutable program.symbolic_catalog,
+                    |sym_tables|::MachineRankRow {
+                        machine_id: 2u32,
+                        component_index: 0u32,
+                        term_id: m1_rank,
+                        prop_id: 0u32,
+                        flags: 0u32
+                    }
+                );
+                let _s0: bool8 = |dynamic_buffer|::push_in_place::<|sym_tables|::MachineContractSpan>(
+                    @mutable program.symbolic_catalog.machine_spans,
+                    |sym_tables|::MachineContractSpan {
+                        machine_id: 1u32,
+                        requires_start: 0u32,
+                        requires_len: 0u32,
+                        ensures_start: 0u32,
+                        ensures_len: 0u32,
+                        membership_start: 0u32,
+                        membership_len: 0u32,
+                        rank_start: 0u32,
+                        rank_len: 1u32,
+                        has_body_law_contract: false
+                    }
+                );
+                let _s1: bool8 = |dynamic_buffer|::push_in_place::<|sym_tables|::MachineContractSpan>(
+                    @mutable program.symbolic_catalog.machine_spans,
+                    |sym_tables|::MachineContractSpan {
+                        machine_id: 2u32,
+                        requires_start: 0u32,
+                        requires_len: 0u32,
+                        ensures_start: 0u32,
+                        ensures_len: 0u32,
+                        membership_start: 0u32,
+                        membership_len: 0u32,
+                        rank_start: 1u32,
+                        rank_len: 1u32,
+                        has_body_law_contract: false
+                    }
+                );
+
+                // One parameter local per machine (`locals` survives `clear_wave`).
+                let _l0: bool8 = |lowered_program|::set_locals_at(
+                    @mutable program,
+                    0u64,
+                    |lowered_program|::LoweredLocal {
+                        sym_id: 10u32,
+                        type_id: |typed_side|::TYPE_U64,
+                        is_param: true,
+                        is_mutable: false,
+                        ..
+                    }
+                );
+                let _l1: bool8 = |lowered_program|::set_locals_at(
+                    @mutable program,
+                    1u64,
+                    |lowered_program|::LoweredLocal {
+                        sym_id: 20u32,
+                        type_id: |typed_side|::TYPE_U64,
+                        is_param: true,
+                        is_mutable: false,
+                        ..
+                    }
+                );
+                program.local_count = 2u32;
+
+                // Append both machines via `append_machine` so `machine_spec_buckets` is indexed.
+                let _m0: u32 = |lowered_program|::append_machine(
+                    @mutable program,
+                    |lowered_program|::LoweredMachine {
+                        sym_id: 601u32,
+                        spec_id: 1001u32,
+                        param_start: 0u32,
+                        param_count: 1u32,
+                        return_type: |typed_side|::TYPE_U64,
+                        entry_block: 1u32,
+                        block_start: 0u32,
+                        block_count: 1u32,
+                        local_start: 0u32,
+                        local_count: 1u32,
+                        assembly_verbatim: false
+                    }
+                );
+                let _m1: u32 = |lowered_program|::append_machine(
+                    @mutable program,
+                    |lowered_program|::LoweredMachine {
+                        sym_id: 602u32,
+                        spec_id: 1002u32,
+                        param_start: 0u32,
+                        param_count: 1u32,
+                        return_type: |typed_side|::TYPE_U64,
+                        entry_block: 2u32,
+                        block_start: 1u32,
+                        block_count: 1u32,
+                        local_start: 1u32,
+                        local_count: 1u32,
+                        assembly_verbatim: false
+                    }
+                );
+
+                // Persistent whole-program `service_edges` for the out-of-wave machine.
+                let out_edge: |lowered_program|::ServiceEdge = match {
+                    mode == 0u8 -> |lowered_program|::ServiceEdge { spec_id: 1001u32, .. },
+                    mode == 1u8 -> |lowered_program|::ServiceEdge { spec_id: 1002u32, .. },
+                    mode == 3u8 -> |lowered_program|::ServiceEdge { spec_id: 0u32, application: 99u32, selection: 0u32 },
+                    mode == 4u8 -> |lowered_program|::ServiceEdge { spec_id: 1002u32, .. },
+                    mode == 5u8 -> |lowered_program|::ServiceEdge { spec_id: 1001u32, .. },
+                    _ -> |lowered_program|::ServiceEdge { .. }
+                };
+                let has_out_edge: bool8 = mode != 2u8;
+                let _ep: bool8 = |dynamic_buffer|::push_in_place::<|lowered_program|::ServiceEdge>(@mutable program.service_edges, out_edge);
+                let out_slot: u64 = match is_future_wave {
+                    true -> 1u64,
+                    false -> 0u64
+                };
+                let edge_cnt: u64 = match has_out_edge {
+                    true -> 1u64,
+                    false -> 0u64
+                };
+                set_machine_body_edges(@mutable program, out_slot, 0u64, edge_cnt);
+
+                // Current wave live instructions:
+                // Inst 1 (slot 0): OP_PARAM for the live machine
+                // Inst 2 (slot 1): OP_CALL to the out-of-wave machine
+                // Inst 3 (slot 2): OP_CALL self-recursive call to the live machine!
+                let live_local: u32 = match is_future_wave {
+                    true -> 1u32,
+                    false -> 2u32
+                };
+                let other_spec: u32 = match is_future_wave {
+                    true -> 1002u32,
+                    false -> 1001u32
+                };
+                let self_spec: u32 = match is_future_wave {
+                    true -> 1001u32,
+                    false -> 1002u32
+                };
+                let _i0: bool8 = |lowered_program|::set_insts_at(
+                    @mutable program,
+                    0u64,
+                    |lowered_program|::LoweredInst {
+                        op: |lowered_program|::OP_PARAM,
+                        arg_a: live_local,
+                        type_id: |typed_side|::TYPE_U64,
+                        ..
+                    }
+                );
+                let _a0: bool8 = |lowered_program|::set_args_at(@mutable program, 0u64, 1u32);
+                let _a1: bool8 = |lowered_program|::set_args_at(@mutable program, 1u64, 1u32);
+                program.arg_count = 2u32;
+                let _i1: bool8 = |lowered_program|::set_insts_at(
+                    @mutable program,
+                    1u64,
+                    |lowered_program|::LoweredInst {
+                        op: |lowered_program|::OP_CALL,
+                        arg_a: other_spec,
+                        arg_b: 0u32,
+                        imm_u64: 1u64,
+                        type_id: |typed_side|::TYPE_U64,
+                        ..
+                    }
+                );
+                let _i2: bool8 = |lowered_program|::set_insts_at(
+                    @mutable program,
+                    2u64,
+                    |lowered_program|::LoweredInst {
+                        op: |lowered_program|::OP_CALL,
+                        arg_a: self_spec,
+                        arg_b: 1u32,
+                        imm_u64: 1u64,
+                        type_id: |typed_side|::TYPE_U64,
+                        ..
+                    }
+                );
+                program.inst_count = 3u32;
+
+                // Both blocks have `inst_start = 0, inst_count = 3`, so the out-of-wave block
+                // directly aliases the current wave's `program.insts` (including `OP_CALL self_spec`!).
+                let slot0_term_kind: u8 = match mode == 2u8 {
+                    true -> |lowered_program|::TERM_TAIL_CALL,
+                    false -> |lowered_program|::TERM_RETURN
+                };
+                let slot0_term_val_a: u32 = match mode == 2u8 {
+                    true -> 1002u32,
+                    false -> 3u32
+                };
+                let _b0: bool8 = |lowered_program|::set_blocks_at(
+                    @mutable program,
+                    0u64,
+                    |lowered_program|::LoweredBlock {
+                        inst_start: 0u32,
+                        inst_count: 3u32,
+                        terminator_kind: slot0_term_kind,
+                        term_val_a: slot0_term_val_a,
+                        ..
+                    }
+                );
+                let _b1: bool8 = |lowered_program|::set_blocks_at(
+                    @mutable program,
+                    1u64,
+                    |lowered_program|::LoweredBlock {
+                        inst_start: 0u32,
+                        inst_count: 3u32,
+                        terminator_kind: |lowered_program|::TERM_RETURN,
+                        term_val_a: 3u32,
+                        ..
+                    }
+                );
+                program.block_count = 2u32;
+
+                let w_start: u64 = match is_future_wave {
+                    true -> 0u64,
+                    false -> 1u64
+                };
+                let w_end: u64 = w_start + 1u64;
+                program.wave_start = w_start as u32;
+                program.wave_end = w_end as u32;
+
+                let res: |wave_builder|::WaveBuildOutcome = |wave_builder|::build_wave_tables(@mutable program, w_start, w_end);
+                let obl_rows: @[|lp_obl|::ObligationRow] = |dynamic_buffer|::as_slice::<|lp_obl|::ObligationRow>(@program.wave_tables.obligations.rows);
+                let counts: CrossWaveRankCounts = match res.ok && res.machines_built == 1u32 {
+                    true -> count_rank_obligations(obl_rows, 0u64, 0u64, 0u64),
+                    false -> CrossWaveRankCounts { total: 999u64, cross_cycle: 999u64 }
+                };
+                |lowered_program|::lowered_program_release(move program);
+                counts
+            }
+        };
+        outcome
     }
 }
