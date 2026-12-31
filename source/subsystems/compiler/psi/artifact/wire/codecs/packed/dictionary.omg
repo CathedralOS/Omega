@@ -1,3 +1,4 @@
+use {omega}/language/core/numeric/integer.omg as integer_operations;
 use {omega}/language/core/collections/byte_observation.omg as words;
 // The four most recent distances are tried before either four-way hash bucket.
 public data Recent [copy] {
@@ -97,15 +98,20 @@ data Keys [copy] {
     long: u64;
 }
 
-machine keys(
+machine head_word(
     input: @[u8],
-    position: u64,
-    buckets: u64
-) -> Keys {
-    let value: u64 = match position <= input.length && input.length - position >= 8 {
+    position: u64
+) -> u64 {
+    transition position <= input.length && input.length - position >= 8 {
         true -> |words|::load_u64_le(input, position),
         false -> 0u64
-    };
+    }
+}
+
+machine keys(
+    value: u64,
+    buckets: u64
+) -> Keys {
     let short: u64 = (value & 4294967295u64) *% 11400714819323198485u64;
     let long: u64 = value *% 11400714819323198485u64;
     // Multiplying the high 32 bits by a power of two extracts the high log2(buckets) bits.
@@ -118,29 +124,6 @@ machine keys(
 public data CopyRun [copy] {
     distance: u64;
     length: u64;
-}
-
-// Finds the first differing little-endian byte lane (0..7) in a non-zero XOR word.
-machine first_diff_byte(
-    diff: u64
-) -> u64
-    ensures result <= 7u64
-{
-    let shift4: u64 = match (diff & 4294967295u64) == 0u64 {
-        true -> 4u64,
-        false -> 0u64
-    };
-    let reduced4: u64 = diff >>(shift4 * 8u64);
-    let shift2: u64 = match (reduced4 & 65535u64) == 0u64 {
-        true -> 2u64,
-        false -> 0u64
-    };
-    let reduced2: u64 = reduced4 >>(shift2 * 8u64);
-    let shift1: u64 = match (reduced2 & 255u64) == 0u64 {
-        true -> 1u64,
-        false -> 0u64
-    };
-    shift4 + shift2 + shift1
 }
 
 // Extends a match up to 256 bytes using 8-byte word comparisons before a <8 byte tail.
@@ -166,7 +149,7 @@ machine common(
                             let diff: u64 = |words|::load_u64_le(input, current) ^ |words|::load_u64_le(input, prev_pos);
                             match diff == 0u64 {
                                 true -> common(input, position, distance, length + 8u64),
-                                false -> length + first_diff_byte(diff)
+                                false -> length +% (|integer_operations|::trailing_zeros_u64(diff) >> 3u64)
                             }
                         },
                         false ->
@@ -181,25 +164,31 @@ machine common(
     outcome
 }
 
-// Reject misses on the first four bytes before extending a candidate.
+// Compare the selector's hash word directly; only an eight-byte match needs a tail scan.
 // A tie keeps the earlier distance, including the recent-distance preference.
 machine consider(
     input: @[u8],
     position: u64,
-    head: u32,
+    head: u64,
     distance: u64,
     best: CopyRun,
     threshold: u64
 ) -> CopyRun {
     let source: u64 = position -| distance;
     let matched: u64 = match {
-        distance == 0 || distance > position || input.length < 4 || source > input.length - 4 -> 0u64,
-        |words|::load_u32_le(input, source) != head -> 0u64,
-        threshold >= 4 && (position >= input.length || threshold >= input.length - position || source >= input.length || threshold >= input.length - source || input[position + threshold] != input[source + threshold]) ->
-            0u64,
-        _ -> common(input, position, distance, 4)
+        distance == 0 || distance > position -> 0u64,
+        input.length < 8 || position > input.length - 8 || source > input.length - 8 -> common(input, position, distance, 0),
+        _ -> {
+            let difference: u64 = |words|::load_u64_le(input, source) ^ head;
+            match {
+                difference != 0 -> |integer_operations|::trailing_zeros_u64(difference) >> 3u64,
+                threshold >= 8 && (threshold >= input.length - position || threshold >= input.length - source || input[position + threshold] != input[source + threshold]) ->
+                    0u64,
+                _ -> common(input, position, distance, 8)
+            }
+        }
     };
-    transition matched > threshold {
+    transition matched >= 4 && matched > threshold {
         true -> CopyRun { distance: distance, length: matched },
         false -> best
     }
@@ -210,7 +199,7 @@ machine consider(
 machine recent_match(
     input: @[u8],
     position: u64,
-    head: u32,
+    head: u64,
     recent: Recent
 ) -> CopyRun {
     let empty: CopyRun = CopyRun { distance: 1, length: 0 };
@@ -235,7 +224,7 @@ machine recent_match(
 machine search(
     input: @[u8],
     position: u64,
-    head: u32,
+    head: u64,
     table: @[u32],
     slots: Keys,
     best: CopyRun,
@@ -245,7 +234,7 @@ machine search(
     base: u32,
     current: u32
 ) -> CopyRun
-    requires probe <= 8
+    requires probe < 8
     terminates by 8u64 - probe
 {
     let start: u64 = match probe < 4 {
@@ -253,8 +242,7 @@ machine search(
         false -> slots.long
     };
     let slot: u64 = start +% (probe & 3u64);
-    let done: bool8 = probe == 8 || threshold >= 256 || slot >= table.length || (ahead && best.distance != 0);
-    let entry: u32 = match !done && slot < table.length {
+    let entry: u32 = match slot < table.length {
         true -> table[slot],
         false -> base
     };
@@ -268,7 +256,7 @@ machine search(
         false -> threshold
     };
     transition {
-        done || probe == 8 -> best,
+        probe == 7 || required >= 256 || (ahead && next.distance != 0) -> next,
         entry <= base && probe < 4 -> search(input, position, head, table, slots, best, threshold, 4, ahead, base, current),
         entry <= base -> best,
         _ -> search(input, position, head, table, slots, next, required, probe + 1, ahead, base, current)
@@ -300,7 +288,7 @@ public machine remember_epoch(
     buckets: u64,
     base: u32
 ) -> bool8 {
-    let slots: Keys = keys(input, position, buckets);
+    let slots: Keys = keys(head_word(input, position), buckets);
     let entry: u32 = base +% (((position +% 1u64) & 4294967295u64) as u32);
     insert(table, slots.short, entry) && insert(table, slots.long, entry)
 }
@@ -314,24 +302,17 @@ public machine select_copy_epoch(
     base: u32
 ) -> CopyRun {
     let empty: CopyRun = CopyRun { distance: 1, length: 0 };
-    let slots: Keys = keys(input, position, buckets);
-    let has_head4: bool8 = input.length >= 4u64 && position <= input.length - 4u64;
-    let head4: u32 = match has_head4 {
-        true -> |words|::load_u32_le(input, position),
-        false -> 0u32
-    };
+    let head: u64 = head_word(input, position);
+    let slots: Keys = keys(head, buckets);
     let entry: u32 = base +% (((position +% 1u64) & 4294967295u64) as u32);
-    let known: CopyRun = match has_head4 {
-        true -> recent_match(input, position, head4, recent),
-        false -> empty
-    };
+    let known: CopyRun = recent_match(input, position, head, recent);
     let threshold: u64 = match known.length == 0 {
         true -> 0u64,
         false -> known.length +% 1u64
     };
-    let best: CopyRun = match has_head4 {
-        true -> search(input, position, head4, table, slots, known, threshold, 0, false, base, entry),
-        false -> empty
+    let best: CopyRun = match threshold >= 256 {
+        true -> known,
+        false -> search(input, position, head, table, slots, known, threshold, 0, false, base, entry)
     };
     let outcome: CopyRun = match {
         !insert(table, slots.short, entry) || !insert(table, slots.long, entry) -> CopyRun { distance: 0, length: 0 },
@@ -339,17 +320,13 @@ public machine select_copy_epoch(
         best.length >= 32 || position +% 9u64 > input.length -> best,
         _ -> {
             let next: u64 = position +% 1u64;
-            let has_next4: bool8 = input.length >= 4u64 && next <= input.length - 4u64;
-            let next4: u32 = match has_next4 {
-                true -> |words|::load_u32_le(input, next),
-                false -> 0u32
-            };
+            let next_head: u64 = head_word(input, next);
             let ahead: CopyRun = search(
                 input,
                 next,
-                next4,
+                next_head,
                 table,
-                keys(input, next, buckets),
+                keys(next_head, buckets),
                 CopyRun { .. },
                 best.length +% 1u64,
                 0,

@@ -37,7 +37,7 @@ data DecodeStep [copy] {
 public machine reset(
     model: @mutable [u32]
 ) -> bool8 {
-    model.length >= MODEL_CELLS && roots(model, 303)
+    model.length >= MODEL_CELLS && roots(model, MODEL_CELLS / 256u64)
 
     machine roots(
         model: @mutable [u32],
@@ -45,16 +45,23 @@ public machine reset(
     ) -> bool8
         terminates by remaining
     {
-        let index: u64 = (remaining -| 1) *% 256u64 +% 1u64;
-        let outcome: bool8 = match {
-            remaining == 0 -> true,
-            index >= model.length -> false,
-            _ -> {
-                model[index] = 0;
-                roots(model, remaining - 1)
-            }
+        // Clear three roots per step. A partial final group can overlap
+        // roots already cleared; descendants remain lazy.
+        let first: u64 = (remaining -| 3u64) *% 256u64 +% 1u64;
+        let ready: bool8 = match first <= model.length && model.length - first > 512 {
+            true -> {
+                model[first] = 0;
+                model[first + 256u64] = 0;
+                model[first + 512u64] = 0;
+                true
+            },
+            false -> false
         };
-        outcome
+        transition {
+            !ready -> false,
+            remaining <= 3 -> true,
+            _ -> roots(model, remaining - 3)
+        }
     }
 }
 

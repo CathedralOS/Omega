@@ -1,4 +1,5 @@
 use columns.omg;
+use dictionary.omg;
 use interval.omg as coder;
 use operations.omg;
 use packed.omg;
@@ -385,6 +386,36 @@ public machine test_monotonic_dictionary_epoch(
                 copy_exact(dst, src, remaining - 1)
             }
         };
+    }
+}
+
+// At position 16 the most recent distance is 8. A dictionary match at
+// offset 0 must win by two bytes, both here and one byte ahead.
+public machine test_recent_distance_and_lookahead_thresholds(
+    bufs: @mutable PackedTestBufs
+)
+    satisfies PackedCodecTests::run
+    crashes? Trap
+{
+    check_choice("abcdefXYabcdeZZZabcdefGH", @mutable bufs.dictionary[..], 8, 5);
+    check_choice("abcdefXYabcdZZZZabcdefGH", @mutable bufs.dictionary[..], 16, 6);
+    check_choice("bcdefZZZabcdZZZZabcdefghi", @mutable bufs.dictionary[..], 8, 4);
+    check_choice("bcdefghiabcdZZZZabcdefghi", @mutable bufs.dictionary[..], 1, 0);
+
+    machine check_choice(
+        bytes: @[u8],
+        table: @mutable [u32],
+        distance: u64,
+        length: u64
+    )
+        crashes? Trap
+    {
+        let buckets: u64 = |dictionary|::bucket_count(bytes.length);
+        fill_u32(table, 0u32, buckets *% 8u64);
+        require_ok(|dictionary|::remember_epoch(bytes, 0, table, buckets, 0u32));
+        let recent: |dictionary|::Recent = |dictionary|::Recent { first: 8, second: 1, third: 2, fourth: 3 };
+        let selected: |dictionary|::CopyRun = |dictionary|::select_copy_epoch(bytes, 16, recent, table, buckets, 0u32);
+        require_ok(selected.distance == distance && selected.length == length);
     }
 }
 
