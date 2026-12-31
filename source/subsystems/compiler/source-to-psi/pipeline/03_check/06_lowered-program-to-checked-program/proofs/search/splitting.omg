@@ -2448,6 +2448,38 @@ machine split_integer_bound(
     }
 }
 
+machine guarded_equality_cases(
+    storage: @mutable |arena|::SymbolicPropArena,
+    scratch: @mutable SearchScratch,
+    guard: |arena|::PropositionNode
+) -> u32
+    reaches |vm|::OsPageMemory
+{
+    // A non-strict guard is decided by the reverse strict comparison.
+    let reverse: bool8 = guard.kind == |arena|::PROP_NODE_LESS_OR_EQUAL;
+    let smaller: u32 = match reverse {
+        true -> guard.b,
+        false -> guard.a
+    };
+    let larger: u32 = match reverse {
+        true -> guard.a,
+        false -> guard.b
+    };
+    let carrier: |terms|::Carrier = |terms|::carrier(@$storage, smaller);
+    let integer: u32 = match carrier.kind == |terms|::INTEGER && |terms|::same(carrier, |terms|::carrier(@$storage, larger)) {
+        true -> |arena|::symbolic_arena_intern_int_type(storage, carrier.integer),
+        false -> 0u32
+    };
+    let test: u32 = match integer != 0u32 {
+        true -> |arena|::symbolic_arena_intern_scalar_binary(storage, |kinds|::SCALAR_KIND_INTEGER_LESS_THAN, smaller, larger, integer),
+        false -> 0u32
+    };
+    transition test == 0u32 {
+        true -> 0u32,
+        false -> boolean_cases(storage, @scratch.checking.context, test)
+    }
+}
+
 machine split_boolean_alternatives(
     storage: @mutable |arena|::SymbolicPropArena,
     scratch: @mutable SearchScratch,
@@ -2464,6 +2496,10 @@ machine split_boolean_alternatives(
     let pair: bool8 = entry.found && entry.node.kind == |arena|::PROP_NODE_DISJUNCTION && entry.node.b == 2u32 && left.found && right.found && first.found
         && second.found;
     let cases: u32 = match {
+        pair && second.node.kind == |arena|::PROP_NODE_EQUAL && (first.node.kind == |arena|::PROP_NODE_LESS_THAN || first.node.kind == |arena|::PROP_NODE_LESS_OR_EQUAL) ->
+            guarded_equality_cases(storage, scratch, first.node),
+        pair && first.node.kind == |arena|::PROP_NODE_EQUAL && (second.node.kind == |arena|::PROP_NODE_LESS_THAN || second.node.kind == |arena|::PROP_NODE_LESS_OR_EQUAL) ->
+            guarded_equality_cases(storage, scratch, second.node),
         pair -> paired_test(storage, @scratch.checking.context, first.node, second.node, part_count(first.node)),
         entry.found && (entry.node.kind == |arena|::PROP_NODE_LESS_THAN || entry.node.kind == |arena|::PROP_NODE_LESS_OR_EQUAL) ->
             split_integer_bound(storage, scratch, frame, entry.node),

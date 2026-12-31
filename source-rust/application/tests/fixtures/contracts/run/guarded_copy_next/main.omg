@@ -1,0 +1,23 @@
+domain u64::Index requires self < 4;
+
+machine copy_next(
+    buffer: @mutable [u8; 4],
+    input: @[u8],
+    start: u64,
+    slot: u64,
+    target [erased]: u64
+)
+    requires slot in Index && start <= slot && slot - start < input.length
+    requires target in Index && start <= target && target -start < input.length
+    requires slot <= target || buffer[target] == input[target -start]
+    ensures buffer[slot] == input[slot - start]
+    ensures slot + 1 <= target || buffer[target] == input[target -start]
+{
+    buffer[slot] = input[slot - start];
+}
+
+machine main() {
+    mutable buffer: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
+    let input: [u8; 1] = [5u8];
+    copy_next(@mutable buffer, @input[..], 0u64, 0u64, 0u64);
+}

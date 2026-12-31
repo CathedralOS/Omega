@@ -41,6 +41,17 @@ fn byte_view_contract_observes_contents() {
     );
 }
 
+#[test]
+fn a_single_store_extends_the_proved_prefix_by_one_cell() {
+    let source = include_str!("../../../fixtures/contracts/run/guarded_copy_next/main.omg");
+    program::assert_silent_return(source);
+    let one_too_many = source.replace("slot + 1", "slot + 2");
+    program::assert_check_refused(
+        &one_too_many,
+        &["cannot prove ensures contract for exit from copy_next"],
+    );
+}
+
 const SOURCE: &str = r#"machine take(view: @[u8], i: u64) -> u8
 requires i < view.length
 requires view[i] == 47u8

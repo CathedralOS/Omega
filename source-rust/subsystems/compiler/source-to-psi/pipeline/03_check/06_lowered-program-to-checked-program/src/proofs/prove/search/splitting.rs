@@ -1192,7 +1192,7 @@ impl<'a> Prover<'a> {
         self.split_boolean(comparison, goal)
     }
 
-    /// A Boolean equality can describe two cases for the same result. If neither
+    /// A Boolean guard can describe two cases for the same result. If neither
     /// alternative follows alone, prove both under the result's two possible values.
     pub(in crate::proofs::prove) fn split_boolean_alternatives(
         &mut self,
@@ -1204,6 +1204,31 @@ impl<'a> Prover<'a> {
         let [left, right] = alternatives.as_slice() else {
             return None;
         };
+        // A guarded equality can require both cases even after splitting the
+        // premises. For example, advancing a copied prefix either leaves an
+        // index beyond the prefix or owes the equality at that index.
+        // The normalized disjunction can put the guard on either side.
+        let order = match (left, right) {
+            (Proposition::LessThan(first, second), Proposition::Equal(..))
+            | (Proposition::Equal(..), Proposition::LessThan(first, second))
+            | (Proposition::LessOrEqual(second, first), Proposition::Equal(..))
+            | (Proposition::Equal(..), Proposition::LessOrEqual(second, first)) => {
+                Some((first, second))
+            }
+            _ => None,
+        };
+        if let Some((smaller, larger)) = order {
+            if self.floor_only() {
+                return None;
+            }
+            let integer = smaller.scalar_type().as_integer()?;
+            let comparison =
+                ScalarTerm::integer_less_than(integer, smaller.clone(), larger.clone()).ok()?;
+            if self.fixed_boolean(&comparison) {
+                return None;
+            }
+            return self.split_boolean(comparison, goal);
+        }
         let mut opposite: Vec<_> = boolean_tests(right).collect();
         if opposite.is_empty() {
             return None;
@@ -1219,15 +1244,7 @@ impl<'a> Prover<'a> {
                 id,
                 ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
             );
-            let fixed = [false, true].into_iter().any(|literal| {
-                let value = ScalarTerm::Boolean(literal);
-                self.exact_fact(&Proposition::Equal(subject.clone(), value.clone()))
-                    .is_some()
-                    || self
-                        .exact_fact(&Proposition::Equal(value, subject.clone()))
-                        .is_some()
-            });
-            (!fixed).then_some(id)
+            (!self.fixed_boolean(&subject)).then_some(id)
         })?;
         self.split_boolean(
             ScalarTerm::value(
@@ -1236,6 +1253,17 @@ impl<'a> Prover<'a> {
             ),
             goal,
         )
+    }
+
+    fn fixed_boolean(&mut self, subject: &ScalarTerm) -> bool {
+        [false, true].into_iter().any(|literal| {
+            let value = ScalarTerm::Boolean(literal);
+            self.exact_fact(&Proposition::Equal(subject.clone(), value.clone()))
+                .is_some()
+                || self
+                    .exact_fact(&Proposition::Equal(value, subject.clone()))
+                    .is_some()
+        })
     }
 
     fn split_boolean(&mut self, value: ScalarTerm, goal: &Proposition) -> Option<ProofNode> {
