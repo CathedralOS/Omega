@@ -6546,7 +6546,12 @@ machine encode_publication(
                                         false -> {
                                             mutable dict_epoch: |proofs_wire|::PackedDictEpoch;
                                             mutable enc_core: |prop_pool|::EvidenceEncodeCore;
-                                            // A newly bound scratch view may contain buckets from an earlier publication.
+                                            // A fresh header cannot trust buckets from an earlier publication.
+                                            // Empty evidence still emits its section but never interns a proposition.
+                                            let buckets: @mutable [|prop_pool|::PropPoolBucket] = match input.evidence_seal_count == 0 {
+                                                true -> @mutable scratch.pool_buckets[..0],
+                                                false -> @mutable scratch.pool_buckets[..]
+                                            };
                                             mutable pool_header: |prop_pool|::PropositionPoolHeader = |prop_pool|::PropositionPoolHeader {
                                                 epoch: 4294967295u32,
                                                 ..
@@ -6565,7 +6570,7 @@ machine encode_publication(
                                                 @mutable pool_header,
                                                 @mutable scratch.pool_starts[..],
                                                 @mutable scratch.pool_lens[..],
-                                                @mutable scratch.pool_buckets[..]
+                                                buckets
                                             );
                                             match !evidence_bytes_write_result.ok || evidence_bytes_write_result.next_pos > scratch.evidence_bytes.length {
                                                 true -> fail,
