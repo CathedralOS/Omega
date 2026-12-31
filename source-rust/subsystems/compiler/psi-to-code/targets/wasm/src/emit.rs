@@ -1,6 +1,6 @@
 // Orchestrates top-level `.wasm` (and `wasm32_wasi_p2` component) emission from an admitted `AbstractOperationPlan` through layout, lowering, encoding, and mandatory in-process validation.
 
-use abstract_operations::{AbstractOperation, AbstractOperationPlan};
+use abstract_operations::AbstractOperation;
 use diagnostics::Diagnostic;
 use semantic_vocabulary::{MachineId, ScalarType, StructuralTypeId};
 use target::{ExecutableImageEmissionRequest, NativeTarget, TargetProfile};
@@ -60,8 +60,13 @@ pub(crate) fn emit_wasm_module(
     // 1. Collect explicitly admitted Wasm imports (zero ambient imports).
     let import_plan = WasmImportPlan::build(request.plan, target, &mut types)?;
 
-    // Pre-intern all byte sequence literals upfront so `stack_limit` is exact before function lowering.
-    pre_intern_static_constants(request.plan, &mut arena);
+    // Pre-intern all byte-sequence literals and constant aggregate tables upfront so
+    // `stack_limit` is exact before function lowering.
+    let static_constants = crate::wasm::lower::const_data::pre_intern_module_static_constants(
+        request.plan,
+        &layouts,
+        &mut arena,
+    );
     let layout = arena.finalize_layout();
 
     // 2. Lower all AbstractFunctions.
@@ -69,6 +74,7 @@ pub(crate) fn emit_wasm_module(
         request.plan,
         &import_plan,
         &layouts,
+        &static_constants,
         &mut arena,
         layout.stack_limit,
         &mut types,
@@ -328,6 +334,10 @@ pub(crate) fn emit_wasm_module(
     }
 
     let final_layout = arena.finalize_layout();
+    debug_assert_eq!(
+        final_layout.stack_limit, layout.stack_limit,
+        "static constant interning must finish before finalize_layout()"
+    );
     let start_function_index = if is_shared {
         let init_type_idx = intern_type_vec(
             &mut types,
@@ -587,18 +597,6 @@ fn verify_wasm_shadow_stack_wcsu(
         }
     }
     Ok(())
-}
-
-fn pre_intern_static_constants(plan: &AbstractOperationPlan, arena: &mut MemoryArena) {
-    for function in &plan.functions {
-        for blk in &function.blocks {
-            for operation in &blk.operations {
-                if let AbstractOperation::EstablishByteSequenceLiteral { bytes, .. } = operation {
-                    arena.intern_static(bytes, 1);
-                }
-            }
-        }
-    }
 }
 
 fn emit_materialized_entry_call(

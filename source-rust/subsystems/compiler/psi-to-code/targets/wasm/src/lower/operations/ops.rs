@@ -88,6 +88,29 @@ fn emit_byte_access_address(
     Ok(())
 }
 
+fn emit_static_place_lowering(
+    place: semantic_vocabulary::PlaceId,
+    lowering: crate::wasm::lower::const_data::StaticPlaceLowering,
+    context: &mut FnLowerCtx<'_>,
+    output_instructions: &mut Vec<Instruction>,
+) {
+    match lowering {
+        crate::wasm::lower::const_data::StaticPlaceLowering::Elided => {}
+        crate::wasm::lower::const_data::StaticPlaceLowering::ZeroFill { byte_length } => {
+            context.record_place_ptr(place, output_instructions);
+            emit_memory_zero_const_len(byte_length, context.is_memory64, output_instructions);
+        }
+        crate::wasm::lower::const_data::StaticPlaceLowering::CopyFromStatic {
+            static_address,
+            byte_length,
+        } => {
+            context.record_place_ptr(place, output_instructions);
+            emit_addr_const(static_address, context.is_memory64, output_instructions);
+            emit_memory_copy_const_len(byte_length, context.is_memory64, output_instructions);
+        }
+    }
+}
+
 pub(in crate::wasm::lower) fn lower_operation(
     abstract_operation: &AbstractOperation,
     context: &mut FnLowerCtx<'_>,
@@ -695,6 +718,12 @@ pub(in crate::wasm::lower) fn lower_operation(
             context
                 .place_types
                 .insert(result.place, result.structural_type);
+            if matches!(
+                context.static_constants.action_for_place(result.place),
+                Some(crate::wasm::lower::const_data::StaticPlaceLowering::Elided)
+            ) {
+                return Ok(());
+            }
             let byte_size = context
                 .layouts
                 .get(result.structural_type)
@@ -728,6 +757,10 @@ pub(in crate::wasm::lower) fn lower_operation(
             context
                 .place_types
                 .insert(result.place, result.structural_type);
+            if let Some(lowering) = context.static_constants.action_for_place(result.place) {
+                emit_static_place_lowering(result.place, lowering, context, output_instructions);
+                return Ok(());
+            }
             context.record_place_ptr(result.place, output_instructions);
             output_instructions.push(Instruction::LocalSet(context.tmp_addr_a));
             emit_write_sum_tag(
@@ -750,6 +783,10 @@ pub(in crate::wasm::lower) fn lower_operation(
             context
                 .place_types
                 .insert(result.place, result.structural_type);
+            if let Some(lowering) = context.static_constants.action_for_place(result.place) {
+                emit_static_place_lowering(result.place, lowering, context, output_instructions);
+                return Ok(());
+            }
             let byte_size = context
                 .layouts
                 .get(result.structural_type)
@@ -771,6 +808,10 @@ pub(in crate::wasm::lower) fn lower_operation(
             context
                 .place_types
                 .insert(result.place, result.structural_type);
+            if let Some(lowering) = context.static_constants.action_for_place(result.place) {
+                emit_static_place_lowering(result.place, lowering, context, output_instructions);
+                return Ok(());
+            }
             let elem_stride = context
                 .layouts
                 .get(result.structural_type)
@@ -820,6 +861,10 @@ pub(in crate::wasm::lower) fn lower_operation(
             context
                 .place_types
                 .insert(result.place, result.structural_type);
+            if let Some(lowering) = context.static_constants.action_for_place(result.place) {
+                emit_static_place_lowering(result.place, lowering, context, output_instructions);
+                return Ok(());
+            }
             let elem_stride = context
                 .layouts
                 .get(result.structural_type)

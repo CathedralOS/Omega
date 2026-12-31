@@ -47,6 +47,7 @@ pub(crate) fn lower_plan_functions(
     plan: &target_lowering::stack::StackBodyPlan<'_>,
     import_plan: &WasmImportPlan,
     layouts: &WasmLayouts,
+    static_constants: &crate::wasm::lower::const_data::ModuleStaticConstants,
     arena: &mut MemoryArena,
     stack_limit: u64,
     types: &mut Vec<FuncType>,
@@ -169,6 +170,7 @@ pub(crate) fn lower_plan_functions(
             &table_slot_by_machine,
             &worker_layouts,
             layouts,
+            static_constants.for_machine(mid),
             arena,
             stack_limit,
             is_memory64,
@@ -210,6 +212,7 @@ pub(crate) fn lower_plan_functions(
             &table_slot_by_machine,
             &worker_layouts,
             layouts,
+            static_constants.for_machine(func.machine),
             arena,
             stack_limit,
             is_memory64,
@@ -333,6 +336,8 @@ pub(in crate::wasm::lower) struct FnLowerCtx<'a> {
     pub(in crate::wasm::lower) worker_layouts: &'a FlatIdMap<MachineId, WorkerCoroutineLayout>,
     pub(in crate::wasm::lower) coro: Option<CoroCtx>, // `Some` only when lowering a `worker_step` coroutine.
     pub(in crate::wasm::lower) layouts: &'a WasmLayouts,
+    pub(in crate::wasm::lower) static_constants:
+        &'a crate::wasm::lower::const_data::FunctionStaticConstants,
     pub(in crate::wasm::lower) arena: &'a mut MemoryArena,
     pub(in crate::wasm::lower) types: &'a mut Vec<FuncType>,
     pub(in crate::wasm::lower) is_memory64: bool,
@@ -631,6 +636,10 @@ impl<'a> FnLowerCtx<'a> {
         place: PlaceId,
         output_instructions: &mut Vec<Instruction>,
     ) {
+        if let Some(static_address) = self.static_constants.read_only_address(place) {
+            emit_addr_const(static_address, self.is_memory64, output_instructions);
+            return;
+        }
         if let Some(&param_ptr_loc) = self.place_ptr_locals.get(&place) {
             output_instructions.push(Instruction::LocalGet(param_ptr_loc));
             return;
@@ -982,6 +991,7 @@ pub(in crate::wasm::lower) fn lower_single_function(
     table_slots: &FlatIdMap<MachineId, u32>,
     worker_layouts: &FlatIdMap<MachineId, WorkerCoroutineLayout>,
     layouts: &WasmLayouts,
+    static_constants: &crate::wasm::lower::const_data::FunctionStaticConstants,
     arena: &mut MemoryArena,
     stack_limit: u64,
     is_memory64: bool,
@@ -1001,6 +1011,7 @@ pub(in crate::wasm::lower) fn lower_single_function(
         worker_layouts,
         coro: None,
         layouts,
+        static_constants,
         arena,
         types,
         is_memory64,
