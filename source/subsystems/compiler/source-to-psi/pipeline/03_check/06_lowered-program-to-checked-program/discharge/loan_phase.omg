@@ -647,11 +647,23 @@ data LoanLinkRow [copy] {
     loan_id: u32;
 }
 
+data ValueBoundRow [copy] {
+    min_val: i128;
+    max_val: i128;
+}
+
+data WriteLookupResult [copy] {
+    status: u8;
+    min_val: i128;
+    max_val: i128;
+}
+
 data FieldWriteRecord [copy] {
     local_slot: u32;
     path_id: u32;
-    const_valid: u8;
-    const_val: i128;
+    bound_valid: u8;
+    min_val: i128;
+    max_val: i128;
 }
 
 data PhaseCheckResult [copy] {
@@ -734,6 +746,14 @@ machine unwrap_reference_type(
     terminal_result
 }
 
+machine is_nominal_data_kind(
+    kind: u8
+) -> bool8
+    reaches none
+{
+    kind == |lowered_types|::TY_KIND_DATA || kind == |lowered_types|::TY_KIND_GENERIC_INSTANCE
+}
+
 machine nominal_data_symbol(
     program: @|lp_ir|::LoweredProgram,
     type_id: u32
@@ -742,7 +762,7 @@ machine nominal_data_symbol(
 {
     let inner: u32 = unwrap_reference_type(program, type_id);
     let kind: u8 = |lowered_types|::type_kind(@program.types.pool, inner);
-    let terminal_result: u32 = match kind == |lowered_types|::TY_KIND_DATA {
+    let terminal_result: u32 = match is_nominal_data_kind(kind) {
         true -> |lowered_types|::type_data_a(@program.types.pool, inner),
         false -> 0u32
     };
@@ -764,7 +784,7 @@ machine type_multiplicity_depth(
             match {
                 kind == |lowered_types|::TY_KIND_ARRAY ->
                     type_multiplicity_depth(program, |lowered_types|::type_data_a(@program.types.pool, type_id), depth - 1u32),
-                kind == |lowered_types|::TY_KIND_DATA ->
+                is_nominal_data_kind(kind) ->
                     match |lowered_types|::is_erased_data_type(@program.types, type_id) {
                         true -> |semantics|::MULTIPLICITY_UNRESTRICTED,
                         false -> {
@@ -863,7 +883,7 @@ machine type_contains_reference_one(
     let kind: u8 = |lowered_types|::type_kind(@program.types.pool, inner);
     let outcome: bool8 = match {
         kind == |lowered_types|::TY_KIND_REFERENCE || kind == |lowered_types|::TY_KIND_SLICE -> true,
-        kind == |lowered_types|::TY_KIND_DATA -> {
+        is_nominal_data_kind(kind) -> {
             let owner: u32 = |lowered_types|::type_data_a(@program.types.pool, inner);
             match owner == 0u32 {
                 true -> false,
@@ -914,7 +934,7 @@ machine type_contains_reference_depth(
     let kind: u8 = |lowered_types|::type_kind(@program.types.pool, inner);
     let outcome: bool8 = match {
         kind == |lowered_types|::TY_KIND_REFERENCE || kind == |lowered_types|::TY_KIND_SLICE -> true,
-        kind == |lowered_types|::TY_KIND_DATA -> {
+        is_nominal_data_kind(kind) -> {
             let owner: u32 = |lowered_types|::type_data_a(@program.types.pool, inner);
             match owner == 0u32 {
                 true -> false,
@@ -950,7 +970,7 @@ machine record_field_count(
     reaches none
 {
     let kind: u8 = |lowered_types|::type_kind(@program.types.pool, type_id);
-    let terminal_result: u32 = match kind == |lowered_types|::TY_KIND_DATA {
+    let terminal_result: u32 = match is_nominal_data_kind(kind) {
         false -> 0u32,
         true -> {
             let owner: u32 = |lowered_types|::type_data_a(@program.types.pool, type_id);
@@ -999,7 +1019,7 @@ machine non_copy_fields_mask(
     reaches none
 {
     let kind: u8 = |lowered_types|::type_kind(@program.types.pool, type_id);
-    let terminal_result: u64 = match kind == |lowered_types|::TY_KIND_DATA {
+    let terminal_result: u64 = match is_nominal_data_kind(kind) {
         false -> 0u64,
         true -> {
             let owner: u32 = |lowered_types|::type_data_a(@program.types.pool, type_id);
@@ -1438,12 +1458,56 @@ machine type_at_path_prefix(
     type_at_path_prefix_step(program, paths, unwrap_reference_type(program, root_type_id), path_id, depth, 0u32)
 }
 
+data FieldInfoLookup [copy] {
+    found: bool8;
+    symbol: u32;
+    type_id: u32;
+}
+
+machine field_info_at_offset(
+    program: @|lp_ir|::LoweredProgram,
+    record_type_id: u32,
+    field_offset: u64
+) -> FieldInfoLookup
+    reaches none
+{
+    let empty: FieldInfoLookup = FieldInfoLookup { found: false, symbol: 0u32, type_id: 0u32 };
+    let data_sym: u32 = nominal_data_symbol(program, record_type_id);
+    let outcome: FieldInfoLookup = match data_sym == 0u32 {
+        true -> empty,
+        false ->
+            match |lp_ir|::record_at(program, (data_sym - 1u32) as u64) {
+                |lp_ir|::SourceRecord::Fields { first, count } ->
+                    match field_offset < (count as u64) {
+                        true -> {
+                            let f: |lp_ir|::SourceField = |lp_ir|::fields_at(program, (first as u64) +| field_offset);
+                            FieldInfoLookup { found: true, symbol: f.symbol, type_id: f.type_id }
+                        },
+                        false -> empty
+                    },
+                _ -> empty
+            }
+    };
+    outcome
+}
+
+machine is_field_read_scalar_kind(
+    kind: u8
+) -> bool8
+    reaches none
+{
+    kind == |st|::SCALAR_KIND_STRUCTURAL_READ || kind == |st|::SCALAR_KIND_INTEGER_FIELD || kind == |st|::SCALAR_KIND_BOOLEAN_FIELD
+}
+
 data ScalarEvalResult [copy] {
     known: bool8;
-    value: i128;
+    min_val: i128;
+    max_val: i128;
 }
 
 machine path_matches_prefix_and_read_steps(
+    program: @|lp_ir|::LoweredProgram,
+    root_type_id: u32,
     paths: @[PathNodeRow],
     arena: @|sa|::SymbolicPropArena,
     cold_row: |sa|::ScalarColdRow,
@@ -1459,7 +1523,8 @@ machine path_matches_prefix_and_read_steps(
         true -> write_depth,
         false -> target_depth
     };
-    let ok: bool8 = compare_up_to_depth(paths, arena, cold_row, prefix_path_id, prefix_depth, write_path_id, write_depth, 0u32, common_depth);
+    let start_ty: u32 = unwrap_reference_type(program, root_type_id);
+    let ok: bool8 = compare_up_to_depth(program, paths, arena, cold_row, prefix_path_id, prefix_depth, write_path_id, write_depth, start_ty, 0u32, common_depth);
     let terminal_result: u8 = match !ok {
         true -> 0u8,
         false ->
@@ -1477,26 +1542,39 @@ machine path_matches_prefix_and_read_steps(
         prefix_path_id: u32,
         prefix_depth: u32,
         index: u32
-    ) -> [u64; 2]
+    ) -> [u64; 3]
         reaches none
     {
-        let terminal_result: [u64; 2] = match index < prefix_depth {
+        // Returns `[seg_kind, id, is_symbol_payload]`.
+        let terminal_result: [u64; 3] = match index < prefix_depth {
             true -> {
                 let anc: u32 = path_ancestor_at_depth(paths, prefix_path_id, (prefix_depth - 1u32) - index);
                 match anc > 0u32 && ((anc - 1u32) as u64) < paths.length {
                     true -> [
                             paths[(anc - 1u32) as u64].seg_kind as u64,
-                            paths[(anc - 1u32) as u64].field_id
+                            paths[(anc - 1u32) as u64].field_id,
+                            0u64
                         ],
-                    false -> [0u64, 0u64]
+                    false -> [0u64, 0u64, 0u64]
                 }
             },
             false -> {
                 let step_off: u32 = index - prefix_depth;
-                let lk: |sa|::ReadStepLookup = |sa|::symbolic_arena_read_step_at(arena, cold_row, step_off);
-                match lk.found && lk.row.path_seg_kind == |st|::PATH_SEG_FIELD {
-                    true -> [PATH_SEG_FIELD as u64, lk.row.payload],
-                    false -> [PATH_SEG_INDEX as u64, 0u64]
+                match cold_row.kind == |st|::SCALAR_KIND_STRUCTURAL_READ {
+                    true -> {
+                        let lk: |sa|::ReadStepLookup = |sa|::symbolic_arena_read_step_at(arena, cold_row, step_off);
+                        match lk.found && lk.row.path_seg_kind == |st|::PATH_SEG_FIELD {
+                            true -> [PATH_SEG_FIELD as u64, lk.row.payload, 1u64],
+                            false -> [PATH_SEG_INDEX as u64, 0u64, 0u64]
+                        }
+                    },
+                    false -> {
+                        let pk: |sa|::PathSegmentLookup = |sa|::symbolic_arena_path_segment_at(arena, cold_row.span_start, cold_row.span_len, step_off);
+                        match pk.found && pk.row.kind == |st|::PATH_SEG_FIELD {
+                            true -> [PATH_SEG_FIELD as u64, pk.row.payload, 1u64],
+                            false -> [PATH_SEG_INDEX as u64, 0u64, 0u64]
+                        }
+                    }
                 }
             }
         };
@@ -1504,6 +1582,7 @@ machine path_matches_prefix_and_read_steps(
     }
 
     machine compare_up_to_depth(
+        program: @|lp_ir|::LoweredProgram,
         paths: @[PathNodeRow],
         arena: @|sa|::SymbolicPropArena,
         cold_row: |sa|::ScalarColdRow,
@@ -1511,6 +1590,7 @@ machine path_matches_prefix_and_read_steps(
         prefix_depth: u32,
         write_path_id: u32,
         write_depth: u32,
+        cur_type_id: u32,
         cursor: u32,
         limit: u32
     ) -> bool8
@@ -1521,7 +1601,7 @@ machine path_matches_prefix_and_read_steps(
         let outcome: bool8 = match cursor == limit {
             true -> true,
             false -> {
-                let target_seg: [u64; 2] = step_field_at_index(paths, arena, cold_row, prefix_path_id, prefix_depth, cursor);
+                let target_seg: [u64; 3] = step_field_at_index(paths, arena, cold_row, prefix_path_id, prefix_depth, cursor);
                 let w_anc: u32 = match write_depth > cursor {
                     true -> path_ancestor_at_depth(paths, write_path_id, (write_depth - 1u32) - cursor),
                     false -> 0u32
@@ -1531,14 +1611,40 @@ machine path_matches_prefix_and_read_steps(
                     true -> false,
                     false -> {
                         let wn: PathNodeRow = paths[(w_anc - 1u32) as u64];
+                        let fi: FieldInfoLookup = match wn.seg_kind == PATH_SEG_FIELD {
+                            true -> field_info_at_offset(program, cur_type_id, wn.field_id),
+                            false -> FieldInfoLookup { found: false, symbol: 0u32, type_id: 0u32 }
+                        };
+                        let field_matches: bool8 = match target_seg[2u64] != 0u64 && fi.found && fi.symbol != 0u32 {
+                            true -> (fi.symbol as u64) == target_seg[1u64],
+                            false -> wn.field_id == target_seg[1u64]
+                        };
                         let eq: bool8 = match {
                             wn.seg_kind == PATH_SEG_INDEX || target_seg[0u64] == (PATH_SEG_INDEX as u64) -> true,
-                            (wn.seg_kind as u64) == target_seg[0u64] && wn.field_id == target_seg[1u64] -> true,
+                            (wn.seg_kind as u64) == target_seg[0u64] && field_matches -> true,
                             _ -> false
+                        };
+                        let next_ty: u32 = match {
+                            wn.seg_kind == PATH_SEG_FIELD && fi.found -> fi.type_id,
+                            wn.seg_kind == PATH_SEG_DEREF -> unwrap_reference_type(program, cur_type_id),
+                            _ -> 0u32
                         };
                         match !eq {
                             true -> false,
-                            false -> compare_up_to_depth(paths, arena, cold_row, prefix_path_id, prefix_depth, write_path_id, write_depth, cursor + 1u32, limit)
+                            false ->
+                                compare_up_to_depth(
+                                    program,
+                                    paths,
+                                    arena,
+                                    cold_row,
+                                    prefix_path_id,
+                                    prefix_depth,
+                                    write_path_id,
+                                    write_depth,
+                                    next_ty,
+                                    cursor + 1u32,
+                                    limit
+                                )
                         }
                     }
                 }
@@ -1549,6 +1655,8 @@ machine path_matches_prefix_and_read_steps(
 }
 
 machine find_latest_write_for_read(
+    program: @|lp_ir|::LoweredProgram,
+    root_type_id: u32,
     paths: @[PathNodeRow],
     arena: @|sa|::SymbolicPropArena,
     cold_row: |sa|::ScalarColdRow,
@@ -1557,24 +1665,48 @@ machine find_latest_write_for_read(
     prefix_depth: u32,
     writes: @[FieldWriteRecord],
     remaining: u64
-) -> [i128; 2]
+) -> WriteLookupResult
     requires remaining <= writes.length
     terminates by remaining
     reaches none
 {
-    let outcome: [i128; 2] = match remaining == 0u64 {
-        true -> [0i128, 0i128],
+    let outcome: WriteLookupResult = match remaining == 0u64 {
+        true -> WriteLookupResult { status: 0u8, min_val: 0i128, max_val: 0i128 },
         false -> {
             let rec: FieldWriteRecord = writes[remaining - 1u64];
             match rec.local_slot != local_slot {
-                true -> find_latest_write_for_read(paths, arena, cold_row, local_slot, prefix_path_id, prefix_depth, writes, remaining - 1u64),
+                true ->
+                    find_latest_write_for_read(
+                        program,
+                        root_type_id,
+                        paths,
+                        arena,
+                        cold_row,
+                        local_slot,
+                        prefix_path_id,
+                        prefix_depth,
+                        writes,
+                        remaining - 1u64
+                    ),
                 false -> {
                     let wd: u32 = path_depth(paths, rec.path_id, 64u32);
-                    let m: u8 = path_matches_prefix_and_read_steps(paths, arena, cold_row, prefix_path_id, prefix_depth, rec.path_id, wd);
+                    let m: u8 = path_matches_prefix_and_read_steps(program, root_type_id, paths, arena, cold_row, prefix_path_id, prefix_depth, rec.path_id, wd);
                     match {
-                        m == 1u8 && rec.const_valid != 0u8 -> [1i128, rec.const_val],
-                        m != 0u8 -> [2i128, 0i128],
-                        _ -> find_latest_write_for_read(paths, arena, cold_row, local_slot, prefix_path_id, prefix_depth, writes, remaining - 1u64)
+                        m == 1u8 && rec.bound_valid != 0u8 -> WriteLookupResult { status: 1u8, min_val: rec.min_val, max_val: rec.max_val },
+                        m != 0u8 -> WriteLookupResult { status: 2u8, min_val: 0i128, max_val: 0i128 },
+                        _ ->
+                            find_latest_write_for_read(
+                                program,
+                                root_type_id,
+                                paths,
+                                arena,
+                                cold_row,
+                                local_slot,
+                                prefix_path_id,
+                                prefix_depth,
+                                writes,
+                                remaining - 1u64
+                            )
                     }
                 }
             }
@@ -1609,6 +1741,8 @@ machine unwrap_scalar_unary(
 }
 
 machine scalar_leaf_overlaps_writes(
+    program: @|lp_ir|::LoweredProgram,
+    root_type_id: u32,
     paths: @[PathNodeRow],
     arena: @|sa|::SymbolicPropArena,
     scalar_id: u32,
@@ -1624,14 +1758,25 @@ machine scalar_leaf_overlaps_writes(
     let outcome: bool8 = match !lk.found {
         true -> false,
         false ->
-            match lk.node.kind == |st|::SCALAR_KIND_STRUCTURAL_READ {
+            match is_field_read_scalar_kind(lk.node.kind) {
                 false -> false,
                 true -> {
                     let cold_lk: |sa|::ScalarColdLookup = |sa|::symbolic_arena_get_scalar_cold(arena, lk.node.a);
                     match !cold_lk.found {
                         true -> false,
                         false ->
-                            find_latest_write_for_read(paths, arena, cold_lk.row, local_slot, prefix_path_id, prefix_depth, writes, writes.length)[0u64] != 0i128
+                            find_latest_write_for_read(
+                                program,
+                                root_type_id,
+                                paths,
+                                arena,
+                                cold_lk.row,
+                                local_slot,
+                                prefix_path_id,
+                                prefix_depth,
+                                writes,
+                                writes.length
+                            ).status != 0u8
                     }
                 }
             }
@@ -1640,6 +1785,8 @@ machine scalar_leaf_overlaps_writes(
 }
 
 machine scalar_term_overlaps_writes(
+    program: @|lp_ir|::LoweredProgram,
+    root_type_id: u32,
     paths: @[PathNodeRow],
     arena: @|sa|::SymbolicPropArena,
     scalar_id: u32,
@@ -1659,18 +1806,11 @@ machine scalar_term_overlaps_writes(
         false -> {
             let node: |sa|::ScalarTermNode = lk.node;
             match {
-                node.kind == |st|::SCALAR_KIND_STRUCTURAL_READ ->
-                    scalar_leaf_overlaps_writes(paths, arena, unwrapped, local_slot, prefix_path_id, prefix_depth, writes),
+                is_field_read_scalar_kind(node.kind) ->
+                    scalar_leaf_overlaps_writes(program, root_type_id, paths, arena, unwrapped, local_slot, prefix_path_id, prefix_depth, writes),
                 node.kind == |st|::SCALAR_KIND_EXACT_ADD || node.kind == |st|::SCALAR_KIND_EXACT_SUBTRACT || node.kind == |st|::SCALAR_KIND_WRAPPING_ADD || node.kind == |st|::SCALAR_KIND_WRAPPING_SUBTRACT || node.kind == |st|::SCALAR_KIND_EXACT_MULTIPLY || node.kind == |st|::SCALAR_KIND_WRAPPING_MULTIPLY || node.kind == |st|::SCALAR_KIND_INTEGER_EQUAL || node.kind == |st|::SCALAR_KIND_INTEGER_LESS_THAN || node.kind == |st|::SCALAR_KIND_INTEGER_LESS_OR_EQUAL ->
-                    scalar_leaf_overlaps_writes(paths, arena, node.a, local_slot, prefix_path_id, prefix_depth, writes) || scalar_leaf_overlaps_writes(
-                        paths,
-                        arena,
-                        node.b,
-                        local_slot,
-                        prefix_path_id,
-                        prefix_depth,
-                        writes
-                    ),
+                    scalar_leaf_overlaps_writes(program, root_type_id, paths, arena, node.a, local_slot, prefix_path_id, prefix_depth, writes)
+                        || scalar_leaf_overlaps_writes(program, root_type_id, paths, arena, node.b, local_slot, prefix_path_id, prefix_depth, writes),
                 _ -> false
             }
         }
@@ -1678,7 +1818,66 @@ machine scalar_term_overlaps_writes(
     outcome
 }
 
+machine math_leaf_overlaps_writes(
+    program: @|lp_ir|::LoweredProgram,
+    root_type_id: u32,
+    paths: @[PathNodeRow],
+    arena: @|sa|::SymbolicPropArena,
+    math_id: u32,
+    local_slot: u32,
+    prefix_path_id: u32,
+    prefix_depth: u32,
+    writes: @[FieldWriteRecord]
+) -> bool8
+    reaches none
+{
+    let lk: |sa|::MathNodeLookup = |sa|::symbolic_arena_get_math(arena, math_id);
+    let outcome: bool8 = match !lk.found {
+        true -> true,
+        false ->
+            match {
+                lk.node.kind == |st|::MATH_KIND_LITERAL -> false,
+                lk.node.kind == |st|::MATH_KIND_EMBED ->
+                    scalar_term_overlaps_writes(program, root_type_id, paths, arena, lk.node.a, local_slot, prefix_path_id, prefix_depth, writes, 16u32),
+                _ -> true
+            }
+    };
+    outcome
+}
+
+machine math_term_overlaps_writes(
+    program: @|lp_ir|::LoweredProgram,
+    root_type_id: u32,
+    paths: @[PathNodeRow],
+    arena: @|sa|::SymbolicPropArena,
+    math_id: u32,
+    local_slot: u32,
+    prefix_path_id: u32,
+    prefix_depth: u32,
+    writes: @[FieldWriteRecord]
+) -> bool8
+    reaches none
+{
+    let lk: |sa|::MathNodeLookup = |sa|::symbolic_arena_get_math(arena, math_id);
+    let outcome: bool8 = match !lk.found {
+        true -> true,
+        false ->
+            match {
+                lk.node.kind == |st|::MATH_KIND_LITERAL -> false,
+                lk.node.kind == |st|::MATH_KIND_EMBED ->
+                    scalar_term_overlaps_writes(program, root_type_id, paths, arena, lk.node.a, local_slot, prefix_path_id, prefix_depth, writes, 16u32),
+                lk.node.kind == |st|::MATH_KIND_ADD || lk.node.kind == |st|::MATH_KIND_SUBTRACT || lk.node.kind == |st|::MATH_KIND_MULTIPLY ->
+                    math_leaf_overlaps_writes(program, root_type_id, paths, arena, lk.node.a, local_slot, prefix_path_id, prefix_depth, writes)
+                        || math_leaf_overlaps_writes(program, root_type_id, paths, arena, lk.node.b, local_slot, prefix_path_id, prefix_depth, writes),
+                _ -> true
+            }
+    };
+    outcome
+}
+
 machine prop_leaf_overlaps_writes(
+    program: @|lp_ir|::LoweredProgram,
+    root_type_id: u32,
     paths: @[PathNodeRow],
     arena: @|sa|::SymbolicPropArena,
     prop_id: u32,
@@ -1696,17 +1895,22 @@ machine prop_leaf_overlaps_writes(
             let node: |sa|::PropositionNode = lk.node;
             match {
                 node.kind == |sa|::PROP_NODE_EQUAL || node.kind == |sa|::PROP_NODE_LESS_THAN || node.kind == |sa|::PROP_NODE_LESS_OR_EQUAL ->
-                    scalar_term_overlaps_writes(paths, arena, node.a, local_slot, prefix_path_id, prefix_depth, writes, 16u32) || scalar_term_overlaps_writes(
+                    scalar_term_overlaps_writes(program, root_type_id, paths, arena, node.a, local_slot, prefix_path_id, prefix_depth, writes, 16u32)
+                        || scalar_term_overlaps_writes(program, root_type_id, paths, arena, node.b, local_slot, prefix_path_id, prefix_depth, writes, 16u32),
+                node.kind == |sa|::PROP_NODE_MATH_EQUAL || node.kind == |sa|::PROP_NODE_MATH_LESS_THAN || node.kind == |sa|::PROP_NODE_MATH_LESS_OR_EQUAL ->
+                    math_term_overlaps_writes(program, root_type_id, paths, arena, node.a, local_slot, prefix_path_id, prefix_depth, writes) || math_term_overlaps_writes(
+                        program,
+                        root_type_id,
                         paths,
                         arena,
                         node.b,
                         local_slot,
                         prefix_path_id,
                         prefix_depth,
-                        writes,
-                        16u32
+                        writes
                     ),
-                node.kind == |sa|::PROP_NODE_ATOM -> scalar_term_overlaps_writes(paths, arena, node.a, local_slot, prefix_path_id, prefix_depth, writes, 16u32),
+                node.kind == |sa|::PROP_NODE_ATOM ->
+                    scalar_term_overlaps_writes(program, root_type_id, paths, arena, node.a, local_slot, prefix_path_id, prefix_depth, writes, 16u32),
                 node.kind == |sa|::PROP_NODE_TRUTH || node.kind == |sa|::PROP_NODE_FALSEHOOD -> false,
                 _ -> true
             }
@@ -1716,6 +1920,8 @@ machine prop_leaf_overlaps_writes(
 }
 
 machine check_members_overlap_leaf(
+    program: @|lp_ir|::LoweredProgram,
+    root_type_id: u32,
     paths: @[PathNodeRow],
     arena: @|sa|::SymbolicPropArena,
     node: |sa|::PropositionNode,
@@ -1733,9 +1939,9 @@ machine check_members_overlap_leaf(
         true -> false,
         false -> {
             let m_lk: |sa|::U32HandleLookup = |sa|::symbolic_arena_member_at(arena, node, cursor);
-            match m_lk.found && prop_leaf_overlaps_writes(paths, arena, m_lk.handle, local_slot, prefix_path_id, prefix_depth, writes) {
+            match m_lk.found && prop_leaf_overlaps_writes(program, root_type_id, paths, arena, m_lk.handle, local_slot, prefix_path_id, prefix_depth, writes) {
                 true -> true,
-                false -> check_members_overlap_leaf(paths, arena, node, local_slot, prefix_path_id, prefix_depth, writes, cursor + 1u32)
+                false -> check_members_overlap_leaf(program, root_type_id, paths, arena, node, local_slot, prefix_path_id, prefix_depth, writes, cursor + 1u32)
             }
         }
     };
@@ -1743,6 +1949,8 @@ machine check_members_overlap_leaf(
 }
 
 machine prop_inner_overlaps_writes(
+    program: @|lp_ir|::LoweredProgram,
+    root_type_id: u32,
     paths: @[PathNodeRow],
     arena: @|sa|::SymbolicPropArena,
     prop_id: u32,
@@ -1759,24 +1967,19 @@ machine prop_inner_overlaps_writes(
         false ->
             match {
                 lk.node.kind == |sa|::PROP_NODE_CONJUNCTION || lk.node.kind == |sa|::PROP_NODE_DISJUNCTION ->
-                    check_members_overlap_leaf(paths, arena, lk.node, local_slot, prefix_path_id, prefix_depth, writes, 0u32),
+                    check_members_overlap_leaf(program, root_type_id, paths, arena, lk.node, local_slot, prefix_path_id, prefix_depth, writes, 0u32),
                 lk.node.kind == |sa|::PROP_NODE_IMPLICATION ->
-                    prop_leaf_overlaps_writes(paths, arena, lk.node.a, local_slot, prefix_path_id, prefix_depth, writes) || prop_leaf_overlaps_writes(
-                        paths,
-                        arena,
-                        lk.node.b,
-                        local_slot,
-                        prefix_path_id,
-                        prefix_depth,
-                        writes
-                    ),
-                _ -> prop_leaf_overlaps_writes(paths, arena, prop_id, local_slot, prefix_path_id, prefix_depth, writes)
+                    prop_leaf_overlaps_writes(program, root_type_id, paths, arena, lk.node.a, local_slot, prefix_path_id, prefix_depth, writes)
+                        || prop_leaf_overlaps_writes(program, root_type_id, paths, arena, lk.node.b, local_slot, prefix_path_id, prefix_depth, writes),
+                _ -> prop_leaf_overlaps_writes(program, root_type_id, paths, arena, prop_id, local_slot, prefix_path_id, prefix_depth, writes)
             }
     };
     outcome
 }
 
 machine check_members_overlap_outer(
+    program: @|lp_ir|::LoweredProgram,
+    root_type_id: u32,
     paths: @[PathNodeRow],
     arena: @|sa|::SymbolicPropArena,
     node: |sa|::PropositionNode,
@@ -1794,9 +1997,9 @@ machine check_members_overlap_outer(
         true -> false,
         false -> {
             let m_lk: |sa|::U32HandleLookup = |sa|::symbolic_arena_member_at(arena, node, cursor);
-            match m_lk.found && prop_inner_overlaps_writes(paths, arena, m_lk.handle, local_slot, prefix_path_id, prefix_depth, writes) {
+            match m_lk.found && prop_inner_overlaps_writes(program, root_type_id, paths, arena, m_lk.handle, local_slot, prefix_path_id, prefix_depth, writes) {
                 true -> true,
-                false -> check_members_overlap_outer(paths, arena, node, local_slot, prefix_path_id, prefix_depth, writes, cursor + 1u32)
+                false -> check_members_overlap_outer(program, root_type_id, paths, arena, node, local_slot, prefix_path_id, prefix_depth, writes, cursor + 1u32)
             }
         }
     };
@@ -1804,6 +2007,8 @@ machine check_members_overlap_outer(
 }
 
 machine prop_overlaps_writes(
+    program: @|lp_ir|::LoweredProgram,
+    root_type_id: u32,
     paths: @[PathNodeRow],
     arena: @|sa|::SymbolicPropArena,
     prop_id: u32,
@@ -1822,24 +2027,21 @@ machine prop_overlaps_writes(
         false ->
             match {
                 lk.node.kind == |sa|::PROP_NODE_CONJUNCTION || lk.node.kind == |sa|::PROP_NODE_DISJUNCTION ->
-                    check_members_overlap_outer(paths, arena, lk.node, local_slot, prefix_path_id, prefix_depth, writes, 0u32),
+                    check_members_overlap_outer(program, root_type_id, paths, arena, lk.node, local_slot, prefix_path_id, prefix_depth, writes, 0u32),
                 lk.node.kind == |sa|::PROP_NODE_IMPLICATION ->
-                    prop_inner_overlaps_writes(paths, arena, lk.node.a, local_slot, prefix_path_id, prefix_depth, writes) || prop_inner_overlaps_writes(
-                        paths,
-                        arena,
-                        lk.node.b,
-                        local_slot,
-                        prefix_path_id,
-                        prefix_depth,
-                        writes
-                    ),
-                _ -> prop_inner_overlaps_writes(paths, arena, prop_id, local_slot, prefix_path_id, prefix_depth, writes)
+                    prop_inner_overlaps_writes(program, root_type_id, paths, arena, lk.node.a, local_slot, prefix_path_id, prefix_depth, writes)
+                        || prop_inner_overlaps_writes(program, root_type_id, paths, arena, lk.node.b, local_slot, prefix_path_id, prefix_depth, writes),
+                _ -> prop_inner_overlaps_writes(program, root_type_id, paths, arena, prop_id, local_slot, prefix_path_id, prefix_depth, writes)
             }
     };
     outcome
 }
 
+const INVAR_INTERVAL_SAFE_LIM: i128 = 1000000000000000000000000000000i128;
+
 machine eval_scalar_leaf(
+    program: @|lp_ir|::LoweredProgram,
+    root_type_id: u32,
     paths: @[PathNodeRow],
     arena: @|sa|::SymbolicPropArena,
     scalar_id: u32,
@@ -1851,7 +2053,7 @@ machine eval_scalar_leaf(
 ) -> ScalarEvalResult
     reaches none
 {
-    let unknown: ScalarEvalResult = ScalarEvalResult { known: false, value: 0i128 };
+    let unknown: ScalarEvalResult = ScalarEvalResult { known: false, min_val: 0i128, max_val: 0i128 };
     let unwrapped: u32 = unwrap_scalar_unary(arena, scalar_id, 16u32);
     let lk: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, unwrapped);
     let outcome: ScalarEvalResult = match !lk.found {
@@ -1865,22 +2067,23 @@ machine eval_scalar_leaf(
                         true -> 0i128 -| (mag as i128),
                         false -> mag as i128
                     };
-                    ScalarEvalResult { known: true, value: signed_v }
+                    ScalarEvalResult { known: true, min_val: signed_v, max_val: signed_v }
                 },
-                node.kind == |st|::SCALAR_KIND_BOOLEAN ->
-                    ScalarEvalResult {
-                        known: true,
-                        value: match node.a != 0u32 {
-                            true -> 1i128,
-                            false -> 0i128
-                        }
-                    },
-                node.kind == |st|::SCALAR_KIND_STRUCTURAL_READ -> {
+                node.kind == |st|::SCALAR_KIND_BOOLEAN -> {
+                    let b_val: i128 = match node.flags != 0u16 || node.a != 0u32 {
+                        true -> 1i128,
+                        false -> 0i128
+                    };
+                    ScalarEvalResult { known: true, min_val: b_val, max_val: b_val }
+                },
+                is_field_read_scalar_kind(node.kind) -> {
                     let cold_lk: |sa|::ScalarColdLookup = |sa|::symbolic_arena_get_scalar_cold(arena, node.a);
                     match !cold_lk.found {
                         true -> unknown,
                         false -> {
-                            let hit: [i128; 2] = find_latest_write_for_read(
+                            let hit: WriteLookupResult = find_latest_write_for_read(
+                                program,
+                                root_type_id,
                                 paths,
                                 arena,
                                 cold_lk.row,
@@ -1891,8 +2094,8 @@ machine eval_scalar_leaf(
                                 writes.length
                             );
                             match {
-                                hit[0u64] == 1i128 -> ScalarEvalResult { known: true, value: hit[1u64] },
-                                hit[0u64] == 0i128 && zero_fallback -> ScalarEvalResult { known: true, value: 0i128 },
+                                hit.status == 1u8 -> ScalarEvalResult { known: true, min_val: hit.min_val, max_val: hit.max_val },
+                                hit.status == 0u8 && zero_fallback -> ScalarEvalResult { known: true, min_val: 0i128, max_val: 0i128 },
                                 _ -> unknown
                             }
                         }
@@ -1906,6 +2109,8 @@ machine eval_scalar_leaf(
 }
 
 machine eval_scalar_for_invariant(
+    program: @|lp_ir|::LoweredProgram,
+    root_type_id: u32,
     paths: @[PathNodeRow],
     arena: @|sa|::SymbolicPropArena,
     scalar_id: u32,
@@ -1919,7 +2124,7 @@ machine eval_scalar_for_invariant(
     reaches none
 {
     let _unused_depth: u32 = depth;
-    let unknown: ScalarEvalResult = ScalarEvalResult { known: false, value: 0i128 };
+    let unknown: ScalarEvalResult = ScalarEvalResult { known: false, min_val: 0i128, max_val: 0i128 };
     let unwrapped: u32 = unwrap_scalar_unary(arena, scalar_id, 16u32);
     let lk: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, unwrapped);
     let outcome: ScalarEvalResult = match !lk.found {
@@ -1928,29 +2133,279 @@ machine eval_scalar_for_invariant(
             let node: |sa|::ScalarTermNode = lk.node;
             match {
                 node.kind == |st|::SCALAR_KIND_EXACT_ADD || node.kind == |st|::SCALAR_KIND_WRAPPING_ADD -> {
-                    let lv: ScalarEvalResult = eval_scalar_leaf(paths, arena, node.a, local_slot, prefix_path_id, prefix_depth, writes, zero_fallback);
-                    let rv: ScalarEvalResult = eval_scalar_leaf(paths, arena, node.b, local_slot, prefix_path_id, prefix_depth, writes, zero_fallback);
-                    match lv.known && rv.known {
-                        true -> ScalarEvalResult { known: true, value: lv.value +% rv.value },
-                        false -> unknown
+                    let lv: ScalarEvalResult = eval_scalar_leaf(
+                        program,
+                        root_type_id,
+                        paths,
+                        arena,
+                        node.a,
+                        local_slot,
+                        prefix_path_id,
+                        prefix_depth,
+                        writes,
+                        zero_fallback
+                    );
+                    let rv: ScalarEvalResult = eval_scalar_leaf(
+                        program,
+                        root_type_id,
+                        paths,
+                        arena,
+                        node.b,
+                        local_slot,
+                        prefix_path_id,
+                        prefix_depth,
+                        writes,
+                        zero_fallback
+                    );
+                    let in_safe: bool8 = lv.known && rv.known && lv.min_val >= (0i128 -| INVAR_INTERVAL_SAFE_LIM) && lv.max_val <= INVAR_INTERVAL_SAFE_LIM
+                        && rv.min_val >= (0i128 -| INVAR_INTERVAL_SAFE_LIM) && rv.max_val <= INVAR_INTERVAL_SAFE_LIM;
+                    match {
+                        lv.known && rv.known && lv.min_val == lv.max_val && rv.min_val == rv.max_val -> {
+                            let v: i128 = lv.min_val +% rv.min_val;
+                            ScalarEvalResult { known: true, min_val: v, max_val: v }
+                        },
+                        in_safe -> ScalarEvalResult {
+                                known: true,
+                                min_val: lv.min_val +| rv.min_val,
+                                max_val: lv.max_val +| rv.max_val
+                            },
+                        _ -> unknown
                     }
                 },
                 node.kind == |st|::SCALAR_KIND_EXACT_SUBTRACT || node.kind == |st|::SCALAR_KIND_WRAPPING_SUBTRACT -> {
-                    let lv: ScalarEvalResult = eval_scalar_leaf(paths, arena, node.a, local_slot, prefix_path_id, prefix_depth, writes, zero_fallback);
-                    let rv: ScalarEvalResult = eval_scalar_leaf(paths, arena, node.b, local_slot, prefix_path_id, prefix_depth, writes, zero_fallback);
-                    match lv.known && rv.known {
-                        true -> ScalarEvalResult { known: true, value: lv.value -% rv.value },
-                        false -> unknown
+                    let lv: ScalarEvalResult = eval_scalar_leaf(
+                        program,
+                        root_type_id,
+                        paths,
+                        arena,
+                        node.a,
+                        local_slot,
+                        prefix_path_id,
+                        prefix_depth,
+                        writes,
+                        zero_fallback
+                    );
+                    let rv: ScalarEvalResult = eval_scalar_leaf(
+                        program,
+                        root_type_id,
+                        paths,
+                        arena,
+                        node.b,
+                        local_slot,
+                        prefix_path_id,
+                        prefix_depth,
+                        writes,
+                        zero_fallback
+                    );
+                    let in_safe: bool8 = lv.known && rv.known && lv.min_val >= (0i128 -| INVAR_INTERVAL_SAFE_LIM) && lv.max_val <= INVAR_INTERVAL_SAFE_LIM
+                        && rv.min_val >= (0i128 -| INVAR_INTERVAL_SAFE_LIM) && rv.max_val <= INVAR_INTERVAL_SAFE_LIM;
+                    match {
+                        lv.known && rv.known && lv.min_val == lv.max_val && rv.min_val == rv.max_val -> {
+                            let v: i128 = lv.min_val -% rv.min_val;
+                            ScalarEvalResult { known: true, min_val: v, max_val: v }
+                        },
+                        in_safe -> ScalarEvalResult {
+                                known: true,
+                                min_val: lv.min_val -| rv.max_val,
+                                max_val: lv.max_val -| rv.min_val
+                            },
+                        _ -> unknown
                     }
                 },
-                _ -> eval_scalar_leaf(paths, arena, unwrapped, local_slot, prefix_path_id, prefix_depth, writes, zero_fallback)
+                _ -> eval_scalar_leaf(program, root_type_id, paths, arena, unwrapped, local_slot, prefix_path_id, prefix_depth, writes, zero_fallback)
             }
         }
     };
     outcome
 }
 
+machine eval_math_leaf(
+    program: @|lp_ir|::LoweredProgram,
+    root_type_id: u32,
+    paths: @[PathNodeRow],
+    arena: @|sa|::SymbolicPropArena,
+    math_id: u32,
+    local_slot: u32,
+    prefix_path_id: u32,
+    prefix_depth: u32,
+    writes: @[FieldWriteRecord],
+    zero_fallback: bool8
+) -> ScalarEvalResult
+    reaches none
+{
+    let unknown: ScalarEvalResult = ScalarEvalResult { known: false, min_val: 0i128, max_val: 0i128 };
+    let lk: |sa|::MathNodeLookup = |sa|::symbolic_arena_get_math(arena, math_id);
+    let outcome: ScalarEvalResult = match !lk.found {
+        true -> unknown,
+        false -> {
+            let node: |sa|::MathTermNode = lk.node;
+            match {
+                node.kind == |st|::MATH_KIND_LITERAL && node.flags == |sa|::MATH_LIT_INLINE -> {
+                    let mag: u64 = (node.a as u64) | ((node.b as u64) << 32u64);
+                    let signed_v: i128 = match node.sign_flag != 0u8 {
+                        true -> 0i128 -| (mag as i128),
+                        false -> mag as i128
+                    };
+                    ScalarEvalResult { known: true, min_val: signed_v, max_val: signed_v }
+                },
+                node.kind == |st|::MATH_KIND_EMBED ->
+                    eval_scalar_for_invariant(
+                        program,
+                        root_type_id,
+                        paths,
+                        arena,
+                        node.a,
+                        local_slot,
+                        prefix_path_id,
+                        prefix_depth,
+                        writes,
+                        zero_fallback,
+                        16u32
+                    ),
+                _ -> unknown
+            }
+        }
+    };
+    outcome
+}
+
+machine eval_math_for_invariant(
+    program: @|lp_ir|::LoweredProgram,
+    root_type_id: u32,
+    paths: @[PathNodeRow],
+    arena: @|sa|::SymbolicPropArena,
+    math_id: u32,
+    local_slot: u32,
+    prefix_path_id: u32,
+    prefix_depth: u32,
+    writes: @[FieldWriteRecord],
+    zero_fallback: bool8
+) -> ScalarEvalResult
+    reaches none
+{
+    let unknown: ScalarEvalResult = ScalarEvalResult { known: false, min_val: 0i128, max_val: 0i128 };
+    let lk: |sa|::MathNodeLookup = |sa|::symbolic_arena_get_math(arena, math_id);
+    let outcome: ScalarEvalResult = match !lk.found {
+        true -> unknown,
+        false -> {
+            let node: |sa|::MathTermNode = lk.node;
+            match {
+                node.kind == |st|::MATH_KIND_ADD -> {
+                    let lv: ScalarEvalResult = eval_math_leaf(
+                        program,
+                        root_type_id,
+                        paths,
+                        arena,
+                        node.a,
+                        local_slot,
+                        prefix_path_id,
+                        prefix_depth,
+                        writes,
+                        zero_fallback
+                    );
+                    let rv: ScalarEvalResult = eval_math_leaf(
+                        program,
+                        root_type_id,
+                        paths,
+                        arena,
+                        node.b,
+                        local_slot,
+                        prefix_path_id,
+                        prefix_depth,
+                        writes,
+                        zero_fallback
+                    );
+                    let in_safe: bool8 = lv.known && rv.known && lv.min_val >= (0i128 -| INVAR_INTERVAL_SAFE_LIM) && lv.max_val <= INVAR_INTERVAL_SAFE_LIM
+                        && rv.min_val >= (0i128 -| INVAR_INTERVAL_SAFE_LIM) && rv.max_val <= INVAR_INTERVAL_SAFE_LIM;
+                    match in_safe {
+                        true -> ScalarEvalResult {
+                                known: true,
+                                min_val: lv.min_val +| rv.min_val,
+                                max_val: lv.max_val +| rv.max_val
+                            },
+                        false -> unknown
+                    }
+                },
+                node.kind == |st|::MATH_KIND_SUBTRACT -> {
+                    let lv: ScalarEvalResult = eval_math_leaf(
+                        program,
+                        root_type_id,
+                        paths,
+                        arena,
+                        node.a,
+                        local_slot,
+                        prefix_path_id,
+                        prefix_depth,
+                        writes,
+                        zero_fallback
+                    );
+                    let rv: ScalarEvalResult = eval_math_leaf(
+                        program,
+                        root_type_id,
+                        paths,
+                        arena,
+                        node.b,
+                        local_slot,
+                        prefix_path_id,
+                        prefix_depth,
+                        writes,
+                        zero_fallback
+                    );
+                    let in_safe: bool8 = lv.known && rv.known && lv.min_val >= (0i128 -| INVAR_INTERVAL_SAFE_LIM) && lv.max_val <= INVAR_INTERVAL_SAFE_LIM
+                        && rv.min_val >= (0i128 -| INVAR_INTERVAL_SAFE_LIM) && rv.max_val <= INVAR_INTERVAL_SAFE_LIM;
+                    match in_safe {
+                        true -> ScalarEvalResult {
+                                known: true,
+                                min_val: lv.min_val -| rv.max_val,
+                                max_val: lv.max_val -| rv.min_val
+                            },
+                        false -> unknown
+                    }
+                },
+                _ -> eval_math_leaf(program, root_type_id, paths, arena, math_id, local_slot, prefix_path_id, prefix_depth, writes, zero_fallback)
+            }
+        }
+    };
+    outcome
+}
+
+machine eval_interval_cmp(
+    cmp_kind: u8,
+    lv: ScalarEvalResult,
+    rv: ScalarEvalResult
+) -> u8
+    reaches none
+{
+    let outcome: u8 = match !lv.known || !rv.known {
+        true -> EVAL_UNKNOWN,
+        false ->
+            match {
+                cmp_kind == 0u8 ->
+                    match {
+                        lv.min_val == lv.max_val && rv.min_val == rv.max_val && lv.min_val == rv.min_val -> EVAL_TRUE,
+                        lv.max_val < rv.min_val || rv.max_val < lv.min_val -> EVAL_FALSE,
+                        _ -> EVAL_UNKNOWN
+                    },
+                cmp_kind == 1u8 ->
+                    match {
+                        lv.max_val < rv.min_val -> EVAL_TRUE,
+                        lv.min_val >= rv.max_val -> EVAL_FALSE,
+                        _ -> EVAL_UNKNOWN
+                    },
+                _ ->
+                    match {
+                        lv.max_val <= rv.min_val -> EVAL_TRUE,
+                        lv.min_val > rv.max_val -> EVAL_FALSE,
+                        _ -> EVAL_UNKNOWN
+                    }
+            }
+    };
+    outcome
+}
+
 machine eval_prop_leaf(
+    program: @|lp_ir|::LoweredProgram,
+    root_type_id: u32,
     paths: @[PathNodeRow],
     arena: @|sa|::SymbolicPropArena,
     prop_id: u32,
@@ -1970,8 +2425,10 @@ machine eval_prop_leaf(
             match {
                 node.kind == |sa|::PROP_NODE_TRUTH -> EVAL_TRUE,
                 node.kind == |sa|::PROP_NODE_FALSEHOOD -> EVAL_FALSE,
-                node.kind == |sa|::PROP_NODE_EQUAL -> {
+                node.kind == |sa|::PROP_NODE_EQUAL || node.kind == |sa|::PROP_NODE_LESS_THAN || node.kind == |sa|::PROP_NODE_LESS_OR_EQUAL -> {
                     let lv: ScalarEvalResult = eval_scalar_for_invariant(
+                        program,
+                        root_type_id,
                         paths,
                         arena,
                         node.a,
@@ -1983,6 +2440,8 @@ machine eval_prop_leaf(
                         16u32
                     );
                     let rv: ScalarEvalResult = eval_scalar_for_invariant(
+                        program,
+                        root_type_id,
                         paths,
                         arena,
                         node.b,
@@ -1993,17 +2452,17 @@ machine eval_prop_leaf(
                         zero_fallback,
                         16u32
                     );
-                    match lv.known && rv.known {
-                        false -> EVAL_UNKNOWN,
-                        true ->
-                            match lv.value == rv.value {
-                                true -> EVAL_TRUE,
-                                false -> EVAL_FALSE
-                            }
-                    }
+                    let ck: u8 = match {
+                        node.kind == |sa|::PROP_NODE_EQUAL -> 0u8,
+                        node.kind == |sa|::PROP_NODE_LESS_THAN -> 1u8,
+                        _ -> 2u8
+                    };
+                    eval_interval_cmp(ck, lv, rv)
                 },
-                node.kind == |sa|::PROP_NODE_LESS_THAN -> {
-                    let lv: ScalarEvalResult = eval_scalar_for_invariant(
+                node.kind == |sa|::PROP_NODE_MATH_EQUAL || node.kind == |sa|::PROP_NODE_MATH_LESS_THAN || node.kind == |sa|::PROP_NODE_MATH_LESS_OR_EQUAL -> {
+                    let lv: ScalarEvalResult = eval_math_for_invariant(
+                        program,
+                        root_type_id,
                         paths,
                         arena,
                         node.a,
@@ -2011,10 +2470,11 @@ machine eval_prop_leaf(
                         prefix_path_id,
                         prefix_depth,
                         writes,
-                        zero_fallback,
-                        16u32
+                        zero_fallback
                     );
-                    let rv: ScalarEvalResult = eval_scalar_for_invariant(
+                    let rv: ScalarEvalResult = eval_math_for_invariant(
+                        program,
+                        root_type_id,
                         paths,
                         arena,
                         node.b,
@@ -2022,52 +2482,19 @@ machine eval_prop_leaf(
                         prefix_path_id,
                         prefix_depth,
                         writes,
-                        zero_fallback,
-                        16u32
+                        zero_fallback
                     );
-                    match lv.known && rv.known {
-                        false -> EVAL_UNKNOWN,
-                        true ->
-                            match lv.value < rv.value {
-                                true -> EVAL_TRUE,
-                                false -> EVAL_FALSE
-                            }
-                    }
-                },
-                node.kind == |sa|::PROP_NODE_LESS_OR_EQUAL -> {
-                    let lv: ScalarEvalResult = eval_scalar_for_invariant(
-                        paths,
-                        arena,
-                        node.a,
-                        local_slot,
-                        prefix_path_id,
-                        prefix_depth,
-                        writes,
-                        zero_fallback,
-                        16u32
-                    );
-                    let rv: ScalarEvalResult = eval_scalar_for_invariant(
-                        paths,
-                        arena,
-                        node.b,
-                        local_slot,
-                        prefix_path_id,
-                        prefix_depth,
-                        writes,
-                        zero_fallback,
-                        16u32
-                    );
-                    match lv.known && rv.known {
-                        false -> EVAL_UNKNOWN,
-                        true ->
-                            match lv.value <= rv.value {
-                                true -> EVAL_TRUE,
-                                false -> EVAL_FALSE
-                            }
-                    }
+                    let ck: u8 = match {
+                        node.kind == |sa|::PROP_NODE_MATH_EQUAL -> 0u8,
+                        node.kind == |sa|::PROP_NODE_MATH_LESS_THAN -> 1u8,
+                        _ -> 2u8
+                    };
+                    eval_interval_cmp(ck, lv, rv)
                 },
                 node.kind == |sa|::PROP_NODE_ATOM -> {
                     let sv: ScalarEvalResult = eval_scalar_for_invariant(
+                        program,
+                        root_type_id,
                         paths,
                         arena,
                         node.a,
@@ -2078,13 +2505,11 @@ machine eval_prop_leaf(
                         zero_fallback,
                         16u32
                     );
-                    match sv.known {
-                        false -> EVAL_UNKNOWN,
-                        true ->
-                            match sv.value != 0i128 {
-                                true -> EVAL_TRUE,
-                                false -> EVAL_FALSE
-                            }
+                    match {
+                        !sv.known -> EVAL_UNKNOWN,
+                        sv.min_val > 0i128 || sv.max_val < 0i128 -> EVAL_TRUE,
+                        sv.min_val == 0i128 && sv.max_val == 0i128 -> EVAL_FALSE,
+                        _ -> EVAL_UNKNOWN
                     }
                 },
                 _ -> EVAL_UNKNOWN
@@ -2095,6 +2520,8 @@ machine eval_prop_leaf(
 }
 
 machine eval_conj_leaf(
+    program: @|lp_ir|::LoweredProgram,
+    root_type_id: u32,
     paths: @[PathNodeRow],
     arena: @|sa|::SymbolicPropArena,
     node: |sa|::PropositionNode,
@@ -2115,8 +2542,23 @@ machine eval_conj_leaf(
         false -> {
             let m_lk: |sa|::U32HandleLookup = |sa|::symbolic_arena_member_at(arena, node, cursor);
             let sub: u8 = match m_lk.found {
-                true -> eval_prop_leaf(paths, arena, m_lk.handle, local_slot, prefix_path_id, prefix_depth, writes, zero_fallback),
-                false -> EVAL_UNKNOWN
+                false -> EVAL_UNKNOWN,
+                true ->
+                    match !zero_fallback && !prop_leaf_overlaps_writes(
+                            program,
+                            root_type_id,
+                            paths,
+                            arena,
+                            m_lk.handle,
+                            local_slot,
+                            prefix_path_id,
+                            prefix_depth,
+                            writes
+                        ) {
+                        true -> EVAL_TRUE,
+                        false ->
+                            eval_prop_leaf(program, root_type_id, paths, arena, m_lk.handle, local_slot, prefix_path_id, prefix_depth, writes, zero_fallback)
+                    }
             };
             match sub == EVAL_FALSE {
                 true -> EVAL_FALSE,
@@ -2125,7 +2567,20 @@ machine eval_conj_leaf(
                         true -> EVAL_UNKNOWN,
                         false -> accum
                     };
-                    eval_conj_leaf(paths, arena, node, local_slot, prefix_path_id, prefix_depth, writes, zero_fallback, cursor + 1u32, next_acc)
+                    eval_conj_leaf(
+                        program,
+                        root_type_id,
+                        paths,
+                        arena,
+                        node,
+                        local_slot,
+                        prefix_path_id,
+                        prefix_depth,
+                        writes,
+                        zero_fallback,
+                        cursor + 1u32,
+                        next_acc
+                    )
                 }
             }
         }
@@ -2134,6 +2589,8 @@ machine eval_conj_leaf(
 }
 
 machine eval_disj_leaf(
+    program: @|lp_ir|::LoweredProgram,
+    root_type_id: u32,
     paths: @[PathNodeRow],
     arena: @|sa|::SymbolicPropArena,
     node: |sa|::PropositionNode,
@@ -2154,7 +2611,7 @@ machine eval_disj_leaf(
         false -> {
             let m_lk: |sa|::U32HandleLookup = |sa|::symbolic_arena_member_at(arena, node, cursor);
             let sub: u8 = match m_lk.found {
-                true -> eval_prop_leaf(paths, arena, m_lk.handle, local_slot, prefix_path_id, prefix_depth, writes, zero_fallback),
+                true -> eval_prop_leaf(program, root_type_id, paths, arena, m_lk.handle, local_slot, prefix_path_id, prefix_depth, writes, zero_fallback),
                 false -> EVAL_UNKNOWN
             };
             match sub == EVAL_TRUE {
@@ -2164,7 +2621,20 @@ machine eval_disj_leaf(
                         true -> EVAL_UNKNOWN,
                         false -> accum
                     };
-                    eval_disj_leaf(paths, arena, node, local_slot, prefix_path_id, prefix_depth, writes, zero_fallback, cursor + 1u32, next_acc)
+                    eval_disj_leaf(
+                        program,
+                        root_type_id,
+                        paths,
+                        arena,
+                        node,
+                        local_slot,
+                        prefix_path_id,
+                        prefix_depth,
+                        writes,
+                        zero_fallback,
+                        cursor + 1u32,
+                        next_acc
+                    )
                 }
             }
         }
@@ -2173,6 +2643,8 @@ machine eval_disj_leaf(
 }
 
 machine eval_prop_inner(
+    program: @|lp_ir|::LoweredProgram,
+    root_type_id: u32,
     paths: @[PathNodeRow],
     arena: @|sa|::SymbolicPropArena,
     prop_id: u32,
@@ -2190,16 +2662,44 @@ machine eval_prop_inner(
         false ->
             match {
                 lk.node.kind == |sa|::PROP_NODE_CONJUNCTION ->
-                    eval_conj_leaf(paths, arena, lk.node, local_slot, prefix_path_id, prefix_depth, writes, zero_fallback, 0u32, EVAL_TRUE),
+                    eval_conj_leaf(
+                        program,
+                        root_type_id,
+                        paths,
+                        arena,
+                        lk.node,
+                        local_slot,
+                        prefix_path_id,
+                        prefix_depth,
+                        writes,
+                        zero_fallback,
+                        0u32,
+                        EVAL_TRUE
+                    ),
                 lk.node.kind == |sa|::PROP_NODE_DISJUNCTION ->
-                    eval_disj_leaf(paths, arena, lk.node, local_slot, prefix_path_id, prefix_depth, writes, zero_fallback, 0u32, EVAL_FALSE),
-                _ -> eval_prop_leaf(paths, arena, prop_id, local_slot, prefix_path_id, prefix_depth, writes, zero_fallback)
+                    eval_disj_leaf(
+                        program,
+                        root_type_id,
+                        paths,
+                        arena,
+                        lk.node,
+                        local_slot,
+                        prefix_path_id,
+                        prefix_depth,
+                        writes,
+                        zero_fallback,
+                        0u32,
+                        EVAL_FALSE
+                    ),
+                _ -> eval_prop_leaf(program, root_type_id, paths, arena, prop_id, local_slot, prefix_path_id, prefix_depth, writes, zero_fallback)
             }
     };
     outcome
 }
 
 machine eval_conj_outer(
+    program: @|lp_ir|::LoweredProgram,
+    root_type_id: u32,
     paths: @[PathNodeRow],
     arena: @|sa|::SymbolicPropArena,
     node: |sa|::PropositionNode,
@@ -2220,8 +2720,24 @@ machine eval_conj_outer(
         false -> {
             let m_lk: |sa|::U32HandleLookup = |sa|::symbolic_arena_member_at(arena, node, cursor);
             let sub: u8 = match m_lk.found {
-                true -> eval_prop_inner(paths, arena, m_lk.handle, local_slot, prefix_path_id, prefix_depth, writes, zero_fallback),
-                false -> EVAL_UNKNOWN
+                false -> EVAL_UNKNOWN,
+                true ->
+                    match !zero_fallback && !prop_overlaps_writes(
+                            program,
+                            root_type_id,
+                            paths,
+                            arena,
+                            m_lk.handle,
+                            local_slot,
+                            prefix_path_id,
+                            prefix_depth,
+                            writes,
+                            32u32
+                        ) {
+                        true -> EVAL_TRUE,
+                        false ->
+                            eval_prop_inner(program, root_type_id, paths, arena, m_lk.handle, local_slot, prefix_path_id, prefix_depth, writes, zero_fallback)
+                    }
             };
             match sub == EVAL_FALSE {
                 true -> EVAL_FALSE,
@@ -2230,7 +2746,20 @@ machine eval_conj_outer(
                         true -> EVAL_UNKNOWN,
                         false -> accum
                     };
-                    eval_conj_outer(paths, arena, node, local_slot, prefix_path_id, prefix_depth, writes, zero_fallback, cursor + 1u32, next_acc)
+                    eval_conj_outer(
+                        program,
+                        root_type_id,
+                        paths,
+                        arena,
+                        node,
+                        local_slot,
+                        prefix_path_id,
+                        prefix_depth,
+                        writes,
+                        zero_fallback,
+                        cursor + 1u32,
+                        next_acc
+                    )
                 }
             }
         }
@@ -2239,6 +2768,8 @@ machine eval_conj_outer(
 }
 
 machine eval_disj_outer(
+    program: @|lp_ir|::LoweredProgram,
+    root_type_id: u32,
     paths: @[PathNodeRow],
     arena: @|sa|::SymbolicPropArena,
     node: |sa|::PropositionNode,
@@ -2259,7 +2790,7 @@ machine eval_disj_outer(
         false -> {
             let m_lk: |sa|::U32HandleLookup = |sa|::symbolic_arena_member_at(arena, node, cursor);
             let sub: u8 = match m_lk.found {
-                true -> eval_prop_inner(paths, arena, m_lk.handle, local_slot, prefix_path_id, prefix_depth, writes, zero_fallback),
+                true -> eval_prop_inner(program, root_type_id, paths, arena, m_lk.handle, local_slot, prefix_path_id, prefix_depth, writes, zero_fallback),
                 false -> EVAL_UNKNOWN
             };
             match sub == EVAL_TRUE {
@@ -2269,7 +2800,20 @@ machine eval_disj_outer(
                         true -> EVAL_UNKNOWN,
                         false -> accum
                     };
-                    eval_disj_outer(paths, arena, node, local_slot, prefix_path_id, prefix_depth, writes, zero_fallback, cursor + 1u32, next_acc)
+                    eval_disj_outer(
+                        program,
+                        root_type_id,
+                        paths,
+                        arena,
+                        node,
+                        local_slot,
+                        prefix_path_id,
+                        prefix_depth,
+                        writes,
+                        zero_fallback,
+                        cursor + 1u32,
+                        next_acc
+                    )
                 }
             }
         }
@@ -2278,6 +2822,8 @@ machine eval_disj_outer(
 }
 
 machine eval_prop_for_invariant(
+    program: @|lp_ir|::LoweredProgram,
+    root_type_id: u32,
     paths: @[PathNodeRow],
     arena: @|sa|::SymbolicPropArena,
     prop_id: u32,
@@ -2297,10 +2843,36 @@ machine eval_prop_for_invariant(
         false ->
             match {
                 lk.node.kind == |sa|::PROP_NODE_CONJUNCTION ->
-                    eval_conj_outer(paths, arena, lk.node, local_slot, prefix_path_id, prefix_depth, writes, zero_fallback, 0u32, EVAL_TRUE),
+                    eval_conj_outer(
+                        program,
+                        root_type_id,
+                        paths,
+                        arena,
+                        lk.node,
+                        local_slot,
+                        prefix_path_id,
+                        prefix_depth,
+                        writes,
+                        zero_fallback,
+                        0u32,
+                        EVAL_TRUE
+                    ),
                 lk.node.kind == |sa|::PROP_NODE_DISJUNCTION ->
-                    eval_disj_outer(paths, arena, lk.node, local_slot, prefix_path_id, prefix_depth, writes, zero_fallback, 0u32, EVAL_FALSE),
-                _ -> eval_prop_inner(paths, arena, prop_id, local_slot, prefix_path_id, prefix_depth, writes, zero_fallback)
+                    eval_disj_outer(
+                        program,
+                        root_type_id,
+                        paths,
+                        arena,
+                        lk.node,
+                        local_slot,
+                        prefix_path_id,
+                        prefix_depth,
+                        writes,
+                        zero_fallback,
+                        0u32,
+                        EVAL_FALSE
+                    ),
+                _ -> eval_prop_inner(program, root_type_id, paths, arena, prop_id, local_slot, prefix_path_id, prefix_depth, writes, zero_fallback)
             }
     };
     outcome
@@ -2328,6 +2900,7 @@ machine verify_enclosing_invariants_for_local(
         invariants: @[|sym_tables|::DataInvariantRow],
         paths: @[PathNodeRow],
         local_slot: u32,
+        root_type_id: u32,
         prefix_path_id: u32,
         prefix_depth: u32,
         data_sym: u32,
@@ -2347,6 +2920,8 @@ machine verify_enclosing_invariants_for_local(
                     true -> true,
                     false ->
                         match !prop_overlaps_writes(
+                                program,
+                                root_type_id,
                                 paths,
                                 @program.symbolic_catalog.contract_props,
                                 row.prop_id,
@@ -2359,6 +2934,8 @@ machine verify_enclosing_invariants_for_local(
                             true -> true,
                             false ->
                                 eval_prop_for_invariant(
+                                    program,
+                                    root_type_id,
                                     paths,
                                     @program.symbolic_catalog.contract_props,
                                     row.prop_id,
@@ -2379,6 +2956,7 @@ machine verify_enclosing_invariants_for_local(
                             invariants,
                             paths,
                             local_slot,
+                            root_type_id,
                             prefix_path_id,
                             prefix_depth,
                             data_sym,
@@ -2417,7 +2995,19 @@ machine verify_enclosing_invariants_for_local(
                 };
                 let prefix_ty: u32 = type_at_path_prefix(program, paths, root_type_id, prefix_id, prefix_depth);
                 let data_sym: u32 = nominal_data_symbol(program, prefix_ty);
-                let ok: bool8 = check_type_invariants(program, invariants, paths, local_slot, prefix_id, prefix_depth, data_sym, writes, zero_fallback, 0u64);
+                let ok: bool8 = check_type_invariants(
+                    program,
+                    invariants,
+                    paths,
+                    local_slot,
+                    root_type_id,
+                    prefix_id,
+                    prefix_depth,
+                    data_sym,
+                    writes,
+                    zero_fallback,
+                    0u64
+                );
                 match !ok {
                     true -> false,
                     false ->
@@ -2490,7 +3080,7 @@ data MachineLoanBuffers [linear] {
     val_via_ref: |dynamic_buffer|::DynamicBuffer<u8>;
     val_is_read: |dynamic_buffer|::DynamicBuffer<u8>;
     val_const_valid: |dynamic_buffer|::DynamicBuffer<u8>;
-    val_const_val: |dynamic_buffer|::DynamicBuffer<i128>;
+    val_const_val: |dynamic_buffer|::DynamicBuffer<ValueBoundRow>;
     val_origin_kind: |dynamic_buffer|::DynamicBuffer<u8>;
     val_origin_local: |dynamic_buffer|::DynamicBuffer<u32>;
     loans: |dynamic_buffer|::DynamicBuffer<ActiveLoanEntry>;
@@ -2532,7 +3122,7 @@ machine release_machine_loan_buffers(
     |dynamic_buffer|::release::<ActiveLoanEntry>(move loans);
     |dynamic_buffer|::release::<u32>(move val_origin_local);
     |dynamic_buffer|::release::<u8>(move val_origin_kind);
-    |dynamic_buffer|::release::<i128>(move val_const_val);
+    |dynamic_buffer|::release::<ValueBoundRow>(move val_const_val);
     |dynamic_buffer|::release::<u8>(move val_const_valid);
     |dynamic_buffer|::release::<u8>(move val_is_read);
     |dynamic_buffer|::release::<u8>(move val_via_ref);
@@ -2641,8 +3231,8 @@ machine allocate_machine_loan_buffers(
                                 MachineLoanBuffersOutcome::Failed
                             },
                             |dynamic_buffer|::CreateOutcome::<u8>::Ok { buffer as val_const_valid } ->
-                                match |dynamic_buffer|::allocate_zeroed::<i128>(span_alloc) {
-                                    |dynamic_buffer|::CreateOutcome::<i128>::Failed -> {
+                                match |dynamic_buffer|::allocate_zeroed::<ValueBoundRow>(span_alloc) {
+                                    |dynamic_buffer|::CreateOutcome::<ValueBoundRow>::Failed -> {
                                         |dynamic_buffer|::release::<u8>(move val_const_valid);
                                         |dynamic_buffer|::release::<u8>(move val_is_read);
                                         |dynamic_buffer|::release::<u8>(move val_via_ref);
@@ -2653,7 +3243,7 @@ machine allocate_machine_loan_buffers(
                                         |dynamic_buffer|::release::<u8>(move reachable);
                                         MachineLoanBuffersOutcome::Failed
                                     },
-                                    |dynamic_buffer|::CreateOutcome::<i128>::Ok { buffer as val_const_val } ->
+                                    |dynamic_buffer|::CreateOutcome::<ValueBoundRow>::Ok { buffer as val_const_val } ->
                                         allocate_tail_two(
                                             span_alloc,
                                             move reachable,
@@ -2683,13 +3273,13 @@ machine allocate_machine_loan_buffers(
         val_via_ref: |dynamic_buffer|::DynamicBuffer<u8>,
         val_is_read: |dynamic_buffer|::DynamicBuffer<u8>,
         val_const_valid: |dynamic_buffer|::DynamicBuffer<u8>,
-        val_const_val: |dynamic_buffer|::DynamicBuffer<i128>
+        val_const_val: |dynamic_buffer|::DynamicBuffer<ValueBoundRow>
     ) -> MachineLoanBuffersOutcome
         reaches |virtual_memory|::OsPageMemory
     {
         let out: MachineLoanBuffersOutcome = match |dynamic_buffer|::allocate_zeroed::<u8>(span_alloc) {
             |dynamic_buffer|::CreateOutcome::<u8>::Failed -> {
-                |dynamic_buffer|::release::<i128>(move val_const_val);
+                |dynamic_buffer|::release::<ValueBoundRow>(move val_const_val);
                 |dynamic_buffer|::release::<u8>(move val_const_valid);
                 |dynamic_buffer|::release::<u8>(move val_is_read);
                 |dynamic_buffer|::release::<u8>(move val_via_ref);
@@ -2704,7 +3294,7 @@ machine allocate_machine_loan_buffers(
                 match |dynamic_buffer|::allocate_zeroed::<u32>(span_alloc) {
                     |dynamic_buffer|::CreateOutcome::<u32>::Failed -> {
                         |dynamic_buffer|::release::<u8>(move val_origin_kind);
-                        |dynamic_buffer|::release::<i128>(move val_const_val);
+                        |dynamic_buffer|::release::<ValueBoundRow>(move val_const_val);
                         |dynamic_buffer|::release::<u8>(move val_const_valid);
                         |dynamic_buffer|::release::<u8>(move val_is_read);
                         |dynamic_buffer|::release::<u8>(move val_via_ref);
@@ -2720,7 +3310,7 @@ machine allocate_machine_loan_buffers(
                             |dynamic_buffer|::CreateOutcome::<ActiveLoanEntry>::Failed -> {
                                 |dynamic_buffer|::release::<u32>(move val_origin_local);
                                 |dynamic_buffer|::release::<u8>(move val_origin_kind);
-                                |dynamic_buffer|::release::<i128>(move val_const_val);
+                                |dynamic_buffer|::release::<ValueBoundRow>(move val_const_val);
                                 |dynamic_buffer|::release::<u8>(move val_const_valid);
                                 |dynamic_buffer|::release::<u8>(move val_is_read);
                                 |dynamic_buffer|::release::<u8>(move val_via_ref);
@@ -2737,7 +3327,7 @@ machine allocate_machine_loan_buffers(
                                         |dynamic_buffer|::release::<ActiveLoanEntry>(move loans);
                                         |dynamic_buffer|::release::<u32>(move val_origin_local);
                                         |dynamic_buffer|::release::<u8>(move val_origin_kind);
-                                        |dynamic_buffer|::release::<i128>(move val_const_val);
+                                        |dynamic_buffer|::release::<ValueBoundRow>(move val_const_val);
                                         |dynamic_buffer|::release::<u8>(move val_const_valid);
                                         |dynamic_buffer|::release::<u8>(move val_is_read);
                                         |dynamic_buffer|::release::<u8>(move val_via_ref);
@@ -2755,7 +3345,7 @@ machine allocate_machine_loan_buffers(
                                                 |dynamic_buffer|::release::<ActiveLoanEntry>(move loans);
                                                 |dynamic_buffer|::release::<u32>(move val_origin_local);
                                                 |dynamic_buffer|::release::<u8>(move val_origin_kind);
-                                                |dynamic_buffer|::release::<i128>(move val_const_val);
+                                                |dynamic_buffer|::release::<ValueBoundRow>(move val_const_val);
                                                 |dynamic_buffer|::release::<u8>(move val_const_valid);
                                                 |dynamic_buffer|::release::<u8>(move val_is_read);
                                                 |dynamic_buffer|::release::<u8>(move val_via_ref);
@@ -2774,7 +3364,7 @@ machine allocate_machine_loan_buffers(
                                                         |dynamic_buffer|::release::<ActiveLoanEntry>(move loans);
                                                         |dynamic_buffer|::release::<u32>(move val_origin_local);
                                                         |dynamic_buffer|::release::<u8>(move val_origin_kind);
-                                                        |dynamic_buffer|::release::<i128>(move val_const_val);
+                                                        |dynamic_buffer|::release::<ValueBoundRow>(move val_const_val);
                                                         |dynamic_buffer|::release::<u8>(move val_const_valid);
                                                         |dynamic_buffer|::release::<u8>(move val_is_read);
                                                         |dynamic_buffer|::release::<u8>(move val_via_ref);
@@ -3045,8 +3635,11 @@ machine compute_val_is_read(
                             false -> {}
                         },
                     op == |lp_ir|::OP_UPGRADE_MUTABILITY -> mark_val(inst.arg_a, inst_base, inst_span, val_is_read),
-                    op == |lp_ir|::OP_CALL || op == |lp_ir|::OP_BOUNDARY_CALL || op == |lp_ir|::OP_STRUCT_INIT || op == |lp_ir|::OP_CASE_INIT || op == |lp_ir|::OP_ARRAY_INIT -> {
+                    op == |lp_ir|::OP_CALL || op == |lp_ir|::OP_BOUNDARY_CALL -> {
                         let _ma_done: bool8 = mark_args(program, inst.arg_b as u64, inst.imm_u64, 0u64, inst_base, inst_span, val_is_read);
+                    },
+                    op == |lp_ir|::OP_STRUCT_INIT || op == |lp_ir|::OP_CASE_INIT || op == |lp_ir|::OP_ARRAY_INIT -> {
+                        let _ma_agg_done: bool8 = mark_args(program, inst.arg_a as u64, inst.arg_b as u64, 0u64, inst_base, inst_span, val_is_read);
                     },
                     op == |lp_ir|::OP_INDIRECT_CALL -> {
                         mark_val(inst.arg_a, inst_base, inst_span, val_is_read);
@@ -3357,11 +3950,12 @@ machine build_provenance_and_loans(
                         match {
                             op == |lp_ir|::OP_CONST_UINT -> {
                                 let cv: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable buffers.val_const_valid);
-                                let cval: @mutable [i128] = |dynamic_buffer|::as_mut_slice::<i128>(@mutable buffers.val_const_val);
+                                let cval: @mutable [ValueBoundRow] = |dynamic_buffer|::as_mut_slice::<ValueBoundRow>(@mutable buffers.val_const_val);
                                 match idx < cv.length && idx < cval.length {
                                     true -> {
+                                        let v: i128 = inst.imm_u64 as i128;
                                         cv[idx] = 1u8;
-                                        cval[idx] = inst.imm_u64 as i128;
+                                        cval[idx] = ValueBoundRow { min_val: v, max_val: v };
                                     },
                                     false -> {}
                                 };
@@ -3369,14 +3963,15 @@ machine build_provenance_and_loans(
                             },
                             op == |lp_ir|::OP_CONST_INT -> {
                                 let cv: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable buffers.val_const_valid);
-                                let cval: @mutable [i128] = |dynamic_buffer|::as_mut_slice::<i128>(@mutable buffers.val_const_val);
+                                let cval: @mutable [ValueBoundRow] = |dynamic_buffer|::as_mut_slice::<ValueBoundRow>(@mutable buffers.val_const_val);
                                 match idx < cv.length && idx < cval.length {
                                     true -> {
-                                        cv[idx] = 1u8;
-                                        cval[idx] = match inst.imm_u64 >= 9223372036854775808u64 {
+                                        let v: i128 = match inst.imm_u64 >= 9223372036854775808u64 {
                                             true -> ((inst.imm_u64 - 9223372036854775808u64) as i128) -| 9223372036854775808i128,
                                             false -> inst.imm_u64 as i128
                                         };
+                                        cv[idx] = 1u8;
+                                        cval[idx] = ValueBoundRow { min_val: v, max_val: v };
                                     },
                                     false -> {}
                                 };
@@ -3384,14 +3979,15 @@ machine build_provenance_and_loans(
                             },
                             op == |lp_ir|::OP_CONST_BOOL -> {
                                 let cv: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable buffers.val_const_valid);
-                                let cval: @mutable [i128] = |dynamic_buffer|::as_mut_slice::<i128>(@mutable buffers.val_const_val);
+                                let cval: @mutable [ValueBoundRow] = |dynamic_buffer|::as_mut_slice::<ValueBoundRow>(@mutable buffers.val_const_val);
                                 match idx < cv.length && idx < cval.length {
                                     true -> {
-                                        cv[idx] = 1u8;
-                                        cval[idx] = match inst.imm_u64 != 0u64 {
+                                        let v: i128 = match inst.imm_u64 != 0u64 {
                                             true -> 1i128,
                                             false -> 0i128
                                         };
+                                        cv[idx] = 1u8;
+                                        cval[idx] = ValueBoundRow { min_val: v, max_val: v };
                                     },
                                     false -> {}
                                 };
@@ -3435,6 +4031,24 @@ machine build_provenance_and_loans(
                                                     false -> {}
                                                 };
                                             },
+                                            false -> {}
+                                        };
+                                        match !loc.is_mutable {
+                                            true ->
+                                                match |lp_ir|::local_entry_range_at(program, l_start + lslot) {
+                                                    |lp_ir|::EntryRange::Bounded { minimum, maximum } -> {
+                                                        let cv: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable buffers.val_const_valid);
+                                                        let cval: @mutable [ValueBoundRow] = |dynamic_buffer|::as_mut_slice::<ValueBoundRow>(@mutable buffers.val_const_val);
+                                                        match idx < cv.length && idx < cval.length {
+                                                            true -> {
+                                                                cv[idx] = 1u8;
+                                                                cval[idx] = ValueBoundRow { min_val: minimum, max_val: maximum };
+                                                            },
+                                                            false -> {}
+                                                        };
+                                                    },
+                                                    |lp_ir|::EntryRange::Unrestricted -> {}
+                                                },
                                             false -> {}
                                         };
                                         let local_links_ro: @[LoanLinkRow] = |dynamic_buffer|::as_slice::<LoanLinkRow>(@buffers.local_loan_links);
@@ -3744,7 +4358,7 @@ machine build_provenance_and_loans(
                                 }
                             },
                             op == |lp_ir|::OP_STRUCT_INIT || op == |lp_ir|::OP_CASE_INIT || op == |lp_ir|::OP_ARRAY_INIT ->
-                                link_aggregate_args(program, inst.arg_b as u64, inst.imm_u64, 0u64, idx, inst_base, inst_span, buffers),
+                                link_aggregate_args(program, inst.arg_a as u64, inst.arg_b as u64, 0u64, idx, inst_base, inst_span, buffers),
                             op == |lp_ir|::OP_CALL -> {
                                 let ret_has_ref: bool8 = res_access != ACCESS_NONE || type_contains_reference_depth(program, inst.type_id, 8u32);
                                 let acc_mut: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable buffers.val_access);
@@ -4307,8 +4921,10 @@ machine verify_live_range_loans(
                     0u64
                 )
             },
-            op == |lp_ir|::OP_CALL || op == |lp_ir|::OP_BOUNDARY_CALL || op == |lp_ir|::OP_STRUCT_INIT || op == |lp_ir|::OP_CASE_INIT || op == |lp_ir|::OP_ARRAY_INIT ->
+            op == |lp_ir|::OP_CALL || op == |lp_ir|::OP_BOUNDARY_CALL ->
                 args_use_loan(program, buffers, inst.arg_b as u64, inst.imm_u64, 0u64, loan_id, inst_base, inst_span),
+            op == |lp_ir|::OP_STRUCT_INIT || op == |lp_ir|::OP_CASE_INIT || op == |lp_ir|::OP_ARRAY_INIT ->
+                args_use_loan(program, buffers, inst.arg_a as u64, inst.arg_b as u64, 0u64, loan_id, inst_base, inst_span),
             op == |lp_ir|::OP_INDIRECT_CALL ->
                 val_uses_loan(buffers, inst.arg_a, loan_id, inst_base, inst_span) || args_use_loan(
                     program,
@@ -5561,7 +6177,7 @@ machine verify_ownership_and_restoration(
                             true -> insts[(v_id - 1u32) as u64].type_id,
                             false -> inst.type_id
                         };
-                        |lowered_types|::type_kind(@program.types.pool, ty) != |lowered_types|::TY_KIND_DATA
+                        !is_nominal_data_kind(|lowered_types|::type_kind(@program.types.pool, ty))
                     }
                 };
                 match bad {
@@ -5806,9 +6422,12 @@ machine verify_ownership_and_restoration(
                     true -> pid_ro[v_idx],
                     false -> 0u32
                 };
-                match root_l == 0u32 || ((root_l - 1u32) as u64) >= l_count || via_ref {
-                    true -> phase_ok(),
-                    false -> {
+                let move_from_ref: bool8 = enforce_errors && via_ref && (v_inst.op == |lp_ir|::OP_FIELD_READ || v_inst.op == |lp_ir|::OP_INDEX_READ
+                    || v_inst.op == |lp_ir|::OP_DEREF) && type_multiplicity(program, v_inst.type_id) != |semantics|::MULTIPLICITY_UNRESTRICTED;
+                match {
+                    move_from_ref -> phase_fail(LOAN_PHASE_ERR_CONFLICT, site_block, site_inst, 0u32),
+                    root_l == 0u32 || ((root_l - 1u32) as u64) >= l_count || via_ref -> phase_ok(),
+                    _ -> {
                         let slot: u64 = (root_l - 1u32) as u64;
                         let loc: |lp_ir|::LoweredLocal = locals[l_start + slot];
                         let cms: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable df.cur_must_state);
@@ -6118,7 +6737,7 @@ machine verify_ownership_and_restoration(
                             false -> inst.type_id
                         };
                         let v_kind: u8 = |lowered_types|::type_kind(@program.types.pool, v_ty);
-                        match enforce_errors && v_kind != |lowered_types|::TY_KIND_DATA {
+                        match enforce_errors && !is_nominal_data_kind(v_kind) {
                             true -> phase_fail(LOAN_PHASE_ERR_INVALID_SSA_USE, block_id, inst_id, 0u32),
                             false -> {
                                 let v_idx: u64 = map_inst_to_idx(v_id, inst_base, inst_span);
@@ -6278,7 +6897,7 @@ machine verify_ownership_and_restoration(
                                 let rl_ro: @[u32] = |dynamic_buffer|::as_slice::<u32>(@buffers.val_root_local);
                                 let pid_ro: @[u32] = |dynamic_buffer|::as_slice::<u32>(@buffers.val_path_id);
                                 let cv_ro: @[u8] = |dynamic_buffer|::as_slice::<u8>(@buffers.val_const_valid);
-                                let cval_ro: @[i128] = |dynamic_buffer|::as_slice::<i128>(@buffers.val_const_val);
+                                let cval_ro: @[ValueBoundRow] = |dynamic_buffer|::as_slice::<ValueBoundRow>(@buffers.val_const_val);
                                 let root_l: u32 = match recv_idx < rl_ro.length {
                                     true -> rl_ro[recv_idx],
                                     false -> 0u32
@@ -6292,9 +6911,9 @@ machine verify_ownership_and_restoration(
                                     true -> cv_ro[rhs_idx],
                                     false -> 0u8
                                 };
-                                let c_val: i128 = match rhs_idx < cval_ro.length {
+                                let c_bound: ValueBoundRow = match rhs_idx < cval_ro.length {
                                     true -> cval_ro[rhs_idx],
-                                    false -> 0i128
+                                    false -> ValueBoundRow { min_val: 0i128, max_val: 0i128 }
                                 };
                                 match root_l > 0u32 && ((root_l - 1u32) as u64) < l_count {
                                     false -> phase_ok(),
@@ -6312,8 +6931,9 @@ machine verify_ownership_and_restoration(
                                                 FieldWriteRecord {
                                                     local_slot: root_l,
                                                     path_id: next_pid as u32,
-                                                    const_valid: c_valid,
-                                                    const_val: c_val
+                                                    bound_valid: c_valid,
+                                                    min_val: c_bound.min_val,
+                                                    max_val: c_bound.max_val
                                                 }
                                             ) {
                                             false -> phase_fail(LOAN_PHASE_ERR_ALLOC, block_id, inst_id, 0u32),
@@ -6334,7 +6954,7 @@ machine verify_ownership_and_restoration(
                             }
                         }
                     },
-                    op == |lp_ir|::OP_CALL || op == |lp_ir|::OP_BOUNDARY_CALL || op == |lp_ir|::OP_STRUCT_INIT || op == |lp_ir|::OP_CASE_INIT || op == |lp_ir|::OP_ARRAY_INIT ->
+                    op == |lp_ir|::OP_CALL || op == |lp_ir|::OP_BOUNDARY_CALL ->
                         consume_args_left_to_right(
                             program,
                             locals,
@@ -6347,6 +6967,24 @@ machine verify_ownership_and_restoration(
                             df,
                             inst.arg_b as u64,
                             inst.imm_u64,
+                            0u64,
+                            block_id,
+                            inst_id,
+                            enforce_errors
+                        ),
+                    op == |lp_ir|::OP_STRUCT_INIT || op == |lp_ir|::OP_CASE_INIT || op == |lp_ir|::OP_ARRAY_INIT ->
+                        consume_args_left_to_right(
+                            program,
+                            locals,
+                            insts,
+                            l_start,
+                            l_count,
+                            inst_base,
+                            inst_span,
+                            @$buffers,
+                            df,
+                            inst.arg_a as u64,
+                            inst.arg_b as u64,
                             0u64,
                             block_id,
                             inst_id,

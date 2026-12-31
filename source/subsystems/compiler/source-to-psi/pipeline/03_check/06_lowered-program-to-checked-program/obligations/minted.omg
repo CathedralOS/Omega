@@ -13,6 +13,7 @@
 
 use {lowered_program_names}/control_flow/edges.omg as lp_edges;
 use {lowered_program_names}/lowered_program_ir.omg as lp_ir;
+use {lowered_program_names}/lowered_types.omg;
 use {lowered_program_names}/proofs/obligations.omg as lp_obl;
 use {lowered_program_names}/proofs/symbolic_arena.omg as sa;
 use {lowered_program_names}/proofs/symbolic_tables.omg as sym_tables;
@@ -1472,8 +1473,9 @@ machine verify_instruction_obligations(
 {
     let primary_v: MintedVerdict = match {
         is_arithmetic_policy_op(inst.op) -> {
-            let needs_safety: bool8 = |lp_ir|::needs_exact_arithmetic_proof(inst) || ((inst.op == |lp_ir|::OP_DIV || inst.op == |lp_ir|::OP_MOD)
-                && !|lp_ir|::is_trapping_arithmetic(inst));
+            let is_float_arith: bool8 = inst.type_id == |lowered_types|::TYPE_F32 || inst.type_id == |lowered_types|::TYPE_F64;
+            let needs_safety: bool8 = !is_float_arith && (|lp_ir|::needs_exact_arithmetic_proof(inst) || ((inst.op == |lp_ir|::OP_DIV || inst.op == |lp_ir|::OP_MOD)
+                && !|lp_ir|::is_trapping_arithmetic(inst)));
             let safety_v: MintedVerdict = match needs_safety {
                 false -> verdict_ok(machine_id, $counters),
                 true ->
