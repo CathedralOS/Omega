@@ -341,7 +341,8 @@ pub(crate) fn snapshot(
                     SelectedInstructionKind::BitsToFloat64,
                     constraints.bits_to_float64.ok_or_else(invalid)?,
                 ),
-                semantic_vocabulary::ClosedScalarType::BooleanBits(_)
+                semantic_vocabulary::ClosedScalarType::UnsizedBoolean
+                | semantic_vocabulary::ClosedScalarType::BooleanBits(_)
                 | semantic_vocabulary::ClosedScalarType::Integer(_)
                 | semantic_vocabulary::ClosedScalarType::Callable(_) => return Err(invalid()),
             };

@@ -571,10 +571,7 @@ fn maybe_synthesize_pure_boolean_literal_ensures(
         || !signature.ensures.is_empty()
         || !matches!(
             signature.result,
-            Some(ValueType::Scalar(
-                ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
-                _
-            ))
+            Some(ValueType::Scalar(scalar_type, _)) if scalar_type.is_boolean()
         )
     {
         return Ok(());

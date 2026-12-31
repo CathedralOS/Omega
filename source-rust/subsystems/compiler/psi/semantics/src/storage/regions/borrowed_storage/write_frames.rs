@@ -960,9 +960,10 @@ fn scalar_leaf_slab(
             .parameters
             .iter()
             .all(|parameter| match parameter.scalar_type {
-                ScalarType::Integer(_) | ScalarType::BooleanBits(_) | ScalarType::IeeeFloat(_) => {
-                    true
-                }
+                ScalarType::Integer(_)
+                | ScalarType::UnsizedBoolean
+                | ScalarType::BooleanBits(_)
+                | ScalarType::IeeeFloat(_) => true,
                 ScalarType::Callable(_) => false,
             })
     {
@@ -1584,9 +1585,10 @@ fn scalar_leaf(machine: &terminal_psi::TerminalMachine) -> bool {
             .parameters
             .iter()
             .all(|parameter| match parameter.scalar_type {
-                ScalarType::Integer(_) | ScalarType::BooleanBits(_) | ScalarType::IeeeFloat(_) => {
-                    true
-                }
+                ScalarType::Integer(_)
+                | ScalarType::UnsizedBoolean
+                | ScalarType::BooleanBits(_)
+                | ScalarType::IeeeFloat(_) => true,
                 ScalarType::Callable(_) => false,
             })
     {

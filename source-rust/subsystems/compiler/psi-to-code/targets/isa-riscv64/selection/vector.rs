@@ -125,7 +125,8 @@ fn element_width_for_type(value_type: ClosedScalarType) -> Option<(VectorElement
         ClosedScalarType::IeeeFloat(IeeeFloatFormat::Binary32) => {
             Some((VectorElementWidth::E32, true))
         }
-        ClosedScalarType::BooleanBits(_)
+        ClosedScalarType::UnsizedBoolean
+        | ClosedScalarType::BooleanBits(_)
         | ClosedScalarType::IeeeFloat(_)
         | ClosedScalarType::Callable(_) => None,
     }

@@ -46,12 +46,14 @@ pub(crate) fn lower(
                 reason: "compile-time arithmetic did not determine NaN representation bits",
             });
         }
-        TerminalScalarValue::BooleanBits(value, _) => AbstractOperation::BooleanConstant {
-            result_type: operation.result.expect_scalar().scalar_type,
-            psi_operation: operation.id,
-            result: result.id,
-            value,
-        },
+        TerminalScalarValue::UnsizedBoolean(value) | TerminalScalarValue::BooleanBits(value, _) => {
+            AbstractOperation::BooleanConstant {
+                result_type: operation.result.expect_scalar().scalar_type,
+                psi_operation: operation.id,
+                result: result.id,
+                value,
+            }
+        }
         // @Incomplete: wide compile-time integer constants do not yet have native constant lowering.
         TerminalScalarValue::WideInteger { .. } => {
             return Err(LoweringError::UnmaterializableScalarApplication {

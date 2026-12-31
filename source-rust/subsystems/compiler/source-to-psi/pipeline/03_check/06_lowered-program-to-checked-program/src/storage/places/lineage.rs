@@ -402,7 +402,7 @@ pub(in crate::storage::places) fn is_shared_view(shape: &StructuralTypeShape) ->
 pub(in crate::storage::places) fn provider_value_scalar(scalar: ScalarType) -> bool {
     match scalar {
         ScalarType::Integer(integer) if integer.is_address() => true,
-        ScalarType::Callable(_) => false,
+        ScalarType::UnsizedBoolean | ScalarType::Callable(_) => false,
         ScalarType::BooleanBits(_) | ScalarType::Integer(_) | ScalarType::IeeeFloat(_) => matches!(
             terminal_semantics::reference_storage_byte_width(scalar),
             Some(1..=8)

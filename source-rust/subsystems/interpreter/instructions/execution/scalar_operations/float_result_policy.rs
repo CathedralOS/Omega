@@ -50,7 +50,8 @@ pub(crate) fn operand_meaning_ref(
     match *value {
         TerminalScalarValue::IeeeFloat(bits) => Ok(meaning(bits)),
         TerminalScalarValue::UndeterminedNaN(_) => Ok(FloatMeaning::NaN),
-        TerminalScalarValue::BooleanBits(_, _)
+        TerminalScalarValue::UnsizedBoolean(_)
+        | TerminalScalarValue::BooleanBits(_, _)
         | TerminalScalarValue::Integer { .. }
         | TerminalScalarValue::WideInteger { .. }
         | TerminalScalarValue::Callable { .. }

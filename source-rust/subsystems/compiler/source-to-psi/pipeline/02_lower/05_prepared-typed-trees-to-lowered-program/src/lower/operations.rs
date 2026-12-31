@@ -370,8 +370,8 @@ impl Lowering<'_> {
                 width,
             },
             ScalarType::IeeeFloat(format) => ScalarTerm::ieee_float_field_path(root, path, format),
-            ScalarType::Callable(_) => {
-                return Err(self.internal("logical data subject is a callable field"));
+            ScalarType::UnsizedBoolean | ScalarType::Callable(_) => {
+                return Err(self.internal("logical data subject is not a storable scalar field"));
             }
         })
     }
@@ -1022,10 +1022,18 @@ impl Lowering<'_> {
             }
             ExpressionKind::Cast(operand_expression) => {
                 let operand = continuing!(self.scalar(operand_expression));
+                let from_scalar = self.result_type(operand_expression)?;
+                if from_scalar.is_boolean()
+                    && let Some(to_scalar) = result
+                    && to_scalar.is_boolean()
+                {
+                    let converted = self.logical_result(operand, to_scalar, source)?;
+                    return Ok(Reached::Value(Value::Scalar(converted)));
+                }
                 let (ScalarType::Integer(from), Some(ScalarType::Integer(to))) =
-                    (self.result_type(operand_expression)?, result)
+                    (from_scalar, result)
                 else {
-                    return Err(self.internal("a cast between carriers that are not integers"));
+                    return Err(self.internal("a cast between unsupported scalar carriers"));
                 };
                 let operation = self.operation_identity(source);
                 // Widening is total; other integer casts require an exactness
@@ -1434,7 +1442,9 @@ impl Lowering<'_> {
             Strict::BitwiseOr => OperationKind::IntegerBitwiseOr { left, right },
             Strict::BitwiseXor => OperationKind::IntegerBitwiseXor { left, right },
             Strict::Equal | Strict::NotEqual => match operand_type {
-                ScalarType::BooleanBits(_) => OperationKind::BooleanEqual { left, right },
+                ScalarType::UnsizedBoolean | ScalarType::BooleanBits(_) => {
+                    OperationKind::BooleanEqual { left, right }
+                }
                 ScalarType::Integer(_) => OperationKind::IntegerEqual { left, right },
                 ScalarType::IeeeFloat(_) => OperationKind::IeeeFloatCompare {
                     comparison: semantic_vocabulary::IeeeFloatComparisonOperation::Equal,

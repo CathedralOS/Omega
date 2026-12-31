@@ -34,7 +34,8 @@ pub(crate) fn establish(
             )
             .map_err(|_| invalid())?
         }
-        semantic_vocabulary::ClosedScalarType::IeeeFloat(_)
+        semantic_vocabulary::ClosedScalarType::UnsizedBoolean
+        | semantic_vocabulary::ClosedScalarType::IeeeFloat(_)
         | semantic_vocabulary::ClosedScalarType::Callable(_) => return Err(invalid()),
     };
     source.structural.as_ref().ok_or_else(invalid)?;

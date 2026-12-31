@@ -931,7 +931,7 @@ impl<'a> Storage<'a> {
         let result = operation
             .result
             .scalar_ref()
-            .filter(|result| matches!(result.scalar_type, ScalarType::BooleanBits(_)))
+            .filter(|result| result.scalar_type.is_boolean())
             .ok_or_else(|| {
                 self.foreign(
                     concerns,
@@ -1215,7 +1215,7 @@ impl<'a> Storage<'a> {
         position: (BlockId, usize),
     ) -> Checked<SavedBytePredicate> {
         let used = self.byte_use_point(position)?;
-        let mut saved: Option<(OperationId, ValueId)> = None;
+        let mut saved: Option<(OperationId, ValueId, ScalarType)> = None;
         let mut retired = false;
         for candidate_block in &self.lowered.blocks {
             for (index, operation) in candidate_block.operations.iter().enumerate() {
@@ -1409,14 +1409,12 @@ impl<'a> Storage<'a> {
                     retired = true;
                     continue;
                 }
-                let result = operation
-                    .result
-                    .scalar_ref()
-                    .ok_or_else(|| self.foreign(concerns, "a byte predicate has no scalar result"))?
-                    .id;
+                let result = operation.result.scalar_ref().ok_or_else(|| {
+                    self.foreign(concerns, "a byte predicate has no scalar result")
+                })?;
                 // Of two current evaluations, keep the later one: the
                 // program branches on the one closest to its use.
-                let later = if let Some((earlier, _)) = saved {
+                let later = if let Some((earlier, _, _)) = saved {
                     self.graph.dominates(
                         ProgramPoint::AfterOperation(earlier),
                         ProgramPoint::AfterOperation(operation.id),
@@ -1425,15 +1423,14 @@ impl<'a> Storage<'a> {
                     true
                 };
                 if later {
-                    saved = Some((operation.id, result));
+                    saved = Some((operation.id, result.id, result.scalar_type));
                 }
             }
         }
         Ok(match saved {
-            Some((_, result)) => SavedBytePredicate::Current(ScalarTerm::value(
-                result,
-                ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
-            )),
+            Some((_, result, scalar_type)) => {
+                SavedBytePredicate::Current(ScalarTerm::value(result, scalar_type))
+            }
             None if retired => SavedBytePredicate::Retired,
             None => SavedBytePredicate::Absent,
         })

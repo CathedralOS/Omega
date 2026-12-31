@@ -157,7 +157,7 @@ pub(super) fn successor_with_known_condition(
                         SelectedValueTransport::Unused
                     } else if let Some((cond_val, bool_val)) = known_condition
                         && semantic.argument == cond_val
-                        && matches!(semantic.scalar_type,semantic_vocabulary::ScalarType::BooleanBits(_))
+                        && semantic.scalar_type.is_boolean()
                         && builder.resolve(semantic.argument).is_none()
                     {
                         let (_, parameter, _, parameter_type) = builder

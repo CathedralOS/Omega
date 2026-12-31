@@ -813,8 +813,25 @@ machine finish_expression_type_with_narrowing(
                                         _ -> |typed_syntax_side_table|::REF_ACCESS_SHARED
                                     };
                                     let value_index: u64 = expression.value.arena_index as u64;
-                                    let policy_value_cast: bool8 = kind == |typed_syntax_side_table|::TY_KIND_POLICY_INTEGER && expression.form.tag == |semantics|::CAST_FORM_VALUE
-                                        && value_index > 0u64 && value_index <= tables.expressions.nodes.length && match |exprs|::expr_nodes_get(
+                                    let destination_kind: u8 = |typed_syntax_side_table|::type_kind(@typed.pool, destination_type);
+                                    let value_cast: bool8 = expression.form.tag == |semantics|::CAST_FORM_VALUE;
+                                    let concrete_cast_endpoints: bool8 = source_type != |typed_syntax_side_table|::TYPE_NEVER && kind != |typed_syntax_side_table|::TY_KIND_GENERIC_PARAM
+                                        && destination_kind != |typed_syntax_side_table|::TY_KIND_GENERIC_PARAM;
+                                    let source_is_boolean: bool8 = |queries|::boolean_carrier(resolved, @typed.pool, source_type);
+                                    let destination_is_boolean: bool8 = |queries|::boolean_carrier(resolved, @typed.pool, destination_type);
+                                    let source_is_unsized_bool: bool8 = kind == |typed_syntax_side_table|::TY_KIND_BOOL && |typed_syntax_side_table|::boolean_width(
+                                        @typed.pool,
+                                        source_type
+                                    ) == 0u64;
+                                    let invalid_boolean_cast: bool8 = value_cast && concrete_cast_endpoints && ((destination_is_boolean && !source_is_boolean)
+                                        || (source_is_unsized_bool && !destination_is_boolean && !|queries|::fresh_truth(
+                                        tables,
+                                        resolved,
+                                        expression.value,
+                                        typed
+                                    )));
+                                    let policy_value_cast: bool8 = kind == |typed_syntax_side_table|::TY_KIND_POLICY_INTEGER && value_cast && value_index > 0u64
+                                        && value_index <= tables.expressions.nodes.length && match |exprs|::expr_nodes_get(
                                             @tables.expressions,
                                             value_index - 1u64
                                         ) {
@@ -823,7 +840,7 @@ machine finish_expression_type_with_narrowing(
                                         _ -> false
                                     };
                                     match {
-                                        source_type == |typed_syntax_side_table|::TYPE_NONE || destination_type == |typed_syntax_side_table|::TYPE_NONE || policy_value_cast || invalid_proof || (recast && !|compatibility|::view_recast_admitted(@typed.pool, expression, source_type, destination_type)) -> {
+                                        source_type == |typed_syntax_side_table|::TYPE_NONE || destination_type == |typed_syntax_side_table|::TYPE_NONE || policy_value_cast || invalid_proof || invalid_boolean_cast || (recast && !|compatibility|::view_recast_admitted(@typed.pool, expression, source_type, destination_type)) -> {
                                             |typed_syntax_side_table|::record_refusal(
                                                 typed,
                                                 |typed_syntax_side_table|::TYPE_REFUSAL_INVALID_CAST,

@@ -336,7 +336,8 @@ pub(crate) fn select_with_descriptors(
     slab.visit_closed_types(|kind| {
         if valid.is_ok() {
             valid = match kind {
-                ClosedScalarType::BooleanBits(_)
+                ClosedScalarType::UnsizedBoolean
+                | ClosedScalarType::BooleanBits(_)
                 | ClosedScalarType::Callable(_)
                 | ClosedScalarType::IeeeFloat(_) => Ok(()),
                 ClosedScalarType::Integer(integer) => {

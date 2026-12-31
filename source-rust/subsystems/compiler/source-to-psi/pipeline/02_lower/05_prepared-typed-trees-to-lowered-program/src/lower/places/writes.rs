@@ -702,6 +702,13 @@ impl<'a> Lowering<'a> {
                     }
                 },
             },
+            ScalarType::UnsizedBoolean => {
+                return Err(crate::reject(
+                    self.id,
+                    source,
+                    "unsized `bool` has no zero storage representation",
+                ));
+            }
             ScalarType::Callable(_) => {
                 return Err(crate::reject(
                     self.id,

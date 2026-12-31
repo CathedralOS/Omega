@@ -933,14 +933,14 @@ fn propagate_canonical_registers_into(
 fn is_narrow_or_boolean_entry_scalar(scalar_type: ScalarType) -> bool {
     match scalar_type {
         ScalarType::Integer(integer_type) => !matches!(integer_type.bits(), Some(64)),
-        ScalarType::BooleanBits(_) => true,
+        ScalarType::UnsizedBoolean | ScalarType::BooleanBits(_) => true,
         ScalarType::IeeeFloat(_) | ScalarType::Callable(_) => true,
     }
 }
 
 fn is_ranged_selected_scalar(scalar_type: ScalarType) -> bool {
     match scalar_type {
-        ScalarType::BooleanBits(_) => true,
+        ScalarType::UnsizedBoolean | ScalarType::BooleanBits(_) => true,
         ScalarType::Integer(integer_type) => integer_type.bits().is_some_and(|bits| bits <= 64),
         ScalarType::IeeeFloat(_) | ScalarType::Callable(_) => false,
     }

@@ -431,6 +431,9 @@ fn initialize_record(
             format!("private entry RAM stored scalar is not closed: {reason:?}")
         })?;
         match logical {
+            ClosedScalarType::UnsizedBoolean => {
+                return Err("private entry RAM cannot store unsized bool".into());
+            }
             ClosedScalarType::BooleanBits(carrier) => {
                 if bytes.is_empty()
                     || bytes.len() != usize::from(carrier.bytes())
@@ -451,6 +454,9 @@ fn initialize_record(
             ClosedScalarType::IeeeFloat(_) | ClosedScalarType::Callable(_) => {}
         }
         let value = match stored {
+            ClosedScalarType::UnsizedBoolean => {
+                return Err("private entry RAM cannot store unsized bool".into());
+            }
             ClosedScalarType::BooleanBits(stored_carrier) => {
                 let ClosedScalarType::BooleanBits(_) = logical else {
                     return Err("private entry RAM codec changes scalar class".into());

@@ -230,8 +230,7 @@ impl<'a> Lowering<'a> {
                 declared_erased.id == field && declared_erased.value_parameter.is_some()
             }) && matches!(
                 term.scalar_type(),
-                ScalarType::Integer(_)
-                    | ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE)
+                ScalarType::Integer(_) | ScalarType::UnsizedBoolean | ScalarType::BooleanBits(_)
             ) {
                 value_index_terms.push((field, term.clone()));
             }

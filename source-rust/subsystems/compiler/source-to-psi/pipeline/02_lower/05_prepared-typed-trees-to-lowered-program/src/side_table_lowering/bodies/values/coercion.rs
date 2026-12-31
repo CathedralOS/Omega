@@ -504,7 +504,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     Some(super::super::access::Issuance::Only(_))
                 )
             }),
-            ValueType::Scalar(ScalarType::Callable(_), _) => false,
+            ValueType::Scalar(ScalarType::UnsizedBoolean | ScalarType::Callable(_), _) => false,
             ValueType::Record(record_id, _, _) => {
                 self.record_has_zero_representation(record_id, depth)
             }

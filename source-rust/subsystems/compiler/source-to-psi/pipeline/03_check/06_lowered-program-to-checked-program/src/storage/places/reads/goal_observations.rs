@@ -462,7 +462,8 @@ impl Held<'_, '_> {
                                         (ScalarTerm::value(written_id, written_type), read_term)
                                     })
                                 }
-                                ScalarType::BooleanBits(_)
+                                ScalarType::UnsizedBoolean
+                                | ScalarType::BooleanBits(_)
                                 | ScalarType::IeeeFloat(_)
                                 | ScalarType::Callable(_) => None,
                             }
@@ -478,7 +479,8 @@ impl Held<'_, '_> {
                                         (written_term, ScalarTerm::value(read_id, read_type))
                                     })
                                 }
-                                ScalarType::BooleanBits(_)
+                                ScalarType::UnsizedBoolean
+                                | ScalarType::BooleanBits(_)
                                 | ScalarType::IeeeFloat(_)
                                 | ScalarType::Callable(_) => None,
                             }

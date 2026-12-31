@@ -815,6 +815,14 @@ machine encode_portable_scalar_type_wire(
     scalar_type: |decl_places|::ScalarTypeWire
 ) -> bool8 {
     let outcome: bool8 = match {
+        scalar_type.tag == |decl_places|::SCALAR_UNSIZED_BOOLEAN ->
+            match |decl_places|::is_unsized_boolean(scalar_type) {
+                false -> false,
+                true -> {
+                    |digest|::dde_byte(enc, 5u8);
+                    true
+                }
+            },
         scalar_type.tag == |decl_places|::SCALAR_BOOLEAN_BITS ->
             match {
                 scalar_type.width_bits == 0u16 || scalar_type.width_bits > 4096u16 -> false,

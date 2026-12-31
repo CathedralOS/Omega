@@ -37,7 +37,7 @@ public machine view_stride(
 ) -> u64 {
     let outcome: u64 = match {
         |scalar|::is_float(scalar) -> (scalar.width / 8u16) as u64,
-        !|scalar|::fixed_integer(scalar) && !|scalar|::is_boolean(scalar) -> 0,
+        !|scalar|::fixed_integer(scalar) && !|scalar|::is_sized_boolean(scalar) -> 0,
         scalar.width <= 8 -> 1,
         scalar.width <= 16 -> 2,
         scalar.width <= 32 -> 4,

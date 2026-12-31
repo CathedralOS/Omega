@@ -4104,11 +4104,15 @@ pub(crate) fn decide_case_goal(
     activity: &mut ProofSearchActivity,
 ) -> Checked<bool> {
     for name in &goal.names {
+        let scalar_type = tables
+            .values
+            .get(*name)
+            .map(|row| row.scalar_type)
+            .unwrap_or(ScalarType::BooleanBits(
+                semantic_vocabulary::BooleanWidth::BYTE,
+            ));
         let statement = Proposition::Equal(
-            ScalarTerm::value(
-                *name,
-                ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
-            ),
+            ScalarTerm::value(*name, scalar_type),
             ScalarTerm::Boolean(true),
         );
         let mut decision = DecisionContext {

@@ -210,7 +210,10 @@ pub(crate) fn validates_scalar_result_equation(
     let integer_type_of = |value: ValueId| -> Option<IntegerType> {
         match scalar_type_of(value)? {
             ScalarType::Integer(integer) => Some(integer),
-            ScalarType::BooleanBits(_) | ScalarType::IeeeFloat(_) | ScalarType::Callable(_) => None,
+            ScalarType::UnsizedBoolean
+            | ScalarType::BooleanBits(_)
+            | ScalarType::IeeeFloat(_)
+            | ScalarType::Callable(_) => None,
         }
     };
     let Some(result) = operation.result.scalar() else {
@@ -219,29 +222,26 @@ pub(crate) fn validates_scalar_result_equation(
     let result_type = result.scalar_type;
     let is_valid = match &operation.kind {
         OperationKind::IntegerConstant { .. } => matches!(result_type, ScalarType::Integer(_)),
-        OperationKind::BooleanConstant { .. } => matches!(result_type, ScalarType::BooleanBits(_)),
+        OperationKind::BooleanConstant { .. } => result_type.is_boolean(),
         OperationKind::IeeeFloatConstant { value } => {
             matches!(result_type, ScalarType::IeeeFloat(_))
                 && result_type == ScalarType::IeeeFloat(value.format())
         }
         OperationKind::BooleanNot { operand } => {
-            matches!(result_type, ScalarType::BooleanBits(_))
-                && matches!(scalar_type_of(*operand), Some(ScalarType::BooleanBits(_)))
+            result_type.is_boolean() && scalar_type_of(*operand).is_some_and(ScalarType::is_boolean)
         }
         OperationKind::BooleanEqual { left, right } => {
-            matches!(result_type, ScalarType::BooleanBits(_))
+            result_type.is_boolean()
                 && matches!(
                     (scalar_type_of(*left), scalar_type_of(*right)),
-                    (
-                        Some(ScalarType::BooleanBits(left_bits)),
-                        Some(ScalarType::BooleanBits(right_bits))
-                    ) if left_bits == right_bits
+                    (Some(left_type), Some(right_type))
+                        if left_type.is_boolean() && left_type == right_type
                 )
         }
         OperationKind::IntegerEqual { left, right }
         | OperationKind::IntegerLessThan { left, right }
         | OperationKind::IntegerLessOrEqual { left, right } => {
-            matches!(result_type, ScalarType::BooleanBits(_))
+            result_type.is_boolean()
                 && matches!(
                     (integer_type_of(*left), integer_type_of(*right)),
                     (Some(left_int), Some(right_int))
@@ -736,8 +736,13 @@ fn without_reflexive_premises(mut proposition: Proposition) -> Proposition {
     {
         let reflexive = |part: &Proposition| {
             matches!(part, Proposition::Equal(left, right)
-                if left == right
-                    && matches!(left.scalar_type(), ScalarType::Integer(_) | ScalarType::BooleanBits(_)))
+            if left == right
+                && matches!(
+                    left.scalar_type(),
+                    ScalarType::Integer(_)
+                        | ScalarType::UnsizedBoolean
+                        | ScalarType::BooleanBits(_)
+                ))
         };
         let holds = match premise.as_ref() {
             Proposition::Conjunction(parts) => parts.iter().all(reflexive),

@@ -11,17 +11,6 @@ use syntax_trees::types::{
 };
 use tokens::{KeywordKind, PunctuationKind};
 
-fn reject_plain_boolean(name: &Identifier, input: Input<'_, '_>) -> Result<(), crate::ParseError> {
-    if name.as_str(&input) == "bool" {
-        return Err(crate::ParseError::with_kind(
-            crate::ParseRefusalKind::RetiredSyntax,
-            "Plain `bool` is not supported. Use `bool8` for byte-sized storage or `bool1` for a single bit in a packed layout.",
-            name.source_span(),
-        ));
-    }
-    Ok(())
-}
-
 pub(crate) const INLINE_CALLABLE_TYPE_ERROR: &str =
     "declare the callable signature with `data Name = machine(...);` and use its alias here";
 
@@ -72,9 +61,9 @@ pub(crate) enum TypePosition {
     WithoutDomainSuffix,
 }
 
-/// Zero-allocation fast path for plain single-identifier types (`u64`, `bool8`, `MyType`)
+/// Zero-allocation fast path for plain single-identifier types (`u64`, `bool`, `bool8`, `MyType`)
 /// with no `@`, `[`, `(`, `|`, `::`, `<`, or `in` suffix. Preserves exact depth and
-/// retired-syntax (`bool`, `dyn`, `T[...]`) checks while skipping `TypeParser` checkout.
+/// retired-syntax (`dyn`, `T[...]`) checks while skipping `TypeParser` checkout.
 #[inline]
 fn try_parse_simple_named_type<'tokens, 'source>(
     syntax_trees: &mut SyntaxTrees,
@@ -102,7 +91,7 @@ fn try_parse_simple_named_type<'tokens, 'source>(
     }
     let source_span = input.current_source_span();
     let bytes = input.first_spelling_bytes().unwrap_or_default();
-    if (bytes.len() == 4 && bytes == b"bool") || (bytes.len() == 3 && bytes == b"dyn") {
+    if bytes.len() == 3 && bytes == b"dyn" {
         return None;
     }
     if position != TypePosition::WithoutDomainSuffix
@@ -697,7 +686,6 @@ fn parse_reference<'tokens, 'source>(
                         argument_start: pending_arguments.len(),
                     };
                 } else {
-                    reject_plain_boolean(&base_name, input)?;
                     let type_reference = syntax_trees.type_references.insert_named(base_name);
                     if rest_code == Some(LEFT_BRACKET) {
                         return Err(rest.error_here(
@@ -740,7 +728,6 @@ fn parse_reference<'tokens, 'source>(
                         argument_start: pending_arguments.len(),
                     };
                 } else {
-                    reject_plain_boolean(&base_name, input)?;
                     let type_reference = syntax_trees.type_references.insert_named(base_name);
                     let (next_step, rest) = finish_named_type(type_reference, input, position)?;
                     input = rest;
@@ -883,7 +870,6 @@ fn parse_reference<'tokens, 'source>(
                         Some(PunctuationKind::Comma | PunctuationKind::Greater)
                             if !input.at_punctuation(PunctuationKind::Pipe) =>
                         {
-                            reject_plain_boolean(&first, input)?;
                             if first.as_str(&after_first) == "dyn" {
                                 return Err(input.error_here(
                                     "`dyn` types are retired; use machine values and `some` packages",

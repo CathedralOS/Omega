@@ -1184,8 +1184,7 @@ impl<'a> Storage<'a> {
         let concerns = Construct::Operation(operation.id);
         let operands = self.byte_observation_operands(operation)?;
         if !operation.result.scalar_ref().is_some_and(|result| {
-            result.scalar_type == ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE)
-                && result.qualifications == Default::default()
+            result.scalar_type.is_boolean() && result.qualifications == Default::default()
         }) {
             return Err(self.foreign(concerns, "a byte observation must produce a plain bool"));
         }

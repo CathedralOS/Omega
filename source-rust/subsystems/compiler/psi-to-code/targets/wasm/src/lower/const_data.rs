@@ -1606,7 +1606,8 @@ fn encode_scalar_constant(
             ConstantScalar::Boolean { .. }
             | ConstantScalar::Integer { .. }
             | ConstantScalar::IeeeFloat { .. },
-            ScalarType::BooleanBits(_)
+            ScalarType::UnsizedBoolean
+            | ScalarType::BooleanBits(_)
             | ScalarType::Integer(_)
             | ScalarType::IeeeFloat(_)
             | ScalarType::Callable(_),

@@ -27,7 +27,9 @@ impl Prover<'_> {
             }
             let value_type = self.values.scalar_type(id)?;
             match value_type {
-                ScalarType::BooleanBits(_) => Some(ScalarTerm::Boolean(upper)),
+                ScalarType::UnsizedBoolean | ScalarType::BooleanBits(_) => {
+                    Some(ScalarTerm::Boolean(upper))
+                }
                 ScalarType::Integer(integer) if integer.bits().is_some() => {
                     let direction = if upper {
                         Direction::Upper

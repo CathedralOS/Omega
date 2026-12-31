@@ -810,15 +810,18 @@ impl DominatorTrailState {
             }
             ScalarTermView::BooleanEqual(left, right) => {
                 for (target, known) in [(left, right), (right, left)] {
-                    let Some(ScalarTermView::Value(target, ScalarType::BooleanBits(_))) =
-                        arena.scalar_view(target)
+                    let Some(ScalarTermView::Value(
+                        target,
+                        ScalarType::UnsizedBoolean | ScalarType::BooleanBits(_),
+                    )) = arena.scalar_view(target)
                     else {
                         continue;
                     };
                     let known = match arena.scalar_view(known) {
-                        Some(ScalarTermView::Value(id, ScalarType::BooleanBits(_))) => {
-                            self.get_bool_value(id).map(|pair| pair.0)
-                        }
+                        Some(ScalarTermView::Value(
+                            id,
+                            ScalarType::UnsizedBoolean | ScalarType::BooleanBits(_),
+                        )) => self.get_bool_value(id).map(|pair| pair.0),
                         Some(ScalarTermView::Boolean(value)) => Some(value),
                         _ => None,
                     };
@@ -837,8 +840,10 @@ impl DominatorTrailState {
                 }
             }
             ScalarTermView::BooleanNot(inner) => {
-                if let Some(ScalarTermView::Value(inner_id, ScalarType::BooleanBits(_))) =
-                    arena.scalar_view(inner)
+                if let Some(ScalarTermView::Value(
+                    inner_id,
+                    ScalarType::UnsizedBoolean | ScalarType::BooleanBits(_),
+                )) = arena.scalar_view(inner)
                 {
                     let guard_index = length(self.guard_edges.len());
                     self.guard_edges.push(GuardEdge {
@@ -866,7 +871,8 @@ impl DominatorTrailState {
         if subject != result {
             return None;
         }
-        let ScalarTermView::Value(other, ScalarType::BooleanBits(_)) = arena.scalar_view(rhs)?
+        let ScalarTermView::Value(other, ScalarType::UnsizedBoolean | ScalarType::BooleanBits(_)) =
+            arena.scalar_view(rhs)?
         else {
             return None;
         };
@@ -879,7 +885,8 @@ impl DominatorTrailState {
         let FactView::Equal(subject, rhs) = arena.view(part)? else {
             return None;
         };
-        let ScalarTermView::Value(id, ScalarType::BooleanBits(_)) = arena.scalar_view(subject)?
+        let ScalarTermView::Value(id, ScalarType::UnsizedBoolean | ScalarType::BooleanBits(_)) =
+            arena.scalar_view(subject)?
         else {
             return None;
         };
@@ -1043,8 +1050,10 @@ impl DominatorTrailState {
         }
         let view = arena.view(id)?;
         if let FactView::Equal(left, right) = view
-            && let ScalarTermView::Value(value, ScalarType::BooleanBits(_)) =
-                arena.scalar_view(left)?
+            && let ScalarTermView::Value(
+                value,
+                ScalarType::UnsizedBoolean | ScalarType::BooleanBits(_),
+            ) = arena.scalar_view(left)?
             && let ScalarTermView::Boolean(expected) = arena.scalar_view(right)?
         {
             let (truth, source) = self.get_bool_value(value)?;
@@ -1185,14 +1194,20 @@ impl DominatorTrailState {
                 && let Some(FactView::Equal(eq_left, eq_right)) = arena.view(premise_id)
             {
                 let bool_obs = if let (
-                    Some(ScalarTermView::Value(id, ScalarType::BooleanBits(_))),
+                    Some(ScalarTermView::Value(
+                        id,
+                        ScalarType::UnsizedBoolean | ScalarType::BooleanBits(_),
+                    )),
                     Some(ScalarTermView::Boolean(val)),
                 ) = (arena.scalar_view(eq_left), arena.scalar_view(eq_right))
                 {
                     Some((id, !val))
                 } else if let (
                     Some(ScalarTermView::Boolean(val)),
-                    Some(ScalarTermView::Value(id, ScalarType::BooleanBits(_))),
+                    Some(ScalarTermView::Value(
+                        id,
+                        ScalarType::UnsizedBoolean | ScalarType::BooleanBits(_),
+                    )),
                 ) = (arena.scalar_view(eq_left), arena.scalar_view(eq_right))
                 {
                     Some((id, !val))
@@ -1280,7 +1295,7 @@ impl DominatorTrailState {
                 let bool_assign = if let (
                     ScalarTerm::Value {
                         id: bool_id,
-                        scalar_type: ScalarType::BooleanBits(_),
+                        scalar_type: ScalarType::UnsizedBoolean | ScalarType::BooleanBits(_),
                     },
                     ScalarTerm::Boolean(truth),
                 ) = (&first, &second)
@@ -1290,7 +1305,7 @@ impl DominatorTrailState {
                     ScalarTerm::Boolean(truth),
                     ScalarTerm::Value {
                         id: bool_id,
-                        scalar_type: ScalarType::BooleanBits(_),
+                        scalar_type: ScalarType::UnsizedBoolean | ScalarType::BooleanBits(_),
                     },
                 ) = (&first, &second)
                 {
@@ -1312,8 +1327,10 @@ impl DominatorTrailState {
             return;
         }
         // Track boolean definitions `b == (x < y)` / `b == (x <= y)` / `b == (x == y)` / `b == !c`.
-        if let Some(ScalarTermView::Value(result_id, ScalarType::BooleanBits(_))) =
-            arena.scalar_view(left)
+        if let Some(ScalarTermView::Value(
+            result_id,
+            ScalarType::UnsizedBoolean | ScalarType::BooleanBits(_),
+        )) = arena.scalar_view(left)
             && matches!(
                 arena.scalar_view(right),
                 Some(
@@ -1332,8 +1349,10 @@ impl DominatorTrailState {
                 if let Some(ScalarTermView::BooleanEqual(first, second)) = arena.scalar_view(right)
                 {
                     for operand in [first, second] {
-                        if let Some(ScalarTermView::Value(id, ScalarType::BooleanBits(_))) =
-                            arena.scalar_view(operand)
+                        if let Some(ScalarTermView::Value(
+                            id,
+                            ScalarType::UnsizedBoolean | ScalarType::BooleanBits(_),
+                        )) = arena.scalar_view(operand)
                         {
                             self.watch_bool(id, BoolRule::Operand(result_id, right), source);
                         }
@@ -2030,7 +2049,7 @@ impl<'a, Resolve: Fn(u32) -> &'a Proposition + Copy> Generator<'_, Resolve> {
                     Evidence::Boolean(source) => {
                         let Proposition::Equal(
                             subject @ ScalarTerm::Value {
-                                scalar_type: ScalarType::BooleanBits(_),
+                                scalar_type: ScalarType::UnsizedBoolean | ScalarType::BooleanBits(_),
                                 ..
                             },
                             ScalarTerm::Boolean(truth),
@@ -2174,7 +2193,7 @@ impl<'a, Resolve: Fn(u32) -> &'a Proposition + Copy> Generator<'_, Resolve> {
             }
             if let Proposition::Equal(
                 outer @ ScalarTerm::Value {
-                    scalar_type: ScalarType::BooleanBits(_),
+                    scalar_type: ScalarType::UnsizedBoolean | ScalarType::BooleanBits(_),
                     ..
                 },
                 ScalarTerm::BooleanEqual { left, right },
@@ -2203,7 +2222,7 @@ impl<'a, Resolve: Fn(u32) -> &'a Proposition + Copy> Generator<'_, Resolve> {
             }
             let Proposition::Equal(
                 outer @ ScalarTerm::Value {
-                    scalar_type: ScalarType::BooleanBits(_),
+                    scalar_type: ScalarType::UnsizedBoolean | ScalarType::BooleanBits(_),
                     ..
                 },
                 ScalarTerm::BooleanNot { operand },
@@ -2345,7 +2364,7 @@ impl<'a, Resolve: Fn(u32) -> &'a Proposition + Copy> Generator<'_, Resolve> {
     fn refute_equality(&mut self, edge: GuardEdge) -> Option<()> {
         let Proposition::Equal(
             flag @ ScalarTerm::Value {
-                scalar_type: ScalarType::BooleanBits(_),
+                scalar_type: ScalarType::UnsizedBoolean | ScalarType::BooleanBits(_),
                 ..
             },
             ScalarTerm::IntegerEqual { .. },
@@ -2435,7 +2454,7 @@ impl<'a, Resolve: Fn(u32) -> &'a Proposition + Copy> Generator<'_, Resolve> {
         let def_prop = self.state.premise(guard.definition_source, self.resolve)?;
         let Proposition::Equal(
             subject @ ScalarTerm::Value {
-                scalar_type: ScalarType::BooleanBits(_),
+                scalar_type: ScalarType::UnsizedBoolean | ScalarType::BooleanBits(_),
                 ..
             },
             _,
@@ -2586,7 +2605,7 @@ impl<'a, Resolve: Fn(u32) -> &'a Proposition + Copy> Generator<'_, Resolve> {
                 let bool_goal = if let Proposition::Equal(
                     subject @ ScalarTerm::Value {
                         id,
-                        scalar_type: ScalarType::BooleanBits(_),
+                        scalar_type: ScalarType::UnsizedBoolean | ScalarType::BooleanBits(_),
                     },
                     ScalarTerm::Boolean(val),
                 ) = imp_premise.as_ref()
@@ -2596,7 +2615,7 @@ impl<'a, Resolve: Fn(u32) -> &'a Proposition + Copy> Generator<'_, Resolve> {
                     ScalarTerm::Boolean(val),
                     subject @ ScalarTerm::Value {
                         id,
-                        scalar_type: ScalarType::BooleanBits(_),
+                        scalar_type: ScalarType::UnsizedBoolean | ScalarType::BooleanBits(_),
                     },
                 ) = imp_premise.as_ref()
                 {
@@ -2717,7 +2736,7 @@ impl<'a, Resolve: Fn(u32) -> &'a Proposition + Copy> Generator<'_, Resolve> {
             if let (
                 ScalarTerm::Value {
                     id: bool_id,
-                    scalar_type: ScalarType::BooleanBits(_),
+                    scalar_type: ScalarType::UnsizedBoolean | ScalarType::BooleanBits(_),
                 },
                 ScalarTerm::Boolean(truth),
             ) = (left, right)
@@ -2731,7 +2750,7 @@ impl<'a, Resolve: Fn(u32) -> &'a Proposition + Copy> Generator<'_, Resolve> {
                 ScalarTerm::Boolean(truth),
                 ScalarTerm::Value {
                     id: bool_id,
-                    scalar_type: ScalarType::BooleanBits(_),
+                    scalar_type: ScalarType::UnsizedBoolean | ScalarType::BooleanBits(_),
                 },
             ) = (left, right)
                 && let Some((known, source)) = self.state.get_bool_value(*bool_id)

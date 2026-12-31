@@ -447,7 +447,8 @@ impl TerminalExecution<'_> {
                             value: semantic_vocabulary::IntegerValue::Signed(value),
                             ..
                         } => value as u128,
-                        crate::TerminalScalarValue::WideInteger { .. }
+                        crate::TerminalScalarValue::UnsizedBoolean(_)
+                        | crate::TerminalScalarValue::WideInteger { .. }
                         | crate::TerminalScalarValue::IeeeFloat(_)
                         | crate::TerminalScalarValue::Callable { .. }
                         | crate::TerminalScalarValue::HostAddress { .. }

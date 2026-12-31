@@ -358,7 +358,8 @@ fn value_type_is_zero_valid(
                 }
                 semantic_vocabulary::ScalarType::BooleanBits(_)
                 | semantic_vocabulary::ScalarType::IeeeFloat(_) => true,
-                semantic_vocabulary::ScalarType::Callable(_) => false,
+                semantic_vocabulary::ScalarType::UnsizedBoolean
+                | semantic_vocabulary::ScalarType::Callable(_) => false,
             }
         }
         crate::body::ValueType::Record(record_id, qual, _) => {
@@ -420,7 +421,8 @@ fn record_is_zero_valid(
                     }
                     semantic_vocabulary::ScalarType::BooleanBits(_)
                     | semantic_vocabulary::ScalarType::IeeeFloat(_) => true,
-                    semantic_vocabulary::ScalarType::Callable(_) => false,
+                    semantic_vocabulary::ScalarType::UnsizedBoolean
+                    | semantic_vocabulary::ScalarType::Callable(_) => false,
                 }
         }
         crate::body::StorageShape::Sum(cases) => cases.first().is_some_and(|zero_case| {

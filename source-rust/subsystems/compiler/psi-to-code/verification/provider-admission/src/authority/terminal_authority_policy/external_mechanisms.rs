@@ -183,6 +183,9 @@ fn encode_scalar(digest: &mut DomainDigestEncoder, scalar: ClosedScalarType) -> 
                 "direct syscall arguments cannot contain local callable descriptors".to_owned(),
             );
         }
+        ClosedScalarType::UnsizedBoolean => {
+            return Err("direct syscall arguments require an explicit Boolean width".to_owned());
+        }
         ClosedScalarType::BooleanBits(width) => {
             digest.byte(3);
             digest.raw(&width.bits().to_be_bytes());

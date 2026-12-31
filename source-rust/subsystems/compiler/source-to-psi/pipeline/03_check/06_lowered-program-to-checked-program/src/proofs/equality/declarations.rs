@@ -973,11 +973,10 @@ impl<'a, B: crate::Bindings<Error = crate::Unbound> + ?Sized> Declarations<'a, B
         let universe = self
             .arena
             .insert(Term::Sort(Sort::Type(Level::Constant(0))));
-        if carrier
-            == FieldCarrier::Clause(ClauseCarrier::Scalar(ScalarType::BooleanBits(
-                semantic_vocabulary::BooleanWidth::BYTE,
-            )))
-        {
+        if matches!(
+            carrier,
+            FieldCarrier::Clause(ClauseCarrier::Scalar(scalar)) if scalar.is_boolean()
+        ) {
             let two = self.arena.insert(Term::Two);
             return self.declare(key, Declaration::definition(0, universe, two));
         }

@@ -304,7 +304,7 @@ impl ScalarTerm {
             }
             Self::BooleanNot { operand } => {
                 let operand_type = operand.validate_leaf_or_bounded(context, next)?;
-                if !matches!(operand_type, ScalarType::BooleanBits(_)) {
+                if !operand_type.is_boolean() {
                     return Err(PropositionError::BooleanNotTypeMismatch(operand_type));
                 }
                 Ok(ScalarType::BooleanBits(crate::BooleanWidth::BYTE))
@@ -328,9 +328,7 @@ impl ScalarTerm {
             Self::BooleanEqual { left, right } => {
                 let left_type = left.validate_leaf_or_bounded(context, next)?;
                 let right_type = right.validate_leaf_or_bounded(context, next)?;
-                if !matches!(left_type, ScalarType::BooleanBits(_))
-                    || !matches!(right_type, ScalarType::BooleanBits(_))
-                {
+                if !left_type.is_boolean() || !right_type.is_boolean() {
                     return Err(PropositionError::BooleanEqualTypeMismatch {
                         left: left_type,
                         right: right_type,
@@ -629,7 +627,7 @@ impl ScalarTerm {
             | Self::Boolean(_)
             | Self::IeeeFloatLiteral(_) => Ok(()),
             Self::BooleanNot { operand } => {
-                if !matches!(operand.scalar_type(), ScalarType::BooleanBits(_)) {
+                if !operand.scalar_type().is_boolean() {
                     return Err(PropositionError::BooleanNotTypeMismatch(
                         operand.scalar_type(),
                     ));
@@ -653,9 +651,7 @@ impl ScalarTerm {
                 Ok(())
             }
             Self::BooleanEqual { left, right } => {
-                if !matches!(left.scalar_type(), ScalarType::BooleanBits(_))
-                    || !matches!(right.scalar_type(), ScalarType::BooleanBits(_))
-                {
+                if !left.scalar_type().is_boolean() || !right.scalar_type().is_boolean() {
                     return Err(PropositionError::BooleanEqualTypeMismatch {
                         left: left.scalar_type(),
                         right: right.scalar_type(),

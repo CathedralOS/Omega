@@ -647,7 +647,8 @@ impl<'artifact> ScalarApplicationObservations<'artifact> {
             } => u64::try_from(value)
                 .map(Some)
                 .map_err(|_| "array extent is negative or exceeds u64".into()),
-            TerminalScalarValue::BooleanBits(..)
+            TerminalScalarValue::UnsizedBoolean(_)
+            | TerminalScalarValue::BooleanBits(..)
             | TerminalScalarValue::WideInteger { .. }
             | TerminalScalarValue::IeeeFloat(_)
             | TerminalScalarValue::Callable { .. }
@@ -731,7 +732,8 @@ impl<'artifact> ScalarApplicationObservations<'artifact> {
                 value: IntegerValue::Unsigned(value),
                 ..
             } => Ok(BigInt::from_u128(value)),
-            TerminalScalarValue::BooleanBits(_, _)
+            TerminalScalarValue::UnsizedBoolean(_)
+            | TerminalScalarValue::BooleanBits(_, _)
             | TerminalScalarValue::WideInteger { .. }
             | TerminalScalarValue::IeeeFloat(_)
             | TerminalScalarValue::UndeterminedNaN(_)
@@ -857,7 +859,8 @@ fn validate_value(value: &TerminalScalarValue, expected: ScalarType) -> Result<(
                 return Err("scalar observation does not fit its integer carrier".into());
             }
         }
-        TerminalScalarValue::BooleanBits(_, _)
+        TerminalScalarValue::UnsizedBoolean(_)
+        | TerminalScalarValue::BooleanBits(_, _)
         | TerminalScalarValue::IeeeFloat(_)
         | TerminalScalarValue::UndeterminedNaN(_)
         | TerminalScalarValue::HostAddress { .. }

@@ -643,11 +643,14 @@ impl TerminalExecution<'_> {
                 Ok(true)
             }
             CompiledOp::BoolNot { width, dst, src } => {
-                let Some(TerminalScalarValue::BooleanBits(v, _)) = self.values.get_dense(*src)
+                let Some(v) = self
+                    .values
+                    .get_dense(*src)
+                    .and_then(TerminalScalarValue::boolean_value)
                 else {
                     return Err(self.invalid_bool_operand(*src));
                 };
-                let negated = !*v;
+                let negated = !v;
                 self.values.set_dense_bool_fast(*dst, negated, *width)?;
                 Ok(true)
             }
@@ -657,15 +660,21 @@ impl TerminalExecution<'_> {
                 lhs,
                 rhs,
             } => {
-                let Some(TerminalScalarValue::BooleanBits(l, _)) = self.values.get_dense(*lhs)
+                let Some(l) = self
+                    .values
+                    .get_dense(*lhs)
+                    .and_then(TerminalScalarValue::boolean_value)
                 else {
                     return Err(self.invalid_bool_operand(*lhs));
                 };
-                let Some(TerminalScalarValue::BooleanBits(r, _)) = self.values.get_dense(*rhs)
+                let Some(r) = self
+                    .values
+                    .get_dense(*rhs)
+                    .and_then(TerminalScalarValue::boolean_value)
                 else {
                     return Err(self.invalid_bool_operand(*rhs));
                 };
-                let equal = *l == *r;
+                let equal = l == r;
                 self.values.set_dense_bool_fast(*dst, equal, *width)?;
                 Ok(true)
             }

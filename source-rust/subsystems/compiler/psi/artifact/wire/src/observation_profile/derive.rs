@@ -450,6 +450,9 @@ pub(super) fn validate_scalar_type(value_type: ScalarType) -> Result<(), Observa
     match value_type {
         ScalarType::Integer(integer) => require_fixed_integer(integer),
         ScalarType::BooleanBits(_) | ScalarType::IeeeFloat(_) => Ok(()),
+        ScalarType::UnsizedBoolean => Err(ObservationProfileError::InvalidScalarSchema(
+            "unsized Boolean values have no scalar observation schema",
+        )),
         ScalarType::Callable(_) => Err(ObservationProfileError::InvalidScalarSchema(
             "callable values have no scalar observation schema",
         )),

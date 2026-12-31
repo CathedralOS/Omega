@@ -786,6 +786,11 @@ fn primitive_access_carrier(scalar: ClosedScalarType) -> Result<(String, u64), S
         ),
         ClosedScalarType::IeeeFloat(IeeeFloatFormat::Binary32) => ("f32".to_owned(), 32),
         ClosedScalarType::IeeeFloat(IeeeFloatFormat::Binary64) => ("f64".to_owned(), 64),
+        ClosedScalarType::UnsizedBoolean => {
+            return Err(
+                "native placed scalar access requires an explicit Boolean width".to_owned(),
+            );
+        }
         ClosedScalarType::Callable(_) => {
             return Err(
                 "native placed scalar access cannot carry local callable descriptors".to_owned(),

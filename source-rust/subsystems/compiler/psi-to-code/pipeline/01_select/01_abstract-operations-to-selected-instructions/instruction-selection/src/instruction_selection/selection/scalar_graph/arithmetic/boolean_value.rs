@@ -38,10 +38,7 @@ pub(crate) fn emit(
     let result = operation
         .result
         .ok_or(SelectedInstructionError::custody())?;
-    if !matches!(
-        result.scalar_type,
-        semantic_vocabulary::ClosedScalarType::BooleanBits(_)
-    ) {
+    if !result.scalar_type.is_boolean() {
         return Err(SelectedInstructionError::custody());
     }
     use legalized_operations::control_flow::slab::NativeOpKind;
@@ -190,10 +187,7 @@ pub(crate) fn emit(
                 let (_, input, _, carrier) = state
                     .resolve(operand)
                     .ok_or(SelectedInstructionError::custody())?;
-                if !matches!(
-                    carrier,
-                    semantic_vocabulary::ClosedScalarType::BooleanBits(_)
-                ) {
+                if !carrier.is_boolean() {
                     return Err(SelectedInstructionError::custody());
                 }
                 (
@@ -278,10 +272,7 @@ pub(crate) fn emit_branch_comparison(
                 return Err(invalid());
             }
         }
-        if !matches!(
-            scalar_type,
-            semantic_vocabulary::ClosedScalarType::BooleanBits(_)
-        ) {
+        if !scalar_type.is_boolean() {
             return Err(invalid());
         }
         builder.branch_compare_inverted = false;
@@ -307,12 +298,7 @@ pub(crate) fn emit_branch_comparison(
                 return Err(invalid());
             }
         }
-        if actual_type != *operand_type
-            || !matches!(
-                scalar_type,
-                semantic_vocabulary::ClosedScalarType::BooleanBits(_)
-            )
-        {
+        if actual_type != *operand_type || !scalar_type.is_boolean() {
             return Err(invalid());
         }
         let (kind, key) = if folded.immediate == 0 {
@@ -346,13 +332,7 @@ pub(crate) fn emit_branch_comparison(
     builder.branch_compare_inverted = false;
     let (_, left_register, _, left_type) = builder.resolve(*left).ok_or_else(invalid)?;
     let (_, right_register, _, right_type) = builder.resolve(*right).ok_or_else(invalid)?;
-    if left_type != *operand_type
-        || right_type != left_type
-        || !matches!(
-            scalar_type,
-            semantic_vocabulary::ClosedScalarType::BooleanBits(_)
-        )
-    {
+    if left_type != *operand_type || right_type != left_type || !scalar_type.is_boolean() {
         return Err(invalid());
     }
     let operands = if matches!(
@@ -406,7 +386,8 @@ pub(super) fn comparison_signedness(
     predicate: LegalizedScalarComparison,
 ) -> Option<bool> {
     match operand {
-        semantic_vocabulary::ClosedScalarType::BooleanBits(_)
+        semantic_vocabulary::ClosedScalarType::UnsizedBoolean
+        | semantic_vocabulary::ClosedScalarType::BooleanBits(_)
             if predicate == LegalizedScalarComparison::Equal =>
         {
             Some(false)
@@ -416,7 +397,8 @@ pub(super) fn comparison_signedness(
         {
             Some(integer.sign() == IntegerSign::Signed)
         }
-        semantic_vocabulary::ClosedScalarType::BooleanBits(_)
+        semantic_vocabulary::ClosedScalarType::UnsizedBoolean
+        | semantic_vocabulary::ClosedScalarType::BooleanBits(_)
         | semantic_vocabulary::ClosedScalarType::Integer(_)
         | semantic_vocabulary::ClosedScalarType::IeeeFloat(_)
         | semantic_vocabulary::ClosedScalarType::Callable(_) => None,
@@ -454,13 +436,12 @@ fn mixed_integer(
     else {
         return Err(SelectedInstructionError::custody());
     };
-    let semantic_vocabulary::ClosedScalarType::BooleanBits(comparison_width) = result.scalar_type
-    else {
+    if !result.scalar_type.is_boolean() {
         return Err(SelectedInstructionError::custody());
-    };
+    }
     let mut sequence = super::super::ValueSequence {
         state,
-        comparison_width,
+        comparison_type: result.scalar_type,
         value: result.value,
         site: result.definition_site,
         provenance: operation_provenance(operation, [left, right, result.value]),

@@ -953,7 +953,7 @@ fn scalar_type_bytes(scalar: ScalarType) -> Option<u32> {
             semantic_vocabulary::IeeeFloatFormat::Binary32 => Some(4),
             semantic_vocabulary::IeeeFloatFormat::Binary64 => Some(8),
         },
-        ScalarType::Callable(_) => None,
+        ScalarType::UnsizedBoolean | ScalarType::Callable(_) => None,
     }
 }
 

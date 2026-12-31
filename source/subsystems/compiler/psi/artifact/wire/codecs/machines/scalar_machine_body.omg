@@ -503,6 +503,11 @@ public data ScalarValue [copy] {
     scalar_type: ScalarType;
 }
 
+public machine unsized_boolean_type(
+) -> ScalarType {
+    ScalarType { tag: |places|::SCALAR_UNSIZED_BOOLEAN, .. }
+}
+
 public machine boolean_storage_type(
     width: u64
 ) -> ScalarType {
@@ -567,10 +572,22 @@ public machine callable_type(
     }
 }
 
-public machine is_boolean(
+public machine is_unsized_boolean(
+    value: ScalarType
+) -> bool8 {
+    value.tag == |places|::SCALAR_UNSIZED_BOOLEAN && value.width == 0u16
+}
+
+public machine is_sized_boolean(
     value: ScalarType
 ) -> bool8 {
     value.tag == |places|::SCALAR_BOOLEAN_BITS && value.width > 0 && value.width <= 4096
+}
+
+public machine is_boolean(
+    value: ScalarType
+) -> bool8 {
+    is_unsized_boolean(value) || is_sized_boolean(value)
 }
 
 public machine fixed_integer(

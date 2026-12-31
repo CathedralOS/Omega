@@ -196,6 +196,10 @@ where
 
     fn encode_scalar_type(&mut self, scalar_type: ScalarType) -> bool {
         match scalar_type {
+            ScalarType::UnsizedBoolean => {
+                self.byte(5);
+                true
+            }
             ScalarType::BooleanBits(width) => {
                 self.byte(4);
                 self.hash_leaf(&width);

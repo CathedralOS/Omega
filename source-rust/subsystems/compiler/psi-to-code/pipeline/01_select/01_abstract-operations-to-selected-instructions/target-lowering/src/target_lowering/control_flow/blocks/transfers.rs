@@ -167,7 +167,10 @@ pub(crate) fn enter(block: &optimization_unit::OptimizationBlock, live: &mut Liv
                     },
                 );
             }
-            ScalarType::Callable(_) | ScalarType::BooleanBits(_) | ScalarType::IeeeFloat(_) => {
+            ScalarType::Callable(_)
+            | ScalarType::UnsizedBoolean
+            | ScalarType::BooleanBits(_)
+            | ScalarType::IeeeFloat(_) => {
                 live.scalar_block_parameters.insert(
                     parameter.value,
                     TargetScalarBlockValue {

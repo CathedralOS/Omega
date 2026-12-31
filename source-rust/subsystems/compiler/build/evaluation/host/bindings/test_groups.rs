@@ -56,7 +56,8 @@ impl RegisteredTestGroup {
             .read()
             .map_err(|error| error.reason.to_string())?
         {
-            TerminalScalarValue::BooleanBits(value, _) => Ok(value),
+            TerminalScalarValue::UnsizedBoolean(value)
+            | TerminalScalarValue::BooleanBits(value, _) => Ok(value),
             TerminalScalarValue::Integer { .. }
             | TerminalScalarValue::WideInteger { .. }
             | TerminalScalarValue::IeeeFloat(_)
@@ -372,7 +373,8 @@ impl TerminalBuildBindingAdapter {
                 value: IntegerValue::Unsigned(value),
                 ..
             } => u64::try_from(*value).map_err(|_| refuse("test engine selector is too large")),
-            TerminalScalarValue::BooleanBits(_, _)
+            TerminalScalarValue::UnsizedBoolean(_)
+            | TerminalScalarValue::BooleanBits(_, _)
             | TerminalScalarValue::Integer { .. }
             | TerminalScalarValue::WideInteger { .. }
             | TerminalScalarValue::IeeeFloat(_)

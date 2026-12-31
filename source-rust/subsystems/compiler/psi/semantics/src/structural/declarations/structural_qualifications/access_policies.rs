@@ -433,7 +433,7 @@ fn scalar_type_atom(carrier: ScalarType) -> Option<schema_reflection::BuiltinTyp
     use schema_reflection::BuiltinTypeAtom;
     use semantic_vocabulary::{IeeeFloatFormat, IntegerSign, IntegerWidth};
     match carrier {
-        ScalarType::BooleanBits(_) => Some(BuiltinTypeAtom::Bool),
+        ScalarType::UnsizedBoolean | ScalarType::BooleanBits(_) => Some(BuiltinTypeAtom::Bool),
         ScalarType::Integer(integer) => {
             if integer.is_address() {
                 return (integer.sign() == IntegerSign::Unsigned)

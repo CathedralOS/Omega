@@ -33,7 +33,7 @@ impl Denotation {
         &mut self,
         scalar_type: ScalarType,
     ) -> Result<TermHandle, BoundedDenotationError> {
-        if matches!(scalar_type, ScalarType::BooleanBits(_)) {
+        if scalar_type.is_boolean() {
             return Ok(self.two);
         }
         if let ScalarType::IeeeFloat(format) = scalar_type {

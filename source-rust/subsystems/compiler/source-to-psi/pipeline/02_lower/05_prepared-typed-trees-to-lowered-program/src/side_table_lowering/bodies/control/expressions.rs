@@ -557,9 +557,10 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             source,
                         );
                         if is_comparison
-                            && let Some(ValueType::Scalar(ScalarType::BooleanBits(width), _)) =
-                                result_type
-                            && width != semantic_vocabulary::BooleanWidth::BYTE
+                            && let Some(ValueType::Scalar(scalar, _)) = result_type
+                            && scalar.is_boolean()
+                            && scalar
+                                != ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE)
                         {
                             return Ok(Expression::new(
                                 ExpressionKind::Strict {
@@ -2831,7 +2832,8 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 )?;
                 // An expanded domain can end in a stored value or a call. Keep
                 // that carrier intact and materialize the membership's own truth.
-                if let Some(ValueType::Scalar(ScalarType::BooleanBits(_), _)) = result_type
+                if let Some(ValueType::Scalar(scalar, _)) = result_type
+                    && scalar.is_boolean()
                     && predicate.result != result_type
                 {
                     // The case test itself produces fresh truth. Select its

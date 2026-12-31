@@ -24,6 +24,7 @@ impl WaveBodySlab {
     ) -> CompactScalarType {
         // Low 16 bits hold the concrete width. Callable identities have 29 payload bits.
         CompactScalarType(match scalar {
+            ScalarType::UnsizedBoolean => 8 << 16,
             ScalarType::BooleanBits(width) => width.bits().into(),
             ScalarType::IeeeFloat(IeeeFloatFormat::Binary32) => 1 << 16,
             ScalarType::IeeeFloat(IeeeFloatFormat::Binary64) => 2 << 16,
@@ -68,6 +69,7 @@ impl CompactScalarType {
             3 | 4 => ScalarType::Integer(IntegerType::unbounded(sign)),
             5 => ScalarType::Integer(IntegerType::address(bits).expect("address width")),
             6 | 7 => ScalarType::Integer(IntegerType::new(sign, bits).expect("fixed width")),
+            8 => ScalarType::UnsizedBoolean,
             tag => panic!("invalid scalar tag {tag}"),
         }
     }

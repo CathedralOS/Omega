@@ -542,7 +542,7 @@ impl<'a> Storage<'a> {
                             semantic_vocabulary::IeeeFloatValue::Binary64(0)
                         }
                     }),
-                    ScalarType::Callable(_) => return Ok(None),
+                    ScalarType::UnsizedBoolean | ScalarType::Callable(_) => return Ok(None),
                 };
                 Some((term, scalar_type))
             }

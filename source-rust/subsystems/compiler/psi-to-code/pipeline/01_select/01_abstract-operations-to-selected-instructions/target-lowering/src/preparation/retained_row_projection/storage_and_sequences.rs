@@ -468,8 +468,8 @@ fn retained_element_view_reads_use_the_exact_descriptor_index_and_leaf() {
                     ScalarType::IeeeFloat(format) => {
                         read!(TargetScalarExpression::IeeeFloatElementViewRead, format)
                     }
-                    ScalarType::Callable(_) => {
-                        unreachable!("the test inputs contain only numbers and booleans")
+                    ScalarType::UnsizedBoolean | ScalarType::Callable(_) => {
+                        unreachable!("the test inputs contain only sized numbers and booleans")
                     }
                 };
                 TargetUnitOperation::ScalarDefinition {

@@ -311,7 +311,7 @@ pub fn to_kebab_ident(raw: &str, fallback: &str) -> String {
 
 pub fn scalar_to_wit_type(scalar: ScalarType, is_memory64: bool) -> WitType {
     match scalar {
-        ScalarType::BooleanBits(_) => WitType::Bool,
+        ScalarType::UnsizedBoolean | ScalarType::BooleanBits(_) => WitType::Bool,
         ScalarType::IeeeFloat(fmt) => match fmt {
             semantic_vocabulary::IeeeFloatFormat::Binary32 => WitType::F32,
             semantic_vocabulary::IeeeFloatFormat::Binary64 => WitType::F64,

@@ -143,7 +143,10 @@ pub(crate) fn value_term(
 pub(crate) fn integer_type(term: &ScalarTerm) -> Option<semantic_vocabulary::IntegerType> {
     match term.scalar_type() {
         ScalarType::Integer(integer_type) => Some(integer_type),
-        ScalarType::BooleanBits(_) | ScalarType::IeeeFloat(_) | ScalarType::Callable(_) => None,
+        ScalarType::UnsizedBoolean
+        | ScalarType::BooleanBits(_)
+        | ScalarType::IeeeFloat(_)
+        | ScalarType::Callable(_) => None,
     }
 }
 
@@ -155,7 +158,7 @@ fn validate_result_shape(
     let valid = match shape {
         ScalarLeafResultShape::DeclaredInteger => matches!(actual, ScalarType::Integer(_)),
         ScalarLeafResultShape::DeclaredFloat => matches!(actual, ScalarType::IeeeFloat(_)),
-        ScalarLeafResultShape::Boolean => matches!(actual, ScalarType::BooleanBits(_)),
+        ScalarLeafResultShape::Boolean => actual.is_boolean(),
     };
     valid
         .then_some(())
@@ -198,13 +201,14 @@ fn validate_operand_shape(
         }
         (ScalarLeafOperandShape::UnaryBoolean, ScalarLeafInputs::Unary(operand)) => {
             let operand_type = type_of(operand)?;
-            matches!(operand_type, ScalarType::BooleanBits(_))
+            operand_type
+                .is_boolean()
                 .then_some(ValidatedLeafOperands::Unary(operand, operand_type))
                 .ok_or_else(mismatch)
         }
         (ScalarLeafOperandShape::BinaryBoolean, ScalarLeafInputs::Binary(left, right)) => {
             let left_type = type_of(left)?;
-            if !matches!(left_type, ScalarType::BooleanBits(_)) {
+            if !left_type.is_boolean() {
                 return Err(mismatch());
             }
             let right_type = type_of(right)?;
@@ -227,7 +231,7 @@ fn validate_operand_shape(
         (ScalarLeafOperandShape::BinaryInteger, ScalarLeafInputs::Binary(left, right)) => {
             let left_type = type_of(left)?;
             let right_type = type_of(right)?;
-            let valid = if matches!(result_type, ScalarType::BooleanBits(_)) {
+            let valid = if result_type.is_boolean() {
                 // Integer comparisons admit mixed fixed widths, but address-typed integers
                 // may only be compared against an identical address type.
                 matches!((left_type, right_type),

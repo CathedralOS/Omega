@@ -373,7 +373,8 @@ fn decode_storage_word_scalar(
                 )),
             }
         }
-        TerminalScalarValue::BooleanBits(_, _)
+        TerminalScalarValue::UnsizedBoolean(_)
+        | TerminalScalarValue::BooleanBits(_, _)
         | TerminalScalarValue::WideInteger { .. }
         | TerminalScalarValue::IeeeFloat(_)
         | TerminalScalarValue::Callable { .. }

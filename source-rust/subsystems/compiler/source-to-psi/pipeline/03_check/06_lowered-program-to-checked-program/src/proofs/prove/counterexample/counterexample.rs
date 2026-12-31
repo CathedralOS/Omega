@@ -105,7 +105,9 @@ fn goal_violating_endpoint(goal: &Proposition) -> Option<(ValueId, ScalarTerm)> 
 
 fn distinct_scalar_endpoints(scalar_type: ScalarType) -> Option<(ScalarTerm, ScalarTerm)> {
     match scalar_type {
-        ScalarType::BooleanBits(_) => Some((ScalarTerm::Boolean(false), ScalarTerm::Boolean(true))),
+        ScalarType::UnsizedBoolean | ScalarType::BooleanBits(_) => {
+            Some((ScalarTerm::Boolean(false), ScalarTerm::Boolean(true)))
+        }
         ScalarType::Integer(integer) if integer.bits().is_some() => {
             let low = Interval::carrier_endpoint(integer, false)?.scalar(integer)?;
             let high = Interval::carrier_endpoint(integer, true)?.scalar(integer)?;
@@ -1826,7 +1828,9 @@ impl Prover<'_> {
         }
         let value_type = self.values.scalar_type(id)?;
         match value_type {
-            ScalarType::BooleanBits(_) => Some(ScalarTerm::Boolean(upper)),
+            ScalarType::UnsizedBoolean | ScalarType::BooleanBits(_) => {
+                Some(ScalarTerm::Boolean(upper))
+            }
             ScalarType::Integer(integer) if integer.bits().is_some() => {
                 // The failed proof may already have tightened an input through
                 // another input, such as x <= limit. Try that endpoint and

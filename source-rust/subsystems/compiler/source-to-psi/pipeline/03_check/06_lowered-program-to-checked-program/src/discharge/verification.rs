@@ -1548,7 +1548,9 @@ fn classify_and_count_batch_item(
                     | ScalarTerm::Application { scalar_type, .. } => match scalar_type {
                         ScalarType::Integer(_) => *base = (*base).max(TIER_CORE),
                         ScalarType::IeeeFloat(_) => *ieee_arith = true,
-                        ScalarType::BooleanBits(_) | ScalarType::Callable(_) => {}
+                        ScalarType::UnsizedBoolean
+                        | ScalarType::BooleanBits(_)
+                        | ScalarType::Callable(_) => {}
                     },
                     ScalarTerm::Boolean(_) => {}
                     ScalarTerm::Integer { .. } | ScalarTerm::WideInteger { .. } => {
@@ -1636,7 +1638,9 @@ fn classify_and_count_batch_item(
                         match scalar_type {
                             ScalarType::Integer(_) => *base = (*base).max(TIER_CORE),
                             ScalarType::IeeeFloat(_) => *ieee_arith = true,
-                            ScalarType::BooleanBits(_) | ScalarType::Callable(_) => {}
+                            ScalarType::UnsizedBoolean
+                            | ScalarType::BooleanBits(_)
+                            | ScalarType::Callable(_) => {}
                         }
                         for arg in arguments {
                             scalar_stack.push(arg);
@@ -1648,7 +1652,9 @@ fn classify_and_count_batch_item(
                         match scalar_type {
                             ScalarType::Integer(_) => *base = (*base).max(TIER_CORE),
                             ScalarType::IeeeFloat(_) => *ieee_arith = true,
-                            ScalarType::BooleanBits(_) | ScalarType::Callable(_) => {}
+                            ScalarType::UnsizedBoolean
+                            | ScalarType::BooleanBits(_)
+                            | ScalarType::Callable(_) => {}
                         }
                         *nodes = nodes.saturating_add(path.len() * 2 + 4);
                         for step in path {

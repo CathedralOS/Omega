@@ -444,6 +444,7 @@ fn emit_resident_slice(
 
 fn atomic_scalar_geometry(scalar: ScalarType, is_memory64: bool) -> Option<(u8, u32, bool, bool)> {
     match scalar {
+        ScalarType::UnsizedBoolean => None,
         ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE) => {
             Some((1, 0, false, false))
         }

@@ -24,8 +24,8 @@
 pub use terminal_psi::{ProofNode, ProofRule};
 
 use semantic_vocabulary::{
-    IntegerMathTerm, PlaceId, Proposition, PropositionContext, ScalarTerm, ScalarType,
-    StructuralCaseId, ValueId,
+    IntegerMathTerm, PlaceId, Proposition, PropositionContext, ScalarTerm, StructuralCaseId,
+    ValueId,
 };
 
 use crate::bounded_denotation::{
@@ -619,7 +619,7 @@ pub(super) fn boolean_case_exhaustion(goal: &Proposition) -> bool {
     fn boolean_case(case: &Proposition) -> Option<(&ScalarTerm, bool)> {
         if let Proposition::Equal(subject, ScalarTerm::Boolean(value))
         | Proposition::Equal(ScalarTerm::Boolean(value), subject) = case
-            && matches!(subject.scalar_type(), ScalarType::BooleanBits(_))
+            && subject.scalar_type().is_boolean()
         {
             Some((subject, *value))
         } else {

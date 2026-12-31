@@ -20,7 +20,7 @@ pub(super) fn numeric_storage_indexed(
         match scalar {
             ScalarType::BooleanBits(_) | ScalarType::IeeeFloat(_) => true,
             ScalarType::Integer(integer) => !integer.is_address(),
-            ScalarType::Callable(_) => false,
+            ScalarType::UnsizedBoolean | ScalarType::Callable(_) => false,
         }
     }
     match types.find(id).map(|ty| &ty.shape) {
@@ -212,6 +212,7 @@ impl BorrowedCallFrame<'_> {
             for field in fields.iter().filter(|field| !field.relevance.is_erased()) {
                 if let Some(scalar) = field.field_type.scalar_type() {
                     match scalar {
+                        ScalarType::UnsizedBoolean => return None,
                         ScalarType::Integer(integer) if integer.is_address() => return None,
                         ScalarType::Callable(id) => {
                             let callback = &self.catalog.contract(id)?.envelope;

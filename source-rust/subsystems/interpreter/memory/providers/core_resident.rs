@@ -225,7 +225,8 @@ fn scalar_as_u64(value: &TerminalScalarValue) -> Result<u64, TerminalInterpretEr
             value: IntegerValue::Signed(v),
             ..
         } => u64::try_from(*v).map_err(|_| malformed()),
-        TerminalScalarValue::BooleanBits(..)
+        TerminalScalarValue::UnsizedBoolean(_)
+        | TerminalScalarValue::BooleanBits(..)
         | TerminalScalarValue::WideInteger { .. }
         | TerminalScalarValue::IeeeFloat(_)
         | TerminalScalarValue::Callable { .. }
@@ -268,7 +269,9 @@ fn scalar_representation_layout(scalar_type: ScalarType) -> Option<Representatio
             semantic_vocabulary::IeeeFloatFormat::Binary32 => 4_u64,
             semantic_vocabulary::IeeeFloatFormat::Binary64 => 8_u64,
         },
-        ScalarType::BooleanBits(_) | ScalarType::Callable(_) => return None,
+        ScalarType::UnsizedBoolean | ScalarType::BooleanBits(_) | ScalarType::Callable(_) => {
+            return None;
+        }
     };
     Some(RepresentationElementLayout {
         size: width,

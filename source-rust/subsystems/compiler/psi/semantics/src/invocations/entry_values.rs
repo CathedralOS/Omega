@@ -8,6 +8,7 @@ use terminal_psi::{StructuralPathSegment, TerminalAccessViewInput};
 
 #[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
 pub enum TerminalScalarValue {
+    UnsizedBoolean(bool),
     BooleanBits(bool, semantic_vocabulary::BooleanWidth),
     Integer {
         scalar_type: IntegerType,
@@ -39,6 +40,21 @@ pub enum TerminalScalarValue {
 }
 
 impl TerminalScalarValue {
+    pub const fn boolean_value(&self) -> Option<bool> {
+        match *self {
+            Self::UnsizedBoolean(value) | Self::BooleanBits(value, _) => Some(value),
+            _ => None,
+        }
+    }
+
+    pub const fn from_boolean(value: bool, scalar_type: ScalarType) -> Option<Self> {
+        match scalar_type {
+            ScalarType::UnsizedBoolean => Some(Self::UnsizedBoolean(value)),
+            ScalarType::BooleanBits(width) => Some(Self::BooleanBits(value, width)),
+            ScalarType::Integer(_) | ScalarType::IeeeFloat(_) | ScalarType::Callable(_) => None,
+        }
+    }
+
     /// Construct the canonical runtime representation for an exact `BigInt`
     /// belonging to `scalar_type`: compact `Integer` when representable in
     /// `i128`/`u128`, otherwise `WideInteger`.
@@ -92,7 +108,7 @@ impl TerminalScalarValue {
 
     pub fn zero(scalar_type: ScalarType) -> Option<Self> {
         match scalar_type {
-            ScalarType::Callable(_) => None,
+            ScalarType::UnsizedBoolean | ScalarType::Callable(_) => None,
             ScalarType::BooleanBits(width) => Some(Self::BooleanBits(false, width)),
             ScalarType::Integer(integer_type) => Some(Self::Integer {
                 scalar_type: integer_type,
@@ -106,6 +122,9 @@ impl TerminalScalarValue {
     }
 
     pub fn satisfies_field(&self, field: &terminal_psi::StructuralFieldType) -> bool {
+        if matches!(self, Self::UnsizedBoolean(_)) {
+            return false;
+        }
         if let Self::Callable { contract, .. } = self {
             return matches!(field, terminal_psi::StructuralFieldType::Scalar(ScalarType::Callable(expected)) if expected == contract);
         }
@@ -124,7 +143,9 @@ impl TerminalScalarValue {
     /// A literal is available only for scalars with an established representation.
     pub fn literal(&self) -> Option<semantic_vocabulary::ScalarTerm> {
         Some(match self {
-            Self::BooleanBits(value, _) => semantic_vocabulary::ScalarTerm::Boolean(*value),
+            Self::UnsizedBoolean(value) | Self::BooleanBits(value, _) => {
+                semantic_vocabulary::ScalarTerm::Boolean(*value)
+            }
             Self::Integer { scalar_type, value } => semantic_vocabulary::ScalarTerm::Integer {
                 scalar_type: *scalar_type,
                 value: *value,
@@ -144,6 +165,7 @@ impl TerminalScalarValue {
 
     pub const fn scalar_type(&self) -> ScalarType {
         match *self {
+            Self::UnsizedBoolean(_) => ScalarType::UnsizedBoolean,
             Self::BooleanBits(_, width) => ScalarType::BooleanBits(width),
             Self::Integer { scalar_type, .. } | Self::WideInteger { scalar_type, .. } => {
                 ScalarType::Integer(scalar_type)

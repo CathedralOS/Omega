@@ -455,7 +455,7 @@ impl ClauseBindings for PlaceFields<'_> {
                 path,
                 format,
             },
-            ScalarType::Callable(_) => {
+            ScalarType::UnsizedBoolean | ScalarType::Callable(_) => {
                 return Err("callable contract has a nonnumeric structural read");
             }
         })
@@ -608,7 +608,7 @@ impl ClauseBindings for MemberFields<'_> {
                 path,
                 format,
             },
-            ScalarType::Callable(_) => {
+            ScalarType::UnsizedBoolean | ScalarType::Callable(_) => {
                 return Err("record requirement has a nonnumeric structural read");
             }
         })
@@ -688,7 +688,7 @@ fn closed_scalar_geometry(scalar: ScalarType) -> Option<(u64, u64)> {
             let bytes = u64::from(width.bytes());
             Some((bytes, bytes.next_power_of_two().min(16)))
         }
-        ScalarType::Callable(_) => None,
+        ScalarType::UnsizedBoolean | ScalarType::Callable(_) => None,
         ScalarType::IeeeFloat(format) => {
             let bytes = match format {
                 semantic_vocabulary::IeeeFloatFormat::Binary32 => 4,

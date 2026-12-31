@@ -823,7 +823,10 @@ fn check_prepared_machine(
             if left.scalar_type() != right.scalar_type() {
                 return None;
             }
-            if matches!(left.scalar_type(), ScalarType::BooleanBits(_)) {
+            if matches!(
+                left.scalar_type(),
+                ScalarType::UnsizedBoolean | ScalarType::BooleanBits(_)
+            ) {
                 return Some(comparison(left.clone(), right.clone()));
             }
             let ScalarType::Integer(scalar_type) = left.scalar_type() else {
@@ -3065,7 +3068,12 @@ pub(super) fn form_scalar_op_facts(
                     let result = operation
                         .result
                         .scalar_ref()
-                        .filter(|result| matches!(result.scalar_type, ScalarType::BooleanBits(_)))
+                        .filter(|result| {
+                            matches!(
+                                result.scalar_type,
+                                ScalarType::UnsizedBoolean | ScalarType::BooleanBits(_)
+                            )
+                        })
                         .ok_or_else(|| {
                             refusal(
                                 RefusalReason::ForeignIdentity,
@@ -3364,7 +3372,7 @@ pub(super) fn form_scalar_op_facts(
             let condition_type = types
                 .get(*condition)
                 .copied()
-                .filter(|ty| matches!(ty, ScalarType::BooleanBits(_)))
+                .filter(|ty| matches!(ty, ScalarType::UnsizedBoolean | ScalarType::BooleanBits(_)))
                 .ok_or_else(|| {
                     refusal(
                         RefusalReason::ForeignIdentity,

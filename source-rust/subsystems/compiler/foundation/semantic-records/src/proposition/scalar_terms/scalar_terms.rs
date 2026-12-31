@@ -48,6 +48,8 @@ impl BooleanWidth {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
 pub enum ScalarType {
+    /// Width-independent computational Boolean (`bool`). Has no observable storage layout.
+    UnsizedBoolean,
     BooleanBits(BooleanWidth),
     Integer(IntegerType),
     IeeeFloat(IeeeFloatFormat),
@@ -59,6 +61,23 @@ impl ScalarType {
 
     pub fn boolean_storage_type(width: u64) -> Option<Self> {
         BooleanWidth::new(width).map(Self::BooleanBits)
+    }
+
+    pub const fn is_boolean(self) -> bool {
+        matches!(self, Self::UnsizedBoolean | Self::BooleanBits(_))
+    }
+
+    pub const fn is_unsized_boolean(self) -> bool {
+        matches!(self, Self::UnsizedBoolean)
+    }
+
+    pub const fn boolean_width(self) -> Option<BooleanWidth> {
+        match self {
+            Self::BooleanBits(width) => Some(width),
+            Self::UnsizedBoolean | Self::Integer(_) | Self::IeeeFloat(_) | Self::Callable(_) => {
+                None
+            }
+        }
     }
 
     /// The scalar representation of a retained numeric operand or result.
@@ -853,7 +872,7 @@ impl ScalarTerm {
     }
 
     pub fn boolean_not(operand: ScalarTerm) -> Result<Self, PropositionError> {
-        if !matches!(operand.scalar_type(), ScalarType::BooleanBits(_)) {
+        if !operand.scalar_type().is_boolean() {
             return Err(PropositionError::BooleanNotTypeMismatch(
                 operand.scalar_type(),
             ));
@@ -864,9 +883,7 @@ impl ScalarTerm {
     }
 
     pub fn boolean_equal(left: ScalarTerm, right: ScalarTerm) -> Result<Self, PropositionError> {
-        if !matches!(left.scalar_type(), ScalarType::BooleanBits(_))
-            || !matches!(right.scalar_type(), ScalarType::BooleanBits(_))
-        {
+        if !left.scalar_type().is_boolean() || !right.scalar_type().is_boolean() {
             return Err(PropositionError::BooleanEqualTypeMismatch {
                 left: left.scalar_type(),
                 right: right.scalar_type(),

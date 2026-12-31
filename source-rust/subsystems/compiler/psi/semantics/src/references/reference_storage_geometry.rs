@@ -124,6 +124,7 @@ fn scalar_placement(
                 .ok_or(StorageGeometryError::UnsupportedScalar(scalar))?;
             Ok((layout.byte_size, layout.byte_alignment))
         }
+        ScalarType::UnsizedBoolean => Err(StorageGeometryError::UnsupportedScalar(scalar)),
         ScalarType::BooleanBits(width) => integer_geometry(width.bits())
             .map(|geometry| (geometry.byte_size, geometry.byte_alignment))
             .ok_or(StorageGeometryError::UnsupportedScalar(scalar)),
@@ -221,8 +222,8 @@ pub(crate) fn reference_field_representation_width<'types>(
     })?;
     match scalar {
         // Code references keep their contract and custody; numeric fragments
-        // cannot represent that association.
-        ScalarType::Callable(_) => None,
+        // cannot represent that association. Unsized Booleans have no storage width.
+        ScalarType::UnsizedBoolean | ScalarType::Callable(_) => None,
         ScalarType::BooleanBits(width) => Some(u64::from(width.bits())),
         ScalarType::Integer(integer) => Some(u64::from(integer.bits()?)),
         ScalarType::IeeeFloat(semantic_vocabulary::IeeeFloatFormat::Binary32) => Some(32),
@@ -1064,7 +1065,7 @@ where
             &|scalar| match scalar {
                 ScalarType::BooleanBits(_) | ScalarType::IeeeFloat(_) => true,
                 ScalarType::Integer(integer) => !integer.is_address(),
-                ScalarType::Callable(_) => false,
+                ScalarType::UnsizedBoolean | ScalarType::Callable(_) => false,
             },
         ) {
             return Some(false);

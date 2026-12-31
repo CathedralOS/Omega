@@ -32,7 +32,7 @@ pub use integer::{
 };
 
 use numerics::float_semantics::FloatMeaning;
-use semantic_vocabulary::{Proposition, ScalarTerm, ScalarType};
+use semantic_vocabulary::{Proposition, ScalarTerm};
 
 /// Decide `proposition`.
 ///
@@ -163,13 +163,10 @@ fn closed_leaf(
                 Err(_) => None,
             }
         }
-        Proposition::Equal(left, right)
-            if matches!(left.scalar_type(), ScalarType::BooleanBits(_)) =>
-        {
-            left.boolean_value()
-                .zip(right.boolean_value())
-                .map(|(left, right)| left == right)
-        }
+        Proposition::Equal(left, right) if left.scalar_type().is_boolean() => left
+            .boolean_value()
+            .zip(right.boolean_value())
+            .map(|(left, right)| left == right),
         semantic_vocabulary::ordered_comparison_operands!(left, right) => {
             if left.scalar_type() != right.scalar_type() {
                 return Ok(None);

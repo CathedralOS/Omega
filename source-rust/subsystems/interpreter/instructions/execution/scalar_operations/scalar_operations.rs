@@ -33,7 +33,9 @@ use semantic_vocabulary::IeeeFloatFormat;
 #[inline]
 pub(crate) fn terminal_scalar_belongs_to_type(value: &TerminalScalarValue) -> bool {
     match value {
-        TerminalScalarValue::Callable { .. } | TerminalScalarValue::BooleanBits(_, _) => true,
+        TerminalScalarValue::Callable { .. }
+        | TerminalScalarValue::UnsizedBoolean(_)
+        | TerminalScalarValue::BooleanBits(_, _) => true,
         TerminalScalarValue::Integer { scalar_type, value } => {
             if !scalar_type.is_address() {
                 match (scalar_type.sign(), scalar_type.bits(), *value) {

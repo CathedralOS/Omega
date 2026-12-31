@@ -416,9 +416,7 @@ impl<'a> Storage<'a> {
             | Shape::View
             | Shape::Payload(_) => false,
         };
-        if !declared
-            || scalar_type != ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE)
-        {
+        if !declared || !scalar_type.is_boolean() {
             return Err(self.foreign(
                 concerns,
                 "a case name of storage that is no sum of a formal or declared call result, or of a case it does not declare",

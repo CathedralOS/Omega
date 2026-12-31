@@ -124,13 +124,12 @@ impl TerminalExecution<'_> {
     ) -> Result<OperationFlow, TerminalInterpretError> {
         dispatched_operation!(operation => BooleanNot { operand });
         self.require_boolean_result(operation)?;
-        let &TerminalScalarValue::BooleanBits(value, _) = self
+        let value = self
             .values
             .get(&operand)
             .ok_or(TerminalInterpretError::VerifiedValueMissing(operand))?
-        else {
-            return Err(malformed());
-        };
+            .boolean_value()
+            .ok_or_else(malformed)?;
         self.store_scalar(
             operation,
             TerminalScalarValue::BooleanBits(!value, semantic_vocabulary::BooleanWidth::BYTE),
@@ -143,20 +142,18 @@ impl TerminalExecution<'_> {
     ) -> Result<OperationFlow, TerminalInterpretError> {
         dispatched_operation!(operation => BooleanEqual { left, right });
         self.require_boolean_result(operation)?;
-        let &TerminalScalarValue::BooleanBits(left, _) = self
+        let left = self
             .values
             .get(&left)
             .ok_or(TerminalInterpretError::VerifiedValueMissing(left))?
-        else {
-            return Err(malformed());
-        };
-        let &TerminalScalarValue::BooleanBits(right, _) = self
+            .boolean_value()
+            .ok_or_else(malformed)?;
+        let right = self
             .values
             .get(&right)
             .ok_or(TerminalInterpretError::VerifiedValueMissing(right))?
-        else {
-            return Err(malformed());
-        };
+            .boolean_value()
+            .ok_or_else(malformed)?;
         self.store_scalar(
             operation,
             TerminalScalarValue::BooleanBits(

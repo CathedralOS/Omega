@@ -444,6 +444,7 @@ impl TerminalExecution<'_> {
                 scalar_type: *scalar_type,
                 value: *value,
             },
+            TerminalScalarValue::UnsizedBoolean(bits) => TerminalScalarValue::UnsizedBoolean(*bits),
             TerminalScalarValue::BooleanBits(bits, width) => {
                 TerminalScalarValue::BooleanBits(*bits, *width)
             }
@@ -480,6 +481,7 @@ impl TerminalExecution<'_> {
             (TerminalScalarValue::Integer { scalar_type, .. }, ScalarType::Integer(exp)) => {
                 *scalar_type == *exp
             }
+            (TerminalScalarValue::UnsizedBoolean(_), ScalarType::UnsizedBoolean) => true,
             (TerminalScalarValue::BooleanBits(_, width), ScalarType::BooleanBits(exp)) => {
                 *width == *exp
             }

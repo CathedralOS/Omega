@@ -99,15 +99,18 @@ pub(crate) fn scalar_field_accepts_zero(field_type: &StructuralFieldType) -> boo
     let Some(carrier) = field_type.scalar_type() else {
         return false;
     };
-    // Callable function handles have no valid zero value.
-    if matches!(carrier, ScalarType::Callable(_)) {
+    // Callable function handles and unsized Booleans have no valid zero storage value.
+    if matches!(
+        carrier,
+        ScalarType::UnsizedBoolean | ScalarType::Callable(_)
+    ) {
         return false;
     }
     if !scalar_field_requires_initialization_evidence(field_type) {
         return true;
     }
     let zero = match carrier {
-        ScalarType::Callable(_) => unreachable!("checked above"),
+        ScalarType::UnsizedBoolean | ScalarType::Callable(_) => unreachable!("checked above"),
         ScalarType::BooleanBits(_) => ScalarTerm::Boolean(false),
         ScalarType::Integer(integer) => ScalarTerm::Integer {
             scalar_type: integer,
@@ -168,7 +171,7 @@ pub fn scalar_domain_admits_zero(domain: &terminal_psi::ScalarDomainDeclaration)
         return false;
     }
     let zero = match domain.carrier {
-        ScalarType::Callable(_) => return false,
+        ScalarType::UnsizedBoolean | ScalarType::Callable(_) => return false,
         ScalarType::BooleanBits(_) => ScalarTerm::Boolean(false),
         ScalarType::Integer(integer) => ScalarTerm::Integer {
             scalar_type: integer,

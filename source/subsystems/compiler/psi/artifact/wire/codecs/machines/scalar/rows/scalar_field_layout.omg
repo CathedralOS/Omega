@@ -618,7 +618,7 @@ machine field_result(
             remaining > fields.length -> false,
             _ -> {
                 let scalar_type: |scalar|::ScalarType = fields[remaining - 1];
-                match |scalar|::is_boolean(scalar_type) || |scalar|::is_float(scalar_type) || (|scalar|::fixed_integer(scalar_type) && scalar_type.width <= 64)
+                match |scalar|::is_sized_boolean(scalar_type) || |scalar|::is_float(scalar_type) || (|scalar|::fixed_integer(scalar_type) && scalar_type.width <= 64)
                         || |scalar|::same_type(scalar_type, |scalar|::address_type()) {
                     true -> record_fields(fields, remaining - 1),
                     false -> false

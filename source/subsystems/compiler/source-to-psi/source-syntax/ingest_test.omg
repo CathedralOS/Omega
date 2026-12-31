@@ -596,12 +596,11 @@ public machine test_plain_bool_and_contract_fact_errors_rewind()
     crashes? Trap
 {
     mutable file: |source_syntax|::ParsedText = create_parsed_text();
-    refused(
-        @mutable file,
-        "data C { enabled: bool; }",
-        18,
-        22,
-        "Plain `bool` is not supported. Use `bool8` for byte-sized storage or `bool1` for a single bit in a packed layout."
+    check(
+        match |source_syntax|::parse_text("data C { enabled: bool; }", @mutable file) {
+            |source_syntax|::ParseResult::Parsed { .. } -> true,
+            _ -> false
+        }
     );
     refused(@mutable file, "machine read(x: u8,) {}", 19, 20, "expected identifier, found punctuation `)`");
     refused(@mutable file, "machine read() requires true : false {}", 29, 30, "expected `;`, `,`, or end of proof facts");

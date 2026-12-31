@@ -1670,9 +1670,8 @@ pub(crate) fn has_call_counterexample(
                 .iter()
                 .find(|(known_id, _)| *known_id == value_id)
             {
-                let compatible = *existing == scalar_type
-                    || (matches!(existing, semantic_vocabulary::ScalarType::BooleanBits(_))
-                        && matches!(scalar_type, semantic_vocabulary::ScalarType::BooleanBits(_)));
+                let compatible =
+                    *existing == scalar_type || (existing.is_boolean() && scalar_type.is_boolean());
                 if !compatible {
                     conflict = true;
                 }
@@ -1815,7 +1814,7 @@ fn refute_repeated_call(
             };
             let ClauseOperand::Scalar(
                 term @ ScalarTerm::Value {
-                    scalar_type: ScalarType::BooleanBits(_),
+                    scalar_type: ScalarType::UnsizedBoolean | ScalarType::BooleanBits(_),
                     ..
                 },
             ) = &identity.values[result as usize].operand

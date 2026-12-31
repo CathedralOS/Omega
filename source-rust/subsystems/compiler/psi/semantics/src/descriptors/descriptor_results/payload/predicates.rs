@@ -339,7 +339,9 @@ pub(crate) fn close_with_shared_requirements_with_domain_index<Shared: Borrow<Pr
                 ScalarType::BooleanBits(width) => {
                     ScalarTerm::boolean_field_path(predicate.subject, path, width)
                 }
-                ScalarType::IeeeFloat(_) | ScalarType::Callable(_) => continue,
+                ScalarType::UnsizedBoolean | ScalarType::IeeeFloat(_) | ScalarType::Callable(_) => {
+                    continue;
+                }
             };
             equations.push(Proposition::Equal(observed, value.clone()));
         }
@@ -508,9 +510,8 @@ pub fn scalar_payload_expression(
     // Retain the typed value when substituting a term would erase its width.
     let typed_origin = |id| {
         let (carrier, denotation) = origin(id)?;
-        let denotation = denotation.filter(|term| {
-            !matches!(carrier, ScalarType::BooleanBits(_)) || term.scalar_type() == carrier
-        });
+        let denotation =
+            denotation.filter(|term| !carrier.is_boolean() || term.scalar_type() == carrier);
         Some((carrier, denotation))
     };
     let (scalar_type, denotation) = typed_origin(value)?;

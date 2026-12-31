@@ -43,7 +43,7 @@ public machine is_fixed_int_code(
 public machine is_single_word_value_scalar_code(
     code: u16
 ) -> bool8 {
-    (code >= 3u16 && code <= 5u16) || (code >= 101u16 && code <= 164u16) || (code >= 201u16 && code <= 264u16) || (code >= 1001u16 && code <= 5096u16)
+    (code >= 3u16 && code <= 5u16) || (code >= 101u16 && code <= 164u16) || (code >= 201u16 && code <= 264u16) || (code >= 1000u16 && code <= 5096u16)
         || code > CALLABLE_CODE_BASE
 }
 
@@ -52,7 +52,7 @@ public machine pack_builtin_type_id(
 ) -> u16 {
     let code: u16 = match type_id {
         |typed_table|::TYPE_U64 -> 164u16,
-        |typed_table|::TYPE_BOOL -> pack_scalar_type(|scalar_body|::boolean_storage_type(8)),
+        |typed_table|::TYPE_BOOL -> 1000u16,
         |typed_table|::TYPE_U32 -> 132u16,
         |typed_table|::TYPE_U8 -> 108u16,
         |typed_table|::TYPE_U16 -> 116u16,
@@ -96,7 +96,8 @@ public machine pack_scalar_type(
         scalar_type.tag == TAG_UNIT_RESULT -> 1u16,
         scalar_type.tag == TAG_SCALAR_IEEE_FLOAT && scalar_type.width == 32u16 -> 4u16,
         scalar_type.tag == TAG_SCALAR_IEEE_FLOAT && scalar_type.width == 64u16 -> 5u16,
-        |scalar_body|::is_boolean(scalar_type) && scalar_type.width > 0u16 && scalar_type.width <= 4096u16 -> 1000u16 + scalar_type.width,
+        |scalar_body|::is_unsized_boolean(scalar_type) -> 1000u16,
+        |scalar_body|::is_sized_boolean(scalar_type) && scalar_type.width > 0u16 && scalar_type.width <= 4096u16 -> 1000u16 + scalar_type.width,
         _ -> 0u16
     };
     outcome
@@ -120,6 +121,7 @@ public machine unpack_scalar_type(
         code == 5u16 -> |scalar_body|::ScalarType { tag: TAG_SCALAR_IEEE_FLOAT, width: 64u16, .. },
         code == 6u16 -> |scalar_body|::ScalarType { tag: TAG_SCALAR_INTEGER, width: 128u16, .. },
         code == 7u16 -> |scalar_body|::ScalarType { tag: TAG_SCALAR_INTEGER, width: 128u16, signed: true, .. },
+        code == 1000u16 -> |scalar_body|::unsized_boolean_type(),
         code >= 1001u16 && code <= 5096u16 -> |scalar_body|::boolean_storage_type((code - 1000u16) as u64),
         code > CALLABLE_CODE_BASE -> |scalar_body|::ScalarType {
                 tag: TAG_SCALAR_CALLABLE,

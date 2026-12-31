@@ -443,7 +443,9 @@ fn spill_width_for_register(virtual_register: &VirtualRegister) -> Option<SpillW
             Some(512) => Some(SpillWidth::Packed512),
             _ => None,
         },
-        ScalarType::IeeeFloat(_) | ScalarType::BooleanBits(_) => Some(SpillWidth::Word),
+        ScalarType::IeeeFloat(_) | ScalarType::UnsizedBoolean | ScalarType::BooleanBits(_) => {
+            Some(SpillWidth::Word)
+        }
         ScalarType::Callable(_) => None,
     }
 }

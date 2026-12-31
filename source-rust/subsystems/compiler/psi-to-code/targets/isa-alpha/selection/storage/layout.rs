@@ -175,6 +175,7 @@ pub(super) fn plain_scalar_type(field: &StructuralFieldDeclaration) -> Option<Cl
     }
     let closed = ClosedScalarType::try_from(field.field_type.scalar_type()?).ok()?;
     let supported = match closed {
+        ClosedScalarType::UnsizedBoolean => false,
         ClosedScalarType::BooleanBits(_)
         | ClosedScalarType::Callable(_)
         | ClosedScalarType::IeeeFloat(_) => true,
@@ -621,7 +622,8 @@ pub(super) fn byte_sequence_access_width(scalar_type: ClosedScalarType) -> Resul
                 bits => Err(format!("unsupported Alpha byte sequence width {bits}")),
             }
         }
-        other @ ClosedScalarType::BooleanBits(_)
+        other @ ClosedScalarType::UnsizedBoolean
+        | other @ ClosedScalarType::BooleanBits(_)
         | other @ ClosedScalarType::Integer(_)
         | other @ ClosedScalarType::IeeeFloat(_)
         | other @ ClosedScalarType::Callable(_) => {
@@ -680,6 +682,7 @@ pub(super) fn resolve_local_element_view_with_access(
             let closed = ClosedScalarType::try_from(scalar)
                 .map_err(|_| format!("unclosed Alpha element view scalar {scalar:?}"))?;
             let supported = match closed {
+                ClosedScalarType::UnsizedBoolean => false,
                 ClosedScalarType::BooleanBits(_)
                 | ClosedScalarType::Callable(_)
                 | ClosedScalarType::IeeeFloat(_) => true,

@@ -143,6 +143,9 @@ pub(crate) fn validate_catalog_type_shape(
                 );
             }
         }
+        StructuralTypeShape::PrimitiveScalar(semantic_vocabulary::ScalarType::UnsizedBoolean) => {
+            return malformed("unsized Boolean cannot form primitive storage");
+        }
         StructuralTypeShape::PrimitiveScalar(_) => {}
         StructuralTypeShape::AtomicCell(cell) => {
             if !cell.is_supported() || declaration.scalar_restriction.is_some() {
@@ -350,6 +353,9 @@ fn validate_field_decl(
         }
         // Erased fields retain a normalized type identity, even for byte sequences.
         StructuralFieldType::Erased { .. } => Ok(()),
+        StructuralFieldType::Scalar(semantic_vocabulary::ScalarType::UnsizedBoolean) => {
+            malformed("unsized Boolean cannot occupy a stored field")
+        }
         StructuralFieldType::Scalar(_)
         | StructuralFieldType::Atomic(_)
         | StructuralFieldType::AtomicBoundedInteger(_)

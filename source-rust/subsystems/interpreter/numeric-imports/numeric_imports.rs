@@ -246,7 +246,9 @@ fn scalar_argument_admitted(value: &TerminalScalarValue, expected: ScalarType) -
             TerminalScalarValue::BooleanBits(_, _)
             | TerminalScalarValue::IeeeFloat(_)
             | TerminalScalarValue::UndeterminedNaN(_) => true,
-            TerminalScalarValue::HostAddress { .. } | TerminalScalarValue::Callable { .. } => false,
+            TerminalScalarValue::UnsizedBoolean(_)
+            | TerminalScalarValue::HostAddress { .. }
+            | TerminalScalarValue::Callable { .. } => false,
         }
 }
 
@@ -291,7 +293,8 @@ fn evaluate(
             TerminalScalarValue::UndeterminedNaN(format) => {
                 TerminalScalarValue::UndeterminedNaN(format)
             }
-            TerminalScalarValue::BooleanBits(_, _)
+            TerminalScalarValue::UnsizedBoolean(_)
+            | TerminalScalarValue::BooleanBits(_, _)
             | TerminalScalarValue::Integer { .. }
             | TerminalScalarValue::WideInteger { .. }
             | TerminalScalarValue::Callable { .. }

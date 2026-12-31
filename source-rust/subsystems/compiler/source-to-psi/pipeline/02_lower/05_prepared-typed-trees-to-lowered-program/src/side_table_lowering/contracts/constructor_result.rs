@@ -365,8 +365,8 @@ pub(super) fn result_summary(
     scope: &ClauseScope<'_>,
     state: &State,
 ) -> Checked<Option<Proposition>> {
-    if let Some((result, ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE))) =
-        scope.result_value
+    if let Some((result, result_scalar_type)) = scope.result_value
+        && result_scalar_type.is_boolean()
         && let Some(expression) = inline_state_expression(context, state, None)
         && let ExpressionNode::Binary(binary) = context.syntax.expressions.expression(expression)
         && matches!(
@@ -389,10 +389,7 @@ pub(super) fn result_summary(
             (false, negate_proposition(condition)),
         ] {
             let premise = crate::canonical::equal(
-                ScalarTerm::value(
-                    result,
-                    ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
-                ),
+                ScalarTerm::value(result, result_scalar_type),
                 ScalarTerm::Boolean(outcome),
                 scope.machine_id,
             )?;

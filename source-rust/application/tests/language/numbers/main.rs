@@ -17,6 +17,7 @@ mod anonymous_integer_landing;
 mod executable_quotients;
 mod partial_mathematics;
 mod proof_boundaries;
+mod unsized_boolean;
 
 #[path = "order/mixed_integer_order.rs"]
 mod mixed_integer_order;

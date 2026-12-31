@@ -140,6 +140,7 @@ impl<'a> Selector<'a> {
         let mut supported = true;
         slab.visit_closed_types(|ty| {
             supported &= match ty {
+                ClosedScalarType::UnsizedBoolean => true,
                 ClosedScalarType::BooleanBits(width) => matches!(width.bytes(), 1 | 2 | 4 | 8),
                 ClosedScalarType::Integer(integer) => (1..=64).contains(&integer.bits()),
                 ClosedScalarType::IeeeFloat(_) | ClosedScalarType::Callable(_) => true,

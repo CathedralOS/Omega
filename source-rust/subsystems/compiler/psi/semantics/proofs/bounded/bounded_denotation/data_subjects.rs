@@ -139,7 +139,7 @@ impl Denotation {
     /// as a float subject has.
     fn payload(&mut self, scalar: ScalarType) -> Result<TermHandle, BoundedDenotationError> {
         match scalar {
-            ScalarType::BooleanBits(_) => Ok(self.two),
+            ScalarType::UnsizedBoolean | ScalarType::BooleanBits(_) => Ok(self.two),
             ScalarType::IeeeFloat(_) => self.carrier(scalar),
             ScalarType::Integer(integer)
                 if !integer.is_address()
@@ -369,7 +369,7 @@ impl Denotation {
         let (data, entry) = (declared.data.clone(), declared.entry);
         let carrier = self.payload(*scalar_type)?;
         let zero = match scalar_type {
-            ScalarType::BooleanBits(_) => self.two_zero,
+            ScalarType::UnsizedBoolean | ScalarType::BooleanBits(_) => self.two_zero,
             // Positive zero, the literal a float subject's `0.0` denotes.
             ScalarType::IeeeFloat(format) => {
                 let zero = match format {

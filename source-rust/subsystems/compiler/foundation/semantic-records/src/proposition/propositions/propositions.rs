@@ -1282,10 +1282,7 @@ fn compatible_equality(
         )
     };
     left_type == right_type
-        || (matches!(
-            (left_type, right_type),
-            (ScalarType::BooleanBits(_), ScalarType::BooleanBits(_))
-        ) && (truth(left) || truth(right)))
+        || (left_type.is_boolean() && right_type.is_boolean() && (truth(left) || truth(right)))
 }
 
 fn require_same_type(

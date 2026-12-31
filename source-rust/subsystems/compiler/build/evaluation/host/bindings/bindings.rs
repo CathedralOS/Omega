@@ -682,9 +682,15 @@ fn targeted_provider_composition_mode(
     match (tail, provider_option, group) {
         ([], Some(ProviderSelectionOption::Mode(mode)), None) => Ok(mode),
         // Two-argument select_provider(builder, target) lowers to a false sentinel.
-        ([], None, Some(_)) | ([TerminalScalarValue::BooleanBits(false, _)], None, None) => {
-            Ok(CompositionMode::Fused)
-        }
+        ([], None, Some(_))
+        | (
+            [
+                TerminalScalarValue::UnsizedBoolean(false)
+                | TerminalScalarValue::BooleanBits(false, _),
+            ],
+            None,
+            None,
+        ) => Ok(CompositionMode::Fused),
         _ => Err(TerminalEffectRejection::new(
             "targeted provider selection requires a composition mode or an issued test group",
         )),

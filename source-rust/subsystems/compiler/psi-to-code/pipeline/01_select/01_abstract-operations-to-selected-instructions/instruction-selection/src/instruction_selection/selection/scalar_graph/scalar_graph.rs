@@ -58,7 +58,7 @@ pub(crate) fn value_provenance(value: ValueId) -> SelectedInstructionProvenance 
 pub(crate) struct ValueSequence<'state, 'catalog> {
     pub(crate) state: &'state mut Builder<'catalog>,
     pub(crate) value: ValueId,
-    pub(crate) comparison_width: semantic_vocabulary::BooleanWidth,
+    pub(crate) comparison_type: semantic_vocabulary::ClosedScalarType,
     pub(crate) site: ValueDefinitionSite,
     pub(crate) provenance: SelectedInstructionProvenance,
 }
@@ -168,11 +168,9 @@ impl ValueSequence<'_, '_> {
             &[left, right],
             provenance,
         )?;
-        let output = self.state.register(
-            self.value,
-            self.site,
-            semantic_vocabulary::ClosedScalarType::BooleanBits(self.comparison_width),
-        )?;
+        let output = self
+            .state
+            .register(self.value, self.site, self.comparison_type)?;
         let provenance = self.provenance();
         self.state.emit(
             materialize,

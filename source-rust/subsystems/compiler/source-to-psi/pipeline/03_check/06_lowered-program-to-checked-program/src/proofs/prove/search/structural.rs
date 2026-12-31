@@ -182,7 +182,7 @@ impl<'a> Prover<'a> {
             Proposition::Equal(
                 ScalarTerm::Value {
                     id,
-                    scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+                    scalar_type: ScalarType::UnsizedBoolean | ScalarType::BooleanBits(_),
                 },
                 ScalarTerm::Boolean(expected),
             )
@@ -190,7 +190,7 @@ impl<'a> Prover<'a> {
                 ScalarTerm::Boolean(expected),
                 ScalarTerm::Value {
                     id,
-                    scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+                    scalar_type: ScalarType::UnsizedBoolean | ScalarType::BooleanBits(_),
                 },
             ) => matches!(
                 self.definition_rhs(*id),
@@ -311,8 +311,7 @@ impl<'a> Prover<'a> {
                 Proposition::Equal(
                     ScalarTerm::Value {
                         id,
-                        scalar_type:
-                            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+                        scalar_type: ScalarType::UnsizedBoolean | ScalarType::BooleanBits(_),
                     },
                     ScalarTerm::Boolean(expected),
                 )
@@ -320,8 +319,7 @@ impl<'a> Prover<'a> {
                     ScalarTerm::Boolean(expected),
                     ScalarTerm::Value {
                         id,
-                        scalar_type:
-                            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+                        scalar_type: ScalarType::UnsizedBoolean | ScalarType::BooleanBits(_),
                     },
                 ) => matches!(
                     self.definition_rhs(*id),

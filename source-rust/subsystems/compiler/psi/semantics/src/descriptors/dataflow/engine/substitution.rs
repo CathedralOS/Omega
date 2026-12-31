@@ -1,7 +1,7 @@
 //! Call-site Boolean specialization, invocation summary lookup, and actual-argument substitution.
 
 use super::*;
-use semantic_vocabulary::{ScalarTerm, ScalarType, ValueId};
+use semantic_vocabulary::{ScalarTerm, ValueId};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// A clear known bit means unknown. A known bit with a clear value means false.
@@ -137,7 +137,7 @@ fn specialized_result(general: Arc<Summary>, mut checked: Arc<Summary>) -> Arc<S
 
 impl<'a> DescriptorDataflow<'a> {
     pub(super) fn call_boolean(&self, machine: MachineId, term: &ScalarTerm) -> Option<bool> {
-        if term.scalar_type() != ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE) {
+        if !term.scalar_type().is_boolean() {
             return None;
         }
         let Some(inputs) = self.call_inputs.filter(|inputs| inputs.machine == machine) else {
@@ -802,6 +802,7 @@ impl<'a> DescriptorDataflow<'a> {
 #[cfg(test)]
 mod specialization_tests {
     use super::*;
+    use semantic_vocabulary::ScalarType;
 
     fn boolean_formal(formal: ValueId) -> ScalarTerm {
         ScalarTerm::Value {

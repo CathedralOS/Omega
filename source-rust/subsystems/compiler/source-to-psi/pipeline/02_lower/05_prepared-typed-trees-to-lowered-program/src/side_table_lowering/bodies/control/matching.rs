@@ -654,10 +654,10 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             let exhaustive_bool_pair = if let [first, second] = arm_rows.as_slice()
                 && !first.guard.is_valid()
                 && !second.guard.is_valid()
-                && subject_expr.result
-                    == Some(ValueType::plain(ScalarType::BooleanBits(
-                        semantic_vocabulary::BooleanWidth::BYTE,
-                    )))
+                && subject_expr.result.is_some_and(|ty| {
+                    ty.scalar()
+                        .is_some_and(|scalar| scalar.is_boolean() && ty == ValueType::plain(scalar))
+                })
                 && let [first_pattern] = expressions.match_patterns(first.patterns)
                 && let [second_pattern] = expressions.match_patterns(second.patterns)
             {

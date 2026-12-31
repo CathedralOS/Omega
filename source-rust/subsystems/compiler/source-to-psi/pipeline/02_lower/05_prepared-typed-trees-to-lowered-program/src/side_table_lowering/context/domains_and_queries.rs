@@ -1702,7 +1702,7 @@ impl<'a> SideTableContext<'a> {
                 u64::from(width.bytes()),
                 u64::from(width.bytes().next_power_of_two().min(16)),
             )),
-            ScalarType::Callable(_) => None,
+            ScalarType::UnsizedBoolean | ScalarType::Callable(_) => None,
             ScalarType::IeeeFloat(format) => {
                 let bytes = match format {
                     semantic_vocabulary::IeeeFloatFormat::Binary32 => 4,

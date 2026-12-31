@@ -87,11 +87,13 @@ fn prepare_subjects(
     for (value, scalar_type) in subjects {
         let subject = ScalarTerm::value(*value, *scalar_type);
         let term = match scalar_type {
-            ScalarType::BooleanBits(_) | ScalarType::IeeeFloat(_) => {
+            ScalarType::UnsizedBoolean | ScalarType::BooleanBits(_) | ScalarType::IeeeFloat(_) => {
                 denotation.scalar_term(&subject)?
             }
             ScalarType::Integer(_) => denotation.fixed_scalar_term(&subject)?,
-            _ => return Err(BoundedTheoremError::UnsupportedSubject(*scalar_type)),
+            ScalarType::Callable(_) => {
+                return Err(BoundedTheoremError::UnsupportedSubject(*scalar_type));
+            }
         };
         let Term::Constant { declaration, .. } = denotation.arena.get(term) else {
             return Err(BoundedTheoremError::UnboundSubject);

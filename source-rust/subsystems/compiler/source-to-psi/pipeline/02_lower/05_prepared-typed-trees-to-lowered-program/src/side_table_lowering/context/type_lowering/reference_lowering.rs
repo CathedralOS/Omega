@@ -1128,9 +1128,7 @@ impl<'a> SideTableContext<'a> {
     ) -> Option<ScalarType> {
         let row = self.typed.type_pool.row(type_id)?;
         if row.is_truth_only_boolean() {
-            return Some(ScalarType::BooleanBits(
-                semantic_vocabulary::BooleanWidth::BYTE,
-            ));
+            return Some(ScalarType::UnsizedBoolean);
         }
         ScalarType::boolean_storage_type(row.boolean_width()?)
     }
