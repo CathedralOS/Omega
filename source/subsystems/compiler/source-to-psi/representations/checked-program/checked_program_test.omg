@@ -717,8 +717,6 @@ public machine test_verdict_prefix_reset_and_fail_closed_fallback()
         |checked_program_verdict|::set_bounded_sum(target, slot, |checked_program_verdict|::BoundedSum { left: 10u32, right: 11u32 });
         |checked_program_verdict|::set_moved_into_argument(target, slot, 12u32);
         |checked_program_verdict|::set_moved_into_local(target, slot, 13u32);
-        |checked_program_verdict|::set_payload_case(target, slot, 14u32);
-        |checked_program_verdict|::set_literal_domain(target, slot, 15u32);
         _ = |checked_program_verdict|::set_progress_call(
             target,
             slot,
@@ -747,7 +745,6 @@ public machine test_verdict_prefix_reset_and_fail_closed_fallback()
         assert_true(value_order.lower == 0u32 && value_order.upper == 0u32);
         assert_true(bsum.left == 0u32 && bsum.right == 0u32);
         assert_true(|checked_program_verdict|::moved_into_argument_at(target, slot) == 0u32 && |checked_program_verdict|::moved_into_local_at(target, slot) == 0u32);
-        assert_true(|checked_program_verdict|::payload_case_at(target, slot) == 0u32 && |checked_program_verdict|::literal_domain_at(target, slot) == 0u32);
         assert_true(pcall.caller == 0u32 && pcall.callee == 0u32 && pcall.component == 0u32);
     }
 }

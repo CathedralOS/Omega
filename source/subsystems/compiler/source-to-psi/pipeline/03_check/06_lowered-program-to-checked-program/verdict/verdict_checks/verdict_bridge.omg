@@ -116,8 +116,6 @@ public data WaveSlotHintRow [copy] {
     window_end: u32;
     moved_into_argument: u32;
     moved_into_local: u32;
-    payload_case: u32;
-    literal_domain: u32;
 }
 
 public machine wave_slot_hint_empty(
@@ -574,14 +572,6 @@ public machine bridge_apply_wave_slot_hint(
             };
             match hint.moved_into_local != 0u32 {
                 true -> |cverdict|::set_moved_into_local(verdict_out, slot, hint.moved_into_local),
-                false -> {}
-            };
-            match hint.payload_case != 0u32 {
-                true -> |cverdict|::set_payload_case(verdict_out, slot, hint.payload_case),
-                false -> {}
-            };
-            match hint.literal_domain != 0u32 {
-                true -> |cverdict|::set_literal_domain(verdict_out, slot, hint.literal_domain),
                 false -> {}
             };
             match |cverdict|::is_ok(verdict_out) && !|cverdict|::has_sparse_overflow(verdict_out) {

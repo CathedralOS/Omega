@@ -154,7 +154,6 @@ public machine test_owned_call_payload_initializes_local_once()
     let projection_slot: u64 = value_slot(payload);
     let store_slot: u64 = value_slot(store);
     require_ok(|cverdict|::moved_into_argument_at(@verdict, value_slot(direct)) == 2);
-    require_ok(|cverdict|::payload_case_at(@verdict, projection_slot) == READY);
     require_ok(|cverdict|::moved_into_local_at(@verdict, projection_slot) == store && |cverdict|::moved_into_argument_at(@verdict, projection_slot) == 0);
     require_ok(|cverdict|::moved_into_argument_at(@verdict, value_slot(loaded)) == 3);
 

@@ -1278,14 +1278,6 @@ public machine project_machine_slot_hints(
                                 };
                                 any_self = true;
                             },
-                            op == |lp_ir|::OP_FIELD_READ && inst.imm_u64 != 0u64 && inst.imm_u64 <= 4294967295u64 -> {
-                                hint.payload_case = inst.imm_u64 as u32;
-                                any_self = true;
-                            },
-                            op == |lp_ir|::OP_CAST && inst.imm_u64 != 0u64 && inst.imm_u64 <= 4294967295u64 -> {
-                                hint.literal_domain = inst.imm_u64 as u32;
-                                any_self = true;
-                            },
                             _ -> {}
                         };
                         // Attach carrier bounds for non-constant integer SSA ops if no tighter DFS bound was snapshotted.
@@ -1455,9 +1447,6 @@ public machine project_machine_slot_hints(
                                                         hint.has_operand_order = true;
                                                         hint.operand_order = |cverdict|::ValueOrder { lower: inst_row.arg_b, upper: inst_row.arg_a };
                                                     },
-                                                    inst_row.op == |lp_ir|::OP_CAST && inst_row.imm_u64 != 0u64 && inst_row.imm_u64 <= 4294967295u64 -> {
-                                                        hint.literal_domain = inst_row.imm_u64 as u32;
-                                                    },
                                                     _ -> {}
                                                 };
                                             },
@@ -1476,30 +1465,10 @@ public machine project_machine_slot_hints(
                                                         };
                                                         any_set = true;
                                                     },
-                                                    inst_row.op == |lp_ir|::OP_FIELD_READ && inst_row.imm_u64 != 0u64 && inst_row.imm_u64 <= 4294967295u64 -> {
-                                                        hint.payload_case = inst_row.imm_u64 as u32;
-                                                        any_set = true;
-                                                    },
                                                     _ -> {}
                                                 }
                                         };
                                     },
-                                    rec.row.kind == |lp_obl|::OBL_EXECUTABLE_MEMBERSHIP || rec.row.kind == |lp_obl|::OBL_DATA_DOMAIN ->
-                                        match inst_row.op == |lp_ir|::OP_CAST && inst_row.imm_u64 != 0u64 && inst_row.imm_u64 <= 4294967295u64 {
-                                            true -> {
-                                                hint.literal_domain = inst_row.imm_u64 as u32;
-                                                any_set = true;
-                                            },
-                                            false -> {}
-                                        },
-                                    rec.row.kind == |lp_obl|::OBL_IRREFUTABLE_CASE ->
-                                        match inst_row.op == |lp_ir|::OP_FIELD_READ && inst_row.imm_u64 != 0u64 && inst_row.imm_u64 <= 4294967295u64 {
-                                            true -> {
-                                                hint.payload_case = inst_row.imm_u64 as u32;
-                                                any_set = true;
-                                            },
-                                            false -> {}
-                                        },
                                     _ -> {}
                                 };
                                 let pushed: bool8 = match any_set {

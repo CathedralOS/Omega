@@ -15,7 +15,6 @@ machine build(
     let system_dep: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
     _ = |dependency|::add(builder, system_dep, @vm_services[..]);
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../foundation" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "proofs/contracts_and_math" }));
     _ = builder.tests.group::<|ntest|::NamesTests::run>();
     _ = builder.tests.group::<|ttest|::TablesTests::run, |ttest|::with_tables_bufs>();
     _ = builder.tests.group::<|ttest|::LoweredProgramResetTests::run, |ttest|::with_tables_bufs>();
