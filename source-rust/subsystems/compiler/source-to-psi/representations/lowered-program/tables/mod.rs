@@ -28,6 +28,8 @@
 // only a handful of local callees with narrowed crash summaries, so avoiding a
 // bucket allocation keeps the common case to a single cache-friendly scan.
 
+mod cold_codec;
+pub use cold_codec::{ColdCodecError, ColdMachineTablesBlob};
 mod knowledge;
 pub use knowledge::MachineKnowledge;
 mod machine_values;
@@ -509,6 +511,17 @@ impl CrashSummaryTable {
         self.len() == 0
     }
 
+    pub(super) fn entries(
+        &self,
+    ) -> &[(
+        semantic_vocabulary::MachineId,
+        Vec<terminal_psi::CrashRouteBucket>,
+    )] {
+        self.inner
+            .as_deref()
+            .map_or(&[], |inner| inner.entries.as_slice())
+    }
+
     pub fn get(
         &self,
         machine: semantic_vocabulary::MachineId,
@@ -809,6 +822,21 @@ impl MachineTables {
 
     /// Releases all heap-backed storage for this machine once Stage 06 has
     /// finished checking it, restoring zero-alloc default shells.
+    /// Compresses and clears cold columns (`places`, `roots`,
+    /// `crash_summaries`, `omission_scope_exits`, `restated_ensures`,
+    /// `cpu_obligations`) that optimization and Pass-2 pure reuse never read.
+    pub fn extract_cold_tables(&mut self) -> Option<ColdMachineTablesBlob> {
+        cold_codec::extract_cold_tables(self)
+    }
+
+    /// Restores cold columns previously extracted by [`Self::extract_cold_tables`].
+    pub fn restore_cold_tables(
+        &mut self,
+        blob: &ColdMachineTablesBlob,
+    ) -> Result<(), ColdCodecError> {
+        cold_codec::restore_cold_tables(self, blob)
+    }
+
     pub fn clear_storage(&mut self) {
         let has_body_law_contract = self.has_body_law_contract;
         *self = Self {

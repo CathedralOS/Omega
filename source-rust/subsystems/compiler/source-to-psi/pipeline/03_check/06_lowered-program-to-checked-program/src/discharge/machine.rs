@@ -459,7 +459,7 @@ fn check_operation_batches<Operation: Sync, Output: Send>(
 
 pub(super) struct MachineCheckOutcome {
     pub(super) discharge: MachineDischarge,
-    pub(super) captured_context: Option<std::sync::Arc<semantic_vocabulary::PropositionContext>>,
+    pub(super) captured_context: Option<super::CapturedPassOneContext>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -482,13 +482,13 @@ pub(super) fn machine(
     borrow_ends: Option<&[(EdgeId, PlaceId)]>,
     retention: DischargeRetention,
     allow_nested_parallel: bool,
-    pass_one_context: Option<&semantic_vocabulary::PropositionContext>,
+    pass_one_context: Option<super::PassOneContextView<'_>>,
     capture_context: bool,
     activity: &mut ProofSearchActivity,
     monitor: &mut crate::reports::slow_check::MachineGuard,
 ) -> Checked<MachineCheckOutcome> {
     let module = formed.source();
-    terminal_machine(&module.machines, id, id)?;
+    let lowered_machine = terminal_machine(&module.machines, id, id)?;
     if !tables.knowledge.is_empty() {
         return Err(refusal(
             RefusalReason::ForeignIdentity,
@@ -497,13 +497,15 @@ pub(super) fn machine(
             "knowledge rows already present",
         ));
     }
+    let captured_context = capture_context
+        .then(|| super::CapturedPassOneContext::from_machine(lowered_machine, tables));
     monitor.set_subphase("prepare_machine", 0);
-    let (prepared, mut discharge, captured_context) = with_prepared_machine(
+    let (prepared, mut discharge, _) = with_prepared_machine(
         formed,
         owned_formed,
         None,
         None,
-        capture_context,
+        false,
         id,
         tables,
         inhabitation,
@@ -569,7 +571,7 @@ fn check_prepared_machine(
     borrow_ends: Option<&[(EdgeId, PlaceId)]>,
     retention: DischargeRetention,
     allow_nested_parallel: bool,
-    pass_one_context: Option<&semantic_vocabulary::PropositionContext>,
+    pass_one_context: Option<super::PassOneContextView<'_>>,
     activity: &mut ProofSearchActivity,
     monitor: &mut crate::reports::slow_check::MachineGuard,
 ) -> Checked<MachineDischarge> {
@@ -632,7 +634,7 @@ fn check_prepared_machine(
     let mut decided: Vec<Option<Checked<Discharged>>> =
         (0..tables.obligations.len()).map(|_| None).collect();
     let pass_one_context_identical =
-        pass_one_context.is_some_and(|p1_ctx| p1_ctx == prepared.context);
+        pass_one_context.is_some_and(|p1_ctx| p1_ctx.matches_live(prepared.lowered, tables));
     let verified_goals = super::goals::VerifiedGoalTable::new(proofs, pass_one_context_identical);
     let (module, id) = (prepared.module, prepared.id);
     monitor.set_subphase("membership_tests", tables.knowledge.len());

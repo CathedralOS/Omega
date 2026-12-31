@@ -570,16 +570,20 @@ pub(super) fn conclude(
     // Scan verdicts once. Diagnostic rendering and condition interning must
     // still follow machine and obligation order, including on mixed failures.
     let machines = &discharged.machines;
+    let discharged_ref = &discharged;
     let inspect = |slot: usize| {
         let machine = machines.identity_at(slot).expect("indexed machine");
         let result = &machines.as_slice()[slot];
+        let verified_count = discharged_ref.verified_obligation_count(slot);
         let mut targets = Vec::new();
         let mut needs_diagnostics = false;
-        for (obligation, verdict) in result.verdicts.iter() {
-            if let Ok(crate::Discharged::TargetCondition(condition)) = verdict {
-                targets.push((machine, obligation, condition));
+        if verified_count.is_none() {
+            for (obligation, verdict) in result.verdicts.iter() {
+                if let Ok(crate::Discharged::TargetCondition(condition)) = verdict {
+                    targets.push((machine, obligation, condition));
+                }
+                needs_diagnostics |= verdict.is_err();
             }
-            needs_diagnostics |= verdict.is_err();
         }
         if applied == AppliedContracts::OwnCheckForms && requirements.contains(machine) {
             return Ok((None, targets));
@@ -598,7 +602,14 @@ pub(super) fn conclude(
                 "machine has no source correspondence",
             )
         })?;
-        if result.verdicts.len() != tables.obligations.len() {
+        let verdicts_match_obligations = match verified_count {
+            Some(count) => {
+                result.verdicts.is_empty()
+                    && usize::try_from(count).ok() == Some(tables.obligations.len())
+            }
+            None => result.verdicts.len() == tables.obligations.len(),
+        };
+        if !verdicts_match_obligations {
             return Err(refusal(
                 RefusalReason::ForeignIdentity,
                 machine,
@@ -1395,13 +1406,7 @@ mod refusal_tests {
                     .expect("valid accumulator");
                     assert!(further.is_empty());
                     assert!(snapshots.is_some());
-                    assert!(
-                        examined
-                            .discharged
-                            .machines
-                            .values()
-                            .all(|machine| machine.verdicts.values().all(Result::is_ok))
-                    );
+                    assert!(examined.discharged.all_machines_verdicts_ok());
                     assert!(examined.discharged.seals.is_empty());
                     let seals = snapshots.expect("captured snapshots").decode_seals();
                     let evidence = terminal_codec::EvidenceSeals::for_module(
@@ -1596,5 +1601,59 @@ mod refusal_tests {
         .expect("unseparated conformance witness must stop examine")
         .expect_err("unseparated conformance witness is a handoff defect, not Unsupported");
         assert_eq!(error.reason, RefusalReason::ForeignIdentity);
+    }
+
+    #[test]
+    fn compact_verified_obligation_count_accepts_exact_match_and_refuses_mismatch() {
+        let source = "machine entry(value: u64) -> u64 \
+            requires value < 100u64 \
+            ensures result < 110u64 \
+            { value + 10u64 }";
+        let mut examined = examine(
+            Ok(crate::test_pipeline::lower_entry_with_core(source)),
+            &[],
+            &[],
+            None,
+            ExamineOptions {
+                retention: crate::discharge::DischargeRetention::ReleaseProofEvidence {
+                    seal_operations: true,
+                    advisories: crate::AdvisoryRequest::Discard,
+                    fact_accounting: crate::FactAccountingMode::Disabled,
+                },
+                ..ExamineOptions::default()
+            },
+            &mut crate::ProofSearchActivity::default(),
+            &mut Vec::new(),
+        )
+        .expect("valid machine examines");
+
+        assert!(
+            !examined.discharged.verified_obligation_counts.is_empty(),
+            "all-Verified ReleaseProofEvidence machines must collapse verdicts"
+        );
+        let collapsed_slot = examined
+            .discharged
+            .verified_obligation_counts
+            .iter()
+            .position(|&count| count != crate::Discharge::UNCOLLAPSED_VERDICTS && count > 0)
+            .expect("at least one non-empty machine collapsed");
+        assert!(
+            examined.discharged.machines.as_slice()[collapsed_slot]
+                .verdicts
+                .is_empty(),
+            "collapsed machine must hold zero heap verdict rows"
+        );
+
+        // Tamper the compact obligation count: conclude MUST fail closed with ForeignIdentity.
+        let original_count = examined.discharged.verified_obligation_counts[collapsed_slot];
+        examined.discharged.verified_obligation_counts[collapsed_slot] = original_count + 1;
+        let refused = conclude(
+            examined,
+            AppliedContracts::Undecided,
+            JudgmentSubject::GenericFormOrWitness,
+            &mut Vec::new(),
+        )
+        .expect_err("mismatched compact verified obligation count must refuse");
+        assert_eq!(refused.reason, RefusalReason::ForeignIdentity);
     }
 }
