@@ -1252,6 +1252,7 @@ machine append_projected_edge_cleanup(
     input: @mutable |codec|::CanonicalPublishInput,
     first_extension: u64,
     block_index: u64,
+    is_false: bool8,
     place: u64,
     mark: PlaceUse,
     first_arg: u64,
@@ -1268,8 +1269,14 @@ machine append_projected_edge_cleanup(
                 found > input.block_exts.length -> false,
                 _ -> {
                     let ext_index: u64 = found - 1u64;
-                    let current_first: u64 = input.block_exts[ext_index].first_cleanup as u64;
-                    let current_count: u64 = input.block_exts[ext_index].cleanup_count as u64;
+                    let current_first: u64 = match is_false {
+                        true -> input.block_exts[ext_index].first_cleanup_false as u64,
+                        false -> input.block_exts[ext_index].first_cleanup as u64
+                    };
+                    let current_count: u64 = match is_false {
+                        true -> input.block_exts[ext_index].cleanup_count_false as u64,
+                        false -> input.block_exts[ext_index].cleanup_count as u64
+                    };
                     let tail: u64 = input.cleanup_action_count;
                     match {
                         input.block_exts[ext_index].term_kind != 0u8 -> false,
@@ -1283,7 +1290,14 @@ machine append_projected_edge_cleanup(
                         _ -> {
                             _ = copy_cleanup_slice(@mutable input.cleanup_actions[..], current_first, tail, 0u64, current_count);
                             input.cleanup_action_count = tail + current_count;
-                            input.block_exts[ext_index].first_cleanup = tail as u32;
+                            match is_false {
+                                true -> {
+                                    input.block_exts[ext_index].first_cleanup_false = tail as u32;
+                                },
+                                false -> {
+                                    input.block_exts[ext_index].first_cleanup = tail as u32;
+                                }
+                            };
                             true
                         }
                     }
@@ -1302,22 +1316,38 @@ machine append_projected_edge_cleanup(
                             false,
                         found > 0u64 && found <= input.block_exts.length -> {
                             let ext_index: u64 = found - 1u64;
-                            let prev_count: u64 = input.block_exts[ext_index].cleanup_count as u64;
+                            let prev_count: u64 = match is_false {
+                                true -> input.block_exts[ext_index].cleanup_count_false as u64,
+                                false -> input.block_exts[ext_index].cleanup_count as u64
+                            };
                             match prev_count > input.cleanup_actions.length || prev_count > 4294967295u64 - added {
                                 true -> false,
                                 false -> {
                                     input.block_exts[ext_index].has_cleanup_override = true;
                                     match prev_count == 0u64 {
-                                        true -> {
-                                            input.block_exts[ext_index].first_cleanup = before as u32;
-                                            input.block_exts[ext_index].cleanup_count = added as u32;
-                                        },
+                                        true ->
+                                            match is_false {
+                                                true -> {
+                                                    input.block_exts[ext_index].first_cleanup_false = before as u32;
+                                                    input.block_exts[ext_index].cleanup_count_false = added as u32;
+                                                },
+                                                false -> {
+                                                    input.block_exts[ext_index].first_cleanup = before as u32;
+                                                    input.block_exts[ext_index].cleanup_count = added as u32;
+                                                }
+                                            },
                                         false -> {
                                             let next_count: u64 = prev_count +| added;
                                             match next_count <= 4294967295u64 {
-                                                true -> {
-                                                    input.block_exts[ext_index].cleanup_count = next_count as u32;
-                                                },
+                                                true ->
+                                                    match is_false {
+                                                        true -> {
+                                                            input.block_exts[ext_index].cleanup_count_false = next_count as u32;
+                                                        },
+                                                        false -> {
+                                                            input.block_exts[ext_index].cleanup_count = next_count as u32;
+                                                        }
+                                                    },
                                                 false -> {}
                                             };
                                         }
@@ -1332,8 +1362,22 @@ machine append_projected_edge_cleanup(
                             input.block_exts[ext_slot] = |codec|::PublishedBlockExt {
                                 block_slot: block_index as u32,
                                 has_cleanup_override: true,
-                                first_cleanup: before as u32,
-                                cleanup_count: added as u32,
+                                first_cleanup: match is_false {
+                                    true -> 0u32,
+                                    false -> before as u32
+                                },
+                                cleanup_count: match is_false {
+                                    true -> 0u32,
+                                    false -> added as u32
+                                },
+                                first_cleanup_false: match is_false {
+                                    true -> before as u32,
+                                    false -> 0u32
+                                },
+                                cleanup_count_false: match is_false {
+                                    true -> added as u32,
+                                    false -> 0u32
+                                },
                                 ..
                             };
                             input.block_ext_count = ext_slot + 1u64;
@@ -1782,7 +1826,16 @@ machine settle_projected_inherited(
                                     match {
                                         move_summary.kind == WINDOW_MOVE_WHOLE -> true,
                                         move_summary.kind == WINDOW_MOVE_PROJECTED ->
-                                            append_projected_edge_cleanup(input, first_extension, block_index, place, mark, first_arg, mark.structural_type),
+                                            append_projected_edge_cleanup(
+                                                input,
+                                                first_extension,
+                                                block_index,
+                                                false,
+                                                place,
+                                                mark,
+                                                first_arg,
+                                                mark.structural_type
+                                            ),
                                         _ -> false
                                     }
                                 }
@@ -2737,14 +2790,33 @@ public machine branch_discards(
             };
             let settled_branch: bool8 = match {
                 !recorded_pending -> false,
-                !live -> true,
-                return_yes || return_no -> write_discards(input, block_index, start, false, return_yes, return_no),
+                return_yes || return_no -> {
+                    input.cleanup_action_count = start;
+                    let collected_return: bool8 = (first_struct >= input.struct_op_count || collect(input, flow, first, end, 0, allow_deferred_linear, true))
+                        && settle_inherited(input, roots, flow, 0, false, allow_deferred_linear);
+                    match {
+                        !collected_return -> false,
+                        input.cleanup_action_count > start -> write_discards(input, block_index, start, false, return_yes, return_no),
+                        _ -> true
+                    }
+                },
                 _ -> {
                     input.cleanup_action_count = start;
                     true
                 }
             };
-            let retired_consumed: bool8 = settled_branch && retire_consumed_branch_inherited(input, roots, flow, block_index, crash_yes, crash_no);
+            let emit_yes: bool8 = !return_yes && !crash_yes;
+            let emit_no: bool8 = !return_no && !crash_no;
+            let retired_locals: bool8 = settled_branch && (first_struct >= input.struct_op_count || retire_consumed_branch_locals(
+                input,
+                flow,
+                first,
+                end,
+                block_index,
+                emit_yes,
+                emit_no
+            ));
+            let retired_consumed: bool8 = retired_locals && retire_consumed_branch_inherited(input, roots, flow, block_index, emit_yes, emit_no);
             let param_count: u64 = roots.end_param -| roots.first_param;
             retired_consumed && inherit(input, roots.first_param, next, param_count, program, base, block_index, false, yes, flow, @pending, settle_yes)
                 && inherit(input, roots.first_param, next, param_count, program, base, block_index, true, no, flow, @pending, settle_no)
@@ -2796,19 +2868,124 @@ public machine branch_discards(
         outcome
     }
 
+    machine retire_consumed_branch_locals(
+        input: @mutable |codec|::CanonicalPublishInput,
+        flow: @ParameterFlow,
+        first: u64,
+        end: u64,
+        block_index: u64,
+        emit_yes: bool8,
+        emit_no: bool8
+    ) -> bool8 {
+        let outcome: bool8 = match {
+            !emit_yes && !emit_no -> true,
+            first > end || end > input.ops.length -> false,
+            _ ->
+                walk_local_retire(input, |dynamic_buffer|::as_slice::<PlaceUse>(@flow.places), flow.first_extension, first, end, block_index, emit_yes, emit_no)
+        };
+        outcome
+
+        machine walk_local_retire(
+            input: @mutable |codec|::CanonicalPublishInput,
+            places: @[PlaceUse],
+            first_extension: u64,
+            first: u64,
+            cursor: u64,
+            block_index: u64,
+            emit_yes: bool8,
+            emit_no: bool8
+        ) -> bool8
+            terminates by cursor
+        {
+            let outcome: bool8 = match {
+                cursor <= first -> true,
+                cursor > input.ops.length -> false,
+                _ -> {
+                    let operation: |scalar|::ScalarOperation = input.ops[cursor - 1u64];
+                    let ok: bool8 = match operation.kind != |codec|::OP_STRUCTURAL_DISPATCH {
+                        true -> true,
+                        false ->
+                            match operation.constant >= input.struct_op_count || operation.constant >= input.struct_ops.length {
+                                true -> false,
+                                false -> {
+                                    let row: |codec|::PublishedStructOp = input.struct_ops[operation.constant];
+                                    let result_index: u64 = row.result_idx as u64;
+                                    match {
+                                        row.result_kind != |block_wire|::TAG_OP_RESULT_STRUCTURAL -> true,
+                                        result_index >= input.struct_op_result_count || result_index >= input.struct_op_results.length -> false,
+                                        _ -> {
+                                            let home: |codec|::PublishedStructOpResult = input.struct_op_results[result_index];
+                                            let key: u64 = home.place_id -| 1u64;
+                                            match (home.multiplicity == |tags|::MULTIPLICITY_AFFINE || home.multiplicity == |tags|::MULTIPLICITY_LINEAR)
+                                                    && home.place_id != 0u64 && key < places.length && places[key].released == 0u64 && places[key].owned != 0u64 {
+                                                false -> true,
+                                                true -> {
+                                                    let mark: PlaceUse = places[key];
+                                                    let move_summary: WindowMoveSummary = classify_place_window(input, home.place_id, mark, 0u64);
+                                                    match move_summary.kind == WINDOW_MOVE_PROJECTED {
+                                                        false -> true,
+                                                        true -> {
+                                                            let yes_ok: bool8 = match emit_yes {
+                                                                false -> true,
+                                                                true ->
+                                                                    append_projected_edge_cleanup(
+                                                                        input,
+                                                                        first_extension,
+                                                                        block_index,
+                                                                        false,
+                                                                        home.place_id,
+                                                                        mark,
+                                                                        0u64,
+                                                                        home.structural_type
+                                                                    )
+                                                            };
+                                                            let no_ok: bool8 = match !yes_ok || !emit_no {
+                                                                true -> yes_ok,
+                                                                false ->
+                                                                    append_projected_edge_cleanup(
+                                                                        input,
+                                                                        first_extension,
+                                                                        block_index,
+                                                                        true,
+                                                                        home.place_id,
+                                                                        mark,
+                                                                        0u64,
+                                                                        home.structural_type
+                                                                    )
+                                                            };
+                                                            no_ok
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    };
+                    match ok {
+                        false -> false,
+                        true -> walk_local_retire(input, places, first_extension, first, cursor - 1u64, block_index, emit_yes, emit_no)
+                    }
+                }
+            };
+            outcome
+        }
+    }
+
     machine retire_consumed_branch_inherited(
         input: @mutable |codec|::CanonicalPublishInput,
         roots: @BlockRoots,
         flow: @ParameterFlow,
         block_index: u64,
-        crash_yes: bool8,
-        crash_no: bool8
+        emit_yes: bool8,
+        emit_no: bool8
     ) -> bool8 {
         let first: u64 = roots.inherited.start;
         let count: u64 = roots.inherited.count;
         let entries: @[u32] = |dynamic_buffer|::as_slice::<u32>(@flow.entries);
         let outcome: bool8 = match {
-            count == 0u64 -> true,
+            (!emit_yes && !emit_no) || count == 0u64 -> true,
             first > entries.length || count > entries.length - first -> false,
             _ ->
                 walk_retire(
@@ -2818,8 +2995,8 @@ public machine branch_discards(
                     flow.first_extension,
                     roots.first_arg,
                     block_index,
-                    crash_yes,
-                    crash_no,
+                    emit_yes,
+                    emit_no,
                     0u64
                 )
         };
@@ -2832,8 +3009,8 @@ public machine branch_discards(
             first_extension: u64,
             first_arg: u64,
             block_index: u64,
-            crash_yes: bool8,
-            crash_no: bool8,
+            emit_yes: bool8,
+            emit_no: bool8,
             offset: u64
         ) -> bool8
             requires offset <= inherited.length
@@ -2851,23 +3028,47 @@ public machine branch_discards(
                             let move_summary: WindowMoveSummary = classify_place_window(input, place, mark, first_arg);
                             match move_summary.kind == WINDOW_MOVE_PROJECTED {
                                 false -> true,
-                                true -> {
-                                    let yes_ok: bool8 = match crash_yes {
-                                        true -> true,
-                                        false -> append_edge_discard(input, first_extension, block_index, false, place, 4u8, 0u64, 0u64)
-                                    };
-                                    let no_ok: bool8 = match !yes_ok || crash_no {
-                                        true -> yes_ok,
-                                        false -> append_edge_discard(input, first_extension, block_index, true, place, 4u8, 0u64, 0u64)
-                                    };
-                                    no_ok
-                                }
+                                true ->
+                                    match mark.structural_type == 0u64 {
+                                        true -> false,
+                                        false -> {
+                                            let yes_ok: bool8 = match emit_yes {
+                                                false -> true,
+                                                true ->
+                                                    append_projected_edge_cleanup(
+                                                        input,
+                                                        first_extension,
+                                                        block_index,
+                                                        false,
+                                                        place,
+                                                        mark,
+                                                        first_arg,
+                                                        mark.structural_type
+                                                    )
+                                            };
+                                            let no_ok: bool8 = match !yes_ok || !emit_no {
+                                                true -> yes_ok,
+                                                false ->
+                                                    append_projected_edge_cleanup(
+                                                        input,
+                                                        first_extension,
+                                                        block_index,
+                                                        true,
+                                                        place,
+                                                        mark,
+                                                        first_arg,
+                                                        mark.structural_type
+                                                    )
+                                            };
+                                            no_ok
+                                        }
+                                    }
                             }
                         }
                     };
                     match ok {
                         false -> false,
-                        true -> walk_retire(input, inherited, places, first_extension, first_arg, block_index, crash_yes, crash_no, offset + 1u64)
+                        true -> walk_retire(input, inherited, places, first_extension, first_arg, block_index, emit_yes, emit_no, offset + 1u64)
                     }
                 }
             };
@@ -3137,11 +3338,7 @@ machine settle_inherited_places(
                                 move_summary.kind == WINDOW_MOVE_PROJECTED ->
                                     match {
                                         mark.structural_type == 0u64 -> false,
-                                        for_branch -> {
-                                            let before_comp: u64 = input.cleanup_action_count;
-                                            let comp_ok: bool8 = complement_place_window(input, place, mark, first_arg, mark.structural_type);
-                                            comp_ok && input.cleanup_action_count == before_comp
-                                        },
+                                        for_branch -> can_complement_place_window(input, place, mark, first_arg, mark.structural_type),
                                         _ -> complement_and_retire_place_window(input, place, mark, first_arg, mark.structural_type)
                                     },
                                 _ -> false
@@ -3320,11 +3517,7 @@ machine discard_result(
                         returned == home.place_id && (mark.released != 0u64 || projected_move) -> false,
                         projected_move ->
                             match !settle_projected {
-                                true -> {
-                                    let before_comp: u64 = input.cleanup_action_count;
-                                    let comp_ok: bool8 = complement_place_window(input, home.place_id, mark, 0u64, entry_id);
-                                    comp_ok && input.cleanup_action_count == before_comp
-                                },
+                                true -> can_complement_place_window(input, home.place_id, mark, 0u64, entry_id),
                                 false -> complement_and_retire_place_window(input, home.place_id, mark, 0u64, entry_id)
                             },
                         already_settled -> true,
