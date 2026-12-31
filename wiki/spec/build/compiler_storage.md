@@ -19,7 +19,10 @@ program. It may read that exact output as a prior product. With
 [`--omit-proof-certificates`](command_line.md#command-vocabulary), skip
 that prior and omit the ledger. In-memory scripts may likewise keep only
 the checked program. Both modes enforce the same source obligations and
-preserve Section 4 publication evidence.
+preserve Section 4 publication evidence. Both also preserve any
+[named mathematical exports](../terminal-psi/product.md#named-mathematical-exports).
+An independent receiver can check those definitions without Section 6.
+Such a check grants no machine reuse or native proof verification.
 
 If a saved program lacks Section 6, certificate verification (including
 native proof verification) must fail and Tier 6A must reuse zero machines

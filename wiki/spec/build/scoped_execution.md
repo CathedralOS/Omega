@@ -205,6 +205,7 @@ use {platform}/entry.omg as abi;
 use main.omg as application;
 
 Build::bind(builder, |abi|::ProgramEntry, |application|::start);
+Build::export_mathematics::<|application|::invariant_proof>(builder);
 Build::bind_native::<WindowsAudioPlaybackIo::play_sound>(builder, windows_x86_64, native_locator);
 Build::select_provider::<|abi|::Console, TestConsole>(builder);
 Build::select_representation::<OpaqueHandle, LocalHandle>(builder);
@@ -226,6 +227,17 @@ in its `max_reach` ceiling without a separate preparing stage. User-defined
 same-named helpers get no special resolution. This extends the
 "selection is not invocation" rule rather than adding syntax quotation or call
 exceptions.
+
+`Build::export_mathematics::<Definition>(builder)` selects one public,
+transparent [mathematical `let`](../proofs/mathematical_bindings.md#named-mathematical-definitions)
+for [publication in Psi](../terminal-psi/product.md#named-mathematical-exports).
+The designated operand names the whole declaration, including its universe
+and ordinary parameters. Build records the reference without instantiating,
+evaluating or reflecting on the term. Product resolution checks the exact
+declaration under the selection site's authority. Reject missing, ambiguous,
+private, applied or non-mathematical selections and bodyless assumptions.
+Renaming a declaration breaks a stale selection even if another definition
+has the same type. Public visibility alone selects nothing.
 
 `Build::bind_native`'s requirement argument is a designated product reference,
 while its target and locator are ordinary Build data with inferred byte lengths.
