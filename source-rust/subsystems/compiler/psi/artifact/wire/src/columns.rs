@@ -45,8 +45,8 @@ macro_rules! split_record {
         pub(crate) fn $write(
             tables: &mut crate::columns::Tables<Writer>,
             value: &$model,
+            projections: &mut crate::structural_result_wire::ProjectionWindow,
         ) -> Result<(), CodecError> {
-    projections: &mut crate::structural_result_wire::ProjectionWindow,
             let $model { $($before,)* $children, $($after,)* } = value;
             let writer = &mut tables[crate::columns::$table];
             $(<$first as Field<_>>::write(writer, $before)?;)*
@@ -60,8 +60,8 @@ macro_rules! split_record {
 
         pub(crate) fn $read(
             tables: &mut crate::columns::Tables<Reader<'_>>,
+            projections: &mut crate::structural_result_wire::ProjectionWindow,
         ) -> Result<$model, CodecError> {
-    projections: &mut crate::structural_result_wire::ProjectionWindow,
             let reader = &mut tables[crate::columns::$table];
             $(let $before = <$first as Field<_>>::read(reader)?;)*
             let count = reader.count()? as usize;
