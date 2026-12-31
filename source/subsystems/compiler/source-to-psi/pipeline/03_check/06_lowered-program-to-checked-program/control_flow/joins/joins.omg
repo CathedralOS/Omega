@@ -778,23 +778,38 @@ public machine join_collect_conjuncts(
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: bool8 = match prop_id == |sa|::SYMBOLIC_NONE {
+    let lookup: |sa|::PropNodeLookup = match prop_id == |sa|::SYMBOLIC_NONE {
+        true -> |sa|::PropNodeLookup { found: false, node: |sa|::PropositionNode { .. } },
+        false -> |sa|::symbolic_arena_get_prop(arena, prop_id)
+    };
+    let outcome: bool8 = match !lookup.found {
         true -> false,
         false ->
-            match |dynamic_buffer|::allocate::<u32>(0u64) {
-                |dynamic_buffer|::CreateOutcome::Failed -> false,
-                |dynamic_buffer|::CreateOutcome::Ok { buffer as stack_init } -> {
-                    mutable stack: |dynamic_buffer|::DynamicBuffer<u32> = move stack_init;
-                    let ok: bool8 = match |dynamic_buffer|::push_in_place::<u32>(@mutable stack, prop_id) {
-                        false -> false,
-                        true -> {
-                            let budget: u64 = sat_add_u64(|sa|::symbolic_arena_prop_len(arena), 16u64);
-                            flatten_conjuncts_loop(arena, @mutable stack, out, sat_add_u64(budget, budget))
+            match {
+                lookup.node.kind == |sa|::PROP_NODE_TRUTH -> true,
+                lookup.node.kind != |sa|::PROP_NODE_CONJUNCTION -> {
+                    let existing: @[u32] = |dynamic_buffer|::as_slice::<u32>(@$out);
+                    match u32_slice_contains(existing, prop_id, 0u64) {
+                        true -> true,
+                        false -> |dynamic_buffer|::push_in_place::<u32>(out, prop_id)
+                    }
+                },
+                _ ->
+                    match |dynamic_buffer|::allocate::<u32>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> false,
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as stack_init } -> {
+                            mutable stack: |dynamic_buffer|::DynamicBuffer<u32> = move stack_init;
+                            let ok: bool8 = match push_prop_members_rev(arena, lookup.node, @mutable stack, lookup.node.b) {
+                                false -> false,
+                                true -> {
+                                    let budget: u64 = sat_add_u64(|sa|::symbolic_arena_prop_len(arena), 16u64);
+                                    flatten_conjuncts_loop(arena, @mutable stack, out, sat_add_u64(budget, budget))
+                                }
+                            };
+                            |dynamic_buffer|::release::<u32>(move stack);
+                            ok
                         }
-                    };
-                    |dynamic_buffer|::release::<u32>(move stack);
-                    ok
-                }
+                    }
             }
     };
     outcome
@@ -2410,7 +2425,14 @@ public machine weaken_recurrence_trial(
         |dynamic_buffer|::CreateOutcome::Failed -> |sa|::SYMBOLIC_NONE,
         |dynamic_buffer|::CreateOutcome::Ok { buffer as kept_init } -> {
             mutable kept_buf: |dynamic_buffer|::DynamicBuffer<u32> = move kept_init;
-            let status: u8 = filter_provable_conjuncts_step(arena, trial_bounds, substs, premises, arm_hint, 0u64, @mutable kept_buf, false);
+            let status: u8 = match join_build_rel_state(@$arena, premises) {
+                JoinRelStateOutcome::Failed -> 2u8,
+                JoinRelStateOutcome::Ok { state as base_state } -> {
+                    let code: u8 = filter_provable_conjuncts_step(arena, trial_bounds, substs, premises, @base_state, arm_hint, 0u64, @mutable kept_buf, false);
+                    join_rel_state_release(move base_state);
+                    code
+                }
+            };
             let combined: u32 = match status == 2u8 {
                 true -> |sa|::SYMBOLIC_NONE,
                 false -> {
@@ -2650,9 +2672,22 @@ machine rewrite_scalar_term(
 ) -> u32
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: u32 = match term_id == |sa|::SYMBOLIC_NONE || substs.length == 0u64 {
-        true -> term_id,
-        false ->
+    let leaf_lookup: |sa|::ScalarNodeLookup = match term_id == |sa|::SYMBOLIC_NONE || substs.length == 0u64 {
+        true -> |sa|::ScalarNodeLookup { found: false, node: |sa|::ScalarTermNode { .. } },
+        false -> |sa|::symbolic_arena_get_scalar(@$arena, term_id)
+    };
+    let outcome: u32 = match {
+        term_id == |sa|::SYMBOLIC_NONE || substs.length == 0u64 -> term_id,
+        !leaf_lookup.found -> term_id,
+        leaf_lookup.node.kind == |st|::SCALAR_KIND_VALUE -> {
+            let replacement: u32 = lookup_substitution(substs, leaf_lookup.node.a, 0u64);
+            match replacement == |sa|::SYMBOLIC_NONE {
+                true -> term_id,
+                false -> replacement
+            }
+        },
+        !is_unary_scalar_for_scope(leaf_lookup.node.kind) && !is_binary_scalar_for_scope(leaf_lookup.node.kind) -> term_id,
+        _ ->
             match |dynamic_buffer|::allocate::<ScalarRewriteFrame>(0u64) {
                 |dynamic_buffer|::CreateOutcome::Failed -> term_id,
                 |dynamic_buffer|::CreateOutcome::Ok { buffer as work_init } ->
@@ -4613,6 +4648,21 @@ machine join_rel_state_release(
     |dynamic_buffer|::release::<u32>(move atoms);
 }
 
+machine join_rel_state_clear(
+    state: @mutable JoinRelState
+)
+    reaches none
+{
+    |dynamic_buffer|::clear::<u32>(@mutable state.atoms);
+    |dynamic_buffer|::clear::<JoinTermBoolBinding>(@mutable state.bools);
+    |dynamic_buffer|::clear::<JoinTermDefBinding>(@mutable state.defs);
+    |dynamic_buffer|::clear::<JoinRelRow>(@mutable state.rels);
+    |dynamic_buffer|::clear::<u32>(@mutable state.nodes);
+    |dynamic_buffer|::clear::<u32>(@mutable state.eq_comp);
+    |dynamic_buffer|::clear::<u32>(@mutable state.const_nodes);
+    state.has_contradiction = false;
+}
+
 machine join_find_node_index(
     nodes: @[u32],
     term_id: u32,
@@ -6226,6 +6276,166 @@ machine join_resolve_compound_bottom_up_loop(
     outcome
 }
 
+machine run_join_state_congruent_resolved_worklist(
+    arena: @|sa|::SymbolicPropArena,
+    state: @JoinRelState,
+    resolved_keys: @[u32],
+    resolved_vals: @[u32],
+    work_stack: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
+    remaining_steps: u64
+) -> bool8
+    terminates by remaining_steps
+    reaches |virtual_memory|::OsPageMemory
+{
+    let pending: u64 = work_stack.length;
+    let outcome: bool8 = match {
+        pending == 0u64 -> true,
+        remaining_steps == 0u64 -> false,
+        _ -> {
+            let packed_pair: u64 = |dynamic_buffer|::as_slice::<u64>(@$work_stack)[pending - 1u64];
+            |dynamic_buffer|::truncate::<u64>(work_stack, pending - 1u64);
+            let left_term: u32 = (packed_pair >> 32u64) as u32;
+            let raw_right_term: u32 = (packed_pair & 4294967295u64) as u32;
+            let right_term: u32 = join_lookup_resolved_term(resolved_keys, resolved_vals, raw_right_term, 0u64);
+            match join_state_terms_equiv_base(arena, state, left_term, right_term) {
+                true -> run_join_state_congruent_resolved_worklist(arena, state, resolved_keys, resolved_vals, work_stack, remaining_steps - 1u64),
+                false -> {
+                    let left_lookup: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, left_term);
+                    let right_lookup: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, right_term);
+                    match !left_lookup.found || !right_lookup.found {
+                        true -> false,
+                        false -> {
+                            let left_node: |sa|::ScalarTermNode = left_lookup.node;
+                            let right_node: |sa|::ScalarTermNode = right_lookup.node;
+                            match left_node.kind != right_node.kind || left_node.type_tag != right_node.type_tag || left_node.aux != right_node.aux
+                                    || left_node.flags != right_node.flags {
+                                true -> false,
+                                false ->
+                                    match {
+                                        is_unary_scalar_for_scope(left_node.kind) -> {
+                                            let child_pair: u64 = ((left_node.a as u64) << 32u64) | (right_node.a as u64);
+                                            match !|dynamic_buffer|::push_in_place::<u64>(work_stack, child_pair) {
+                                                true -> false,
+                                                false ->
+                                                    run_join_state_congruent_resolved_worklist(
+                                                        arena,
+                                                        state,
+                                                        resolved_keys,
+                                                        resolved_vals,
+                                                        work_stack,
+                                                        remaining_steps - 1u64
+                                                    )
+                                            }
+                                        },
+                                        is_binary_scalar_for_scope(left_node.kind) -> {
+                                            let right_left_resolved: u32 = join_lookup_resolved_term(resolved_keys, resolved_vals, right_node.a, 0u64);
+                                            let right_right_resolved: u32 = join_lookup_resolved_term(resolved_keys, resolved_vals, right_node.b, 0u64);
+                                            let is_commutative: bool8 = join_is_commutative_scalar_kind(left_node.kind);
+                                            let swap_operands: bool8 = is_commutative && !join_state_terms_equiv_base(
+                                                arena,
+                                                state,
+                                                left_node.a,
+                                                right_left_resolved
+                                            ) && !join_state_terms_equiv_base(arena, state, left_node.b, right_right_resolved) && (join_state_terms_equiv_base(
+                                                arena,
+                                                state,
+                                                left_node.a,
+                                                right_right_resolved
+                                            ) || join_state_terms_equiv_base(arena, state, left_node.b, right_left_resolved));
+                                            let first_pair: u64 = match swap_operands {
+                                                true -> ((left_node.a as u64) << 32u64) | (right_node.b as u64),
+                                                false -> ((left_node.a as u64) << 32u64) | (right_node.a as u64)
+                                            };
+                                            let second_pair: u64 = match swap_operands {
+                                                true -> ((left_node.b as u64) << 32u64) | (right_node.a as u64),
+                                                false -> ((left_node.b as u64) << 32u64) | (right_node.b as u64)
+                                            };
+                                            let pushed_both: bool8 = |dynamic_buffer|::push_in_place::<u64>(work_stack, second_pair) && |dynamic_buffer|::push_in_place::<u64>(
+                                                work_stack,
+                                                first_pair
+                                            );
+                                            match !pushed_both {
+                                                true -> false,
+                                                false ->
+                                                    run_join_state_congruent_resolved_worklist(
+                                                        arena,
+                                                        state,
+                                                        resolved_keys,
+                                                        resolved_vals,
+                                                        work_stack,
+                                                        remaining_steps - 1u64
+                                                    )
+                                            }
+                                        },
+                                        _ -> false
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine join_state_match_deep_congruent_in_nodes(
+    arena: @|sa|::SymbolicPropArena,
+    state: @JoinRelState,
+    nodes: @[u32],
+    target_term: u32,
+    target_node: |sa|::ScalarTermNode,
+    resolved_keys: @[u32],
+    resolved_vals: @[u32],
+    work_stack: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
+    cursor: u64
+) -> u32
+    requires cursor <= nodes.length
+    terminates by nodes.length - cursor
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: u32 = match cursor >= nodes.length {
+        true -> |sa|::SYMBOLIC_NONE,
+        false -> {
+            let candidate_term: u32 = nodes[cursor];
+            let cand_lookup: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, candidate_term);
+            let tags_match: bool8 = cand_lookup.found && cand_lookup.node.kind == target_node.kind && cand_lookup.node.type_tag == target_node.type_tag
+                && cand_lookup.node.aux == target_node.aux && cand_lookup.node.flags == target_node.flags;
+            let congruent: bool8 = match tags_match {
+                false -> false,
+                true -> {
+                    |dynamic_buffer|::clear::<u64>(work_stack);
+                    let seed_pair: u64 = ((candidate_term as u64) << 32u64) | (target_term as u64);
+                    |dynamic_buffer|::push_in_place::<u64>(work_stack, seed_pair) && run_join_state_congruent_resolved_worklist(
+                        arena,
+                        state,
+                        resolved_keys,
+                        resolved_vals,
+                        work_stack,
+                        32u64
+                    )
+                }
+            };
+            match congruent {
+                true -> candidate_term,
+                false ->
+                    join_state_match_deep_congruent_in_nodes(
+                        arena,
+                        state,
+                        nodes,
+                        target_term,
+                        target_node,
+                        resolved_keys,
+                        resolved_vals,
+                        work_stack,
+                        cursor + 1u64
+                    )
+            }
+        }
+    };
+    outcome
+}
+
 machine join_state_find_congruent_node(
     arena: @|sa|::SymbolicPropArena,
     state: @JoinRelState,
@@ -6289,15 +6499,31 @@ machine join_state_find_congruent_node(
                                                                 @mutable resolved_vals,
                                                                 64u64
                                                             );
-                                                            let found: u32 = match ok {
-                                                                true ->
-                                                                    join_lookup_resolved_term(
-                                                                        |dynamic_buffer|::as_slice::<u32>(@resolved_keys),
-                                                                        |dynamic_buffer|::as_slice::<u32>(@resolved_vals),
-                                                                        target_term,
-                                                                        0u64
-                                                                    ),
+                                                            let keys_ro: @[u32] = |dynamic_buffer|::as_slice::<u32>(@resolved_keys);
+                                                            let vals_ro: @[u32] = |dynamic_buffer|::as_slice::<u32>(@resolved_vals);
+                                                            let found_bottom_up: u32 = match ok {
+                                                                true -> join_lookup_resolved_term(keys_ro, vals_ro, target_term, 0u64),
                                                                 false -> target_term
+                                                            };
+                                                            let found: u32 = match found_bottom_up != target_term {
+                                                                true -> found_bottom_up,
+                                                                false -> {
+                                                                    let deep_hit: u32 = join_state_match_deep_congruent_in_nodes(
+                                                                        arena,
+                                                                        state,
+                                                                        nodes,
+                                                                        target_term,
+                                                                        sn,
+                                                                        keys_ro,
+                                                                        vals_ro,
+                                                                        @mutable work_stack,
+                                                                        0u64
+                                                                    );
+                                                                    match deep_hit != |sa|::SYMBOLIC_NONE {
+                                                                        true -> deep_hit,
+                                                                        false -> target_term
+                                                                    }
+                                                                }
                                                             };
                                                             |dynamic_buffer|::release::<u32>(move resolved_vals);
                                                             found
@@ -7634,6 +7860,7 @@ machine join_collect_prop_values_walk(
                                         false -> ok_a
                                     }
                                 },
+                                n.kind == |sa|::PROP_NODE_CASE || n.kind == |sa|::PROP_NODE_CONTENT -> join_push_unique_u32(out_values, n.a | 1073741824u32),
                                 join_is_other_valid_prop(n.kind) || n.kind == |sa|::PROP_NODE_FLOAT_SCALARS || n.kind == |sa|::PROP_NODE_IS_MERE -> true,
                                 _ -> false
                             }
@@ -7653,6 +7880,8 @@ machine join_collect_prop_values_walk(
                                         && |dynamic_buffer|::push_in_place::<ScopeWalkItem>(stack, ScopeWalkItem { kind: SCOPE_WALK_SCALAR, handle: sn.b }),
                                 is_unary_scalar_for_scope(sn.kind) ->
                                     |dynamic_buffer|::push_in_place::<ScopeWalkItem>(stack, ScopeWalkItem { kind: SCOPE_WALK_SCALAR, handle: sn.a }),
+                                sn.kind == |st|::SCALAR_KIND_BOOLEAN_FIELD || sn.kind == |st|::SCALAR_KIND_INTEGER_FIELD || sn.kind == |st|::SCALAR_KIND_IEEE_FLOAT_FIELD || sn.kind == |st|::SCALAR_KIND_VIEW_EXTENT || sn.kind == |st|::SCALAR_KIND_STRUCTURAL_READ || sn.kind == |st|::SCALAR_KIND_APPLICATION || sn.kind == |st|::SCALAR_KIND_DECL_APP || sn.kind == |st|::SCALAR_KIND_BYTE_SEQUENCE_PREDICATE ->
+                                    join_push_unique_u32(out_values, item.handle | 2147483648u32),
                                 join_is_leaf_or_storage_scalar(sn.kind) -> true,
                                 _ -> false
                             }
@@ -7881,6 +8110,8 @@ machine copy_u32_range_within_buffer(
 
 machine push_conj_goal_frames(
     arena: @|sa|::SymbolicPropArena,
+    state: @JoinRelState,
+    arm_hint: EdgeArmHintLookup,
     conj_node: |sa|::PropositionNode,
     parent: JoinSplitFrame,
     remaining: u32,
@@ -7894,19 +8125,27 @@ machine push_conj_goal_frames(
         true -> true,
         false -> {
             let m: |sa|::U32HandleLookup = |sa|::symbolic_arena_member_at(arena, conj_node, remaining - 1u32);
-            match !m.found || !|dynamic_buffer|::push_in_place::<JoinSplitFrame>(
-                    frames,
-                    JoinSplitFrame {
-                        goal_id: m.handle,
-                        extra_start: parent.extra_start,
-                        extra_len: parent.extra_len,
-                        split_start: parent.split_start,
-                        split_len: parent.split_len,
-                        depth: parent.depth
-                    }
-                ) {
+            match !m.found {
                 true -> false,
-                false -> push_conj_goal_frames(arena, conj_node, parent, remaining - 1u32, frames)
+                false ->
+                    match join_state_proves_goal(arena, state, m.handle, arm_hint) {
+                        true -> push_conj_goal_frames(arena, state, arm_hint, conj_node, parent, remaining - 1u32, frames),
+                        false ->
+                            match !|dynamic_buffer|::push_in_place::<JoinSplitFrame>(
+                                    frames,
+                                    JoinSplitFrame {
+                                        goal_id: m.handle,
+                                        extra_start: parent.extra_start,
+                                        extra_len: parent.extra_len,
+                                        split_start: parent.split_start,
+                                        split_len: parent.split_len,
+                                        depth: parent.depth
+                                    }
+                                ) {
+                                true -> false,
+                                false -> push_conj_goal_frames(arena, state, arm_hint, conj_node, parent, remaining - 1u32, frames)
+                            }
+                    }
             }
         }
     };
@@ -7994,6 +8233,7 @@ machine run_join_case_split_loop(
     arena: @|sa|::SymbolicPropArena,
     base_premises: @[u32],
     arm_hint: EdgeArmHintLookup,
+    rel_state: @mutable JoinRelState,
     scratch_premises: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
     goal_values_buf: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
     extras_pool: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
@@ -8018,102 +8258,104 @@ machine run_join_case_split_loop(
                 scratch_premises,
                 extras_ro[frame.extra_start..(frame.extra_start + frame.extra_len)]
             );
-            match !copied {
+            join_rel_state_clear(rel_state);
+            let populated: bool8 = copied && populate_join_rel_state(arena, |dynamic_buffer|::as_slice::<u32>(@$scratch_premises), rel_state);
+            match !populated {
                 true -> false,
-                false ->
-                    match join_build_rel_state(arena, |dynamic_buffer|::as_slice::<u32>(@$scratch_premises)) {
-                        JoinRelStateOutcome::Failed -> false,
-                        JoinRelStateOutcome::Ok { state as st_init } -> {
-                            let direct: bool8 = join_state_proves_goal(arena, @st_init, frame.goal_id, arm_hint);
-                            let gl: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, frame.goal_id);
-                            let is_conj_goal: bool8 = !direct && gl.found && gl.node.kind == |sa|::PROP_NODE_CONJUNCTION && gl.node.b > 0u32;
-                            let next_disj: u32 = match direct || is_conj_goal || frame.depth >= 6u32 {
+                false -> {
+                    let direct: bool8 = join_state_proves_goal(arena, @$rel_state, frame.goal_id, arm_hint);
+                    let gl: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, frame.goal_id);
+                    let is_conj_goal: bool8 = !direct && gl.found && gl.node.kind == |sa|::PROP_NODE_CONJUNCTION && gl.node.b > 0u32;
+                    let pushed_conj: bool8 = match is_conj_goal {
+                        false -> false,
+                        true -> push_conj_goal_frames(arena, @$rel_state, arm_hint, gl.node, frame, gl.node.b, frames)
+                    };
+                    let next_disj: u32 = match direct || is_conj_goal || frame.depth >= 6u32 {
+                        true -> |sa|::SYMBOLIC_NONE,
+                        false -> {
+                            let splits_ro: @[u32] = |dynamic_buffer|::as_slice::<u32>(@$splits_pool);
+                            let splits_valid: bool8 = frame.split_start <= splits_ro.length && frame.split_len <= splits_ro.length - frame.split_start;
+                            match !splits_valid {
                                 true -> |sa|::SYMBOLIC_NONE,
-                                false -> {
-                                    let splits_ro: @[u32] = |dynamic_buffer|::as_slice::<u32>(@$splits_pool);
-                                    let splits_valid: bool8 = frame.split_start <= splits_ro.length && frame.split_len <= splits_ro.length - frame.split_start;
-                                    match !splits_valid {
-                                        true -> |sa|::SYMBOLIC_NONE,
-                                        false ->
-                                            join_find_unsplit_disj_premise_atom(
-                                                arena,
-                                                |dynamic_buffer|::as_slice::<u32>(@st_init.atoms),
-                                                splits_ro[frame.split_start..(frame.split_start + frame.split_len)],
-                                                frame.goal_id,
-                                                goal_values_buf
-                                            )
-                                    }
-                                }
-                            };
-                            join_rel_state_release(move st_init);
-                            match {
-                                direct ->
+                                false ->
+                                    join_find_unsplit_disj_premise_atom(
+                                        arena,
+                                        |dynamic_buffer|::as_slice::<u32>(@rel_state.atoms),
+                                        splits_ro[frame.split_start..(frame.split_start + frame.split_len)],
+                                        frame.goal_id,
+                                        goal_values_buf
+                                    )
+                            }
+                        }
+                    };
+                    match {
+                        direct ->
+                            run_join_case_split_loop(
+                                arena,
+                                base_premises,
+                                arm_hint,
+                                rel_state,
+                                scratch_premises,
+                                goal_values_buf,
+                                extras_pool,
+                                splits_pool,
+                                frames,
+                                fuel - 1u64
+                            ),
+                        is_conj_goal ->
+                            match !pushed_conj {
+                                true -> false,
+                                false ->
                                     run_join_case_split_loop(
                                         arena,
                                         base_premises,
                                         arm_hint,
+                                        rel_state,
                                         scratch_premises,
                                         goal_values_buf,
                                         extras_pool,
                                         splits_pool,
                                         frames,
                                         fuel - 1u64
-                                    ),
-                                is_conj_goal -> {
-                                    let pushed_conj: bool8 = push_conj_goal_frames(arena, gl.node, frame, gl.node.b, frames);
-                                    match !pushed_conj {
-                                        true -> false,
-                                        false ->
-                                            run_join_case_split_loop(
-                                                arena,
-                                                base_premises,
-                                                arm_hint,
-                                                scratch_premises,
-                                                goal_values_buf,
-                                                extras_pool,
-                                                splits_pool,
-                                                frames,
-                                                fuel - 1u64
-                                            )
-                                    }
-                                },
-                                next_disj == |sa|::SYMBOLIC_NONE -> false,
-                                _ -> {
-                                    let dl: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, next_disj);
-                                    let pushed_arms: bool8 = dl.found && dl.node.kind == |sa|::PROP_NODE_DISJUNCTION && dl.node.b > 0u32 && push_split_arm_frames(
+                                    )
+                            },
+                        next_disj == |sa|::SYMBOLIC_NONE -> false,
+                        _ -> {
+                            let dl: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, next_disj);
+                            let pushed_arms: bool8 = dl.found && dl.node.kind == |sa|::PROP_NODE_DISJUNCTION && dl.node.b > 0u32 && push_split_arm_frames(
+                                arena,
+                                frame.goal_id,
+                                next_disj,
+                                dl.node,
+                                frame.extra_start,
+                                frame.extra_len,
+                                frame.split_start,
+                                frame.split_len,
+                                sat_add_u32(frame.depth, 1u32),
+                                dl.node.b,
+                                extras_pool,
+                                splits_pool,
+                                frames
+                            );
+                            match !pushed_arms {
+                                true -> false,
+                                false ->
+                                    run_join_case_split_loop(
                                         arena,
-                                        frame.goal_id,
-                                        next_disj,
-                                        dl.node,
-                                        frame.extra_start,
-                                        frame.extra_len,
-                                        frame.split_start,
-                                        frame.split_len,
-                                        sat_add_u32(frame.depth, 1u32),
-                                        dl.node.b,
+                                        base_premises,
+                                        arm_hint,
+                                        rel_state,
+                                        scratch_premises,
+                                        goal_values_buf,
                                         extras_pool,
                                         splits_pool,
-                                        frames
-                                    );
-                                    match !pushed_arms {
-                                        true -> false,
-                                        false ->
-                                            run_join_case_split_loop(
-                                                arena,
-                                                base_premises,
-                                                arm_hint,
-                                                scratch_premises,
-                                                goal_values_buf,
-                                                extras_pool,
-                                                splits_pool,
-                                                frames,
-                                                fuel - 1u64
-                                            )
-                                    }
-                                }
+                                        frames,
+                                        fuel - 1u64
+                                    )
                             }
                         }
                     }
+                }
             }
         }
     };
@@ -8189,17 +8431,26 @@ machine prove_goal_loop_entry(
                                             let proved: bool8 = match !pushed_root {
                                                 true -> false,
                                                 false ->
-                                                    run_join_case_split_loop(
-                                                        arena,
-                                                        premises,
-                                                        arm_hint,
-                                                        @mutable scratch_premises,
-                                                        @mutable goal_values_buf,
-                                                        @mutable extras_pool,
-                                                        @mutable splits_pool,
-                                                        @mutable frames,
-                                                        256u64
-                                                    )
+                                                    match join_rel_state_create() {
+                                                        JoinRelStateOutcome::Failed -> false,
+                                                        JoinRelStateOutcome::Ok { state as rel_state_init } -> {
+                                                            mutable rel_state: JoinRelState = move rel_state_init;
+                                                            let loop_ok: bool8 = run_join_case_split_loop(
+                                                                arena,
+                                                                premises,
+                                                                arm_hint,
+                                                                @mutable rel_state,
+                                                                @mutable scratch_premises,
+                                                                @mutable goal_values_buf,
+                                                                @mutable extras_pool,
+                                                                @mutable splits_pool,
+                                                                @mutable frames,
+                                                                256u64
+                                                            );
+                                                            join_rel_state_release(move rel_state);
+                                                            loop_ok
+                                                        }
+                                                    }
                                             };
                                             |dynamic_buffer|::release::<JoinSplitFrame>(move frames);
                                             |dynamic_buffer|::release::<u32>(move splits_pool);
@@ -8909,6 +9160,7 @@ machine filter_provable_conjuncts_step(
     conjuncts: @[u32],
     substs: @[ParamSubstitutionRow],
     premises: @[u32],
+    base_state: @JoinRelState,
     arm_hint: EdgeArmHintLookup,
     cursor: u64,
     out_kept: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
@@ -8930,15 +9182,32 @@ machine filter_provable_conjuncts_step(
             let goal: u32 = arrival_goal(arena, conjunct, substs);
             match goal == |sa|::SYMBOLIC_NONE {
                 true -> 2u8,
-                false ->
-                    match single_goal_unit_proved(@$arena, goal, premises, arm_hint) {
-                        false -> filter_provable_conjuncts_step(arena, conjuncts, substs, premises, arm_hint, cursor + 1u64, out_kept, true),
+                false -> {
+                    let direct_ok: bool8 = join_state_proves_goal(@$arena, base_state, goal, arm_hint);
+                    let proved: bool8 = match direct_ok {
+                        true -> true,
+                        false -> single_goal_unit_proved(@$arena, goal, premises, arm_hint)
+                    };
+                    match proved {
+                        false -> filter_provable_conjuncts_step(arena, conjuncts, substs, premises, base_state, arm_hint, cursor + 1u64, out_kept, true),
                         true ->
                             match |dynamic_buffer|::push_in_place::<u32>(out_kept, conjunct) {
                                 false -> 2u8,
-                                true -> filter_provable_conjuncts_step(arena, conjuncts, substs, premises, arm_hint, cursor + 1u64, out_kept, dropped_any)
+                                true ->
+                                    filter_provable_conjuncts_step(
+                                        arena,
+                                        conjuncts,
+                                        substs,
+                                        premises,
+                                        base_state,
+                                        arm_hint,
+                                        cursor + 1u64,
+                                        out_kept,
+                                        dropped_any
+                                    )
                             }
                     }
+                }
             }
         }
     };
@@ -9052,17 +9321,27 @@ machine check_single_arrival_step(
                                                     let subst_valid: bool8 = subst_start <= subst_pool_ro.length && subst_len <= subst_pool_ro.length - subst_start;
                                                     let check_code: u8 = match collected_conj && subst_valid {
                                                         false -> 2u8,
-                                                        true ->
-                                                            filter_provable_conjuncts_step(
-                                                                arena,
-                                                                |dynamic_buffer|::as_slice::<u32>(@conj_buf),
-                                                                @subst_pool_ro[subst_start..(subst_start + subst_len)],
-                                                                |dynamic_buffer|::as_slice::<u32>(@premises_buf),
-                                                                hint,
-                                                                0u64,
-                                                                @mutable kept_buf,
-                                                                false
-                                                            )
+                                                        true -> {
+                                                            let premises_ro: @[u32] = |dynamic_buffer|::as_slice::<u32>(@premises_buf);
+                                                            match join_build_rel_state(@$arena, premises_ro) {
+                                                                JoinRelStateOutcome::Failed -> 2u8,
+                                                                JoinRelStateOutcome::Ok { state as base_state } -> {
+                                                                    let code: u8 = filter_provable_conjuncts_step(
+                                                                        arena,
+                                                                        |dynamic_buffer|::as_slice::<u32>(@conj_buf),
+                                                                        @subst_pool_ro[subst_start..(subst_start + subst_len)],
+                                                                        premises_ro,
+                                                                        @base_state,
+                                                                        hint,
+                                                                        0u64,
+                                                                        @mutable kept_buf,
+                                                                        false
+                                                                    );
+                                                                    join_rel_state_release(move base_state);
+                                                                    code
+                                                                }
+                                                            }
+                                                        }
                                                     };
                                                     let next_acc: ArrivalPassSummary = match {
                                                         check_code == 2u8 ->

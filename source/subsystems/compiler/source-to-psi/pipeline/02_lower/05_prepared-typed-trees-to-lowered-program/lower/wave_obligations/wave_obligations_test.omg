@@ -3339,3 +3339,227 @@ public machine test_byte_word_read_write_window_obligations_twins()
         }
     }
 }
+
+// Positive and fail-closed soundness twins for mutable-slice local view-extent
+// preservation across multi-predecessor join edges (`walk_locals_for_merge_edge`
+// in `wave_obligations/builder.omg`):
+// - Positive: a mutated slice local (`@mutable [u8]`) stored on incoming branch
+//   edges gets per-edge `PT_EDGE` `VIEW_EXTENT(merge_p) == VIEW_EXTENT(src_p)`
+//   facts connecting its branch-specific post-write place to the join merge place.
+// - Negative: an unmutated slice local (`local_whole_mutated == 0`) gets no
+//   spurious `VIEW_EXTENT` merge-edge fact.
+public machine test_slice_local_join_edge_emits_view_extent_equality_twins()
+    satisfies WaveObligationsTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    assert_true(count_join_edge_view_extent_eqs(true) >= 2u64);
+    assert_true(count_join_edge_view_extent_eqs(false) == 0u64);
+
+    machine count_join_edge_view_extent_eqs(
+        mutate_slice_local: bool8
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        let counted: u64 = match |lowered_program|::lowered_program_create() {
+            |lowered_program|::LoweredProgramCreateOutcome::Failed -> {
+                crash Trap;
+            },
+            |lowered_program|::LoweredProgramCreateOutcome::Ok { program as prog_init } -> {
+                mutable program: |lowered_program|::LoweredProgram = move prog_init;
+                |lowered_program|::init_lowered_program(@mutable program);
+
+                let slice_u8_ty: u32 = push_test_type(@mutable program, |lowered_types|::TY_KIND_SLICE, |typed_side|::TYPE_U8, 0u32);
+                let mut_slice_ty: u32 = push_test_type(@mutable program, |lowered_types|::TY_KIND_REFERENCE, slice_u8_ty, |lowered_types|::REF_ACCESS_MUTABLE);
+
+                // Local 1: `cond: bool8` (param)
+                // Local 2: `param_a: @mutable [u8]` (param)
+                // Local 3: `param_b: @mutable [u8]` (param)
+                // Local 4: `sa: @mutable [u8]` (local under test)
+                assert_true(|dynamic_buffer|::push_in_place::<|lowered_program|::LoweredLocal>(
+                    @mutable program.locals,
+                    |lowered_program|::LoweredLocal { type_id: |typed_side|::TYPE_BOOL, is_param: true, .. }
+                ));
+                assert_true(|dynamic_buffer|::push_in_place::<|lowered_program|::LoweredLocal>(
+                    @mutable program.locals,
+                    |lowered_program|::LoweredLocal { type_id: mut_slice_ty, is_param: true, .. }
+                ));
+                assert_true(|dynamic_buffer|::push_in_place::<|lowered_program|::LoweredLocal>(
+                    @mutable program.locals,
+                    |lowered_program|::LoweredLocal { type_id: mut_slice_ty, is_param: true, .. }
+                ));
+                assert_true(|dynamic_buffer|::push_in_place::<|lowered_program|::LoweredLocal>(
+                    @mutable program.locals,
+                    |lowered_program|::LoweredLocal {
+                        type_id: mut_slice_ty,
+                        is_mutable: mutate_slice_local,
+                        is_param: false,
+                        ..
+                    }
+                ));
+                program.local_count = 4u32;
+
+                // Block 1 (entry): params + branch(cond, 2, 3)
+                let inst_cond: u32 = |lowered_program|::append_inst(
+                    @mutable program,
+                    1u32,
+                    |lowered_program|::OP_PARAM,
+                    |typed_side|::TYPE_BOOL,
+                    1u32,
+                    0u32,
+                    0u64
+                );
+                let inst_pa: u32 = |lowered_program|::append_inst(@mutable program, 1u32, |lowered_program|::OP_PARAM, mut_slice_ty, 2u32, 0u32, 0u64);
+                let inst_pb: u32 = |lowered_program|::append_inst(@mutable program, 1u32, |lowered_program|::OP_PARAM, mut_slice_ty, 3u32, 0u32, 0u64);
+                let b1_count: u32 = 3u32;
+
+                // Block 2 (then): optionally store param_a into local 4, jump(4)
+                let b2_start: u32 = b1_count;
+                let b2_count: u32 = match mutate_slice_local {
+                    true -> {
+                        let _s1: u32 = |lowered_program|::append_inst(
+                            @mutable program,
+                            2u32,
+                            |lowered_program|::OP_STORE_LOCAL,
+                            mut_slice_ty,
+                            4u32,
+                            inst_pa,
+                            0u64
+                        );
+                        1u32
+                    },
+                    false -> 0u32
+                };
+
+                // Block 3 (else): optionally store param_b into local 4, jump(4)
+                let b3_start: u32 = b2_start +| b2_count;
+                let b3_count: u32 = match mutate_slice_local {
+                    true -> {
+                        let _s2: u32 = |lowered_program|::append_inst(
+                            @mutable program,
+                            3u32,
+                            |lowered_program|::OP_STORE_LOCAL,
+                            mut_slice_ty,
+                            4u32,
+                            inst_pb,
+                            0u64
+                        );
+                        1u32
+                    },
+                    false -> 0u32
+                };
+
+                // Block 4 (join): load local 4 and return unit
+                let b4_start: u32 = b3_start +| b3_count;
+                let _ld4: u32 = |lowered_program|::append_inst(@mutable program, 4u32, |lowered_program|::OP_LOAD_LOCAL, mut_slice_ty, 4u32, 0u32, 0u64);
+                let b4_count: u32 = 1u32;
+
+                assert_true(|dynamic_buffer|::push_in_place::<|lowered_program|::LoweredBlock>(
+                    @mutable program.blocks,
+                    |lowered_program|::LoweredBlock {
+                        inst_start: 0u32,
+                        inst_count: b1_count,
+                        terminator_kind: |lowered_program|::TERM_BRANCH,
+                        term_val_a: inst_cond,
+                        term_target_true: 2u32,
+                        term_target_false: 3u32,
+                        ..
+                    }
+                ));
+                assert_true(|dynamic_buffer|::push_in_place::<|lowered_program|::LoweredBlock>(
+                    @mutable program.blocks,
+                    |lowered_program|::LoweredBlock {
+                        inst_start: b2_start,
+                        inst_count: b2_count,
+                        terminator_kind: |lowered_program|::TERM_JUMP,
+                        term_target_true: 4u32,
+                        ..
+                    }
+                ));
+                assert_true(|dynamic_buffer|::push_in_place::<|lowered_program|::LoweredBlock>(
+                    @mutable program.blocks,
+                    |lowered_program|::LoweredBlock {
+                        inst_start: b3_start,
+                        inst_count: b3_count,
+                        terminator_kind: |lowered_program|::TERM_JUMP,
+                        term_target_true: 4u32,
+                        ..
+                    }
+                ));
+                assert_true(|dynamic_buffer|::push_in_place::<|lowered_program|::LoweredBlock>(
+                    @mutable program.blocks,
+                    |lowered_program|::LoweredBlock {
+                        inst_start: b4_start,
+                        inst_count: b4_count,
+                        terminator_kind: |lowered_program|::TERM_RETURN,
+                        ..
+                    }
+                ));
+                program.block_count = 4u32;
+
+                assert_true(|dynamic_buffer|::push_in_place::<|lowered_program|::LoweredMachine>(
+                    @mutable program.machines,
+                    |lowered_program|::LoweredMachine {
+                        local_start: 0u32,
+                        local_count: 4u32,
+                        param_count: 3u32,
+                        entry_block: 1u32,
+                        block_start: 0u32,
+                        block_count: 4u32,
+                        return_type: |typed_side|::TYPE_UNIT,
+                        ..
+                    }
+                ));
+                program.machine_count = 1u32;
+
+                let res: |wave_builder|::WaveBuildOutcome = |wave_builder|::build_wave_tables(@mutable program, 0u64, 1u64);
+                assert_true(res.ok && res.machines_built == 1u32);
+
+                let k_rows: @[|lp_val|::KnowledgeRow] = |dynamic_buffer|::as_slice::<|lp_val|::KnowledgeRow>(@program.wave_tables.knowledge.rows);
+                let found_count: u64 = count_edge_extent_eqs(@program.wave_tables.body_props, k_rows, 0u64, 0u64);
+                |lowered_program|::lowered_program_release(move program);
+                found_count
+            }
+        };
+        counted
+
+        machine count_edge_extent_eqs(
+            arena: @|sa|::SymbolicPropArena,
+            rows: @[|lp_val|::KnowledgeRow],
+            cursor: u64,
+            acc: u64
+        ) -> u64
+            requires cursor <= rows.length
+            reaches none
+            terminates by rows.length - cursor
+        {
+            let outcome: u64 = match cursor == rows.length {
+                true -> acc,
+                false -> {
+                    let row: |lp_val|::KnowledgeRow = rows[cursor];
+                    let is_edge_ext: bool8 = match row.available_from.kind == |lp_obl|::PT_EDGE {
+                        false -> false,
+                        true -> {
+                            let plk: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, row.proposition);
+                            match plk.found && plk.node.kind == |sa|::PROP_NODE_EQUAL {
+                                false -> false,
+                                true -> {
+                                    let lhs: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, plk.node.a);
+                                    let rhs: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, plk.node.b);
+                                    lhs.found && rhs.found && lhs.node.kind == |st|::SCALAR_KIND_VIEW_EXTENT && rhs.node.kind == |st|::SCALAR_KIND_VIEW_EXTENT
+                                }
+                            }
+                        }
+                    };
+                    let next_acc: u64 = match is_edge_ext {
+                        true -> acc +| 1u64,
+                        false -> acc
+                    };
+                    count_edge_extent_eqs(arena, rows, cursor + 1u64, next_acc)
+                }
+            };
+            outcome
+        }
+    }
+}

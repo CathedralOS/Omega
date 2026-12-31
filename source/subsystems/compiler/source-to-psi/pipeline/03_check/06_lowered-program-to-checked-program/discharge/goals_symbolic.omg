@@ -4303,7 +4303,163 @@ public machine discharge_goal_symbolic(
         }
     }
 
+    // Sound Conjunction Introduction (`Î“ âŠ¢ P_0 âˆ§ ... âˆ§ P_{k-1} âŸº âˆ€i, Î“ âŠ¢ P_i`):
+    // Flatten top-level `PROP_NODE_CONJUNCTION` goals so each conjunct runs
+    // through the fast trail/order/float/bits kernels and gets its own clean
+    // `splitting` case/step budget instead of cross-product exploding in
+    // `try_shared_conjunction_split`. Any unproved conjunct fails closed.
     machine discharge_via_prover_and_kernels(
+        goal_target: DischargeTarget,
+        wave_value_count: u64,
+        prop_arena: @mutable |sa|::SymbolicPropArena,
+        pool: @mutable |prover|::ProverScratchPool,
+        v_scratch: @mutable |verify|::BatchVerifyScratch,
+        d_scratch: @mutable DischargeScratch
+    ) -> DischargeOutcome
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let root_lk: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(@$prop_arena, goal_target.goal_prop_id);
+        let outcome: DischargeOutcome = match root_lk.found && root_lk.node.kind == |sa|::PROP_NODE_CONJUNCTION && root_lk.node.b >= 2u32 {
+            false -> discharge_single_goal_via_prover_and_kernels(goal_target, wave_value_count, prop_arena, pool, v_scratch, d_scratch),
+            true -> {
+                let saved_wl: u64 = d_scratch.worklist_u32.length;
+                let pushed_root: bool8 = |dynamic_buffer|::push_in_place::<u32>(@mutable d_scratch.worklist_u32, goal_target.goal_prop_id);
+                let budget_limit: u64 = prop_arena.props.prop_nodes.length +| 16u64;
+                let conj_res: DischargeOutcome = match pushed_root {
+                    false -> DischargeOutcome {
+                            status: DISCHARGE_STATUS_UNPROVED,
+                            proof_root_id: 0u32,
+                            detail_id: goal_target.goal_prop_id
+                        },
+                    true -> discharge_conj_worklist(goal_target, wave_value_count, prop_arena, pool, v_scratch, d_scratch, saved_wl, false, budget_limit)
+                };
+                match saved_wl <= d_scratch.worklist_u32.length {
+                    true -> |dynamic_buffer|::truncate::<u32>(@mutable d_scratch.worklist_u32, saved_wl),
+                    false -> {}
+                };
+                conj_res
+            }
+        };
+        outcome
+
+        machine push_conj_rev_buf(
+            arena: @|sa|::SymbolicPropArena,
+            node: |sa|::PropositionNode,
+            worklist: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+            remaining: u32
+        ) -> bool8
+            requires remaining <= node.b
+            reaches |virtual_memory|::OsPageMemory
+            terminates by remaining
+        {
+            let mem: |sa|::U32HandleLookup = match remaining > 0u32 {
+                true -> |sa|::symbolic_arena_member_at(arena, node, remaining - 1u32),
+                false -> |sa|::U32HandleLookup { found: false, handle: 0u32 }
+            };
+            let pushed: bool8 = remaining > 0u32 && mem.found && |dynamic_buffer|::push_in_place::<u32>(worklist, mem.handle);
+            transition {
+                remaining == 0u32 -> true,
+                !pushed -> false,
+                _ -> push_conj_rev_buf(arena, node, worklist, remaining - 1u32)
+            }
+        }
+
+        machine discharge_conj_worklist(
+            base_target: DischargeTarget,
+            wave_value_count: u64,
+            prop_arena: @mutable |sa|::SymbolicPropArena,
+            pool: @mutable |prover|::ProverScratchPool,
+            v_scratch: @mutable |verify|::BatchVerifyScratch,
+            d_scratch: @mutable DischargeScratch,
+            base_wl: u64,
+            any_beyond_floor: bool8,
+            budget: u64
+        ) -> DischargeOutcome
+            reaches |virtual_memory|::OsPageMemory
+            terminates by budget
+        {
+            let cur_len: u64 = d_scratch.worklist_u32.length;
+            let out: DischargeOutcome = match {
+                cur_len <= base_wl ->
+                    DischargeOutcome {
+                        status: match any_beyond_floor {
+                            true -> DISCHARGE_STATUS_BEYOND_FLOOR,
+                            false -> DISCHARGE_STATUS_PROVED_SEARCH
+                        },
+                        proof_root_id: 0u32,
+                        detail_id: match any_beyond_floor {
+                            true -> base_target.goal_prop_id,
+                            false -> 0u32
+                        }
+                    },
+                budget == 0u64 -> DischargeOutcome {
+                        status: DISCHARGE_STATUS_UNPROVED,
+                        proof_root_id: 0u32,
+                        detail_id: base_target.goal_prop_id
+                    },
+                _ -> {
+                    let top_idx: u64 = cur_len - 1u64;
+                    let top_id: u32 = |dynamic_buffer|::as_slice::<u32>(@d_scratch.worklist_u32)[top_idx];
+                    |dynamic_buffer|::truncate::<u32>(@mutable d_scratch.worklist_u32, top_idx);
+                    let top_lk: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(@$prop_arena, top_id);
+                    match top_lk.found && top_lk.node.kind == |sa|::PROP_NODE_CONJUNCTION && top_lk.node.b >= 2u32 {
+                        true ->
+                            match push_conj_rev_buf(@$prop_arena, top_lk.node, @mutable d_scratch.worklist_u32, top_lk.node.b) {
+                                true ->
+                                    discharge_conj_worklist(
+                                        base_target,
+                                        wave_value_count,
+                                        prop_arena,
+                                        pool,
+                                        v_scratch,
+                                        d_scratch,
+                                        base_wl,
+                                        any_beyond_floor,
+                                        budget - 1u64
+                                    ),
+                                false -> DischargeOutcome {
+                                        status: DISCHARGE_STATUS_UNPROVED,
+                                        proof_root_id: 0u32,
+                                        detail_id: top_id
+                                    }
+                            },
+                        false -> {
+                            mutable sub_target: DischargeTarget = base_target;
+                            sub_target.goal_prop_id = top_id;
+                            let sub_out: DischargeOutcome = discharge_single_goal_via_prover_and_kernels(
+                                sub_target,
+                                wave_value_count,
+                                prop_arena,
+                                pool,
+                                v_scratch,
+                                d_scratch
+                            );
+                            match {
+                                discharge_status_is_proved(sub_out.status) ->
+                                    discharge_conj_worklist(
+                                        base_target,
+                                        wave_value_count,
+                                        prop_arena,
+                                        pool,
+                                        v_scratch,
+                                        d_scratch,
+                                        base_wl,
+                                        any_beyond_floor,
+                                        budget - 1u64
+                                    ),
+                                sub_out.status == DISCHARGE_STATUS_BEYOND_FLOOR ->
+                                    discharge_conj_worklist(base_target, wave_value_count, prop_arena, pool, v_scratch, d_scratch, base_wl, true, budget - 1u64),
+                                _ -> sub_out
+                            }
+                        }
+                    }
+                }
+            };
+            out
+        }
+    }
+
+    machine discharge_single_goal_via_prover_and_kernels(
         goal_target: DischargeTarget,
         wave_value_count: u64,
         prop_arena: @mutable |sa|::SymbolicPropArena,

@@ -1008,12 +1008,15 @@ public data IntegerAffineBound [copy] {
 public data OrderScratch [linear] {
     scalar_bounds: |db|::DynamicBuffer<IntegerAffineBound>;
     math_bounds: |db|::DynamicBuffer<IntegerAffineBound>;
+    value_scalar_heads: |db|::DynamicBuffer<u32>;
+    value_scalar_next: |db|::DynamicBuffer<u32>;
     orders: |db|::DynamicBuffer<TranslatedOrderFact>;
     inputs: |db|::DynamicBuffer<u32>;
     sources: |db|::DynamicBuffer<u32>;
     forms: |affine|::NormalForms;
     graph: |paths|::OrderGraph;
     prepared: bool8;
+    value_index_ready: bool8;
 }
 
 public machine create_order_scratch(
@@ -1024,12 +1027,15 @@ public machine create_order_scratch(
     OrderScratch {
         scalar_bounds: |facts|::empty::<IntegerAffineBound>(),
         math_bounds: |facts|::empty::<IntegerAffineBound>(),
+        value_scalar_heads: |facts|::empty::<u32>(),
+        value_scalar_next: |facts|::empty::<u32>(),
         orders: |facts|::empty::<TranslatedOrderFact>(),
         inputs: |facts|::empty::<u32>(),
         sources: |facts|::empty::<u32>(),
         forms: |affine|::create_normal_forms(),
         graph: |paths|::create_order_graph(),
-        prepared: false
+        prepared: false,
+        value_index_ready: false
     }
 }
 
@@ -1041,15 +1047,20 @@ public machine release_order_scratch(
     let {
         scalar_bounds,
         math_bounds,
+        value_scalar_heads,
+        value_scalar_next,
         orders,
         inputs,
         sources,
         forms,
         graph,
-        prepared as _
+        prepared as _,
+        value_index_ready as _
     } = move owned;
     |db|::release::<IntegerAffineBound>(move scalar_bounds);
     |db|::release::<IntegerAffineBound>(move math_bounds);
+    |db|::release::<u32>(move value_scalar_heads);
+    |db|::release::<u32>(move value_scalar_next);
     |affine|::release_normal_forms(move forms);
     |paths|::release_order_graph(move graph);
     |db|::release::<TranslatedOrderFact>(move orders);
@@ -1064,12 +1075,15 @@ public machine clear_order_scratch(
 {
     |db|::clear::<IntegerAffineBound>(@mutable storage.scalar_bounds);
     |db|::clear::<IntegerAffineBound>(@mutable storage.math_bounds);
+    |db|::clear::<u32>(@mutable storage.value_scalar_heads);
+    |db|::clear::<u32>(@mutable storage.value_scalar_next);
     |db|::clear::<TranslatedOrderFact>(@mutable storage.orders);
     |db|::clear::<u32>(@mutable storage.inputs);
     |db|::clear::<u32>(@mutable storage.sources);
     |affine|::clear_normal_forms(@mutable storage.forms);
     |paths|::clear_order_graph(@mutable storage.graph);
     storage.prepared = false;
+    storage.value_index_ready = false;
 }
 
 public machine trim_order_scratch(
@@ -1080,6 +1094,8 @@ public machine trim_order_scratch(
     clear_order_scratch(storage);
     |facts|::trim_column::<IntegerAffineBound>(@mutable storage.scalar_bounds, |tables|::PROVER_RETAINED_EXACT_TRIM);
     |facts|::trim_column::<IntegerAffineBound>(@mutable storage.math_bounds, |tables|::PROVER_RETAINED_EXACT_TRIM);
+    |facts|::trim_column::<u32>(@mutable storage.value_scalar_heads, |tables|::PROVER_RETAINED_EXACT_TRIM);
+    |facts|::trim_column::<u32>(@mutable storage.value_scalar_next, |tables|::PROVER_RETAINED_EXACT_TRIM);
     |facts|::trim_column::<TranslatedOrderFact>(@mutable storage.orders, |tables|::PROVER_RETAINED_EXACT_TRIM);
     |facts|::trim_column::<u32>(@mutable storage.inputs, |tables|::PROVER_RETAINED_EXACT_TRIM);
     |facts|::trim_column::<u32>(@mutable storage.sources, |tables|::PROVER_RETAINED_EXACT_TRIM);
@@ -2244,6 +2260,79 @@ machine close_intervals(
     }
 }
 
+machine index_value_scalars_step(
+    storage: @|arena|::SymbolicPropArena,
+    cache: @mutable OrderScratch,
+    position: u64,
+    limit: u64
+) -> bool8
+    requires position <= limit
+    terminates by limit - position
+    reaches |vm|::OsPageMemory
+{
+    let outcome: bool8 = match position == limit {
+        true -> true,
+        false -> {
+            let handle: u32 = match position <= 4294967295u64 {
+                true -> position as u32,
+                false -> 0u32
+            };
+            let bound_slice: @[IntegerAffineBound] = |db|::as_slice::<IntegerAffineBound>(@cache.scalar_bounds);
+            let has_bound: bool8 = position < bound_slice.length && (bound_slice[position].lower.valid || bound_slice[position].upper.valid);
+            let entry: |arena|::ScalarNodeLookup = match has_bound && handle != 0u32 {
+                true -> |arena|::symbolic_arena_get_scalar(storage, handle),
+                false -> |arena|::ScalarNodeLookup { found: false, node: |arena|::ScalarTermNode { .. } }
+            };
+            let step_ok: bool8 = match entry.found && entry.node.kind == |kinds|::SCALAR_KIND_VALUE {
+                false -> true,
+                true -> {
+                    let value_id: u64 = entry.node.a as u64;
+                    match value_id >= 1048576u64 {
+                        true -> false,
+                        false -> {
+                            let need_len: u64 = value_id + 1u64;
+                            let ensured: bool8 = |db|::ensure_len_zeroed_in_place::<u32>(@mutable cache.value_scalar_heads, need_len);
+                            match ensured && position < cache.value_scalar_next.length && value_id < cache.value_scalar_heads.length {
+                                false -> false,
+                                true -> {
+                                    let prev_head: u32 = |db|::as_slice::<u32>(@cache.value_scalar_heads)[value_id];
+                                    let next_mut: @mutable [u32] = |db|::as_mut_slice::<u32>(@mutable cache.value_scalar_next);
+                                    next_mut[position] = prev_head;
+                                    let heads_mut: @mutable [u32] = |db|::as_mut_slice::<u32>(@mutable cache.value_scalar_heads);
+                                    heads_mut[value_id] = handle;
+                                    true
+                                }
+                            }
+                        }
+                    }
+                }
+            };
+            match !step_ok {
+                true -> false,
+                false -> index_value_scalars_step(storage, cache, position + 1u64, limit)
+            }
+        }
+    };
+    outcome
+}
+
+machine rebuild_value_scalar_index(
+    storage: @|arena|::SymbolicPropArena,
+    cache: @mutable OrderScratch
+) -> bool8
+    reaches |vm|::OsPageMemory
+{
+    |db|::clear::<u32>(@mutable cache.value_scalar_heads);
+    |db|::clear::<u32>(@mutable cache.value_scalar_next);
+    let total_scalars: u64 = cache.scalar_bounds.length;
+    let sized: bool8 = |db|::ensure_len_zeroed_in_place::<u32>(@mutable cache.value_scalar_next, total_scalars);
+    let outcome: bool8 = match !sized {
+        true -> false,
+        false -> index_value_scalars_step(storage, cache, 0u64, total_scalars)
+    };
+    outcome
+}
+
 public machine prepare_bounds(
     storage: @|arena|::SymbolicPropArena,
     cache: @mutable OrderScratch
@@ -2259,7 +2348,10 @@ public machine prepare_bounds(
     );
     let rounds: u64 = cache.orders.length;
     match ready && new_terms {
-        true -> close_intervals(storage, cache, rounds),
+        true -> {
+            close_intervals(storage, cache, rounds);
+            cache.value_index_ready = rebuild_value_scalar_index(storage, cache);
+        },
         false -> {}
     };
     ready
@@ -2464,6 +2556,33 @@ machine tighten_value_scalar_bounds(
     outcome
 }
 
+machine tighten_value_scalar_bounds_indexed(
+    storage: @|arena|::SymbolicPropArena,
+    scalars: @[IntegerAffineBound],
+    next_links: @[u32],
+    handle: u32,
+    integer: |arena|::IntTypeRow,
+    remaining_steps: u64,
+    current: IntegerAffineBound
+) -> IntegerAffineBound
+    terminates by remaining_steps
+{
+    let slot: u64 = handle as u64;
+    let outcome: IntegerAffineBound = match handle == 0u32 || remaining_steps == 0u64 || slot >= scalars.length || slot >= next_links.length {
+        true -> current,
+        false -> {
+            let carrier_info: |terms|::Carrier = |terms|::carrier(storage, handle);
+            let next_bound: IntegerAffineBound = match carrier_info.valid && carrier_info.kind == |terms|::INTEGER && carrier_info.integer.carrier == integer.carrier
+                    && carrier_info.integer.sign == integer.sign && carrier_info.integer.bits == integer.bits {
+                true -> tighten(current, scalars[slot]),
+                false -> current
+            };
+            tighten_value_scalar_bounds_indexed(storage, scalars, next_links, next_links[slot], integer, remaining_steps - 1u64, next_bound)
+        }
+    };
+    outcome
+}
+
 machine atom_interval_bound(
     storage: @|arena|::SymbolicPropArena,
     cache: @OrderScratch,
@@ -2481,7 +2600,27 @@ machine atom_interval_bound(
                 bits: ((atom >> 40u64) & 65535u64) as u16
             };
             let base: IntegerAffineBound = carrier_bound(integer);
-            tighten_value_scalar_bounds(storage, |db|::as_slice::<IntegerAffineBound>(@cache.scalar_bounds), handle, integer, 0u64, base)
+            let scalars_ro: @[IntegerAffineBound] = |db|::as_slice::<IntegerAffineBound>(@cache.scalar_bounds);
+            match cache.value_index_ready {
+                true -> {
+                    let heads_ro: @[u32] = |db|::as_slice::<u32>(@cache.value_scalar_heads);
+                    let value_slot: u64 = handle as u64;
+                    match value_slot < heads_ro.length {
+                        false -> base,
+                        true ->
+                            tighten_value_scalar_bounds_indexed(
+                                storage,
+                                scalars_ro,
+                                |db|::as_slice::<u32>(@cache.value_scalar_next),
+                                heads_ro[value_slot],
+                                integer,
+                                scalars_ro.length,
+                                base
+                            )
+                    }
+                },
+                false -> tighten_value_scalar_bounds(storage, scalars_ro, handle, integer, 0u64, base)
+            }
         },
         _ -> IntegerAffineBound { .. }
     };
@@ -2811,6 +2950,80 @@ machine try_single_premise_bound(
     outcome
 }
 
+machine form_contains_atom(
+    forms: @|affine|::NormalForms,
+    form: |affine|::Form,
+    target_atom: u64,
+    cursor: u64
+) -> bool8
+    requires cursor <= form.length
+    terminates by form.length - cursor
+{
+    let outcome: bool8 = match cursor == form.length {
+        true -> false,
+        false ->
+            match |affine|::item(forms, form, cursor).atom == target_atom {
+                true -> true,
+                false -> form_contains_atom(forms, form, target_atom, cursor + 1u64)
+            }
+    };
+    outcome
+}
+
+machine forms_share_atom_step(
+    forms: @|affine|::NormalForms,
+    left: |affine|::Form,
+    right: |affine|::Form,
+    cursor: u64
+) -> bool8
+    requires cursor <= left.length
+    terminates by left.length - cursor
+{
+    let outcome: bool8 = match cursor == left.length {
+        true -> false,
+        false ->
+            match form_contains_atom(forms, right, |affine|::item(forms, left, cursor).atom, 0u64) {
+                true -> true,
+                false -> forms_share_atom_step(forms, left, right, cursor + 1u64)
+            }
+    };
+    outcome
+}
+
+machine forms_share_atom(
+    forms: @|affine|::NormalForms,
+    left: |affine|::Form,
+    right: |affine|::Form
+) -> bool8 {
+    left.valid && right.valid && forms_share_atom_step(forms, left, right, 0u64)
+}
+
+machine form_is_unit_single_atom(
+    forms: @|affine|::NormalForms,
+    form: |affine|::Form
+) -> bool8 {
+    form.valid && (form.length == 0u64 || (form.length == 1u64 && |affine|::item(forms, form, 0u64).amount == 1i64))
+}
+
+machine form_is_unit_diff_in_graph(
+    forms: @|affine|::NormalForms,
+    form: |affine|::Form
+) -> bool8 {
+    form.valid && match {
+        form.length == 0u64 -> true,
+        form.length == 1u64 -> {
+            let amt: i64 = |affine|::item(forms, form, 0u64).amount;
+            amt == 1i64 || amt == -1i64
+        },
+        form.length == 2u64 -> {
+            let a0: i64 = |affine|::item(forms, form, 0u64).amount;
+            let a1: i64 = |affine|::item(forms, form, 1u64).amount;
+            (a0 == 1i64 && a1 == -1i64) || (a0 == -1i64 && a1 == 1i64)
+        },
+        _ -> false
+    }
+}
+
 machine affine_premise_bound_proves(
     storage: @|arena|::SymbolicPropArena,
     cache: @mutable OrderScratch,
@@ -2862,8 +3075,26 @@ machine affine_premise_bound_proves(
             false -> {
                 let idx: u64 = remaining - 1u64;
                 let premise: TranslatedOrderFact = |db|::as_slice::<TranslatedOrderFact>(@cache.orders)[idx];
-                let ok_pos: bool8 = try_single_premise_bound(storage, cache, node, domain, lhs_form, rhs_form, left_bound, right_bound, premise, 1i64);
-                let ok_neg: bool8 = !ok_pos && premise.equality && try_single_premise_bound(
+                let simple_goal_and_graph_edge: bool8 = form_is_unit_single_atom(@cache.forms, lhs_form) && form_is_unit_single_atom(@cache.forms, rhs_form)
+                    && form_is_unit_diff_in_graph(@cache.forms, premise.distance);
+                let premise_relevant: bool8 = !simple_goal_and_graph_edge && premise.distance.valid && (premise.distance.length > 2u64 || forms_share_atom(
+                    @cache.forms,
+                    premise.distance,
+                    lhs_form
+                ) || forms_share_atom(@cache.forms, premise.distance, rhs_form));
+                let ok_pos: bool8 = premise_relevant && try_single_premise_bound(
+                    storage,
+                    cache,
+                    node,
+                    domain,
+                    lhs_form,
+                    rhs_form,
+                    left_bound,
+                    right_bound,
+                    premise,
+                    1i64
+                );
+                let ok_neg: bool8 = premise_relevant && !ok_pos && premise.equality && try_single_premise_bound(
                     storage,
                     cache,
                     node,
@@ -3653,6 +3884,39 @@ public machine direct_policy_or_divide_bound(
     ))
 }
 
+public machine direct_order_endpoints_prove(
+    storage: @mutable |arena|::SymbolicPropArena,
+    context: @|facts|::Known,
+    scratch: @mutable |facts|::KnownScratch,
+    cache: @mutable OrderScratch,
+    goal: u32
+) -> bool8
+    reaches |vm|::OsPageMemory
+{
+    let entry: |arena|::PropNodeLookup = |arena|::symbolic_arena_get_prop(@$storage, goal);
+    let node: |arena|::PropositionNode = entry.node;
+    let domain: u8 = match |terms|::scalar_relation(node.kind) {
+        true -> |facts|::SCALAR,
+        false -> |facts|::MATH
+    };
+    let compatible: bool8 = |terms|::math_relation(node.kind) || |terms|::valid_relation(@$storage, node);
+    let ready: bool8 = context.ready && entry.found && order_relation(node.kind) && compatible && (orders_current(@$cache, context) || build_translated_order_facts(
+        storage,
+        context,
+        scratch,
+        cache
+    )) && prepare_bounds(@$storage, cache);
+    let left: IntegerAffineBound = match ready {
+        true -> integer_affine_bound(@$cache, |facts|::Term { domain: domain, handle: node.a }),
+        false -> IntegerAffineBound { .. }
+    };
+    let right: IntegerAffineBound = match ready {
+        true -> integer_affine_bound(@$cache, |facts|::Term { domain: domain, handle: node.b }),
+        false -> IntegerAffineBound { .. }
+    };
+    ready && wide_literal_endpoints_prove(@$storage, domain, node.a, node.b, left, right, node.kind)
+}
+
 public machine inconsistent_orders(
     storage: @mutable |arena|::SymbolicPropArena,
     context: @|facts|::Known,
@@ -3700,26 +3964,50 @@ public machine try_create_order_scratch(
                                     |facts|::release_quad::<IntegerAffineBound, IntegerAffineBound, TranslatedOrderFact, u32>(move q1);
                                     OrderScratchCreateOutcome::Failed
                                 },
-                                |paths|::OrderGraphCreateOutcome::Ok { graph } -> {
-                                    let {
-                                        first as scalar_bounds,
-                                        second as math_bounds,
-                                        third as orders,
-                                        fourth as inputs
-                                    } = move q1;
-                                    OrderScratchCreateOutcome::Ok {
-                                        scratch: OrderScratch {
-                                            scalar_bounds: move scalar_bounds,
-                                            math_bounds: move math_bounds,
-                                            orders: move orders,
-                                            inputs: move inputs,
-                                            sources: move sources,
-                                            forms: move forms,
-                                            graph: move graph,
-                                            prepared: false
-                                        }
+                                |paths|::OrderGraphCreateOutcome::Ok { graph } ->
+                                    match |db|::allocate::<u32>(0u64) {
+                                        |db|::CreateOutcome::<u32>::Failed -> {
+                                            |paths|::release_order_graph(move graph);
+                                            |affine|::release_normal_forms(move forms);
+                                            |db|::release::<u32>(move sources);
+                                            |facts|::release_quad::<IntegerAffineBound, IntegerAffineBound, TranslatedOrderFact, u32>(move q1);
+                                            OrderScratchCreateOutcome::Failed
+                                        },
+                                        |db|::CreateOutcome::<u32>::Ok { buffer as value_scalar_heads } ->
+                                            match |db|::allocate::<u32>(0u64) {
+                                                |db|::CreateOutcome::<u32>::Failed -> {
+                                                    |db|::release::<u32>(move value_scalar_heads);
+                                                    |paths|::release_order_graph(move graph);
+                                                    |affine|::release_normal_forms(move forms);
+                                                    |db|::release::<u32>(move sources);
+                                                    |facts|::release_quad::<IntegerAffineBound, IntegerAffineBound, TranslatedOrderFact, u32>(move q1);
+                                                    OrderScratchCreateOutcome::Failed
+                                                },
+                                                |db|::CreateOutcome::<u32>::Ok { buffer as value_scalar_next } -> {
+                                                    let {
+                                                        first as scalar_bounds,
+                                                        second as math_bounds,
+                                                        third as orders,
+                                                        fourth as inputs
+                                                    } = move q1;
+                                                    OrderScratchCreateOutcome::Ok {
+                                                        scratch: OrderScratch {
+                                                            scalar_bounds: move scalar_bounds,
+                                                            math_bounds: move math_bounds,
+                                                            value_scalar_heads: move value_scalar_heads,
+                                                            value_scalar_next: move value_scalar_next,
+                                                            orders: move orders,
+                                                            inputs: move inputs,
+                                                            sources: move sources,
+                                                            forms: move forms,
+                                                            graph: move graph,
+                                                            prepared: false,
+                                                            value_index_ready: false
+                                                        }
+                                                    }
+                                                }
+                                            }
                                     }
-                                }
                             }
                     }
             }

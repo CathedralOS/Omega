@@ -1047,13 +1047,12 @@ machine contrary_order(
     reaches |vm|::OsPageMemory
 {
     let reverse: u32 = reverse_order(storage, node, swap);
-    reverse != 0u32 && (|transport|::exact_or_closed(storage, context, reverse) || (full && |graph|::translated_fact_order(
+    reverse != 0u32 && (|transport|::exact_or_closed(storage, context, reverse) || (full && |graph|::direct_order_endpoints_prove(
         storage,
         context,
         @mutable worker.known,
         cache,
-        reverse,
-        |tables|::MODE_FULL
+        reverse
     )))
 }
 

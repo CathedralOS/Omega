@@ -43,6 +43,9 @@ public data OrderGraph [linear] {
     arcs: |db|::DynamicBuffer<Arc>;
     paths: |db|::DynamicBuffer<Path>;
     buckets: |tables|::DirtyHashTable;
+    cached_source: u32;
+    cached_arc_count: u64;
+    cached_cycle: bool8;
 }
 
 public machine create_order_graph(
@@ -54,7 +57,10 @@ public machine create_order_graph(
         vertices: |facts|::empty::<Vertex>(),
         arcs: |facts|::empty::<Arc>(),
         paths: |facts|::empty::<Path>(),
-        buckets: |tables|::create_dirty_table()
+        buckets: |tables|::create_dirty_table(),
+        cached_source: 0u32,
+        cached_arc_count: 0u64,
+        cached_cycle: false
     }
 }
 
@@ -63,7 +69,15 @@ public machine release_order_graph(
 )
     reaches |vm|::OsPageMemory
 {
-    let { vertices, arcs, paths, buckets } = move owned;
+    let {
+        vertices,
+        arcs,
+        paths,
+        buckets,
+        cached_source as _,
+        cached_arc_count as _,
+        cached_cycle as _
+    } = move owned;
     |tables|::release_dirty_table(move buckets);
     |db|::release::<Vertex>(move vertices);
     |db|::release::<Arc>(move arcs);
@@ -79,6 +93,9 @@ public machine clear_order_graph(
     |db|::clear::<Arc>(@mutable storage.arcs);
     |db|::clear::<Path>(@mutable storage.paths);
     reset_buckets(@mutable storage.buckets);
+    storage.cached_source = 0u32;
+    storage.cached_arc_count = 0u64;
+    storage.cached_cycle = false;
 }
 
 public machine trim_order_graph(
@@ -378,21 +395,48 @@ public machine distance(
 ) -> Result
     reaches |vm|::OsPageMemory
 {
-    |db|::clear::<Path>(@mutable graph.paths);
     let count: u64 = graph.vertices.length;
-    let ready: bool8 = source != 0u32 && target != 0u32 && (target as u64) <= count && |db|::resize_zeroed_in_place::<Path>(@mutable graph.paths, count +| 1u64)
-        && initialize(|db|::as_mut_slice::<Path>(@mutable graph.paths), source);
-    let cycle: bool8 = ready && longest(|db|::as_mut_slice::<Path>(@mutable graph.paths), |db|::as_slice::<Arc>(@graph.arcs), count) != 0u32;
-    let rows: @[Path] = |db|::as_slice::<Path>(@graph.paths);
-    let result_path: Path = match ready && (target as u64) < rows.length {
-        true -> rows[target as u64],
-        false -> Path { .. }
+    let cache_hit: bool8 = source != 0u32 && target != 0u32 && graph.cached_source == source && graph.cached_arc_count == graph.arcs.length && graph.paths.length == count +| 1u64
+        && (target as u64) < graph.paths.length;
+    let outcome: Result = match cache_hit {
+        true -> {
+            let rows: @[Path] = |db|::as_slice::<Path>(@graph.paths);
+            let cached_path: Path = rows[target as u64];
+            Result {
+                known: cached_path.reached,
+                distance: cached_path.distance,
+                contradiction: graph.cached_cycle
+            }
+        },
+        false -> {
+            |db|::clear::<Path>(@mutable graph.paths);
+            graph.cached_source = 0u32;
+            let ready: bool8 = source != 0u32 && target != 0u32 && (target as u64) <= count && |db|::resize_zeroed_in_place::<Path>(
+                @mutable graph.paths,
+                count +| 1u64
+            ) && initialize(|db|::as_mut_slice::<Path>(@mutable graph.paths), source);
+            let cycle: bool8 = ready && longest(|db|::as_mut_slice::<Path>(@mutable graph.paths), |db|::as_slice::<Arc>(@graph.arcs), count) != 0u32;
+            match ready {
+                true -> {
+                    graph.cached_source = source;
+                    graph.cached_arc_count = graph.arcs.length;
+                    graph.cached_cycle = cycle;
+                },
+                false -> {}
+            };
+            let rows: @[Path] = |db|::as_slice::<Path>(@graph.paths);
+            let result_path: Path = match ready && (target as u64) < rows.length {
+                true -> rows[target as u64],
+                false -> Path { .. }
+            };
+            Result {
+                known: result_path.reached,
+                distance: result_path.distance,
+                contradiction: cycle
+            }
+        }
     };
-    Result {
-        known: result_path.reached,
-        distance: result_path.distance,
-        contradiction: cycle
-    }
+    outcome
 }
 
 public machine proves(
@@ -437,6 +481,7 @@ public machine inconsistent_orders(
     reaches |vm|::OsPageMemory
 {
     |db|::clear::<Path>(@mutable graph.paths);
+    graph.cached_source = 0u32;
     let count: u64 = graph.vertices.length;
     let initialized: bool8 = count > 0u64 && graph.arcs.length > 0u64 && |db|::resize_fill_in_place::<Path>(
         @mutable graph.paths,
@@ -488,7 +533,10 @@ public machine try_create_order_graph(
                                             vertices: move vertices,
                                             arcs: move arcs,
                                             paths: move paths,
-                                            buckets: move buckets
+                                            buckets: move buckets,
+                                            cached_source: 0u32,
+                                            cached_arc_count: 0u64,
+                                            cached_cycle: false
                                         }
                                     }
                             }
