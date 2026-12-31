@@ -21,41 +21,130 @@ public machine admitted(
     declaration: u32,
     application: u32
 ) -> bool8 {
-    let outcome: bool8 = match counts.calling_abi_signature_count <= 256u64 {
-        true -> {
-            mutable seen_small: [bool8; 256];
-            admitted_with_seen(
+    let requests: u64 = counts.calling_policy_request_count;
+    let signatures: u64 = counts.calling_abi_signature_count;
+    let machines: u64 = counts.machine_count;
+    mutable selected: |calls|::PolicyInstance = |calls|::PolicyInstance { .. };
+    let outcome: bool8 = match {
+        declaration == 0 || application == 0 || requests > calling_policy_requests.length -> false,
+        signatures > calling_abi_signatures.length || machines > machine_rows.length -> false,
+        !select(semantic, @calling_policy_requests[..requests], declaration, application, @mutable selected, 0) -> false,
+        selected.declaration == 0 || selected.callable_kind != |calls|::CALLABLE_TARGET_MACHINE || selected.callable == 0 -> false,
+        selected.declaration as u64 > counts.proof_declaration_count || !|scope|::owns_callable(semantic, tables.proof_callable_associations, counts.proof_callable_association_count, selected.declaration, selected.callable_kind, selected.callable) ->
+            false,
+        counts.service_schema_count > tables.service_schemas.length -> false,
+        selected.signature_count == 0 || selected.signature_count > signatures -> false,
+        _ -> {
+            let machine_slot: u64 = |catalog|::retained_machine_index(@machine_rows[..machines], selected.callable);
+            mutable ids: |wire|::WireReader = |wire|::WireReader { offset: selected.signatures_start };
+            let requirements: Arrivals = resolve(@tables.service_schemas[..counts.service_schema_count], declaration, application, 0);
+            machine_slot < machines && machine_slot < machine_rows.length && machine_rows[machine_slot].contract.has_declaration && signatures_present_unbuffered(
                 semantic,
-                counts,
-                tables,
-                calling_abi_signatures,
-                calling_policy_requests,
-                machine_rows,
+                selected.signatures_start,
+                @mutable ids,
+                @calling_abi_signatures[..signatures],
                 names,
-                declaration,
-                application,
-                @mutable seen_small[..]
-            )
-        },
-        false -> {
-            mutable cold_frame_guard: [u64; 513];
-            cold_frame_guard[0] = counts.calling_abi_signature_count;
-            mutable seen_large: [bool8; |catalog|::DEFAULT_MACHINE_SLOTS];
-            admitted_with_seen(
-                semantic,
-                counts,
-                tables,
-                calling_abi_signatures,
-                calling_policy_requests,
-                machine_rows,
-                names,
-                declaration,
-                application,
-                @mutable seen_large[..]
+                requirements,
+                false,
+                false,
+                0u64,
+                selected.signature_count
             )
         }
     };
     outcome
+
+    machine already_seen_wire_id(
+        semantic: @[u8],
+        scan: @mutable |wire|::WireReader,
+        target_id: u64,
+        remaining: u64
+    ) -> bool8
+        terminates by remaining
+    {
+        let outcome: bool8 = match remaining == 0u64 {
+            true -> false,
+            false -> {
+                let prior: |wire|::ReadU64Result = |wire|::read_id(scan, semantic);
+                match prior.status != |codec|::CODEC_OK || prior.value == target_id {
+                    true -> true,
+                    false -> already_seen_wire_id(semantic, scan, target_id, remaining - 1u64)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine signature_index_unbuffered(
+        rows: @[|calls|::CallingAbiSignatureRow],
+        id: u64,
+        index: u64
+    ) -> u64
+        requires index <= rows.length
+        terminates by rows.length - index
+    {
+        transition {
+            index == rows.length || rows[index].signature_id == id -> index,
+            _ -> signature_index_unbuffered(rows, id, index + 1u64)
+        }
+    }
+
+    machine signatures_present_unbuffered(
+        semantic: @[u8],
+        signatures_start: u64,
+        ids: @mutable |wire|::WireReader,
+        signatures: @[|calls|::CallingAbiSignatureRow],
+        names: @[|prefix|::IdentitySlot],
+        requirements: Arrivals,
+        first_found: bool8,
+        second_found: bool8,
+        checked: u64,
+        remaining: u64
+    ) -> bool8
+        requires checked <= signatures.length && remaining <= signatures.length - checked
+        terminates by remaining
+    {
+        let outcome: bool8 = match remaining == 0u64 {
+            true -> first_found && second_found,
+            false -> {
+                let id: |wire|::ReadU64Result = |wire|::read_id(ids, semantic);
+                let slot: u64 = signature_index_unbuffered(signatures, id.value, 0u64);
+                mutable prior_scan: |wire|::WireReader = |wire|::WireReader { offset: signatures_start };
+                match {
+                    id.status != |codec|::CODEC_OK || slot >= signatures.length || already_seen_wire_id(semantic, @mutable prior_scan, id.value, checked) ->
+                        false,
+                    signatures[slot].declaring_application == 0 || signatures[slot].requirement_identity == 0 -> false,
+                    _ -> {
+                        let requirement: u64 = signatures[slot].requirement_identity as u64;
+                        match requirement < names.length {
+                            false -> false,
+                            true -> {
+                                let first: bool8 = matches(semantic, names[requirement], requirements.first);
+                                let second: bool8 = matches(semantic, names[requirement], requirements.second);
+                                match (first && first_found) || (second && second_found) || checked >= signatures.length {
+                                    true -> false,
+                                    false ->
+                                        signatures_present_unbuffered(
+                                            semantic,
+                                            signatures_start,
+                                            ids,
+                                            signatures,
+                                            names,
+                                            requirements,
+                                            first_found || first,
+                                            second_found || second,
+                                            checked + 1u64,
+                                            remaining - 1u64
+                                        )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
 }
 
 public machine admitted_with_seen(

@@ -1,5 +1,6 @@
 // Resolve the scalar callable inputs of a selected, closed program.
 // A descriptor retains a body. Only a call can propagate an actual value.
+use {psi_publication_records}/metadata_arena.omg;
 use {callable_reachable}/callable_reachable.omg as reach;
 use {psi_artifact_wire}/codecs/sections/calling/callable_and_contract_catalog.omg as callables;
 use {psi_artifact_wire}/codecs/scalars/scalar_module_declarations.omg as scope;
@@ -437,8 +438,6 @@ machine resolve_unbounded(
     }
 }
 
-const SMALL_CALL_SITE_SCRATCH: u64 = 512u64;
-
 machine count_machine_call_sites(
     operations: @[|scalar|::ScalarOperation],
     index: u64,
@@ -493,74 +492,6 @@ machine count_call_sites(
         }
     };
     outcome
-}
-
-machine resolve_sites_small(
-    graph: @|scope|::ScalarGraph,
-    graph_rows: @[|scope|::GraphMachine],
-    machines: @[|program|::MachineSummary],
-    parameters: @[|scalar|::ScalarValue],
-    operations: @[|scalar|::ScalarOperation],
-    arguments: @[u64],
-    descriptors: @[|callables|::MachineDescriptorRow],
-    formals: @mutable [Formal],
-    root: u64
-) -> bool8 {
-    mutable cold_frame_guard: [u64; 513];
-    cold_frame_guard[0] = machines.length;
-    mutable site_rows: [|reach|::CallSiteDesc; SMALL_CALL_SITE_SCRATCH];
-    mutable selected: [u64; SMALL_CALL_SITE_SCRATCH];
-    mutable unresolved: [bool8; SMALL_CALL_SITE_SCRATCH];
-    resolve_with_site_scratch(
-        graph,
-        graph_rows,
-        machines,
-        parameters,
-        operations,
-        arguments,
-        descriptors,
-        formals,
-        root,
-        @mutable site_rows[..],
-        @mutable selected[..],
-        @mutable unresolved[..]
-    )
-}
-
-// Safe stack ceiling for the pure `reaches none` fallback tier.
-// Large/self-hosted callers pass heap-backed slices to `resolve_with_site_scratch`.
-const LARGE_CALL_SITE_SCRATCH: u64 = 4096u64;
-
-machine resolve_sites_large(
-    graph: @|scope|::ScalarGraph,
-    graph_rows: @[|scope|::GraphMachine],
-    machines: @[|program|::MachineSummary],
-    parameters: @[|scalar|::ScalarValue],
-    operations: @[|scalar|::ScalarOperation],
-    arguments: @[u64],
-    descriptors: @[|callables|::MachineDescriptorRow],
-    formals: @mutable [Formal],
-    root: u64
-) -> bool8 {
-    mutable cold_frame_guard: [u64; 513];
-    cold_frame_guard[0] = machines.length;
-    mutable site_rows: [|reach|::CallSiteDesc; LARGE_CALL_SITE_SCRATCH];
-    mutable selected: [u64; LARGE_CALL_SITE_SCRATCH];
-    mutable unresolved: [bool8; LARGE_CALL_SITE_SCRATCH];
-    resolve_with_site_scratch(
-        graph,
-        graph_rows,
-        machines,
-        parameters,
-        operations,
-        arguments,
-        descriptors,
-        formals,
-        root,
-        @mutable site_rows[..],
-        @mutable selected[..],
-        @mutable unresolved[..]
-    )
 }
 
 public machine resolve_with_site_scratch(
@@ -625,12 +556,45 @@ machine resolve_active(
                                 @mutable empty_unresolved[..]
                             )
                         },
-                        false -> {
-                            match estimated <= SMALL_CALL_SITE_SCRATCH {
-                                true -> resolve_sites_small(graph, graph_rows, machines, parameters, operations, arguments, descriptors, formals, root),
-                                false -> resolve_sites_large(graph, graph_rows, machines, parameters, operations, arguments, descriptors, formals, root)
+                        false ->
+                            match |metadata_arena|::create_scratch_zeroed::<|reach|::CallSiteDesc>(estimated) {
+                                |metadata_arena|::ScratchAllocation::Failed -> false,
+                                |metadata_arena|::ScratchAllocation::Ok { storage as sites_buf } -> {
+                                    mutable sites_storage: |metadata_arena|::ScratchBuffer<|reach|::CallSiteDesc> = move sites_buf;
+                                    let resolved: bool8 = match |metadata_arena|::create_scratch_zeroed::<u64>(estimated) {
+                                        |metadata_arena|::ScratchAllocation::Failed -> false,
+                                        |metadata_arena|::ScratchAllocation::Ok { storage as selected_buf } -> {
+                                            mutable selected_storage: |metadata_arena|::ScratchBuffer<u64> = move selected_buf;
+                                            let inner: bool8 = match |metadata_arena|::create_scratch_zeroed::<bool8>(estimated) {
+                                                |metadata_arena|::ScratchAllocation::Failed -> false,
+                                                |metadata_arena|::ScratchAllocation::Ok { storage as unresolved_buf } -> {
+                                                    mutable unresolved_storage: |metadata_arena|::ScratchBuffer<bool8> = move unresolved_buf;
+                                                    let ok: bool8 = resolve_with_site_scratch(
+                                                        graph,
+                                                        graph_rows,
+                                                        machines,
+                                                        parameters,
+                                                        operations,
+                                                        arguments,
+                                                        descriptors,
+                                                        formals,
+                                                        root,
+                                                        |metadata_arena|::scratch_as_mut_slice::<|reach|::CallSiteDesc>(@mutable sites_storage),
+                                                        |metadata_arena|::scratch_as_mut_slice::<u64>(@mutable selected_storage),
+                                                        |metadata_arena|::scratch_as_mut_slice::<bool8>(@mutable unresolved_storage)
+                                                    );
+                                                    |metadata_arena|::release_scratch::<bool8>(move unresolved_storage);
+                                                    ok
+                                                }
+                                            };
+                                            |metadata_arena|::release_scratch::<u64>(move selected_storage);
+                                            inner
+                                        }
+                                    };
+                                    |metadata_arena|::release_scratch::<|reach|::CallSiteDesc>(move sites_storage);
+                                    resolved
+                                }
                             }
-                        }
                     }
             }
         }

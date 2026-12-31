@@ -1,3 +1,5 @@
+use {psi_publication_records}/metadata_arena.omg;
+use inspection/inspection_arena.omg;
 use {psi_artifact_wire}/codecs/sections/structure/expanded_module.omg as expanded;
 use {psi_artifact_wire}/codecs/machines/scalar/calls/array_guarantees.omg;
 use {psi_artifact_wire}/codecs/machines/scalar/calls/transfer_bounds.omg as transfers;
@@ -208,203 +210,6 @@ machine read_owned_needs_larger_tier(
     }
 }
 
-machine read_owned_small(
-    bytes: @[u8],
-    limits: |closed|::PsiLoadLimits,
-    target: @[u8],
-    machines: @mutable [MachineSummary],
-    parameters: @mutable [|scalar|::ScalarValue],
-    operations: @mutable [|scalar|::ScalarOperation],
-    arguments: @mutable [u64],
-    native_admission: bool8,
-    scratch: @mutable InspectionWorkspace
-) -> InspectionStatus {
-    mutable cold_frame_guard: [u64; 513];
-    cold_frame_guard[0] = bytes.length;
-    mutable ids: [|prefix|::IdentitySlot; 2048];
-    mutable block_rows: [|scalar|::ScalarBlock; 256];
-    mutable block_params: [|scalar|::ScalarValue; 256];
-    mutable block_literals: [u8; 4096];
-    mutable record_rows: [|inputs|::Input; 128];
-    mutable proof_rows: [[u64; 4]; 128];
-    mutable rt_rows: [|scalar|::RuntimeIndex; 128];
-    mutable rr_rows: [|inputs|::RecordResult; 128];
-    mutable declaration_scratch: [u8; 65536];
-    mutable goals: [|evidence|::GoalLink; 256];
-    mutable types: [u32; 256];
-    mutable graph_rows: [|scope|::GraphMachine; 128];
-    mutable rl_places: [|retained|::Place; 512];
-    mutable rl_fields: [|retained|::Field; 1024];
-    mutable rl_key_segments: [u64; 2048];
-    mutable rl_domains: [|retained|::DomainRow; 128];
-    mutable rl_clauses: [|conditions|::Comparison; 128];
-    inspect_program(
-        bytes,
-        limits,
-        target,
-        machines,
-        parameters,
-        operations,
-        arguments,
-        @mutable block_rows[..],
-        @mutable block_params[..],
-        @mutable block_literals[..],
-        @mutable record_rows[..],
-        @mutable proof_rows[..],
-        @mutable rt_rows[..],
-        @mutable rr_rows[..],
-        native_admission,
-        @mutable ids[..],
-        scratch,
-        @mutable declaration_scratch[..],
-        @mutable goals[..],
-        @mutable types[..],
-        @mutable graph_rows[..],
-        @mutable rl_places[..],
-        @mutable rl_fields[..],
-        @mutable rl_key_segments[..],
-        @mutable rl_domains[..],
-        @mutable rl_clauses[..]
-    )
-}
-
-machine read_owned_medium(
-    bytes: @[u8],
-    limits: |closed|::PsiLoadLimits,
-    target: @[u8],
-    machines: @mutable [MachineSummary],
-    parameters: @mutable [|scalar|::ScalarValue],
-    operations: @mutable [|scalar|::ScalarOperation],
-    arguments: @mutable [u64],
-    native_admission: bool8,
-    scratch: @mutable InspectionWorkspace
-) -> InspectionStatus {
-    mutable cold_frame_guard: [u64; 513];
-    cold_frame_guard[0] = bytes.length;
-    mutable ids: [|prefix|::IdentitySlot; 32768];
-    mutable block_rows: [|scalar|::ScalarBlock; 2048];
-    mutable block_params: [|scalar|::ScalarValue; |scalar|::DEFAULT_BLOCK_PARAM_SLOTS];
-    mutable block_literals: [u8; |scalar|::DEFAULT_BYTE_LITERAL_POOL_BYTES];
-    mutable record_rows: [|inputs|::Input; 1024];
-    mutable proof_rows: [[u64; 4]; 1024];
-    mutable rt_rows: [|scalar|::RuntimeIndex; 1024];
-    mutable rr_rows: [|inputs|::RecordResult; 1024];
-    mutable declaration_scratch: [u8; 262144];
-    mutable goals: [|evidence|::GoalLink; 1024];
-    mutable types: [u32; 512];
-    mutable graph_rows: [|scope|::GraphMachine; 1024];
-    mutable rl_places: [|retained|::Place; 2048];
-    mutable rl_fields: [|retained|::Field; 4096];
-    mutable rl_key_segments: [u64; 8192];
-    mutable rl_domains: [|retained|::DomainRow; 512];
-    mutable rl_clauses: [|conditions|::Comparison; 512];
-    inspect_program(
-        bytes,
-        limits,
-        target,
-        machines,
-        parameters,
-        operations,
-        arguments,
-        @mutable block_rows[..],
-        @mutable block_params[..],
-        @mutable block_literals[..],
-        @mutable record_rows[..],
-        @mutable proof_rows[..],
-        @mutable rt_rows[..],
-        @mutable rr_rows[..],
-        native_admission,
-        @mutable ids[..],
-        scratch,
-        @mutable declaration_scratch[..],
-        @mutable goals[..],
-        @mutable types[..],
-        @mutable graph_rows[..],
-        @mutable rl_places[..],
-        @mutable rl_fields[..],
-        @mutable rl_key_segments[..],
-        @mutable rl_domains[..],
-        @mutable rl_clauses[..]
-    )
-}
-
-// Safe stack ceilings for the pure `reaches none` fallback wrapper `read_owned_large`.
-// Hosted / self-hosted callers supply heap-backed `DynamicBuffer` slices directly to `inspect_program`.
-const STACK_LARGE_IDENTITIES: u64 = 8192u64;
-const STACK_LARGE_BLOCKS: u64 = 2048u64;
-const STACK_LARGE_BLOCK_PARAMS: u64 = 2048u64;
-const STACK_LARGE_META_BYTES: u64 = 131072u64;
-const STACK_LARGE_MACHINES: u64 = 2048u64;
-const STACK_LARGE_CALL_SITES: u64 = 8192u64;
-const STACK_LARGE_COLD_ROWS: u64 = 1024u64;
-const STACK_LARGE_LINK_COLD_ROWS: u64 = 2048u64;
-const STACK_LARGE_GOALS: u64 = 2048u64;
-const STACK_LARGE_RL_PLACES: u64 = 1024u64;
-const STACK_LARGE_RL_FIELDS: u64 = 2048u64;
-const STACK_LARGE_RL_KEYS: u64 = 4096u64;
-const STACK_LARGE_RL_DOMAINS: u64 = 512u64;
-const STACK_LARGE_RL_CLAUSES: u64 = 512u64;
-
-machine read_owned_large(
-    bytes: @[u8],
-    limits: |closed|::PsiLoadLimits,
-    target: @[u8],
-    machines: @mutable [MachineSummary],
-    parameters: @mutable [|scalar|::ScalarValue],
-    operations: @mutable [|scalar|::ScalarOperation],
-    arguments: @mutable [u64],
-    native_admission: bool8,
-    scratch: @mutable InspectionWorkspace
-) -> InspectionStatus {
-    mutable cold_frame_guard: [u64; 513];
-    cold_frame_guard[0] = bytes.length;
-    mutable ids: [|prefix|::IdentitySlot; STACK_LARGE_IDENTITIES];
-    mutable block_rows: [|scalar|::ScalarBlock; STACK_LARGE_BLOCKS];
-    mutable block_params: [|scalar|::ScalarValue; STACK_LARGE_BLOCK_PARAMS];
-    mutable block_literals: [u8; |scalar|::DEFAULT_BYTE_LITERAL_POOL_BYTES];
-    mutable record_rows: [|inputs|::Input; STACK_LARGE_COLD_ROWS];
-    mutable proof_rows: [[u64; 4]; STACK_LARGE_COLD_ROWS];
-    mutable rt_rows: [|scalar|::RuntimeIndex; STACK_LARGE_COLD_ROWS];
-    mutable rr_rows: [|inputs|::RecordResult; STACK_LARGE_COLD_ROWS];
-    mutable declaration_scratch: [u8; STACK_LARGE_META_BYTES];
-    mutable goals: [|evidence|::GoalLink; STACK_LARGE_GOALS];
-    mutable types: [u32; 1024];
-    mutable graph_rows: [|scope|::GraphMachine; STACK_LARGE_MACHINES];
-    mutable rl_places: [|retained|::Place; STACK_LARGE_RL_PLACES];
-    mutable rl_fields: [|retained|::Field; STACK_LARGE_RL_FIELDS];
-    mutable rl_key_segments: [u64; STACK_LARGE_RL_KEYS];
-    mutable rl_domains: [|retained|::DomainRow; STACK_LARGE_RL_DOMAINS];
-    mutable rl_clauses: [|conditions|::Comparison; STACK_LARGE_RL_CLAUSES];
-    inspect_program(
-        bytes,
-        limits,
-        target,
-        machines,
-        parameters,
-        operations,
-        arguments,
-        @mutable block_rows[..],
-        @mutable block_params[..],
-        @mutable block_literals[..],
-        @mutable record_rows[..],
-        @mutable proof_rows[..],
-        @mutable rt_rows[..],
-        @mutable rr_rows[..],
-        native_admission,
-        @mutable ids[..],
-        scratch,
-        @mutable declaration_scratch[..],
-        @mutable goals[..],
-        @mutable types[..],
-        @mutable graph_rows[..],
-        @mutable rl_places[..],
-        @mutable rl_fields[..],
-        @mutable rl_key_segments[..],
-        @mutable rl_domains[..],
-        @mutable rl_clauses[..]
-    )
-}
-
 // Standalone readers return an owned program. Hosted callers instead
 // consume the checked prefix in place, before lending the workspace again.
 machine read_owned(
@@ -418,9 +223,19 @@ machine read_owned(
     native_admission: bool8
 ) -> Inspection {
     mutable scratch: InspectionWorkspace;
-    let status: InspectionStatus = match {
-        bytes.length <= 1048576u64 -> {
-            let small: InspectionStatus = read_owned_small(
+    let status: InspectionStatus = match |inspection_arena|::create_scalar_owned_arena() {
+        |inspection_arena|::ScalarOwnedArenaAlloc::Failed -> InspectionStatus::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
+        |inspection_arena|::ScalarOwnedArenaAlloc::Ok { arena as created } -> {
+            mutable arena: |inspection_arena|::ScalarOwnedArena = move created;
+            let initial_literals: u64 = match bytes.length >= 256u64 {
+                true -> bytes.length,
+                false -> 256u64
+            };
+            let initial_meta: u64 = match bytes.length >= 1024u64 {
+                true -> bytes.length,
+                false -> 1024u64
+            };
+            let res: InspectionStatus = attempt_read_owned(
                 bytes,
                 limits,
                 target,
@@ -429,53 +244,154 @@ machine read_owned(
                 operations,
                 arguments,
                 native_admission,
-                @mutable scratch
+                @mutable scratch,
+                @mutable arena,
+                256u64,
+                32u64,
+                64u64,
+                initial_literals,
+                initial_meta,
+                32u64,
+                64u64,
+                14u64
             );
-            match read_owned_needs_larger_tier(@small, scratch.summary.count) {
-                false -> small,
-                true -> {
-                    let medium: InspectionStatus = read_owned_medium(
-                        bytes,
-                        limits,
-                        target,
-                        machines,
-                        parameters,
-                        operations,
-                        arguments,
-                        native_admission,
-                        @mutable scratch
-                    );
-                    match read_owned_needs_larger_tier(@medium, scratch.summary.count) {
-                        false -> medium,
-                        true -> read_owned_large(bytes, limits, target, machines, parameters, operations, arguments, native_admission, @mutable scratch)
-                    }
-                }
-            }
-        },
-        bytes.length <= 4194304u64 -> {
-            let medium: InspectionStatus = read_owned_medium(
-                bytes,
-                limits,
-                target,
-                machines,
-                parameters,
-                operations,
-                arguments,
-                native_admission,
-                @mutable scratch
-            );
-            match read_owned_needs_larger_tier(@medium, scratch.summary.count) {
-                false -> medium,
-                true -> read_owned_large(bytes, limits, target, machines, parameters, operations, arguments, native_admission, @mutable scratch)
-            }
-        },
-        _ -> read_owned_large(bytes, limits, target, machines, parameters, operations, arguments, native_admission, @mutable scratch)
+            |inspection_arena|::release_scalar_owned_arena(move arena);
+            res
+        }
     };
     transition status {
         InspectionStatus::Program -> Inspection::Program { summary: move scratch.summary },
         InspectionStatus::RecordRefusal { reason } -> Inspection::RecordRefusal { reason: reason },
         InspectionStatus::UnsupportedShape -> Inspection::UnsupportedShape,
         InspectionStatus::MissingEntry { fingerprint } -> Inspection::MissingEntry { fingerprint: fingerprint }
+    }
+
+    machine attempt_read_owned(
+        bytes: @[u8],
+        limits: |closed|::PsiLoadLimits,
+        target: @[u8],
+        machines: @mutable [MachineSummary],
+        parameters: @mutable [|scalar|::ScalarValue],
+        operations: @mutable [|scalar|::ScalarOperation],
+        arguments: @mutable [u64],
+        native_admission: bool8,
+        scratch: @mutable InspectionWorkspace,
+        arena: @mutable |inspection_arena|::ScalarOwnedArena,
+        id_cap: u64,
+        machine_cap: u64,
+        block_cap: u64,
+        literal_cap: u64,
+        meta_cap: u64,
+        cold_cap: u64,
+        retained_cap: u64,
+        remaining: u64
+    ) -> InspectionStatus
+        terminates by remaining
+    {
+        let outcome: InspectionStatus = match |inspection_arena|::reserve_scalar_owned_arena(
+                arena,
+                id_cap,
+                machine_cap,
+                block_cap,
+                literal_cap,
+                meta_cap,
+                cold_cap,
+                retained_cap
+            ) {
+            false -> InspectionStatus::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
+            true -> {
+                scratch.tables.expanded.layout.length = 0u64;
+                let res: InspectionStatus = inspect_program(
+                    bytes,
+                    limits,
+                    target,
+                    machines,
+                    parameters,
+                    operations,
+                    arguments,
+                    |metadata_arena|::scratch_as_mut_slice::<|scalar|::ScalarBlock>(@mutable arena.part_a.block_rows),
+                    |metadata_arena|::scratch_as_mut_slice::<|scalar|::ScalarValue>(@mutable arena.part_a.block_params),
+                    |metadata_arena|::scratch_as_mut_slice::<u8>(@mutable arena.part_a.block_literals),
+                    |metadata_arena|::scratch_as_mut_slice::<|inputs|::Input>(@mutable arena.part_b.record_rows),
+                    |metadata_arena|::scratch_as_mut_slice::<[u64; 4]>(@mutable arena.part_b.proof_rows),
+                    |metadata_arena|::scratch_as_mut_slice::<|scalar|::RuntimeIndex>(@mutable arena.part_b.rt_rows),
+                    |metadata_arena|::scratch_as_mut_slice::<|inputs|::RecordResult>(@mutable arena.part_b.rr_rows),
+                    native_admission,
+                    |metadata_arena|::scratch_as_mut_slice::<|prefix|::IdentitySlot>(@mutable arena.part_a.ids),
+                    scratch,
+                    |metadata_arena|::scratch_as_mut_slice::<u8>(@mutable arena.part_a.declaration_scratch),
+                    |metadata_arena|::scratch_as_mut_slice::<|evidence|::GoalLink>(@mutable arena.part_a.goals),
+                    |metadata_arena|::scratch_as_mut_slice::<u32>(@mutable arena.part_a.types),
+                    |metadata_arena|::scratch_as_mut_slice::<|scope|::GraphMachine>(@mutable arena.part_b.graph_rows),
+                    |metadata_arena|::scratch_as_mut_slice::<|retained|::Place>(@mutable arena.part_c.rl_places),
+                    |metadata_arena|::scratch_as_mut_slice::<|retained|::Field>(@mutable arena.part_c.rl_fields),
+                    |metadata_arena|::scratch_as_mut_slice::<u64>(@mutable arena.part_c.rl_key_segments),
+                    |metadata_arena|::scratch_as_mut_slice::<|retained|::DomainRow>(@mutable arena.part_c.rl_domains),
+                    |metadata_arena|::scratch_as_mut_slice::<|conditions|::Comparison>(@mutable arena.part_c.rl_clauses)
+                );
+                let expanded_len: u64 = scratch.tables.expanded.layout.length;
+                let max_ids: u64 = expanded_len *| 2u64;
+                let max_rows: u64 = (expanded_len / 4u64) +| 1u64;
+                let max_literals: u64 = expanded_len;
+                let max_meta: u64 = bytes.length;
+                let can_grow: bool8 = expanded_len > 0u64 && (id_cap < max_ids || machine_cap < max_rows || block_cap < max_rows || literal_cap < max_literals
+                    || meta_cap < max_meta || cold_cap < max_rows || retained_cap < max_rows);
+                match read_owned_needs_larger_tier(@res, scratch.summary.count) && remaining > 0u64 && can_grow {
+                    false -> res,
+                    true -> {
+                        let next_ids: u64 = match id_cap < max_ids {
+                            true -> id_cap *| 2u64,
+                            false -> id_cap
+                        };
+                        let next_machines: u64 = match machine_cap < max_rows {
+                            true -> machine_cap *| 2u64,
+                            false -> machine_cap
+                        };
+                        let next_blocks: u64 = match block_cap < max_rows {
+                            true -> block_cap *| 2u64,
+                            false -> block_cap
+                        };
+                        let next_literals: u64 = match literal_cap < max_literals {
+                            true -> literal_cap *| 2u64,
+                            false -> literal_cap
+                        };
+                        let next_meta: u64 = match meta_cap < max_meta {
+                            true -> meta_cap *| 2u64,
+                            false -> meta_cap
+                        };
+                        let next_cold: u64 = match cold_cap < max_rows {
+                            true -> cold_cap *| 2u64,
+                            false -> cold_cap
+                        };
+                        let next_retained: u64 = match retained_cap < max_rows {
+                            true -> retained_cap *| 2u64,
+                            false -> retained_cap
+                        };
+                        attempt_read_owned(
+                            bytes,
+                            limits,
+                            target,
+                            machines,
+                            parameters,
+                            operations,
+                            arguments,
+                            native_admission,
+                            scratch,
+                            arena,
+                            next_ids,
+                            next_machines,
+                            next_blocks,
+                            next_literals,
+                            next_meta,
+                            next_cold,
+                            next_retained,
+                            remaining - 1u64
+                        )
+                    }
+                }
+            }
+        };
+        outcome
     }
 }
 
@@ -982,289 +898,6 @@ machine inspect_program_in(
     outcome
 }
 
-machine inspect_program_small(
-    bytes: @[u8],
-    limits: |closed|::PsiLoadLimits,
-    target: @[u8],
-    external_boundaries: @[u64],
-    machines: @mutable [MachineSummary],
-    parameters: @mutable [|scalar|::ScalarValue],
-    operations: @mutable [|scalar|::ScalarOperation],
-    arguments: @mutable [u64],
-    block_rows: @mutable [|scalar|::ScalarBlock],
-    block_parameters: @mutable [|scalar|::ScalarValue],
-    block_literals: @mutable [u8],
-    record_rows: @mutable [|inputs|::Input],
-    proof_rows: @mutable [[u64; 4]],
-    rt_rows: @mutable [|scalar|::RuntimeIndex],
-    rr_rows: @mutable [|inputs|::RecordResult],
-    native_admission: bool8,
-    ids: @mutable [|prefix|::IdentitySlot],
-    scratch: @mutable InspectionWorkspace,
-    declaration_scratch: @mutable [u8],
-    goals: @mutable [|evidence|::GoalLink],
-    types: @mutable [u32],
-    graph_rows: @mutable [|scope|::GraphMachine],
-    rl_places: @mutable [|retained|::Place],
-    rl_fields: @mutable [|retained|::Field],
-    rl_key_segments: @mutable [u64],
-    rl_domains: @mutable [|retained|::DomainRow],
-    rl_clauses: @mutable [|conditions|::Comparison]
-) -> InspectProgramTierOutcome {
-    mutable cold_frame_guard: [u64; 513];
-    cold_frame_guard[0] = bytes.length;
-    mutable scalar_invariants: [|proof_crash|::InvariantSpan; 128];
-    mutable structural_types: [|record_types|::StructuralRow; 128];
-    mutable boundary_machines: [|access_calling|::BoundaryMachineRow; 128];
-    mutable calling_abi_signatures: [|access_calling|::CallingAbiSignatureRow; 128];
-    mutable calling_policy_requests: [|access_calling|::CallingPolicyRequestRow; 128];
-    mutable unoptimized_behavior: [|providers|::UnoptimizedBehaviorRow; 128];
-    mutable callable_contracts: [|callables|::CallableContractRow; 128];
-    mutable callable_descriptors: [|callables|::MachineDescriptorRow; 128];
-    mutable machine_envelopes: [|callables|::OptionalEnvelopeRow; 128];
-    mutable boundary_envelopes: [|callables|::OptionalEnvelopeRow; 128];
-    mutable declaration_contracts: [|callables|::MachineContractSummary; 128];
-    mutable bindings: [|scope|::ProviderBody; 128];
-    mutable catalog_machines: [|catalog|::MachineEntryRow; 128];
-    mutable descriptor_edges: [u64; 2048];
-    mutable native_layouts: [|layouts|::NativeLayoutRecordRow; 128];
-    inspect_program_in(
-        bytes,
-        limits,
-        target,
-        external_boundaries,
-        @mutable scalar_invariants[..],
-        @mutable structural_types[..],
-        @mutable boundary_machines[..],
-        @mutable calling_abi_signatures[..],
-        @mutable calling_policy_requests[..],
-        @mutable unoptimized_behavior[..],
-        @mutable callable_contracts[..],
-        @mutable callable_descriptors[..],
-        @mutable machine_envelopes[..],
-        @mutable boundary_envelopes[..],
-        @mutable declaration_contracts[..],
-        @mutable bindings[..],
-        @mutable catalog_machines[..],
-        @mutable descriptor_edges[..],
-        @mutable native_layouts[..],
-        machines,
-        parameters,
-        operations,
-        arguments,
-        block_rows,
-        block_parameters,
-        block_literals,
-        record_rows,
-        proof_rows,
-        rt_rows,
-        rr_rows,
-        native_admission,
-        ids,
-        scratch,
-        declaration_scratch,
-        goals,
-        types,
-        graph_rows,
-        rl_places,
-        rl_fields,
-        rl_key_segments,
-        rl_domains,
-        rl_clauses,
-        true
-    )
-}
-
-machine inspect_program_medium(
-    bytes: @[u8],
-    limits: |closed|::PsiLoadLimits,
-    target: @[u8],
-    external_boundaries: @[u64],
-    machines: @mutable [MachineSummary],
-    parameters: @mutable [|scalar|::ScalarValue],
-    operations: @mutable [|scalar|::ScalarOperation],
-    arguments: @mutable [u64],
-    block_rows: @mutable [|scalar|::ScalarBlock],
-    block_parameters: @mutable [|scalar|::ScalarValue],
-    block_literals: @mutable [u8],
-    record_rows: @mutable [|inputs|::Input],
-    proof_rows: @mutable [[u64; 4]],
-    rt_rows: @mutable [|scalar|::RuntimeIndex],
-    rr_rows: @mutable [|inputs|::RecordResult],
-    native_admission: bool8,
-    ids: @mutable [|prefix|::IdentitySlot],
-    scratch: @mutable InspectionWorkspace,
-    declaration_scratch: @mutable [u8],
-    goals: @mutable [|evidence|::GoalLink],
-    types: @mutable [u32],
-    graph_rows: @mutable [|scope|::GraphMachine],
-    rl_places: @mutable [|retained|::Place],
-    rl_fields: @mutable [|retained|::Field],
-    rl_key_segments: @mutable [u64],
-    rl_domains: @mutable [|retained|::DomainRow],
-    rl_clauses: @mutable [|conditions|::Comparison]
-) -> InspectProgramTierOutcome {
-    mutable cold_frame_guard: [u64; 513];
-    cold_frame_guard[0] = bytes.length;
-    mutable scalar_invariants: [|proof_crash|::InvariantSpan; 1024];
-    mutable structural_types: [|record_types|::StructuralRow; 256];
-    mutable boundary_machines: [|access_calling|::BoundaryMachineRow; 1024];
-    mutable calling_abi_signatures: [|access_calling|::CallingAbiSignatureRow; 1024];
-    mutable calling_policy_requests: [|access_calling|::CallingPolicyRequestRow; 128];
-    mutable unoptimized_behavior: [|providers|::UnoptimizedBehaviorRow; 1024];
-    mutable callable_contracts: [|callables|::CallableContractRow; 1024];
-    mutable callable_descriptors: [|callables|::MachineDescriptorRow; 1024];
-    mutable machine_envelopes: [|callables|::OptionalEnvelopeRow; 1024];
-    mutable boundary_envelopes: [|callables|::OptionalEnvelopeRow; 1024];
-    mutable declaration_contracts: [|callables|::MachineContractSummary; 1024];
-    mutable bindings: [|scope|::ProviderBody; 1024];
-    mutable catalog_machines: [|catalog|::MachineEntryRow; 1024];
-    mutable descriptor_edges: [u64; 8192];
-    mutable native_layouts: [|layouts|::NativeLayoutRecordRow; 256];
-    inspect_program_in(
-        bytes,
-        limits,
-        target,
-        external_boundaries,
-        @mutable scalar_invariants[..],
-        @mutable structural_types[..],
-        @mutable boundary_machines[..],
-        @mutable calling_abi_signatures[..],
-        @mutable calling_policy_requests[..],
-        @mutable unoptimized_behavior[..],
-        @mutable callable_contracts[..],
-        @mutable callable_descriptors[..],
-        @mutable machine_envelopes[..],
-        @mutable boundary_envelopes[..],
-        @mutable declaration_contracts[..],
-        @mutable bindings[..],
-        @mutable catalog_machines[..],
-        @mutable descriptor_edges[..],
-        @mutable native_layouts[..],
-        machines,
-        parameters,
-        operations,
-        arguments,
-        block_rows,
-        block_parameters,
-        block_literals,
-        record_rows,
-        proof_rows,
-        rt_rows,
-        rr_rows,
-        native_admission,
-        ids,
-        scratch,
-        declaration_scratch,
-        goals,
-        types,
-        graph_rows,
-        rl_places,
-        rl_fields,
-        rl_key_segments,
-        rl_domains,
-        rl_clauses,
-        true
-    )
-}
-
-machine inspect_program_large(
-    bytes: @[u8],
-    limits: |closed|::PsiLoadLimits,
-    target: @[u8],
-    external_boundaries: @[u64],
-    machines: @mutable [MachineSummary],
-    parameters: @mutable [|scalar|::ScalarValue],
-    operations: @mutable [|scalar|::ScalarOperation],
-    arguments: @mutable [u64],
-    block_rows: @mutable [|scalar|::ScalarBlock],
-    block_parameters: @mutable [|scalar|::ScalarValue],
-    block_literals: @mutable [u8],
-    record_rows: @mutable [|inputs|::Input],
-    proof_rows: @mutable [[u64; 4]],
-    rt_rows: @mutable [|scalar|::RuntimeIndex],
-    rr_rows: @mutable [|inputs|::RecordResult],
-    native_admission: bool8,
-    ids: @mutable [|prefix|::IdentitySlot],
-    scratch: @mutable InspectionWorkspace,
-    declaration_scratch: @mutable [u8],
-    goals: @mutable [|evidence|::GoalLink],
-    types: @mutable [u32],
-    graph_rows: @mutable [|scope|::GraphMachine],
-    rl_places: @mutable [|retained|::Place],
-    rl_fields: @mutable [|retained|::Field],
-    rl_key_segments: @mutable [u64],
-    rl_domains: @mutable [|retained|::DomainRow],
-    rl_clauses: @mutable [|conditions|::Comparison]
-) -> InspectionStatus {
-    mutable cold_frame_guard: [u64; 513];
-    cold_frame_guard[0] = bytes.length;
-    mutable scalar_invariants: [|proof_crash|::InvariantSpan; |catalog|::DEFAULT_MACHINE_SLOTS];
-    mutable structural_types: [|record_types|::StructuralRow; |catalog|::DEFAULT_STRUCTURAL_TYPE_SLOTS];
-    mutable boundary_machines: [|access_calling|::BoundaryMachineRow; |catalog|::DEFAULT_MACHINE_SLOTS];
-    mutable calling_abi_signatures: [|access_calling|::CallingAbiSignatureRow; |catalog|::DEFAULT_MACHINE_SLOTS];
-    mutable calling_policy_requests: [|access_calling|::CallingPolicyRequestRow; |catalog|::DEFAULT_CALLING_POLICY_REQUEST_SLOTS];
-    mutable unoptimized_behavior: [|providers|::UnoptimizedBehaviorRow; |catalog|::DEFAULT_MACHINE_SLOTS];
-    mutable callable_contracts: [|callables|::CallableContractRow; |catalog|::DEFAULT_MACHINE_SLOTS];
-    mutable callable_descriptors: [|callables|::MachineDescriptorRow; |catalog|::DEFAULT_MACHINE_SLOTS];
-    mutable machine_envelopes: [|callables|::OptionalEnvelopeRow; |catalog|::DEFAULT_MACHINE_SLOTS];
-    mutable boundary_envelopes: [|callables|::OptionalEnvelopeRow; |catalog|::DEFAULT_MACHINE_SLOTS];
-    mutable declaration_contracts: [|callables|::MachineContractSummary; |catalog|::DEFAULT_MACHINE_SLOTS];
-    mutable bindings: [|scope|::ProviderBody; |catalog|::DEFAULT_MACHINE_SLOTS];
-    mutable catalog_machines: [|catalog|::MachineEntryRow; |catalog|::DEFAULT_MACHINE_SLOTS];
-    mutable descriptor_edges: [u64; |catalog|::DEFAULT_OPERATION_SLOTS];
-    mutable native_layouts: [|layouts|::NativeLayoutRecordRow; |catalog|::DEFAULT_STRUCTURAL_TYPE_SLOTS];
-    let outcome: InspectionStatus = match inspect_program_in(
-            bytes,
-            limits,
-            target,
-            external_boundaries,
-            @mutable scalar_invariants[..],
-            @mutable structural_types[..],
-            @mutable boundary_machines[..],
-            @mutable calling_abi_signatures[..],
-            @mutable calling_policy_requests[..],
-            @mutable unoptimized_behavior[..],
-            @mutable callable_contracts[..],
-            @mutable callable_descriptors[..],
-            @mutable machine_envelopes[..],
-            @mutable boundary_envelopes[..],
-            @mutable declaration_contracts[..],
-            @mutable bindings[..],
-            @mutable catalog_machines[..],
-            @mutable descriptor_edges[..],
-            @mutable native_layouts[..],
-            machines,
-            parameters,
-            operations,
-            arguments,
-            block_rows,
-            block_parameters,
-            block_literals,
-            record_rows,
-            proof_rows,
-            rt_rows,
-            rr_rows,
-            native_admission,
-            ids,
-            scratch,
-            declaration_scratch,
-            goals,
-            types,
-            graph_rows,
-            rl_places,
-            rl_fields,
-            rl_key_segments,
-            rl_domains,
-            rl_clauses,
-            false
-        ) {
-        InspectProgramTierOutcome::Done { status } -> status,
-        InspectProgramTierOutcome::Retry -> InspectionStatus::UnsupportedShape
-    };
-    outcome
-}
-
 public machine inspect_program_with_externals(
     bytes: @[u8],
     limits: |closed|::PsiLoadLimits,
@@ -1295,134 +928,23 @@ public machine inspect_program_with_externals(
     rl_clauses: @mutable [|conditions|::Comparison]
 ) -> InspectionStatus {
     reset_capacity_requests(scratch);
-    let outcome: InspectionStatus = match {
-        bytes.length <= 1048576u64 ->
-            match inspect_program_small(
-                    bytes,
-                    limits,
-                    target,
-                    external_boundaries,
-                    machines,
-                    parameters,
-                    operations,
-                    arguments,
-                    block_rows,
-                    block_parameters,
-                    block_literals,
-                    record_rows,
-                    proof_rows,
-                    rt_rows,
-                    rr_rows,
-                    native_admission,
-                    ids,
-                    scratch,
-                    declaration_scratch,
-                    goals,
-                    types,
-                    graph_rows,
-                    rl_places,
-                    rl_fields,
-                    rl_key_segments,
-                    rl_domains,
-                    rl_clauses
-                ) {
-                InspectProgramTierOutcome::Done { status } -> status,
-                InspectProgramTierOutcome::Retry ->
-                    match inspect_program_medium(
-                            bytes,
-                            limits,
-                            target,
-                            external_boundaries,
-                            machines,
-                            parameters,
-                            operations,
-                            arguments,
-                            block_rows,
-                            block_parameters,
-                            block_literals,
-                            record_rows,
-                            proof_rows,
-                            rt_rows,
-                            rr_rows,
-                            native_admission,
-                            ids,
-                            scratch,
-                            declaration_scratch,
-                            goals,
-                            types,
-                            graph_rows,
-                            rl_places,
-                            rl_fields,
-                            rl_key_segments,
-                            rl_domains,
-                            rl_clauses
-                        ) {
-                        InspectProgramTierOutcome::Done { status } -> status,
-                        InspectProgramTierOutcome::Retry ->
-                            inspect_program_large(
-                                bytes,
-                                limits,
-                                target,
-                                external_boundaries,
-                                machines,
-                                parameters,
-                                operations,
-                                arguments,
-                                block_rows,
-                                block_parameters,
-                                block_literals,
-                                record_rows,
-                                proof_rows,
-                                rt_rows,
-                                rr_rows,
-                                native_admission,
-                                ids,
-                                scratch,
-                                declaration_scratch,
-                                goals,
-                                types,
-                                graph_rows,
-                                rl_places,
-                                rl_fields,
-                                rl_key_segments,
-                                rl_domains,
-                                rl_clauses
-                            )
-                    }
-            },
-        bytes.length <= 4194304u64 ->
-            match inspect_program_medium(
-                    bytes,
-                    limits,
-                    target,
-                    external_boundaries,
-                    machines,
-                    parameters,
-                    operations,
-                    arguments,
-                    block_rows,
-                    block_parameters,
-                    block_literals,
-                    record_rows,
-                    proof_rows,
-                    rt_rows,
-                    rr_rows,
-                    native_admission,
-                    ids,
-                    scratch,
-                    declaration_scratch,
-                    goals,
-                    types,
-                    graph_rows,
-                    rl_places,
-                    rl_fields,
-                    rl_key_segments,
-                    rl_domains,
-                    rl_clauses
-                ) {
-                InspectProgramTierOutcome::Done { status } -> status,
-                InspectProgramTierOutcome::Retry ->
-                    inspect_program_large(
+    let outcome: InspectionStatus = match |inspection_arena|::create_module_catalog_arena() {
+        |inspection_arena|::ModuleCatalogArenaAlloc::Failed -> InspectionStatus::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
+        |inspection_arena|::ModuleCatalogArenaAlloc::Ok { arena as created } -> {
+            mutable arena: |inspection_arena|::ModuleCatalogArena = move created;
+            let res: InspectionStatus = match |metadata_arena|::create_scratch::<|scope|::ProviderBody>(0u64) {
+                |metadata_arena|::ScratchAllocation::Failed -> InspectionStatus::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
+                |metadata_arena|::ScratchAllocation::Ok { storage as bindings_buf } -> {
+                    mutable bindings: |metadata_arena|::ScratchBuffer<|scope|::ProviderBody> = move bindings_buf;
+                    let initial_rows: u64 = match bytes.length > 65536u64 {
+                        true -> 1024u64,
+                        false -> 32u64
+                    };
+                    let initial_edges: u64 = match bytes.length > 65536u64 {
+                        true -> 4096u64,
+                        false -> 256u64
+                    };
+                    let inner: InspectionStatus = attempt_inspect_program(
                         bytes,
                         limits,
                         target,
@@ -1449,41 +971,169 @@ public machine inspect_program_with_externals(
                         rl_fields,
                         rl_key_segments,
                         rl_domains,
-                        rl_clauses
-                    )
-            },
-        _ ->
-            inspect_program_large(
-                bytes,
-                limits,
-                target,
-                external_boundaries,
-                machines,
-                parameters,
-                operations,
-                arguments,
-                block_rows,
-                block_parameters,
-                block_literals,
-                record_rows,
-                proof_rows,
-                rt_rows,
-                rr_rows,
-                native_admission,
-                ids,
-                scratch,
-                declaration_scratch,
-                goals,
-                types,
-                graph_rows,
-                rl_places,
-                rl_fields,
-                rl_key_segments,
-                rl_domains,
-                rl_clauses
-            )
+                        rl_clauses,
+                        @mutable arena,
+                        @mutable bindings,
+                        initial_rows,
+                        initial_edges,
+                        14u64
+                    );
+                    |metadata_arena|::release_scratch::<|scope|::ProviderBody>(move bindings);
+                    inner
+                }
+            };
+            |inspection_arena|::release_module_catalog_arena(move arena);
+            res
+        }
     };
     outcome
+
+    machine attempt_inspect_program(
+        bytes: @[u8],
+        limits: |closed|::PsiLoadLimits,
+        target: @[u8],
+        external_boundaries: @[u64],
+        machines: @mutable [MachineSummary],
+        parameters: @mutable [|scalar|::ScalarValue],
+        operations: @mutable [|scalar|::ScalarOperation],
+        arguments: @mutable [u64],
+        block_rows: @mutable [|scalar|::ScalarBlock],
+        block_parameters: @mutable [|scalar|::ScalarValue],
+        block_literals: @mutable [u8],
+        record_rows: @mutable [|inputs|::Input],
+        proof_rows: @mutable [[u64; 4]],
+        rt_rows: @mutable [|scalar|::RuntimeIndex],
+        rr_rows: @mutable [|inputs|::RecordResult],
+        native_admission: bool8,
+        ids: @mutable [|prefix|::IdentitySlot],
+        scratch: @mutable InspectionWorkspace,
+        declaration_scratch: @mutable [u8],
+        goals: @mutable [|evidence|::GoalLink],
+        types: @mutable [u32],
+        graph_rows: @mutable [|scope|::GraphMachine],
+        rl_places: @mutable [|retained|::Place],
+        rl_fields: @mutable [|retained|::Field],
+        rl_key_segments: @mutable [u64],
+        rl_domains: @mutable [|retained|::DomainRow],
+        rl_clauses: @mutable [|conditions|::Comparison],
+        arena: @mutable |inspection_arena|::ModuleCatalogArena,
+        bindings: @mutable |metadata_arena|::ScratchBuffer<|scope|::ProviderBody>,
+        row_cap: u64,
+        edge_cap: u64,
+        remaining: u64
+    ) -> InspectionStatus
+        terminates by remaining
+    {
+        let outcome: InspectionStatus = match |inspection_arena|::reserve_module_catalog_arena(arena, row_cap, edge_cap) && |metadata_arena|::ensure_scratch_len_zeroed::<|scope|::ProviderBody>(
+                bindings,
+                row_cap
+            ) {
+            false -> InspectionStatus::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
+            true -> {
+                let allow_retry: bool8 = remaining > 0u64;
+                match inspect_program_in(
+                        bytes,
+                        limits,
+                        target,
+                        external_boundaries,
+                        |metadata_arena|::scratch_as_mut_slice::<|proof_crash|::InvariantSpan>(@mutable arena.part_a.scalar_invariants),
+                        |metadata_arena|::scratch_as_mut_slice::<|record_types|::StructuralRow>(@mutable arena.part_a.structural_types),
+                        |metadata_arena|::scratch_as_mut_slice::<|access_calling|::BoundaryMachineRow>(@mutable arena.part_a.boundary_machines),
+                        |metadata_arena|::scratch_as_mut_slice::<|access_calling|::CallingAbiSignatureRow>(@mutable arena.part_a.calling_abi_signatures),
+                        |metadata_arena|::scratch_as_mut_slice::<|access_calling|::CallingPolicyRequestRow>(@mutable arena.part_a.calling_policy_requests),
+                        |metadata_arena|::scratch_as_mut_slice::<|providers|::UnoptimizedBehaviorRow>(@mutable arena.part_a.unoptimized_behavior),
+                        |metadata_arena|::scratch_as_mut_slice::<|callables|::CallableContractRow>(@mutable arena.part_a.callable_contracts),
+                        |metadata_arena|::scratch_as_mut_slice::<|callables|::MachineDescriptorRow>(@mutable arena.part_b.callable_descriptors),
+                        |metadata_arena|::scratch_as_mut_slice::<|callables|::OptionalEnvelopeRow>(@mutable arena.part_b.machine_envelopes),
+                        |metadata_arena|::scratch_as_mut_slice::<|callables|::OptionalEnvelopeRow>(@mutable arena.part_b.boundary_envelopes),
+                        |metadata_arena|::scratch_as_mut_slice::<|callables|::MachineContractSummary>(@mutable arena.part_b.declaration_contracts),
+                        |metadata_arena|::scratch_as_mut_slice::<|scope|::ProviderBody>(bindings),
+                        |metadata_arena|::scratch_as_mut_slice::<|catalog|::MachineEntryRow>(@mutable arena.part_b.catalog_machines),
+                        |metadata_arena|::scratch_as_mut_slice::<u64>(@mutable arena.part_b.descriptor_edges),
+                        |metadata_arena|::scratch_as_mut_slice::<|layouts|::NativeLayoutRecordRow>(@mutable arena.part_b.native_layouts),
+                        machines,
+                        parameters,
+                        operations,
+                        arguments,
+                        block_rows,
+                        block_parameters,
+                        block_literals,
+                        record_rows,
+                        proof_rows,
+                        rt_rows,
+                        rr_rows,
+                        native_admission,
+                        ids,
+                        scratch,
+                        declaration_scratch,
+                        goals,
+                        types,
+                        graph_rows,
+                        rl_places,
+                        rl_fields,
+                        rl_key_segments,
+                        rl_domains,
+                        rl_clauses,
+                        allow_retry
+                    ) {
+                    InspectProgramTierOutcome::Done { status } -> status,
+                    InspectProgramTierOutcome::Retry -> {
+                        let byte_bound: u64 = scratch.tables.expanded.layout.length;
+                        let max_rows: u64 = (byte_bound / 4u64) +| 1u64;
+                        let max_edges: u64 = byte_bound +| 1u64;
+                        match remaining > 0u64 && byte_bound > 0u64 && (row_cap < max_rows || edge_cap < max_edges) {
+                            false -> InspectionStatus::UnsupportedShape,
+                            true -> {
+                                let next_rows: u64 = match row_cap < max_rows {
+                                    true -> row_cap *| 2u64,
+                                    false -> row_cap
+                                };
+                                let next_edges: u64 = match edge_cap < max_edges {
+                                    true -> edge_cap *| 2u64,
+                                    false -> edge_cap
+                                };
+                                attempt_inspect_program(
+                                    bytes,
+                                    limits,
+                                    target,
+                                    external_boundaries,
+                                    machines,
+                                    parameters,
+                                    operations,
+                                    arguments,
+                                    block_rows,
+                                    block_parameters,
+                                    block_literals,
+                                    record_rows,
+                                    proof_rows,
+                                    rt_rows,
+                                    rr_rows,
+                                    native_admission,
+                                    ids,
+                                    scratch,
+                                    declaration_scratch,
+                                    goals,
+                                    types,
+                                    graph_rows,
+                                    rl_places,
+                                    rl_fields,
+                                    rl_key_segments,
+                                    rl_domains,
+                                    rl_clauses,
+                                    arena,
+                                    bindings,
+                                    next_rows,
+                                    next_edges,
+                                    remaining - 1u64
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
 }
 
 // Continue a successful module inspection with the same artifact, index
@@ -1824,11 +1474,12 @@ machine close_scalar(
         true -> module.counts.boundary_machine_count,
         false -> 0
     };
-    transition installed <= 128u64 {
-        true ->
-            close_scalar_small_bindings(
+    let outcome: InspectionStatus = match |metadata_arena|::create_scratch_zeroed::<|scope|::ProviderBody>(installed) {
+        |metadata_arena|::ScratchAllocation::Failed -> InspectionStatus::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
+        |metadata_arena|::ScratchAllocation::Ok { storage as created } -> {
+            mutable bindings_storage: |metadata_arena|::ScratchBuffer<|scope|::ProviderBody> = move created;
+            let res: InspectionStatus = close_scalar_with_bindings(
                 artifact,
-
                 identities,
                 keys,
                 scratch,
@@ -1868,244 +1519,14 @@ machine close_scalar(
                 rt_rows,
                 rr_rows,
                 native_admission,
-                installed
-            ),
-        false ->
-            close_scalar_large_bindings(
-                artifact,
-
-                identities,
-                keys,
-                scratch,
-                goals,
-                types,
-                graph_rows,
-                rl_places,
-                rl_fields,
-                rl_key_segments,
-                rl_domains,
-                rl_clauses,
-                scalar_invariants,
-                structural_types,
-                boundary_machines,
-                calling_abi_signatures,
-                calling_policy_requests,
-                unoptimized_behavior,
-                callable_contracts,
-                callable_descriptors,
-                machine_envelopes,
-                boundary_envelopes,
-                catalog_machines,
-                descriptor_edges,
-                native_layouts,
-                module,
-                target,
-                external_boundaries,
-                machines,
-                parameters,
-                operations,
-                arguments,
-                block_rows,
-                block_parameters,
-                block_literals,
-                record_rows,
-                proof_rows,
-                rt_rows,
-                rr_rows,
-                native_admission,
-                installed
-            )
-    }
-}
-
-machine close_scalar_small_bindings(
-    artifact: @[u8],
-
-    identities: @[|prefix|::IdentitySlot],
-    keys: @[|prefix|::IdentitySlot],
-    scratch: @mutable InspectionWorkspace,
-    goals: @[|evidence|::GoalLink],
-    types: @mutable [u32],
-    graph_rows: @mutable [|scope|::GraphMachine],
-    rl_places: @mutable [|retained|::Place],
-    rl_fields: @mutable [|retained|::Field],
-    rl_key_segments: @mutable [u64],
-    rl_domains: @mutable [|retained|::DomainRow],
-    rl_clauses: @mutable [|conditions|::Comparison],
-    scalar_invariants: @[|proof_crash|::InvariantSpan],
-    structural_types: @[|record_types|::StructuralRow],
-    boundary_machines: @[|access_calling|::BoundaryMachineRow],
-    calling_abi_signatures: @[|access_calling|::CallingAbiSignatureRow],
-    calling_policy_requests: @[|access_calling|::CallingPolicyRequestRow],
-    unoptimized_behavior: @[|providers|::UnoptimizedBehaviorRow],
-    callable_contracts: @[|callables|::CallableContractRow],
-    callable_descriptors: @[|callables|::MachineDescriptorRow],
-    machine_envelopes: @[|callables|::OptionalEnvelopeRow],
-    boundary_envelopes: @[|callables|::OptionalEnvelopeRow],
-    catalog_machines: @[|catalog|::MachineEntryRow],
-    descriptor_edges: @[u64],
-    native_layouts: @[|layouts|::NativeLayoutRecordRow],
-    module: @|mod_insp|::ModuleSummary,
-    target: @[u8],
-    external_boundaries: @[u64],
-    machines: @mutable [MachineSummary],
-    parameters: @mutable [|scalar|::ScalarValue],
-    operations: @mutable [|scalar|::ScalarOperation],
-    arguments: @mutable [u64],
-    block_rows: @mutable [|scalar|::ScalarBlock],
-    block_parameters: @mutable [|scalar|::ScalarValue],
-    block_literals: @mutable [u8],
-    record_rows: @mutable [|inputs|::Input],
-    proof_rows: @mutable [[u64; 4]],
-    rt_rows: @mutable [|scalar|::RuntimeIndex],
-    rr_rows: @mutable [|inputs|::RecordResult],
-    native_admission: bool8,
-    installed: u64
-) -> InspectionStatus
-    requires keys.length <= goals.length
-{
-    mutable bindings: [|scope|::ProviderBody; 128];
-    close_scalar_with_bindings(
-        artifact,
-
-        identities,
-        keys,
-        scratch,
-        goals,
-        types,
-        graph_rows,
-        rl_places,
-        rl_fields,
-        rl_key_segments,
-        rl_domains,
-        rl_clauses,
-        scalar_invariants,
-        structural_types,
-        boundary_machines,
-        calling_abi_signatures,
-        calling_policy_requests,
-        unoptimized_behavior,
-        callable_contracts,
-        callable_descriptors,
-        machine_envelopes,
-        boundary_envelopes,
-        catalog_machines,
-        descriptor_edges,
-        native_layouts,
-        module,
-        target,
-        external_boundaries,
-        machines,
-        parameters,
-        operations,
-        arguments,
-        block_rows,
-        block_parameters,
-        block_literals,
-        record_rows,
-        proof_rows,
-        rt_rows,
-        rr_rows,
-        native_admission,
-        installed,
-        @mutable bindings[..]
-    )
-}
-
-machine close_scalar_large_bindings(
-    artifact: @[u8],
-
-    identities: @[|prefix|::IdentitySlot],
-    keys: @[|prefix|::IdentitySlot],
-    scratch: @mutable InspectionWorkspace,
-    goals: @[|evidence|::GoalLink],
-    types: @mutable [u32],
-    graph_rows: @mutable [|scope|::GraphMachine],
-    rl_places: @mutable [|retained|::Place],
-    rl_fields: @mutable [|retained|::Field],
-    rl_key_segments: @mutable [u64],
-    rl_domains: @mutable [|retained|::DomainRow],
-    rl_clauses: @mutable [|conditions|::Comparison],
-    scalar_invariants: @[|proof_crash|::InvariantSpan],
-    structural_types: @[|record_types|::StructuralRow],
-    boundary_machines: @[|access_calling|::BoundaryMachineRow],
-    calling_abi_signatures: @[|access_calling|::CallingAbiSignatureRow],
-    calling_policy_requests: @[|access_calling|::CallingPolicyRequestRow],
-    unoptimized_behavior: @[|providers|::UnoptimizedBehaviorRow],
-    callable_contracts: @[|callables|::CallableContractRow],
-    callable_descriptors: @[|callables|::MachineDescriptorRow],
-    machine_envelopes: @[|callables|::OptionalEnvelopeRow],
-    boundary_envelopes: @[|callables|::OptionalEnvelopeRow],
-    catalog_machines: @[|catalog|::MachineEntryRow],
-    descriptor_edges: @[u64],
-    native_layouts: @[|layouts|::NativeLayoutRecordRow],
-    module: @|mod_insp|::ModuleSummary,
-    target: @[u8],
-    external_boundaries: @[u64],
-    machines: @mutable [MachineSummary],
-    parameters: @mutable [|scalar|::ScalarValue],
-    operations: @mutable [|scalar|::ScalarOperation],
-    arguments: @mutable [u64],
-    block_rows: @mutable [|scalar|::ScalarBlock],
-    block_parameters: @mutable [|scalar|::ScalarValue],
-    block_literals: @mutable [u8],
-    record_rows: @mutable [|inputs|::Input],
-    proof_rows: @mutable [[u64; 4]],
-    rt_rows: @mutable [|scalar|::RuntimeIndex],
-    rr_rows: @mutable [|inputs|::RecordResult],
-    native_admission: bool8,
-    installed: u64
-) -> InspectionStatus
-    requires keys.length <= goals.length
-{
-    mutable cold_frame_guard: [u64; 513];
-    cold_frame_guard[0] = installed;
-    mutable bindings: [|scope|::ProviderBody; |catalog|::DEFAULT_MACHINE_SLOTS];
-    close_scalar_with_bindings(
-        artifact,
-
-        identities,
-        keys,
-        scratch,
-        goals,
-        types,
-        graph_rows,
-        rl_places,
-        rl_fields,
-        rl_key_segments,
-        rl_domains,
-        rl_clauses,
-        scalar_invariants,
-        structural_types,
-        boundary_machines,
-        calling_abi_signatures,
-        calling_policy_requests,
-        unoptimized_behavior,
-        callable_contracts,
-        callable_descriptors,
-        machine_envelopes,
-        boundary_envelopes,
-        catalog_machines,
-        descriptor_edges,
-        native_layouts,
-        module,
-        target,
-        external_boundaries,
-        machines,
-        parameters,
-        operations,
-        arguments,
-        block_rows,
-        block_parameters,
-        block_literals,
-        record_rows,
-        proof_rows,
-        rt_rows,
-        rr_rows,
-        native_admission,
-        installed,
-        @mutable bindings[..]
-    )
+                installed,
+                |metadata_arena|::scratch_as_mut_slice::<|scope|::ProviderBody>(@mutable bindings_storage)
+            );
+            |metadata_arena|::release_scratch::<|scope|::ProviderBody>(move bindings_storage);
+            res
+        }
+    };
+    outcome
 }
 
 machine count_catalog_blocks(
@@ -2120,6 +1541,26 @@ machine count_catalog_blocks(
     transition index < count {
         true -> count_catalog_blocks(machines, count, index + 1u64, total +| machines[index].body.block_count),
         false -> total
+    }
+}
+
+machine max_cap(
+    left: u64,
+    right: u64
+) -> u64 {
+    transition left >= right {
+        true -> left,
+        false -> right
+    }
+}
+
+machine min_cap(
+    left: u64,
+    right: u64
+) -> u64 {
+    transition left <= right {
+        true -> left,
+        false -> right
     }
 }
 
@@ -2170,599 +1611,124 @@ machine close_scalar_with_bindings(
 ) -> InspectionStatus
     requires keys.length <= goals.length
 {
-    // Each call site in `summary_calls` consumes at least 20 wire bytes
-    // (count_is(0) + u32 target + 3 empty_lists). Sizing the site table from
-    // `proof_scope_bytes / 16` is strictly sufficient with zero retries.
+    // Each call site in `summary_calls` consumes at least 20 wire bytes, so
+    // `proof_scope_bytes / 16 + 1` is strictly sufficient with zero retries.
     let proof_scope_bytes: u64 = scratch.tables.proof_scope_end -| scratch.tables.proof_scope_start;
-    transition {
-        proof_scope_bytes < 64u64 * 16u64 ->
-            close_scalar_sites_tiny(
-                artifact,
-
-                identities,
-                keys,
-                scratch,
-                goals,
-                types,
-                graph_rows,
-                rl_places,
-                rl_fields,
-                rl_key_segments,
-                rl_domains,
-                rl_clauses,
-                scalar_invariants,
-                structural_types,
-                boundary_machines,
-                calling_abi_signatures,
-                calling_policy_requests,
-                unoptimized_behavior,
-                callable_contracts,
-                callable_descriptors,
-                machine_envelopes,
-                boundary_envelopes,
-                catalog_machines,
-                descriptor_edges,
-                native_layouts,
-                module,
-                target,
-                external_boundaries,
-                machines,
-                parameters,
-                operations,
-                arguments,
-                block_rows,
-                block_parameters,
-                block_literals,
-                record_rows,
-                proof_rows,
-                rt_rows,
-                rr_rows,
-                native_admission,
-                installed,
-                bindings
-            ),
-        proof_scope_bytes < 512u64 * 16u64 ->
-            close_scalar_sites_small(
-                artifact,
-
-                identities,
-                keys,
-                scratch,
-                goals,
-                types,
-                graph_rows,
-                rl_places,
-                rl_fields,
-                rl_key_segments,
-                rl_domains,
-                rl_clauses,
-                scalar_invariants,
-                structural_types,
-                boundary_machines,
-                calling_abi_signatures,
-                calling_policy_requests,
-                unoptimized_behavior,
-                callable_contracts,
-                callable_descriptors,
-                machine_envelopes,
-                boundary_envelopes,
-                catalog_machines,
-                descriptor_edges,
-                native_layouts,
-                module,
-                target,
-                external_boundaries,
-                machines,
-                parameters,
-                operations,
-                arguments,
-                block_rows,
-                block_parameters,
-                block_literals,
-                record_rows,
-                proof_rows,
-                rt_rows,
-                rr_rows,
-                native_admission,
-                installed,
-                bindings
-            ),
-        proof_scope_bytes < 4160u64 * 16u64 ->
-            close_scalar_sites_medium(
-                artifact,
-
-                identities,
-                keys,
-                scratch,
-                goals,
-                types,
-                graph_rows,
-                rl_places,
-                rl_fields,
-                rl_key_segments,
-                rl_domains,
-                rl_clauses,
-                scalar_invariants,
-                structural_types,
-                boundary_machines,
-                calling_abi_signatures,
-                calling_policy_requests,
-                unoptimized_behavior,
-                callable_contracts,
-                callable_descriptors,
-                machine_envelopes,
-                boundary_envelopes,
-                catalog_machines,
-                descriptor_edges,
-                native_layouts,
-                module,
-                target,
-                external_boundaries,
-                machines,
-                parameters,
-                operations,
-                arguments,
-                block_rows,
-                block_parameters,
-                block_literals,
-                record_rows,
-                proof_rows,
-                rt_rows,
-                rr_rows,
-                native_admission,
-                installed,
-                bindings
-            ),
-        _ ->
-            close_scalar_sites_large(
-                artifact,
-
-                identities,
-                keys,
-                scratch,
-                goals,
-                types,
-                graph_rows,
-                rl_places,
-                rl_fields,
-                rl_key_segments,
-                rl_domains,
-                rl_clauses,
-                scalar_invariants,
-                structural_types,
-                boundary_machines,
-                calling_abi_signatures,
-                calling_policy_requests,
-                unoptimized_behavior,
-                callable_contracts,
-                callable_descriptors,
-                machine_envelopes,
-                boundary_envelopes,
-                catalog_machines,
-                descriptor_edges,
-                native_layouts,
-                module,
-                target,
-                external_boundaries,
-                machines,
-                parameters,
-                operations,
-                arguments,
-                block_rows,
-                block_parameters,
-                block_literals,
-                record_rows,
-                proof_rows,
-                rt_rows,
-                rr_rows,
-                native_admission,
-                installed,
-                bindings
-            )
-    }
+    let site_cap: u64 = max_cap(32u64, (proof_scope_bytes / 16u64) +| 1u64);
+    let total_blocks: u64 = match module.counts.machine_count <= catalog_machines.length {
+        true -> count_catalog_blocks(catalog_machines, module.counts.machine_count, 0u64, 0u64),
+        false -> 64u64
+    };
+    let expanded_floor: u64 = max_cap(64u64, (module.expanded_length / 4u64) +| 64u64);
+    let machine_cap: u64 = max_cap(32u64, max_cap(module.counts.machine_count, max_cap(module.counts.calling_abi_signature_count, installed)));
+    let decl_cap: u64 = max_cap(machine_cap, module.counts.machine_count +| module.counts.boundary_machine_count);
+    let block_cap: u64 = max_cap(32u64, total_blocks);
+    let flow_block_cap: u64 = max_cap(block_cap, site_cap);
+    let cold_cap: u64 = max_cap(
+        64u64,
+        min_cap(expanded_floor, max_cap(max_cap(block_cap *| 2u64, machine_cap *| 2u64), max_cap(record_rows.length, operations.length)))
+    );
+    let runtime_cap: u64 = max_cap(32u64, min_cap(expanded_floor, max_cap(site_cap, operations.length)));
+    let outcome: InspectionStatus = match |inspection_arena|::create_scalar_link_arena() {
+        |inspection_arena|::ScalarLinkArenaAlloc::Failed -> InspectionStatus::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
+        |inspection_arena|::ScalarLinkArenaAlloc::Ok { arena as created } -> {
+            mutable link_arena: |inspection_arena|::ScalarLinkArena = move created;
+            let res: InspectionStatus = match |inspection_arena|::reserve_scalar_link_arena(
+                    @mutable link_arena,
+                    machine_cap,
+                    decl_cap,
+                    site_cap,
+                    block_cap,
+                    cold_cap,
+                    flow_block_cap,
+                    runtime_cap
+                ) {
+                false -> InspectionStatus::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
+                true ->
+                    match |metadata_arena|::create_scratch_zeroed::<|callbacks|::Formal>(machine_cap) {
+                        |metadata_arena|::ScratchAllocation::Failed -> InspectionStatus::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
+                        |metadata_arena|::ScratchAllocation::Ok { storage as formals_buf } -> {
+                            mutable formals_s: |metadata_arena|::ScratchBuffer<|callbacks|::Formal> = move formals_buf;
+                            let r1: InspectionStatus = match |metadata_arena|::create_scratch_zeroed::<PureWrapper>(machine_cap) {
+                                |metadata_arena|::ScratchAllocation::Failed ->
+                                    InspectionStatus::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
+                                |metadata_arena|::ScratchAllocation::Ok { storage as wrappers_buf } -> {
+                                    mutable wrappers_s: |metadata_arena|::ScratchBuffer<PureWrapper> = move wrappers_buf;
+                                    let r2: InspectionStatus = match |metadata_arena|::create_scratch_zeroed::<|components|::Visit>(machine_cap) {
+                                        |metadata_arena|::ScratchAllocation::Failed ->
+                                            InspectionStatus::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
+                                        |metadata_arena|::ScratchAllocation::Ok { storage as visits_buf } -> {
+                                            mutable visits_s: |metadata_arena|::ScratchBuffer<|components|::Visit> = move visits_buf;
+                                            let inner: InspectionStatus = close_scalar_with_arena(
+                                                artifact,
+                                                identities,
+                                                keys,
+                                                scratch,
+                                                goals,
+                                                types,
+                                                graph_rows,
+                                                rl_places,
+                                                rl_fields,
+                                                rl_key_segments,
+                                                rl_domains,
+                                                rl_clauses,
+                                                scalar_invariants,
+                                                structural_types,
+                                                boundary_machines,
+                                                calling_abi_signatures,
+                                                calling_policy_requests,
+                                                unoptimized_behavior,
+                                                callable_contracts,
+                                                callable_descriptors,
+                                                machine_envelopes,
+                                                boundary_envelopes,
+                                                catalog_machines,
+                                                descriptor_edges,
+                                                native_layouts,
+                                                module,
+                                                target,
+                                                external_boundaries,
+                                                machines,
+                                                parameters,
+                                                operations,
+                                                arguments,
+                                                block_rows,
+                                                block_parameters,
+                                                block_literals,
+                                                record_rows,
+                                                proof_rows,
+                                                rt_rows,
+                                                rr_rows,
+                                                native_admission,
+                                                installed,
+                                                bindings,
+                                                @mutable link_arena,
+                                                |metadata_arena|::scratch_as_mut_slice::<|callbacks|::Formal>(@mutable formals_s),
+                                                |metadata_arena|::scratch_as_mut_slice::<PureWrapper>(@mutable wrappers_s),
+                                                |metadata_arena|::scratch_as_mut_slice::<|components|::Visit>(@mutable visits_s)
+                                            );
+                                            |metadata_arena|::release_scratch::<|components|::Visit>(move visits_s);
+                                            inner
+                                        }
+                                    };
+                                    |metadata_arena|::release_scratch::<PureWrapper>(move wrappers_s);
+                                    r2
+                                }
+                            };
+                            |metadata_arena|::release_scratch::<|callbacks|::Formal>(move formals_s);
+                            r1
+                        }
+                    }
+            };
+            |inspection_arena|::release_scalar_link_arena(move link_arena);
+            res
+        }
+    };
+    outcome
 }
 
-machine close_scalar_sites_tiny(
+machine close_scalar_with_arena(
     artifact: @[u8],
-
-    identities: @[|prefix|::IdentitySlot],
-    keys: @[|prefix|::IdentitySlot],
-    scratch: @mutable InspectionWorkspace,
-    goals: @[|evidence|::GoalLink],
-    types: @mutable [u32],
-    graph_rows: @mutable [|scope|::GraphMachine],
-    rl_places: @mutable [|retained|::Place],
-    rl_fields: @mutable [|retained|::Field],
-    rl_key_segments: @mutable [u64],
-    rl_domains: @mutable [|retained|::DomainRow],
-    rl_clauses: @mutable [|conditions|::Comparison],
-    scalar_invariants: @[|proof_crash|::InvariantSpan],
-    structural_types: @[|record_types|::StructuralRow],
-    boundary_machines: @[|access_calling|::BoundaryMachineRow],
-    calling_abi_signatures: @[|access_calling|::CallingAbiSignatureRow],
-    calling_policy_requests: @[|access_calling|::CallingPolicyRequestRow],
-    unoptimized_behavior: @[|providers|::UnoptimizedBehaviorRow],
-    callable_contracts: @[|callables|::CallableContractRow],
-    callable_descriptors: @[|callables|::MachineDescriptorRow],
-    machine_envelopes: @[|callables|::OptionalEnvelopeRow],
-    boundary_envelopes: @[|callables|::OptionalEnvelopeRow],
-    catalog_machines: @[|catalog|::MachineEntryRow],
-    descriptor_edges: @[u64],
-    native_layouts: @[|layouts|::NativeLayoutRecordRow],
-    module: @|mod_insp|::ModuleSummary,
-    target: @[u8],
-    external_boundaries: @[u64],
-    machines: @mutable [MachineSummary],
-    parameters: @mutable [|scalar|::ScalarValue],
-    operations: @mutable [|scalar|::ScalarOperation],
-    arguments: @mutable [u64],
-    block_rows: @mutable [|scalar|::ScalarBlock],
-    block_parameters: @mutable [|scalar|::ScalarValue],
-    block_literals: @mutable [u8],
-    record_rows: @mutable [|inputs|::Input],
-    proof_rows: @mutable [[u64; 4]],
-    rt_rows: @mutable [|scalar|::RuntimeIndex],
-    rr_rows: @mutable [|inputs|::RecordResult],
-    native_admission: bool8,
-    installed: u64,
-    bindings: @mutable [|scope|::ProviderBody]
-) -> InspectionStatus
-    requires keys.length <= goals.length
-{
-    mutable graph_sites: [|scalar|::CallSite; 64];
-    mutable graph_progress: [bool8; 64];
-    close_scalar_with_sites(
-        artifact,
-
-        identities,
-        keys,
-        scratch,
-        goals,
-        types,
-        graph_rows,
-        rl_places,
-        rl_fields,
-        rl_key_segments,
-        rl_domains,
-        rl_clauses,
-        scalar_invariants,
-        structural_types,
-        boundary_machines,
-        calling_abi_signatures,
-        calling_policy_requests,
-        unoptimized_behavior,
-        callable_contracts,
-        callable_descriptors,
-        machine_envelopes,
-        boundary_envelopes,
-        catalog_machines,
-        descriptor_edges,
-        native_layouts,
-        module,
-        target,
-        external_boundaries,
-        machines,
-        parameters,
-        operations,
-        arguments,
-        block_rows,
-        block_parameters,
-        block_literals,
-        record_rows,
-        proof_rows,
-        rt_rows,
-        rr_rows,
-        native_admission,
-        installed,
-        bindings,
-        @mutable graph_sites[..],
-        @mutable graph_progress[..]
-    )
-}
-
-machine close_scalar_sites_small(
-    artifact: @[u8],
-
-    identities: @[|prefix|::IdentitySlot],
-    keys: @[|prefix|::IdentitySlot],
-    scratch: @mutable InspectionWorkspace,
-    goals: @[|evidence|::GoalLink],
-    types: @mutable [u32],
-    graph_rows: @mutable [|scope|::GraphMachine],
-    rl_places: @mutable [|retained|::Place],
-    rl_fields: @mutable [|retained|::Field],
-    rl_key_segments: @mutable [u64],
-    rl_domains: @mutable [|retained|::DomainRow],
-    rl_clauses: @mutable [|conditions|::Comparison],
-    scalar_invariants: @[|proof_crash|::InvariantSpan],
-    structural_types: @[|record_types|::StructuralRow],
-    boundary_machines: @[|access_calling|::BoundaryMachineRow],
-    calling_abi_signatures: @[|access_calling|::CallingAbiSignatureRow],
-    calling_policy_requests: @[|access_calling|::CallingPolicyRequestRow],
-    unoptimized_behavior: @[|providers|::UnoptimizedBehaviorRow],
-    callable_contracts: @[|callables|::CallableContractRow],
-    callable_descriptors: @[|callables|::MachineDescriptorRow],
-    machine_envelopes: @[|callables|::OptionalEnvelopeRow],
-    boundary_envelopes: @[|callables|::OptionalEnvelopeRow],
-    catalog_machines: @[|catalog|::MachineEntryRow],
-    descriptor_edges: @[u64],
-    native_layouts: @[|layouts|::NativeLayoutRecordRow],
-    module: @|mod_insp|::ModuleSummary,
-    target: @[u8],
-    external_boundaries: @[u64],
-    machines: @mutable [MachineSummary],
-    parameters: @mutable [|scalar|::ScalarValue],
-    operations: @mutable [|scalar|::ScalarOperation],
-    arguments: @mutable [u64],
-    block_rows: @mutable [|scalar|::ScalarBlock],
-    block_parameters: @mutable [|scalar|::ScalarValue],
-    block_literals: @mutable [u8],
-    record_rows: @mutable [|inputs|::Input],
-    proof_rows: @mutable [[u64; 4]],
-    rt_rows: @mutable [|scalar|::RuntimeIndex],
-    rr_rows: @mutable [|inputs|::RecordResult],
-    native_admission: bool8,
-    installed: u64,
-    bindings: @mutable [|scope|::ProviderBody]
-) -> InspectionStatus
-    requires keys.length <= goals.length
-{
-    mutable cold_frame_guard: [u64; 513];
-    cold_frame_guard[0] = artifact.length;
-    mutable graph_sites: [|scalar|::CallSite; 512];
-    mutable graph_progress: [bool8; 512];
-    close_scalar_with_sites(
-        artifact,
-
-        identities,
-        keys,
-        scratch,
-        goals,
-        types,
-        graph_rows,
-        rl_places,
-        rl_fields,
-        rl_key_segments,
-        rl_domains,
-        rl_clauses,
-        scalar_invariants,
-        structural_types,
-        boundary_machines,
-        calling_abi_signatures,
-        calling_policy_requests,
-        unoptimized_behavior,
-        callable_contracts,
-        callable_descriptors,
-        machine_envelopes,
-        boundary_envelopes,
-        catalog_machines,
-        descriptor_edges,
-        native_layouts,
-        module,
-        target,
-        external_boundaries,
-        machines,
-        parameters,
-        operations,
-        arguments,
-        block_rows,
-        block_parameters,
-        block_literals,
-        record_rows,
-        proof_rows,
-        rt_rows,
-        rr_rows,
-        native_admission,
-        installed,
-        bindings,
-        @mutable graph_sites[..],
-        @mutable graph_progress[..]
-    )
-}
-
-machine close_scalar_sites_medium(
-    artifact: @[u8],
-
-    identities: @[|prefix|::IdentitySlot],
-    keys: @[|prefix|::IdentitySlot],
-    scratch: @mutable InspectionWorkspace,
-    goals: @[|evidence|::GoalLink],
-    types: @mutable [u32],
-    graph_rows: @mutable [|scope|::GraphMachine],
-    rl_places: @mutable [|retained|::Place],
-    rl_fields: @mutable [|retained|::Field],
-    rl_key_segments: @mutable [u64],
-    rl_domains: @mutable [|retained|::DomainRow],
-    rl_clauses: @mutable [|conditions|::Comparison],
-    scalar_invariants: @[|proof_crash|::InvariantSpan],
-    structural_types: @[|record_types|::StructuralRow],
-    boundary_machines: @[|access_calling|::BoundaryMachineRow],
-    calling_abi_signatures: @[|access_calling|::CallingAbiSignatureRow],
-    calling_policy_requests: @[|access_calling|::CallingPolicyRequestRow],
-    unoptimized_behavior: @[|providers|::UnoptimizedBehaviorRow],
-    callable_contracts: @[|callables|::CallableContractRow],
-    callable_descriptors: @[|callables|::MachineDescriptorRow],
-    machine_envelopes: @[|callables|::OptionalEnvelopeRow],
-    boundary_envelopes: @[|callables|::OptionalEnvelopeRow],
-    catalog_machines: @[|catalog|::MachineEntryRow],
-    descriptor_edges: @[u64],
-    native_layouts: @[|layouts|::NativeLayoutRecordRow],
-    module: @|mod_insp|::ModuleSummary,
-    target: @[u8],
-    external_boundaries: @[u64],
-    machines: @mutable [MachineSummary],
-    parameters: @mutable [|scalar|::ScalarValue],
-    operations: @mutable [|scalar|::ScalarOperation],
-    arguments: @mutable [u64],
-    block_rows: @mutable [|scalar|::ScalarBlock],
-    block_parameters: @mutable [|scalar|::ScalarValue],
-    block_literals: @mutable [u8],
-    record_rows: @mutable [|inputs|::Input],
-    proof_rows: @mutable [[u64; 4]],
-    rt_rows: @mutable [|scalar|::RuntimeIndex],
-    rr_rows: @mutable [|inputs|::RecordResult],
-    native_admission: bool8,
-    installed: u64,
-    bindings: @mutable [|scope|::ProviderBody]
-) -> InspectionStatus
-    requires keys.length <= goals.length
-{
-    mutable cold_frame_guard: [u64; 513];
-    cold_frame_guard[0] = artifact.length;
-    mutable graph_sites: [|scalar|::CallSite; 4160];
-    mutable graph_progress: [bool8; 4160];
-    close_scalar_with_sites(
-        artifact,
-
-        identities,
-        keys,
-        scratch,
-        goals,
-        types,
-        graph_rows,
-        rl_places,
-        rl_fields,
-        rl_key_segments,
-        rl_domains,
-        rl_clauses,
-        scalar_invariants,
-        structural_types,
-        boundary_machines,
-        calling_abi_signatures,
-        calling_policy_requests,
-        unoptimized_behavior,
-        callable_contracts,
-        callable_descriptors,
-        machine_envelopes,
-        boundary_envelopes,
-        catalog_machines,
-        descriptor_edges,
-        native_layouts,
-        module,
-        target,
-        external_boundaries,
-        machines,
-        parameters,
-        operations,
-        arguments,
-        block_rows,
-        block_parameters,
-        block_literals,
-        record_rows,
-        proof_rows,
-        rt_rows,
-        rr_rows,
-        native_admission,
-        installed,
-        bindings,
-        @mutable graph_sites[..],
-        @mutable graph_progress[..]
-    )
-}
-
-machine close_scalar_sites_large(
-    artifact: @[u8],
-
-    identities: @[|prefix|::IdentitySlot],
-    keys: @[|prefix|::IdentitySlot],
-    scratch: @mutable InspectionWorkspace,
-    goals: @[|evidence|::GoalLink],
-    types: @mutable [u32],
-    graph_rows: @mutable [|scope|::GraphMachine],
-    rl_places: @mutable [|retained|::Place],
-    rl_fields: @mutable [|retained|::Field],
-    rl_key_segments: @mutable [u64],
-    rl_domains: @mutable [|retained|::DomainRow],
-    rl_clauses: @mutable [|conditions|::Comparison],
-    scalar_invariants: @[|proof_crash|::InvariantSpan],
-    structural_types: @[|record_types|::StructuralRow],
-    boundary_machines: @[|access_calling|::BoundaryMachineRow],
-    calling_abi_signatures: @[|access_calling|::CallingAbiSignatureRow],
-    calling_policy_requests: @[|access_calling|::CallingPolicyRequestRow],
-    unoptimized_behavior: @[|providers|::UnoptimizedBehaviorRow],
-    callable_contracts: @[|callables|::CallableContractRow],
-    callable_descriptors: @[|callables|::MachineDescriptorRow],
-    machine_envelopes: @[|callables|::OptionalEnvelopeRow],
-    boundary_envelopes: @[|callables|::OptionalEnvelopeRow],
-    catalog_machines: @[|catalog|::MachineEntryRow],
-    descriptor_edges: @[u64],
-    native_layouts: @[|layouts|::NativeLayoutRecordRow],
-    module: @|mod_insp|::ModuleSummary,
-    target: @[u8],
-    external_boundaries: @[u64],
-    machines: @mutable [MachineSummary],
-    parameters: @mutable [|scalar|::ScalarValue],
-    operations: @mutable [|scalar|::ScalarOperation],
-    arguments: @mutable [u64],
-    block_rows: @mutable [|scalar|::ScalarBlock],
-    block_parameters: @mutable [|scalar|::ScalarValue],
-    block_literals: @mutable [u8],
-    record_rows: @mutable [|inputs|::Input],
-    proof_rows: @mutable [[u64; 4]],
-    rt_rows: @mutable [|scalar|::RuntimeIndex],
-    rr_rows: @mutable [|inputs|::RecordResult],
-    native_admission: bool8,
-    installed: u64,
-    bindings: @mutable [|scope|::ProviderBody]
-) -> InspectionStatus
-    requires keys.length <= goals.length
-{
-    mutable cold_frame_guard: [u64; 513];
-    cold_frame_guard[0] = artifact.length;
-    mutable graph_sites: [|scalar|::CallSite; STACK_LARGE_CALL_SITES];
-    mutable graph_progress: [bool8; STACK_LARGE_CALL_SITES];
-    close_scalar_with_sites(
-        artifact,
-
-        identities,
-        keys,
-        scratch,
-        goals,
-        types,
-        graph_rows,
-        rl_places,
-        rl_fields,
-        rl_key_segments,
-        rl_domains,
-        rl_clauses,
-        scalar_invariants,
-        structural_types,
-        boundary_machines,
-        calling_abi_signatures,
-        calling_policy_requests,
-        unoptimized_behavior,
-        callable_contracts,
-        callable_descriptors,
-        machine_envelopes,
-        boundary_envelopes,
-        catalog_machines,
-        descriptor_edges,
-        native_layouts,
-        module,
-        target,
-        external_boundaries,
-        machines,
-        parameters,
-        operations,
-        arguments,
-        block_rows,
-        block_parameters,
-        block_literals,
-        record_rows,
-        proof_rows,
-        rt_rows,
-        rr_rows,
-        native_admission,
-        installed,
-        bindings,
-        @mutable graph_sites[..],
-        @mutable graph_progress[..]
-    )
-}
-
-machine close_scalar_with_sites(
-    artifact: @[u8],
-
     identities: @[|prefix|::IdentitySlot],
     keys: @[|prefix|::IdentitySlot],
     scratch: @mutable InspectionWorkspace,
@@ -2804,8 +1770,10 @@ machine close_scalar_with_sites(
     native_admission: bool8,
     installed: u64,
     bindings: @mutable [|scope|::ProviderBody],
-    graph_sites: @mutable [|scalar|::CallSite],
-    graph_progress: @mutable [bool8]
+    link_arena: @mutable |inspection_arena|::ScalarLinkArena,
+    formals: @mutable [|callbacks|::Formal],
+    wrappers: @mutable [PureWrapper],
+    visits: @mutable [|components|::Visit]
 ) -> InspectionStatus
     requires keys.length <= goals.length
 {
@@ -2817,7 +1785,7 @@ machine close_scalar_with_sites(
     let selected: bool8 = target.length > 0 && module.counts.program_entry_contract_count > 0;
     let contract: |providers|::ProgramEntryContractRow = match selected {
         true ->
-            |contracts|::selected_contract(
+            |contracts|::selected_contract_with_seen(
                 bytes,
                 @module.counts,
                 @scratch.tables,
@@ -2826,7 +1794,8 @@ machine close_scalar_with_sites(
                 catalog_machines,
                 identities,
                 target,
-                native_admission
+                native_admission,
+                |metadata_arena|::scratch_as_mut_slice::<bool8>(@mutable link_arena.part_a.entry_seen)
             ),
         false -> |providers|::ProgramEntryContractRow { .. }
     };
@@ -2848,7 +1817,7 @@ machine close_scalar_with_sites(
         installed > bindings.length -> InspectionStatus::UnsupportedShape,
         installed != 0 && !|selected_providers|::install_with_externals(bytes, target, identities, @module.counts, @scratch.tables, boundary_machines, catalog_machines, external_boundaries, @mutable bindings[..installed]) ->
             InspectionStatus::UnsupportedShape,
-        !|scope|::bind_program_graph(bytes, module.next_semantic_table, identities, types, @scratch.tables, structural_types, boundary_machines, unoptimized_behavior, callable_descriptors, machine_envelopes, boundary_envelopes, catalog_machines, descriptor_edges, native_layouts, @module.counts, root, keys, @goals[..checked], @mutable scratch.graph, graph_rows, graph_sites, graph_progress, record_count != 0, @bindings[..installed]) ->
+        !|scope|::bind_program_graph_with_scratch(bytes, module.next_semantic_table, identities, types, @scratch.tables, structural_types, boundary_machines, unoptimized_behavior, callable_descriptors, machine_envelopes, boundary_envelopes, catalog_machines, descriptor_edges, native_layouts, @module.counts, root, keys, @goals[..checked], @mutable scratch.graph, graph_rows, |metadata_arena|::scratch_as_mut_slice::<|scalar|::CallSite>(@mutable link_arena.part_a.graph_sites), |metadata_arena|::scratch_as_mut_slice::<bool8>(@mutable link_arena.part_a.graph_progress), record_count != 0, @bindings[..installed], |metadata_arena|::scratch_as_mut_slice::<u64>(@mutable link_arena.part_a.declared), |metadata_arena|::scratch_as_mut_slice::<u64>(@mutable link_arena.part_b.open), |metadata_arena|::scratch_as_mut_slice::<bool8>(@mutable link_arena.part_a.entry_seen)) ->
             InspectionStatus::UnsupportedShape,
         scratch.graph.count > machines.length -> InspectionStatus::UnsupportedShape,
         module.entry in |prefix|::CallableEntry::None -> InspectionStatus::MissingEntry { fingerprint: module.identity.program_fingerprint },
@@ -2862,802 +1831,69 @@ machine close_scalar_with_sites(
             scratch.summary.contract = contract;
             scratch.summary.count = scratch.graph.count;
             |retained|::reset(@mutable scratch.summary.layouts);
-            let total_blocks: u64 = match module.counts.machine_count <= catalog_machines.length {
-                true -> count_catalog_blocks(catalog_machines, module.counts.machine_count, 0u64, 0u64),
-                false -> |scalar|::NO_BLOCK_SLOT
-            };
-            match {
-                scratch.graph.count <= 32u64 && total_blocks <= 128u64 && record_count == 0u64 -> {
-                    let micro: InspectionStatus = close_scalar_micro_links(
-                        artifact,
-
-                        identities,
-                        keys,
-                        scratch,
-                        goals,
-                        types,
-                        graph_rows,
-                        rl_places,
-                        rl_fields,
-                        rl_key_segments,
-                        rl_domains,
-                        rl_clauses,
-                        scalar_invariants,
-                        structural_types,
-                        callable_contracts,
-                        callable_descriptors,
-                        @graph_sites[..],
-                        @graph_progress[..],
-                        module,
-                        machines,
-                        parameters,
-                        operations,
-                        arguments,
-                        block_rows,
-                        block_parameters,
-                        block_literals,
-                        record_rows,
-                        proof_rows,
-                        rt_rows,
-                        rr_rows,
-                        native_admission,
-                        record_count,
-                        checked
-                    );
-                    match micro in InspectionStatus::UnsupportedShape {
-                        false -> micro,
-                        true -> {
-                            |scalar|::reset_blocks(@mutable scratch.summary.blocks);
-                            |retained|::reset(@mutable scratch.summary.layouts);
-                            let tiny: InspectionStatus = close_scalar_tiny_links(
-                                artifact,
-
-                                identities,
-                                keys,
-                                scratch,
-                                goals,
-                                types,
-                                graph_rows,
-                                rl_places,
-                                rl_fields,
-                                rl_key_segments,
-                                rl_domains,
-                                rl_clauses,
-                                scalar_invariants,
-                                structural_types,
-                                callable_contracts,
-                                callable_descriptors,
-                                @graph_sites[..],
-                                @graph_progress[..],
-                                module,
-                                machines,
-                                parameters,
-                                operations,
-                                arguments,
-                                block_rows,
-                                block_parameters,
-                                block_literals,
-                                record_rows,
-                                proof_rows,
-                                rt_rows,
-                                rr_rows,
-                                native_admission,
-                                record_count,
-                                checked
-                            );
-                            match tiny in InspectionStatus::UnsupportedShape {
-                                false -> tiny,
-                                true -> {
-                                    |scalar|::reset_blocks(@mutable scratch.summary.blocks);
-                                    |retained|::reset(@mutable scratch.summary.layouts);
-                                    close_scalar_small_links(
-                                        artifact,
-
-                                        identities,
-                                        keys,
-                                        scratch,
-                                        goals,
-                                        types,
-                                        graph_rows,
-                                        rl_places,
-                                        rl_fields,
-                                        rl_key_segments,
-                                        rl_domains,
-                                        rl_clauses,
-                                        scalar_invariants,
-                                        structural_types,
-                                        callable_contracts,
-                                        callable_descriptors,
-                                        @graph_sites[..],
-                                        @graph_progress[..],
-                                        module,
-                                        machines,
-                                        parameters,
-                                        operations,
-                                        arguments,
-                                        block_rows,
-                                        block_parameters,
-                                        block_literals,
-                                        record_rows,
-                                        proof_rows,
-                                        rt_rows,
-                                        rr_rows,
-                                        native_admission,
-                                        record_count,
-                                        checked
-                                    )
-                                }
-                            }
-                        }
-                    }
-                },
-                scratch.graph.count <= 128u64 && total_blocks <= 512u64 -> {
-                    let tiny: InspectionStatus = close_scalar_tiny_links(
-                        artifact,
-
-                        identities,
-                        keys,
-                        scratch,
-                        goals,
-                        types,
-                        graph_rows,
-                        rl_places,
-                        rl_fields,
-                        rl_key_segments,
-                        rl_domains,
-                        rl_clauses,
-                        scalar_invariants,
-                        structural_types,
-                        callable_contracts,
-                        callable_descriptors,
-                        @graph_sites[..],
-                        @graph_progress[..],
-                        module,
-                        machines,
-                        parameters,
-                        operations,
-                        arguments,
-                        block_rows,
-                        block_parameters,
-                        block_literals,
-                        record_rows,
-                        proof_rows,
-                        rt_rows,
-                        rr_rows,
-                        native_admission,
-                        record_count,
-                        checked
-                    );
-                    match tiny in InspectionStatus::UnsupportedShape {
-                        false -> tiny,
-                        true -> {
-                            |scalar|::reset_blocks(@mutable scratch.summary.blocks);
-                            |retained|::reset(@mutable scratch.summary.layouts);
-                            close_scalar_small_links(
-                                artifact,
-
-                                identities,
-                                keys,
-                                scratch,
-                                goals,
-                                types,
-                                graph_rows,
-                                rl_places,
-                                rl_fields,
-                                rl_key_segments,
-                                rl_domains,
-                                rl_clauses,
-                                scalar_invariants,
-                                structural_types,
-                                callable_contracts,
-                                callable_descriptors,
-                                @graph_sites[..],
-                                @graph_progress[..],
-                                module,
-                                machines,
-                                parameters,
-                                operations,
-                                arguments,
-                                block_rows,
-                                block_parameters,
-                                block_literals,
-                                record_rows,
-                                proof_rows,
-                                rt_rows,
-                                rr_rows,
-                                native_admission,
-                                record_count,
-                                checked
-                            )
-                        }
-                    }
-                },
-                scratch.graph.count <= 512u64 && total_blocks <= 2048u64 ->
-                    close_scalar_small_links(
-                        artifact,
-
-                        identities,
-                        keys,
-                        scratch,
-                        goals,
-                        types,
-                        graph_rows,
-                        rl_places,
-                        rl_fields,
-                        rl_key_segments,
-                        rl_domains,
-                        rl_clauses,
-                        scalar_invariants,
-                        structural_types,
-                        callable_contracts,
-                        callable_descriptors,
-                        @graph_sites[..],
-                        @graph_progress[..],
-                        module,
-                        machines,
-                        parameters,
-                        operations,
-                        arguments,
-                        block_rows,
-                        block_parameters,
-                        block_literals,
-                        record_rows,
-                        proof_rows,
-                        rt_rows,
-                        rr_rows,
-                        native_admission,
-                        record_count,
-                        checked
-                    ),
-                _ ->
-                    close_scalar_large_links(
-                        artifact,
-
-                        identities,
-                        keys,
-                        scratch,
-                        goals,
-                        types,
-                        graph_rows,
-                        rl_places,
-                        rl_fields,
-                        rl_key_segments,
-                        rl_domains,
-                        rl_clauses,
-                        scalar_invariants,
-                        structural_types,
-                        callable_contracts,
-                        callable_descriptors,
-                        @graph_sites[..],
-                        @graph_progress[..],
-                        module,
-                        machines,
-                        parameters,
-                        operations,
-                        arguments,
-                        block_rows,
-                        block_parameters,
-                        block_literals,
-                        record_rows,
-                        proof_rows,
-                        rt_rows,
-                        rr_rows,
-                        native_admission,
-                        record_count,
-                        checked
-                    )
-            }
+            mutable saved: SavedWrappers;
+            close_scalar_in_slices_with_flow(
+                |metadata_arena|::scratch_as_mut_slice::<|predicates|::Field>(@mutable link_arena.part_b.changes),
+                |metadata_arena|::scratch_as_mut_slice::<|predicates|::Field>(@mutable link_arena.part_b.field_bindings),
+                artifact,
+                identities,
+                keys,
+                scratch,
+                types,
+                scalar_invariants,
+                structural_types,
+                callable_contracts,
+                callable_descriptors,
+                |metadata_arena|::scratch_as_slice::<|scalar|::CallSite>(@link_arena.part_a.graph_sites),
+                |metadata_arena|::scratch_as_slice::<bool8>(@link_arena.part_a.graph_progress),
+                module,
+                machines,
+                parameters,
+                operations,
+                arguments,
+                block_rows,
+                block_parameters,
+                block_literals,
+                record_rows,
+                proof_rows,
+                rt_rows,
+                rr_rows,
+                native_admission,
+                record_count,
+                checked,
+                |metadata_arena|::scratch_as_mut_slice::<|inputs|::Loan>(@mutable link_arena.part_a.loans),
+                |metadata_arena|::scratch_as_mut_slice::<u64>(@mutable link_arena.part_a.heads),
+                |metadata_arena|::scratch_as_mut_slice::<u64>(@mutable link_arena.part_b.folded_by),
+                formals,
+                wrappers,
+                @mutable saved,
+                visits,
+                |metadata_arena|::scratch_as_mut_slice::<u64>(@mutable link_arena.part_b.open),
+                |metadata_arena|::scratch_as_mut_slice::<|conditions|::Term>(@mutable link_arena.part_b.expression_rows),
+                |metadata_arena|::scratch_as_mut_slice::<|obligations|::Obligation>(@mutable link_arena.part_b.domain_rows),
+                |metadata_arena|::scratch_as_mut_slice::<|closed_cb|::Selection>(@mutable link_arena.part_b.selection_rows),
+                |metadata_arena|::scratch_as_mut_slice::<|crash_routes|::RoutePredicates>(@mutable link_arena.part_b.route_rows),
+                |metadata_arena|::scratch_as_mut_slice::<u64>(@mutable link_arena.part_c.tail_edges),
+                |metadata_arena|::scratch_as_mut_slice::<u64>(@mutable link_arena.part_c.tail_callees),
+                |metadata_arena|::scratch_as_mut_slice::<u64>(@mutable link_arena.part_c.runtime_ids),
+                |metadata_arena|::scratch_as_mut_slice::<|inputs|::BlockInputs>(@mutable link_arena.part_c.block_transfers),
+                |metadata_arena|::scratch_as_mut_slice::<u64>(@mutable link_arena.part_c.flow_offsets),
+                |metadata_arena|::scratch_as_mut_slice::<u64>(@mutable link_arena.part_c.flow_targets),
+                |metadata_arena|::scratch_as_mut_slice::<u64>(@mutable link_arena.part_d.flow_order),
+                |metadata_arena|::scratch_as_mut_slice::<u64>(@mutable link_arena.part_d.flow_stack),
+                |metadata_arena|::scratch_as_mut_slice::<u8>(@mutable link_arena.part_d.flow_marks),
+                |metadata_arena|::scratch_as_mut_slice::<u64>(@mutable link_arena.part_d.flow_cursors),
+                |metadata_arena|::scratch_as_mut_slice::<bool8>(@mutable link_arena.part_d.flow_reached),
+                |metadata_arena|::scratch_as_mut_slice::<u64>(@mutable link_arena.part_d.flow_parents),
+                goals,
+                @graph_rows[..],
+                rl_places,
+                rl_fields,
+                rl_key_segments,
+                rl_domains,
+                rl_clauses
+            )
         }
-    };
-    outcome
-}
-
-machine close_scalar_micro_links(
-    artifact: @[u8],
-
-    identities: @[|prefix|::IdentitySlot],
-    keys: @[|prefix|::IdentitySlot],
-    scratch: @mutable InspectionWorkspace,
-    goals: @[|evidence|::GoalLink],
-    types: @mutable [u32],
-    graph_rows: @mutable [|scope|::GraphMachine],
-    rl_places: @mutable [|retained|::Place],
-    rl_fields: @mutable [|retained|::Field],
-    rl_key_segments: @mutable [u64],
-    rl_domains: @mutable [|retained|::DomainRow],
-    rl_clauses: @mutable [|conditions|::Comparison],
-    scalar_invariants: @[|proof_crash|::InvariantSpan],
-    structural_types: @[|record_types|::StructuralRow],
-    callable_contracts: @[|callables|::CallableContractRow],
-    callable_descriptors: @[|callables|::MachineDescriptorRow],
-    graph_sites: @[|scalar|::CallSite],
-    graph_progress: @[bool8],
-    module: @|mod_insp|::ModuleSummary,
-    machines: @mutable [MachineSummary],
-    parameters: @mutable [|scalar|::ScalarValue],
-    operations: @mutable [|scalar|::ScalarOperation],
-    arguments: @mutable [u64],
-    block_rows: @mutable [|scalar|::ScalarBlock],
-    block_parameters: @mutable [|scalar|::ScalarValue],
-    block_literals: @mutable [u8],
-    record_rows: @mutable [|inputs|::Input],
-    proof_rows: @mutable [[u64; 4]],
-    rt_rows: @mutable [|scalar|::RuntimeIndex],
-    rr_rows: @mutable [|inputs|::RecordResult],
-    native_admission: bool8,
-    record_count: u64,
-    checked: u64
-) -> InspectionStatus
-    requires keys.length <= goals.length
-        && checked <= goals.length
-        && record_count <= structural_types.length
-        && module.sections.pub_evidence_start <= artifact.length
-        && module.sections.pub_evidence_len <= artifact.length - module.sections.pub_evidence_start
-        && module.counts.callable_contract_count <= callable_contracts.length
-        && module.counts.callable_descriptor_count <= callable_descriptors.length
-{
-    mutable loans: [|inputs|::Loan; 32];
-    mutable heads: [u64; 128];
-    mutable folded_by: [u64; 32];
-    mutable formals: [|callbacks|::Formal; 32];
-    mutable wrappers: [PureWrapper; 32];
-    mutable saved: SavedWrappers;
-    mutable visits: [|components|::Visit; 32];
-    mutable open: [u64; 32];
-    mutable expr_rows: [|conditions|::Term; 32];
-    mutable domain_rows: [|obligations|::Obligation; 32];
-    mutable selection_rows: [|closed_cb|::Selection; 32];
-    mutable route_rows: [|crash_routes|::RoutePredicates; 32];
-    close_scalar_in_slices(
-        artifact,
-
-        identities,
-        keys,
-        scratch,
-        goals,
-        types,
-        graph_rows,
-        rl_places,
-        rl_fields,
-        rl_key_segments,
-        rl_domains,
-        rl_clauses,
-        scalar_invariants,
-        structural_types,
-        callable_contracts,
-        callable_descriptors,
-        graph_sites,
-        graph_progress,
-        module,
-        machines,
-        parameters,
-        operations,
-        arguments,
-        block_rows,
-        block_parameters,
-        block_literals,
-        record_rows,
-        proof_rows,
-        rt_rows,
-        rr_rows,
-        native_admission,
-        record_count,
-        checked,
-        @mutable loans[..],
-        @mutable heads[..],
-        @mutable folded_by[..],
-        @mutable formals[..],
-        @mutable wrappers[..],
-        @mutable saved,
-        @mutable visits[..],
-        @mutable open[..],
-        @mutable expr_rows[..],
-        @mutable domain_rows[..],
-        @mutable selection_rows[..],
-        @mutable route_rows[..]
-    )
-}
-
-machine close_scalar_tiny_links(
-    artifact: @[u8],
-
-    identities: @[|prefix|::IdentitySlot],
-    keys: @[|prefix|::IdentitySlot],
-    scratch: @mutable InspectionWorkspace,
-    goals: @[|evidence|::GoalLink],
-    types: @mutable [u32],
-    graph_rows: @mutable [|scope|::GraphMachine],
-    rl_places: @mutable [|retained|::Place],
-    rl_fields: @mutable [|retained|::Field],
-    rl_key_segments: @mutable [u64],
-    rl_domains: @mutable [|retained|::DomainRow],
-    rl_clauses: @mutable [|conditions|::Comparison],
-    scalar_invariants: @[|proof_crash|::InvariantSpan],
-    structural_types: @[|record_types|::StructuralRow],
-    callable_contracts: @[|callables|::CallableContractRow],
-    callable_descriptors: @[|callables|::MachineDescriptorRow],
-    graph_sites: @[|scalar|::CallSite],
-    graph_progress: @[bool8],
-    module: @|mod_insp|::ModuleSummary,
-    machines: @mutable [MachineSummary],
-    parameters: @mutable [|scalar|::ScalarValue],
-    operations: @mutable [|scalar|::ScalarOperation],
-    arguments: @mutable [u64],
-    block_rows: @mutable [|scalar|::ScalarBlock],
-    block_parameters: @mutable [|scalar|::ScalarValue],
-    block_literals: @mutable [u8],
-    record_rows: @mutable [|inputs|::Input],
-    proof_rows: @mutable [[u64; 4]],
-    rt_rows: @mutable [|scalar|::RuntimeIndex],
-    rr_rows: @mutable [|inputs|::RecordResult],
-    native_admission: bool8,
-    record_count: u64,
-    checked: u64
-) -> InspectionStatus
-    requires keys.length <= goals.length
-        && checked <= goals.length
-        && record_count <= structural_types.length
-        && module.sections.pub_evidence_start <= artifact.length
-        && module.sections.pub_evidence_len <= artifact.length - module.sections.pub_evidence_start
-        && module.counts.callable_contract_count <= callable_contracts.length
-        && module.counts.callable_descriptor_count <= callable_descriptors.length
-{
-    mutable loans: [|inputs|::Loan; 256];
-    mutable heads: [u64; 512];
-    mutable folded_by: [u64; 128];
-    mutable formals: [|callbacks|::Formal; 128];
-    mutable wrappers: [PureWrapper; 128];
-    mutable saved: SavedWrappers;
-    mutable visits: [|components|::Visit; 128];
-    mutable open: [u64; 128];
-    mutable expr_rows: [|conditions|::Term; 256];
-    mutable domain_rows: [|obligations|::Obligation; 256];
-    mutable selection_rows: [|closed_cb|::Selection; 256];
-    mutable route_rows: [|crash_routes|::RoutePredicates; 256];
-    close_scalar_in_slices(
-        artifact,
-
-        identities,
-        keys,
-        scratch,
-        goals,
-        types,
-        graph_rows,
-        rl_places,
-        rl_fields,
-        rl_key_segments,
-        rl_domains,
-        rl_clauses,
-        scalar_invariants,
-        structural_types,
-        callable_contracts,
-        callable_descriptors,
-        graph_sites,
-        graph_progress,
-        module,
-        machines,
-        parameters,
-        operations,
-        arguments,
-        block_rows,
-        block_parameters,
-        block_literals,
-        record_rows,
-        proof_rows,
-        rt_rows,
-        rr_rows,
-        native_admission,
-        record_count,
-        checked,
-        @mutable loans[..],
-        @mutable heads[..],
-        @mutable folded_by[..],
-        @mutable formals[..],
-        @mutable wrappers[..],
-        @mutable saved,
-        @mutable visits[..],
-        @mutable open[..],
-        @mutable expr_rows[..],
-        @mutable domain_rows[..],
-        @mutable selection_rows[..],
-        @mutable route_rows[..]
-    )
-}
-
-machine close_scalar_small_links(
-    artifact: @[u8],
-
-    identities: @[|prefix|::IdentitySlot],
-    keys: @[|prefix|::IdentitySlot],
-    scratch: @mutable InspectionWorkspace,
-    goals: @[|evidence|::GoalLink],
-    types: @mutable [u32],
-    graph_rows: @mutable [|scope|::GraphMachine],
-    rl_places: @mutable [|retained|::Place],
-    rl_fields: @mutable [|retained|::Field],
-    rl_key_segments: @mutable [u64],
-    rl_domains: @mutable [|retained|::DomainRow],
-    rl_clauses: @mutable [|conditions|::Comparison],
-    scalar_invariants: @[|proof_crash|::InvariantSpan],
-    structural_types: @[|record_types|::StructuralRow],
-    callable_contracts: @[|callables|::CallableContractRow],
-    callable_descriptors: @[|callables|::MachineDescriptorRow],
-    graph_sites: @[|scalar|::CallSite],
-    graph_progress: @[bool8],
-    module: @|mod_insp|::ModuleSummary,
-    machines: @mutable [MachineSummary],
-    parameters: @mutable [|scalar|::ScalarValue],
-    operations: @mutable [|scalar|::ScalarOperation],
-    arguments: @mutable [u64],
-    block_rows: @mutable [|scalar|::ScalarBlock],
-    block_parameters: @mutable [|scalar|::ScalarValue],
-    block_literals: @mutable [u8],
-    record_rows: @mutable [|inputs|::Input],
-    proof_rows: @mutable [[u64; 4]],
-    rt_rows: @mutable [|scalar|::RuntimeIndex],
-    rr_rows: @mutable [|inputs|::RecordResult],
-    native_admission: bool8,
-    record_count: u64,
-    checked: u64
-) -> InspectionStatus
-    requires keys.length <= goals.length
-        && checked <= goals.length
-        && record_count <= structural_types.length
-        && module.sections.pub_evidence_start <= artifact.length
-        && module.sections.pub_evidence_len <= artifact.length - module.sections.pub_evidence_start
-        && module.counts.callable_contract_count <= callable_contracts.length
-        && module.counts.callable_descriptor_count <= callable_descriptors.length
-{
-    mutable cold_frame_guard: [u64; 513];
-    cold_frame_guard[0] = artifact.length;
-    mutable loans: [|inputs|::Loan; 1024];
-    mutable heads: [u64; 2048];
-    mutable folded_by: [u64; 512];
-    mutable formals: [|callbacks|::Formal; 512];
-    mutable wrappers: [PureWrapper; 512];
-    mutable saved: SavedWrappers;
-    mutable visits: [|components|::Visit; 512];
-    mutable open: [u64; 512];
-    mutable expr_rows: [|conditions|::Term; 1024];
-    mutable domain_rows: [|obligations|::Obligation; 1024];
-    mutable selection_rows: [|closed_cb|::Selection; 1024];
-    mutable route_rows: [|crash_routes|::RoutePredicates; 1024];
-    close_scalar_in_slices(
-        artifact,
-
-        identities,
-        keys,
-        scratch,
-        goals,
-        types,
-        graph_rows,
-        rl_places,
-        rl_fields,
-        rl_key_segments,
-        rl_domains,
-        rl_clauses,
-        scalar_invariants,
-        structural_types,
-        callable_contracts,
-        callable_descriptors,
-        graph_sites,
-        graph_progress,
-        module,
-        machines,
-        parameters,
-        operations,
-        arguments,
-        block_rows,
-        block_parameters,
-        block_literals,
-        record_rows,
-        proof_rows,
-        rt_rows,
-        rr_rows,
-        native_admission,
-        record_count,
-        checked,
-        @mutable loans[..],
-        @mutable heads[..],
-        @mutable folded_by[..],
-        @mutable formals[..],
-        @mutable wrappers[..],
-        @mutable saved,
-        @mutable visits[..],
-        @mutable open[..],
-        @mutable expr_rows[..],
-        @mutable domain_rows[..],
-        @mutable selection_rows[..],
-        @mutable route_rows[..]
-    )
-}
-
-machine close_scalar_large_links(
-    artifact: @[u8],
-
-    identities: @[|prefix|::IdentitySlot],
-    keys: @[|prefix|::IdentitySlot],
-    scratch: @mutable InspectionWorkspace,
-    goals: @[|evidence|::GoalLink],
-    types: @mutable [u32],
-    graph_rows: @mutable [|scope|::GraphMachine],
-    rl_places: @mutable [|retained|::Place],
-    rl_fields: @mutable [|retained|::Field],
-    rl_key_segments: @mutable [u64],
-    rl_domains: @mutable [|retained|::DomainRow],
-    rl_clauses: @mutable [|conditions|::Comparison],
-    scalar_invariants: @[|proof_crash|::InvariantSpan],
-    structural_types: @[|record_types|::StructuralRow],
-    callable_contracts: @[|callables|::CallableContractRow],
-    callable_descriptors: @[|callables|::MachineDescriptorRow],
-    graph_sites: @[|scalar|::CallSite],
-    graph_progress: @[bool8],
-    module: @|mod_insp|::ModuleSummary,
-    machines: @mutable [MachineSummary],
-    parameters: @mutable [|scalar|::ScalarValue],
-    operations: @mutable [|scalar|::ScalarOperation],
-    arguments: @mutable [u64],
-    block_rows: @mutable [|scalar|::ScalarBlock],
-    block_parameters: @mutable [|scalar|::ScalarValue],
-    block_literals: @mutable [u8],
-    record_rows: @mutable [|inputs|::Input],
-    proof_rows: @mutable [[u64; 4]],
-    rt_rows: @mutable [|scalar|::RuntimeIndex],
-    rr_rows: @mutable [|inputs|::RecordResult],
-    native_admission: bool8,
-    record_count: u64,
-    checked: u64
-) -> InspectionStatus
-    requires keys.length <= goals.length
-        && checked <= goals.length
-        && record_count <= structural_types.length
-        && module.sections.pub_evidence_start <= artifact.length
-        && module.sections.pub_evidence_len <= artifact.length - module.sections.pub_evidence_start
-        && module.counts.callable_contract_count <= callable_contracts.length
-        && module.counts.callable_descriptor_count <= callable_descriptors.length
-{
-    mutable cold_frame_guard: [u64; 513];
-    cold_frame_guard[0] = artifact.length;
-    mutable loans: [|inputs|::Loan; STACK_LARGE_COLD_ROWS];
-    mutable heads: [u64; STACK_LARGE_BLOCKS];
-    mutable folded_by: [u64; STACK_LARGE_MACHINES];
-    mutable formals: [|callbacks|::Formal; STACK_LARGE_MACHINES];
-    mutable wrappers: [PureWrapper; STACK_LARGE_MACHINES];
-    mutable saved: SavedWrappers;
-    mutable visits: [|components|::Visit; STACK_LARGE_MACHINES];
-    mutable open: [u64; STACK_LARGE_MACHINES];
-    mutable expr_rows: [|conditions|::Term; STACK_LARGE_LINK_COLD_ROWS];
-    mutable domain_rows: [|obligations|::Obligation; STACK_LARGE_LINK_COLD_ROWS];
-    mutable selection_rows: [|closed_cb|::Selection; STACK_LARGE_LINK_COLD_ROWS];
-    mutable route_rows: [|crash_routes|::RoutePredicates; STACK_LARGE_LINK_COLD_ROWS];
-    close_scalar_in_slices(
-        artifact,
-
-        identities,
-        keys,
-        scratch,
-        goals,
-        types,
-        graph_rows,
-        rl_places,
-        rl_fields,
-        rl_key_segments,
-        rl_domains,
-        rl_clauses,
-        scalar_invariants,
-        structural_types,
-        callable_contracts,
-        callable_descriptors,
-        graph_sites,
-        graph_progress,
-        module,
-        machines,
-        parameters,
-        operations,
-        arguments,
-        block_rows,
-        block_parameters,
-        block_literals,
-        record_rows,
-        proof_rows,
-        rt_rows,
-        rr_rows,
-        native_admission,
-        record_count,
-        checked,
-        @mutable loans[..],
-        @mutable heads[..],
-        @mutable folded_by[..],
-        @mutable formals[..],
-        @mutable wrappers[..],
-        @mutable saved,
-        @mutable visits[..],
-        @mutable open[..],
-        @mutable expr_rows[..],
-        @mutable domain_rows[..],
-        @mutable selection_rows[..],
-        @mutable route_rows[..]
-    )
-}
-
-machine close_scalar_in_slices(
-    artifact: @[u8],
-
-    identities: @[|prefix|::IdentitySlot],
-    keys: @[|prefix|::IdentitySlot],
-    scratch: @mutable InspectionWorkspace,
-    goals: @[|evidence|::GoalLink],
-    types: @mutable [u32],
-    graph_rows: @mutable [|scope|::GraphMachine],
-    rl_places: @mutable [|retained|::Place],
-    rl_fields: @mutable [|retained|::Field],
-    rl_key_segments: @mutable [u64],
-    rl_domains: @mutable [|retained|::DomainRow],
-    rl_clauses: @mutable [|conditions|::Comparison],
-    scalar_invariants: @[|proof_crash|::InvariantSpan],
-    structural_types: @[|record_types|::StructuralRow],
-    callable_contracts: @[|callables|::CallableContractRow],
-    callable_descriptors: @[|callables|::MachineDescriptorRow],
-    graph_sites: @[|scalar|::CallSite],
-    graph_progress: @[bool8],
-    module: @|mod_insp|::ModuleSummary,
-    machines: @mutable [MachineSummary],
-    parameters: @mutable [|scalar|::ScalarValue],
-    operations: @mutable [|scalar|::ScalarOperation],
-    arguments: @mutable [u64],
-    block_rows: @mutable [|scalar|::ScalarBlock],
-    block_parameters: @mutable [|scalar|::ScalarValue],
-    block_literals: @mutable [u8],
-    record_rows: @mutable [|inputs|::Input],
-    proof_rows: @mutable [[u64; 4]],
-    rt_rows: @mutable [|scalar|::RuntimeIndex],
-    rr_rows: @mutable [|inputs|::RecordResult],
-    native_admission: bool8,
-    record_count: u64,
-    checked: u64,
-    loans: @mutable [|inputs|::Loan],
-    heads: @mutable [u64],
-    folded_by: @mutable [u64],
-    formals: @mutable [|callbacks|::Formal],
-    wrappers: @mutable [PureWrapper],
-    saved: @mutable SavedWrappers,
-    visits: @mutable [|components|::Visit],
-    open: @mutable [u64],
-    expression_rows: @mutable [|conditions|::Term],
-    domain_rows: @mutable [|obligations|::Obligation],
-    selection_rows: @mutable [|closed_cb|::Selection],
-    route_rows: @mutable [|crash_routes|::RoutePredicates]
-) -> InspectionStatus
-    requires keys.length <= goals.length
-        && checked <= goals.length
-        && record_count <= structural_types.length
-        && module.sections.pub_evidence_start <= artifact.length
-        && module.sections.pub_evidence_len <= artifact.length - module.sections.pub_evidence_start
-        && module.counts.callable_contract_count <= callable_contracts.length
-        && module.counts.callable_descriptor_count <= callable_descriptors.length
-{
-    mutable proof: |obligations|::InlineProof;
-    mutable work: |loading|::LoadAccount = module.work;
-    let bytes: @[u8] = |expanded|::semantic(@scratch.tables.expanded);
-    mutable policy_bindings: |policies|::Bindings;
-    mutable array_defs: |array_reads|::StorageDefinitions;
-    mutable block_defs: |value_checks|::BlockDefinitions;
-    mutable discovered: u64 = 0u64;
-    mutable open_count: u64 = 0u64;
-    let outcome: InspectionStatus = match {
-        !|scope|::index_primitive_domains(bytes, @structural_types[..record_count], @scratch.tables.structural_domains[..], module.counts.structural_domain_count, @mutable scratch.tables.qualifications) ->
-            InspectionStatus::UnsupportedShape,
-        !bodies(types, bytes, @scratch.tables.qualifications, @callable_contracts[..module.counts.callable_contract_count], native_admission, @scratch.tables.evidence_rows[..], keys, @goals[..checked], @mutable work, @structural_types[..record_count], scalar_invariants, @scratch.graph, @graph_rows[..], graph_sites, identities, machines, parameters, operations, arguments, block_rows, block_parameters, block_literals, record_rows, proof_rows, rt_rows, rr_rows, @mutable scratch.summary, rl_places, rl_fields, rl_key_segments, rl_domains, rl_clauses, domain_rows, selection_rows, route_rows, heads, wrappers, @mutable policy_bindings, @mutable array_defs, @mutable scratch.local_places, @mutable block_defs, @mutable scratch.row_scratch.body, 0, 0, 0, 0) ->
-            InspectionStatus::UnsupportedShape,
-        !|callbacks|::resolve(@scratch.graph, @graph_rows[..], @scratch.summary, @machines[..], parameters, operations, arguments, @callable_descriptors[..module.counts.callable_descriptor_count], formals) ->
-            InspectionStatus::UnsupportedShape,
-        !call_rows_slices(@scratch.graph, @graph_rows[..], graph_sites, @machines[..], heads, folded_by, formals, visits, open, @mutable discovered, @mutable open_count, operations, @callable_descriptors[..module.counts.callable_descriptor_count], 0) ->
-            InspectionStatus::UnsupportedShape,
-        !linked_slices(@mutable proof.changes[..], @mutable proof.bindings[..], bytes, scalar_invariants, @scratch.graph, @graph_rows[..], graph_progress, loans, heads, wrappers, saved, @visits[..], @mutable scratch.summary, @rl_places[..], @rl_fields[..], @rl_key_segments[..], @rl_domains[..], @rl_clauses[..], @machines[..], @block_rows[..], @block_parameters[..], @record_rows[..], @rt_rows[..], @rr_rows[..], expression_rows, @domain_rows[..], @selection_rows[..], @route_rows[..], parameters, operations, arguments, @mutable scratch.row_scratch, @mutable scratch.callee_scratch, 0) ->
-            InspectionStatus::UnsupportedShape,
-        !|inputs|::resolve_loans(@loans[..], @mutable scratch.summary.blocks.records, record_rows, record_rows.length) -> InspectionStatus::UnsupportedShape,
-        !|components|::publish_groups_in_slices(visits, scratch.summary.count, machines, 0) -> InspectionStatus::UnsupportedShape,
-        _ -> InspectionStatus::Program
     };
     outcome
 }
@@ -4129,216 +2365,6 @@ machine matches_entry(
     }
 }
 
-machine bodies(
-    types: @mutable [u32],
-    bytes: @[u8],
-    qualifications: @|prelude|::QualificationRows,
-    contracts: @[|callables|::CallableContractRow],
-    native_admission: bool8,
-    section: @[u8],
-    keys: @[|prefix|::IdentitySlot],
-    goals: @[|evidence|::GoalLink],
-    work: @mutable |loading|::LoadAccount,
-    storage: @[|record_types|::StructuralRow],
-    invariants: @[|proof_crash|::InvariantSpan],
-    graph: @|scope|::ScalarGraph,
-    graph_rows: @[|scope|::GraphMachine],
-    graph_sites: @[|scalar|::CallSite],
-    identities: @[|prefix|::IdentitySlot],
-    machines: @mutable [MachineSummary],
-    parameters: @mutable [|scalar|::ScalarValue],
-    operations: @mutable [|scalar|::ScalarOperation],
-    arguments: @mutable [u64],
-    block_rows: @mutable [|scalar|::ScalarBlock],
-    block_parameters: @mutable [|scalar|::ScalarValue],
-    block_literals: @mutable [u8],
-    record_rows: @mutable [|inputs|::Input],
-    proof_rows: @mutable [[u64; 4]],
-    rt_rows: @mutable [|scalar|::RuntimeIndex],
-    rr_rows: @mutable [|inputs|::RecordResult],
-    summary: @mutable ScalarProgram,
-    rl_places: @mutable [|retained|::Place],
-    rl_fields: @mutable [|retained|::Field],
-    rl_key_segments: @mutable [u64],
-    rl_domains: @mutable [|retained|::DomainRow],
-    rl_clauses: @mutable [|conditions|::Comparison],
-    domain_rows: @mutable [|obligations|::Obligation],
-    selection_rows: @mutable [|closed_cb|::Selection],
-    route_rows: @mutable [|crash_routes|::RoutePredicates],
-    heads: @mutable [u64],
-    wrappers: @mutable [PureWrapper],
-    policy_bindings: @mutable |policies|::Bindings,
-    array_defs: @mutable |array_reads|::StorageDefinitions,
-    local_places: @mutable |local_records|::Locals,
-    block_defs: @mutable |value_checks|::BlockDefinitions,
-    body: @mutable |scalar|::ScalarBodyResult,
-    machine_index: u64,
-    first_parameter: u64,
-    first_operation: u64,
-    first_argument: u64
-) -> bool8
-    requires machine_index <= graph.count
-    terminates by graph.count - machine_index
-{
-    let pc: u64 = parameters.length;
-    let oc: u64 = operations.length;
-    let outcome: bool8 = match {
-        machine_index == graph.count -> true,
-        machine_index >= graph_rows.length || machine_index >= machines.length || first_parameter > pc || first_operation > oc -> false,
-        _ -> {
-            mutable span: |retained|::Span;
-            mutable requirements: |retained|::Clauses;
-            mutable parameter_facts: |retained|::Clauses;
-            mutable exits: |retained|::Clauses;
-            let machine_row: |scope|::GraphMachine = graph_rows[machine_index];
-            let owner: u64 = (machine_row.decl.machine);
-            let first: u64 = machine_row.first_call;
-            let count: u64 = machine_row.call_count;
-            let exit_first: u64 = machine_row.first_exit_edge;
-            let exit_count: u64 = machine_row.exit_edge_count;
-            match {
-                summary.layouts.clause_count > rl_clauses.length -> false,
-                first > graph_sites.length || count > graph_sites.length - first -> false,
-                exit_first > graph.exit_edges.length || exit_count > graph.exit_edges.length - exit_first -> false,
-                owner == 0 || owner > invariants.length || (invariants[owner - 1].end != 0 && !machine_row.owns_obligations) -> false,
-                _ -> {
-                    checked_body_into(
-                        @mutable rl_clauses[summary.layouts.clause_count..],
-                        types,
-                        bytes,
-                        qualifications,
-                        contracts,
-                        native_admission,
-                        storage,
-                        machine_row.decl,
-                        machine_row.decl.machine_start,
-                        @graph_sites[first..first + count],
-                        @graph.exit_edges[exit_first..exit_first + exit_count],
-                        identities,
-                        @mutable parameters[first_parameter..pc],
-                        @mutable operations[first_operation..oc],
-                        arguments,
-                        first_argument,
-                        @mutable summary.blocks,
-                        block_rows,
-                        block_parameters,
-                        block_literals,
-                        record_rows,
-                        rt_rows,
-                        rr_rows,
-                        domain_rows,
-                        selection_rows,
-                        route_rows,
-                        heads,
-                        policy_bindings,
-                        array_defs,
-                        local_places,
-                        block_defs,
-                        body
-                    );
-                    let needs_owner: bool8 = body.tail_count != 0 || body.call_obligation_count != 0 || body.reference_obligation_count != 0 || body.result_bound.present
-                        || body.has_data_obligations;
-                    let arrival_only: bool8 = machine_row.owns_obligations && !needs_owner && !body.has_safety_obligations && body.crash_exit_count == 0
-                        && !body.has_trapping_integer;
-                    let declared_invariant: bool8 = invariants[owner - 1].end != 0;
-                    match {
-                        !|retained|::entry_space(@mutable summary.layouts, rl_clauses.length, @body.requirements) -> false,
-                        machine_row.entry_requires != (body.requirements.count != 0) -> false,
-                        !body.ok || body.next_offset != machine_row.decl.machine_end || body.parameter_count > pc - first_parameter || body.operation_count > oc - first_operation ->
-                            false,
-                        (native_admission && !|scalar|::supports_native_output(body, machine_row.owns_obligations)) || (!native_admission && !|scalar|::supports_scalar_output(body)) ->
-                            false,
-                        body.has_indexed_transfer && !bind_transfer_seals(section, keys, goals, work, owner, @block_rows[..], @record_rows[..], @operations[first_operation..first_operation + body.operation_count], body.first_block, body.block_count) ->
-                            false,
-                        body.has_safety_obligations && !bind_operation_seals(section, keys, goals, work, owner, @mutable summary.blocks.proofs, proof_rows, @summary.blocks.runtime_indices, @rt_rows[..], @mutable operations[first_operation..first_operation + body.operation_count], 0) ->
-                            false,
-                        needs_owner && !machine_row.owns_obligations -> false,
-                        arrival_only && !declared_invariant && !body.has_runtime_arrival -> false,
-                        !|retained|::retain_entry(@mutable summary.layouts, rl_clauses, @body.requirements, @mutable requirements) -> false,
-                        declared_invariant && !|retained|::retain_parameter_facts(@mutable summary.layouts, rl_clauses, bytes, invariants[owner - 1].start, invariants[owner - 1].end, local_places, body, @block_rows[..], @block_parameters[..], @mutable parameter_facts) ->
-                            false,
-                        declared_invariant && !|scalar|::proves_dispatch_arrival_with_ranges(@parameters[first_parameter..pc], @rr_rows[..], bytes, invariants, owner, @mutable summary.blocks, @block_rows[..], @block_parameters[..], @record_rows[..], @rt_rows[..], local_places, body, @operations[first_operation..oc], arguments, @rl_clauses[..], parameter_facts.first, parameter_facts.count) && !|transfers|::request(@rr_rows[..], bytes, invariants, owner, @mutable summary.blocks, @block_rows[..], @block_parameters[..], @record_rows[..], @rt_rows[..], local_places, body, @mutable operations[first_operation..oc], arguments, @rl_clauses[..], parameter_facts.first, parameter_facts.count) ->
-                            false,
-                        !|retained|::retain_clauses(@mutable summary.layouts, rl_clauses, @body.result_bound.exit_conditions, @mutable exits) -> false,
-                        !|retained|::retain(@mutable summary.layouts, rl_places, rl_fields, rl_key_segments, rl_domains, @body.layout, @mutable span) -> false,
-                        _ -> {
-                            machines[machine_index] = MachineSummary {
-                                recursive_group: 0,
-                                id: owner,
-                                callable_parameter: machine_row.decl.invoked_parameter,
-                                body: |retained|::compact_body(body, span, requirements, exits),
-                                first_parameter: first_parameter,
-                                first_operation: first_operation
-                            };
-                            machines[machine_index].body.parameter_facts = parameter_facts;
-                            match machine_index < wrappers.length {
-                                true -> {
-                                    wrappers[machine_index] = classify_pure_wrapper(
-                                        body,
-                                        @block_rows[..],
-                                        @parameters[first_parameter..first_parameter + body.parameter_count],
-                                        @operations[first_operation..first_operation + body.operation_count]
-                                    );
-                                },
-                                false -> {}
-                            };
-                            bodies(
-                                types,
-                                bytes,
-                                qualifications,
-                                contracts,
-                                native_admission,
-                                section,
-                                keys,
-                                goals,
-                                work,
-                                storage,
-                                invariants,
-                                graph,
-                                graph_rows,
-                                graph_sites,
-                                identities,
-                                machines,
-                                parameters,
-                                operations,
-                                arguments,
-                                block_rows,
-                                block_parameters,
-                                block_literals,
-                                record_rows,
-                                proof_rows,
-                                rt_rows,
-                                rr_rows,
-                                summary,
-                                rl_places,
-                                rl_fields,
-                                rl_key_segments,
-                                rl_domains,
-                                rl_clauses,
-                                domain_rows,
-                                selection_rows,
-                                route_rows,
-                                heads,
-                                wrappers,
-                                policy_bindings,
-                                array_defs,
-                                local_places,
-                                block_defs,
-                                body,
-                                machine_index + 1,
-                                first_parameter + body.parameter_count,
-                                first_operation + body.operation_count,
-                                body.argument_end
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    };
-    outcome
-}
-
 // Every selected checked operation needs its own seal. Index goals
 // depend on the local layout, which is available after reading the body.
 machine bind_index(
@@ -4755,95 +2781,6 @@ machine bind_operation_seals_with_payload(
         }
     };
     outcome
-}
-
-machine checked_body_into(
-    entry_rows: @mutable [|conditions|::Comparison],
-    types: @mutable [u32],
-    bytes: @[u8],
-    qualifications: @|prelude|::QualificationRows,
-    contracts: @[|callables|::CallableContractRow],
-    native_admission: bool8,
-    storage: @[|record_types|::StructuralRow],
-    declaration: |scope|::ScalarDeclarationLayout,
-    start: u64,
-    sites: @[|scalar|::CallSite],
-    exit_edges: @[u64],
-    identities: @[|prefix|::IdentitySlot],
-    parameters: @mutable [|scalar|::ScalarValue],
-    operations: @mutable [|scalar|::ScalarOperation],
-    arguments: @mutable [u64],
-    first_argument: u64,
-    blocks: @mutable |scalar|::ScalarBlocks,
-    block_rows: @mutable [|scalar|::ScalarBlock],
-    block_parameters: @mutable [|scalar|::ScalarValue],
-    block_literals: @mutable [u8],
-    record_rows: @mutable [|inputs|::Input],
-    rt_rows: @mutable [|scalar|::RuntimeIndex],
-    rr_rows: @mutable [|inputs|::RecordResult],
-    domain_rows: @mutable [|obligations|::Obligation],
-    selection_rows: @mutable [|closed_cb|::Selection],
-    route_rows: @mutable [|crash_routes|::RoutePredicates],
-    heads: @mutable [u64],
-    policy_bindings: @mutable |policies|::Bindings,
-    array_defs: @mutable |array_reads|::StorageDefinitions,
-    local_places: @mutable |local_records|::Locals,
-    block_defs: @mutable |value_checks|::BlockDefinitions,
-    body: @mutable |scalar|::ScalarBodyResult
-) {
-    |scalar|::read_with_records_and_exits_reusing(
-        entry_rows,
-        bytes,
-        qualifications,
-        identities,
-        start,
-        declaration.machine,
-        declaration.declaration_start,
-        declaration.declaration_end,
-        types,
-        parameters,
-        operations,
-        sites,
-        exit_edges,
-        arguments,
-        first_argument,
-        blocks,
-        block_rows,
-        block_parameters,
-        block_literals,
-        record_rows,
-        rt_rows,
-        rr_rows,
-        domain_rows,
-        selection_rows,
-        route_rows,
-        heads,
-        native_admission,
-        storage,
-        declaration.contract,
-        policy_bindings,
-        array_defs,
-        local_places,
-        block_defs,
-        body
-    );
-    let result: u64 = declaration.result_type as u64;
-    let arity: u64 = body.parameter_count +| (body.layout.parameters.span.count as u64);
-    // The wire reader already matched a structural result against the
-    // declared record identity and multiplicity. Its ABI field type
-    // describes a register, not the machine declaration.
-    let result_matches: bool8 = body.record_result.storage != 0 || |scope|::signature_matches(bytes, identities, result, body.result.scalar_type);
-    body.ok = body.ok && valid_termination(body, declaration) && arity == declaration.parameter_count && body.parameter_count <= parameters.length
-        && body.operation_count <= operations.length && result_matches && matching_parameters(
-        bytes,
-        contracts,
-        declaration.invoked_parameter,
-        @types[..],
-        identities,
-        parameters,
-        body.parameter_count,
-        0
-    );
 }
 
 public machine valid_termination(

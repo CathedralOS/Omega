@@ -1649,9 +1649,25 @@ machine select_closure_empty_edges(
     checked: @[|seals|::GoalLink],
     machines: @[|module_catalog|::MachineEntryRow]
 ) -> bool8 {
+    let empty_bytes: [u8; 0] = [];
     let edges: [u64; 0] = [];
     let descriptors: [|callable_catalog|::MachineDescriptorRow; 0] = [];
-    |scalar_scope|::select_closure(graph, graph_rows, sites, entry_machine, evidence, checked, machines, @edges[..], @descriptors[..])
+    mutable queue: [u64; 512];
+    mutable seen: [bool8; 512];
+    |scalar_scope|::select_closure_in_slices(
+        @empty_bytes[..],
+        graph,
+        graph_rows,
+        sites,
+        entry_machine,
+        evidence,
+        checked,
+        machines,
+        @edges[..],
+        @descriptors[..],
+        @mutable queue[..],
+        @mutable seen[..]
+    )
 }
 
 machine select_closure_with_descriptors(
@@ -1662,9 +1678,25 @@ machine select_closure_with_descriptors(
     edges: @[u64],
     descriptors: @[|callable_catalog|::MachineDescriptorRow]
 ) -> bool8 {
+    let empty_bytes: [u8; 0] = [];
     let evidence: [|semantic_prefix|::IdentitySlot; 0] = [];
     let checked: [|seals|::GoalLink; 0] = [];
-    |scalar_scope|::select_closure(graph, graph_rows, sites, 1, @evidence[..], @checked[..], machines, edges, descriptors)
+    mutable queue: [u64; 512];
+    mutable seen: [bool8; 512];
+    |scalar_scope|::select_closure_in_slices(
+        @empty_bytes[..],
+        graph,
+        graph_rows,
+        sites,
+        1,
+        @evidence[..],
+        @checked[..],
+        machines,
+        edges,
+        descriptors,
+        @mutable queue[..],
+        @mutable seen[..]
+    )
 }
 
 // Machine IDs are coordinates in the original catalog, even when the

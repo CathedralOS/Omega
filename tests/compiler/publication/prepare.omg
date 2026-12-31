@@ -37,6 +37,8 @@ public data SemanticDecodeScratch {
     machines: [|catalog|::MachineEntryRow; 64];
     descriptor_edges: [u64; 128];
     native_layouts: [|layouts|::NativeLayoutRecordRow; 64];
+    calling_signatures_scratch: [|access_calling|::CallingSignatureRow; 64];
+    declaration_envelopes_scratch: [|callable_contract|::DeclarationEnvelopeRow; 64];
 }
 
 public data PublicationFixture [linear] {
@@ -52,7 +54,7 @@ public machine decode_semantic_module_simple(
     tables: @mutable |catalog|::ModuleCatalogTables,
     scratch: @mutable SemanticDecodeScratch
 ) -> |catalog|::SemanticModuleResult {
-    |catalog|::decode_semantic_module(
+    |catalog|::decode_semantic_module_with_scratch(
         bytes,
         identity_slots,
         tables,
@@ -69,7 +71,9 @@ public machine decode_semantic_module_simple(
         @mutable scratch.declaration_contracts[..],
         @mutable scratch.machines[..],
         @mutable scratch.descriptor_edges[..],
-        @mutable scratch.native_layouts[..]
+        @mutable scratch.native_layouts[..],
+        @mutable scratch.calling_signatures_scratch[..],
+        @mutable scratch.declaration_envelopes_scratch[..]
     )
 }
 
