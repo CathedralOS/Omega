@@ -96,7 +96,15 @@ pub(super) fn write(writer: &mut Writer, terminator: &Terminator) -> Result<(), 
             }
             Ok(())
         }
-        other => TerminatorField::write(writer, other),
+        Terminator::EliminateEmpty { .. }
+        | Terminator::InvokeNoNormal { .. }
+        | Terminator::ExternalCompletion { .. }
+        | Terminator::StructuralCase { .. }
+        | Terminator::Return { .. }
+        | Terminator::ReturnUnit { .. }
+        | Terminator::ReturnStructural { .. }
+        | Terminator::Crash { .. }
+        | Terminator::PrivilegeExit { .. } => TerminatorField::write(writer, terminator),
     }
 }
 
