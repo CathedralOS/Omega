@@ -1,0 +1,75 @@
+use {omega}/language/core/memory/access.omg;
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg;
+
+data ByteCell {
+    value: u8;
+}
+domain ByteCell::Observable access WipeAccess;
+data WipeStorage = |layout|::LayoutStorage<ByteCell, ByteLayout>;
+
+ByteLayout satisfies |layout|::Layout<ByteCell> {
+    machine plan(
+        schema: |layout|::Schema,
+        target: |layout|::LayoutTarget
+    ) -> |layout|::LayoutPlan
+        reaches none
+    {
+        mutable entries: [|layout|::FieldEntry; 64];
+        entries[0] = |layout|::FieldEntry {
+            key: schema.fields[0].key,
+            representation: |layout|::FieldPlan::At { offset: 0 }
+        };
+        |layout|::LayoutPlan {
+            entries: entries,
+            entry_count: 1,
+            size_fixed: 1,
+            size_is_dynamic: false,
+            align: 1
+        }
+    }
+}
+
+WipeAccess satisfies |layout|::AccessPolicy {
+    machine plan(
+        schema: |reflect|::TypeSchema
+    ) -> |layout|::AccessPlan
+        reaches none
+    {
+        mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
+        |access|::observe(
+            @mutable plan,
+            |reflect|::field(ByteCell::value),
+            |layout|::FieldAccess::External {
+                read: |layout|::ExternalRead::Read,
+                write: false,
+                exposure: |layout|::Exposure::Exported
+            }
+        );
+        plan
+    }
+}
+
+machine read_byte(
+    target: @u8
+) -> u8
+    reaches none
+{
+    let cell: @ByteCell = target as @ByteCell;
+    let view: @WipeStorage in ByteCell::Observable = |access|::view::<ByteCell, WipeStorage in ByteCell::Observable>(cell);
+    |layout|::read::<|layout|::Accessor<u8>, u8>(@view.value)
+}
+
+machine main()
+    reaches none
+    crashes? Trap
+{
+    let single: u8 = 73u8;
+    let observed: u8 = read_byte(@single);
+    transition observed == 73u8 {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}

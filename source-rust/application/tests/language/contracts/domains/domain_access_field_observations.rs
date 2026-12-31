@@ -315,6 +315,12 @@ fn placed_access_view_reads_and_writes_agree_natively_and_in_psi() {
 }
 
 #[test]
+fn placed_external_read_borrows_the_scalar_without_a_resource_profile() {
+    let source = include_str!("../../../fixtures/access/placed/recast_scalar_read/main.omg");
+    program::assert_silent_return(source);
+}
+
+#[test]
 fn placed_external_store_keeps_the_recast_scalar_home() {
     let source = include_str!("../../../fixtures/access/placed/recast_scalar/main.omg");
     program::assert_silent_return(source);

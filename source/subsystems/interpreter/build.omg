@@ -1,6 +1,7 @@
 use {omega}/build/dependency.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 use engine_test.omg as etest;
+use placed_scalar_test.omg;
 use contained_test.omg as contained;
 use spec_compliance_test.omg as spec_tests;
 use installed_providers_test.omg as installed;
@@ -68,6 +69,8 @@ machine build(
     _ = builder.tests.group::<|owned_provider_tests|::OwnedProviderEngineTests::run, |etest|::with_engine_bufs>();
     let dispatch_tests: TestGroup = builder.tests.group::<|etest|::EngineTests::dispatch, |etest|::with_engine_bufs>();
     TestGroup::tag(dispatch_tests, "psisync");
+    let placed_scalar_tests: TestGroup = builder.tests.group::<|placed_scalar_test|::PlacedScalarTests::run, |etest|::with_engine_bufs>();
+    TestGroup::tag(placed_scalar_tests, "placed_scalar");
     let operations_safety_tests: TestGroup = builder.tests.group::<|etest|::EngineTests::ops_safety, |etest|::with_engine_bufs>();
     TestGroup::tag(operations_safety_tests, "ops_safety");
     let packed_simd_tests: TestGroup = builder.tests.group::<|etest|::EngineTests::packed_simd, |etest|::with_engine_bufs>();

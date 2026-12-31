@@ -866,6 +866,18 @@ machine project_argument(
                 !direct && segments == 0 && result.kind == |storage|::PLACE_HOME && shared_referent(structural_types, result.type_id) != 0 ->
                     bind_argument(result, |tags|::ACCESS_SHARED_BORROW),
                 !direct -> invalid,
+                result.layout.access_carrier != 0 && selected.path.len != 0 -> {
+                    match {
+                        result.layout.field_selected || selected.path.len != 1 || selected.path.tags != |storage|::SEG_KIND_FIELD as u64 || selected.path.ids[0] > 4294967295u64 ->
+                            invalid,
+                        _ -> {
+                            result.layout.field_selected = true;
+                            result.layout.selected_field = selected.path.ids[0] as u32;
+                            result.type_id = selected.type_id;
+                            bind_argument(result, access)
+                        }
+                    }
+                },
                 result.kind == |storage|::PLACE_ELEM_VIEW -> {
                     // Lend the selected native cell, never an entire slice or
                     // the underlying bytes of a representation conversion.

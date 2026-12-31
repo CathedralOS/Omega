@@ -1562,6 +1562,61 @@ public machine establish_stored_reference(
 
 // A representation loan borrows the original cells. Keep the reference
 // type for path checking and interpret a selected leaf only at the read.
+// A one-field representation view still names the scalar's original home.
+// Keep the path intact through reborrows, calls and access establishment.
+machine scalar_record_loan(
+    semantic: @[u8],
+    types: @[|structural|::StructuralRow],
+    interpreter: @mutable |storage|::InterpreterState,
+    source: |storage|::PlaceBinding,
+    byte_offset: u64,
+    result: u64,
+    reference: u64,
+    multiplicity: u8
+) -> |engine|::OpOutcome {
+    let target: u64 = |paths|::reference_referent(types, reference, source.access);
+    let layout: |storage|::ScalarViewLayout = |paths|::representation_leaf_layout(semantic, types, interpreter, target, 2);
+    let scalar: |storage|::ScalarViewLayout = |paths|::scalar_view_layout(semantic, types, interpreter, source.type_id);
+    let fields: @[|storage|::FieldMeta] = |storage|::opt_as_slice::<|storage|::FieldMeta>(@interpreter.field_meta);
+    let offset: |storage|::ScalarLookupResult = |storage|::frame_get_scalar(interpreter, byte_offset);
+
+    let invalid: |engine|::OpOutcome = |engine|::yield_op(|engine|::RunEvent::Malformed { code: 87u8 });
+    let outcome: |engine|::OpOutcome = match {
+        target == 0 || source.layout.backing_bytes != 0 || source.layout.projected_size != 0 -> invalid,
+        !offset.found || offset.val.tag != |scalar_values|::VAL_INT || offset.val.sign != |places|::INT_WIRE_UNSIGNED || offset.val.hi != 0 || offset.val.lo != 0 ->
+            invalid,
+        scalar.element_bytes == 0 || layout.record_bytes != scalar.element_bytes as u64 || layout.record_start >= fields.length -> invalid,
+        _ -> {
+            let field: |storage|::FieldMeta = fields[layout.record_start];
+            let cell: |storage|::ScalarLookupResult = |storage|::cell_get(interpreter, source.root_id, source.path);
+            let expected: |places|::ScalarTypeWire = |places|::ScalarTypeWire {
+                tag: scalar.tag,
+                sub_tag: scalar.sub_tag,
+                width_bits: (scalar.element_bytes as u16) * 8u16,
+                ..
+            };
+            match {
+                field.owner_type != target || field.case_id != 0 || field.target_type != 0 || field.width != layout.record_bytes -> invalid,
+                !cell.found || !|storage|::scalar_matches_type_vm(interpreter, cell.val, expected) || !|storage|::scalar_matches_type_vm(interpreter, field.zero, expected) ->
+                    invalid,
+                _ -> {
+                    mutable loan: |storage|::PlaceBinding = source;
+                    loan.type_id = reference;
+                    loan.owned_multiplicity = multiplicity;
+                    loan.layout = scalar;
+                    loan.layout.scalar_schema = target;
+                    loan.layout.writable = source.access == |tags|::ACCESS_MUTABLE_BORROW;
+                    match |storage|::frame_set_place_ref(interpreter, result, @loan) {
+                        true -> |engine|::cont_op(),
+                        false -> invalid
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
 machine form_storage_loan(
     semantic: @[u8],
     structural_types: @[|structural|::StructuralRow],
@@ -1580,6 +1635,8 @@ machine form_storage_loan(
                 true -> |engine|::cont_op(),
                 false -> invalid
             },
+        !storage.has_window && source.kind == |storage|::PLACE_HOME && multiplicity == |tags|::MULTIPLICITY_AFFINE && (source.access == |tags|::ACCESS_MUTABLE_BORROW || source.access == |tags|::ACCESS_SHARED_BORROW) && |paths|::scalar_view_layout(semantic, structural_types, interpreter, source.type_id).element_bytes != 0 ->
+            scalar_record_loan(semantic, structural_types, interpreter, source, storage.byte_offset, result, reference, multiplicity),
         storage.has_window || source.kind != |storage|::PLACE_HOME || source.access != |tags|::ACCESS_SHARED_BORROW -> invalid,
         multiplicity != |tags|::MULTIPLICITY_AFFINE || source.layout.projected_size != 0 -> invalid,
         _ -> {

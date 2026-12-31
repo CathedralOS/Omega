@@ -63,6 +63,23 @@ machine bind(
         index == bodies.length -> true,
         index >= boundary_machines.length || counts.machine_count > machine_rows.length || counts.provider_candidate_count > tables.provider_candidates.length ->
             false,
+        // Access operations and dormant machine declarations have no provider
+        // body. follow_call still requires a unique route for every live call.
+        boundary_machines[index].accessor.matched || (boundary_machines[index].requirement_kind == |calling|::BOUNDARY_REQUIREMENT_MACHINE && boundary_machines[index].execution.tag == |execution|::PROVIDER) -> {
+            let boundary: |calling|::BoundaryMachineRow = boundary_machines[index];
+            match {
+                boundary.boundary_id == 0 || boundary.execution.tag != |execution|::PROVIDER || boundary.requirement_kind != |calling|::BOUNDARY_REQUIREMENT_MACHINE ->
+                    false,
+                boundary.completion != |calling|::BOUNDARY_COMPLETION_NORMAL_RETURN || has_candidate(@tables.provider_candidates[..counts.provider_candidate_count], boundary.boundary_id, 0) ->
+                    false,
+                boundary.accessor.matched && (boundary.structural_parameter_count != 1 || boundary.accessor.plan_index >= counts.access_view_plan_count) ->
+                    false,
+                _ -> {
+                    bodies[index] = 0;
+                    bind(semantic, target, tables, boundary_machines, machine_rows, counts, bodies, index + 1)
+                }
+            }
+        },
         boundary_machines[index].execution.tag == |execution|::NUMERIC_PRIMITIVE -> {
             // A primitive has a checked signature but no callee machine.
             match |numeric|::bind(semantic, @boundary_machines[index]) {
@@ -463,7 +480,7 @@ machine follow_call(
                 !slot.found || slot.index >= rows.length || slot.index >= bodies.length -> false,
                 _ -> {
                     let body: u64 = bodies[slot.index];
-                    let internal: bool8 = body != 0 || rows[slot.index].execution.tag == |execution|::NUMERIC_PRIMITIVE;
+                    let internal: bool8 = body != 0 || rows[slot.index].execution.tag == |execution|::NUMERIC_PRIMITIVE || rows[slot.index].accessor.matched;
                     let adapter: bool8 = |storage|::find_host_boundary_slot(interpreter, id.value).found;
                     match {
                         internal == adapter -> false,

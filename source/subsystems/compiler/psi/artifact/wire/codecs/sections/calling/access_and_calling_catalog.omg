@@ -150,6 +150,8 @@ public data AccessViewPlanRow [copy] {
     field_access_count: u64;
     reach_service_count: u64;
     field_plan_count: u64;
+    field_plans_start: u64;
+    placement: CellPlacement;
 }
 
 public data AccessLifecyclePlanRow [copy] {
@@ -200,6 +202,7 @@ public data ReborrowRestoredCallUseRow [copy] {
 }
 
 public data BoundaryMachineRow [copy] {
+    accessor: |ac_plans|::AccessOperation;
     // The callable names this exact overload. Its enclosing service digest
     // occupies 32 bytes of the semantic section when has_declaration is set.
     declaration_callable: u32;
@@ -360,7 +363,18 @@ public data AccessAndCallingCatalogsResult [copy] {
     calling_policy_request_count: u64;
 }
 
+// The validated spans let a scalar access resolve its own transfer geometry
+// and permissions without inferring them from a caller's reference type.
+public data CellPlacement [copy] {
+    size: u64;
+    alignment: u64;
+    offsets_start: u64;
+    entry_start: u64;
+    permissions_start: u64;
+}
+
 public data PlacementSummary [copy] {
+    cell: CellPlacement;
     status: u8;
     layout_entry_count: u64;
     field_access_count: u64;
@@ -414,9 +428,11 @@ public machine decode_access_and_calling_catalogs(
                                 true -> failed_combined_catalogs(reborrow_result.status, offset),
                                 false -> {
                                     let boundary_result: SectionCatalogResult = decode_boundary_machines_catalog(bytes, reborrow_result.next, boundary_machines);
-                                    match boundary_result.status != |codec|::CODEC_OK {
-                                        true -> failed_combined_catalogs(boundary_result.status, offset),
-                                        false -> {
+                                    match {
+                                        boundary_result.status != |codec|::CODEC_OK -> failed_combined_catalogs(boundary_result.status, offset),
+                                        !|ac_plans|::link_accessors(bytes, @$access_view_plans, view_plans_result.row_count, boundary_machines, boundary_result.row_count) ->
+                                            failed_combined_catalogs(|codec|::CODEC_ERR_NON_CANONICAL_ENCODING, offset),
+                                        _ -> {
                                             let calling_sig_result: SectionCatalogResult = decode_calling_signatures_catalog(
                                                 bytes,
                                                 boundary_result.next,
@@ -516,6 +532,7 @@ public machine read_access_view_plan_row(
                                     match field_count.status != |codec|::CODEC_OK {
                                         true -> field_count.status,
                                         false -> {
+                                            let field_plans_start: u64 = reader.offset;
                                             let fields_status: u8 = |ac_plans|::skip_access_field_plans(reader, bytes, field_count.value);
                                             match fields_status != |codec|::CODEC_OK {
                                                 true -> fields_status,
@@ -532,6 +549,8 @@ public machine read_access_view_plan_row(
                                                     row.field_access_count = placement.summary.field_access_count;
                                                     row.reach_service_count = placement.summary.reach_service_count;
                                                     row.field_plan_count = field_count.value;
+                                                    row.field_plans_start = field_plans_start;
+                                                    row.placement = placement.summary.cell;
                                                     |codec|::CODEC_OK
                                                 }
                                             }
@@ -554,39 +573,25 @@ public machine decode_validated_placement(
 ) -> PlacementSummary {
     let fingerprint: |wire|::ReadU64Result = |wire|::read_u64(reader, bytes);
     let outcome: PlacementSummary = match fingerprint.status != |codec|::CODEC_OK {
-        true -> PlacementSummary {
-                status: fingerprint.status,
-                layout_entry_count: 0u64,
-                field_access_count: 0u64,
-                reach_service_count: 0u64
-            },
+        true -> PlacementSummary { status: fingerprint.status, .. },
         false -> {
             let has_size: |wire|::ReadBoolResult = |wire|::read_bool(reader, bytes);
-            let size_status: u8 = match {
-                has_size.status != |codec|::CODEC_OK -> has_size.status,
+            let size: |wire|::ReadU64Result = match {
+                has_size.status != |codec|::CODEC_OK -> |wire|::ReadU64Result { status: has_size.status, .. },
                 _ ->
                     match has_size.value {
-                        true -> |wire|::read_u64(reader, bytes).status,
-                        false -> |codec|::CODEC_OK
+                        true -> |wire|::read_u64(reader, bytes),
+                        false -> |wire|::ReadU64Result { status: |codec|::CODEC_OK, .. }
                     }
             };
-            match size_status != |codec|::CODEC_OK {
-                true -> PlacementSummary {
-                        status: size_status,
-                        layout_entry_count: 0u64,
-                        field_access_count: 0u64,
-                        reach_service_count: 0u64
-                    },
+            match size.status != |codec|::CODEC_OK {
+                true -> PlacementSummary { status: size.status, .. },
                 false -> {
                     let alignment: |wire|::ReadU64Result = |wire|::read_u64(reader, bytes);
                     match alignment.status != |codec|::CODEC_OK {
-                        true -> PlacementSummary {
-                                status: alignment.status,
-                                layout_entry_count: 0u64,
-                                field_access_count: 0u64,
-                                reach_service_count: 0u64
-                            },
+                        true -> PlacementSummary { status: alignment.status, .. },
                         false -> {
+                            let offsets_start: u64 = reader.offset;
                             let has_offsets: |wire|::ReadBoolResult = |wire|::read_bool(reader, bytes);
                             let offsets_status: u8 = match {
                                 has_offsets.status != |codec|::CODEC_OK -> has_offsets.status,
@@ -597,63 +602,29 @@ public machine decode_validated_placement(
                                     }
                             };
                             match offsets_status != |codec|::CODEC_OK {
-                                true ->
-                                    PlacementSummary {
-                                        status: offsets_status,
-                                        layout_entry_count: 0u64,
-                                        field_access_count: 0u64,
-                                        reach_service_count: 0u64
-                                    },
+                                true -> PlacementSummary { status: offsets_status, .. },
                                 false -> {
                                     let entry_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 1u64);
                                     match entry_count.status != |codec|::CODEC_OK {
-                                        true ->
-                                            PlacementSummary {
-                                                status: entry_count.status,
-                                                layout_entry_count: 0u64,
-                                                field_access_count: 0u64,
-                                                reach_service_count: 0u64
-                                            },
+                                        true -> PlacementSummary { status: entry_count.status, .. },
                                         false -> {
+                                            let entry_start: u64 = reader.offset;
                                             let entries_status: u8 = |ac_plans|::skip_layout_entries(reader, bytes, entry_count.value);
                                             match entries_status != |codec|::CODEC_OK {
-                                                true ->
-                                                    PlacementSummary {
-                                                        status: entries_status,
-                                                        layout_entry_count: 0u64,
-                                                        field_access_count: 0u64,
-                                                        reach_service_count: 0u64
-                                                    },
+                                                true -> PlacementSummary { status: entries_status, .. },
                                                 false -> {
                                                     let access_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 1u64);
                                                     match access_count.status != |codec|::CODEC_OK {
-                                                        true ->
-                                                            PlacementSummary {
-                                                                status: access_count.status,
-                                                                layout_entry_count: 0u64,
-                                                                field_access_count: 0u64,
-                                                                reach_service_count: 0u64
-                                                            },
+                                                        true -> PlacementSummary { status: access_count.status, .. },
                                                         false -> {
+                                                            let permissions_start: u64 = reader.offset;
                                                             let access_status: u8 = |ac_plans|::skip_field_access_entries(reader, bytes, access_count.value);
                                                             match access_status != |codec|::CODEC_OK {
-                                                                true ->
-                                                                    PlacementSummary {
-                                                                        status: access_status,
-                                                                        layout_entry_count: 0u64,
-                                                                        field_access_count: 0u64,
-                                                                        reach_service_count: 0u64
-                                                                    },
+                                                                true -> PlacementSummary { status: access_status, .. },
                                                                 false -> {
                                                                     let service_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 8u64);
                                                                     match service_count.status != |codec|::CODEC_OK {
-                                                                        true ->
-                                                                            PlacementSummary {
-                                                                                status: service_count.status,
-                                                                                layout_entry_count: 0u64,
-                                                                                field_access_count: 0u64,
-                                                                                reach_service_count: 0u64
-                                                                            },
+                                                                        true -> PlacementSummary { status: service_count.status, .. },
                                                                         false -> {
                                                                             let services_status: u8 = |ac_wire|::skip_non_zero_ids(
                                                                                 reader,
@@ -661,19 +632,20 @@ public machine decode_validated_placement(
                                                                                 service_count.value
                                                                             );
                                                                             match services_status != |codec|::CODEC_OK {
-                                                                                true ->
-                                                                                    PlacementSummary {
-                                                                                        status: services_status,
-                                                                                        layout_entry_count: 0u64,
-                                                                                        field_access_count: 0u64,
-                                                                                        reach_service_count: 0u64
-                                                                                    },
+                                                                                true -> PlacementSummary { status: services_status, .. },
                                                                                 false ->
                                                                                     PlacementSummary {
                                                                                         status: |codec|::CODEC_OK,
                                                                                         layout_entry_count: entry_count.value,
                                                                                         field_access_count: access_count.value,
-                                                                                        reach_service_count: service_count.value
+                                                                                        reach_service_count: service_count.value,
+                                                                                        cell: CellPlacement {
+                                                                                            size: size.value,
+                                                                                            alignment: alignment.value,
+                                                                                            offsets_start: offsets_start,
+                                                                                            entry_start: entry_start,
+                                                                                            permissions_start: permissions_start
+                                                                                        }
                                                                                     }
                                                                             }
                                                                         }
@@ -840,6 +812,7 @@ public machine read_boundary_machine_row(
                                                 false -> {
                                                     row.start = row_start;
                                                     row.boundary_id = boundary_id.value;
+                                                    row.accessor = |ac_plans|::AccessOperation { .. };
                                                     row.has_declaration = has_declaration.value;
                                                     row.has_numeric_intrinsic = has_numeric_intrinsic.value;
                                                     row.numeric_intrinsic_start = match has_numeric_intrinsic.value {

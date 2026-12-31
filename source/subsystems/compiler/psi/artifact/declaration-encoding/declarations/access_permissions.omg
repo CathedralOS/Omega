@@ -84,3 +84,15 @@ public machine decode_ordinary(
     };
     outcome
 }
+
+public machine permits_ordinary_read(
+    flags: ReadPermissions
+) -> bool8 {
+    flags.status == |codec|::CODEC_OK && flags.value.read
+}
+
+public machine permits_ordinary_write(
+    flags: ReadPermissions
+) -> bool8 {
+    flags.status == |codec|::CODEC_OK && flags.value.write
+}

@@ -104,10 +104,84 @@ public machine read_identified_placement(
     outcome
 }
 
+public data AccessOperation [copy] {
+    boundary: u64;
+    plan_index: u64;
+    matched: bool8;
+    kind: u8;
+    slot: u32;
+    schema_field: u32;
+    view_field: u32;
+    accessor: u64;
+}
+
+// Reuse the checked field decoder and the sorted boundary catalog. Resolve
+// each declared operation once, with no per-call scan or extra index.
+public machine link_accessors(
+    bytes: @[u8],
+    plans: @[|cat_root|::AccessViewPlanRow],
+    remaining: u64,
+    boundaries: @mutable [|cat_root|::BoundaryMachineRow],
+    count: u64
+) -> bool8
+    terminates by remaining
+{
+    let outcome: bool8 = match {
+        remaining > plans.length || count > boundaries.length -> false,
+        remaining == 0 || count == 0 -> true,
+        _ -> {
+            let plan: |cat_root|::AccessViewPlanRow = plans[remaining - 1];
+            mutable reader: |wire|::WireReader = |wire|::WireReader { offset: plan.field_plans_start };
+            match {
+                plan.end > bytes.length || plan.field_plans_start > plan.end -> false,
+                read_fields(@mutable reader, @bytes[..plan.end], plan.field_plan_count, remaining - 1, @mutable boundaries[..count]) != |codec|::CODEC_OK || reader.offset != plan.end ->
+                    false,
+                _ -> link_accessors(bytes, plans, remaining - 1, boundaries, count)
+            }
+        }
+    };
+    outcome
+}
+
+machine boundary_slot(
+    rows: @[|cat_root|::BoundaryMachineRow],
+    boundary: u64,
+    begin: u64,
+    end: u64
+) -> u64
+    requires begin <= end
+    requires end <= rows.length
+    terminates by end - begin
+{
+    let outcome: u64 = match begin == end {
+        true -> rows.length,
+        false -> {
+            let middle: u64 = begin + (end - begin) / 2u64;
+            match {
+                rows[middle].boundary_id == boundary -> middle,
+                rows[middle].boundary_id < boundary -> boundary_slot(rows, boundary, middle + 1, end),
+                _ -> boundary_slot(rows, boundary, begin, middle)
+            }
+        }
+    };
+    outcome
+}
+
 public machine skip_access_field_plans(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
     remaining_fields: u64
+) -> u8 {
+    mutable ignored: [|cat_root|::BoundaryMachineRow; 0] = [];
+    read_fields(reader, bytes, remaining_fields, 0, @mutable ignored[..])
+}
+
+machine read_fields(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    remaining_fields: u64,
+    plan_index: u64,
+    boundaries: @mutable [|cat_root|::BoundaryMachineRow]
 ) -> u8
     terminates by remaining_fields
 {
@@ -117,11 +191,11 @@ public machine skip_access_field_plans(
             let access_slot: |wire|::ReadU32Result = |wire|::read_u32(reader, bytes);
             let view_field: |wire|::ReadU32Result = match access_slot.status == |codec|::CODEC_OK {
                 true -> |wire|::read_u32(reader, bytes),
-                false -> access_slot
+                false -> |wire|::ReadU32Result { status: access_slot.status, .. }
             };
             let schema_field: |wire|::ReadU32Result = match view_field.status == |codec|::CODEC_OK {
                 true -> |wire|::read_u32(reader, bytes),
-                false -> view_field
+                false -> |wire|::ReadU32Result { status: view_field.status, .. }
             };
             match schema_field.status != |codec|::CODEC_OK {
                 true -> schema_field.status,
@@ -134,10 +208,19 @@ public machine skip_access_field_plans(
                             match operation_count.status != |codec|::CODEC_OK {
                                 true -> operation_count.status,
                                 false -> {
-                                    let operations_status: u8 = skip_accessors(reader, bytes, operation_count.value);
+                                    let field: AccessOperation = AccessOperation {
+                                        plan_index: plan_index,
+                                        matched: true,
+                                        slot: access_slot.value,
+                                        view_field: view_field.value,
+                                        schema_field: schema_field.value,
+                                        accessor: accessor.value,
+                                        ..
+                                    };
+                                    let operations_status: u8 = read_accessors(reader, bytes, operation_count.value, field, boundaries);
                                     match operations_status != |codec|::CODEC_OK {
                                         true -> operations_status,
-                                        false -> skip_access_field_plans(reader, bytes, remaining_fields - 1u64)
+                                        false -> read_fields(reader, bytes, remaining_fields - 1u64, plan_index, boundaries)
                                     }
                                 }
                             }
@@ -150,10 +233,12 @@ public machine skip_access_field_plans(
     outcome
 }
 
-machine skip_accessors(
+machine read_accessors(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
-    remaining_accessors: u64
+    remaining_accessors: u64,
+    field: AccessOperation,
+    boundaries: @mutable [|cat_root|::BoundaryMachineRow]
 ) -> u8
     terminates by remaining_accessors
 {
@@ -168,7 +253,20 @@ machine skip_accessors(
                     match {
                         kind_tag.status != |codec|::CODEC_OK -> kind_tag.status,
                         kind_tag.value > |cat_root|::ACCESSOR_KIND_SWAP -> |codec|::CODEC_ERR_INVALID_TAG,
-                        _ -> skip_accessors(reader, bytes, remaining_accessors - 1u64)
+                        _ -> {
+                            let index: u64 = boundary_slot(boundaries, boundary.value, 0, boundaries.length);
+                            match {
+                                index == boundaries.length -> read_accessors(reader, bytes, remaining_accessors - 1, field, boundaries),
+                                index >= boundaries.length || boundaries[index].accessor.matched -> |codec|::CODEC_ERR_NON_CANONICAL_ENCODING,
+                                _ -> {
+                                    mutable operation: AccessOperation = field;
+                                    operation.boundary = boundary.value;
+                                    operation.kind = kind_tag.value;
+                                    boundaries[index].accessor = operation;
+                                    read_accessors(reader, bytes, remaining_accessors - 1, field, boundaries)
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -935,4 +1033,63 @@ machine skip_borrow_cohort_members(
         }
     };
     outcome
+}
+
+// A scalar loan has no independent padding or alignment grant. Accept only
+// a single whole-width field at the origin, with its exact declared right.
+public machine permits_scalar(
+    bytes: @[u8],
+    plan: @|cat_root|::AccessViewPlanRow,
+    operation: AccessOperation,
+    width: u8
+) -> bool8 {
+    let cell: |cat_root|::CellPlacement = plan.placement;
+    mutable offsets: |wire|::WireReader = |wire|::WireReader { offset: cell.offsets_start };
+    mutable entry: |wire|::WireReader = |wire|::WireReader { offset: cell.entry_start };
+    mutable policy: |wire|::WireReader = |wire|::WireReader { offset: cell.permissions_start };
+    let present: |wire|::ReadBoolResult = |wire|::read_bool(@mutable offsets, bytes);
+    let name: |wire|::ReadSpanResult = |wire|::read_string_span(@mutable entry, bytes);
+    let member: |wire|::ReadBoolResult = |wire|::read_bool(@mutable entry, bytes);
+    let kind: |wire|::ReadU8Result = |wire|::read_u8(@mutable policy, bytes);
+    let bits: |wire|::ReadU16Result = |wire|::read_u16(@mutable policy, bytes);
+    let outcome: bool8 = match {
+        !operation.matched || plan.layout_entry_count != 1 || plan.field_access_count != 1 || plan.field_plan_count != 1 -> false,
+        width == 0 || cell.size != width as u64 || cell.alignment != 1 -> false,
+        present.status != |codec|::CODEC_OK || (present.value && !single_zero_offset(@mutable offsets, bytes)) -> false,
+        name.status != |codec|::CODEC_OK || member.status != |codec|::CODEC_OK -> false,
+        member.value && |wire|::read_u64(@mutable entry, bytes).status != |codec|::CODEC_OK -> false,
+        !at_origin(@mutable entry, bytes) -> false,
+        kind.status != |codec|::CODEC_OK || bits.status != |codec|::CODEC_OK || bits.value != (width as u16) * 8u16 -> false,
+        kind.value == |cat_root|::FIELD_ACCESS_STABLE -> {
+            let flags: |permissions|::ReadPermissions = |permissions|::decode_ordinary(@mutable policy, bytes);
+            flags.status == |codec|::CODEC_OK && ((operation.kind == |cat_root|::ACCESSOR_KIND_READ && |permissions|::permits_ordinary_read(flags))
+                || (operation.kind == |cat_root|::ACCESSOR_KIND_WRITE && |permissions|::permits_ordinary_write(flags)))
+        },
+        kind.value == |cat_root|::FIELD_ACCESS_EXTERNAL -> {
+            let read: |wire|::ReadU8Result = |wire|::read_u8(@mutable policy, bytes);
+            let write: |wire|::ReadBoolResult = |wire|::read_bool(@mutable policy, bytes);
+            read.status == |codec|::CODEC_OK && write.status == |codec|::CODEC_OK && ((operation.kind == |cat_root|::ACCESSOR_KIND_READ && read.value == |cat_root|::EXTERNAL_READ_READ)
+                || (operation.kind == |cat_root|::ACCESSOR_KIND_WRITE && write.value))
+        },
+        _ -> false
+    };
+    outcome
+}
+
+machine single_zero_offset(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8]
+) -> bool8 {
+    let count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 8);
+    let offset: |wire|::ReadU64Result = |wire|::read_u64(reader, bytes);
+    count.status == |codec|::CODEC_OK && count.value == 1 && offset.status == |codec|::CODEC_OK && offset.value == 0
+}
+
+machine at_origin(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8]
+) -> bool8 {
+    let slot: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
+    let offset: |wire|::ReadU64Result = |wire|::read_u64(reader, bytes);
+    slot.status == |codec|::CODEC_OK && slot.value == |cat_root|::LAYOUT_SLOT_AT && offset.status == |codec|::CODEC_OK && offset.value == 0
 }

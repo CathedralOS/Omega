@@ -22,6 +22,7 @@ use engine/fast_loop.omg;
 use engine/descriptor_io.omg as descriptor;
 use engine/clock.omg as host_clock;
 use engine/indexing.omg;
+use engine/placed_scalar.omg;
 use engine/op_dispatch.omg;
 use engine/owned_provider_boundary.omg;
 use engine/virtual_memory_boundary.omg;
@@ -1829,6 +1830,25 @@ machine exec_boundary_call_op(
                             let temporary_id_read_only: @[u64] = |storage|::opt_as_slice::<u64>(@interpreter.tmp_ids);
                             let temporary_scalars_read_only: @[|scalar_values|::ScalarVal] = |storage|::opt_as_slice::<|scalar_values|::ScalarVal>(@interpreter.tmp_scalars);
                             match {
+                                row.accessor.matched -> {
+                                    let index: u64 = row.accessor.plan_index;
+                                    match {
+                                        slot.found || interpreter.provider_count != bcount || index >= summary.counts.access_view_plan_count || index >= tables.access_view_plans.length ->
+                                            yield_op(RunEvent::Malformed { code: 95u8 }),
+                                        counts.scalars != row.scalar_parameter_count || counts.structural != 1 || has_place_result ->
+                                            yield_op(RunEvent::Malformed { code: 95u8 }),
+                                        _ ->
+                                            |placed_scalar|::execute(
+                                                reader,
+                                                semantic,
+                                                structural_types,
+                                                interpreter,
+                                                @row,
+                                                @tables.access_view_plans[index],
+                                                site
+                                            )
+                                    }
+                                },
                                 !slot.found && interpreter.provider_count == bcount && bl.index < providers_read_only.length && row.execution.tag == |execution|::NUMERIC_PRIMITIVE -> {
                                     match counts.scalars == row.scalar_parameter_count && counts.structural == 0 && !has_place_result {
                                         false -> yield_op(RunEvent::Malformed { code: 104u8 }),
