@@ -584,6 +584,7 @@ impl SourceHost<'_, '_> {
         if can_defer_here {
             let executed = self.member_or_execute(child, purpose, backing, alias)?;
             let allow_pre_execute = true;
+            let wave_expanded = executed.wave_expanded;
             let child = executed.receiving;
             let stage = executed.stage;
             let required_programs = stage.used_programs();
@@ -595,7 +596,9 @@ impl SourceHost<'_, '_> {
                 && self.find_settled_by_source(&child).is_none()
                 && self.deferred.find_by_source(&child).is_none()
             {
-                self.prepare_local_wave(&child, &declared, &stage);
+                if !wave_expanded {
+                    self.prepare_local_wave(&child, &declared, &stage);
+                }
                 let registration = SettledRegistration {
                     network: backing.network.clone(),
                     granted_programs: backing.programs.clone(),
@@ -1062,18 +1065,37 @@ impl SourceHost<'_, '_> {
     }
 }
 
-type CompletedDependencyKey = (
-    semantic_vocabulary::PackageKeyIdentity,
-    DependencyPurpose,
-    &'static str,
-);
+const EMPTY_DEMAND_SLOT: u32 = u32::MAX;
+const TOMBSTONE_DEMAND_SLOT: u32 = u32::MAX - 1;
+const DEMAND_INDEX_INLINE_LIMIT: usize = 16;
+
+fn demand_hash(demand: Demand) -> usize {
+    let digest = demand.0.digest();
+    let mut prefix = [0u8; 8];
+    prefix.copy_from_slice(&digest[..8]);
+    let mut hash = u64::from_le_bytes(prefix);
+    let purpose_mix = match demand.1 {
+        DependencyPurpose::Product => 0x9e37_79b9_7f4a_7c15u64,
+        DependencyPurpose::Build => 0xbf58_476d_1ce4_e5b9u64,
+    };
+    hash ^= purpose_mix;
+    for &byte in demand.2.target_name().as_bytes() {
+        hash = hash
+            .wrapping_mul(0x1000_0000_01b3)
+            .wrapping_add(u64::from(byte));
+    }
+    hash ^= hash >> 33;
+    hash = hash.wrapping_mul(0xff51_afd7_ed55_8ccd);
+    hash ^= hash >> 33;
+    hash as usize
+}
 
 /// Completed Build handoffs for one dependency walk. Each supplier Product
 /// stays tied to the occurrence that produced its handoff.
 #[derive(Default)]
 pub(super) struct DependencyProducts {
     completed: Vec<CompletedDependency>, // Append-only completed handoffs in commit order.
-    completed_index: Vec<(CompletedDependencyKey, usize)>, // Sorted lookup index into `completed`.
+    completed_slots: Option<Box<[u32]>>, // O(1) open-addressed lookup table into `completed`.
     independent_target: Option<target::TargetProfile>, // Target for which Product dependencies must retain live supplier Products.
     /// Measured Build timings for every dependency Product opened in this walk.
     timings: Option<artifacts::compile_timings::CompileTimings>,
@@ -1084,6 +1106,7 @@ pub(super) struct DependencyProducts {
 }
 
 struct CompletedDependency {
+    demand: Demand,
     handoff: PackageBuildHandoff,
     supplier: Option<Box<project_build::PlannedProduct>>,
 }
@@ -1193,36 +1216,229 @@ struct HandoffRow<T> {
     payload: Option<T>,
 }
 
+/// Open-addressed demand index over append-only `HandoffRow` tables.
+#[derive(Default)]
+struct HandoffRowIndex {
+    slots: Option<Box<[u32]>>,
+}
+
+impl HandoffRowIndex {
+    fn find<T>(&self, rows: &[HandoffRow<T>], demand: Demand) -> Option<usize> {
+        if let Some(slots) = self.slots.as_deref() {
+            let mask = slots.len() - 1;
+            let mut slot_position = demand_hash(demand) & mask;
+            loop {
+                let row_slot = slots[slot_position];
+                if row_slot == EMPTY_DEMAND_SLOT {
+                    return None;
+                }
+                let row_index = row_slot as usize;
+                if rows[row_index].demand == demand {
+                    return Some(row_index);
+                }
+                slot_position = (slot_position + 1) & mask;
+            }
+        }
+        rows.iter().position(|row| row.demand == demand)
+    }
+
+    fn rebuild<T>(&mut self, rows: &[HandoffRow<T>], slot_count: usize) {
+        let mut slots = vec![EMPTY_DEMAND_SLOT; slot_count].into_boxed_slice();
+        let mask = slot_count - 1;
+        for (row_index, row) in rows.iter().enumerate() {
+            let row_slot = u32::try_from(row_index).expect("handoff row index fits u32");
+            assert!(
+                row_slot < TOMBSTONE_DEMAND_SLOT,
+                "handoff row index collides with sentinel"
+            );
+            let mut slot_position = demand_hash(row.demand) & mask;
+            while slots[slot_position] != EMPTY_DEMAND_SLOT {
+                slot_position = (slot_position + 1) & mask;
+            }
+            slots[slot_position] = row_slot;
+        }
+        self.slots = Some(slots);
+    }
+
+    fn insert<T>(&mut self, rows: &[HandoffRow<T>], row_index: usize) {
+        if let Some(slots) = self.slots.as_deref_mut() {
+            if rows.len() * 2 >= slots.len() {
+                let next_slot_count = (slots.len() * 2).max(64);
+                self.rebuild(rows, next_slot_count);
+            } else {
+                let row_slot = u32::try_from(row_index).expect("handoff row index fits u32");
+                assert!(
+                    row_slot < TOMBSTONE_DEMAND_SLOT,
+                    "handoff row index collides with sentinel"
+                );
+                let mask = slots.len() - 1;
+                let mut slot_position = demand_hash(rows[row_index].demand) & mask;
+                while slots[slot_position] != EMPTY_DEMAND_SLOT {
+                    slot_position = (slot_position + 1) & mask;
+                }
+                slots[slot_position] = row_slot;
+            }
+        } else if rows.len() > DEMAND_INDEX_INLINE_LIMIT {
+            self.rebuild(rows, 64);
+        }
+    }
+}
+
+/// Active DFS stack with an O(1) open-addressed membership table for cycle detection.
+#[derive(Default)]
+struct ActiveDemandStack {
+    entries: Vec<Demand>,
+    slots: Option<Box<[u32]>>,
+    occupied_slots: usize,
+}
+
+impl ActiveDemandStack {
+    fn contains(&self, demand: Demand) -> bool {
+        if self.entries.is_empty() {
+            return false;
+        }
+        if let Some(slots) = self.slots.as_deref() {
+            let mask = slots.len() - 1;
+            let mut slot_position = demand_hash(demand) & mask;
+            loop {
+                let entry_slot = slots[slot_position];
+                if entry_slot == EMPTY_DEMAND_SLOT {
+                    return false;
+                }
+                if entry_slot != TOMBSTONE_DEMAND_SLOT
+                    && self.entries[entry_slot as usize] == demand
+                {
+                    return true;
+                }
+                slot_position = (slot_position + 1) & mask;
+            }
+        }
+        self.entries.contains(&demand)
+    }
+
+    fn rebuild(&mut self, slot_count: usize) {
+        let mut slots = vec![EMPTY_DEMAND_SLOT; slot_count].into_boxed_slice();
+        let mask = slot_count - 1;
+        for (entry_index, &demand) in self.entries.iter().enumerate() {
+            let entry_slot = u32::try_from(entry_index).expect("active demand depth fits u32");
+            assert!(
+                entry_slot < TOMBSTONE_DEMAND_SLOT,
+                "active demand depth collides with sentinel"
+            );
+            let mut slot_position = demand_hash(demand) & mask;
+            while slots[slot_position] != EMPTY_DEMAND_SLOT {
+                slot_position = (slot_position + 1) & mask;
+            }
+            slots[slot_position] = entry_slot;
+        }
+        self.occupied_slots = self.entries.len();
+        self.slots = Some(slots);
+    }
+
+    fn push(&mut self, demand: Demand) {
+        let entry_index = self.entries.len();
+        self.entries.push(demand);
+        if let Some(slots) = self.slots.as_deref_mut() {
+            if (self.occupied_slots + 1) * 2 >= slots.len() {
+                let next_slot_count = (self.entries.len() * 2).next_power_of_two().max(64);
+                self.rebuild(next_slot_count);
+            } else {
+                let entry_slot = u32::try_from(entry_index).expect("active demand depth fits u32");
+                assert!(
+                    entry_slot < TOMBSTONE_DEMAND_SLOT,
+                    "active demand depth collides with sentinel"
+                );
+                let mask = slots.len() - 1;
+                let mut slot_position = demand_hash(demand) & mask;
+                let mut first_tombstone = None;
+                loop {
+                    let current = slots[slot_position];
+                    if current == EMPTY_DEMAND_SLOT {
+                        let target = first_tombstone.unwrap_or(slot_position);
+                        if first_tombstone.is_none() {
+                            self.occupied_slots += 1;
+                        }
+                        slots[target] = entry_slot;
+                        break;
+                    }
+                    if current == TOMBSTONE_DEMAND_SLOT && first_tombstone.is_none() {
+                        first_tombstone = Some(slot_position);
+                    }
+                    slot_position = (slot_position + 1) & mask;
+                }
+            }
+        } else if self.entries.len() > DEMAND_INDEX_INLINE_LIMIT {
+            self.rebuild(64);
+        }
+    }
+
+    fn pop(&mut self) {
+        let Some(demand) = self.entries.pop() else {
+            return;
+        };
+        let popped_slot = u32::try_from(self.entries.len()).expect("active demand depth fits u32");
+        if let Some(slots) = self.slots.as_deref_mut() {
+            let mask = slots.len() - 1;
+            let mut slot_position = demand_hash(demand) & mask;
+            loop {
+                let entry_slot = slots[slot_position];
+                if entry_slot == EMPTY_DEMAND_SLOT {
+                    break;
+                }
+                if entry_slot == popped_slot {
+                    slots[slot_position] = TOMBSTONE_DEMAND_SLOT;
+                    break;
+                }
+                slot_position = (slot_position + 1) & mask;
+            }
+        }
+    }
+}
+
 // Keep postorder as the commit order, independently of the level at which
 // each handoff can be formed. Leave the completed prefix intact on failure.
-fn plan_handoffs<T>(
+fn plan_handoffs_indexed<T>(
     demands: &[Demand],
-    active: &mut Vec<Demand>,
+    active: &mut ActiveDemandStack,
     rows: &mut Vec<HandoffRow<T>>,
+    row_index: &mut HandoffRowIndex,
     select: &impl Fn(Demand) -> Result<(T, Vec<Demand>), HandoffFailure>,
 ) -> Result<usize, HandoffFailure> {
     let mut level = 0;
     for &demand in demands {
-        let child_level = if let Some(row) = rows.iter().find(|row| row.demand == demand) {
-            row.level
+        let child_level = if let Some(existing_index) = row_index.find(rows, demand) {
+            rows[existing_index].level
         } else {
-            if active.contains(&demand) {
+            if active.contains(demand) {
                 return Err(refused("dependency graph contains a cycle").into());
             }
             let (payload, children) = select(demand)?;
             active.push(demand);
-            let child_level = plan_handoffs(&children, active, rows, select)?;
+            let child_level = plan_handoffs_indexed(&children, active, rows, row_index, select)?;
             active.pop();
+            let inserted_index = rows.len();
             rows.push(HandoffRow {
                 demand,
                 level: child_level,
                 payload: Some(payload),
             });
+            row_index.insert(rows, inserted_index);
             child_level
         };
         level = level.max(child_level + 1);
     }
     Ok(level)
+}
+
+#[cfg(test)]
+fn plan_handoffs<T>(
+    demands: &[Demand],
+    rows: &mut Vec<HandoffRow<T>>,
+    select: &impl Fn(Demand) -> Result<(T, Vec<Demand>), HandoffFailure>,
+) -> Result<usize, HandoffFailure> {
+    let mut active = ActiveDemandStack::default();
+    let mut row_index = HandoffRowIndex::default();
+    plan_handoffs_indexed(demands, &mut active, rows, &mut row_index, select)
 }
 
 fn handoff_waves<T>(
@@ -1297,12 +1513,50 @@ impl DependencyProducts {
         purpose: DependencyPurpose,
         deployment: target::TargetProfile,
     ) -> Option<&CompletedDependency> {
-        let key = (package, purpose, deployment.target_name());
-        super::search_sorted_by(&self.completed_index, |(existing_key, _)| {
-            existing_key.cmp(&key)
-        })
-        .ok()
-        .map(|entry_index| &self.completed[self.completed_index[entry_index].1])
+        let demand = (package, purpose, deployment);
+        if let Some(slots) = self.completed_slots.as_deref() {
+            let mask = slots.len() - 1;
+            let mut slot_position = demand_hash(demand) & mask;
+            loop {
+                let entry_slot = slots[slot_position];
+                if entry_slot == EMPTY_DEMAND_SLOT {
+                    return None;
+                }
+                let entry = &self.completed[entry_slot as usize];
+                if entry.demand == demand {
+                    return Some(entry);
+                }
+                slot_position = (slot_position + 1) & mask;
+            }
+        }
+        self.completed
+            .iter()
+            .rev()
+            .find(|entry| entry.demand == demand)
+    }
+
+    fn rebuild_completed_slots(&mut self, slot_count: usize) {
+        let mut slots = vec![EMPTY_DEMAND_SLOT; slot_count].into_boxed_slice();
+        let mask = slot_count - 1;
+        for (entry_index, entry) in self.completed.iter().enumerate() {
+            let entry_slot = u32::try_from(entry_index).expect("completed dependency fits u32");
+            assert!(
+                entry_slot < TOMBSTONE_DEMAND_SLOT,
+                "completed dependency index collides with sentinel"
+            );
+            let mut slot_position = demand_hash(entry.demand) & mask;
+            loop {
+                let existing = slots[slot_position];
+                if existing == EMPTY_DEMAND_SLOT
+                    || self.completed[existing as usize].demand == entry.demand
+                {
+                    slots[slot_position] = entry_slot;
+                    break;
+                }
+                slot_position = (slot_position + 1) & mask;
+            }
+        }
+        self.completed_slots = Some(slots);
     }
 
     fn record_completed(
@@ -1312,26 +1566,39 @@ impl DependencyProducts {
         deployment: target::TargetProfile,
         handoff: PackageBuildHandoff,
     ) -> usize {
+        let demand = (package, purpose, deployment);
         let completed_dependency_index = self.completed.len();
         self.completed.push(CompletedDependency {
+            demand,
             handoff,
             supplier: None,
         });
-        let key = (package, purpose, deployment.target_name());
-        if !matches!(self.completed_index.last(), Some((last_key, _)) if *last_key >= key) {
-            self.completed_index.push((key, completed_dependency_index));
-        } else {
-            match super::search_sorted_by(&self.completed_index, |(existing_key, _)| {
-                existing_key.cmp(&key)
-            }) {
-                Ok(existing_index) => {
-                    self.completed_index[existing_index].1 = completed_dependency_index;
-                }
-                Err(insert_index) => {
-                    self.completed_index.push((key, completed_dependency_index));
-                    self.completed_index[insert_index..].rotate_right(1);
+        if let Some(slots) = self.completed_slots.as_deref_mut() {
+            if self.completed.len() * 2 >= slots.len() {
+                let next_slot_count = (slots.len() * 2).max(64);
+                self.rebuild_completed_slots(next_slot_count);
+            } else {
+                let entry_slot = u32::try_from(completed_dependency_index)
+                    .expect("completed dependency fits u32");
+                assert!(
+                    entry_slot < TOMBSTONE_DEMAND_SLOT,
+                    "completed dependency index collides with sentinel"
+                );
+                let mask = slots.len() - 1;
+                let mut slot_position = demand_hash(demand) & mask;
+                loop {
+                    let existing = slots[slot_position];
+                    if existing == EMPTY_DEMAND_SLOT
+                        || self.completed[existing as usize].demand == demand
+                    {
+                        slots[slot_position] = entry_slot;
+                        break;
+                    }
+                    slot_position = (slot_position + 1) & mask;
                 }
             }
+        } else if self.completed.len() > DEMAND_INDEX_INLINE_LIMIT {
+            self.rebuild_completed_slots(64);
         }
         completed_dependency_index
     }
@@ -1603,10 +1870,13 @@ impl HandoffSources<'_> {
                 .collect::<Vec<_>>()
         };
         let mut rows = Vec::new();
-        let walk = plan_handoffs(
+        let mut active = ActiveDemandStack::default();
+        let mut row_index = HandoffRowIndex::default();
+        let walk = plan_handoffs_indexed(
             &demands(&inputs, target),
-            &mut Vec::new(),
+            &mut active,
             &mut rows,
+            &mut row_index,
             &|(package, purpose, deployment)| {
                 let index = self.find_settled_by_identity(package).ok_or_else(|| {
                     refused("dependency graph has no corresponding settled Build")
@@ -1636,7 +1906,7 @@ impl HandoffSources<'_> {
                 let prepared = (|| -> Result<_, HandoffFailure> {
                     let joined =
                         self.join_dependency_inputs(selected, deployment, products, &|demand| {
-                            let slot = rows.iter().position(|row| row.demand == demand)?;
+                            let slot = row_index.find(&rows, demand)?;
                             let (_, result) = formed[slot].as_ref()?;
                             result.as_ref().ok().cloned()
                         })?;
@@ -1871,23 +2141,18 @@ mod tests {
     #[test]
     fn handoffs_dispatch_maximal_levels_but_commit_in_walk_order() {
         let mut rows = Vec::new();
-        let result = super::plan_handoffs(
-            &[demand(5), demand(6)],
-            &mut Vec::new(),
-            &mut rows,
-            &|(package, ..)| {
-                let tag = package.digest()[0];
-                let children = match tag {
-                    1 | 2 => vec![],
-                    3 => vec![demand(1)],
-                    4 => vec![demand(1), demand(2)],
-                    5 => vec![demand(3), demand(4)],
-                    6 => vec![demand(4)],
-                    other => panic!("unexpected demand {other}"),
-                };
-                Ok((tag, children))
-            },
-        );
+        let result = super::plan_handoffs(&[demand(5), demand(6)], &mut rows, &|(package, ..)| {
+            let tag = package.digest()[0];
+            let children = match tag {
+                1 | 2 => vec![],
+                3 => vec![demand(1)],
+                4 => vec![demand(1), demand(2)],
+                5 => vec![demand(3), demand(4)],
+                6 => vec![demand(4)],
+                other => panic!("unexpected demand {other}"),
+            };
+            Ok((tag, children))
+        });
         assert!(matches!(result, Ok(3)));
         assert_eq!(
             rows.iter()
@@ -1908,10 +2173,7 @@ mod tests {
     #[test]
     fn handoff_cycle_refuses_before_opening_the_cycle() {
         let mut rows = Vec::new();
-        let result = super::plan_handoffs(&[demand(1)], &mut Vec::new(), &mut rows, &|(
-            package,
-            ..,
-        )| {
+        let result = super::plan_handoffs(&[demand(1)], &mut rows, &|(package, ..)| {
             Ok(((), vec![demand(3 - package.digest()[0])]))
         });
         let Err(super::HandoffFailure::Compile(error)) = result else {
@@ -1988,5 +2250,49 @@ mod tests {
         let frame = stack.pop_frame();
         let tags: Vec<u8> = frame.iter().map(|child| child.store_key[0]).collect();
         assert_eq!(tags, vec![9, 3, 7, 1, 5, 2, 8, 4, 6]);
+    }
+
+    #[test]
+    fn handoff_planning_index_scales_past_inline_limit_and_detects_deep_cycle() {
+        let mut rows = Vec::new();
+        let roots: Vec<_> = (20u8..=40).map(demand).collect();
+        let result = super::plan_handoffs(&roots, &mut rows, &|(package, ..)| {
+            let tag = package.digest()[0];
+            let children = if tag <= 2 {
+                vec![]
+            } else if tag <= 19 {
+                vec![demand(tag - 1), demand(tag - 2)]
+            } else {
+                vec![demand(tag - 1), demand((tag % 18) + 1)]
+            };
+            Ok((tag, children))
+        });
+        assert!(result.is_ok());
+        assert_eq!(rows.len(), 40);
+        // Every node must appear after all of its children in postorder.
+        let mut positions = [usize::MAX; 41];
+        for (position, row) in rows.iter().enumerate() {
+            let tag = row.payload.unwrap() as usize;
+            positions[tag] = position;
+        }
+        for tag in 3usize..=40 {
+            assert!(positions[tag] > positions[tag - 1]);
+        }
+
+        // A 24-node deep cycle exercises ActiveDemandStack past its inline limit.
+        let mut cycle_rows = Vec::new();
+        let cycle = super::plan_handoffs(&[demand(1)], &mut cycle_rows, &|(package, ..)| {
+            let tag = package.digest()[0];
+            let next = if tag == 24 { 1 } else { tag + 1 };
+            Ok((tag, vec![demand(next)]))
+        });
+        let Err(super::HandoffFailure::Compile(error)) = cycle else {
+            panic!("deep cycle was not refused");
+        };
+        assert_eq!(
+            error.into_diagnostics()[0].message,
+            "dependency graph contains a cycle"
+        );
+        assert!(cycle_rows.is_empty());
     }
 }
