@@ -2,14 +2,15 @@
 // classification, Psi execution-status mapping, and private filesystem adapters.
 // Mirrors `source-rust/subsystems/compiler/build/planning/registered_tests/{registered_tests,native,psi}.rs` 1:1.
 
+use {bounded_process_capture_and_syscalls}/capture_and_syscalls.omg as bounded_capture;
 use plan_and_wasm.omg;
 use result_assessment.omg;
 
-public const TEST_FILE_CAPTURE_BYTES: u64 = 67108864u64;
+public const TEST_FILE_CAPTURE_BYTES: u64 = |bounded_capture|::PRIVATE_FS_MAX_INITIAL_BYTES;
 public const TEST_PSI_WORK_ALLOWANCE: u64 = 100000000u64;
 public const COHORT_MAX_WORKERS: u64 = 16u64;
-public const WIN_PRIVATE_PATH_MAX_LEN: u64 = 4096u64;
-public const WIN_PRIVATE_SEGMENT_MAX_LEN: u64 = 255u64;
+public const WIN_PRIVATE_PATH_MAX_LEN: u64 = |bounded_capture|::PRIVATE_PATH_MAX_BYTES;
+public const WIN_PRIVATE_SEGMENT_MAX_LEN: u64 = |bounded_capture|::PRIVATE_SEGMENT_MAX_BYTES;
 public const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 1024u32;
 
 // Standard input sourcing (`registered_tests.rs:standard_input`).
@@ -17,14 +18,14 @@ public const STDIN_NONE: u8 = 0u8;
 public const STDIN_EXPLICIT: u8 = 1u8;
 public const STDIN_EMPTY_PIPE: u8 = 2u8;
 
-// Bounded-process capture error kinds (`native.rs:192-219`).
-public const CAPTURE_ERR_NONE: u8 = 0u8;
-public const CAPTURE_ERR_SPAWN: u8 = 1u8;
-public const CAPTURE_ERR_TIMED_OUT: u8 = 2u8;
-public const CAPTURE_ERR_OUTPUT_OVERFLOW: u8 = 3u8;
-public const CAPTURE_ERR_AGGREGATE_OVERFLOW: u8 = 4u8;
-public const CAPTURE_ERR_INVALID_LIMITS: u8 = 5u8;
-public const CAPTURE_ERR_OTHER: u8 = 6u8;
+// Bounded-process capture error kinds (`native.rs:192-219`), sourced from `{bounded_process_capture_and_syscalls}`.
+public const CAPTURE_ERR_NONE: u8 = |bounded_capture|::RUN_ERR_NONE;
+public const CAPTURE_ERR_SPAWN: u8 = |bounded_capture|::RUN_ERR_SPAWN;
+public const CAPTURE_ERR_TIMED_OUT: u8 = |bounded_capture|::RUN_ERR_TIMED_OUT;
+public const CAPTURE_ERR_OUTPUT_OVERFLOW: u8 = |bounded_capture|::RUN_ERR_OUTPUT_OVERFLOW;
+public const CAPTURE_ERR_AGGREGATE_OVERFLOW: u8 = |bounded_capture|::RUN_ERR_AGGREGATE_OVERFLOW;
+public const CAPTURE_ERR_INVALID_LIMITS: u8 = |bounded_capture|::RUN_ERR_INVALID_LIMITS;
+public const CAPTURE_ERR_OTHER: u8 = |bounded_capture|::RUN_ERR_OTHER;
 
 // Psi terminal execution status kinds (`psi.rs:318-334`).
 public const PSI_STATUS_COMPLETE_UNIT: u8 = 0u8;
@@ -270,22 +271,19 @@ public machine resolve_standard_input_mode(
     outcome
 }
 
-// Mirrors `native.rs:192-219`: maps bounded-process capture errors and limits_reached to EngineError.
+// Mirrors `native.rs:192-219`: delegates bounded-process capture error and
+// `limits_reached` classification to `{bounded_process_capture_and_syscalls}`.
 public machine classify_native_capture_error(
     capture_err_kind: u8,
     has_limit_reached: bool8
 ) -> u8 {
-    let outcome: u8 = match capture_err_kind == CAPTURE_ERR_SPAWN {
-        true -> |result_assessment|::ENGINE_UNAVAILABLE,
-        false ->
-            match capture_err_kind == CAPTURE_ERR_INVALID_LIMITS {
-                true -> |result_assessment|::ENGINE_FAILED,
-                false ->
-                    match capture_err_kind != CAPTURE_ERR_NONE || has_limit_reached {
-                        true -> |result_assessment|::ENGINE_INCOMPLETE,
-                        false -> |result_assessment|::ENGINE_OK
-                    }
-            }
+    let classified: u8 = |bounded_capture|::classify_run_error(capture_err_kind, has_limit_reached);
+    let outcome: u8 = match {
+        classified == |bounded_capture|::RUN_OUTCOME_OK -> |result_assessment|::ENGINE_OK,
+        classified == |bounded_capture|::RUN_OUTCOME_UNAVAILABLE -> |result_assessment|::ENGINE_UNAVAILABLE,
+        classified == |bounded_capture|::RUN_OUTCOME_INCOMPLETE -> |result_assessment|::ENGINE_INCOMPLETE,
+        classified == |bounded_capture|::RUN_OUTCOME_FAILED -> |result_assessment|::ENGINE_FAILED,
+        _ -> |result_assessment|::ENGINE_FAILED
     };
     outcome
 }
@@ -388,80 +386,24 @@ public machine select_psi_filesystem_mode(
     outcome
 }
 
-// Mirrors `psi.rs:462-485` (`validate_windows_private_path`).
+// Mirrors `psi.rs:462-485` (`validate_windows_private_path`), delegating
+// canonical relative path validation to `{bounded_process_capture_and_syscalls}`.
 public machine validate_windows_private_path(
     path: @[u8]
 ) -> u8 {
-    let outcome: u8 = match path.length == 0u64 || path.length >= WIN_PRIVATE_PATH_MAX_LEN {
+    let outcome: u8 = match !|bounded_capture|::is_valid_private_relative_path(path) {
         true -> WIN_PATH_ERR_NOT_CANONICAL,
         false ->
-            match check_canonical_segments(path, 0u64, 0u64) {
-                false -> WIN_PATH_ERR_NOT_CANONICAL,
+            match is_valid_utf8(path, 0u64) {
+                false -> WIN_PATH_ERR_INVALID_UTF8,
                 true ->
-                    match is_valid_utf8(path, 0u64) {
-                        false -> WIN_PATH_ERR_INVALID_UTF8,
-                        true ->
-                            match has_backslash_or_colon(path, 0u64) {
-                                true -> WIN_PATH_ERR_SEPARATOR_OR_DRIVE,
-                                false -> WIN_PATH_OK
-                            }
+                    match has_backslash_or_colon(path, 0u64) {
+                        true -> WIN_PATH_ERR_SEPARATOR_OR_DRIVE,
+                        false -> WIN_PATH_OK
                     }
             }
     };
     outcome
-
-    machine segment_is_valid(
-        bytes: @[u8],
-        seg_start: u64,
-        seg_end: u64
-    ) -> bool8
-        requires seg_start <= seg_end && seg_end <= bytes.length
-    {
-        let outcome: bool8 = match seg_start >= seg_end {
-            true -> false,
-            false -> {
-                let segment_length: u64 = seg_end - seg_start;
-                match segment_length > WIN_PRIVATE_SEGMENT_MAX_LEN {
-                    true -> false,
-                    false ->
-                        match segment_length == 1u64 && bytes[seg_start] == 46u8 {
-                            true -> false,
-                            false -> !(seg_start + 1u64 < seg_end && segment_length == 2u64 && bytes[seg_start] == 46u8 && bytes[seg_start + 1u64] == 46u8)
-                        }
-                }
-            }
-        };
-        outcome
-    }
-
-    machine check_canonical_segments(
-        bytes: @[u8],
-        position: u64,
-        seg_start: u64
-    ) -> bool8
-        requires seg_start <= position && position <= bytes.length
-        terminates by bytes.length - position
-    {
-        let outcome: bool8 = match position >= bytes.length {
-            true -> segment_is_valid(bytes, seg_start, position),
-            false -> {
-                let byte: u8 = bytes[position];
-                match byte == 0u8 {
-                    true -> false,
-                    false ->
-                        match byte == 47u8 {
-                            true ->
-                                match segment_is_valid(bytes, seg_start, position) {
-                                    true -> check_canonical_segments(bytes, position + 1u64, position + 1u64),
-                                    false -> false
-                                },
-                            false -> check_canonical_segments(bytes, position + 1u64, seg_start)
-                        }
-                }
-            }
-        };
-        outcome
-    }
 
     machine is_cont(
         byte: u8

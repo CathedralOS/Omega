@@ -1242,4 +1242,22 @@ public machine test_bounded_process_hardening_atomicity_and_precision()
     let nul_launch_argument: [u8; 3] = [97u8, 0u8, 98u8];
     let bad_launch_arguments: [@[u8]; 1] = [@nul_launch_argument[..]];
     require_true(|hspawn|::launch_configuration_bytes("/tools/probe", @bad_launch_arguments[..]) == |hspawn|::MAX_U64_VALUE);
+
+    // 15. Re-exported run-error, capture-window, and Windows-job limit parity across `bounded_process`, `policy`, and `capture_and_syscalls`.
+    require_true(|bpep|::RUN_ERR_NONE == |capture_and_syscalls|::RUN_ERR_NONE);
+    require_true(|bpep|::RUN_ERR_SPAWN == |capture_and_syscalls|::RUN_ERR_SPAWN);
+    require_true(|bpep|::RUN_ERR_TIMED_OUT == |capture_and_syscalls|::RUN_ERR_TIMED_OUT);
+    require_true(|bpep|::RUN_ERR_OUTPUT_OVERFLOW == |capture_and_syscalls|::RUN_ERR_OUTPUT_OVERFLOW);
+    require_true(|bpep|::RUN_ERR_AGGREGATE_OVERFLOW == |capture_and_syscalls|::RUN_ERR_AGGREGATE_OVERFLOW);
+    require_true(|bpep|::RUN_ERR_INVALID_LIMITS == |capture_and_syscalls|::RUN_ERR_INVALID_LIMITS);
+    require_true(|bpep|::RUN_ERR_OTHER == |capture_and_syscalls|::RUN_ERR_OTHER);
+    require_true(|bpep|::classify_run_error(|bpep|::RUN_ERR_SPAWN, false) == |bpep|::RUN_OUTCOME_UNAVAILABLE);
+    require_true(|bpep|::classify_run_error(|bpep|::RUN_ERR_INVALID_LIMITS, false) == |bpep|::RUN_OUTCOME_FAILED);
+    require_true(|bpep|::classify_run_error(99u8, false) == |bpep|::RUN_OUTCOME_FAILED);
+    require_true(|bpep|::classify_capture_window_seconds(100u64, 650u64, 10u64, 60u64, 5u64) == |bpep|::CAPTURE_WINDOW_CLEANUP);
+    require_true(|bpep|::classify_capture_window_ns(60000000000u64, 60000000000u64, 5000000000u64) == |bpep|::CAPTURE_WINDOW_EXPIRED);
+    require_true(|bpep|::validate_retained_descriptor(-1i32, false) == |policy|::PREP_ERR_RETAINED_FD_STANDARD_STREAM);
+    mutable active_proc_overflow: |policy|::BoundedProcessLimits = valid_limits;
+    active_proc_overflow.active_processes = |container_and_windows_job|::U32_MAX_AS_U64 + 1u64;
+    require_true(|bpep|::build_windows_job_limits(active_proc_overflow).status == |container_and_windows_job|::JOB_LIMIT_ERR_ACTIVE_PROCESS_OVERFLOW);
 }

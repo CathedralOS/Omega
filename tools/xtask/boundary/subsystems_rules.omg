@@ -106,7 +106,7 @@ public machine subsystem_rule_allows(
 {
     let allowed_tables: [@[u8]; 27] = [
         "|omega|system|wire|omega_arena|compiler_build_manifest_planner|build_inputs|psi_artifact_codec|psi_artifact_wire|psi_publication_records|backend_target|native_driver_saved_psi_to_native|",
-        "|omega|system|wire|omega_arena|omega_record_storage|omega_source_text|compiler_foundation|",
+        "|omega|system|wire|omega_arena|omega_record_storage|omega_source_text|compiler_foundation|bounded_process_capture_and_syscalls|",
         "|omega|omega_source_text|wire|",
         "|omega|wire|compiler_checked_output|compiler_hash_table|",
         "|omega|compiler_foundation|",
