@@ -7324,7 +7324,10 @@ machine join_prop_subsumes(
         |dynamic_buffer|::CreateOutcome::Failed -> false,
         |dynamic_buffer|::CreateOutcome::Ok { buffer as stack_init } -> {
             mutable stack: |dynamic_buffer|::DynamicBuffer<JoinSubsumptionFrame> = move stack_init;
-            let proved: bool8 = run_join_subsumes_loop(arena, state, @mutable stack, false, false, prem_id, goal_id, 1024u64);
+            // Scale above `DEFAULT_INFERRED_ATOM_BUDGET` (4096) so multi-field record
+            // disjunctions (e.g. 25-30 conjuncts/arm) never starve linear arm matching.
+            let step_budget: u64 = (DEFAULT_INFERRED_ATOM_BUDGET as u64) *| 4u64;
+            let proved: bool8 = run_join_subsumes_loop(arena, state, @mutable stack, false, false, prem_id, goal_id, step_budget);
             |dynamic_buffer|::release::<JoinSubsumptionFrame>(move stack);
             proved
         }
