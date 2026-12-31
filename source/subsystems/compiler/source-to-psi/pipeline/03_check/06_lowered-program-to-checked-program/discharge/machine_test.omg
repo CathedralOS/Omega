@@ -2866,3 +2866,181 @@ public machine test_linear_move_through_term_jump_twins()
         out_status
     }
 }
+
+public machine test_byte_word_read_write_guarded_index_hints_twins()
+    satisfies SymbolicMachineCoordinatorTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |lp_ir|::lowered_program_create() {
+        |lp_ir|::LoweredProgramCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |lp_ir|::LoweredProgramCreateOutcome::Ok { program as prog_in } -> {
+            mutable program: |lp_ir|::LoweredProgram = move prog_in;
+            match |trail|::trail_create() {
+                |trail|::DominatorTrailCreateOutcome::Failed -> {
+                    |lp_ir|::lowered_program_release(move program);
+                    crash Trap;
+                },
+                |trail|::DominatorTrailCreateOutcome::Ok { state as trail_in } -> {
+                    mutable trail_state: |trail|::DominatorTrailState = move trail_in;
+                    match |dynamic_buffer|::allocate::<|bridge|::WaveSlotHintRow>(16u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |trail|::trail_release(move trail_state);
+                            |lp_ir|::lowered_program_release(move program);
+                            crash Trap;
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as hints_in } -> {
+                            mutable hints: |dynamic_buffer|::DynamicBuffer<|bridge|::WaveSlotHintRow> = move hints_in;
+                            assert_coord(|dynamic_buffer|::push_in_place::<|lp_ir|::LoweredInst>(
+                                @mutable program.insts,
+                                test_typed_inst(|lp_ir|::OP_PARAM, 1u32, 0u32, 0u64, |lp_ty|::TYPE_U64)
+                            ));
+                            assert_coord(|dynamic_buffer|::push_in_place::<|lp_ir|::LoweredInst>(
+                                @mutable program.insts,
+                                test_typed_inst(|lp_ir|::OP_PARAM, 2u32, 0u32, 0u64, |lp_ty|::TYPE_U64)
+                            ));
+                            assert_coord(|dynamic_buffer|::push_in_place::<|lp_ir|::LoweredInst>(
+                                @mutable program.insts,
+                                test_typed_inst(|lp_ir|::OP_CONST_UINT, 0u32, 0u32, 99u64, |lp_ty|::TYPE_U64)
+                            ));
+                            assert_coord(|dynamic_buffer|::push_in_place::<|lp_ir|::LoweredInst>(
+                                @mutable program.insts,
+                                test_typed_inst(|lp_ir|::OP_BYTE_WORD_READ, 1u32, 2u32, 0u64, |lp_ty|::TYPE_U32)
+                            ));
+                            assert_coord(|dynamic_buffer|::push_in_place::<|lp_ir|::LoweredInst>(
+                                @mutable program.insts,
+                                test_typed_inst(|lp_ir|::OP_BYTE_WORD_WRITE, 1u32, 2u32, 3u64, |lp_ty|::TYPE_UNIT)
+                            ));
+                            assert_coord(|dynamic_buffer|::push_in_place::<|lp_ir|::LoweredBlock>(
+                                @mutable program.blocks,
+                                test_block(0u32, 5u32, |lp_ir|::TERM_RETURN, 0u32, 0u32, 0u32)
+                            ));
+                            assert_coord(|dynamic_buffer|::push_in_place::<|lp_ir|::LoweredMachine>(
+                                @mutable program.machines,
+                                test_machine_decl(1u32, 2u32, 0u32, 1u32)
+                            ));
+                            let p_view: u32 = 1u32;
+                            let p_idx: u32 = 2u32;
+                            let bw_read: u32 = 4u32;
+                            let bw_write: u32 = 5u32;
+
+                            let mach_decl: |lp_ir|::LoweredMachine = test_machine_decl(1u32, 2u32, 0u32, 1u32);
+                            let empty_span: |sym_tables|::MachineWaveSpan = |sym_tables|::MachineWaveSpan { .. };
+                            // Positive twin: proved OP_BYTE_WORD_READ and OP_BYTE_WORD_WRITE emit guarded_index hints.
+                            let proved_recs: [|sf|::DischargedObligationRecord; 2] = [
+                                |sf|::DischargedObligationRecord {
+                                    obligation_id: 1u32,
+                                    row: |lp_obl|::ObligationRow {
+                                        kind: |lp_obl|::OBL_OPERATION_SAFETY,
+                                        primary_id: bw_read as u64,
+                                        secondary_id: 1u64,
+                                        aux_tag: |lp_ir|::OP_BYTE_WORD_READ,
+                                        aux_id: p_idx as u64,
+                                        created_at: |lp_obl|::ProgramPoint { .. }
+                                    },
+                                    proved: true,
+                                    discharged_kind: 0u8,
+                                    goal_prop_id: 1u32,
+                                    proof_root_id: 0u32,
+                                    ..
+                                },
+                                |sf|::DischargedObligationRecord {
+                                    obligation_id: 2u32,
+                                    row: |lp_obl|::ObligationRow {
+                                        kind: |lp_obl|::OBL_OPERATION_SAFETY,
+                                        primary_id: bw_write as u64,
+                                        secondary_id: 2u64,
+                                        aux_tag: |lp_ir|::OP_BYTE_WORD_WRITE,
+                                        aux_id: p_idx as u64,
+                                        created_at: |lp_obl|::ProgramPoint { .. }
+                                    },
+                                    proved: true,
+                                    discharged_kind: 0u8,
+                                    goal_prop_id: 2u32,
+                                    proof_root_id: 0u32,
+                                    ..
+                                }
+                            ];
+                            assert_coord(|sf|::project_machine_slot_hints(
+                                @program,
+                                mach_decl,
+                                |dynamic_buffer|::as_slice::<|lp_ir|::LoweredBlock>(@program.blocks),
+                                |dynamic_buffer|::as_slice::<|lp_ir|::LoweredInst>(@program.insts),
+                                0u64,
+                                empty_span,
+                                @trail_state,
+                                @proved_recs[..],
+                                @mutable hints
+                            ));
+                            let hs_pos: @[|bridge|::WaveSlotHintRow] = |dynamic_buffer|::as_slice::<|bridge|::WaveSlotHintRow>(@hints);
+                            assert_coord(has_guarded_hint(hs_pos, (bw_read - 1u32) as u64, p_view, p_idx, 0u64));
+                            assert_coord(has_guarded_hint(hs_pos, (bw_write - 1u32) as u64, p_view, p_idx, 0u64));
+
+                            // Fail-closed negative twin: unproved OP_BYTE_WORD_READ/WRITE MUST NOT emit guarded_index hints.
+                            |dynamic_buffer|::clear::<|bridge|::WaveSlotHintRow>(@mutable hints);
+                            let unproved_recs: [|sf|::DischargedObligationRecord; 2] = [
+                                |sf|::DischargedObligationRecord {
+                                    obligation_id: 1u32,
+                                    row: proved_recs[0u64].row,
+                                    proved: false,
+                                    discharged_kind: 0u8,
+                                    goal_prop_id: 1u32,
+                                    proof_root_id: 0u32,
+                                    ..
+                                },
+                                |sf|::DischargedObligationRecord {
+                                    obligation_id: 2u32,
+                                    row: proved_recs[1u64].row,
+                                    proved: false,
+                                    discharged_kind: 0u8,
+                                    goal_prop_id: 2u32,
+                                    proof_root_id: 0u32,
+                                    ..
+                                }
+                            ];
+                            assert_coord(|sf|::project_machine_slot_hints(
+                                @program,
+                                mach_decl,
+                                |dynamic_buffer|::as_slice::<|lp_ir|::LoweredBlock>(@program.blocks),
+                                |dynamic_buffer|::as_slice::<|lp_ir|::LoweredInst>(@program.insts),
+                                0u64,
+                                empty_span,
+                                @trail_state,
+                                @unproved_recs[..],
+                                @mutable hints
+                            ));
+                            let hs_neg: @[|bridge|::WaveSlotHintRow] = |dynamic_buffer|::as_slice::<|bridge|::WaveSlotHintRow>(@hints);
+                            assert_coord(!has_guarded_hint(hs_neg, (bw_read - 1u32) as u64, p_view, p_idx, 0u64));
+                            assert_coord(!has_guarded_hint(hs_neg, (bw_write - 1u32) as u64, p_view, p_idx, 0u64));
+
+                            |dynamic_buffer|::release::<|bridge|::WaveSlotHintRow>(move hints);
+                            |trail|::trail_release(move trail_state);
+                            |lp_ir|::lowered_program_release(move program);
+                        }
+                    };
+                }
+            };
+        }
+    };
+
+    machine has_guarded_hint(
+        rows: @[|bridge|::WaveSlotHintRow],
+        slot: u64,
+        coll: u32,
+        idx: u32,
+        cursor: u64
+    ) -> bool8
+        requires cursor <= rows.length
+        reaches none
+        terminates by rows.length - cursor
+    {
+        transition {
+            cursor == rows.length -> false,
+            rows[cursor].slot == slot && rows[cursor].has_guarded_index && rows[cursor].guarded_index.collection == coll && rows[cursor].guarded_index.index == idx ->
+                true,
+            _ -> has_guarded_hint(rows, slot, coll, idx, cursor + 1u64)
+        }
+    }
+}

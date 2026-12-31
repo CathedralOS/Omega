@@ -3191,3 +3191,151 @@ public machine test_large_fixed_array_index_write_written_slot_twins()
         outcome
     }
 }
+
+public machine test_byte_word_read_write_window_obligations_twins()
+    satisfies WaveObligationsTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |lowered_program|::lowered_program_create() {
+        |lowered_program|::LoweredProgramCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |lowered_program|::LoweredProgramCreateOutcome::Ok { program as prog_in } -> {
+            mutable program: |lowered_program|::LoweredProgram = move prog_in;
+            let blk: u32 = |lowered_program|::append_block(@mutable program);
+            let p_view: u32 = |lowered_program|::append_inst(@mutable program, blk, |lowered_program|::OP_PARAM, |lowered_types|::TYPE_U64, 1u32, 0u32, 0u64);
+            let p_idx: u32 = |lowered_program|::append_inst(@mutable program, blk, |lowered_program|::OP_PARAM, |lowered_types|::TYPE_U64, 2u32, 0u32, 0u64);
+            let c_u64: u32 = |lowered_program|::append_inst(
+                @mutable program,
+                blk,
+                |lowered_program|::OP_CONST_UINT,
+                |lowered_types|::TYPE_U64,
+                0u32,
+                0u32,
+                42u64
+            );
+            let c_u16: u32 = |lowered_program|::append_inst(
+                @mutable program,
+                blk,
+                |lowered_program|::OP_CONST_UINT,
+                |lowered_types|::TYPE_U16,
+                0u32,
+                0u32,
+                7u64
+            );
+            // Positive twin 1: OP_BYTE_WORD_READ (u32 -> width 4)
+            let read_u32: u32 = |lowered_program|::append_inst(
+                @mutable program,
+                blk,
+                |lowered_program|::OP_BYTE_WORD_READ,
+                |lowered_types|::TYPE_U32,
+                p_view,
+                p_idx,
+                0u64
+            );
+            // Positive twin 2: OP_BYTE_WORD_WRITE (u64 -> width 8)
+            let write_u64: u32 = |lowered_program|::append_inst(
+                @mutable program,
+                blk,
+                |lowered_program|::OP_BYTE_WORD_WRITE,
+                |lowered_types|::TYPE_UNIT,
+                p_view,
+                p_idx,
+                c_u64 as u64
+            );
+            // Fail-closed negative twin: OP_BYTE_WORD_WRITE with unsupported u16 width -> SYMBOLIC_NONE
+            let write_bad: u32 = |lowered_program|::append_inst(
+                @mutable program,
+                blk,
+                |lowered_program|::OP_BYTE_WORD_WRITE,
+                |lowered_types|::TYPE_UNIT,
+                p_view,
+                p_idx,
+                c_u16 as u64
+            );
+            |lowered_program|::set_block_terminator(@mutable program, blk, |lowered_program|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
+            _ = |lowered_program|::append_machine(
+                @mutable program,
+                |lowered_program|::LoweredMachine {
+                    sym_id: 1u32,
+                    spec_id: 1u32,
+                    param_count: 2u32,
+                    block_start: 0u32,
+                    block_count: 1u32,
+                    ..
+                }
+            );
+
+            let res: |wave_builder|::WaveBuildOutcome = |wave_builder|::build_wave_tables(@mutable program, 0u64, 1u64);
+            assert_true(res.ok && res.error_kind == |wave_builder|::WAVE_BUILD_OK);
+
+            let obls: @[|lp_obl|::ObligationRow] = |dynamic_buffer|::as_slice::<|lp_obl|::ObligationRow>(@program.wave_tables.obligations.rows);
+            assert_true(check_bw_goal(@program.wave_tables.body_props, obls, read_u32, 4u64, 0u64));
+            assert_true(check_bw_goal(@program.wave_tables.body_props, obls, write_u64, 8u64, 0u64));
+            assert_true(check_bw_none(obls, write_bad, 0u64));
+
+            |lowered_program|::lowered_program_release(move program);
+        }
+    };
+
+    machine check_bw_goal(
+        arena: @|sa|::SymbolicPropArena,
+        obls: @[|lp_obl|::ObligationRow],
+        inst_id: u32,
+        expected_width: u64,
+        cursor: u64
+    ) -> bool8
+        requires cursor <= obls.length
+        reaches none
+        terminates by obls.length - cursor
+    {
+        let outcome: bool8 = match cursor == obls.length {
+            true -> false,
+            false -> {
+                let row: |lp_obl|::ObligationRow = obls[cursor];
+                let hit: bool8 = match row.kind == |lp_obl|::OBL_OPERATION_SAFETY && row.primary_id == (inst_id as u64) && row.secondary_id != 0u64
+                        && row.secondary_id <= 4294967295u64 {
+                    false -> false,
+                    true -> {
+                        let plk: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, row.secondary_id as u32);
+                        match plk.found && plk.node.kind == |sa|::PROP_NODE_MATH_LESS_OR_EQUAL {
+                            false -> false,
+                            true -> {
+                                let lhs: |sa|::MathNodeLookup = |sa|::symbolic_arena_get_math(arena, plk.node.a);
+                                match lhs.found && lhs.node.kind == |st|::MATH_KIND_ADD {
+                                    false -> false,
+                                    true -> {
+                                        let wlk: |sa|::MathNodeLookup = |sa|::symbolic_arena_get_math(arena, lhs.node.b);
+                                        wlk.found && wlk.node.kind == |st|::MATH_KIND_LITERAL && wlk.node.flags == |sa|::MATH_LIT_INLINE && (((wlk.node.b as u64) << 32u64) | (wlk.node.a as u64)) == expected_width
+                                    }
+                                }
+                            }
+                        }
+                    }
+                };
+                match hit {
+                    true -> true,
+                    false -> check_bw_goal(arena, obls, inst_id, expected_width, cursor + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine check_bw_none(
+        obls: @[|lp_obl|::ObligationRow],
+        inst_id: u32,
+        cursor: u64
+    ) -> bool8
+        requires cursor <= obls.length
+        reaches none
+        terminates by obls.length - cursor
+    {
+        transition {
+            cursor == obls.length -> false,
+            obls[cursor].kind == |lp_obl|::OBL_OPERATION_SAFETY && obls[cursor].primary_id == (inst_id as u64) && obls[cursor].secondary_id == 0u64 -> true,
+            _ -> check_bw_none(obls, inst_id, cursor + 1u64)
+        }
+    }
+}

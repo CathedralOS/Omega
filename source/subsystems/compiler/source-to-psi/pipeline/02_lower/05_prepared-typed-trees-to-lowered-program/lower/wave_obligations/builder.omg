@@ -15429,7 +15429,7 @@ machine build_machine_with_scratch(
                 }
             },
             op == |lowered_program|::OP_BYTE_WORD_READ || op == |lowered_program|::OP_BYTE_WORD_WRITE -> {
-                let raw_coll_place: u32 = read_u32_map(@scratch.inst_place_ids, inst.arg_a);
+                let raw_coll_place: u32 = eff_place_for_inst(@$scratch, inst.arg_a);
                 let coll_place: u32 = match raw_coll_place != 0u32 {
                     true -> raw_coll_place,
                     false ->
@@ -15449,10 +15449,39 @@ machine build_machine_with_scratch(
                     u64_ity,
                     @empty_segs[..]
                 );
+                let word_type_id: u32 = match op == |lowered_program|::OP_BYTE_WORD_WRITE {
+                    false -> inst.type_id,
+                    true ->
+                        match inst.imm_u64 > 0u64 && inst.imm_u64 <= program.insts.length {
+                            true -> |lowered_program|::insts_at(@$program, inst.imm_u64 - 1u64).type_id,
+                            false -> |typed_side|::TYPE_NONE
+                        }
+                };
+                let word_bytes: u64 = match {
+                    word_type_id == |typed_side|::TYPE_U32 -> 4u64,
+                    word_type_id == |typed_side|::TYPE_U64 -> 8u64,
+                    _ -> 0u64
+                };
                 let idx_term: u32 = read_u32_map(@scratch.inst_scalar_terms, inst.arg_b);
-                let bounds_goal: u32 = match idx_term != |sa|::SYMBOLIC_NONE && ext_term != |sa|::SYMBOLIC_NONE {
+                // Multi-byte word access requires the full window `embed(index) + word_bytes <= embed(length)`.
+                let bounds_goal: u32 = match word_bytes != 0u64 && idx_term != |sa|::SYMBOLIC_NONE && ext_term != |sa|::SYMBOLIC_NONE {
                     false -> |sa|::SYMBOLIC_NONE,
-                    true -> |sa|::symbolic_arena_intern_scalar_relation(@mutable program.wave_tables.body_props, |sa|::PROP_NODE_LESS_THAN, idx_term, ext_term)
+                    true -> {
+                        let m_idx: u32 = |sa|::symbolic_arena_intern_math_embed(@mutable program.wave_tables.body_props, idx_term);
+                        let m_width: u32 = |sa|::symbolic_arena_intern_math_literal_inline(@mutable program.wave_tables.body_props, word_bytes, false);
+                        let m_end: u32 = |sa|::symbolic_arena_intern_math_binary(@mutable program.wave_tables.body_props, |st|::MATH_KIND_ADD, m_idx, m_width);
+                        let m_ext: u32 = |sa|::symbolic_arena_intern_math_embed(@mutable program.wave_tables.body_props, ext_term);
+                        match m_idx != |sa|::SYMBOLIC_NONE && m_width != |sa|::SYMBOLIC_NONE && m_end != |sa|::SYMBOLIC_NONE && m_ext != |sa|::SYMBOLIC_NONE {
+                            true ->
+                                |sa|::symbolic_arena_intern_math_relation(
+                                    @mutable program.wave_tables.body_props,
+                                    |sa|::PROP_NODE_MATH_LESS_OR_EQUAL,
+                                    m_end,
+                                    m_ext
+                                ),
+                            false -> |sa|::SYMBOLIC_NONE
+                        }
+                    }
                 };
                 |lp_obl|::obligation_table_push(
                     @mutable program.wave_tables.obligations,
