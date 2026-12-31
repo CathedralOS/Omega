@@ -2,6 +2,7 @@ use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 use publication/test_publish_storage.omg as test_storage;
 use {psi_artifact_wire}/codecs/sections/structure/expanded_module.omg as expanded;
 use {psi_artifact_wire}/codecs/sections/structure/machine_columns.omg as rows;
+use {wire}/codec_bytes.omg as bytes;
 use {wire}/record_views.omg as views;
 use {psi_artifact_wire}/loading_and_sections.omg as loading;
 use {psi_packed_tables}/packed.omg;
@@ -43,6 +44,7 @@ public machine test_machine_columns(
     let machines: @[u8] = "\x01\0\0\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\0\0\0\0\0\0\0\x01\x5e\x01\0\0\x5f\x01\0\0\x5d\x01\0\0\0\0\0\0\x60\x01\0\0\x61\x01\0\0\x2a\xb5\xcd\x2c\xd5\x62\xf6\xd6\xb3\x16\x89\x90\x72\x8a\xea\x9b\x19\x8d\x63\xe3\xbf\x43\x19\x56\x2d\x78\x13\x65\xe1\x5b\xc9\x33\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\x01\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0";
     let blocks: @[u8] = "\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\x0d\x01\0\0\0\0\0\0\0\0\0\0\0\0";
     let operations: @[u8] = "\x01\x01\x03\0\0\0\0\0\0\0\x05\x08\0\0\0\0\0\0\0\0\0\x21\x03\x03\0\0\0\0\0\0\0\x01\0\0\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\x01\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0";
+    structural_rows(machines, blocks);
     let length: u64 = |rows|::join(machines, blocks, operations, @mutable buffers.artifact[..]);
     check(length > 0 && length <= buffers.artifact.length);
     let sizes: |rows|::Rows = |rows|::split(
@@ -104,4 +106,50 @@ public machine test_machine_columns(
     buffers.scratch.evidence_bytes[1] = 3;
     check(sizes.operations <= buffers.scratch.evidence_bytes.length);
     check(|rows|::join(machines, blocks, @buffers.scratch.evidence_bytes[..sizes.operations], @mutable buffers.artifact[..]) == 0)
+}
+
+// Rust's structural operation witness. The joined digest repeats the
+// projection as a regular list; the second wire row carries no list bytes.
+machine structural_rows(
+    machines: @[u8],
+    blocks: @[u8]
+)
+    crashes? Trap
+{
+    let projected: @[u8] = "\x01\x02\x80\x01\x03\x09\x01\0\0\0\x01\0\0\0\x01\x07\0\0\0\x09\0\0\0\0\0\0\0\x5e\x02\x02\x81\x01\x03\x89\x5e";
+    let inline_result: @[u8] = "\x01\0\0\0\0\0\0\0\0\0\x02\x80\0\0\0\0\0\0\0\x03\0\0\0\0\0\0\0\x01\0\0\0\0\x01\0\0\0\x01\0\0\0\x01\x07\0\0\0\x09\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x5e\0";
+    mutable control: [u8; 42];
+    check(|bytes|::write_bytes(@mutable control[..], 0, blocks).ok);
+    control[24] = 2;
+    mutable digest: [u8; 2048];
+    let length: u64 = |rows|::join(machines, @control[..], projected, @mutable digest[..]);
+    check(length > 0 && length <= digest.length);
+    check(|views|::view_bytes_equal(@digest[..length], |views|::FieldSpan { offset: 80, length: inline_result.length }, inline_result));
+    mutable parents: [u8; 256];
+    mutable children: [u8; 80];
+    mutable operations: [u8; 256];
+    let sizes: |rows|::Rows = |rows|::split(@digest[..length], @mutable parents[..], @mutable children[..], @mutable operations[..]);
+    check(sizes.valid && sizes.operations == projected.length);
+    check(|views|::view_bytes_equal(@operations[..], |views|::FieldSpan { offset: 0, length: sizes.operations }, projected));
+    let duplicate: @[u8] = "\x01\x02\x80\x01\x03\x09\x01\0\0\0\x01\0\0\0\x01\x07\0\0\0\x09\0\0\0\0\0\0\0\x5e\x02\x02\x81\x01\x03\x09\x01\0\0\0\x01\0\0\0\x01\x07\0\0\0\x09\0\0\0\0\0\0\0\x5e";
+    check(|rows|::join(machines, @control[..], duplicate, @mutable digest[..]) == 0);
+    control[24] = 1;
+    check(|rows|::join(machines, @control[..], "\x01\x02\x80\x01\x03\x89\x5e", @mutable digest[..]) == 0);
+    check(|rows|::join(machines, @control[..], "\x01\x02\x01\x03\x09\0\0\0\0\x5e", @mutable digest[..]) == 0);
+    check(|rows|::join(machines, @control[..], "\x01\x02\x01\x03\x81\x5e", @mutable digest[..]) == 0);
+    check(|rows|::join(machines, @control[..], "\x01\x02\x80\0\x03\x01\x5e", @mutable digest[..]) == 0);
+    // An empty projection does not clear an earlier list.
+    control[24] = 3;
+    let interrupted: @[u8] = "\x01\x02\x80\x01\x03\x09\x01\0\0\0\x01\0\0\0\x01\x07\0\0\0\x09\0\0\0\0\0\0\0\x5e\x02\x02\x81\x01\x03\x01\x5e\x03\x02\x82\x01\x03\x89\x5e";
+    check(|rows|::join(machines, @control[..], interrupted, @mutable digest[..]) != 0);
+    // The sixteenth use exhausts the reference; the seventeenth is literal.
+    control[24] = 17;
+    let refreshed: @[u8] = "\x01\x02\x80\x01\x03\x09\x01\0\0\0\x01\0\0\0\x01\x07\0\0\0\x09\0\0\0\0\0\0\0\x5e\x02\x02\x81\x01\x03\x89\x5e\x03\x02\x82\x01\x03\x89\x5e\x04\x02\x83\x01\x03\x89\x5e\x05\x02\x84\x01\x03\x89\x5e\x06\x02\x85\x01\x03\x89\x5e\x07\x02\x86\x01\x03\x89\x5e\x08\x02\x87\x01\x03\x89\x5e\x09\x02\x88\x01\x03\x89\x5e\x0a\x02\x89\x01\x03\x89\x5e\x0b\x02\x8a\x01\x03\x89\x5e\x0c\x02\x8b\x01\x03\x89\x5e\x0d\x02\x8c\x01\x03\x89\x5e\x0e\x02\x8d\x01\x03\x89\x5e\x0f\x02\x8e\x01\x03\x89\x5e\x10\x02\x8f\x01\x03\x89\x5e\x11\x02\x90\x01\x03\x09\x01\0\0\0\x01\0\0\0\x01\x07\0\0\0\x09\0\0\0\0\0\0\0\x5e";
+    let expanded: u64 = |rows|::join(machines, @control[..], refreshed, @mutable digest[..]);
+    check(expanded != 0 && expanded <= digest.length);
+    let result_rows: |rows|::Rows = |rows|::split(@digest[..expanded], @mutable parents[..], @mutable children[..], @mutable operations[..]);
+    check(result_rows.valid && result_rows.operations == refreshed.length);
+    check(|views|::view_bytes_equal(@operations[..], |views|::FieldSpan { offset: 0, length: result_rows.operations }, refreshed));
+    check(|bytes|::write_bytes(@mutable operations[..], 133, "\x11\x02\x90\x01\x03\x89\x5e").ok);
+    check(|rows|::join(machines, @control[..], @operations[..140], @mutable digest[..]) == 0)
 }
