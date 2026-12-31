@@ -15126,7 +15126,44 @@ machine build_machine_with_scratch(
                     eq
                 )
             },
-            op == |lowered_program|::OP_BYTE_PREDICATE -> true,
+            op == |lowered_program|::OP_BYTE_PREDICATE -> {
+                let coll_place: u32 = eff_place_for_inst(@$scratch, inst.arg_a);
+                let pred_kind: u8 = (inst.arg_b & 255u32) as u8;
+                match coll_place == 0u32 || val_term == |sa|::SYMBOLIC_NONE {
+                    true -> true,
+                    false -> {
+                        let u64_ity: u32 = intern_body_int_type_for(@mutable program.wave_tables.body_props, |typed_side|::TYPE_U64);
+                        let empty_segs: [|sa|::PathSegmentRow; 0] = [];
+                        let empty_extras: [u32; 0] = [];
+                        let len_term: u32 = |sa|::symbolic_arena_intern_scalar_field_or_extent(
+                            @mutable program.wave_tables.body_props,
+                            |st|::SCALAR_KIND_VIEW_EXTENT,
+                            0u8,
+                            0u8,
+                            coll_place as u64,
+                            u64_ity,
+                            @empty_segs[..]
+                        );
+                        let pred_term: u32 = match len_term != |sa|::SYMBOLIC_NONE {
+                            true ->
+                                |sa|::symbolic_arena_intern_scalar_byte_seq_predicate(
+                                    @mutable program.wave_tables.body_props,
+                                    pred_kind,
+                                    coll_place as u64,
+                                    len_term,
+                                    @empty_extras[..]
+                                ),
+                            false -> |sa|::SYMBOLIC_NONE
+                        };
+                        let eq: u32 = match pred_term != |sa|::SYMBOLIC_NONE {
+                            true ->
+                                |sa|::symbolic_arena_intern_scalar_relation(@mutable program.wave_tables.body_props, |sa|::PROP_NODE_EQUAL, val_term, pred_term),
+                            false -> |sa|::SYMBOLIC_NONE
+                        };
+                        eq != |sa|::SYMBOLIC_NONE && emit_op_semantics_fact(program, @$scratch, inst_id, pt_after, eq)
+                    }
+                }
+            },
 
             // --- Structural Initialization & Decomposition ---
             op == |lowered_program|::OP_STRUCT_INIT || op == |lowered_program|::OP_CASE_INIT || op == |lowered_program|::OP_ARRAY_INIT -> {
