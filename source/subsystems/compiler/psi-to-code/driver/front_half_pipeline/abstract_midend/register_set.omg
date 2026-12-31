@@ -1,0 +1,44 @@
+// The small-function passes share a register domain. Their decisions depend on
+// membership and repeated definitions, never the exact number of uses.
+public const REGISTER_LIMIT: u64 = 512u64;
+
+public data RegisterSet {
+    words: [u64; REGISTER_LIMIT / 64u64];
+}
+
+public data Definitions {
+    seen: RegisterSet;
+    repeated: RegisterSet;
+}
+
+public machine contains(
+    registers: @RegisterSet,
+    register_id: u64
+) -> bool8
+    requires register_id < REGISTER_LIMIT
+{
+    let word: u64 = register_id / 64u64;
+    (registers.words[word] & (1u64 <<% (register_id & 63u64))) != 0u64
+}
+
+public machine include(
+    registers: @mutable RegisterSet,
+    register_id: u64
+)
+    requires register_id < REGISTER_LIMIT
+{
+    let word: u64 = register_id / 64u64;
+    registers.words[word] = registers.words[word] | (1u64 <<% (register_id & 63u64));
+}
+
+public machine define(
+    definitions: @mutable Definitions,
+    register_id: u64
+)
+    requires register_id < REGISTER_LIMIT
+{
+    match contains (@definitions.seen, register_id) {
+        true -> include(@mutable definitions.repeated, register_id),
+        false -> include(@mutable definitions.seen, register_id)
+    };
+}

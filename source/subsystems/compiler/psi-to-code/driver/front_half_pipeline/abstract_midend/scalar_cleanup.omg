@@ -4,7 +4,7 @@
 // whose virtual register IDs stay within `TRACKED_VREG_LIMIT` (`< 512`):
 //   1. Per-block `ADMIT_OP_COPY_VALUE` propagation and pure constant/identity
 //      folding (`BIT_AND`, `BIT_OR`, `BIT_XOR`, `NOT` on `CONST_BOOL`).
-//   2. Function-wide use counting and in-place dead strictly-pure operation
+//   2. Function-wide use tracking and in-place dead strictly-pure operation
 //      compaction within each block's operation span.
 //
 // Fail-closed guarantees:
@@ -17,17 +17,16 @@
 //     operation removal; side-effecting, memory, atomic, trapping, CPU hint,
 //     and unknown operations are never removed.
 
+use abstract_midend/register_set.omg as registers;
 use {native_abstract_operations}/abstract_operation_program.omg as abstract_ir;
 
-const TRACKED_VREG_LIMIT: u64 = 512u64;
+const TRACKED_VREG_LIMIT: u64 = |registers|::REGISTER_LIMIT;
 const CONST_KIND_NONE: u8 = 0u8;
 const CONST_KIND_INT: u8 = 1u8;
 const CONST_KIND_BOOL: u8 = 2u8;
 const COMPACT_ROUND_LIMIT: u64 = 4u64;
 
 data ScalarCleanupScratch {
-    def_counts: [u32; 512];
-    use_counts: [u32; 512];
     copy_source: [u32; 512];
     const_kind: [u8; 512];
     const_value: [u64; 512];
@@ -54,43 +53,36 @@ machine is_known_operation_kind(
         && operation_kind <= |abstract_ir|::ADMIT_OP_CORE_RESIDENT_COPY_BYTES)
 }
 
-machine clear_u32_table(
-    table: @mutable [u32],
-    entry_index: u64
-)
-    requires entry_index <= table.length
-    terminates by table.length - entry_index
-{
-    match entry_index < table.length {
-        true -> {
-            table[entry_index] = 0u32;
-            clear_u32_table(table, entry_index + 1u64)
-        },
-        false -> {}
-    };
-}
-
-machine clear_block_tables(
+// Only result IDs acquire a copy or constant fact. Release them after the
+// terminator and outgoing bindings have consumed the block's facts.
+machine forget_block_results(
+    operations: @[|abstract_ir|::AbstractOperationEntry],
+    operation_index: u64,
+    operation_end: u64,
     copy_source: @mutable [u32],
-    const_kind: @mutable [u8],
-    const_value: @mutable [u64],
-    entry_index: u64
+    const_kind: @mutable [u8]
 )
-    requires copy_source.length == TRACKED_VREG_LIMIT
-        && const_kind.length == TRACKED_VREG_LIMIT
-        && const_value.length == TRACKED_VREG_LIMIT
-        && entry_index <= TRACKED_VREG_LIMIT
-    terminates by TRACKED_VREG_LIMIT - entry_index
+    requires operation_index <= operation_end && operation_end <= operations.length
+    requires copy_source.length == TRACKED_VREG_LIMIT && const_kind.length == TRACKED_VREG_LIMIT
+    terminates by operation_end - operation_index
 {
-    match entry_index < TRACKED_VREG_LIMIT {
+    match operation_index < operation_end {
         true -> {
-            copy_source[entry_index] = 0u32;
-            const_kind[entry_index] = CONST_KIND_NONE;
-            const_value[entry_index] = 0u64;
-            clear_block_tables(copy_source, const_kind, const_value, entry_index + 1u64)
+            let result_id: u64 = operations[operation_index].result_value_id;
+            match result_id != 0u64 && result_id < TRACKED_VREG_LIMIT {
+                true -> {
+                    copy_source[result_id] = 0u32;
+                    const_kind[result_id] = CONST_KIND_NONE;
+                },
+                false -> {}
+            };
         },
         false -> {}
     };
+    transition operation_index < operation_end {
+        true -> forget_block_results(operations, operation_index + 1u64, operation_end, copy_source, const_kind),
+        false -> {}
+    }
 }
 
 machine validate_argument_span(
@@ -128,15 +120,13 @@ machine validate_argument_span(
 machine validate_edge_and_count_defs(
     bindings: @[|abstract_ir|::ScalarBinding],
     edge: |abstract_ir|::ScalarEdge,
-    def_counts: @mutable [u32]
-) -> bool8
-    requires def_counts.length == TRACKED_VREG_LIMIT
-{
+    definitions: @mutable |registers|::Definitions
+) -> bool8 {
     let edge_start: u64 = edge.start as u64;
     let edge_count: u64 = edge.count as u64;
     let outcome: bool8 = match edge_start <= bindings.length && edge_count <= bindings.length - edge_start {
         false -> false,
-        true -> scan_bindings(bindings, edge_start, edge_start + edge_count, def_counts)
+        true -> scan_bindings(bindings, edge_start, edge_start + edge_count, definitions)
     };
     outcome
 
@@ -144,10 +134,9 @@ machine validate_edge_and_count_defs(
         binding_rows: @[|abstract_ir|::ScalarBinding],
         binding_index: u64,
         binding_end: u64,
-        definition_counts: @mutable [u32]
+        definitions: @mutable |registers|::Definitions
     ) -> bool8
         requires binding_index <= binding_end && binding_end <= binding_rows.length
-        requires definition_counts.length == TRACKED_VREG_LIMIT
         terminates by binding_end - binding_index
     {
         let outcome: bool8 = match binding_index < binding_end {
@@ -160,11 +149,11 @@ machine validate_edge_and_count_defs(
                     true -> {
                         match parameter_id != 0u64 {
                             true -> {
-                                definition_counts[parameter_id] = definition_counts[parameter_id] +| 1u32;
+                                |registers|::define(definitions, parameter_id);
                             },
                             false -> {}
                         };
-                        scan_bindings(binding_rows, binding_index + 1u64, binding_end, definition_counts)
+                        scan_bindings(binding_rows, binding_index + 1u64, binding_end, definitions)
                     }
                 }
             }
@@ -178,10 +167,9 @@ machine scan_block_ops_and_count_defs(
     arguments: @[u32],
     operation_index: u64,
     operation_end: u64,
-    def_counts: @mutable [u32]
+    definitions: @mutable |registers|::Definitions
 ) -> bool8
     requires operation_index <= operation_end && operation_end <= operations.length
-    requires def_counts.length == TRACKED_VREG_LIMIT
     terminates by operation_end - operation_index
 {
     let outcome: bool8 = match operation_index < operation_end {
@@ -198,11 +186,11 @@ machine scan_block_ops_and_count_defs(
                 true -> {
                     match result_id != 0u64 {
                         true -> {
-                            def_counts[result_id] = def_counts[result_id] +| 1u32;
+                            |registers|::define(definitions, result_id);
                         },
                         false -> {}
                     };
-                    scan_block_ops_and_count_defs(operations, arguments, operation_index + 1u64, operation_end, def_counts)
+                    scan_block_ops_and_count_defs(operations, arguments, operation_index + 1u64, operation_end, definitions)
                 }
             }
         }
@@ -218,11 +206,10 @@ machine scan_function_and_count_defs(
     arguments: @[u32],
     block_index: u64,
     block_end: u64,
-    def_counts: @mutable [u32]
+    definitions: @mutable |registers|::Definitions
 ) -> bool8
     requires block_index <= block_end && block_end <=
     blocks.length && block_end <= terminators.length
-    requires def_counts.length == TRACKED_VREG_LIMIT
     terminates by block_end - block_index
 {
     let outcome: bool8 = match block_index < block_end {
@@ -234,22 +221,22 @@ machine scan_function_and_count_defs(
             match ops_start <= operations.length && ops_len <= operations.length - ops_start && term_value_id < TRACKED_VREG_LIMIT {
                 false -> false,
                 true -> {
-                    let ops_ok: bool8 = scan_block_ops_and_count_defs(operations, arguments, ops_start, ops_start + ops_len, def_counts);
+                    let ops_ok: bool8 = scan_block_ops_and_count_defs(operations, arguments, ops_start, ops_start + ops_len, definitions);
                     let ret_fields_ok: bool8 = match ops_ok {
                         false -> false,
                         true -> validate_argument_span(arguments, terminators[block_index].returned_fields)
                     };
                     let taken_ok: bool8 = match ret_fields_ok {
                         false -> false,
-                        true -> validate_edge_and_count_defs(bindings, terminators[block_index].scalar_edges.taken, def_counts)
+                        true -> validate_edge_and_count_defs(bindings, terminators[block_index].scalar_edges.taken, definitions)
                     };
                     let other_ok: bool8 = match taken_ok {
                         false -> false,
-                        true -> validate_edge_and_count_defs(bindings, terminators[block_index].scalar_edges.other, def_counts)
+                        true -> validate_edge_and_count_defs(bindings, terminators[block_index].scalar_edges.other, definitions)
                     };
                     match other_ok {
                         false -> false,
-                        true -> scan_function_and_count_defs(blocks, terminators, operations, bindings, arguments, block_index + 1u64, block_end, def_counts)
+                        true -> scan_function_and_count_defs(blocks, terminators, operations, bindings, arguments, block_index + 1u64, block_end, definitions)
                     }
                 }
             }
@@ -422,18 +409,15 @@ machine rewrite_operation_to_copy(
 machine record_copy_alias(
     result_value_id: u64,
     source_value_id: u64,
-    def_counts: @[u32],
+    repeated: @|registers|::RegisterSet,
     copy_source: @mutable [u32],
     const_kind: @mutable [u8],
     const_value: @mutable [u64]
 )
-    requires def_counts.length == TRACKED_VREG_LIMIT
-        && copy_source.length == TRACKED_VREG_LIMIT
-        && const_kind.length == TRACKED_VREG_LIMIT
-        && const_value.length == TRACKED_VREG_LIMIT
+    requires copy_source.length == TRACKED_VREG_LIMIT && const_kind.length == TRACKED_VREG_LIMIT && const_value.length == TRACKED_VREG_LIMIT
 {
     match result_value_id != 0u64 && result_value_id < TRACKED_VREG_LIMIT && source_value_id != 0u64 && source_value_id < TRACKED_VREG_LIMIT && result_value_id != source_value_id
-            && def_counts[result_value_id] <= 1u32 && def_counts[source_value_id] <= 1u32 {
+            && !|registers|::contains (repeated, result_value_id) && !|registers|::contains (repeated, source_value_id) {
         true -> {
             copy_source[result_value_id] = source_value_id as u32;
             match const_kind[source_value_id] != CONST_KIND_NONE {
@@ -450,15 +434,12 @@ machine record_copy_alias(
 
 machine fold_and_record_operation(
     operation: @mutable |abstract_ir|::AbstractOperationEntry,
-    def_counts: @[u32],
+    repeated: @|registers|::RegisterSet,
     copy_source: @mutable [u32],
     const_kind: @mutable [u8],
     const_value: @mutable [u64]
 ) -> u64
-    requires def_counts.length == TRACKED_VREG_LIMIT
-        && copy_source.length == TRACKED_VREG_LIMIT
-        && const_kind.length == TRACKED_VREG_LIMIT
-        && const_value.length == TRACKED_VREG_LIMIT
+    requires copy_source.length == TRACKED_VREG_LIMIT && const_kind.length == TRACKED_VREG_LIMIT && const_value.length == TRACKED_VREG_LIMIT
 {
     let result_id: u64 = operation.result_value_id;
     let outcome: u64 = match result_id == 0u64 || result_id >= TRACKED_VREG_LIMIT {
@@ -467,7 +448,7 @@ machine fold_and_record_operation(
             copy_source[result_id] = 0u32;
             const_kind[result_id] = CONST_KIND_NONE;
             const_value[result_id] = 0u64;
-            let ssa_unique_result: bool8 = def_counts[result_id] <= 1u32;
+            let ssa_unique_result: bool8 = !|registers|::contains (repeated, result_id);
             let operation_kind: u8 = operation.operation_kind;
             let left_id: u64 = operation.left_value_id;
             let right_id: u64 = operation.right_value_id;
@@ -500,7 +481,7 @@ machine fold_and_record_operation(
                 },
                 operation_kind == |abstract_ir|::ADMIT_OP_COPY_VALUE -> {
                     match !has_immediate {
-                        true -> record_copy_alias(result_id, left_id, def_counts, copy_source, const_kind, const_value),
+                        true -> record_copy_alias(result_id, left_id, repeated, copy_source, const_kind, const_value),
                         false -> {}
                     };
                     0u64
@@ -520,7 +501,7 @@ machine fold_and_record_operation(
                         },
                         same_operand -> {
                             rewrite_operation_to_copy(operation, left_id);
-                            record_copy_alias(result_id, left_id, def_counts, copy_source, const_kind, const_value);
+                            record_copy_alias(result_id, left_id, repeated, copy_source, const_kind, const_value);
                             1u64
                         },
                         _ -> 0u64
@@ -529,12 +510,12 @@ machine fold_and_record_operation(
                     match {
                         (immediate_zero || right_zero || same_operand) && left_id != 0u64 -> {
                             rewrite_operation_to_copy(operation, left_id);
-                            record_copy_alias(result_id, left_id, def_counts, copy_source, const_kind, const_value);
+                            record_copy_alias(result_id, left_id, repeated, copy_source, const_kind, const_value);
                             1u64
                         },
                         !has_immediate && left_zero && right_id != 0u64 -> {
                             rewrite_operation_to_copy(operation, right_id);
-                            record_copy_alias(result_id, right_id, def_counts, copy_source, const_kind, const_value);
+                            record_copy_alias(result_id, right_id, repeated, copy_source, const_kind, const_value);
                             1u64
                         },
                         _ -> 0u64
@@ -554,12 +535,12 @@ machine fold_and_record_operation(
                         },
                         (immediate_zero || right_zero) && left_id != 0u64 -> {
                             rewrite_operation_to_copy(operation, left_id);
-                            record_copy_alias(result_id, left_id, def_counts, copy_source, const_kind, const_value);
+                            record_copy_alias(result_id, left_id, repeated, copy_source, const_kind, const_value);
                             1u64
                         },
                         !has_immediate && left_zero && right_id != 0u64 -> {
                             rewrite_operation_to_copy(operation, right_id);
-                            record_copy_alias(result_id, right_id, def_counts, copy_source, const_kind, const_value);
+                            record_copy_alias(result_id, right_id, repeated, copy_source, const_kind, const_value);
                             1u64
                         },
                         _ -> 0u64
@@ -601,17 +582,14 @@ machine propagate_and_fold_block_ops(
     arguments: @mutable [u32],
     operation_index: u64,
     operation_end: u64,
-    def_counts: @[u32],
+    repeated: @|registers|::RegisterSet,
     copy_source: @mutable [u32],
     const_kind: @mutable [u8],
     const_value: @mutable [u64],
     rewrite_count: u64
 ) -> u64
     requires operation_index <= operation_end && operation_end <= operations.length
-    requires def_counts.length == TRACKED_VREG_LIMIT
-        && copy_source.length == TRACKED_VREG_LIMIT
-        && const_kind.length == TRACKED_VREG_LIMIT
-        && const_value.length == TRACKED_VREG_LIMIT
+    requires copy_source.length == TRACKED_VREG_LIMIT && const_kind.length == TRACKED_VREG_LIMIT && const_value.length == TRACKED_VREG_LIMIT
     terminates by operation_end - operation_index
 {
     let outcome: u64 = match operation_index < operation_end {
@@ -661,7 +639,7 @@ machine propagate_and_fold_block_ops(
                         false -> after_right
                     };
                     let arg_rewrites: u64 = rewrite_argument_span(arguments, operations[operation_index].arguments, @copy_source[..]);
-                    let fold_rewrites: u64 = fold_and_record_operation(@mutable operations[operation_index], def_counts, copy_source, const_kind, const_value);
+                    let fold_rewrites: u64 = fold_and_record_operation(@mutable operations[operation_index], repeated, copy_source, const_kind, const_value);
                     (after_third +| arg_rewrites) +| fold_rewrites
                 }
             };
@@ -670,7 +648,7 @@ machine propagate_and_fold_block_ops(
                 arguments,
                 operation_index + 1u64,
                 operation_end,
-                def_counts,
+                repeated,
                 copy_source,
                 const_kind,
                 const_value,
@@ -689,7 +667,7 @@ machine propagate_and_fold_function(
     arguments: @mutable [u32],
     block_index: u64,
     block_end: u64,
-    def_counts: @[u32],
+    repeated: @|registers|::RegisterSet,
     copy_source: @mutable [u32],
     const_kind: @mutable [u8],
     const_value: @mutable [u64],
@@ -697,10 +675,7 @@ machine propagate_and_fold_function(
 ) -> u64
     requires block_index <= block_end && block_end <=
     blocks.length && block_end <= terminators.length
-    requires def_counts.length == TRACKED_VREG_LIMIT
-        && copy_source.length == TRACKED_VREG_LIMIT
-        && const_kind.length == TRACKED_VREG_LIMIT
-        && const_value.length == TRACKED_VREG_LIMIT
+    requires copy_source.length == TRACKED_VREG_LIMIT && const_kind.length == TRACKED_VREG_LIMIT && const_value.length == TRACKED_VREG_LIMIT
     terminates by block_end - block_index
 {
     let outcome: u64 = match block_index < block_end {
@@ -711,13 +686,12 @@ machine propagate_and_fold_function(
             let next_count: u64 = match ops_start <= operations.length && ops_len <= operations.length - ops_start {
                 false -> rewrite_count,
                 true -> {
-                    clear_block_tables(copy_source, const_kind, const_value, 0u64);
                     let after_ops: u64 = propagate_and_fold_block_ops(
                         operations,
                         arguments,
                         ops_start,
                         ops_start + ops_len,
-                        def_counts,
+                        repeated,
                         copy_source,
                         const_kind,
                         const_value,
@@ -735,6 +709,7 @@ machine propagate_and_fold_function(
                     let ret_field_rewrites: u64 = rewrite_argument_span(arguments, terminators[block_index].returned_fields, @copy_source[..]);
                     let taken_rewrites: u64 = rewrite_edge_arguments(bindings, terminators[block_index].scalar_edges.taken, @copy_source[..]);
                     let other_rewrites: u64 = rewrite_edge_arguments(bindings, terminators[block_index].scalar_edges.other, @copy_source[..]);
+                    forget_block_results(@operations[..], ops_start, ops_start + ops_len, copy_source, const_kind);
                     ((after_term +| ret_field_rewrites) +| taken_rewrites) +| other_rewrites
                 }
             };
@@ -746,7 +721,7 @@ machine propagate_and_fold_function(
                 arguments,
                 block_index + 1u64,
                 block_end,
-                def_counts,
+                repeated,
                 copy_source,
                 const_kind,
                 const_value,
@@ -758,14 +733,12 @@ machine propagate_and_fold_function(
 }
 
 machine note_use_u64(
-    use_counts: @mutable [u32],
+    used: @mutable |registers|::RegisterSet,
     value_id: u64
-)
-    requires use_counts.length == TRACKED_VREG_LIMIT
-{
+) {
     match value_id != 0u64 && value_id < TRACKED_VREG_LIMIT {
         true -> {
-            use_counts[value_id] = use_counts[value_id] +| 1u32;
+            |registers|::include(used, value_id);
         },
         false -> {}
     };
@@ -774,14 +747,12 @@ machine note_use_u64(
 machine count_argument_span_uses(
     arguments: @[u32],
     span: |abstract_ir|::CallArgumentSpan,
-    use_counts: @mutable [u32]
-)
-    requires use_counts.length == TRACKED_VREG_LIMIT
-{
+    used: @mutable |registers|::RegisterSet
+) {
     let span_start: u64 = span.start as u64;
     let span_count: u64 = span.count as u64;
     match span_start <= arguments.length && span_count <= arguments.length - span_start {
-        true -> count_entries(arguments, span_start, span_start + span_count, use_counts),
+        true -> count_entries(arguments, span_start, span_start + span_count, used),
         false -> {}
     };
 
@@ -789,16 +760,15 @@ machine count_argument_span_uses(
         argument_values: @[u32],
         argument_index: u64,
         argument_end: u64,
-        counts: @mutable [u32]
+        used: @mutable |registers|::RegisterSet
     )
         requires argument_index <= argument_end && argument_end <= argument_values.length
-        requires counts.length == TRACKED_VREG_LIMIT
         terminates by argument_end - argument_index
     {
         match argument_index < argument_end {
             true -> {
-                note_use_u64(counts, argument_values[argument_index] as u64);
-                count_entries(argument_values, argument_index + 1u64, argument_end, counts)
+                note_use_u64(used, argument_values[argument_index] as u64);
+                count_entries(argument_values, argument_index + 1u64, argument_end, used)
             },
             false -> {}
         };
@@ -808,14 +778,12 @@ machine count_argument_span_uses(
 machine count_edge_uses(
     bindings: @[|abstract_ir|::ScalarBinding],
     edge: |abstract_ir|::ScalarEdge,
-    use_counts: @mutable [u32]
-)
-    requires use_counts.length == TRACKED_VREG_LIMIT
-{
+    used: @mutable |registers|::RegisterSet
+) {
     let edge_start: u64 = edge.start as u64;
     let edge_count: u64 = edge.count as u64;
     match edge_start <= bindings.length && edge_count <= bindings.length - edge_start {
-        true -> count_bindings(bindings, edge_start, edge_start + edge_count, use_counts),
+        true -> count_bindings(bindings, edge_start, edge_start + edge_count, used),
         false -> {}
     };
 
@@ -823,16 +791,15 @@ machine count_edge_uses(
         binding_rows: @[|abstract_ir|::ScalarBinding],
         binding_index: u64,
         binding_end: u64,
-        counts: @mutable [u32]
+        used: @mutable |registers|::RegisterSet
     )
         requires binding_index <= binding_end && binding_end <= binding_rows.length
-        requires counts.length == TRACKED_VREG_LIMIT
         terminates by binding_end - binding_index
     {
         match binding_index < binding_end {
             true -> {
-                note_use_u64(counts, binding_rows[binding_index].argument as u64);
-                count_bindings(binding_rows, binding_index + 1u64, binding_end, counts)
+                note_use_u64(used, binding_rows[binding_index].argument as u64);
+                count_bindings(binding_rows, binding_index + 1u64, binding_end, used)
             },
             false -> {}
         };
@@ -844,19 +811,18 @@ machine count_block_op_uses(
     arguments: @[u32],
     operation_index: u64,
     operation_end: u64,
-    use_counts: @mutable [u32]
+    used: @mutable |registers|::RegisterSet
 )
     requires operation_index <= operation_end && operation_end <= operations.length
-    requires use_counts.length == TRACKED_VREG_LIMIT
     terminates by operation_end - operation_index
 {
     match operation_index < operation_end {
         true -> {
-            note_use_u64(use_counts, operations[operation_index].left_value_id);
-            note_use_u64(use_counts, operations[operation_index].right_value_id);
-            note_use_u64(use_counts, operations[operation_index].third_value_id);
-            count_argument_span_uses(arguments, operations[operation_index].arguments, use_counts);
-            count_block_op_uses(operations, arguments, operation_index + 1u64, operation_end, use_counts)
+            note_use_u64(used, operations[operation_index].left_value_id);
+            note_use_u64(used, operations[operation_index].right_value_id);
+            note_use_u64(used, operations[operation_index].third_value_id);
+            count_argument_span_uses(arguments, operations[operation_index].arguments, used);
+            count_block_op_uses(operations, arguments, operation_index + 1u64, operation_end, used)
         },
         false -> {}
     };
@@ -870,11 +836,10 @@ machine count_function_uses(
     arguments: @[u32],
     block_index: u64,
     block_end: u64,
-    use_counts: @mutable [u32]
+    used: @mutable |registers|::RegisterSet
 )
     requires block_index <= block_end && block_end <=
     blocks.length && block_end <= terminators.length
-    requires use_counts.length == TRACKED_VREG_LIMIT
     terminates by block_end - block_index
 {
     match block_index < block_end {
@@ -882,14 +847,14 @@ machine count_function_uses(
             let ops_start: u64 = blocks[block_index].operations_start as u64;
             let ops_len: u64 = blocks[block_index].operations_len as u64;
             match ops_start <= operations.length && ops_len <= operations.length - ops_start {
-                true -> count_block_op_uses(operations, arguments, ops_start, ops_start + ops_len, use_counts),
+                true -> count_block_op_uses(operations, arguments, ops_start, ops_start + ops_len, used),
                 false -> {}
             };
-            note_use_u64(use_counts, terminators[block_index].value_id as u64);
-            count_argument_span_uses(arguments, terminators[block_index].returned_fields, use_counts);
-            count_edge_uses(bindings, terminators[block_index].scalar_edges.taken, use_counts);
-            count_edge_uses(bindings, terminators[block_index].scalar_edges.other, use_counts);
-            count_function_uses(blocks, terminators, operations, bindings, arguments, block_index + 1u64, block_end, use_counts)
+            note_use_u64(used, terminators[block_index].value_id as u64);
+            count_argument_span_uses(arguments, terminators[block_index].returned_fields, used);
+            count_edge_uses(bindings, terminators[block_index].scalar_edges.taken, used);
+            count_edge_uses(bindings, terminators[block_index].scalar_edges.other, used);
+            count_function_uses(blocks, terminators, operations, bindings, arguments, block_index + 1u64, block_end, used)
         },
         false -> {}
     };
@@ -897,12 +862,10 @@ machine count_function_uses(
 
 machine is_dead_pure_operation(
     operation: @|abstract_ir|::AbstractOperationEntry,
-    use_counts: @[u32]
-) -> bool8
-    requires use_counts.length == TRACKED_VREG_LIMIT
-{
+    used: @|registers|::RegisterSet
+) -> bool8 {
     let result_id: u64 = operation.result_value_id;
-    operation.obligation == 0u64 && result_id != 0u64 && result_id < TRACKED_VREG_LIMIT && use_counts[result_id] == 0u32 && is_strictly_pure_operation(operation.operation_kind)
+    operation.obligation == 0u64 && result_id != 0u64 && result_id < TRACKED_VREG_LIMIT && !|registers|::contains (used, result_id) && is_strictly_pure_operation(operation.operation_kind)
 }
 
 machine compact_block_dead_pure_ops(
@@ -911,11 +874,10 @@ machine compact_block_dead_pure_ops(
     ops_len: u64,
     read_offset: u64,
     write_offset: u64,
-    use_counts: @[u32]
+    used: @|registers|::RegisterSet
 ) -> u64
     requires ops_start <= operations.length && ops_len <= operations.length - ops_start
     requires write_offset <= read_offset && read_offset <= ops_len
-    requires use_counts.length == TRACKED_VREG_LIMIT
     ensures result <= ops_len
     terminates by ops_len - read_offset
 {
@@ -924,8 +886,8 @@ machine compact_block_dead_pure_ops(
         true -> {
             let read_index: u64 = ops_start + read_offset;
             let write_index: u64 = ops_start + write_offset;
-            match is_dead_pure_operation(@operations[read_index], use_counts) {
-                true -> compact_block_dead_pure_ops(operations, ops_start, ops_len, read_offset + 1u64, write_offset, use_counts),
+            match is_dead_pure_operation(@operations[read_index], used) {
+                true -> compact_block_dead_pure_ops(operations, ops_start, ops_len, read_offset + 1u64, write_offset, used),
                 false -> {
                     match write_offset != read_offset {
                         true -> {
@@ -933,7 +895,7 @@ machine compact_block_dead_pure_ops(
                         },
                         false -> {}
                     };
-                    compact_block_dead_pure_ops(operations, ops_start, ops_len, read_offset + 1u64, write_offset + 1u64, use_counts)
+                    compact_block_dead_pure_ops(operations, ops_start, ops_len, read_offset + 1u64, write_offset + 1u64, used)
                 }
             }
         }
@@ -946,12 +908,11 @@ machine compact_function_blocks_once(
     operations: @mutable [|abstract_ir|::AbstractOperationEntry],
     block_index: u64,
     block_end: u64,
-    use_counts: @[u32],
+    used: @|registers|::RegisterSet,
     removed_count: u64
 ) -> u64
     requires block_index <= block_end && block_end <=
     blocks.length
-    requires use_counts.length == TRACKED_VREG_LIMIT
     terminates by block_end - block_index
 {
     let outcome: u64 = match block_index < block_end {
@@ -962,7 +923,7 @@ machine compact_function_blocks_once(
             let next_removed: u64 = match ops_start <= operations.length && ops_len <= operations.length - ops_start {
                 false -> removed_count,
                 true -> {
-                    let surviving_len: u64 = compact_block_dead_pure_ops(operations, ops_start, ops_len, 0u64, 0u64, use_counts);
+                    let surviving_len: u64 = compact_block_dead_pure_ops(operations, ops_start, ops_len, 0u64, 0u64, used);
                     match surviving_len < ops_len {
                         true -> {
                             blocks[block_index].operations_len = surviving_len as u32;
@@ -973,7 +934,7 @@ machine compact_function_blocks_once(
                     }
                 }
             };
-            compact_function_blocks_once(blocks, operations, block_index + 1u64, block_end, use_counts, next_removed)
+            compact_function_blocks_once(blocks, operations, block_index + 1u64, block_end, used, next_removed)
         }
     };
     outcome
@@ -987,21 +948,19 @@ machine compact_dead_pure_ops_function(
     arguments: @[u32],
     block_start: u64,
     block_end: u64,
-    use_counts: @mutable [u32],
     remaining_rounds: u64,
     removed_total: u64
 ) -> u64
     requires block_start <= block_end && block_end <=
     blocks.length && block_end <= terminators.length
-    requires use_counts.length == TRACKED_VREG_LIMIT
     terminates by remaining_rounds
 {
     let outcome: u64 = match remaining_rounds == 0u64 {
         true -> removed_total,
         false -> {
-            clear_u32_table(use_counts, 0u64);
-            count_function_uses(@blocks[..], terminators, @operations[..], bindings, arguments, block_start, block_end, use_counts);
-            let removed_in_round: u64 = compact_function_blocks_once(blocks, operations, block_start, block_end, @use_counts[..], 0u64);
+            mutable used: |registers|::RegisterSet = |registers|::RegisterSet { .. };
+            count_function_uses(@blocks[..], terminators, @operations[..], bindings, arguments, block_start, block_end, @mutable used);
+            let removed_in_round: u64 = compact_function_blocks_once(blocks, operations, block_start, block_end, @used, 0u64);
             match removed_in_round == 0u64 {
                 true -> removed_total,
                 false ->
@@ -1013,7 +972,6 @@ machine compact_dead_pure_ops_function(
                         arguments,
                         block_start,
                         block_end,
-                        use_counts,
                         remaining_rounds - 1u64,
                         removed_total +| removed_in_round
                     )
@@ -1039,7 +997,7 @@ machine cleanup_single_function(
         true -> 0u64,
         false -> {
             let block_end: u64 = blocks_start + blocks_len;
-            clear_u32_table(@mutable scratch.def_counts[..], 0u64);
+            mutable definitions: |registers|::Definitions = |registers|::Definitions { .. };
             let eligible: bool8 = scan_function_and_count_defs(
                 @blocks[..],
                 @terminators[..],
@@ -1048,7 +1006,7 @@ machine cleanup_single_function(
                 @arguments[..],
                 blocks_start,
                 block_end,
-                @mutable scratch.def_counts[..]
+                @mutable definitions
             );
             match eligible {
                 false -> 0u64,
@@ -1061,7 +1019,7 @@ machine cleanup_single_function(
                         arguments,
                         blocks_start,
                         block_end,
-                        @scratch.def_counts[..],
+                        @definitions.repeated,
                         @mutable scratch.copy_source[..],
                         @mutable scratch.const_kind[..],
                         @mutable scratch.const_value[..],
@@ -1075,7 +1033,6 @@ machine cleanup_single_function(
                         @arguments[..],
                         blocks_start,
                         block_end,
-                        @mutable scratch.use_counts[..],
                         COMPACT_ROUND_LIMIT,
                         0u64
                     );
