@@ -2,11 +2,12 @@
 //! tables. The enclosing machine supplies the block count. Packing,
 //! module headers and semantic admission stay with the module codec.
 use super::{
-    AssemblyExit, CodecError, Field, Id, List, Optional, Reader, StructuralParameter, Tables,
-    TerminatorField, ValueDeclarationField, Writer, decode_proof_formals, encode_proof_formals,
+    AssemblyExit, CodecError, Field, List, Optional, Reader, StructuralParameter, Tables,
+    ValueDeclarationField, Writer, decode_proof_formals, encode_proof_formals,
     read_operation_fields, write_operation_fields,
 };
 use crate::columns::{BLOCKS, OPERATIONS};
+use crate::packed::{get, put};
 use terminal_psi::machines::body_slab::{
     BlockFields, MachineBodySpan, WaveBodyBuilder, WaveBodySlab,
 };
@@ -22,29 +23,144 @@ fn write_list<Row, Element: Field<Row>>(
     Ok(())
 }
 
+fn block_fields(block: &terminal_psi::Block) -> BlockFields<'_> {
+    BlockFields {
+        id: block.id,
+        parameters: &block.parameters,
+        erased_scalar_formals: &block.erased_scalar_formals,
+        erased_proof_formals: &block.erased_proof_formals,
+        structural_parameters: &block.structural_parameters,
+        assembly_exit: block.assembly_exit.as_ref(),
+    }
+}
+
+// Keep the explicit interleaved BlockRow for proof digests. Only the
+// published BLOCKS column uses this prefix; both body owners write it here.
+fn write_header(
+    writer: &mut Writer,
+    fields: &BlockFields<'_>,
+    count: usize,
+    terminator: &terminal_psi::Terminator,
+) -> Result<(), CodecError> {
+    let count = u32::try_from(count).map_err(|_| CodecError::NonCanonicalEncoding)?;
+    let lists = u64::from(!fields.parameters.is_empty())
+        | (u64::from(!fields.erased_scalar_formals.is_empty()) << 1)
+        | (u64::from(!fields.erased_proof_formals.is_empty()) << 2)
+        | (u64::from(!fields.structural_parameters.is_empty()) << 3);
+    put(writer, fields.id.get());
+    put(writer, (u64::from(count) << 4) | lists);
+    if !fields.parameters.is_empty() {
+        write_list::<_, ValueDeclarationField>(writer, fields.parameters)?;
+    }
+    if !fields.erased_scalar_formals.is_empty() {
+        write_list::<_, ValueDeclarationField>(writer, fields.erased_scalar_formals)?;
+    }
+    if !fields.erased_proof_formals.is_empty() {
+        encode_proof_formals(writer, fields.erased_proof_formals)?;
+    }
+    if !fields.structural_parameters.is_empty() {
+        write_list::<_, StructuralParameter>(writer, fields.structural_parameters)?;
+    }
+    super::branch_columns::write(writer, terminator)?;
+    Optional::<AssemblyExit>::write(writer, &fields.assembly_exit.cloned())
+}
+
+pub(crate) fn write_block_row(
+    tables: &mut Tables<Writer>,
+    block: &terminal_psi::Block,
+    projections: &mut crate::structural_result_wire::ProjectionWindow,
+) -> Result<(), CodecError> {
+    let fields = block_fields(block);
+    write_header(
+        &mut tables[BLOCKS],
+        &fields,
+        block.operations.len(),
+        &block.terminator,
+    )?;
+    for operation in &block.operations {
+        super::write_operation_row(tables, operation, projections)?;
+    }
+    Ok(())
+}
+
+fn read_header(reader: &mut Reader<'_>) -> Result<(terminal_psi::Block, usize), CodecError> {
+    let id =
+        semantic_vocabulary::BlockId::new(get(reader)?).ok_or(CodecError::ZeroIdentity("block"))?;
+    let header = get(reader)?;
+    let count = u32::try_from(header >> 4).map_err(|_| CodecError::NonCanonicalEncoding)?;
+    let parameters = read_present(reader, header & 1 != 0, List::<ValueDeclarationField>::read)?;
+    let erased_scalar_formals =
+        read_present(reader, header & 2 != 0, List::<ValueDeclarationField>::read)?;
+    let erased_proof_formals = read_present(reader, header & 4 != 0, decode_proof_formals)?;
+    let structural_parameters =
+        read_present(reader, header & 8 != 0, List::<StructuralParameter>::read)?;
+    let terminator = super::branch_columns::read(reader)?;
+    let assembly_exit = Optional::<AssemblyExit>::read(reader)?;
+    Ok((
+        terminal_psi::Block {
+            id,
+            parameters: parameters.into(),
+            erased_scalar_formals: erased_scalar_formals.into(),
+            erased_proof_formals: erased_proof_formals.into(),
+            structural_parameters: structural_parameters.into(),
+            operations: Default::default(),
+            terminator,
+            assembly_exit,
+        },
+        count as usize,
+    ))
+}
+
+fn read_present<Row>(
+    reader: &mut Reader<'_>,
+    present: bool,
+    read: impl FnOnce(&mut Reader<'_>) -> Result<Vec<Row>, CodecError>,
+) -> Result<Vec<Row>, CodecError> {
+    if !present {
+        return Ok(Vec::new());
+    }
+    let rows = read(reader)?;
+    if rows.is_empty() {
+        return Err(CodecError::NonCanonicalEncoding);
+    }
+    Ok(rows)
+}
+
+pub(crate) fn read_block_row(
+    tables: &mut Tables<Reader<'_>>,
+    projections: &mut crate::structural_result_wire::ProjectionWindow,
+) -> Result<terminal_psi::Block, CodecError> {
+    let (mut block, count) = read_header(&mut tables[BLOCKS])?;
+    block.operations = crate::columns::rows(tables, OPERATIONS, count, |tables| {
+        super::read_operation_row(tables, projections)
+    })?
+    .into();
+    Ok(block)
+}
+
 /// Append one machine's rows to the block and operation tables.
 pub(crate) fn write_body_rows(
     tables: &mut Tables<Writer>,
     slab: &WaveBodySlab,
     span: MachineBodySpan,
 ) -> Result<(), CodecError> {
+    let mut projections = Default::default();
     for (position, row) in slab.blocks(span).iter().enumerate() {
         let fields = slab.block_fields(span, position);
         let writer = &mut tables[BLOCKS];
-        Id::write(writer, &fields.id)?;
-        write_list::<_, ValueDeclarationField>(writer, fields.parameters)?;
-        write_list::<_, ValueDeclarationField>(writer, fields.erased_scalar_formals)?;
-        encode_proof_formals(writer, fields.erased_proof_formals)?;
-        write_list::<_, StructuralParameter>(writer, fields.structural_parameters)?;
         let operations = slab.block_ops(row);
-        writer.len("operations", operations.len())?;
-        TerminatorField::write(writer, &slab.terminator(row).decode_terminator(slab))?;
-        Optional::<AssemblyExit>::write(writer, &fields.assembly_exit.cloned())?;
+        write_header(
+            writer,
+            &fields,
+            operations.len(),
+            &slab.terminator(row).decode_terminator(slab),
+        )?;
         for operation in operations {
             write_operation_fields(
                 &mut tables[OPERATIONS],
                 operation.header(slab),
                 &operation.decode_kind(slab),
+                &mut projections,
             )?;
         }
     }
@@ -58,36 +174,20 @@ pub(crate) fn read_body_rows(
     builder: &mut WaveBodyBuilder,
 ) -> Result<MachineBodySpan, CodecError> {
     builder.begin_machine();
+    let mut projections = Default::default();
     for _ in 0..count {
         let reader = &mut tables[BLOCKS];
-        let id = Id::read(reader)?;
-        let parameters: Vec<_> = List::<ValueDeclarationField>::read(reader)?;
-        let erased_scalar_formals: Vec<_> = List::<ValueDeclarationField>::read(reader)?;
-        let erased_proof_formals = decode_proof_formals(reader)?;
-        let structural_parameters: Vec<_> = List::<StructuralParameter>::read(reader)?;
-        let length = reader.count()? as usize;
-        let terminator = TerminatorField::read(reader)?;
-        let assembly_exit: Option<_> = Optional::<AssemblyExit>::read(reader)?;
+        let (block, length) = read_header(reader)?;
         let operations = &mut tables[OPERATIONS];
         if length > operations.remaining() {
             return Err(CodecError::UnexpectedEnd);
         }
         for _ in 0..length {
-            let (header, kind) = read_operation_fields(operations)?;
+            let (header, kind) = read_operation_fields(operations, &mut projections)?;
             builder.push_operation(header, &kind);
         }
-        let term = builder.terminator_row(&terminator);
-        builder.finish_block(
-            BlockFields {
-                id,
-                parameters: &parameters,
-                erased_scalar_formals: &erased_scalar_formals,
-                erased_proof_formals: &erased_proof_formals,
-                structural_parameters: &structural_parameters,
-                assembly_exit: assembly_exit.as_ref(),
-            },
-            term,
-        );
+        let term = builder.terminator_row(&block.terminator);
+        builder.finish_block(block_fields(&block), term);
     }
     Ok(builder.finish_machine())
 }
@@ -196,23 +296,26 @@ fn check_body_columns(
 ) -> (Vec<u8>, Vec<u8>) {
     use crate::EncodedPsiTables;
     let mut reference: Tables<Writer> = Default::default();
+    let mut projections = Default::default();
     for block in blocks {
-        super::write_block_row(&mut reference, block).unwrap();
+        super::write_block_row(&mut reference, block, &mut projections).unwrap();
     }
     let (headers, operations) = EncodedPsiTables::encode_body_slab(slab, span).unwrap();
     assert_eq!(headers, reference[BLOCKS].as_bytes());
     assert_eq!(operations, reference[OPERATIONS].as_bytes());
     let mut check: Tables<Reader<'_>> = std::array::from_fn(|_| Reader::new(&[]));
     check[OPERATIONS] = Reader::new(&operations);
+    let mut projections = Default::default();
     for operation in blocks.iter().flat_map(|block| block.operations.iter()) {
-        let decoded = super::read_operation_row(&mut check)
+        let decoded = super::read_operation_row(&mut check, &mut projections)
             .unwrap_or_else(|error| panic!("{operation:?}: {error:?}"));
         assert_eq!(decoded, *operation);
     }
     check[BLOCKS] = Reader::new(&headers);
     check[OPERATIONS] = Reader::new(&operations);
+    let mut projections = Default::default();
     for block in blocks {
-        let decoded = super::read_block_row(&mut check)
+        let decoded = super::read_block_row(&mut check, &mut projections)
             .unwrap_or_else(|error| panic!("{:?}: {error:?}", block.terminator));
         assert_eq!(decoded, *block);
     }
@@ -238,10 +341,44 @@ fn publication_requires_closed_widths_even_when_the_slab_can_hold_binders() {
     let slab = builder.finish();
     assert_eq!(slab.materialize_blocks(span), blocks);
     let mut reference: Tables<Writer> = Default::default();
-    let expected = super::write_block_row(&mut reference, &blocks[0]).unwrap_err();
+    let expected =
+        super::write_block_row(&mut reference, &blocks[0], &mut Default::default()).unwrap_err();
     assert!(matches!(expected, CodecError::IntegerWidthClosure(_)));
     assert_eq!(
         crate::EncodedPsiTables::encode_body_slab(&slab, span).unwrap_err(),
         expected
     );
+}
+
+#[test]
+fn canonical_block_header() {
+    use semantic_vocabulary::{BlockId, EdgeId};
+    use terminal_psi::{Block, Terminator};
+    let block = Block::plain(
+        BlockId::new(1).unwrap(),
+        Vec::new(),
+        Terminator::ReturnUnit {
+            edge: EdgeId::new(1).unwrap(),
+            cleanup_actions: Default::default(),
+        },
+    );
+    let mut writer = Writer::default();
+    write_header(&mut writer, &block_fields(&block), 2, &block.terminator).unwrap();
+    let bytes = writer.as_bytes();
+    assert_eq!(bytes, &[1, 32, 13, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    let (decoded, count) = read_header(&mut Reader::new(bytes)).unwrap();
+    assert_eq!(count, 2);
+    assert_eq!(decoded, block);
+    for bit in [1, 2, 4, 8] {
+        let empty = [&[1, 32 | bit, 0, 0, 0, 0][..], &bytes[2..]].concat();
+        assert!(matches!(
+            read_header(&mut Reader::new(&empty)),
+            Err(CodecError::NonCanonicalEncoding)
+        ));
+    }
+    let overflow = [&[1, 128, 128, 128, 128, 128, 2][..], &bytes[2..]].concat();
+    assert!(matches!(
+        read_header(&mut Reader::new(&overflow)),
+        Err(CodecError::NonCanonicalEncoding)
+    ));
 }

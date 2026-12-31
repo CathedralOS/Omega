@@ -331,7 +331,7 @@ wire_enum! {
 }
 crate::columns::split_record! {
     Machine: TerminalMachine, MACHINES, BLOCKS,
-    write_machine_row, read_machine_row, crate::block_wire::write_block_row, crate::block_wire::read_block_row,
+    write_machine_columns, read_machine_columns, crate::block_wire::write_block_row, crate::block_wire::read_block_row,
     {
         id: Id,
         assembly_target_requirement: AssemblyTarget,
@@ -436,6 +436,19 @@ pub(crate) fn read_machine_row_into_slab(
         },
         span,
     ))
+}
+
+pub(crate) fn write_machine_row(
+    tables: &mut crate::columns::Tables<Writer>,
+    machine: &TerminalMachine,
+) -> Result<(), CodecError> {
+    write_machine_columns(tables, machine, &mut Default::default())
+}
+
+pub(crate) fn read_machine_row(
+    tables: &mut crate::columns::Tables<Reader<'_>>,
+) -> Result<TerminalMachine, CodecError> {
+    read_machine_columns(tables, &mut Default::default())
 }
 
 wire_record! {

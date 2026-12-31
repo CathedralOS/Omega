@@ -272,5 +272,164 @@ pub(crate) fn decode_operation_result(
     })
 }
 
+// Only the operations column uses this spelling. The record codec above
+// remains the definition of interleaved machine bytes for proof digests.
+const QUALIFIED: u8 = 1 << 2;
+const PROJECTED: u8 = 1 << 3;
+const ADDITIONAL: u8 = 1 << 4;
+const ESTABLISHMENTS: u8 = 1 << 5;
+const CLAIMS: u8 = 1 << 6;
+const REUSE: u8 = 1 << 7;
+
+type Projections = terminal_psi::ThinList<terminal_psi::StructuralPathQualification>;
+
+/// One shared immutable list per machine, not a lookup per field. Even
+/// consumers materializing every list expand each inline list at most 16x.
+#[derive(Default)]
+pub(crate) struct ProjectionWindow {
+    current: Projections,
+    remaining: u8,
+}
+
+impl ProjectionWindow {
+    fn matches(&self, list: &Projections) -> bool {
+        self.remaining != 0 && self.current == *list
+    }
+
+    fn remember(&mut self, list: &Projections) {
+        self.current.clone_from(list);
+        self.remaining = 15;
+    }
+
+    fn reuse(&mut self) -> Result<&Projections, CodecError> {
+        self.remaining = self
+            .remaining
+            .checked_sub(1)
+            .ok_or(CodecError::NonCanonicalEncoding)?;
+        Ok(&self.current)
+    }
+
+    pub(crate) fn write(
+        &mut self,
+        writer: &mut Writer,
+        result: &StructuralOperationResult,
+    ) -> Result<(), CodecError> {
+        use crate::packed::put;
+        put(writer, result.place.get());
+        put(writer, result.structural_type.get());
+        let mut flags = match result.multiplicity {
+            terminal_psi::StructuralMultiplicity::Unrestricted => 1,
+            terminal_psi::StructuralMultiplicity::Affine => 2,
+            terminal_psi::StructuralMultiplicity::Linear => 3,
+        };
+        if !result.qualifications.is_empty() {
+            flags |= QUALIFIED;
+        }
+        if !result.projected_qualifications.is_empty() {
+            flags |= PROJECTED;
+            if self.matches(&result.projected_qualifications) {
+                flags |= REUSE;
+            }
+        }
+        if !result.additional_input_qualifications.is_empty() {
+            flags |= ADDITIONAL;
+        }
+        if !result.qualification_establishments.is_empty() {
+            flags |= ESTABLISHMENTS;
+        }
+        if !result.claims.is_empty() {
+            flags |= CLAIMS;
+        }
+        writer.u8(flags);
+        if flags & QUALIFIED != 0 {
+            Ids::write(writer, &result.qualifications)?;
+        }
+        if flags & REUSE != 0 {
+            self.reuse()?;
+        } else if flags & PROJECTED != 0 {
+            List::<PathQualification, 12>::write(writer, &result.projected_qualifications)?;
+            self.remember(&result.projected_qualifications);
+        }
+        if flags & ADDITIONAL != 0 {
+            List::<PathQualification, 12>::write(writer, &result.additional_input_qualifications)?;
+        }
+        if flags & ESTABLISHMENTS != 0 {
+            List::<Establishment, 12>::write(writer, &result.qualification_establishments)?;
+        }
+        if flags & CLAIMS != 0 {
+            List::<ClaimBinding, 12>::write(writer, &result.claims)?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn read(
+        &mut self,
+        reader: &mut Reader<'_>,
+    ) -> Result<StructuralOperationResult, CodecError> {
+        use crate::packed::get;
+        use semantic_vocabulary::{PlaceId, StructuralTypeId};
+        use terminal_psi::StructuralMultiplicity;
+        let place = PlaceId::new(get(reader)?).ok_or(CodecError::ZeroIdentity("place"))?;
+        let structural_type = StructuralTypeId::new(get(reader)?)
+            .ok_or(CodecError::ZeroIdentity("structural type"))?;
+        let flags = reader.u8()?;
+        let multiplicity = match flags & 3 {
+            1 => StructuralMultiplicity::Unrestricted,
+            2 => StructuralMultiplicity::Affine,
+            3 => StructuralMultiplicity::Linear,
+            _ => return Err(CodecError::NonCanonicalEncoding),
+        };
+        let qualifications = present::<Ids, _>(reader, flags & QUALIFIED != 0)?;
+        let projected_qualifications = if flags & REUSE != 0 {
+            if flags & PROJECTED == 0 {
+                return Err(CodecError::NonCanonicalEncoding);
+            }
+            self.reuse()?.clone()
+        } else {
+            let list = present::<List<PathQualification, 12>, _>(reader, flags & PROJECTED != 0)?;
+            if !list.is_empty() {
+                if self.matches(&list) {
+                    return Err(CodecError::NonCanonicalEncoding);
+                }
+                self.remember(&list);
+            }
+            list
+        };
+        Ok(StructuralOperationResult {
+            place,
+            structural_type,
+            multiplicity,
+            qualifications,
+            projected_qualifications,
+            additional_input_qualifications: present::<List<PathQualification, 12>, _>(
+                reader,
+                flags & ADDITIONAL != 0,
+            )?,
+            qualification_establishments: present::<List<Establishment, 12>, _>(
+                reader,
+                flags & ESTABLISHMENTS != 0,
+            )?,
+            claims: present::<List<ClaimBinding, 12>, _>(reader, flags & CLAIMS != 0)?,
+        })
+    }
+}
+
+fn present<Codec, Row>(
+    reader: &mut Reader<'_>,
+    has_list: bool,
+) -> Result<terminal_psi::ThinList<Row>, CodecError>
+where
+    Codec: Field<terminal_psi::ThinList<Row>>,
+{
+    if !has_list {
+        return Ok(terminal_psi::ThinList::new());
+    }
+    let list = Codec::read(reader)?;
+    if list.is_empty() {
+        return Err(CodecError::NonCanonicalEncoding);
+    }
+    Ok(list)
+}
+
 #[cfg(test)]
 pub(crate) use psi_declaration_encoding::results::decode_multiplicity;

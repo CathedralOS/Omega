@@ -1,0 +1,268 @@
+// The digest owns inline lists. The operations column stores only nonempty
+// lists and may reuse the previous projected list in this machine. Keep
+// source spans instead of allocating or materializing any qualification.
+use {psi_declaration_encoding}/wire.omg as fields;
+use {psi_declaration_encoding}/error.omg as err;
+use {psi_packed_tables}/varint.omg;
+use {wire}/record_views.omg as views;
+use codecs/sections/structure/machine_body/body_fields.omg as body;
+use codecs/sections/structure/machine_body/leaf_primitives.omg as leaf;
+use codecs/values/semantic_prefix.omg as prefix;
+use verification/operation_evidence.omg as evidence;
+
+const ORDINARY: u8 = 4;
+const PROJECTED: u8 = 8;
+const ADDITIONAL: u8 = 16;
+const ESTABLISHMENTS: u8 = 32;
+const CLAIMS: u8 = 64;
+const REUSED: u8 = 128;
+
+public data Span [copy] {
+    start: u64;
+    end: u64;
+}
+
+public data Previous [copy] {
+    span: Span;
+    remaining: u8;
+}
+
+public data Result [copy] {
+    place: u64;
+    structural_type: u64;
+    flags: u8;
+    ordinary: Span;
+    projected: Span;
+    additional: Span;
+    establishments: Span;
+    claims: Span;
+}
+
+machine same_list(
+    input: @[u8],
+    left: Span,
+    right: Span
+) -> bool8 {
+    left.start < left.end && left.end <= input.length && right.start < right.end && right.end <= input.length && |views|::view_bytes_equal(
+        input,
+        |views|::FieldSpan { offset: left.start, length: left.end - left.start },
+        @input[right.start..right.end]
+    )
+}
+
+machine read_list(
+    reader: @mutable |fields|::WireReader,
+    input: @[u8],
+    column: bool8,
+    bit: u8,
+    flags: u8,
+    span: @mutable Span
+) -> bool8 {
+    mutable sites: |evidence|::SiteMatches;
+    mutable empty: [|prefix|::IdentitySlot; 1];
+    let start: u64 = reader.offset;
+    let accepted: bool8 = match column && (flags & bit) == 0u8 {
+        true -> true,
+        false -> {
+            let status: u8 = match {
+                bit == ORDINARY -> |leaf|::skip_counted_ids(reader, input),
+                bit == PROJECTED -> |leaf|::skip_path_qualifications(reader, input, @empty[..0], @mutable sites),
+                bit == ADDITIONAL -> |leaf|::skip_path_qualifications(reader, input, @empty[..0], @mutable sites),
+                bit == ESTABLISHMENTS -> |body|::skip_qualification_establishments(reader, input),
+                bit == CLAIMS -> |leaf|::skip_claim_bindings(reader, input, @empty[..0], @mutable sites),
+                _ -> |err|::CODEC_ERR_INVALID_TAG
+            };
+            match {
+                status != |err|::CODEC_OK -> false,
+                reader.offset -| start == 4u64 -> !column,
+                _ -> {
+                    $span = Span { start: start, end: reader.offset };
+                    true
+                }
+            }
+        }
+    };
+    accepted
+}
+
+// Empty lists leave the previous nonempty projection alone. A new literal
+// permits at most fifteen references, bounding the work of expansion.
+machine project(
+    reader: @mutable |fields|::WireReader,
+    input: @[u8],
+    column: bool8,
+    flags: u8,
+    previous: @mutable Previous,
+    projected: @mutable Span,
+    reuse: @mutable bool8
+) -> bool8 {
+    let repeated: bool8 = column && (flags & REUSED) != 0u8;
+    let valid: bool8 = match {
+        repeated -> previous.remaining > 0u8 && (flags & PROJECTED) != 0u8,
+        _ -> read_list(reader, input, column, PROJECTED, flags, projected)
+    };
+    let ok: bool8 = match {
+        !valid -> false,
+        !repeated && projected.end == 0 -> true,
+        previous.remaining > 0u8 && (repeated || same_list(input, previous.span, Span { start: projected.start, end: projected.end })) -> {
+            let canonical: bool8 = !column || repeated;
+            $reuse = true;
+            $projected = previous.span;
+            previous.remaining = previous.remaining -| 1u8;
+            canonical
+        },
+        _ -> {
+            previous.span = Span { start: projected.start, end: projected.end };
+            previous.remaining = 15u8;
+            true
+        }
+    };
+    ok
+}
+
+machine lists(
+    input: @[u8],
+    reader: @mutable |fields|::WireReader,
+    column: bool8,
+    flags: u8,
+    previous: @mutable Previous,
+    row: @mutable Result
+) -> bool8 {
+    mutable reuse: bool8;
+    let complete: bool8 = read_list(reader, input, column, ORDINARY, flags, @mutable row.ordinary) && project(
+        reader,
+        input,
+        column,
+        flags,
+        previous,
+        @mutable row.projected,
+        @mutable reuse
+    ) && read_list(reader, input, column, ADDITIONAL, flags, @mutable row.additional) && read_list(
+        reader,
+        input,
+        column,
+        ESTABLISHMENTS,
+        flags,
+        @mutable row.establishments
+    ) && read_list(reader, input, column, CLAIMS, flags, @mutable row.claims);
+    row.flags = (flags & 3u8) | presence(row.ordinary, ORDINARY) | presence(row.projected, PROJECTED) | presence(row.additional, ADDITIONAL) | presence(
+        row.establishments,
+        ESTABLISHMENTS
+    ) | presence(row.claims, CLAIMS) | (
+        match reuse {
+            true -> REUSED,
+            false -> 0u8
+        }
+    );
+    complete
+}
+
+machine presence(
+    span: Span,
+    bit: u8
+) -> u8 {
+    transition span.end == 0 {
+        true -> 0u8,
+        false -> bit
+    }
+}
+
+public machine read_digest(
+    input: @[u8],
+    reader: @mutable |fields|::WireReader,
+    previous: @mutable Previous,
+    row: @mutable Result
+) -> bool8 {
+    let place: |fields|::ReadU64Result = |fields|::read_id(reader, input);
+    let structural_type: |fields|::ReadU64Result = |fields|::read_id(reader, input);
+    let multiplicity: |fields|::ReadU8Result = |leaf|::read_multiplicity(reader, input);
+    $row = Result {
+        place: place.value,
+        structural_type: structural_type.value,
+        ..
+    };
+    place.status == |err|::CODEC_OK && structural_type.status == |err|::CODEC_OK && multiplicity.status == |err|::CODEC_OK && lists(
+        input,
+        reader,
+        false,
+        multiplicity.value,
+        previous,
+        row
+    )
+}
+
+// Compact form uses the shortest two nonzero ids followed by multiplicity
+// in the low two bits and the five presence flags. A reused projected list
+// has both PROJECTED and REUSED set but contributes no inline bytes.
+public machine write_header(
+    output: @mutable [u8],
+    position: u64,
+    row: @Result
+) -> u64 {
+    let after_place: u64 = |varint|::put(output, position, row.place);
+    let after_type: u64 = match after_place != 0 {
+        true -> |varint|::put(output, after_place, row.structural_type),
+        false -> 0u64
+    };
+    let end: u64 = match after_type == 0 || after_type >= output.length {
+        true -> 0u64,
+        false -> {
+            output[after_type] = row.flags;
+            after_type + 1
+        }
+    };
+    end
+}
+
+public machine inline_projection(
+    row: @Result
+) -> Span {
+    transition (row.flags & REUSED) != 0u8 {
+        true -> Span { .. },
+        false -> row.projected
+    }
+}
+
+public machine write_list(
+    source: @[u8],
+    span: Span,
+    writer: @mutable |fields|::WireWriter,
+    output: @mutable [u8]
+) -> bool8 {
+    let ok: bool8 = match {
+        span.end == 0 -> |fields|::write_u32(writer, output, 0) == |err|::CODEC_OK,
+        span.start >= span.end || span.end > source.length -> false,
+        _ -> |fields|::write_bytes(writer, output, @source[span.start..span.end]) == |err|::CODEC_OK
+    };
+    ok
+}
+
+public machine expand(
+    input: @[u8],
+    reader: @mutable |fields|::WireReader,
+    output: @mutable [u8],
+    writer: @mutable |fields|::WireWriter,
+    previous: @mutable Previous
+) -> bool8 {
+    let place: |varint|::Number = |varint|::get(input, reader.offset);
+    let structural_type: |varint|::Number = |varint|::get(input, place.next);
+    let offset: u64 = structural_type.next;
+    let ok: bool8 = match !place.ok || place.value == 0 || !structural_type.ok || structural_type.value == 0 || offset >= input.length {
+        true -> false,
+        false -> {
+            let flags: u8 = input[offset];
+            let multiplicity: u8 = flags & 3u8;
+            reader.offset = offset + 1;
+            mutable row: Result;
+            multiplicity != 0u8 && lists(input, reader, true, flags, previous, @mutable row) && |fields|::write_id(writer, output, place.value) == |err|::CODEC_OK
+                && |fields|::write_id(writer, output, structural_type.value) == |err|::CODEC_OK && |fields|::write_u8(writer, output, multiplicity) == |err|::CODEC_OK
+                && write_list(input, row.ordinary, writer, output) && write_list(input, row.projected, writer, output) && write_list(
+                input,
+                row.additional,
+                writer,
+                output
+            ) && write_list(input, row.establishments, writer, output) && write_list(input, row.claims, writer, output)
+        }
+    };
+    ok
+}

@@ -45,6 +45,7 @@ macro_rules! split_record {
         pub(crate) fn $write(
             tables: &mut crate::columns::Tables<Writer>,
             value: &$model,
+            projections: &mut crate::structural_result_wire::ProjectionWindow,
         ) -> Result<(), CodecError> {
             let $model { $($before,)* $children, $($after,)* } = value;
             let writer = &mut tables[crate::columns::$table];
@@ -52,19 +53,20 @@ macro_rules! split_record {
             writer.len(stringify!($children), $children.len())?;
             $(<$last as Field<_>>::write(writer, $after)?;)*
             for child in $children {
-                $write_child(tables, child)?;
+                $write_child(tables, child, projections)?;
             }
             Ok(())
         }
 
         pub(crate) fn $read(
             tables: &mut crate::columns::Tables<Reader<'_>>,
+            projections: &mut crate::structural_result_wire::ProjectionWindow,
         ) -> Result<$model, CodecError> {
             let reader = &mut tables[crate::columns::$table];
             $(let $before = <$first as Field<_>>::read(reader)?;)*
             let count = reader.count()? as usize;
             $(let $after = <$last as Field<_>>::read(reader)?;)*
-            let $children = crate::columns::rows(tables, crate::columns::$next, count, $read_child)?.into();
+            let $children = crate::columns::rows(tables, crate::columns::$next, count, |tables| $read_child(tables, projections))?.into();
             Ok($model { $($before,)* $children, $($after,)* })
         }
     };
@@ -75,7 +77,7 @@ pub(crate) fn rows<T>(
     tables: &mut Tables<Reader<'_>>,
     table: usize,
     count: usize,
-    read: impl Fn(&mut Tables<Reader<'_>>) -> Result<T, CodecError>,
+    mut read: impl FnMut(&mut Tables<Reader<'_>>) -> Result<T, CodecError>,
 ) -> Result<Vec<T>, CodecError> {
     if count > tables[table].remaining() {
         return Err(CodecError::UnexpectedEnd);

@@ -21,6 +21,7 @@
 
 pub(crate) mod assembly_exit;
 mod body_slab;
+mod branch_columns;
 #[cfg(test)]
 use terminal_psi as psi;
 #[cfg(test)]
@@ -139,22 +140,20 @@ wire_enum! {
     }
 }
 
-crate::columns::split_record! {
-    BlockRow: Block, BLOCKS, OPERATIONS,
-    write_block_row, read_block_row, write_operation_row, read_operation_row,
-    {
+wire_record! {
+    BlockRow: Block {
         id: Id,
         parameters: crate::columns::RangeField<ValueDeclarationField>,
         erased_scalar_formals: List<ValueDeclarationField>,
         erased_proof_formals: ProofFormalsField,
         structural_parameters: crate::columns::RangeField<StructuralParameter>,
-    }
-    operations: crate::columns::RangeField<OperationRow>,
-    {
+        operations: crate::columns::RangeField<OperationRow>,
         terminator: TerminatorField,
         assembly_exit: Optional<AssemblyExit>,
     }
 }
+
+pub(crate) use body_slab::{read_block_row, write_block_row};
 
 wire_record! {
     OperationRow: Operation {
@@ -551,14 +550,21 @@ use terminal_psi::machines::body_slab::{OperationHeader, ResultFields};
 fn write_operation_row(
     tables: &mut Tables<Writer>,
     operation: &Operation,
+    projections: &mut crate::structural_result_wire::ProjectionWindow,
 ) -> Result<(), CodecError> {
-    write_operation_fields(&mut tables[OPERATIONS], operation.into(), &operation.kind)
+    write_operation_fields(
+        &mut tables[OPERATIONS],
+        operation.into(),
+        &operation.kind,
+        projections,
+    )
 }
 
 fn write_operation_fields(
     writer: &mut Writer,
     header: OperationHeader<'_>,
     kind: &OperationKind,
+    projections: &mut crate::structural_result_wire::ProjectionWindow,
 ) -> Result<(), CodecError> {
     let OperationHeader {
         id,
@@ -589,18 +595,22 @@ fn write_operation_fields(
     match result {
         ResultFields::Unit => Ok(()),
         ResultFields::Scalar(value) => ValueDeclarationField::write(writer, &value),
-        ResultFields::Structural(value) => StructuralResultField::write(writer, &value),
+        ResultFields::Structural(value) => projections.write(writer, &value),
     }?;
     OperationKindField::write(writer, kind)
 }
 
-fn read_operation_row(tables: &mut Tables<Reader<'_>>) -> Result<Operation, CodecError> {
-    let (header, kind) = read_operation_fields(&mut tables[OPERATIONS])?;
+fn read_operation_row(
+    tables: &mut Tables<Reader<'_>>,
+    projections: &mut crate::structural_result_wire::ProjectionWindow,
+) -> Result<Operation, CodecError> {
+    let (header, kind) = read_operation_fields(&mut tables[OPERATIONS], projections)?;
     Ok(header.into_operation(kind))
 }
 
 fn read_operation_fields(
     reader: &mut Reader<'_>,
+    projections: &mut crate::structural_result_wire::ProjectionWindow,
 ) -> Result<(OperationHeader<'static>, OperationKind), CodecError> {
     use semantic_vocabulary::{ContractId, OperationId, SuspensionCrossingId};
 
@@ -630,9 +640,7 @@ fn read_operation_fields(
     let result = match flags & 3 {
         0 => ResultFields::Unit,
         1 => ResultFields::Scalar(ValueDeclarationField::read(reader)?),
-        2 => ResultFields::Structural(std::borrow::Cow::Owned(StructuralResultField::read(
-            reader,
-        )?)),
+        2 => ResultFields::Structural(std::borrow::Cow::Owned(projections.read(reader)?)),
         tag => return Err(CodecError::InvalidTag("OperationResult", tag)),
     };
     Ok((

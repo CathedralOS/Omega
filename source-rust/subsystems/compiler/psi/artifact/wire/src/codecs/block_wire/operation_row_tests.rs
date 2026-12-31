@@ -86,9 +86,75 @@ fn compact_rows_keep_optional_zero_and_full_width_ids() {
     for binding in [None, Some(0), Some(u32::MAX)] {
         operation.static_reach_binding = binding;
         let mut tables = Tables::default();
-        super::write_operation_row(&mut tables, &operation).unwrap();
+        super::write_operation_row(&mut tables, &operation, &mut Default::default()).unwrap();
         let mut readers = tables.each_ref().map(|table| Reader::new(table.as_bytes()));
-        assert_eq!(super::read_operation_row(&mut readers).unwrap(), operation);
+        assert_eq!(
+            super::read_operation_row(&mut readers, &mut Default::default()).unwrap(),
+            operation
+        );
         assert_eq!(readers[OPERATIONS].remaining(), 0);
+    }
+}
+
+// Shared with the Omega column split/join tests. Decode from fixed bytes so
+// an encoder and a decoder making the same mistake cannot hide wire drift.
+const PROJECTED_RESULT: &[u8] = &[
+    1, 2, 128, 1, 3, 9, 1, 0, 0, 0, 1, 0, 0, 0, 1, 7, 0, 0, 0, 9, 0, 0, 0, 0, 0, 0, 0, 94,
+];
+const REUSED_RESULT: &[u8] = &[2, 2, 129, 1, 3, 137, 94];
+
+fn check_rows(bytes: &[u8]) -> Result<Vec<Operation>, CodecError> {
+    use crate::columns::{OPERATIONS, Tables};
+    let mut readers: Tables<_> = std::array::from_fn(|_| Reader::new(&[]));
+    readers[OPERATIONS] = Reader::new(bytes);
+    let mut writes = Tables::default();
+    let mut previous = Default::default();
+    let mut emitted = Default::default();
+    let mut rows = Vec::new();
+    while readers[OPERATIONS].remaining() != 0 {
+        let operation = super::read_operation_row(&mut readers, &mut previous)?;
+        super::write_operation_row(&mut writes, &operation, &mut emitted)?;
+        rows.push(operation);
+    }
+    assert_eq!(writes[OPERATIONS].as_bytes(), bytes);
+    Ok(rows)
+}
+
+#[test]
+fn structural_column_shares_only_projection_lists_and_resets_at_sixteen_uses() {
+    // An unqualified result must not disturb the previous nonempty list.
+    let plain = [3, 2, 1, 3, 1, 94];
+    let mut bytes = [PROJECTED_RESULT, &plain].concat();
+    for _ in 0..15 {
+        bytes.extend_from_slice(REUSED_RESULT);
+    }
+    let operations = check_rows(&bytes).unwrap();
+    let original = operations[0].result.as_structural().unwrap();
+    let reused = operations[2].result.as_structural().unwrap();
+    assert_eq!(original.place.get(), 128);
+    assert_eq!(reused.place.get(), 129);
+    assert_eq!(original.projected_qualifications.len(), 1);
+    assert_eq!(
+        original.projected_qualifications,
+        reused.projected_qualifications
+    );
+    assert!(check_rows(&[bytes.as_slice(), REUSED_RESULT].concat()).is_err());
+    bytes.extend_from_slice(PROJECTED_RESULT);
+    check_rows(&bytes).unwrap();
+}
+
+#[test]
+fn structural_column_rejects_invalid_or_noncanonical_reuse() {
+    assert!(check_rows(REUSED_RESULT).is_err());
+    assert!(check_rows(&[PROJECTED_RESULT, PROJECTED_RESULT].concat()).is_err());
+    let mut different = PROJECTED_RESULT.to_vec();
+    different[19] = 11;
+    check_rows(&[PROJECTED_RESULT, &different, REUSED_RESULT].concat()).unwrap();
+    for flags in [0, 5, 9, 17, 33, 65, 129] {
+        let bad = [1, 2, 1, 3, flags, 0, 0, 0, 0, 94];
+        assert!(check_rows(&bad).is_err());
+    }
+    for end in 1..PROJECTED_RESULT.len() {
+        assert!(check_rows(&PROJECTED_RESULT[..end]).is_err());
     }
 }

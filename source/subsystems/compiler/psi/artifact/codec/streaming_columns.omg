@@ -4,7 +4,8 @@
 use {psi_packed_tables}/packed.omg;
 use {psi_packed_tables}/page.omg;
 use {psi_packed_tables}/varint.omg;
-use {psi_packed_tables}/operations.omg;
+use {psi_artifact_wire}/codecs/sections/structure/branch_columns.omg as branches;
+use {psi_artifact_wire}/codecs/sections/structure/structural_columns.omg as results;
 use {psi_artifact_wire}/codecs/sections/structure/machine_columns.omg as rows;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 use {wire}/codec_bytes.omg as bytes;
@@ -140,6 +141,29 @@ machine append_span(
     start <= end && end <= input.length && append_bytes(column, compressor, output, @input[start..end], 0)
 }
 
+machine append_list(
+    state: @mutable Stream,
+    output: @mutable [u8],
+    input: @[u8],
+    span: |results|::Span
+) -> bool8 {
+    span.end == 0 || append_span(@mutable state.operations, @mutable state.compressor, output, input, span.start, span.end)
+}
+
+machine append_lists(
+    state: @mutable Stream,
+    output: @mutable [u8],
+    input: @[u8],
+    row: @|results|::Result
+) -> bool8 {
+    append_list(state, output, input, row.ordinary) && append_list(state, output, input, |results|::inline_projection(row)) && append_list(
+        state,
+        output,
+        input,
+        row.additional
+    ) && append_list(state, output, input, row.establishments) && append_list(state, output, input, row.claims)
+}
+
 machine append_fragments(
     state: @mutable Stream,
     input: @[u8],
@@ -155,13 +179,93 @@ machine append_fragments(
             let valid: bool8 = match |rows|::next(input, cursor) {
                 |rows|::Fragment::Invalid -> false,
                 |rows|::Fragment::Machine { .. } -> false,
+                |rows|::Fragment::Header { identity, count, lists } -> {
+                    mutable prefix_bytes: [u8; 16];
+                    let length: u64 = |rows|::block_prefix(identity, count, @lists, @mutable prefix_bytes[..]);
+                    length != 0 && length <= prefix_bytes.length && append_bytes(
+                        @mutable state.blocks,
+                        @mutable state.compressor,
+                        output,
+                        @prefix_bytes[..length],
+                        0
+                    ) && (lists.parameters.end == 0 || append_span(
+                        @mutable state.blocks,
+                        @mutable state.compressor,
+                        output,
+                        input,
+                        lists.parameters.start,
+                        lists.parameters.end
+                    )) && (lists.scalars.end == 0 || append_span(
+                        @mutable state.blocks,
+                        @mutable state.compressor,
+                        output,
+                        input,
+                        lists.scalars.start,
+                        lists.scalars.end
+                    )) && (lists.proofs.end == 0 || append_span(
+                        @mutable state.blocks,
+                        @mutable state.compressor,
+                        output,
+                        input,
+                        lists.proofs.start,
+                        lists.proofs.end
+                    )) && (lists.structural.end == 0 || append_span(
+                        @mutable state.blocks,
+                        @mutable state.compressor,
+                        output,
+                        input,
+                        lists.structural.start,
+                        lists.structural.end
+                    ))
+                },
+                |rows|::Fragment::Successor { row, start, end } -> {
+                    mutable bytes: [u8; 32];
+                    let length: u64 = |branches|::encode(@row, @mutable bytes[..]);
+                    length != 0 && length <= bytes.length && append_bytes(@mutable state.blocks, @mutable state.compressor, output, @bytes[..length], 0)
+                        && (row.arguments.end == 0 || append_span(
+                        @mutable state.blocks,
+                        @mutable state.compressor,
+                        output,
+                        input,
+                        row.arguments.start,
+                        row.arguments.end
+                    )) && (row.scalars.end == 0 || append_span(
+                        @mutable state.blocks,
+                        @mutable state.compressor,
+                        output,
+                        input,
+                        row.scalars.start,
+                        row.scalars.end
+                    )) && (row.proofs.end == 0 || append_span(@mutable state.blocks, @mutable state.compressor, output, input, row.proofs.start, row.proofs.end))
+                        && (row.structural.end == 0 || append_span(
+                        @mutable state.blocks,
+                        @mutable state.compressor,
+                        output,
+                        input,
+                        row.structural.start,
+                        row.structural.end
+                    )) && (row.cleanup.end == 0 || append_span(
+                        @mutable state.blocks,
+                        @mutable state.compressor,
+                        output,
+                        input,
+                        row.cleanup.start,
+                        row.cleanup.end
+                    )) && (start == end || append_span(@mutable state.blocks, @mutable state.compressor, output, input, start, end))
+                },
                 |rows|::Fragment::Block { start, end } -> append_span(@mutable state.blocks, @mutable state.compressor, output, input, start, end),
-                |rows|::Fragment::Operation { header, start, end } -> {
-                    // Three u64 varints, one u32 varint and one flag byte.
-                    mutable encoded: [u8; 36];
-                    let length: u64 = |operations|::write(header, @mutable encoded[..]);
+                |rows|::Fragment::Operation { header, structural, start, end } -> {
+                    mutable encoded: [u8; |rows|::PREFIX_BYTES];
+                    let length: u64 = |rows|::operation_prefix(header, @structural, @mutable encoded[..]);
                     length != 0 && length <= encoded.length && append_bytes(@mutable state.operations, @mutable state.compressor, output, @encoded[..length], 0)
-                        && append_span(@mutable state.operations, @mutable state.compressor, output, input, start, end)
+                        && (header.result_tag != 2u8 || append_lists(state, output, input, @structural)) && append_span(
+                        @mutable state.operations,
+                        @mutable state.compressor,
+                        output,
+                        input,
+                        start,
+                        end
+                    )
                 }
             };
             match {
