@@ -666,12 +666,28 @@ public machine test_quotient_keeps_disjoint_relation_trait_and_map_arguments()
     |source_syntax|::parsed_text_release(move file);
 }
 
+public machine test_quotient_retains_equivalence_trait_lifetime_arguments()
+    satisfies DataTests::run
+    crashes? Trap
+{
+    mutable file: |source_syntax|::ParsedText = create_parsed_text();
+    let source: @[u8] = "data Q<'a> = X % R requires R satisfies T<'a, X, R> as Laws;";
+    expect_parse_complete(@mutable file, source);
+    let quotient: |decl|::QuotientDefinition = quotient_of(|parser|::root_items_get(@file.roots, 0));
+    let trait_index: u64 = quotient.equivalence.trait_reference.arena_index as u64;
+    check(trait_index > 0u64 && trait_index <= file.roots.tables.type_references.count);
+    match |types|::tref_nodes_get(@file.roots.tables.type_references, trait_index - 1u64) {
+        |types|::TypeReferenceNode::Generic { lifetime_arguments, arguments,.. } -> check(lifetime_arguments.count == 1u32 && arguments.count == 2u32),
+        _ -> check(false)
+    };
+    |source_syntax|::parsed_text_release(move file);
+}
+
 public machine test_quotient_rejects_malformed_equivalence_selections_and_rewinds()
     satisfies DataTests::run
     crashes? Trap
 {
     mutable file: |source_syntax|::ParsedText = create_parsed_text();
-    check(|source_syntax|::parse_text("data Q = X % R requires R satisfies T<'a, X, R> as Laws;", @mutable file) in |source_syntax|::ParseResult::Parse);
     check(|source_syntax|::parse_text("data Q = X % R<'a>;", @mutable file) in |source_syntax|::ParseResult::Parse);
     check(|source_syntax|::parse_text("data Q = X % R requires R satisfies T<X, R> as M::Laws;", @mutable file) in |source_syntax|::ParseResult::Parse);
     check(|source_syntax|::parse_text("data Q = X % R requires R satisfies T<X, R> as Laws<T,>;", @mutable file) in |source_syntax|::ParseResult::Parse);

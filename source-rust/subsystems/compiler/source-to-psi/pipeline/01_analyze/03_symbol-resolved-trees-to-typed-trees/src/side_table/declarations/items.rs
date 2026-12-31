@@ -70,6 +70,51 @@ impl<'input> SideTableTyper<'input> {
         let saved_generics = self.push_generic_parameters(owner_symbol.raw(), data.type_parameters);
         if let Some(quotient) = &data.quotient {
             let _ = self.lower_type_reference(quotient.carrier, data.name.source_span());
+            if let Some(selection) = &quotient.equivalence {
+                let trait_lifetimes = self
+                    .ast
+                    .items
+                    .identifier_path_members(selection.trait_lifetime_arguments);
+                for lifetime in trait_lifetimes {
+                    if !self.is_lifetime_in_scope(lifetime.as_str(self.ast)) {
+                        self.record_refusal(
+                            TypeRefusalKind::InvalidLifetimeArgument,
+                            lifetime.source_span(),
+                            None,
+                            None,
+                        );
+                    }
+                }
+                let expected_trait_lifetimes = self
+                    .resolved
+                    .quotient_equivalence(owner_symbol.raw())
+                    .and_then(|conformance_symbol| {
+                        self.resolved.conformance_trait(conformance_symbol)
+                    })
+                    .and_then(|trait_symbol| {
+                        self.owner_lifetime_counts.get(trait_symbol.raw()).copied()
+                    })
+                    .or_else(|| {
+                        let trait_name = selection.trait_name.as_str(self.ast);
+                        self.ast.roots.items.iter().find_map(|&item_handle| {
+                            let Item::Trait(trait_def) = self.ast.items.item(item_handle) else {
+                                return None;
+                            };
+                            (trait_def.name.as_str(self.ast) == trait_name)
+                                .then_some(trait_def.lifetime_parameters.len() as u32)
+                        })
+                    });
+                if let Some(expected_count) = expected_trait_lifetimes
+                    && trait_lifetimes.len() as u32 != expected_count
+                {
+                    self.record_refusal(
+                        TypeRefusalKind::InvalidLifetimeArgument,
+                        selection.trait_name.source_span(),
+                        None,
+                        None,
+                    );
+                }
+            }
         }
         let mut field_index: u32 = 0;
         for member in self.ast.items.data_members(data.members) {

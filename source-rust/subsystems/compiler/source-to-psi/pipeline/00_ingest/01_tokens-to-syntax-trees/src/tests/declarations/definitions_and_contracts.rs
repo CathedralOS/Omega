@@ -1309,6 +1309,32 @@ fn parses_generic_quotient_relation_and_conformance_arguments() {
         .as_ref()
         .expect("equivalence selection");
     assert!(selection.relation_arguments.is_empty() && selection.conformance_arguments.is_empty());
+    assert!(selection.trait_lifetime_arguments.is_empty());
+}
+
+#[test]
+fn parses_quotient_equivalence_selection_lifetime_arguments() {
+    let source = r#"
+        data Carrier<'a> { value: @'a u8; }
+        data Quotient<'a> = Carrier<'a> % same
+            requires same satisfies LifetimeEquivalence<'a, Carrier<'a>, same> as Laws;
+    "#;
+    let parsed = crate::tests::parse_source(source);
+    let selection = parsed
+        .root_items()
+        .filter_map(Item::as_data)
+        .filter(|data| data.name.as_str(&parsed) == "Quotient")
+        .find_map(|data| data.quotient.as_ref()?.equivalence.as_ref())
+        .expect("quotient equivalence selection");
+    let lifetimes: Vec<&str> = parsed
+        .items
+        .identifier_path_members(selection.trait_lifetime_arguments)
+        .iter()
+        .map(|lifetime| lifetime.as_str(&parsed))
+        .collect();
+    assert_eq!(lifetimes, ["a"]);
+    assert_eq!(selection.trait_name.as_str(&parsed), "LifetimeEquivalence");
+    assert_eq!(selection.conformance_name.as_str(&parsed), "Laws");
 }
 
 #[test]

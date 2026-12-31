@@ -1277,6 +1277,41 @@ pub(super) fn ensure_math_relation_declaration(
     )
 }
 
+pub(super) fn verify_quotient_trait_lifetimes(
+    syntax: &syntax_trees::SyntaxTrees,
+    conformance: &syntax_trees::item::ConformanceItem,
+    owner_lifetimes: &[syntax_trees::identifier::Identifier],
+    selection_trait_lifetimes: &[syntax_trees::identifier::Identifier],
+) -> bool {
+    if selection_trait_lifetimes.len() != conformance.trait_lifetime_arguments.len() {
+        return false;
+    }
+    for (selected_lifetime, conformance_lifetime) in selection_trait_lifetimes
+        .iter()
+        .zip(conformance.trait_lifetime_arguments.iter())
+    {
+        let selected_name = selected_lifetime.as_str(syntax);
+        let conformance_name = conformance_lifetime.as_str(syntax);
+        let conformance_param_position = conformance
+            .lifetime_parameters
+            .iter()
+            .position(|parameter| parameter.as_str(syntax) == conformance_name);
+        let matches = match conformance_param_position {
+            Some(position) => {
+                owner_lifetimes
+                    .iter()
+                    .position(|parameter| parameter.as_str(syntax) == selected_name)
+                    == Some(position)
+            }
+            None => selected_name == conformance_name,
+        };
+        if !matches {
+            return false;
+        }
+    }
+    true
+}
+
 pub(super) fn verify_quotient_conformance_target(
     context: &SideTableContext<'_>,
     conformance: &syntax_trees::item::ConformanceItem,
@@ -1284,8 +1319,18 @@ pub(super) fn verify_quotient_conformance_target(
     rel_sym: u32,
     expected_rel_args: &[TypeReferenceHandle],
     selection_conf_args: &[TypeReferenceHandle],
+    owner_lifetimes: &[syntax_trees::identifier::Identifier],
+    selection_trait_lifetimes: &[syntax_trees::identifier::Identifier],
 ) -> bool {
     let syntax = context.syntax;
+    if !verify_quotient_trait_lifetimes(
+        syntax,
+        conformance,
+        owner_lifetimes,
+        selection_trait_lifetimes,
+    ) {
+        return false;
+    }
     let trait_args = syntax
         .type_references
         .type_reference_handles(conformance.trait_arguments);
@@ -1474,6 +1519,9 @@ pub(super) fn ensure_quotient_declaration(
     let selection_conf_args = syntax
         .type_references
         .type_reference_handles(selection.conformance_arguments);
+    let selection_trait_lifetimes = syntax
+        .items
+        .identifier_path_members(selection.trait_lifetime_arguments);
     if !verify_quotient_conformance_target(
         context,
         conformance,
@@ -1481,6 +1529,8 @@ pub(super) fn ensure_quotient_declaration(
         rel_sym.raw(),
         rel_arg_refs,
         selection_conf_args,
+        &data_def.lifetime_parameters,
+        selection_trait_lifetimes,
     ) {
         return Err(invalid(
             "quotient equivalence conformance selects a different carrier or relation",
@@ -3771,5 +3821,90 @@ impl<'syntax> Reader<'_, '_, 'syntax> {
             return self.direct_body(step, step_state, &locals, id, cited);
         }
         machine.nested_machines.is_empty().then_some(None)
+    }
+}
+
+#[cfg(test)]
+mod quotient_lifetime_tests {
+    use super::verify_quotient_trait_lifetimes;
+    use syntax_trees::SyntaxTrees;
+    use syntax_trees::identifier::Identifier;
+    use syntax_trees::item::ConformanceItem;
+
+    fn make_conformance(
+        lifetime_parameters: &[&str],
+        trait_lifetime_arguments: &[&str],
+    ) -> ConformanceItem {
+        ConformanceItem {
+            is_public: false,
+            lifetime_parameters: lifetime_parameters
+                .iter()
+                .copied()
+                .map(Identifier::generated)
+                .collect(),
+            type_parameters: arena::HandleSpan::empty(),
+            trait_name: Identifier::generated("LifetimeEquivalence"),
+            trait_lifetime_arguments: trait_lifetime_arguments
+                .iter()
+                .copied()
+                .map(Identifier::generated)
+                .collect(),
+            trait_arguments: arena::HandleSpan::empty(),
+            alias: Some(Identifier::generated("Laws")),
+            members: arena::HandleSpan::empty(),
+        }
+    }
+
+    #[test]
+    fn quotient_trait_lifetimes_match_bound_positions_and_reject_mismatches() {
+        let syntax = SyntaxTrees::default();
+        let owner_single = [Identifier::generated("a")];
+        let owner_pair = [Identifier::generated("a"), Identifier::generated("b")];
+        let selected_a = [Identifier::generated("a")];
+        let selected_b = [Identifier::generated("b")];
+
+        // Positive: bound lifetime position matches even across renamed binders (`'a` <-> `'x`).
+        let matching_renamed = make_conformance(&["x"], &["x"]);
+        assert!(verify_quotient_trait_lifetimes(
+            &syntax,
+            &matching_renamed,
+            &owner_single,
+            &selected_a,
+        ));
+
+        // Negative twin 1: lifetime mismatch (`'a` at position 0 vs `'b` at position 1).
+        let mismatched_position = make_conformance(&["a", "b"], &["b"]);
+        assert!(!verify_quotient_trait_lifetimes(
+            &syntax,
+            &mismatched_position,
+            &owner_pair,
+            &selected_a,
+        ));
+
+        // Positive twin for position 1 (`'b` <-> `'b`).
+        assert!(verify_quotient_trait_lifetimes(
+            &syntax,
+            &mismatched_position,
+            &owner_pair,
+            &selected_b,
+        ));
+
+        // Negative twin 2: arity mismatch (selection supplies `'a`, conformance is lifetime-free).
+        let lifetime_free = make_conformance(&[], &[]);
+        assert!(!verify_quotient_trait_lifetimes(
+            &syntax,
+            &lifetime_free,
+            &owner_single,
+            &selected_a,
+        ));
+
+        // Negative twin 3: unbound concrete lifetime mismatch (`'a` vs `'b`).
+        let unbound_b = make_conformance(&[], &["b"]);
+        assert!(!verify_quotient_trait_lifetimes(
+            &syntax,
+            &unbound_b,
+            &owner_single,
+            &selected_a,
+        ));
     }
 }

@@ -58,7 +58,6 @@ public data DataError [copy] {
     case OpaquePredicate;
     case Property(property_error: |props|::PropertyError);
     case LinearQuotient;
-    case QuotientLifetimes;
     case MissingColon(field: |spans|::SyntaxSpan);
     case FieldDefault(field: |spans|::SyntaxSpan);
     case Mixed;
@@ -919,12 +918,6 @@ machine data_message(
 {
     let outcome: u64 = match issue {
         DataError::Property { property_error } -> property_message(source, property_error, out),
-        DataError::QuotientLifetimes ->
-            |source_text|::append_bytes(
-                out,
-                0,
-                "quotient equivalence selection does not yet retain lifetime arguments; the application must remain lifetime-free"
-            ),
         DataError::LinearQuotient ->
             |source_text|::append_bytes(out, 0, "a quotient data declaration cannot declare linear multiplicity; the initial quotient surface excludes custody"),
         DataError::OpaquePredicate -> |source_text|::append_bytes(out, 0, "opaque `boundary data` has no visible fields for default-domain predicates"),

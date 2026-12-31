@@ -51,6 +51,7 @@ pub struct QuotientEquivalenceSelection {
     pub relation: HandleSpan<Identifier>,
     pub relation_arguments: HandleSpan<crate::types::TypeReferenceHandle>,
     pub trait_name: Identifier,
+    pub trait_lifetime_arguments: HandleSpan<Identifier>,
     pub trait_arguments: HandleSpan<crate::types::TypeReferenceHandle>,
     pub conformance_name: Identifier,
     /// `SameLength<T>` after `as`: the conformance's generic arguments.

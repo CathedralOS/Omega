@@ -4731,6 +4731,50 @@ fn mathematical_definition_const_carriers_are_typed_without_direct_calls() {
 }
 
 #[test]
+fn quotient_equivalence_selection_validates_lifetime_scope_and_trait_arity() {
+    let valid_source = "
+        data Carrier [copy] { value: u64; }
+        let same(left: Carrier, right: Carrier): bool8 = left.value == right.value;
+        trait LifetimeEquivalence<'a, C, R> {}
+        Laws<'a> satisfies LifetimeEquivalence<'a, Carrier, same> {}
+        data Quotient<'a> [copy] = Carrier % same
+            requires same satisfies LifetimeEquivalence<'a, Carrier, same> as Laws;
+    ";
+    assert_types_ok(valid_source);
+
+    // Negative twin 1: undeclared lifetime argument `'missing`.
+    let undeclared_lifetime = valid_source.replace(
+        "requires same satisfies LifetimeEquivalence<'a, Carrier, same>",
+        "requires same satisfies LifetimeEquivalence<'missing, Carrier, same>",
+    );
+    assert_refuses_kind(
+        &undeclared_lifetime,
+        TypeRefusalKind::InvalidLifetimeArgument,
+    );
+
+    // Negative twin 2: missing lifetime argument for a lifetime-parameterized trait.
+    let missing_lifetime = "
+        data Carrier [copy] { value: u64; }
+        let same(left: Carrier, right: Carrier): bool8 = left.value == right.value;
+        trait LifetimeEquivalence<'a, C, R> {}
+        data Quotient<'a> [copy] = Carrier % same
+            requires same satisfies LifetimeEquivalence<Carrier, same> as Laws;
+    ";
+    assert_refuses_kind(missing_lifetime, TypeRefusalKind::InvalidLifetimeArgument);
+
+    // Negative twin 3: extra lifetime argument supplied to a lifetime-free trait.
+    let extra_lifetime = "
+        data Carrier [copy] { value: u64; }
+        let same(left: Carrier, right: Carrier): bool8 = left.value == right.value;
+        trait MereEquivalence<C, R> {}
+        Laws satisfies MereEquivalence<Carrier, same> {}
+        data Quotient<'a> [copy] = Carrier % same
+            requires same satisfies MereEquivalence<'a, Carrier, same> as Laws;
+    ";
+    assert_refuses_kind(extra_lifetime, TypeRefusalKind::InvalidLifetimeArgument);
+}
+
+#[test]
 fn quotient_operations_distinguish_observations_from_class_results() {
     let source = "
         data Record [copy] { value: i32; }
