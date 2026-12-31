@@ -444,82 +444,34 @@ machine site_key_lt(
     left_kind < right_kind || (left_kind == right_kind && left_id < right_id)
 }
 
-machine site_key_le(
-    left_kind: u8,
-    left_id: u64,
-    right_kind: u8,
-    right_id: u64
-) -> bool8 {
-    left_kind < right_kind || (left_kind == right_kind && left_id <= right_id)
-}
-
-// Returns true when `(site_kinds[i], site_ids[i])` is sorted in non-decreasing
-// lexicographic order so `find_unique_site_row_soa` can use O(log N) search.
-public machine site_keys_sorted(
-    site_kinds: @[u8],
-    site_ids: @[u64]
-) -> bool8
-    requires site_kinds.length == site_ids.length
-{
-    transition site_kinds.length <= 1u64 {
-        true -> true,
-        false -> scan_sorted(site_kinds, site_ids, 1u64)
-    }
-
-    machine scan_sorted(
-        site_kinds: @[u8],
-        site_ids: @[u64],
-        index: u64
-    ) -> bool8
-        requires site_kinds.length == site_ids.length && index >= 1u64 && index <= site_kinds.length
-        terminates by site_kinds.length - index
-    {
-        let outcome: bool8 = match index < site_kinds.length {
-            false -> true,
-            true ->
-                match site_key_le(site_kinds[index - 1u64], site_ids[index - 1u64], site_kinds[index], site_ids[index]) {
-                    false -> false,
-                    true -> scan_sorted(site_kinds, site_ids, index + 1u64)
-                }
-        };
-        outcome
-    }
-}
-
-// Dense SoA unique semantic-site lookup mirroring `structural/validation.rs::SiteRowIndex::unique_row_index`:
-// resolves in O(log N) via lower-bound binary search when `is_sorted`, or linear scan otherwise,
-// rejecting duplicates with `SITE_LOOKUP_DUPLICATE`.
+// Dense SoA unique semantic-site lookup mirroring `structural/validation.rs::SiteRowIndex::unique_row_index`
+// over canonically lexicographically sorted `(site_kinds, site_ids)` columns: resolves in O(log N) via
+// lower-bound binary search and rejects duplicates with `SITE_LOOKUP_DUPLICATE`.
 public machine find_unique_site_row_soa(
     site_kinds: @[u8],
     site_ids: @[u64],
     target_kind: u8,
-    target_id: u64,
-    is_sorted: bool8
+    target_id: u64
 ) -> SiteLookupResult
     requires site_kinds.length == site_ids.length
     ensures result.index <= site_kinds.length
 {
-    let outcome: SiteLookupResult = match is_sorted {
-        true -> {
-            let entry_index: u64 = lower_bound(site_kinds, site_ids, 0u64, site_kinds.length, target_kind, target_id);
-            match entry_index < site_kinds.length {
+    let entry_index: u64 = lower_bound(site_kinds, site_ids, 0u64, site_kinds.length, target_kind, target_id);
+    let outcome: SiteLookupResult = match entry_index < site_kinds.length {
+        false -> SiteLookupResult { status: SITE_LOOKUP_MISSING, index: site_kinds.length },
+        true ->
+            match site_kinds[entry_index] == target_kind && site_ids[entry_index] == target_id {
                 false -> SiteLookupResult { status: SITE_LOOKUP_MISSING, index: site_kinds.length },
                 true ->
-                    match site_kinds[entry_index] == target_kind && site_ids[entry_index] == target_id {
-                        false -> SiteLookupResult { status: SITE_LOOKUP_MISSING, index: site_kinds.length },
+                    match entry_index + 1u64 < site_kinds.length {
                         true ->
-                            match entry_index + 1u64 < site_kinds.length {
-                                true ->
-                                    match site_kinds[entry_index + 1u64] == target_kind && site_ids[entry_index + 1u64] == target_id {
-                                        true -> SiteLookupResult { status: SITE_LOOKUP_DUPLICATE, index: site_kinds.length },
-                                        false -> SiteLookupResult { status: SITE_LOOKUP_UNIQUE, index: entry_index }
-                                    },
+                            match site_kinds[entry_index + 1u64] == target_kind && site_ids[entry_index + 1u64] == target_id {
+                                true -> SiteLookupResult { status: SITE_LOOKUP_DUPLICATE, index: site_kinds.length },
                                 false -> SiteLookupResult { status: SITE_LOOKUP_UNIQUE, index: entry_index }
-                            }
+                            },
+                        false -> SiteLookupResult { status: SITE_LOOKUP_UNIQUE, index: entry_index }
                     }
             }
-        },
-        false -> scan_linear(site_kinds, site_ids, target_kind, target_id, 0u64, false, site_kinds.length)
     };
     outcome
 
@@ -550,38 +502,6 @@ public machine find_unique_site_row_soa(
                     }
                 }
             }
-        };
-        outcome
-    }
-
-    machine scan_linear(
-        site_kinds: @[u8],
-        site_ids: @[u64],
-        target_kind: u8,
-        target_id: u64,
-        entry_index: u64,
-        found: bool8,
-        found_index: u64
-    ) -> SiteLookupResult
-        requires site_kinds.length == site_ids.length && entry_index <= site_kinds.length && found_index <= site_kinds.length
-        ensures result.index <= site_kinds.length
-        terminates by site_kinds.length - entry_index
-    {
-        let outcome: SiteLookupResult = match entry_index < site_kinds.length {
-            false ->
-                match found {
-                    true -> SiteLookupResult { status: SITE_LOOKUP_UNIQUE, index: found_index },
-                    false -> SiteLookupResult { status: SITE_LOOKUP_MISSING, index: site_kinds.length }
-                },
-            true ->
-                match site_kinds[entry_index] == target_kind && site_ids[entry_index] == target_id {
-                    false -> scan_linear(site_kinds, site_ids, target_kind, target_id, entry_index + 1u64, found, found_index),
-                    true ->
-                        match found {
-                            true -> SiteLookupResult { status: SITE_LOOKUP_DUPLICATE, index: site_kinds.length },
-                            false -> scan_linear(site_kinds, site_ids, target_kind, target_id, entry_index + 1u64, true, entry_index)
-                        }
-                }
         };
         outcome
     }

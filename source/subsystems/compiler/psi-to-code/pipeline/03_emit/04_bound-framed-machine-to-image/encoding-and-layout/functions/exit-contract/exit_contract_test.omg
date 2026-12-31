@@ -298,19 +298,16 @@ public machine test_exit_instruction_soa_positional_and_sorted_lookup()
     let strictly_increasing_ids: [u32; 6] = [2u32, 5u32, 9u32, 14u32, 22u32, 30u32];
     |test_support|::assert_true(|exit_contract|::exit_instruction_ids_strictly_increasing(@strictly_increasing_ids[..]));
     // Positional hint hit (O(1)).
-    |test_support|::assert_true(|exit_contract|::find_exit_instruction_index(@strictly_increasing_ids[..], 3u64, 14u32, true) == 3u64);
+    |test_support|::assert_true(|exit_contract|::find_exit_instruction_index(@strictly_increasing_ids[..], 3u64, 14u32) == 3u64);
     // Hint miss -> O(log I) binary search hit and miss.
-    |test_support|::assert_true(|exit_contract|::find_exit_instruction_index(@strictly_increasing_ids[..], 0u64, 30u32, true) == 5u64);
-    |test_support|::assert_true(|exit_contract|::find_exit_instruction_index(@strictly_increasing_ids[..], 99u64, 2u32, true) == 0u64);
-    |test_support|::assert_true(|exit_contract|::find_exit_instruction_index(@strictly_increasing_ids[..], 1u64, 15u32, true) == 6u64);
+    |test_support|::assert_true(|exit_contract|::find_exit_instruction_index(@strictly_increasing_ids[..], 0u64, 30u32) == 5u64);
+    |test_support|::assert_true(|exit_contract|::find_exit_instruction_index(@strictly_increasing_ids[..], 99u64, 2u32) == 0u64);
+    |test_support|::assert_true(|exit_contract|::find_exit_instruction_index(@strictly_increasing_ids[..], 1u64, 15u32) == 6u64);
 
-    // Duplicate or unsorted fails strict check and falls back to linear scan.
+    // Duplicate or unsorted fails strict monotonicity check.
     let duplicate_ids: [u32; 3] = [1u32, 4u32, 4u32];
     |test_support|::assert_true(!|exit_contract|::exit_instruction_ids_strictly_increasing(@duplicate_ids[..]));
 
     let unsorted_ids: [u32; 5] = [20u32, 5u32, 15u32, 30u32, 10u32];
     |test_support|::assert_true(!|exit_contract|::exit_instruction_ids_strictly_increasing(@unsorted_ids[..]));
-    |test_support|::assert_true(|exit_contract|::find_exit_instruction_index(@unsorted_ids[..], 2u64, 15u32, false) == 2u64);
-    |test_support|::assert_true(|exit_contract|::find_exit_instruction_index(@unsorted_ids[..], 0u64, 10u32, false) == 4u64);
-    |test_support|::assert_true(|exit_contract|::find_exit_instruction_index(@unsorted_ids[..], 0u64, 77u32, false) == 5u64);
 }

@@ -97,73 +97,38 @@ public machine test_rejects_corrupted_fields_and_validates_layouts()
     assert_true(!|fixed_activations|::validate_worker_call_offset(|fixed_activations|::ARCH_AARCH64, 6u64, 8u64));
 }
 
-public machine test_fixed_call_soa_sorted_and_unsorted_unique_lookup()
+public machine test_fixed_call_soa_sorted_unique_lookup()
     satisfies FixedActivationsTests::run
     crashes? Trap
 {
     // Sorted `(machine, text_offset)` columns with a duplicate at `(2, 16)`.
     let sm: [u64; 6] = [1u64, 1u64, 2u64, 2u64, 2u64, 5u64];
     let so: [u64; 6] = [4u64, 20u64, 16u64, 16u64, 32u64, 8u64];
-    assert_true(|fixed_activations|::fixed_calls_sorted(@sm[..], @so[..]));
     let first_fixed_call_lookup_result: |fixed_activations|::FixedCallLookupResult = |fixed_activations|::find_unique_fixed_call_index(
         @sm[..],
         @so[..],
         1u64,
-        4u64,
-        true
+        4u64
     );
     assert_true(first_fixed_call_lookup_result.status == |fixed_activations|::FIXED_CALL_FOUND && first_fixed_call_lookup_result.index == 0u64);
     let second_fixed_call_lookup_result: |fixed_activations|::FixedCallLookupResult = |fixed_activations|::find_unique_fixed_call_index(
         @sm[..],
         @so[..],
         1u64,
-        20u64,
-        true
+        20u64
     );
     assert_true(second_fixed_call_lookup_result.status == |fixed_activations|::FIXED_CALL_FOUND && second_fixed_call_lookup_result.index == 1u64);
     let fixed_call_lookup_result_4: |fixed_activations|::FixedCallLookupResult = |fixed_activations|::find_unique_fixed_call_index(
         @sm[..],
         @so[..],
         2u64,
-        32u64,
-        true
+        32u64
     );
     assert_true(fixed_call_lookup_result_4.status == |fixed_activations|::FIXED_CALL_FOUND && fixed_call_lookup_result_4.index == 4u64);
-    let fixed_call_lookup_result_5: |fixed_activations|::FixedCallLookupResult = |fixed_activations|::find_unique_fixed_call_index(
-        @sm[..],
-        @so[..],
-        5u64,
-        8u64,
-        true
-    );
+    let fixed_call_lookup_result_5: |fixed_activations|::FixedCallLookupResult = |fixed_activations|::find_unique_fixed_call_index(@sm[..], @so[..], 5u64, 8u64);
     assert_true(fixed_call_lookup_result_5.status == |fixed_activations|::FIXED_CALL_FOUND && fixed_call_lookup_result_5.index == 5u64);
-    let r_miss: |fixed_activations|::FixedCallLookupResult = |fixed_activations|::find_unique_fixed_call_index(@sm[..], @so[..], 2u64, 24u64, true);
+    let r_miss: |fixed_activations|::FixedCallLookupResult = |fixed_activations|::find_unique_fixed_call_index(@sm[..], @so[..], 2u64, 24u64);
     assert_true(r_miss.status == |fixed_activations|::FIXED_CALL_ABSENT);
-    let r_dup: |fixed_activations|::FixedCallLookupResult = |fixed_activations|::find_unique_fixed_call_index(@sm[..], @so[..], 2u64, 16u64, true);
+    let r_dup: |fixed_activations|::FixedCallLookupResult = |fixed_activations|::find_unique_fixed_call_index(@sm[..], @so[..], 2u64, 16u64);
     assert_true(r_dup.status == |fixed_activations|::FIXED_CALL_DUPLICATE);
-
-    // Unsorted columns fall back to linear unique lookup.
-    let um: [u64; 5] = [5u64, 2u64, 1u64, 2u64, 3u64];
-    let uo: [u64; 5] = [8u64, 16u64, 4u64, 16u64, 12u64];
-    assert_true(!|fixed_activations|::fixed_calls_sorted(@um[..], @uo[..]));
-    let fixed_call_lookup_result_2: |fixed_activations|::FixedCallLookupResult = |fixed_activations|::find_unique_fixed_call_index(
-        @um[..],
-        @uo[..],
-        1u64,
-        4u64,
-        false
-    );
-    assert_true(fixed_call_lookup_result_2.status == |fixed_activations|::FIXED_CALL_FOUND && fixed_call_lookup_result_2.index == 2u64);
-    let fixed_call_lookup_result_4_2: |fixed_activations|::FixedCallLookupResult = |fixed_activations|::find_unique_fixed_call_index(
-        @um[..],
-        @uo[..],
-        3u64,
-        12u64,
-        false
-    );
-    assert_true(fixed_call_lookup_result_4_2.status == |fixed_activations|::FIXED_CALL_FOUND && fixed_call_lookup_result_4_2.index == 4u64);
-    let u_miss: |fixed_activations|::FixedCallLookupResult = |fixed_activations|::find_unique_fixed_call_index(@um[..], @uo[..], 9u64, 0u64, false);
-    assert_true(u_miss.status == |fixed_activations|::FIXED_CALL_ABSENT);
-    let u_dup: |fixed_activations|::FixedCallLookupResult = |fixed_activations|::find_unique_fixed_call_index(@um[..], @uo[..], 2u64, 16u64, false);
-    assert_true(u_dup.status == |fixed_activations|::FIXED_CALL_DUPLICATE);
 }

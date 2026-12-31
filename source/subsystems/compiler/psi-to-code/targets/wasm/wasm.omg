@@ -113,7 +113,9 @@ public machine wasm_validate_component_binary_into(
     core_decl_stack: @mutable [u32],
     comp_type_frames: @mutable [|component_validator|::CompInstanceTypeFrame],
     seen_allowed_imports: @mutable [bool8]
-) -> |component_validator|::ComponentValidationFullResult {
+) -> |component_validator|::ComponentValidationFullResult
+    reaches |virtual_memory|::OsPageMemory
+{
     |component_validator|::validate_component_binary_into(
         bytes,
         byte_length,
@@ -131,7 +133,9 @@ public machine wasm_validate_component_binary_structure_into(
     byte_length: u64,
     core_decl_stack: @mutable [u32],
     comp_type_frames: @mutable [|component_validator|::CompInstanceTypeFrame]
-) -> |component_validator|::ComponentValidationResult {
+) -> |component_validator|::ComponentValidationResult
+    reaches |virtual_memory|::OsPageMemory
+{
     |component_validator|::validate_component_binary_structure_into(bytes, byte_length, core_decl_stack, comp_type_frames)
 }
 
@@ -182,26 +186,19 @@ public machine wasm_to_kebab_ident(
 public machine wasm_validate_core_binary(
     wasm_bytes: @[u8],
     byte_length: u64
-) -> |validator_binary|::SectionScanResult {
-    |wemit|::validate_core_wasm_binary(wasm_bytes, byte_length)
-}
-
-public machine wasm_validate_core_binary_dynamic(
-    wasm_bytes: @[u8],
-    byte_length: u64
 ) -> |validator_binary|::SectionScanResult
     reaches |virtual_memory|::OsPageMemory
 {
-    |wemit|::validate_core_wasm_binary_dynamic(wasm_bytes, byte_length)
+    |wemit|::validate_core_wasm_binary(wasm_bytes, byte_length)
 }
 
-public machine wasm_validate_component_binary_dynamic(
+public machine wasm_validate_component_binary(
     component_bytes: @[u8],
     byte_length: u64
 ) -> |component_validator|::ComponentValidationFullResult
     reaches |virtual_memory|::OsPageMemory
 {
-    |wemit|::validate_component_wasm_binary_dynamic(component_bytes, byte_length)
+    |wemit|::validate_component_wasm_binary(component_bytes, byte_length)
 }
 
 public machine wasm_op_simple(

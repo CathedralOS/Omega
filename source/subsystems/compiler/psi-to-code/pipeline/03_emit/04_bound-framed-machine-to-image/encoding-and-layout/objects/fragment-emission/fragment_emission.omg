@@ -1007,33 +1007,6 @@ public machine validate_resolved_function_fragment(
     }
 }
 
-machine block_origin_ids_sorted_loop(
-    block_ids: @[u32],
-    index: u64
-) -> bool8
-    requires index >= 1u64 && index <= block_ids.length
-    terminates by block_ids.length - index
-{
-    let outcome: bool8 = match index < block_ids.length {
-        false -> true,
-        true ->
-            match block_ids[index - 1u64] <= block_ids[index] {
-                false -> false,
-                true -> block_origin_ids_sorted_loop(block_ids, index + 1u64)
-            }
-    };
-    outcome
-}
-
-public machine block_origin_ids_sorted(
-    block_ids: @[u32]
-) -> bool8 {
-    transition block_ids.length <= 1u64 {
-        true -> true,
-        false -> block_origin_ids_sorted_loop(block_ids, 1u64)
-    }
-}
-
 machine lower_bound_block_origin_id(
     block_ids: @[u32],
     target_id: u32,
@@ -1064,56 +1037,31 @@ machine lower_bound_block_origin_id(
     outcome
 }
 
-machine find_block_origin_linear(
-    block_ids: @[u32],
-    target_id: u32,
-    index: u64
-) -> u64
-    requires index <= block_ids.length
-    ensures result <= block_ids.length
-    terminates by block_ids.length - index
-{
-    let outcome: u64 = match index < block_ids.length {
-        false -> block_ids.length,
-        true ->
-            match block_ids[index] == target_id {
-                true -> index,
-                false -> find_block_origin_linear(block_ids, target_id, index + 1u64)
-            }
-    };
-    outcome
-}
-
-// Mirrors Rust `find_block_origin` + `BlockOriginLookup` over a dense SoA `@[u32]` block-ID column:
-// O(1) aligned `hint_index` check, O(1) direct ID probe, O(log B) first-match lower bound when sorted,
-// and linear fallback when unsorted. Returns `block_ids.length` when not found.
+// Mirrors Rust `find_block_origin` + `BlockOriginLookup` over a canonically sorted dense SoA
+// `@[u32]` block-ID column: O(1) aligned `hint_index` check, O(1) direct ID probe, and
+// O(log B) first-match lower-bound binary search. Returns `block_ids.length` when not found.
 public machine lookup_block_origin_index(
     block_ids: @[u32],
     hint_index: u64,
-    target_id: u32,
-    is_sorted: bool8
+    target_id: u32
 ) -> u64
     ensures result <= block_ids.length
 {
     let outcome: u64 = match hint_index < block_ids.length && block_ids[hint_index] == target_id {
         true -> hint_index,
-        false ->
-            match is_sorted {
-                true -> {
-                    let direct: u64 = target_id as u64;
-                    match direct < block_ids.length && block_ids[direct] == target_id && (direct == 0u64 || block_ids[direct - 1u64] != target_id) {
-                        true -> direct,
-                        false -> {
-                            let position: u64 = lower_bound_block_origin_id(block_ids, target_id, 0u64, block_ids.length);
-                            match position < block_ids.length && block_ids[position] == target_id {
-                                true -> position,
-                                false -> block_ids.length
-                            }
-                        }
+        false -> {
+            let direct: u64 = target_id as u64;
+            match direct < block_ids.length && block_ids[direct] == target_id && (direct == 0u64 || block_ids[direct - 1u64] != target_id) {
+                true -> direct,
+                false -> {
+                    let position: u64 = lower_bound_block_origin_id(block_ids, target_id, 0u64, block_ids.length);
+                    match position < block_ids.length && block_ids[position] == target_id {
+                        true -> position,
+                        false -> block_ids.length
                     }
-                },
-                false -> find_block_origin_linear(block_ids, target_id, 0u64)
+                }
             }
+        }
     };
     outcome
 }

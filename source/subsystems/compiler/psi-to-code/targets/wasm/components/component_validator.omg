@@ -7,12 +7,14 @@
 // validation via `validator_body.omg`, helper core-module detection, and
 // zero-ambient-import contract enforcement.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/wasm/src/validate/component_validator.rs`
-// 1:1 with zero heap allocation, zero `crashes?`, and proved totality.
+// 1:1 with dynamic `DynamicBuffer`-backed embedded core-module validation, zero `crashes?`,
+// and proved totality.
 
 use components/component_model.omg;
 use binary/leb128.omg;
 use binary/validator_binary.omg;
 use binary/validator_body.omg as vbody;
+use {system}/virtual_memory/virtual_memory.omg;
 
 public const COMP_VAL_OK: u8 = 0u8;
 public const COMP_VAL_ERR_SHORT_HEADER: u8 = 1u8;
@@ -4541,6 +4543,7 @@ machine validate_nested_component_payload(
     frames: @mutable [CompInstanceTypeFrame]
 ) -> CursorResult
     requires payload_start <= sec_end && sec_end <= buffer.length && payload_len == sec_end - payload_start
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: CursorResult = match (payload_len < 8u64) || (validate_component_header(@buffer[payload_start..sec_end], payload_len) != COMP_VAL_OK) {
         true -> cursor_result(COMP_VAL_ERR_BAD_NESTED_COMPONENT, payload_start),
@@ -4567,6 +4570,7 @@ machine validate_nested_component_payload(
         frames: @mutable [CompInstanceTypeFrame]
     ) -> CursorResult
         requires outer_end <= buffer.length && frame_end <= outer_end && frame_cursor <= frame_end && depth <= frames.length
+        reaches |virtual_memory|::OsPageMemory
         terminates by remaining_budget
     {
         let outcome: CursorResult = match {
@@ -4606,7 +4610,7 @@ machine validate_nested_component_payload(
                                         }
                                     },
                                     1u8 -> {
-                                        let core_scan: |validator_binary|::SectionScanResult = |vbody|::validate_core_wasm_sections_and_bodies(
+                                        let core_scan: |validator_binary|::SectionScanResult = |vbody|::validate_core_wasm_sections_and_bodies_dynamic(
                                             @buffer[inner_payload_start..inner_sec_end],
                                             inner_payload_len
                                         );
@@ -4680,6 +4684,7 @@ machine validate_one_component_section(
     comp_frames: @mutable [CompInstanceTypeFrame]
 ) -> SectionAdvanceResult
     requires payload_start <= sec_end && sec_end <= buffer.length && payload_length == sec_end - payload_start
+    reaches |virtual_memory|::OsPageMemory
 {
     let selected_outcome: SectionAdvanceResult = match sec_id {
         0u8 -> {
@@ -4696,7 +4701,7 @@ machine validate_one_component_section(
             }
         },
         1u8 -> {
-            let core_scan: |validator_binary|::SectionScanResult = |vbody|::validate_core_wasm_sections_and_bodies(
+            let core_scan: |validator_binary|::SectionScanResult = |vbody|::validate_core_wasm_sections_and_bodies_dynamic(
                 @buffer[payload_start..sec_end],
                 payload_length
             );
@@ -4835,7 +4840,9 @@ public machine validate_component_binary_into(
     core_decl_stack: @mutable [u32],
     comp_type_frames: @mutable [CompInstanceTypeFrame],
     seen_allowed_imports: @mutable [bool8]
-) -> ComponentValidationFullResult {
+) -> ComponentValidationFullResult
+    reaches |virtual_memory|::OsPageMemory
+{
     let empty_spaces: ComponentValidatorSpaces = component_validator_spaces_new();
     let clear_limit: u64 = match allowed_name_spans.length <= seen_allowed_imports.length {
         true -> allowed_name_spans.length,
@@ -4886,6 +4893,7 @@ public machine validate_component_binary_into(
         comp_frames: @mutable [CompInstanceTypeFrame]
     ) -> ComponentValidationFullResult
         requires end_limit <= buffer.length && end_limit >= 8u64 && cursor <= end_limit
+        reaches |virtual_memory|::OsPageMemory
         terminates by remaining_budget
     {
         let outcome: ComponentValidationFullResult = match {
@@ -5028,7 +5036,9 @@ public machine validate_component_binary_structure_into(
     byte_length: u64,
     core_decl_stack: @mutable [u32],
     comp_type_frames: @mutable [CompInstanceTypeFrame]
-) -> ComponentValidationResult {
+) -> ComponentValidationResult
+    reaches |virtual_memory|::OsPageMemory
+{
     let empty_buffer: [u8; 1] = [0u8];
     let empty_spans: [ComponentNameSpan; 1] = [ComponentNameSpan { start_offset: 0u64, byte_length: 0u64 }];
     mutable empty_seen: [bool8; 1];

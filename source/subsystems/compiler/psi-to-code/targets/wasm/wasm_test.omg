@@ -2531,6 +2531,7 @@ public machine test_validate_core_wasm_binary_validates_function_bodies(
     _bufs: @mutable WasmTestBufs
 )
     satisfies WasmTests::run
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     // Positive twin: valid `() -> i32 { i32.const 42 }` module passes full validation.
@@ -6367,7 +6368,7 @@ public machine test_zero_fixed_caps_vreg_export_large_module_and_arith_twins(
         @long_export_name[..]
     );
     |wasm_test_support|::require_true(compiled.status == |emit|::WASM_COMPILE_OK && compiled.wasm_byte_length > 300u64);
-    |wasm_test_support|::require_true(|entry|::wasm_validate_core_binary_dynamic(@fixture.output_bytes[..], compiled.wasm_byte_length).status == |validator_binary|::VALIDATE_OK);
+    |wasm_test_support|::require_true(|entry|::wasm_validate_core_binary(@fixture.output_bytes[..], compiled.wasm_byte_length).status == |validator_binary|::VALIDATE_OK);
 
     // Negative twin: empty export name still fails closed.
     |wasm_test_support|::require_true(|wasm_emit_test_support|::emit_fixture_program(
@@ -6386,10 +6387,10 @@ public machine test_zero_fixed_caps_vreg_export_large_module_and_arith_twins(
     let code_section_header: [u8; 4] = [0x0Au8, 0x91u8, 0x03u8, 0x50u8];
     _ = |wasm_test_support|::append_bytes_slice(@mutable module80[..], 98u64, @code_section_header[..]);
     fill_80_bodies(@mutable module80[..], 0u64);
-    |wasm_test_support|::require_true(|entry|::wasm_validate_core_binary_dynamic(@module80[..], 502u64).status == |validator_binary|::VALIDATE_OK);
+    |wasm_test_support|::require_true(|entry|::wasm_validate_core_binary(@module80[..], 502u64).status == |validator_binary|::VALIDATE_OK);
     // Negative twin: corrupt 80th body's `i32.const` (0x41) to `i64.const` (0x42) -> type mismatch!
     module80[499u64] = 0x42u8;
-    |wasm_test_support|::require_true(|entry|::wasm_validate_core_binary_dynamic(@module80[..], 502u64).status != |validator_binary|::VALIDATE_OK);
+    |wasm_test_support|::require_true(|entry|::wasm_validate_core_binary(@module80[..], 502u64).status != |validator_binary|::VALIDATE_OK);
 
     // 3. `summarize_arithmetic_helper` handles > 250 body ops (261 ops = 128 safe-copy
     //    local_get/local_set pairs + final add + return) without hitting legacy 250/254 caps.

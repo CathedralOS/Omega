@@ -25,7 +25,6 @@ use core_module.omg;
 use binary/memory_arena_and_validator.omg as arena;
 use binary/validator_binary.omg as validator;
 use binary/validator_body.omg as vbody;
-use binary/validator_sections.omg as vs;
 use components/component_binary.omg;
 use components/wit_kebab_and_render.omg as wit_render;
 use {backend_wasm_emit_and_component_wrap}/emit_and_component_wrap.omg as emit_wrap;
@@ -4541,15 +4540,6 @@ machine copy_bytes_bounded(
     }
 }
 
-// Public validator helper for core WebAssembly binaries running full section
-// and function-body bytecode validation via `{backend_wasm}/binary/validator_body.omg`.
-public machine validate_core_wasm_binary(
-    wasm_bytes: @[u8],
-    byte_length: u64
-) -> |validator|::SectionScanResult {
-    |vbody|::validate_core_wasm_sections_and_bodies(wasm_bytes, byte_length)
-}
-
 machine max_u64(
     left: u64,
     right: u64
@@ -4560,266 +4550,15 @@ machine max_u64(
     }
 }
 
-// Dynamically allocates all 11 core Wasm validator tables via `DynamicBuffer<T>`
-// sized to the measured binary needs (plus any caller hints), eliminating all
-// fixed stack-array caps for both emitted and standalone core `.wasm` binaries.
-machine validate_core_wasm_with_dynamic_tables(
-    wasm_bytes: @[u8],
-    byte_length: u64,
-    use_external_contract: bool8,
-    expect_memory64: bool8,
-    needs: |vbody|::CoreWasmTableNeeds
-) -> |validator|::SectionScanResult
-    reaches |virtual_memory|::OsPageMemory
-{
-    let scan: |validator|::SectionScanResult = |validator|::scan_wasm_sections(wasm_bytes, byte_length);
-    let outcome: |validator|::SectionScanResult = match scan.status != |validator|::VALIDATE_OK || byte_length > wasm_bytes.length || byte_length < 8u64 {
-        true -> scan,
-        false ->
-            match |dynamic_buffer|::allocate_zeroed::<|vs|::FuncTypeSpan>(max_u64(needs.types_cap, 1u64)) {
-                |dynamic_buffer|::CreateOutcome::Failed -> failed_scan_overflow(scan),
-                |dynamic_buffer|::CreateOutcome::Ok { buffer as types_buf } ->
-                    match |dynamic_buffer|::allocate_zeroed::<u8>(max_u64(needs.val_types_cap, 64u64)) {
-                        |dynamic_buffer|::CreateOutcome::Failed -> {
-                            |dynamic_buffer|::release::<|vs|::FuncTypeSpan>(move types_buf);
-                            failed_scan_overflow(scan)
-                        },
-                        |dynamic_buffer|::CreateOutcome::Ok { buffer as val_types_buf } ->
-                            match |dynamic_buffer|::allocate_zeroed::<u32>(max_u64(needs.imported_funcs_cap, 1u64)) {
-                                |dynamic_buffer|::CreateOutcome::Failed -> {
-                                    |dynamic_buffer|::release::<u8>(move val_types_buf);
-                                    |dynamic_buffer|::release::<|vs|::FuncTypeSpan>(move types_buf);
-                                    failed_scan_overflow(scan)
-                                },
-                                |dynamic_buffer|::CreateOutcome::Ok { buffer as imp_funcs_buf } ->
-                                    match |dynamic_buffer|::allocate_zeroed::<u32>(max_u64(needs.defined_funcs_cap, 1u64)) {
-                                        |dynamic_buffer|::CreateOutcome::Failed -> {
-                                            |dynamic_buffer|::release::<u32>(move imp_funcs_buf);
-                                            |dynamic_buffer|::release::<u8>(move val_types_buf);
-                                            |dynamic_buffer|::release::<|vs|::FuncTypeSpan>(move types_buf);
-                                            failed_scan_overflow(scan)
-                                        },
-                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as def_funcs_buf } ->
-                                            match |dynamic_buffer|::allocate_zeroed::<u8>(max_u64(needs.tables_cap, 1u64)) {
-                                                |dynamic_buffer|::CreateOutcome::Failed -> {
-                                                    |dynamic_buffer|::release::<u32>(move def_funcs_buf);
-                                                    |dynamic_buffer|::release::<u32>(move imp_funcs_buf);
-                                                    |dynamic_buffer|::release::<u8>(move val_types_buf);
-                                                    |dynamic_buffer|::release::<|vs|::FuncTypeSpan>(move types_buf);
-                                                    failed_scan_overflow(scan)
-                                                },
-                                                |dynamic_buffer|::CreateOutcome::Ok { buffer as tables_buf } ->
-                                                    validate_core_tail(
-                                                        wasm_bytes,
-                                                        byte_length,
-                                                        use_external_contract,
-                                                        expect_memory64,
-                                                        scan,
-                                                        needs,
-                                                        move types_buf,
-                                                        move val_types_buf,
-                                                        move imp_funcs_buf,
-                                                        move def_funcs_buf,
-                                                        move tables_buf
-                                                    )
-                                            }
-                                    }
-                            }
-                    }
-            }
-    };
-    outcome
-
-    machine failed_scan_overflow(
-        scan: |validator|::SectionScanResult
-    ) -> |validator|::SectionScanResult {
-        |validator|::SectionScanResult {
-            error_offset: scan.error_offset,
-            section_count: scan.section_count,
-            type_section_offset: scan.type_section_offset,
-            code_section_offset: scan.code_section_offset,
-            seen_mask: scan.seen_mask,
-            status: |validator|::VALIDATE_ERR_STACK_OVERFLOW
-        }
-    }
-
-    machine release_prefix(
-        types_buf: |dynamic_buffer|::DynamicBuffer<|vs|::FuncTypeSpan>,
-        val_types_buf: |dynamic_buffer|::DynamicBuffer<u8>,
-        imp_funcs_buf: |dynamic_buffer|::DynamicBuffer<u32>,
-        def_funcs_buf: |dynamic_buffer|::DynamicBuffer<u32>,
-        tables_buf: |dynamic_buffer|::DynamicBuffer<u8>
-    )
-        reaches |virtual_memory|::OsPageMemory
-    {
-        |dynamic_buffer|::release::<u8>(move tables_buf);
-        |dynamic_buffer|::release::<u32>(move def_funcs_buf);
-        |dynamic_buffer|::release::<u32>(move imp_funcs_buf);
-        |dynamic_buffer|::release::<u8>(move val_types_buf);
-        |dynamic_buffer|::release::<|vs|::FuncTypeSpan>(move types_buf);
-    }
-
-    machine validate_core_tail(
-        wasm_bytes: @[u8],
-        byte_length: u64,
-        use_external_contract: bool8,
-        expect_memory64: bool8,
-        scan: |validator|::SectionScanResult,
-        needs: |vbody|::CoreWasmTableNeeds,
-        types_in: |dynamic_buffer|::DynamicBuffer<|vs|::FuncTypeSpan>,
-        val_types_in: |dynamic_buffer|::DynamicBuffer<u8>,
-        imp_funcs_in: |dynamic_buffer|::DynamicBuffer<u32>,
-        def_funcs_in: |dynamic_buffer|::DynamicBuffer<u32>,
-        tables_in: |dynamic_buffer|::DynamicBuffer<u8>
-    ) -> |validator|::SectionScanResult
-        reaches |virtual_memory|::OsPageMemory
-    {
-        mutable types_buf: |dynamic_buffer|::DynamicBuffer<|vs|::FuncTypeSpan> = move types_in;
-        mutable val_types_buf: |dynamic_buffer|::DynamicBuffer<u8> = move val_types_in;
-        mutable imp_funcs_buf: |dynamic_buffer|::DynamicBuffer<u32> = move imp_funcs_in;
-        mutable def_funcs_buf: |dynamic_buffer|::DynamicBuffer<u32> = move def_funcs_in;
-        mutable tables_buf: |dynamic_buffer|::DynamicBuffer<u8> = move tables_in;
-        let tail_outcome: |validator|::SectionScanResult = match |dynamic_buffer|::allocate_zeroed::<|vs|::DecodedGlobal>(max_u64(needs.globals_cap, 4u64)) {
-            |dynamic_buffer|::CreateOutcome::Failed -> {
-                release_prefix(move types_buf, move val_types_buf, move imp_funcs_buf, move def_funcs_buf, move tables_buf);
-                failed_scan_overflow(scan)
-            },
-            |dynamic_buffer|::CreateOutcome::Ok { buffer as globals_init } -> {
-                mutable globals_buf: |dynamic_buffer|::DynamicBuffer<|vs|::DecodedGlobal> = move globals_init;
-                match |dynamic_buffer|::allocate_zeroed::<|vs|::ExportNameSpan>(max_u64(needs.exports_cap, 4u64)) {
-                    |dynamic_buffer|::CreateOutcome::Failed -> {
-                        |dynamic_buffer|::release::<|vs|::DecodedGlobal>(move globals_buf);
-                        release_prefix(move types_buf, move val_types_buf, move imp_funcs_buf, move def_funcs_buf, move tables_buf);
-                        failed_scan_overflow(scan)
-                    },
-                    |dynamic_buffer|::CreateOutcome::Ok { buffer as exports_init } -> {
-                        mutable exports_buf: |dynamic_buffer|::DynamicBuffer<|vs|::ExportNameSpan> = move exports_init;
-                        match |dynamic_buffer|::allocate_zeroed::<u8>(max_u64(needs.locals_cap, 64u64)) {
-                            |dynamic_buffer|::CreateOutcome::Failed -> {
-                                |dynamic_buffer|::release::<|vs|::ExportNameSpan>(move exports_buf);
-                                |dynamic_buffer|::release::<|vs|::DecodedGlobal>(move globals_buf);
-                                release_prefix(move types_buf, move val_types_buf, move imp_funcs_buf, move def_funcs_buf, move tables_buf);
-                                failed_scan_overflow(scan)
-                            },
-                            |dynamic_buffer|::CreateOutcome::Ok { buffer as locals_init } -> {
-                                mutable locals_buf: |dynamic_buffer|::DynamicBuffer<u8> = move locals_init;
-                                match |dynamic_buffer|::allocate_zeroed::<u8>(max_u64(needs.val_stack_cap, 256u64)) {
-                                    |dynamic_buffer|::CreateOutcome::Failed -> {
-                                        |dynamic_buffer|::release::<u8>(move locals_buf);
-                                        |dynamic_buffer|::release::<|vs|::ExportNameSpan>(move exports_buf);
-                                        |dynamic_buffer|::release::<|vs|::DecodedGlobal>(move globals_buf);
-                                        release_prefix(move types_buf, move val_types_buf, move imp_funcs_buf, move def_funcs_buf, move tables_buf);
-                                        failed_scan_overflow(scan)
-                                    },
-                                    |dynamic_buffer|::CreateOutcome::Ok { buffer as val_stack_init } -> {
-                                        mutable val_stack_buf: |dynamic_buffer|::DynamicBuffer<u8> = move val_stack_init;
-                                        match |dynamic_buffer|::allocate_zeroed::<|vbody|::BodyControlFrame>(max_u64(needs.ctrl_stack_cap, 64u64)) {
-                                            |dynamic_buffer|::CreateOutcome::Failed -> {
-                                                |dynamic_buffer|::release::<u8>(move val_stack_buf);
-                                                |dynamic_buffer|::release::<u8>(move locals_buf);
-                                                |dynamic_buffer|::release::<|vs|::ExportNameSpan>(move exports_buf);
-                                                |dynamic_buffer|::release::<|vs|::DecodedGlobal>(move globals_buf);
-                                                release_prefix(move types_buf, move val_types_buf, move imp_funcs_buf, move def_funcs_buf, move tables_buf);
-                                                failed_scan_overflow(scan)
-                                            },
-                                            |dynamic_buffer|::CreateOutcome::Ok { buffer as ctrl_stack_init } -> {
-                                                mutable ctrl_stack_buf: |dynamic_buffer|::DynamicBuffer<|vbody|::BodyControlFrame> = move ctrl_stack_init;
-                                                match |dynamic_buffer|::allocate_zeroed::<u32>(max_u64(needs.br_table_cap, 64u64)) {
-                                                    |dynamic_buffer|::CreateOutcome::Failed -> {
-                                                        |dynamic_buffer|::release::<|vbody|::BodyControlFrame>(move ctrl_stack_buf);
-                                                        |dynamic_buffer|::release::<u8>(move val_stack_buf);
-                                                        |dynamic_buffer|::release::<u8>(move locals_buf);
-                                                        |dynamic_buffer|::release::<|vs|::ExportNameSpan>(move exports_buf);
-                                                        |dynamic_buffer|::release::<|vs|::DecodedGlobal>(move globals_buf);
-                                                        release_prefix(
-                                                            move types_buf,
-                                                            move val_types_buf,
-                                                            move imp_funcs_buf,
-                                                            move def_funcs_buf,
-                                                            move tables_buf
-                                                        );
-                                                        failed_scan_overflow(scan)
-                                                    },
-                                                    |dynamic_buffer|::CreateOutcome::Ok { buffer as br_table_init } -> {
-                                                        mutable br_table_buf: |dynamic_buffer|::DynamicBuffer<u32> = move br_table_init;
-                                                        let validated: |validator|::SectionScanResult = match use_external_contract {
-                                                            true -> {
-                                                                let full: |vbody|::ModuleValidateResult = |vbody|::validate_wasm_binary(
-                                                                    wasm_bytes,
-                                                                    byte_length,
-                                                                    expect_memory64,
-                                                                    0u64,
-                                                                    |dynamic_buffer|::as_mut_slice::<|vs|::FuncTypeSpan>(@mutable types_buf),
-                                                                    |dynamic_buffer|::as_mut_slice::<u8>(@mutable val_types_buf),
-                                                                    |dynamic_buffer|::as_mut_slice::<u32>(@mutable imp_funcs_buf),
-                                                                    |dynamic_buffer|::as_mut_slice::<u32>(@mutable def_funcs_buf),
-                                                                    |dynamic_buffer|::as_mut_slice::<u8>(@mutable tables_buf),
-                                                                    |dynamic_buffer|::as_mut_slice::<|vs|::DecodedGlobal>(@mutable globals_buf),
-                                                                    |dynamic_buffer|::as_mut_slice::<|vs|::ExportNameSpan>(@mutable exports_buf),
-                                                                    |dynamic_buffer|::as_mut_slice::<u8>(@mutable locals_buf),
-                                                                    |dynamic_buffer|::as_mut_slice::<u8>(@mutable val_stack_buf),
-                                                                    |dynamic_buffer|::as_mut_slice::<|vbody|::BodyControlFrame>(@mutable ctrl_stack_buf),
-                                                                    |dynamic_buffer|::as_mut_slice::<u32>(@mutable br_table_buf)
-                                                                );
-                                                                |vbody|::scan_result_from_body_result(scan, full)
-                                                            },
-                                                            false ->
-                                                                |vbody|::validate_core_wasm_sections_and_bodies_into(
-                                                                    wasm_bytes,
-                                                                    byte_length,
-                                                                    |dynamic_buffer|::as_mut_slice::<|vs|::FuncTypeSpan>(@mutable types_buf),
-                                                                    |dynamic_buffer|::as_mut_slice::<u8>(@mutable val_types_buf),
-                                                                    |dynamic_buffer|::as_mut_slice::<u32>(@mutable imp_funcs_buf),
-                                                                    |dynamic_buffer|::as_mut_slice::<u32>(@mutable def_funcs_buf),
-                                                                    |dynamic_buffer|::as_mut_slice::<u8>(@mutable tables_buf),
-                                                                    |dynamic_buffer|::as_mut_slice::<|vs|::DecodedGlobal>(@mutable globals_buf),
-                                                                    |dynamic_buffer|::as_mut_slice::<|vs|::ExportNameSpan>(@mutable exports_buf),
-                                                                    |dynamic_buffer|::as_mut_slice::<u8>(@mutable locals_buf),
-                                                                    |dynamic_buffer|::as_mut_slice::<u8>(@mutable val_stack_buf),
-                                                                    |dynamic_buffer|::as_mut_slice::<|vbody|::BodyControlFrame>(@mutable ctrl_stack_buf),
-                                                                    |dynamic_buffer|::as_mut_slice::<u32>(@mutable br_table_buf)
-                                                                )
-                                                        };
-                                                        |dynamic_buffer|::release::<u32>(move br_table_buf);
-                                                        |dynamic_buffer|::release::<|vbody|::BodyControlFrame>(move ctrl_stack_buf);
-                                                        |dynamic_buffer|::release::<u8>(move val_stack_buf);
-                                                        |dynamic_buffer|::release::<u8>(move locals_buf);
-                                                        |dynamic_buffer|::release::<|vs|::ExportNameSpan>(move exports_buf);
-                                                        |dynamic_buffer|::release::<|vs|::DecodedGlobal>(move globals_buf);
-                                                        release_prefix(
-                                                            move types_buf,
-                                                            move val_types_buf,
-                                                            move imp_funcs_buf,
-                                                            move def_funcs_buf,
-                                                            move tables_buf
-                                                        );
-                                                        validated
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        };
-        tail_outcome
-    }
-}
-
 // Public dynamic validator for arbitrary-size core WebAssembly binaries backed
 // entirely by `DynamicBuffer<T>` sized from a linear section pre-scan.
-public machine validate_core_wasm_binary_dynamic(
+public machine validate_core_wasm_binary(
     wasm_bytes: @[u8],
     byte_length: u64
 ) -> |validator|::SectionScanResult
     reaches |virtual_memory|::OsPageMemory
 {
-    let needs: |vbody|::CoreWasmTableNeeds = |vbody|::measure_core_wasm_table_needs(wasm_bytes, byte_length);
-    validate_core_wasm_with_dynamic_tables(wasm_bytes, byte_length, false, false, needs)
+    |vbody|::validate_core_wasm_sections_and_bodies_dynamic(wasm_bytes, byte_length)
 }
 
 // Validate a freshly encoded core module with dynamically sized buffers
@@ -4851,12 +4590,13 @@ machine validate_emitted_core_wasm(
         ctrl_stack_cap: max_u64(measured.ctrl_stack_cap, ctrl_stack_cap),
         br_table_cap: max_u64(measured.br_table_cap, br_table_cap)
     };
-    validate_core_wasm_with_dynamic_tables(wasm_bytes, byte_length, true, expect_memory64, combined)
+    |vbody|::validate_core_wasm_with_dynamic_tables(wasm_bytes, byte_length, true, expect_memory64, combined)
 }
 
 // Public dynamic validator for zero-ambient-import WebAssembly Component binaries
-// allocating nesting stacks via `DynamicBuffer<T>` (no fixed `[16]` stack ceiling).
-public machine validate_component_wasm_binary_dynamic(
+// allocating nesting stacks and embedded core-module validator tables via
+// `DynamicBuffer<T>` (no fixed `[16]` nesting or 64-function ceilings).
+public machine validate_component_wasm_binary(
     component_bytes: @[u8],
     byte_length: u64
 ) -> |comp_val|::ComponentValidationFullResult
@@ -4895,29 +4635,6 @@ public machine validate_component_wasm_binary_dynamic(
         }
     };
     outcome
-}
-
-// Pure (`reaches none`) validator helper for small zero-ambient-import WebAssembly
-// Component binaries using canonical `{backend_wasm}/component_validator.omg`.
-public machine validate_component_wasm_binary(
-    component_bytes: @[u8],
-    byte_length: u64
-) -> |comp_val|::ComponentValidationFullResult {
-    let empty_buffer: [u8; 1] = [0u8];
-    let empty_spans: [|comp_val|::ComponentNameSpan; 1] = [|comp_val|::ComponentNameSpan { start_offset: 0u64, byte_length: 0u64 }];
-    mutable core_declaration_stack: [u32; 16];
-    mutable comp_type_frames: [|comp_val|::CompInstanceTypeFrame; 16];
-    mutable empty_seen: [bool8; 1];
-    |comp_val|::validate_component_binary_into(
-        component_bytes,
-        byte_length,
-        @empty_buffer[0u64..0u64],
-        @empty_spans[0u64..0u64],
-        true,
-        @mutable core_declaration_stack[..],
-        @mutable comp_type_frames[..],
-        @mutable empty_seen[0u64..0u64]
-    )
 }
 
 // Match the freestanding branch of targets/wasm/src/emit.rs. Keep the
@@ -8737,7 +8454,7 @@ machine emit_component_finalize(
                 encoded.status == |leb128|::CODEC_ERR_BUFFER_TOO_SMALL -> failed_component(WASM_COMPILE_ERR_OUTPUT_BUFFER_TOO_SMALL, |comp_val|::COMP_VAL_OK),
                 encoded.status != |leb128|::CODEC_OK -> failed_component(WASM_COMPILE_ERR_COMPONENT_ENCODE_FAILED, |comp_val|::COMP_VAL_OK),
                 _ -> {
-                    let check: |comp_val|::ComponentValidationFullResult = validate_component_wasm_binary_dynamic(@component_output[..], encoded.next_cursor);
+                    let check: |comp_val|::ComponentValidationFullResult = validate_component_wasm_binary(@component_output[..], encoded.next_cursor);
                     let wrapper_policy: u64 = match command {
                         true -> |emit_wrap|::ENTRY_WRAPPER_COMPONENT_RUN,
                         false -> DIRECT_EXPORT_POLICY

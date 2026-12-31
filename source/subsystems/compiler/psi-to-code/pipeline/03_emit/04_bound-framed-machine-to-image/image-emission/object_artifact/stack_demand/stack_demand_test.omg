@@ -122,7 +122,7 @@ public machine test_canonical_stack_program_check()
     assert_true(!|stack_demand|::is_canonical_stack_program(@functions_unsorted[..], @calls_ok[..], @foreign_ok[..]));
 }
 
-public machine test_stackless_exit_soa_sorted_and_unsorted()
+public machine test_stackless_exit_soa_sorted()
     satisfies StackDemandTests::run
     crashes? Trap
 {
@@ -131,23 +131,10 @@ public machine test_stackless_exit_soa_sorted_and_unsorted()
     let s_exit: [bool8; 5] = [true, true, true, true, false];
     let s_offsets: [u64; 5] = [0u64, 0u64, 0u64, 4u64, 0u64];
     let s_bytes: [u64; 5] = [14u64, 14u64, 14u64, 14u64, 14u64];
-    let sorted: bool8 = |stack_demand|::settlement_machines_sorted(@s_machines[..]);
-    assert_true(sorted);
-    assert_true(|stack_demand|::is_unique_stackless_exit_soa(@s_machines[..], @s_exit[..], @s_offsets[..], @s_bytes[..], 10u64, 14u64, sorted));
-    assert_true(!|stack_demand|::is_unique_stackless_exit_soa(@s_machines[..], @s_exit[..], @s_offsets[..], @s_bytes[..], 10u64, 16u64, sorted));
-    assert_true(!|stack_demand|::is_unique_stackless_exit_soa(@s_machines[..], @s_exit[..], @s_offsets[..], @s_bytes[..], 20u64, 14u64, sorted));
-    assert_true(!|stack_demand|::is_unique_stackless_exit_soa(@s_machines[..], @s_exit[..], @s_offsets[..], @s_bytes[..], 30u64, 14u64, sorted));
-    assert_true(!|stack_demand|::is_unique_stackless_exit_soa(@s_machines[..], @s_exit[..], @s_offsets[..], @s_bytes[..], 40u64, 14u64, sorted));
-    assert_true(!|stack_demand|::is_unique_stackless_exit_soa(@s_machines[..], @s_exit[..], @s_offsets[..], @s_bytes[..], 99u64, 14u64, sorted));
-
-    // Unsorted SoA table falls back to linear scan with exact uniqueness semantics.
-    let u_machines: [u64; 4] = [30u64, 10u64, 20u64, 30u64];
-    let u_exit: [bool8; 4] = [true, true, true, true];
-    let u_offsets: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
-    let u_bytes: [u64; 4] = [14u64, 14u64, 14u64, 14u64];
-    let unsorted: bool8 = |stack_demand|::settlement_machines_sorted(@u_machines[..]);
-    assert_true(!unsorted);
-    assert_true(|stack_demand|::is_unique_stackless_exit_soa(@u_machines[..], @u_exit[..], @u_offsets[..], @u_bytes[..], 10u64, 14u64, unsorted));
-    assert_true(!|stack_demand|::is_unique_stackless_exit_soa(@u_machines[..], @u_exit[..], @u_offsets[..], @u_bytes[..], 30u64, 14u64, unsorted));
-    assert_true(!|stack_demand|::is_unique_stackless_exit_soa(@u_machines[..], @u_exit[..], @u_offsets[..], @u_bytes[..], 50u64, 14u64, unsorted));
+    assert_true(|stack_demand|::is_unique_stackless_exit_soa(@s_machines[..], @s_exit[..], @s_offsets[..], @s_bytes[..], 10u64, 14u64));
+    assert_true(!|stack_demand|::is_unique_stackless_exit_soa(@s_machines[..], @s_exit[..], @s_offsets[..], @s_bytes[..], 10u64, 16u64));
+    assert_true(!|stack_demand|::is_unique_stackless_exit_soa(@s_machines[..], @s_exit[..], @s_offsets[..], @s_bytes[..], 20u64, 14u64));
+    assert_true(!|stack_demand|::is_unique_stackless_exit_soa(@s_machines[..], @s_exit[..], @s_offsets[..], @s_bytes[..], 30u64, 14u64));
+    assert_true(!|stack_demand|::is_unique_stackless_exit_soa(@s_machines[..], @s_exit[..], @s_offsets[..], @s_bytes[..], 40u64, 14u64));
+    assert_true(!|stack_demand|::is_unique_stackless_exit_soa(@s_machines[..], @s_exit[..], @s_offsets[..], @s_bytes[..], 99u64, 14u64));
 }

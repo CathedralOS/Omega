@@ -502,52 +502,19 @@ public machine resolve_internal_call_target(
     }
 }
 
-// Dense SoA sortedness check over `@[u32]` trampoline source machine IDs.
-public machine trampoline_sources_sorted(
-    from_machines: @[u32]
-) -> bool8 {
-    transition from_machines.length <= 1u64 {
-        true -> true,
-        false -> scan_sorted(from_machines, 1u64)
-    }
-
-    machine scan_sorted(
-        ids: @[u32],
-        index: u64
-    ) -> bool8
-        requires index >= 1u64 && index <= ids.length
-        terminates by ids.length - index
-    {
-        let outcome: bool8 = match index < ids.length {
-            false -> true,
-            true -> {
-                let previous: u32 = ids[index - 1u64];
-                let curr: u32 = ids[index];
-                match previous <= curr {
-                    false -> false,
-                    true -> scan_sorted(ids, index + 1u64)
-                }
-            }
-        };
-        outcome
-    }
-}
-
 // Dense SoA trampoline chain resolution mirroring `text_placement::direct_tail_call_trampolines`
-// and `resolve_trampoline_target`: O(1) empty fast path, O(log T) lower-bound binary
-// search per hop when `is_sorted`, and linear fallback when unsorted, returning `callee`
-// unchanged on cycles.
+// and `resolve_trampoline_target` over canonically sorted `from_machines`: O(1) empty fast path
+// and O(log T) lower-bound binary search per hop, returning `callee` unchanged on cycles.
 public machine resolve_internal_call_target_soa(
     from_machines: @[u32],
     to_machines: @[u32],
-    callee: u32,
-    is_sorted: bool8
+    callee: u32
 ) -> u32
     requires from_machines.length == to_machines.length
 {
     transition from_machines.length == 0u64 {
         true -> callee,
-        false -> chase_soa(from_machines, to_machines, callee, callee, 0u64, is_sorted)
+        false -> chase_soa(from_machines, to_machines, callee, callee, 0u64)
     }
 
     machine lower_bound_u32(
@@ -579,46 +546,20 @@ public machine resolve_internal_call_target_soa(
         outcome
     }
 
-    machine find_linear_u32(
-        ids: @[u32],
-        target: u32,
-        index: u64
-    ) -> u64
-        requires index <= ids.length
-        ensures result <= ids.length
-        terminates by ids.length - index
-    {
-        let outcome: u64 = match index < ids.length {
-            false -> ids.length,
-            true ->
-                match ids[index] == target {
-                    true -> index,
-                    false -> find_linear_u32(ids, target, index + 1u64)
-                }
-        };
-        outcome
-    }
-
     machine find_edge_soa(
         ids: @[u32],
-        target: u32,
-        sorted: bool8
+        target: u32
     ) -> u64
         ensures result <= ids.length
     {
-        let outcome: u64 = match sorted {
-            true -> {
-                let position: u64 = lower_bound_u32(ids, target, 0u64, ids.length);
-                match position < ids.length {
-                    true ->
-                        match ids[position] == target {
-                            true -> position,
-                            false -> ids.length
-                        },
+        let position: u64 = lower_bound_u32(ids, target, 0u64, ids.length);
+        let outcome: u64 = match position < ids.length {
+            true ->
+                match ids[position] == target {
+                    true -> position,
                     false -> ids.length
-                }
-            },
-            false -> find_linear_u32(ids, target, 0u64)
+                },
+            false -> ids.length
         };
         outcome
     }
@@ -628,13 +569,12 @@ public machine resolve_internal_call_target_soa(
         tos: @[u32],
         start: u32,
         current: u32,
-        hops: u64,
-        sorted: bool8
+        hops: u64
     ) -> u32
         requires froms.length == tos.length && hops <= froms.length
         terminates by froms.length - hops
     {
-        let found: u64 = find_edge_soa(froms, current, sorted);
+        let found: u64 = find_edge_soa(froms, current);
         let outcome: u32 = match found < froms.length {
             false -> current,
             true ->
@@ -644,7 +584,7 @@ public machine resolve_internal_call_target_soa(
                         let nxt: u32 = tos[found];
                         match nxt == start {
                             true -> start,
-                            false -> chase_soa(froms, tos, start, nxt, hops + 1u64, sorted)
+                            false -> chase_soa(froms, tos, start, nxt, hops + 1u64)
                         }
                     }
                 }

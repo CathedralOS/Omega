@@ -283,14 +283,16 @@ public machine test_ordinary_block_position_classification_and_lookup()
     assert_true(|ordinary_fixups_and_fallthrough|::find_ordinary_block_position(@sparse_sorted[..], 99u32, sorted_kind) == 4u64);
     assert_true(|ordinary_fixups_and_fallthrough|::find_ordinary_block_position(@sparse_sorted[..], 13u32, sorted_kind) == 5u64);
 
-    // 3. Unsorted & duplicate non-strictly-sorted fall back to linear
+    // 3. Unsorted & duplicate non-strictly-sorted fail closed (no linear scan fallback).
     let unsorted: [u32; 4] = [30u32, 10u32, 40u32, 20u32];
     let unsorted_kind: u8 = |ordinary_fixups_and_fallthrough|::classify_ordinary_block_ids(@unsorted[..]);
     assert_true(unsorted_kind == |ordinary_fixups_and_fallthrough|::BLOCK_ORDER_UNSORTED);
-    assert_true(|ordinary_fixups_and_fallthrough|::find_ordinary_block_position(@unsorted[..], 30u32, unsorted_kind) == 0u64);
-    assert_true(|ordinary_fixups_and_fallthrough|::find_ordinary_block_position(@unsorted[..], 20u32, unsorted_kind) == 3u64);
+    assert_true(|ordinary_fixups_and_fallthrough|::find_ordinary_block_position(@unsorted[..], 30u32, unsorted_kind) == 4u64);
+    assert_true(|ordinary_fixups_and_fallthrough|::find_ordinary_block_position(@unsorted[..], 20u32, unsorted_kind) == 4u64);
     assert_true(|ordinary_fixups_and_fallthrough|::find_ordinary_block_position(@unsorted[..], 25u32, unsorted_kind) == 4u64);
 
     let dup_sorted: [u32; 3] = [0u32, 5u32, 5u32];
-    assert_true(|ordinary_fixups_and_fallthrough|::classify_ordinary_block_ids(@dup_sorted[..]) == |ordinary_fixups_and_fallthrough|::BLOCK_ORDER_UNSORTED);
+    let dup_kind: u8 = |ordinary_fixups_and_fallthrough|::classify_ordinary_block_ids(@dup_sorted[..]);
+    assert_true(dup_kind == |ordinary_fixups_and_fallthrough|::BLOCK_ORDER_UNSORTED);
+    assert_true(|ordinary_fixups_and_fallthrough|::find_ordinary_block_position(@dup_sorted[..], 5u32, dup_kind) == 3u64);
 }

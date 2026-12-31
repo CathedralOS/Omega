@@ -2,6 +2,7 @@ use binary/leb128.omg;
 use binary/module_codec.omg;
 use components/component_model.omg;
 use components/component_validator.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 use wasm.omg;
 use wasm_test_support.omg;
 use binary/wasm_codec_test_support.omg;
@@ -14,9 +15,10 @@ public data ComponentValidatorTestBufs {
     scratch_bytes: [u8; 1024];
 }
 
-public data ComponentValidatorTestFn = machine(bufs: @mutable ComponentValidatorTestBufs) crashes? Trap;
+public data ComponentValidatorTestFn = machine(bufs: @mutable ComponentValidatorTestBufs) reaches |virtual_memory|::OsPageMemory crashes? Trap;
 
 public machine with_component_validator_bufs<const Test: ComponentValidatorTestFn>()
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable buffers: ComponentValidatorTestBufs;
@@ -27,6 +29,7 @@ public trait WasmComponentValidatorTests {
     machine run(
         bufs: @mutable ComponentValidatorTestBufs
     )
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap;
 }
 
@@ -1245,4 +1248,92 @@ public machine test_nested_component_and_helper_import_enforcement(
         hybrid_component_end,
         true
     ).status == |component_validator|::COMP_VAL_ERR_INVALID_CORE_MODULE);
+}
+
+machine fill_80_embedded_core_bodies(
+    buffer: @mutable [u8],
+    body_index: u64
+)
+    requires buffer.length >= 512u64 && body_index <= 80u64
+    terminates by 80u64 - body_index
+{
+    match body_index < 80u64 {
+        false -> {},
+        true -> {
+            let offset: u64 = 102u64 + body_index * 5u64;
+            buffer[offset] = 0x04u8;
+            buffer[offset + 1u64] = 0x00u8;
+            buffer[offset + 2u64] = 0x41u8;
+            buffer[offset + 3u64] = 0x2Au8;
+            buffer[offset + 4u64] = 0x0Bu8;
+            fill_80_embedded_core_bodies(buffer, body_index + 1u64)
+        }
+    };
+}
+
+public machine test_embedded_core_module_over_64_functions_dynamic_validation(
+    bufs: @mutable ComponentValidatorTestBufs
+)
+    satisfies WasmComponentValidatorTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    // Build a valid 80-function (> legacy 64-function cap) core Wasm module (502 bytes):
+    // type 0: () -> i32; 80 defined functions of type 0, each returning `i32.const 42`.
+    mutable module80: [u8; 512];
+    let module80_prefix: [u8; 18] = [
+        0x00u8, 0x61u8, 0x73u8, 0x6Du8, 0x01u8, 0x00u8, 0x00u8, 0x00u8, 0x01u8, 0x05u8, 0x01u8, 0x60u8, 0x00u8, 0x01u8, 0x7Fu8, 0x03u8, 0x51u8, 0x50u8
+    ];
+    _ = |wasm_test_support|::append_bytes_slice(@mutable module80[..], 0u64, @module80_prefix[..]);
+    let code_section_header: [u8; 4] = [0x0Au8, 0x91u8, 0x03u8, 0x50u8];
+    _ = |wasm_test_support|::append_bytes_slice(@mutable module80[..], 98u64, @code_section_header[..]);
+    fill_80_embedded_core_bodies(@mutable module80[..], 0u64);
+
+    // 1. Positive twin: top-level component embedding the 80-function core module passes
+    //    dynamic component validation (`wasm_validate_component_binary` and structure check).
+    let after_header: u64 = encode_component_header_checked(@mutable bufs.component_bytes[..]);
+    let top_valid_end: u64 = encode_core_module_section_checked(@mutable bufs.component_bytes[..], after_header, @module80[..], 502u64);
+    |wasm_test_support|::require_true(|wasm|::wasm_validate_component_binary(@bufs.component_bytes[..], top_valid_end).status == |component_validator|::COMP_VAL_OK);
+    |wasm_test_support|::require_true(|component_validator_test_support|::validate_component_structure(@bufs.component_bytes[..], top_valid_end).status == |component_validator|::COMP_VAL_OK);
+
+    // 2. Positive twin: nested component embedding the 80-function core module passes.
+    let minimal_core_length: u64 = encode_minimal_core_module(@mutable bufs.core_module_bytes[..]);
+    let after_outer_core: u64 = encode_core_module_section_checked(
+        @mutable bufs.component_bytes[..],
+        after_header,
+        @bufs.core_module_bytes[..],
+        minimal_core_length
+    );
+    let after_nested_header: u64 = encode_component_header_checked(@mutable bufs.section_payload[..]);
+    let nested_core_end: u64 = encode_core_module_section_checked(@mutable bufs.section_payload[..], after_nested_header, @module80[..], 502u64);
+    let nested_valid_end: u64 = |wasm_codec_test_support|::append_wasm_section(
+        @mutable bufs.component_bytes[..],
+        after_outer_core,
+        |component_model|::COMP_SECTION_COMPONENT,
+        @bufs.section_payload[..],
+        nested_core_end
+    );
+    |wasm_test_support|::require_true(|wasm|::wasm_validate_component_binary(@bufs.component_bytes[..], nested_valid_end).status == |component_validator|::COMP_VAL_OK);
+
+    // 3. Negative twins: corrupting the 80th body's `i32.const` (0x41) to `i64.const` (0x42)
+    //    is rejected in both top-level and nested embedded core modules.
+    module80[499u64] = 0x42u8;
+    let top_invalid_end: u64 = encode_core_module_section_checked(@mutable bufs.component_bytes[..], after_header, @module80[..], 502u64);
+    |wasm_test_support|::require_true(|wasm|::wasm_validate_component_binary(@bufs.component_bytes[..], top_invalid_end).status == |component_validator|::COMP_VAL_ERR_INVALID_CORE_MODULE);
+
+    let after_outer_core_bad: u64 = encode_core_module_section_checked(
+        @mutable bufs.component_bytes[..],
+        after_header,
+        @bufs.core_module_bytes[..],
+        minimal_core_length
+    );
+    let nested_core_bad_end: u64 = encode_core_module_section_checked(@mutable bufs.section_payload[..], after_nested_header, @module80[..], 502u64);
+    let nested_invalid_end: u64 = |wasm_codec_test_support|::append_wasm_section(
+        @mutable bufs.component_bytes[..],
+        after_outer_core_bad,
+        |component_model|::COMP_SECTION_COMPONENT,
+        @bufs.section_payload[..],
+        nested_core_bad_end
+    );
+    |wasm_test_support|::require_true(|wasm|::wasm_validate_component_binary(@bufs.component_bytes[..], nested_invalid_end).status == |component_validator|::COMP_VAL_ERR_INVALID_CORE_MODULE);
 }

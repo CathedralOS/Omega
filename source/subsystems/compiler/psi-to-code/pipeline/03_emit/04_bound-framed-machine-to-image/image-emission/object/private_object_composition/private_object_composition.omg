@@ -162,44 +162,14 @@ public machine remap_symbol_handle(
     }
 }
 
-// Returns true when `local_handles` is sorted in non-decreasing order so
-// `remap_symbol_handle_soa` can resolve cache-cold misses in O(log S).
-public machine symbol_bindings_sorted(
-    local_handles: @[u64]
-) -> bool8 {
-    transition local_handles.length <= 1u64 {
-        true -> true,
-        false -> scan_sorted(local_handles, 1u64)
-    }
-
-    machine scan_sorted(
-        local_handles: @[u64],
-        index: u64
-    ) -> bool8
-        requires index >= 1u64 && index <= local_handles.length
-        terminates by local_handles.length - index
-    {
-        let outcome: bool8 = match index < local_handles.length {
-            false -> true,
-            true ->
-                match local_handles[index - 1u64] <= local_handles[index] {
-                    false -> false,
-                    true -> scan_sorted(local_handles, index + 1u64)
-                }
-        };
-        outcome
-    }
-}
-
-// Dense SoA symbol remap mirroring `private_object_composition.rs::remap`:
-// probes O(1) direct index `local_handles[local_handle] == local_handle` first,
-// then falls back to O(log S) lower-bound binary search when `is_sorted`, or
-// linear scan otherwise.
+// Dense SoA symbol remap mirroring `private_object_composition.rs::remap` over
+// canonically sorted `local_handles`: probes O(1) direct index
+// `local_handles[local_handle] == local_handle` first, then resolves via O(log S)
+// lower-bound binary search.
 public machine remap_symbol_handle_soa(
     local_handles: @[u64],
     linked_handles: @[u64],
-    local_handle: u64,
-    is_sorted: bool8
+    local_handle: u64
 ) -> RemapResult
     requires local_handles.length == linked_handles.length
 {
@@ -207,33 +177,27 @@ public machine remap_symbol_handle_soa(
         true ->
             match local_handles[local_handle] == local_handle {
                 true -> RemapResult { status: COMP_OK, linked_handle: linked_handles[local_handle] },
-                false -> fallback(local_handles, linked_handles, local_handle, is_sorted)
+                false -> lookup_sorted(local_handles, linked_handles, local_handle)
             },
-        false -> fallback(local_handles, linked_handles, local_handle, is_sorted)
+        false -> lookup_sorted(local_handles, linked_handles, local_handle)
     };
     outcome
 
-    machine fallback(
+    machine lookup_sorted(
         local_handles: @[u64],
         linked_handles: @[u64],
-        local_handle: u64,
-        is_sorted: bool8
+        local_handle: u64
     ) -> RemapResult
         requires local_handles.length == linked_handles.length
     {
-        let outcome: RemapResult = match is_sorted {
-            true -> {
-                let index: u64 = lower_bound(local_handles, 0u64, local_handles.length, local_handle);
-                match index < local_handles.length {
-                    false -> RemapResult { status: COMP_ERR_MISSING_SYMBOL_BINDING, linked_handle: 0u64 },
-                    true ->
-                        match local_handles[index] == local_handle {
-                            true -> RemapResult { status: COMP_OK, linked_handle: linked_handles[index] },
-                            false -> RemapResult { status: COMP_ERR_MISSING_SYMBOL_BINDING, linked_handle: 0u64 }
-                        }
+        let index: u64 = lower_bound(local_handles, 0u64, local_handles.length, local_handle);
+        let outcome: RemapResult = match index < local_handles.length {
+            false -> RemapResult { status: COMP_ERR_MISSING_SYMBOL_BINDING, linked_handle: 0u64 },
+            true ->
+                match local_handles[index] == local_handle {
+                    true -> RemapResult { status: COMP_OK, linked_handle: linked_handles[index] },
+                    false -> RemapResult { status: COMP_ERR_MISSING_SYMBOL_BINDING, linked_handle: 0u64 }
                 }
-            },
-            false -> scan_linear(local_handles, linked_handles, 0u64, local_handle)
         };
         outcome
     }
@@ -263,26 +227,6 @@ public machine remap_symbol_handle_soa(
                     }
                 }
             }
-        };
-        outcome
-    }
-
-    machine scan_linear(
-        local_handles: @[u64],
-        linked_handles: @[u64],
-        index: u64,
-        local_handle: u64
-    ) -> RemapResult
-        requires local_handles.length == linked_handles.length && index <= local_handles.length
-        terminates by local_handles.length - index
-    {
-        let outcome: RemapResult = match index < local_handles.length {
-            false -> RemapResult { status: COMP_ERR_MISSING_SYMBOL_BINDING, linked_handle: 0u64 },
-            true ->
-                match local_handles[index] == local_handle {
-                    true -> RemapResult { status: COMP_OK, linked_handle: linked_handles[index] },
-                    false -> scan_linear(local_handles, linked_handles, index + 1u64, local_handle)
-                }
         };
         outcome
     }

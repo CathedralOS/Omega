@@ -603,14 +603,13 @@ public machine exit_instruction_ids_strictly_increasing(
     }
 }
 
-// Dense SoA instruction lookup mirroring `exit_contract::{produce,validate}`:
-// O(1) positional hint probe -> O(log I) binary search when strictly increasing ->
-// linear fallback when unsorted. Returns `inst_ids.length` when absent.
+// Dense SoA instruction lookup mirroring `exit_contract::{produce,validate}` over
+// canonically strictly-increasing instruction IDs: O(1) positional hint probe ->
+// O(log I) binary search. Returns `inst_ids.length` when absent.
 public machine find_exit_instruction_index(
     inst_ids: @[u32],
     hint_index: u64,
-    target_id: u32,
-    is_strictly_increasing: bool8
+    target_id: u32
 ) -> u64
     ensures result <= inst_ids.length
 {
@@ -618,32 +617,26 @@ public machine find_exit_instruction_index(
         true ->
             match inst_ids[hint_index] == target_id {
                 true -> hint_index,
-                false -> lookup_fallback(inst_ids, target_id, is_strictly_increasing)
+                false -> lookup_sorted(inst_ids, target_id)
             },
-        false -> lookup_fallback(inst_ids, target_id, is_strictly_increasing)
+        false -> lookup_sorted(inst_ids, target_id)
     };
     outcome
 
-    machine lookup_fallback(
+    machine lookup_sorted(
         ids: @[u32],
-        target: u32,
-        sorted: bool8
+        target: u32
     ) -> u64
         ensures result <= ids.length
     {
-        let outcome: u64 = match sorted {
-            true -> {
-                let position: u64 = lower_bound_u32(ids, target, 0u64, ids.length);
-                match position < ids.length {
-                    true ->
-                        match ids[position] == target {
-                            true -> position,
-                            false -> ids.length
-                        },
+        let position: u64 = lower_bound_u32(ids, target, 0u64, ids.length);
+        let outcome: u64 = match position < ids.length {
+            true ->
+                match ids[position] == target {
+                    true -> position,
                     false -> ids.length
-                }
-            },
-            false -> scan_linear_u32(ids, target, 0u64)
+                },
+            false -> ids.length
         };
         outcome
     }
@@ -673,26 +666,6 @@ public machine find_exit_instruction_index(
                     }
                 }
             }
-        };
-        outcome
-    }
-
-    machine scan_linear_u32(
-        ids: @[u32],
-        target: u32,
-        index: u64
-    ) -> u64
-        requires index <= ids.length
-        ensures result <= ids.length
-        terminates by ids.length - index
-    {
-        let outcome: u64 = match index < ids.length {
-            false -> ids.length,
-            true ->
-                match ids[index] == target {
-                    true -> index,
-                    false -> scan_linear_u32(ids, target, index + 1u64)
-                }
         };
         outcome
     }

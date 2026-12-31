@@ -314,73 +314,38 @@ public data MachineLookupResult [copy] {
     index: u64;
 }
 
-// Returns true when `machines` is sorted in non-decreasing order so
-// `find_unique_installed_machine_soa` can probe/search without allocating an index.
-public machine installed_machines_sorted(
-    machines: @[u64]
-) -> bool8 {
-    transition machines.length <= 1u64 {
-        true -> true,
-        false -> scan_sorted(machines, 1u64)
-    }
-
-    machine scan_sorted(
-        machines: @[u64],
-        index: u64
-    ) -> bool8
-        requires index >= 1u64 && index <= machines.length
-        terminates by machines.length - index
-    {
-        let outcome: bool8 = match index < machines.length {
-            false -> true,
-            true ->
-                match machines[index - 1u64] <= machines[index] {
-                    false -> false,
-                    true -> scan_sorted(machines, index + 1u64)
-                }
-        };
-        outcome
-    }
-}
-
-// Dense SoA unique machine lookup mirroring `installed_stack/faults.rs::UniqueMachineLookup::unique`:
-// probes 1-based positional index `target - 1` in O(1) when `is_sorted`, then falls back
-// to O(log N) lower-bound binary search (or linear scan when unsorted), rejecting duplicates
-// with `MACHINE_LOOKUP_DUPLICATE`.
+// Dense SoA unique machine lookup mirroring `installed_stack/faults.rs::UniqueMachineLookup::unique`
+// over canonically sorted `machines`: probes 1-based positional index `target - 1` in O(1), then
+// resolves via O(log N) lower-bound binary search, rejecting duplicates with
+// `MACHINE_LOOKUP_DUPLICATE`.
 public machine find_unique_installed_machine_soa(
     machines: @[u64],
-    target: u64,
-    is_sorted: bool8
+    target: u64
 ) -> MachineLookupResult
     ensures result.index <= machines.length
 {
-    let outcome: MachineLookupResult = match is_sorted {
+    let outcome: MachineLookupResult = match target > 0u64 && target -1u64 < machines.length {
         true -> {
-            match target > 0u64 && target -1u64 < machines.length {
+            let probe: u64 = target -1u64;
+            match machines[probe] == target {
                 true -> {
-                    let probe: u64 = target -1u64;
-                    match machines[probe] == target {
-                        true -> {
-                            let dup_previous: bool8 = match probe > 0u64 {
-                                true -> machines[probe - 1u64] == target,
-                                false -> false
-                            };
-                            let dup_next: bool8 = match probe + 1u64 < machines.length {
-                                true -> machines[probe + 1u64] == target,
-                                false -> false
-                            };
-                            match dup_previous || dup_next {
-                                true -> MachineLookupResult { status: MACHINE_LOOKUP_DUPLICATE, index: machines.length },
-                                false -> MachineLookupResult { status: MACHINE_LOOKUP_UNIQUE, index: probe }
-                            }
-                        },
-                        false -> lookup_sorted(machines, target)
+                    let dup_previous: bool8 = match probe > 0u64 {
+                        true -> machines[probe - 1u64] == target,
+                        false -> false
+                    };
+                    let dup_next: bool8 = match probe + 1u64 < machines.length {
+                        true -> machines[probe + 1u64] == target,
+                        false -> false
+                    };
+                    match dup_previous || dup_next {
+                        true -> MachineLookupResult { status: MACHINE_LOOKUP_DUPLICATE, index: machines.length },
+                        false -> MachineLookupResult { status: MACHINE_LOOKUP_UNIQUE, index: probe }
                     }
                 },
                 false -> lookup_sorted(machines, target)
             }
         },
-        false -> scan_linear(machines, target, 0u64, false, machines.length)
+        false -> lookup_sorted(machines, target)
     };
     outcome
 
@@ -435,36 +400,6 @@ public machine find_unique_installed_machine_soa(
                     }
                 }
             }
-        };
-        outcome
-    }
-
-    machine scan_linear(
-        machines: @[u64],
-        target: u64,
-        entry_index: u64,
-        found: bool8,
-        found_index: u64
-    ) -> MachineLookupResult
-        requires entry_index <= machines.length && found_index <= machines.length
-        ensures result.index <= machines.length
-        terminates by machines.length - entry_index
-    {
-        let outcome: MachineLookupResult = match entry_index < machines.length {
-            false ->
-                match found {
-                    true -> MachineLookupResult { status: MACHINE_LOOKUP_UNIQUE, index: found_index },
-                    false -> MachineLookupResult { status: MACHINE_LOOKUP_MISSING, index: machines.length }
-                },
-            true ->
-                match machines[entry_index] == target {
-                    false -> scan_linear(machines, target, entry_index + 1u64, found, found_index),
-                    true ->
-                        match found {
-                            true -> MachineLookupResult { status: MACHINE_LOOKUP_DUPLICATE, index: machines.length },
-                            false -> scan_linear(machines, target, entry_index + 1u64, true, entry_index)
-                        }
-                }
         };
         outcome
     }
