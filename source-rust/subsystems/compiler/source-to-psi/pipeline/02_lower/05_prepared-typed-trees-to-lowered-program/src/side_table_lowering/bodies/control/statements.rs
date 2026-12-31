@@ -1233,20 +1233,19 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             TransitionGuardNode::When(condition) => {
                                 let is_type_guard = self.is_compile_time_type_guard(condition);
                                 let cond_expr = self.lower_expression(condition)?;
-                                // Only compile-time type-equality guards (`T == u64` in generic
-                                // specializations) prune unreachable arms during Stage 05.
+                                // Only compile-time type-equality or static Secrecy guards in
+                                // generic specializations prune unreachable arms during Stage 05.
                                 // Runtime boolean guard arms (`false -> ...` or arms after
                                 // `true -> ...`) remain in unoptimized Psi so Stage 06 checks
                                 // the unoptimized program and optional CFG cleanup belongs to
                                 // `ControlFlowCleanup`.
-                                if is_type_guard
-                                    && matches!(cond_expr.kind, ExpressionKind::Boolean(false))
-                                {
+                                let folded_guard = is_type_guard
+                                    .then(|| matching::eval_pure_constant_boolean(&cond_expr))
+                                    .flatten();
+                                if folded_guard == Some(false) {
                                     continue;
                                 }
-                                if is_type_guard
-                                    && matches!(cond_expr.kind, ExpressionKind::Boolean(true))
-                                {
+                                if folded_guard == Some(true) {
                                     (ArmGuard::Always, true)
                                 } else if is_last {
                                     (ArmGuard::Final(cond_expr), false)
@@ -1284,6 +1283,63 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         );
                     }
                     if let Some(ValueType::Record(record_id, _, _)) = subject_expr.result {
+                        if !self.spec_type_args.is_empty()
+                            && self.syntax_expr_mentions_machine_generic(subjects[0])
+                            && self
+                                .context
+                                .record_metadata_for(record_id)
+                                .is_some_and(|meta| !meta.case_names.is_empty())
+                            && let ExpressionKind::Case {
+                                case: selected_case,
+                                ref fields,
+                                ..
+                            } = subject_expr.kind
+                            && fields.is_empty()
+                        {
+                            for arm in dispatch.arms.iter() {
+                                let arm_origin = SourceOrigin::of(arm.source_span);
+                                let first_pat = arm.patterns.first();
+                                let matched = match first_pat.map(|pat| pat.pattern) {
+                                    None | Some(MatchPattern::Wildcard) => true,
+                                    Some(MatchPattern::Value(pattern_expr)) => {
+                                        self.resolve_case_index(record_id, pattern_expr)?
+                                            == selected_case
+                                    }
+                                    Some(MatchPattern::Destructure(destructure))
+                                        if destructure.head.is_valid() =>
+                                    {
+                                        self.resolve_case_index(record_id, destructure.head)?
+                                            == selected_case
+                                    }
+                                    Some(MatchPattern::Destructure(_)) => true,
+                                };
+                                if !matched {
+                                    continue;
+                                }
+                                let (guard, taken_unconditionally) = match arm.guard {
+                                    TransitionGuardNode::Always => (ArmGuard::Always, true),
+                                    TransitionGuardNode::When(expr) => {
+                                        let cond_expr = self.lower_expression(expr)?;
+                                        (ArmGuard::When(cond_expr), false)
+                                    }
+                                };
+                                let target = self.lower_transition_target(arm.target)?;
+                                self.label_transition_arm(
+                                    arm.source_span,
+                                    &arm.patterns,
+                                    arm.guard,
+                                );
+                                out.push(Statement::Arm {
+                                    guard,
+                                    target,
+                                    source: arm_origin,
+                                });
+                                if taken_unconditionally {
+                                    break;
+                                }
+                            }
+                            return Ok(());
+                        }
                         if !matches!(subject_expr.kind, ExpressionKind::Slot(_)) {
                             let subject_type = subject_expr.result.expect("record result type");
                             let borrow_access = self.prepare_record_subject(&mut subject_expr)?;

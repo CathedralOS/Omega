@@ -2786,7 +2786,14 @@ fn close_call_site(
             let can_infer_trailing = call_type_arguments.len()
                 < callee_template.generic_param_count
                 && call_type_arguments.len() == explicit_static_arguments.len()
-                && !argument_handles.is_empty();
+                && (!argument_handles.is_empty()
+                    || (call_type_arguments.len()..callee_template.generic_param_count).all(
+                        |param_index| {
+                            typed
+                                .applied_call_argument(global_slot, param_index as u32)
+                                .is_some()
+                        },
+                    ));
             let requires_inferred_trailing = if !can_infer_all
                 && !can_infer_trailing
                 && call_type_arguments.len() < callee_template.generic_param_count
@@ -2863,20 +2870,74 @@ fn close_call_site(
                 );
                 let mut has_inferred_ref = false;
                 for param_index in start_parameter..callee_template.generic_param_count {
-                    let inferred = callee_machine
-                        .and_then(|callee| {
-                            infer_domain_const_index_from_call(
-                                syntax,
-                                dense_index,
-                                resolved,
-                                typed,
-                                index,
-                                prepared,
-                                machine,
-                                callee,
-                                param_index,
-                                argument_handles,
-                            )
+                    let stage3_secrecy_arg = typed
+                        .applied_call_argument(global_slot, param_index as u32)
+                        .and_then(|applied_ty| {
+                            let row = typed.type_pool.row(applied_ty)?;
+                            if row.kind == TypeKind::Data
+                                && let Some((owner, _)) = SymbolId::new(row.data_first)
+                                    .and_then(|sym| resolved.variant_owner(sym))
+                                && resolved.intrinsic(owner.raw())
+                                    == Some(
+                                        symbol_resolved_trees::side_table::IntrinsicDeclaration::Secrecy,
+                                    )
+                            {
+                                return prepared_source::side_table::encode_spec_symbol(
+                                    row.data_first,
+                                );
+                            }
+                            if row.kind == TypeKind::GenericParam
+                                && let Some(pos) = caller_type_params.iter().position(|param| {
+                                    resolved
+                                        .parameter_symbol(param.name.source_span())
+                                        .is_some_and(|sym| sym.raw() == row.data_first)
+                                })
+                                && let Some(&mapped) = active_spec_args.get(pos)
+                            {
+                                if let Some(sym_id) =
+                                    prepared_source::side_table::decode_spec_symbol(mapped)
+                                    && let Some((owner, _)) = SymbolId::new(sym_id)
+                                        .and_then(|sym| resolved.variant_owner(sym))
+                                    && resolved.intrinsic(owner.raw())
+                                        == Some(
+                                            symbol_resolved_trees::side_table::IntrinsicDeclaration::Secrecy,
+                                        )
+                                {
+                                    return Some(mapped);
+                                }
+                                if let Some(mapped_row) =
+                                    TypeId::new(mapped).and_then(|ty| typed.type_pool.row(ty))
+                                    && mapped_row.kind == TypeKind::Data
+                                    && let Some((owner, _)) = SymbolId::new(mapped_row.data_first)
+                                        .and_then(|sym| resolved.variant_owner(sym))
+                                    && resolved.intrinsic(owner.raw())
+                                        == Some(
+                                            symbol_resolved_trees::side_table::IntrinsicDeclaration::Secrecy,
+                                        )
+                                {
+                                    return prepared_source::side_table::encode_spec_symbol(
+                                        mapped_row.data_first,
+                                    );
+                                }
+                            }
+                            None
+                        });
+                    let inferred = stage3_secrecy_arg
+                        .or_else(|| {
+                            callee_machine.and_then(|callee| {
+                                infer_domain_const_index_from_call(
+                                    syntax,
+                                    dense_index,
+                                    resolved,
+                                    typed,
+                                    index,
+                                    prepared,
+                                    machine,
+                                    callee,
+                                    param_index,
+                                    argument_handles,
+                                )
+                            })
                         })
                         .or_else(|| {
                             callee_machine.and_then(|callee| {
@@ -2893,6 +2954,21 @@ fn close_call_site(
                                     &mut scratch.equations,
                                 )
                             })
+                        })
+                        .or_else(|| {
+                            typed
+                                .applied_call_argument(global_slot, param_index as u32)
+                                .map(|applied_ty| {
+                                    substitute_type_id_with_params(
+                                        applied_ty,
+                                        Some(resolved),
+                                        typed,
+                                        caller_type_params,
+                                        active_spec_args,
+                                        Some(&mut scratch.compound_types),
+                                    )
+                                })
+                                .filter(|&ty| ty != NONE_SENTINEL)
                         })
                         .or_else(|| {
                             argument_handles

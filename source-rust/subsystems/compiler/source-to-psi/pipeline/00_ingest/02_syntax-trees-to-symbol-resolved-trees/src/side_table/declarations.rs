@@ -232,6 +232,7 @@ pub(super) fn index_scoped_aliases(
                     | BundledFile::CoreReply
                     | BundledFile::CoreRepresentation
                     | BundledFile::CoreResident
+                    | BundledFile::CoreSecret
                     | BundledFile::CoreStaticInterrupt
                     | BundledFile::CoreSynchronization
                     | BundledFile::CoreTask
@@ -304,7 +305,8 @@ pub(super) fn index_scoped_aliases(
                 | BundledFile::CoreEach
                 | BundledFile::CoreUnsafe
                 | BundledFile::CoreRelation
-                | BundledFile::CoreAccess),
+                | BundledFile::CoreAccess
+                | BundledFile::CoreSecret),
             ) = core
             {
                 let module = symbols.ensure_source_module(file.source_id);
@@ -1198,7 +1200,8 @@ fn core_observation(
         | CompilerPrimitive::CoreResidentPinnedFieldMut
         | CompilerPrimitive::CoreEach(_)
         | CompilerPrimitive::NativeBorrow(_)
-        | CompilerPrimitive::CpuSupports(_) => return None,
+        | CompilerPrimitive::CpuSupports(_)
+        | CompilerPrimitive::Secret(_) => return None,
     })
 }
 
@@ -1335,7 +1338,8 @@ fn sealed_boundary_intrinsic(
             | CompilerPrimitive::ScalarBit(_)
             | CompilerPrimitive::ByteWordAccess(_)
             | CompilerPrimitive::CpuHint(_)
-            | CompilerPrimitive::CpuSupports(_),
+            | CompilerPrimitive::CpuSupports(_)
+            | CompilerPrimitive::Secret(_),
         ) => return None,
     })
 }

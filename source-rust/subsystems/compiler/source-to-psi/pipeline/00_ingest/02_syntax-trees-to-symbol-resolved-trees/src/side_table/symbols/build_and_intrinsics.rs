@@ -99,6 +99,34 @@ impl SideTableSymbolIndex {
                     Intrinsic::UnsafeAtom(atom)
                 }
                 SideTableSymbolKind::Trait
+                    if module == Some(BundledFile::CoreSecret) && name == "Declassification" =>
+                {
+                    Intrinsic::DeclassificationService
+                }
+                SideTableSymbolKind::Data if module == Some(BundledFile::CoreSecret) => {
+                    if name == "Secrecy" {
+                        Intrinsic::Secrecy
+                    } else if name == "Classified" {
+                        Intrinsic::Classified
+                    } else {
+                        continue;
+                    }
+                }
+                SideTableSymbolKind::TypeAlias
+                    if module == Some(BundledFile::CoreSecret) && name == "Secret" =>
+                {
+                    Intrinsic::SecretAlias
+                }
+                SideTableSymbolKind::Machine if module == Some(BundledFile::CoreSecret) => {
+                    if name == "select" {
+                        Intrinsic::SecretSelect
+                    } else if name == "declassify" {
+                        Intrinsic::SecretDeclassify
+                    } else {
+                        continue;
+                    }
+                }
+                SideTableSymbolKind::Trait
                     if module == Some(BundledFile::CoreRelation) && name == "MereEquivalence" =>
                 {
                     Intrinsic::MereEquivalence

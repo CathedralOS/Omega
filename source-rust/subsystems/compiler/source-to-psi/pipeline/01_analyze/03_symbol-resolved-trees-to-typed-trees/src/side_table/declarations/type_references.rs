@@ -75,6 +75,7 @@ impl<'input> SideTableTyper<'input> {
         // Only read from the side-table cache when no const-parameter substitution is active;
         // otherwise an instantiated alias expansion would observe or overwrite the generic entry.
         if self.active_const_param_values.is_empty()
+            && self.active_secrecy_refinements.is_empty()
             && let Some(slot) = self.dense_index.type_reference_slot(handle)
             && let Some(cached) = self.read_type_reference_type(slot)
         {
@@ -333,6 +334,13 @@ impl<'input> SideTableTyper<'input> {
             }
             TypeReferenceNode::Slice { element_type } => {
                 let lowered_element = self.lower_type_reference(*element_type, fallback_span)?;
+                if !self.in_contract && !self.in_mathematical_definition {
+                    self.reject_unsized_boolean_storage(
+                        lowered_element,
+                        "slice element storage",
+                        fallback_span,
+                    );
+                }
                 Some(self.typed.type_pool.intern_slice(lowered_element))
             }
             TypeReferenceNode::FixedArray {
@@ -340,6 +348,13 @@ impl<'input> SideTableTyper<'input> {
                 length,
             } => {
                 let lowered_element = self.lower_type_reference(*element_type, fallback_span)?;
+                if !self.in_contract && !self.in_mathematical_definition {
+                    self.reject_unsized_boolean_storage(
+                        lowered_element,
+                        "array element storage",
+                        fallback_span,
+                    );
+                }
                 let extent = match length {
                     FixedArrayLength::Literal(count) => FixedArrayExtent::Literal(*count as u64),
                     FixedArrayLength::ConstParameter(ident)
@@ -1129,6 +1144,13 @@ impl<'input> SideTableTyper<'input> {
                                     decl_sym.raw(),
                                     0,
                                 )
+                            } else if self.is_secrecy_enum_type(expected_ty)
+                                && let Some(expr_sym) =
+                                    self.resolved.expression_symbol(self.dense_index, *expr)
+                                && (self.secrecy_variant_from_symbol(expr_sym).is_some()
+                                    || self.secrecy_variant_from_const_symbol(expr_sym).is_some())
+                            {
+                                self.typed.type_pool.intern_data(expr_sym.raw())
                             } else if let Some(transfer) = self.integer_supplier_exit(*expr)
                                 && let syntax_trees::statement::TransitionExit::Crash(cause) =
                                     transfer.exit
@@ -1205,8 +1227,42 @@ impl<'input> SideTableTyper<'input> {
                 self.type_argument_depth -= 1;
                 self.type_argument_owner = enclosing;
                 let span = base_name.source_span();
-                let application =
-                    if matches!(base_spelling, "u" | "i") && lowered_arguments.len() == 1 {
+                if self.resolved.intrinsic(owner_symbol_id)
+                    == Some(IntrinsicDeclaration::Classified)
+                {
+                    if !lifetime_arguments.is_empty() {
+                        self.record_refusal(
+                            TypeRefusalKind::InvalidLifetimeArgument,
+                            span,
+                            None,
+                            None,
+                        );
+                        None
+                    } else if lowered_arguments.len() != 2 {
+                        self.record_refusal(TypeRefusalKind::ArityMismatch, span, None, None);
+                        None
+                    } else {
+                        let carrier = TypeId::new(lowered_arguments[0])?;
+                        let modality_ty = TypeId::new(lowered_arguments[1])?;
+                        let carrier_ref = public_arguments().next();
+                        self.lower_classified_application(carrier, carrier_ref, modality_ty, span)
+                    }
+                } else {
+                    if matches!(
+                        self.resolved.intrinsic(owner_symbol_id),
+                        Some(
+                            IntrinsicDeclaration::Atomic
+                                | IntrinsicDeclaration::LayoutStorage
+                                | IntrinsicDeclaration::Accessor
+                        )
+                    ) && let Some(first_arg) =
+                        lowered_arguments.first().copied().and_then(TypeId::new)
+                    {
+                        self.reject_unsized_boolean_storage(first_arg, "storage container", span);
+                    }
+                    let application = if matches!(base_spelling, "u" | "i")
+                        && lowered_arguments.len() == 1
+                    {
                         // Preserve the width binder until substitution. Reading it as an
                         // ordinary value here would cache its u64 carrier as the width.
                         let width_application = self
@@ -1223,10 +1279,11 @@ impl<'input> SideTableTyper<'input> {
                             .type_pool
                             .intern_generic_instance(owner_symbol_id, &lowered_arguments)
                     };
-                if !applies_alias {
-                    self.validate_data_const_trait_bounds(application, span);
+                    if !applies_alias {
+                        self.validate_data_const_trait_bounds(application, span);
+                    }
+                    Some(application)
                 }
-                Some(application)
             }
             TypeReferenceNode::Constrained {
                 base_type,
@@ -1616,6 +1673,40 @@ impl<'input> SideTableTyper<'input> {
                                         .intern_generic_instance(symbol.raw(), &lowered_args),
                                 )
                             }
+                        } else if self.resolved.intrinsic(symbol.raw())
+                            == Some(IntrinsicDeclaration::Classified)
+                        {
+                            if !application.lifetime_arguments.is_empty() {
+                                self.record_refusal(
+                                    TypeRefusalKind::InvalidLifetimeArgument,
+                                    fallback_span,
+                                    None,
+                                    None,
+                                );
+                                None
+                            } else if lowered_args.len() != 2 {
+                                self.record_refusal(
+                                    TypeRefusalKind::ArityMismatch,
+                                    fallback_span,
+                                    None,
+                                    None,
+                                );
+                                None
+                            } else {
+                                let carrier = TypeId::new(lowered_args[0])?;
+                                let modality_ty = TypeId::new(lowered_args[1])?;
+                                let carrier_ref = application
+                                    .arguments
+                                    .first()
+                                    .map(|arg| arg.type_reference)
+                                    .filter(|href| href.is_valid());
+                                self.lower_classified_application(
+                                    carrier,
+                                    carrier_ref,
+                                    modality_ty,
+                                    fallback_span,
+                                )
+                            }
                         } else if self.find_alias(symbol.raw()).is_some() {
                             self.resolve_applied_alias_type(
                                 symbol.raw(),
@@ -1623,6 +1714,22 @@ impl<'input> SideTableTyper<'input> {
                                 fallback_span,
                             )
                         } else {
+                            if matches!(
+                                self.resolved.intrinsic(symbol.raw()),
+                                Some(
+                                    IntrinsicDeclaration::Atomic
+                                        | IntrinsicDeclaration::LayoutStorage
+                                        | IntrinsicDeclaration::Accessor
+                                )
+                            ) && let Some(first_arg) =
+                                lowered_args.first().copied().and_then(TypeId::new)
+                            {
+                                self.reject_unsized_boolean_storage(
+                                    first_arg,
+                                    "storage container",
+                                    fallback_span,
+                                );
+                            }
                             Some(
                                 self.typed
                                     .type_pool
@@ -1657,6 +1764,7 @@ impl<'input> SideTableTyper<'input> {
 
         if let Some(type_id) = lowered {
             if self.active_const_param_values.is_empty()
+                && self.active_secrecy_refinements.is_empty()
                 && let Some(slot) = self.dense_index.type_reference_slot(handle)
             {
                 self.write_type_reference_type(slot, type_id);

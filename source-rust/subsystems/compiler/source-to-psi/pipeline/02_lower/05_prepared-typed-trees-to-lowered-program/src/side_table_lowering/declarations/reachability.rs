@@ -1754,7 +1754,13 @@ pub(super) fn preregister_builtin_atomic_records(context: &mut SideTableContext<
             | Intrinsic::AssemblyMachineControl
             | Intrinsic::AssemblyPortIo
             | Intrinsic::AssemblyInterruptControl
-            | Intrinsic::CryptoRound(_) => {}
+            | Intrinsic::CryptoRound(_)
+            | Intrinsic::Secrecy
+            | Intrinsic::Classified
+            | Intrinsic::SecretAlias
+            | Intrinsic::SecretSelect
+            | Intrinsic::SecretDeclassify
+            | Intrinsic::DeclassificationService => {}
         }
     }
 }

@@ -35,10 +35,35 @@ pub(super) fn build_spec_const_env_overlay(
             env.push((parameter, const_id.raw()));
             continue;
         }
-        if TypeId::new(raw_arg)
-            .and_then(|argument| typed.type_pool.row(argument))
-            .is_some_and(|row| row.kind == TypeKind::Data)
+        if let Some(symbol_id) = prepared_source::side_table::decode_spec_symbol(raw_arg)
+            && SymbolId::new(symbol_id)
+                .and_then(|symbol| resolved.variant_owner(symbol))
+                .is_some()
         {
+            let local_offset = (local_consts.len() - local_const_base) as u32;
+            if local_offset >= LOCAL_CONST_TAG {
+                return false;
+            }
+            local_consts.push(PreparedConstValue::NullaryCase { symbol_id });
+            env.push((parameter, LOCAL_CONST_TAG | local_offset));
+            continue;
+        }
+        if let Some(row) = TypeId::new(raw_arg).and_then(|argument| typed.type_pool.row(argument))
+            && row.kind == TypeKind::Data
+        {
+            if SymbolId::new(row.data_first)
+                .and_then(|symbol| resolved.variant_owner(symbol))
+                .is_some()
+            {
+                let local_offset = (local_consts.len() - local_const_base) as u32;
+                if local_offset >= LOCAL_CONST_TAG {
+                    return false;
+                }
+                local_consts.push(PreparedConstValue::NullaryCase {
+                    symbol_id: row.data_first,
+                });
+                env.push((parameter, LOCAL_CONST_TAG | local_offset));
+            }
             continue;
         }
         if let Some(type_id) = TypeId::new(raw_arg)
@@ -99,12 +124,29 @@ pub(super) fn build_spec_const_env(
             env.push((parameter, const_id));
             continue;
         }
+        if let Some(symbol_id) = prepared_source::side_table::decode_spec_symbol(raw_arg)
+            && SymbolId::new(symbol_id)
+                .and_then(|symbol| resolved.variant_owner(symbol))
+                .is_some()
+        {
+            let const_id = prepared.push_const_value(PreparedConstValue::NullaryCase { symbol_id });
+            env.push((parameter, const_id));
+            continue;
+        }
         // Forward a named implementation as its descriptor. Treating its
         // dense type ID as a small integer here would erase the declaration.
-        if TypeId::new(raw_arg)
-            .and_then(|argument| typed.type_pool.row(argument))
-            .is_some_and(|row| row.kind == TypeKind::Data)
+        if let Some(row) = TypeId::new(raw_arg).and_then(|argument| typed.type_pool.row(argument))
+            && row.kind == TypeKind::Data
         {
+            if SymbolId::new(row.data_first)
+                .and_then(|symbol| resolved.variant_owner(symbol))
+                .is_some()
+            {
+                let const_id = prepared.push_const_value(PreparedConstValue::NullaryCase {
+                    symbol_id: row.data_first,
+                });
+                env.push((parameter, const_id));
+            }
             continue;
         }
         if let Some(type_id) = TypeId::new(raw_arg)
@@ -1226,6 +1268,80 @@ pub(super) fn substitute_type_id_with_params(
                     && existing.data_first == substituted_inner
                     && existing.data_second == row.data_second
                     && existing.data_third == row.data_third
+                {
+                    return TypeId::from_zero_based(slot_index).raw();
+                }
+            }
+            type_id.raw()
+        }
+        TypeKind::ClassifiedScalar => {
+            let Some(carrier_id) = TypeId::new(row.data_first) else {
+                return type_id.raw();
+            };
+            let substituted_carrier = substitute_type_id_with_params(
+                carrier_id,
+                resolved,
+                typed,
+                caller_type_parameters,
+                spec_arguments,
+                compound_index.as_deref_mut(),
+            );
+            let mut modality_second = row.data_second;
+            let mut modality_third = row.data_third;
+            if row.data_second == typed_trees::side_table::SECRECY_MODALITY_PARAM
+                && let Some(resolved_table) = resolved
+                && caller_type_parameters.len() == spec_arguments.len()
+                && let Some(ordinal) = caller_type_parameters.iter().rposition(|param| {
+                    resolved_table
+                        .parameter_symbol(param.name.source_span())
+                        .is_some_and(|sym| sym.raw() == row.data_third)
+                })
+                && let Some(&concrete_arg) = spec_arguments.get(ordinal)
+                && concrete_arg != NONE_SENTINEL
+            {
+                let variant_sym = prepared_source::side_table::decode_spec_symbol(concrete_arg)
+                    .or_else(|| {
+                        TypeId::new(concrete_arg)
+                            .and_then(|ty| typed.type_pool.row(ty))
+                            .filter(|r| r.kind == TypeKind::Data)
+                            .map(|r| r.data_first)
+                    });
+                if let Some(sym_raw) = variant_sym
+                    && let Some(sym) = SymbolId::new(sym_raw)
+                    && let Some((owner, variant_index)) = resolved_table.variant_owner(sym)
+                    && resolved_table.intrinsic(owner.raw())
+                        == Some(symbol_resolved_trees::side_table::IntrinsicDeclaration::Secrecy)
+                {
+                    if variant_index == 0 {
+                        // Public modality normalizes directly to the underlying carrier.
+                        return substituted_carrier;
+                    }
+                    modality_second = typed_trees::side_table::SECRECY_MODALITY_SECRET;
+                    modality_third = 0;
+                }
+            }
+            if substituted_carrier == row.data_first
+                && modality_second == row.data_second
+                && modality_third == row.data_third
+            {
+                return type_id.raw();
+            }
+            if let Some(index) = compound_index {
+                return index
+                    .find(
+                        typed,
+                        TypeKind::ClassifiedScalar,
+                        substituted_carrier,
+                        modality_second,
+                        modality_third,
+                    )
+                    .unwrap_or_else(|| type_id.raw());
+            }
+            for (slot_index, existing) in typed.type_pool.rows.iter().enumerate() {
+                if existing.kind == TypeKind::ClassifiedScalar
+                    && existing.data_first == substituted_carrier
+                    && existing.data_second == modality_second
+                    && existing.data_third == modality_third
                 {
                     return TypeId::from_zero_based(slot_index).raw();
                 }

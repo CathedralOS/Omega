@@ -1692,7 +1692,8 @@ pub(super) fn register_specialized_generic_boundary_methods(
                     | typed_trees::side_table::TypeKind::MathematicalSort
                     | typed_trees::side_table::TypeKind::MathematicalInteger
                     | typed_trees::side_table::TypeKind::PolicyInteger
-                    | typed_trees::side_table::TypeKind::ConstInteger => {}
+                    | typed_trees::side_table::TypeKind::ConstInteger
+                    | typed_trees::side_table::TypeKind::ClassifiedScalar => {}
                 }
             }
 

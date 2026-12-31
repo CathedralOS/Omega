@@ -230,7 +230,8 @@ impl<'input> SideTableTyper<'input> {
                 | TypeKind::MathematicalSort
                 | TypeKind::MathematicalInteger
                 | TypeKind::PolicyInteger
-                | TypeKind::ConstInteger => return None,
+                | TypeKind::ConstInteger
+                | TypeKind::ClassifiedScalar => return None,
             };
             if arguments.len() != parent.type_param_count as usize {
                 return None;
@@ -577,7 +578,8 @@ impl<'input> SideTableTyper<'input> {
                 | TypeKind::MathematicalSort
                 | TypeKind::MathematicalInteger
                 | TypeKind::PolicyInteger
-                | TypeKind::ConstInteger => continue,
+                | TypeKind::ConstInteger
+                | TypeKind::ClassifiedScalar => continue,
             };
             if arguments.len() != schema.type_param_count as usize {
                 continue;

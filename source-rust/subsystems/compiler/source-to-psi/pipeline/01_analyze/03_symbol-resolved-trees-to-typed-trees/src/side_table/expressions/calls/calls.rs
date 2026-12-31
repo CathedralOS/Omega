@@ -11,13 +11,14 @@ use super::*;
 #[derive(Clone, Copy)]
 enum OverloadArgument {
     Truth,
+    ClassifiedTruth(ClassifiedModality),
     Fixed(TypeId),
 }
 
 impl OverloadArgument {
     fn inferred_type(self) -> TypeId {
         match self {
-            Self::Truth => TypeId::BOOL,
+            Self::Truth | Self::ClassifiedTruth(_) => TypeId::BOOL,
             Self::Fixed(ty) => ty,
         }
     }
@@ -1328,9 +1329,22 @@ impl<'input> SideTableTyper<'input> {
                     };
                     for (ordinal, argument) in arguments.iter().enumerate() {
                         if argument.type_reference.is_valid() {
-                            let _ = self.lower_type_reference(argument.type_reference, span);
+                            if let Some(ty) =
+                                self.lower_type_reference(argument.type_reference, span)
+                            {
+                                self.reject_unsized_boolean_storage(
+                                    ty,
+                                    "layout query (`size_of` / `align_of`)",
+                                    span,
+                                );
+                            }
                         } else if let Some(ty) = self.lower_static_machine_argument(argument, span)
                         {
+                            self.reject_unsized_boolean_storage(
+                                ty,
+                                "layout query (`size_of` / `align_of`)",
+                                span,
+                            );
                             if let Some(slot) = call_slot {
                                 self.write_applied_call_argument(slot, ordinal as u32, ty);
                             }
@@ -1559,6 +1573,16 @@ impl<'input> SideTableTyper<'input> {
             self.record_refusal(TypeRefusalKind::NotCallable, span, None, None);
             return None;
         };
+
+        if let Some(target) = target_symbol {
+            let intrinsic = self.resolved.intrinsic(target.raw());
+            if intrinsic == Some(IntrinsicDeclaration::SecretSelect) {
+                return self.type_secret_select_call(argument_handles, span, expected);
+            }
+            if intrinsic == Some(IntrinsicDeclaration::SecretDeclassify) {
+                return self.type_secret_declassify_call(argument_handles, span);
+            }
+        }
 
         if let Some(method) = selected_trait_method
             && method.trait_symbol != 0
@@ -1940,6 +1964,7 @@ impl<'input> SideTableTyper<'input> {
             None,
             argument_handles,
             &mut bindings,
+            expected,
             (destination, span),
         );
         // Value arguments can infer parameters used inside a callback binder.
@@ -1969,10 +1994,12 @@ impl<'input> SideTableTyper<'input> {
             receiver,
             argument_handles,
             bindings,
+            None,
             (Destination::Value, span),
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn check_signature_call_with_destination(
         &mut self,
         handle: ExpressionHandle,
@@ -1981,6 +2008,7 @@ impl<'input> SideTableTyper<'input> {
         receiver: Option<(ExpressionHandle, TypeId)>,
         argument_handles: &[ExpressionHandle],
         bindings: &mut Vec<(u32, TypeId)>,
+        expected_return: Option<TypeId>,
         (call_destination, span): (Destination, SourceSpan),
     ) -> Option<TypeId> {
         // Unwrap callable type aliases (e.g. `data StepFn<S> = machine(...)`)
@@ -2096,7 +2124,7 @@ impl<'input> SideTableTyper<'input> {
         let has_generic_parameters = generic_owner.is_some_and(|owner| {
             self.generic_params
                 .for_owner(owner)
-                .any(|entry| !entry.is_const)
+                .any(|entry| !entry.is_const || self.is_secrecy_const_param(entry))
         });
 
         let bindings_length_before_arguments = bindings.len();
@@ -2150,13 +2178,14 @@ impl<'input> SideTableTyper<'input> {
                 if let Some(actual_ty) =
                     self.type_expression_in_context(argument_handle, context, argument_destination)
                 {
+                    let refined_actual = self.refine_type_with_active_secrecy(actual_ty);
                     if let (Some(owner), Some(formal_ty)) = (generic_owner, raw_formal) {
                         infer_generic_bindings(
                             &mut self.typed.type_pool,
                             &self.generic_params,
                             owner,
                             formal_ty,
-                            actual_ty,
+                            refined_actual,
                             bindings,
                         );
                     }
@@ -2167,7 +2196,7 @@ impl<'input> SideTableTyper<'input> {
                             let _ = self.apply_at_destination(
                                 argument_handle,
                                 expected,
-                                actual_ty,
+                                refined_actual,
                                 Destination::Argument,
                             );
                         }
@@ -2179,6 +2208,48 @@ impl<'input> SideTableTyper<'input> {
                     substituted_formal,
                     Destination::Argument,
                 );
+            }
+        }
+
+        if let Some(owner) = generic_owner {
+            let secrecy_params: Vec<(u32, u32)> = self
+                .generic_params
+                .for_owner(owner)
+                .filter(|entry| self.is_secrecy_const_param(entry))
+                .filter_map(|entry| Some((entry.param_index, entry.param_symbol?.raw())))
+                .collect();
+            if !secrecy_params.is_empty() {
+                if let (Some(raw_return), Some(exp_ret)) =
+                    (TypeId::new(signature_row.data_third), expected_return)
+                {
+                    let refined_expected = self.refine_type_with_active_secrecy(exp_ret);
+                    infer_generic_bindings(
+                        &mut self.typed.type_pool,
+                        &self.generic_params,
+                        owner,
+                        raw_return,
+                        refined_expected,
+                        bindings,
+                    );
+                }
+                let call_slot = self.dense_index.expression_slot(handle);
+                for (param_index, param_sym) in secrecy_params {
+                    if let Some(&(_, bound_ty)) =
+                        bindings.iter().find(|&&(sym, _)| sym == param_sym)
+                    {
+                        if let Some(slot) = call_slot {
+                            self.write_applied_call_argument(slot, param_index, bound_ty);
+                        }
+                    } else {
+                        self.record_diagnostic(
+                            TypeRefusalKind::TypeMismatch,
+                            span,
+                            None,
+                            None,
+                            "cannot infer static `Secrecy` modality; supply an explicit static argument such as `::<Secrecy::Public>` or `::<Secrecy::Secret>`".to_owned(),
+                        );
+                    }
+                }
             }
         }
 

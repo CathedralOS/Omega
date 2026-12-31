@@ -194,9 +194,12 @@ impl<'input> SideTableTyper<'input> {
                         }
                     }
                 }
-                if let Some(binding) = self.lookup_local(resolved_symbol, name_text) {
-                    let local_type = binding.type_id;
-                    self.record_binding(handle, local_type, binding.type_reference);
+                if let Some((binding_type_id, binding_type_reference)) = self
+                    .lookup_local(resolved_symbol, name_text)
+                    .map(|binding| (binding.type_id, binding.type_reference))
+                {
+                    let local_type = self.refine_type_with_active_secrecy(binding_type_id);
+                    self.record_binding(handle, local_type, binding_type_reference);
                     Some(local_type)
                 } else if let Some(symbol) = resolved_symbol {
                     if let Some(symbol_type) = self.symbol_type(symbol) {
@@ -332,10 +335,27 @@ impl<'input> SideTableTyper<'input> {
                 }
             }
             ExpressionNode::Unary(unary) => {
-                let operand_type = self.type_expression(unary.operand, None)?;
+                let raw_operand_type = self.type_expression(unary.operand, None)?;
+                let operand_type = self.refine_type_with_active_secrecy(raw_operand_type);
                 match unary.operator {
                     UnaryOperator::LogicalNot => {
-                        if self.is_boolean_carrier(operand_type) || operand_type == TypeId::NEVER {
+                        if let Some((carrier, modality)) =
+                            self.typed.type_pool.classified_scalar_parts(operand_type)
+                        {
+                            if self.is_boolean_carrier(carrier) {
+                                Some(self.classified_truth_type(modality, expected_type))
+                            } else {
+                                self.record_refusal(
+                                    TypeRefusalKind::InvalidOperator,
+                                    span,
+                                    Some(TypeId::BOOL),
+                                    Some(operand_type),
+                                );
+                                None
+                            }
+                        } else if self.is_boolean_carrier(operand_type)
+                            || operand_type == TypeId::NEVER
+                        {
                             Some(self.truth_type(expected_type))
                         } else {
                             self.record_refusal(
@@ -348,7 +368,24 @@ impl<'input> SideTableTyper<'input> {
                         }
                     }
                     UnaryOperator::BitwiseNot => {
-                        if self.typed.type_pool.is_integer(operand_type)
+                        if let Some((carrier, _)) =
+                            self.typed.type_pool.classified_scalar_parts(operand_type)
+                        {
+                            if self.typed.type_pool.is_integer(carrier)
+                                || self.is_generic_parameter_type(carrier)
+                                || self.is_generic_width_integer(carrier).is_some()
+                            {
+                                Some(operand_type)
+                            } else {
+                                self.record_refusal(
+                                    TypeRefusalKind::InvalidOperator,
+                                    span,
+                                    None,
+                                    Some(operand_type),
+                                );
+                                None
+                            }
+                        } else if self.typed.type_pool.is_integer(operand_type)
                             || self.is_generic_parameter_type(operand_type)
                             || self.is_generic_width_integer(operand_type).is_some()
                         {
@@ -616,6 +653,12 @@ impl<'input> SideTableTyper<'input> {
                         );
                     }
                 }
+                if !is_domain_entry_cast
+                    && let (Some(src_ty), Some(dst_ty)) = (value_type, target_type)
+                {
+                    let is_recast = cast.form.recast_access().is_some();
+                    self.validate_classified_cast(src_ty, dst_ty, is_recast, span);
+                }
                 target_type
             }
             ExpressionNode::Indexed(indexed) => {
@@ -654,17 +697,29 @@ impl<'input> SideTableTyper<'input> {
                             .intern_reference(slice_type, reference_access)
                     })
                 } else {
-                    if let Some(index_type) = self.type_expression(indexed.index, Some(TypeId::U64))
-                        && !self.typed.type_pool.is_integer(index_type)
-                        && !self.is_generic_parameter_type(index_type)
-                        && index_type != TypeId::NEVER
+                    if let Some(raw_index_type) =
+                        self.type_expression(indexed.index, Some(TypeId::U64))
                     {
-                        self.record_refusal(
-                            TypeRefusalKind::TypeMismatch,
-                            self.ast.expressions.source_span(indexed.index),
-                            Some(TypeId::U64),
-                            Some(index_type),
-                        );
+                        let index_type = self.refine_type_with_active_secrecy(raw_index_type);
+                        if self.typed.type_pool.is_classified_scalar(index_type) {
+                            self.record_diagnostic(
+                                TypeRefusalKind::TypeMismatch,
+                                self.ast.expressions.source_span(indexed.index),
+                                Some(TypeId::U64),
+                                Some(index_type),
+                                "array or slice index cannot be a classified scalar".to_owned(),
+                            );
+                        } else if !self.typed.type_pool.is_integer(index_type)
+                            && !self.is_generic_parameter_type(index_type)
+                            && index_type != TypeId::NEVER
+                        {
+                            self.record_refusal(
+                                TypeRefusalKind::TypeMismatch,
+                                self.ast.expressions.source_span(indexed.index),
+                                Some(TypeId::U64),
+                                Some(index_type),
+                            );
+                        }
                     }
                     element_type
                 }
@@ -725,7 +780,8 @@ impl<'input> SideTableTyper<'input> {
                     | TypeKind::MathematicalSort
                     | TypeKind::MathematicalInteger
                     | TypeKind::PolicyInteger
-                    | TypeKind::ConstInteger => {
+                    | TypeKind::ConstInteger
+                    | TypeKind::ClassifiedScalar => {
                         self.record_refusal(
                             TypeRefusalKind::UnknownField,
                             span,
@@ -915,7 +971,8 @@ impl<'input> SideTableTyper<'input> {
                         | TypeKind::MathematicalSort
                         | TypeKind::MathematicalInteger
                         | TypeKind::PolicyInteger
-                        | TypeKind::ConstInteger => (None, Vec::new()),
+                        | TypeKind::ConstInteger
+                        | TypeKind::ClassifiedScalar => (None, Vec::new()),
                     })
                     .unwrap_or((None, Vec::new()));
 
@@ -1141,7 +1198,11 @@ impl<'input> SideTableTyper<'input> {
                 let mut subject_types = Vec::new();
                 for &capture_handle in self.ast.expressions.match_captures(*match_expression) {
                     let subject = self.ast.expressions.match_subject(capture_handle).subject;
-                    subject_types.push(self.type_expression(subject, None).map(|ty| (subject, ty)));
+                    let subject_ty = self.type_expression(subject, None);
+                    if let Some(ty) = subject_ty {
+                        self.reject_classified_match_subject(subject, ty);
+                    }
+                    subject_types.push(subject_ty.map(|ty| (subject, ty)));
                 }
                 let mut unified_result = expected_type;
                 let mut first_arm_domains: Option<Vec<SymbolId>> = None;
@@ -1153,9 +1214,11 @@ impl<'input> SideTableTyper<'input> {
                 // when no arm supplies a concrete result.
                 let mut deferred_arms = Vec::new();
                 let mut anonymous_result = None;
+                let mut seen_secrecy_cases = vec![(false, false); subject_types.len()];
                 for arm in self.ast.expressions.match_arms(match_expression.arms) {
                     let saved_scope_depth = self.local_bindings.len();
                     let saved_equations = self.active_type_equations.len();
+                    let saved_secrecy = self.active_secrecy_refinements.len();
                     let saved_variants = self.active_match_variants.len();
                     for (slot_index, &pattern) in self
                         .ast
@@ -1168,14 +1231,29 @@ impl<'input> SideTableTyper<'input> {
                             pattern,
                             subject_types.get(slot_index).copied().flatten(),
                         );
+                        if let Some((subject_handle, _)) =
+                            subject_types.get(slot_index).copied().flatten()
+                            && let Some(seen) = seen_secrecy_cases.get_mut(slot_index)
+                        {
+                            self.push_secrecy_refinement_for_match_pattern(
+                                subject_handle,
+                                pattern,
+                                seen,
+                            );
+                        }
                     }
                     if arm.guard.is_valid() {
                         self.check_bool_condition(arm.guard);
+                        self.push_secrecy_refinements_from_condition(arm.guard);
                     }
+                    let arm_has_secrecy_refinement =
+                        self.active_secrecy_refinements.len() > saved_secrecy;
+                    let arm_expected =
+                        unified_result.map(|ty| self.refine_type_with_active_secrecy(ty));
                     let destination = Destination::Arm(arm_witness);
                     self.last_builtin_truth_comparison = None;
                     if let Some(arm_type) =
-                        self.type_at_destination(arm.value, unified_result, destination)
+                        self.type_at_destination(arm.value, arm_expected, destination)
                     {
                         if matches!(
                             self.typed.type_pool.kind(arm_type),
@@ -1226,15 +1304,21 @@ impl<'input> SideTableTyper<'input> {
                                     arm_witness = witness;
                                 }
                             }
-                            unified_result = match unified_result {
-                                None => Some(arm_type),
-                                Some(current) => {
-                                    self.typed.type_pool.unify_types(current, arm_type)
-                                }
-                            };
+                            if !(arm_has_secrecy_refinement
+                                && unified_result.is_some()
+                                && arm_expected == Some(arm_type))
+                            {
+                                unified_result = match unified_result {
+                                    None => Some(arm_type),
+                                    Some(current) => {
+                                        self.typed.type_pool.unify_types(current, arm_type)
+                                    }
+                                };
+                            }
                         }
                     }
                     self.active_match_variants.truncate(saved_variants);
+                    self.active_secrecy_refinements.truncate(saved_secrecy);
                     self.active_type_equations.truncate(saved_equations);
                     self.local_bindings.truncate(saved_scope_depth);
                 }

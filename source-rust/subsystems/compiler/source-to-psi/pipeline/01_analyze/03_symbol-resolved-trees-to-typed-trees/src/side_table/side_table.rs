@@ -59,8 +59,9 @@ use syntax_trees::statement::{
 use syntax_trees::types::{FixedArrayLength, TypeReferenceHandle, TypeReferenceNode};
 use syntax_trees::{DenseSyntaxIndex, SyntaxTrees};
 use typed_trees::side_table::{
-    CoercionEntry, CoercionKind, FieldApplicationEntry, FixedArrayExtent, REFERENCE_ACCESS_MUTABLE,
-    REFERENCE_ACCESS_SHARED, TypeId, TypeKind, TypeRefusal, TypeRefusalKind, TypedSideTable,
+    ClassifiedModality, CoercionEntry, CoercionKind, FieldApplicationEntry, FixedArrayExtent,
+    REFERENCE_ACCESS_MUTABLE, REFERENCE_ACCESS_SHARED, SECRECY_MODALITY_PARAM,
+    SECRECY_MODALITY_SECRET, TypeId, TypeKind, TypeRefusal, TypeRefusalKind, TypedSideTable,
     TypedSideTableCounts,
 };
 
@@ -116,6 +117,7 @@ mod member_lookup;
 mod openings_and_records;
 mod parallel_bodies;
 mod parallel_signatures;
+mod secret;
 mod type_pool_overlay;
 use type_pool_overlay::{TypePoolOverlay, TyperTables};
 #[path = "expressions/patterns.rs"]
@@ -502,6 +504,8 @@ fn empty_typer<'input>(
     resolved: &'input ResolvedSideTable,
     typed: TypedSideTable,
 ) -> SideTableTyper<'input> {
+    let mut typed_tables = TyperTables::new(typed);
+    typed_tables.type_pool.secrecy_variants = secret::secrecy_variant_symbols(resolved);
     SideTableTyper {
         parallel_overlay: None,
         in_transition: false,
@@ -512,7 +516,7 @@ fn empty_typer<'input>(
         ast,
         dense_index,
         resolved,
-        typed: TyperTables::new(typed),
+        typed: typed_tables,
         root_by_symbol: DeclarationTable::default(),
         deferred_body_symbol_set: DeclarationTable::default(),
         domains_by_source: DeclarationTable::default(),
@@ -576,6 +580,7 @@ fn empty_typer<'input>(
         constant_depth: 0,
         case_type_equations: Vec::new(),
         active_type_equations: Vec::new(),
+        active_secrecy_refinements: Vec::new(),
         active_const_equations: Vec::new(),
         active_carrier_families: Vec::new(),
         active_match_variants: Vec::new(),
@@ -1171,6 +1176,7 @@ struct SideTableTyper<'input> {
     constant_depth: usize,
     case_type_equations: Vec<CaseTypeEquationEntry>,
     active_type_equations: Vec<(TypeId, TypeId)>,
+    active_secrecy_refinements: Vec<(u32, secret::SecrecyRefinement)>,
     active_const_equations: Vec<AffineLinearExpr>,
     active_carrier_families: Vec<(u32, CarrierIntegerFamily)>,
     active_match_variants: Vec<(u32, std::sync::Arc<str>)>,

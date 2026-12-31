@@ -30,7 +30,10 @@ impl<'input> SideTableTyper<'input> {
         let width = items.len().div_ceil(workers * 4).min(128);
         let mut outputs: Vec<_> = items.chunks(width).map(|_| None).collect();
         {
-            let catalog = type_pool_overlay::DeclarationCatalog::new(&self.typed.type_pool.local);
+            let catalog = type_pool_overlay::DeclarationCatalog::new(
+                &self.typed.type_pool.local,
+                self.typed.type_pool.secrecy_variants,
+            );
             let factory = Self::worker_factory(self, &catalog);
             let create = &factory;
             worker_budget::scope(|scope| {

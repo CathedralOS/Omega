@@ -989,7 +989,8 @@ fn type_may_have_standing_requires(
         | TypeKind::MathematicalSort
         | TypeKind::MathematicalInteger
         | TypeKind::PolicyInteger
-        | TypeKind::ConstInteger => false,
+        | TypeKind::ConstInteger
+        | TypeKind::ClassifiedScalar => false,
         TypeKind::Array => {
             let Some(element_type) = typed_trees::TypeId::new(row.data_first) else {
                 return true;

@@ -401,7 +401,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         eval_pure_constant_boolean(lowered)
     }
 
-    fn syntax_expr_mentions_machine_generic(&self, handle: ExpressionHandle) -> bool {
+    pub(super) fn syntax_expr_mentions_machine_generic(&self, handle: ExpressionHandle) -> bool {
         if !handle.is_valid() {
             return false;
         }
@@ -645,6 +645,25 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 }
                 _ => None,
             };
+            let static_nullary_case = if !self.spec_type_args.is_empty()
+                && sum_record_id.is_some()
+                && let Some(capture_handle) = capture_handles.first().copied()
+                && self.syntax_expr_mentions_machine_generic(
+                    self.context
+                        .syntax
+                        .expressions
+                        .match_subject(capture_handle)
+                        .subject,
+                )
+                && let ExpressionKind::Case {
+                    case, ref fields, ..
+                } = operand.value.kind
+                && fields.is_empty()
+            {
+                Some(case)
+            } else {
+                None
+            };
             let mut named_domain_excluded = false;
             let mut written_cases = Vec::new();
 
@@ -683,11 +702,29 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             push_arm(Some(Selector::Guard(guard_expr)), arm_value);
                         } else {
                             push_arm(None, arm_value);
+                            if static_nullary_case.is_some() {
+                                break;
+                            }
                         }
                     }
                     Some(MatchPattern::Value(pattern_expr)) => {
                         if let Some(record_id) = sum_record_id {
                             let case_index = self.resolve_case_index(record_id, pattern_expr)?;
+                            if let Some(selected_case) = static_nullary_case {
+                                if case_index != selected_case {
+                                    continue;
+                                }
+                                let arm_value = lower_arm(self, arm.value)?;
+                                self.label_match_arm(&arm_value, &row_patterns, arm.guard);
+                                if arm.guard.is_valid() {
+                                    let guard_expr = self.lower_expression(arm.guard)?;
+                                    push_arm(Some(Selector::Guard(guard_expr)), arm_value);
+                                } else {
+                                    push_arm(None, arm_value);
+                                    break;
+                                }
+                                continue;
+                            }
                             if !self.spec_type_args.is_empty() {
                                 written_cases.push(case_index);
                             }
@@ -1918,7 +1955,7 @@ fn eval_pure_constant_int(expression: &Expression) -> Option<i128> {
     }
 }
 
-fn eval_pure_constant_boolean(expression: &Expression) -> Option<bool> {
+pub(super) fn eval_pure_constant_boolean(expression: &Expression) -> Option<bool> {
     match &expression.kind {
         ExpressionKind::Boolean(value) => Some(*value),
         ExpressionKind::Not(inner) => {
@@ -1968,6 +2005,28 @@ fn eval_pure_constant_boolean(expression: &Expression) -> Option<bool> {
                 return match operation {
                     Strict::Equal => Some(left_bool == right_bool),
                     Strict::NotEqual => Some(left_bool != right_bool),
+                    _ => None,
+                };
+            }
+            if left.result == right.result
+                && let (
+                    ExpressionKind::Case {
+                        case: left_case,
+                        fields: left_fields,
+                        ..
+                    },
+                    ExpressionKind::Case {
+                        case: right_case,
+                        fields: right_fields,
+                        ..
+                    },
+                ) = (&left.kind, &right.kind)
+                && left_fields.is_empty()
+                && right_fields.is_empty()
+            {
+                return match operation {
+                    Strict::Equal => Some(left_case == right_case),
+                    Strict::NotEqual => Some(left_case != right_case),
                     _ => None,
                 };
             }

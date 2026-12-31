@@ -129,12 +129,19 @@ impl<'input> SideTableTyper<'input> {
             ) {
                 if !argument.type_reference.is_valid()
                     && ((argument.application.is_some()
-                        && self.typed.type_pool.kind(argument_type)
-                            == Some(TypeKind::GenericInstance))
+                        && matches!(
+                            self.typed.type_pool.kind(argument_type),
+                            Some(TypeKind::GenericInstance | TypeKind::ClassifiedScalar)
+                        ))
                         || (expected_const.is_none()
                             && matches!(
                                 self.typed.type_pool.kind(argument_type),
-                                Some(TypeKind::Bool | TypeKind::Int | TypeKind::Float)
+                                Some(
+                                    TypeKind::Bool
+                                        | TypeKind::Int
+                                        | TypeKind::Float
+                                        | TypeKind::ClassifiedScalar
+                                )
                             )))
                     && let Some(slot) = self.dense_index.expression_slot(handle)
                 {
@@ -679,6 +686,41 @@ impl<'input> SideTableTyper<'input> {
                         }
                     }
                     if nested_arguments.len() == app.arguments.len() {
+                        if self.resolved.intrinsic(data_sym)
+                            == Some(IntrinsicDeclaration::Classified)
+                        {
+                            if !app.lifetime_arguments.is_empty() {
+                                self.record_refusal(
+                                    TypeRefusalKind::InvalidLifetimeArgument,
+                                    span,
+                                    None,
+                                    None,
+                                );
+                                return None;
+                            }
+                            if nested_arguments.len() != 2 {
+                                self.record_refusal(
+                                    TypeRefusalKind::ArityMismatch,
+                                    span,
+                                    None,
+                                    None,
+                                );
+                                return None;
+                            }
+                            let carrier = TypeId::new(nested_arguments[0])?;
+                            let modality_ty = TypeId::new(nested_arguments[1])?;
+                            let carrier_ref = app
+                                .arguments
+                                .first()
+                                .map(|arg| arg.type_reference)
+                                .filter(|href| href.is_valid());
+                            return self.lower_classified_application(
+                                carrier,
+                                carrier_ref,
+                                modality_ty,
+                                span,
+                            );
+                        }
                         return Some(
                             self.typed
                                 .type_pool
@@ -742,10 +784,12 @@ impl<'input> SideTableTyper<'input> {
                     .static_argument_symbol(self.dense_index, argument)
                 && let Some((variant_owner, _)) = self.resolved.variant_owner(symbol)
             {
-                // A data application needs the case identity for its index, just
-                // like a named constant below. A direct machine argument is
-                // checked against its carrier before specialization.
-                let index = if self.type_argument_depth > 0 {
+                // Preserve exact variant identity for `Secrecy::Public` / `Secrecy::Secret`
+                // (even at depth 0) so `Classified<T, S>` substitution normalizes `Public -> T`.
+                let index = if self.type_argument_depth > 0
+                    || self.resolved.intrinsic(variant_owner.raw())
+                        == Some(IntrinsicDeclaration::Secrecy)
+                {
                     symbol
                 } else {
                     variant_owner

@@ -4,7 +4,7 @@ use super::TypePoolOverlay as TypePool;
 use numeric_literals::{FloatFormat, LandedIntegerType};
 use numerics::integer_carrier::positive_decimal_width;
 use symbol_resolved_trees::side_table::SymbolId;
-use typed_trees::side_table::{FixedArrayExtent, TypeId, TypeKind};
+use typed_trees::side_table::{ClassifiedModality, FixedArrayExtent, TypeId, TypeKind};
 
 // Caps recursive substitution and inference so cyclic or pathological generic nests terminate cleanly.
 const MAX_SUBSTITUTION_DEPTH: usize = 32;
@@ -539,6 +539,39 @@ fn substitute_type_bounded(
                 None => pool.replace_result(type_id, applied),
             }
         }
+        TypeKind::ClassifiedScalar => {
+            let Some((carrier, modality)) = pool.classified_scalar_parts(type_id) else {
+                return type_id;
+            };
+            let substituted_carrier =
+                substitute_type_bounded(pool, carrier, bindings, depth + 1, on_application);
+            let next_modality = match modality {
+                ClassifiedModality::Secret => Some(ClassifiedModality::Secret),
+                ClassifiedModality::Param(param_symbol) => bindings
+                    .iter()
+                    .find_map(|&(bound_symbol, replacement)| {
+                        if bound_symbol != param_symbol {
+                            return None;
+                        }
+                        if let Some(is_secret) = pool.secrecy_variant_kind(replacement) {
+                            return Some(is_secret.then_some(ClassifiedModality::Secret));
+                        }
+                        let replacement_row = pool.row(replacement)?;
+                        if replacement_row.kind == TypeKind::GenericParam {
+                            return Some(Some(ClassifiedModality::Param(
+                                replacement_row.data_first,
+                            )));
+                        }
+                        None
+                    })
+                    .unwrap_or(Some(ClassifiedModality::Param(param_symbol))),
+            };
+            let result = pool.intern_classified(substituted_carrier, next_modality);
+            if result != type_id {
+                on_application(result);
+            }
+            result
+        }
         TypeKind::Unit
         | TypeKind::Bool
         | TypeKind::Never
@@ -792,6 +825,71 @@ fn infer_generic_bindings_bounded(
                         bindings,
                         depth + 1,
                     );
+                }
+            }
+        }
+        TypeKind::ClassifiedScalar => {
+            if let Some((formal_carrier, formal_modality)) = pool.classified_scalar_parts(formal) {
+                if let Some((actual_carrier, actual_modality)) =
+                    pool.classified_scalar_parts(actual)
+                {
+                    infer_generic_bindings_bounded(
+                        pool,
+                        generic_parameters,
+                        owner_symbol,
+                        formal_carrier,
+                        actual_carrier,
+                        bindings,
+                        depth + 1,
+                    );
+                    if let ClassifiedModality::Param(param_symbol) = formal_modality
+                        && generic_parameters.is_owner_param_symbol(owner_symbol, param_symbol)
+                        && !bindings.iter().any(|&(sym, _)| sym == param_symbol)
+                    {
+                        let inferred_modality = match actual_modality {
+                            ClassifiedModality::Secret => pool.intern_secrecy_variant(true),
+                            ClassifiedModality::Param(actual_symbol) => {
+                                let actual_index = generic_parameters
+                                    .by_param_symbol_raw(actual_symbol)
+                                    .map_or(0, |entry| entry.param_index);
+                                Some(pool.intern(
+                                    TypeKind::GenericParam,
+                                    actual_symbol,
+                                    actual_index,
+                                    0,
+                                ))
+                            }
+                        };
+                        if let Some(modality_type) = inferred_modality {
+                            bindings.push((param_symbol, modality_type));
+                        }
+                    }
+                } else if actual != TypeId::NEVER {
+                    let carrier_compatible = pool.is_admitted_classified_carrier(actual)
+                        || matches!(
+                            actual_row.kind,
+                            TypeKind::UntypedInt
+                                | TypeKind::GenericParam
+                                | TypeKind::GenericInstance
+                        );
+                    if carrier_compatible {
+                        infer_generic_bindings_bounded(
+                            pool,
+                            generic_parameters,
+                            owner_symbol,
+                            formal_carrier,
+                            actual,
+                            bindings,
+                            depth + 1,
+                        );
+                        if let ClassifiedModality::Param(param_symbol) = formal_modality
+                            && generic_parameters.is_owner_param_symbol(owner_symbol, param_symbol)
+                            && !bindings.iter().any(|&(sym, _)| sym == param_symbol)
+                            && let Some(public_type) = pool.intern_secrecy_variant(false)
+                        {
+                            bindings.push((param_symbol, public_type));
+                        }
+                    }
                 }
             }
         }

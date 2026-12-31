@@ -2159,6 +2159,9 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     self.origin_for_expression(handle),
                 )
                 .is_some()
+                    || (self.syntax_expr_mentions_machine_generic(handle)
+                        && self.is_secrecy_expression(binary.left)
+                        && self.is_secrecy_expression(binary.right))
             }
             ExpressionNode::Binary(binary)
                 if matches!(binary.operator, BinaryOperator::And | BinaryOperator::Or) =>
@@ -2176,6 +2179,23 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             }
             _ => false,
         }
+    }
+
+    fn is_secrecy_expression(&self, handle: ExpressionHandle) -> bool {
+        let Some(slot) = self.context.dense_index.expression_slot(handle) else {
+            return false;
+        };
+        let Some(type_id) = self.context.typed.expression_type(slot) else {
+            return false;
+        };
+        let Some(row) = self.context.typed.type_pool.row(type_id) else {
+            return false;
+        };
+        if row.kind != typed_trees::side_table::TypeKind::Data {
+            return false;
+        }
+        self.context.resolved.intrinsic(row.data_first)
+            == Some(symbol_resolved_trees::side_table::IntrinsicDeclaration::Secrecy)
     }
 }
 

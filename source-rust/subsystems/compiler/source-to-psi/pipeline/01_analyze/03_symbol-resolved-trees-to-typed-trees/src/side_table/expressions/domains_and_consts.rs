@@ -588,7 +588,8 @@ impl<'input> SideTableTyper<'input> {
             | TypeKind::Machine
             | TypeKind::MathematicalSort
             | TypeKind::MathematicalInteger
-            | TypeKind::PolicyInteger => None,
+            | TypeKind::PolicyInteger
+            | TypeKind::ClassifiedScalar => None,
         }
     }
     // Compare the resulting conformance value, including the application of

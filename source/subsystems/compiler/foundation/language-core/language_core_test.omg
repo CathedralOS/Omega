@@ -1003,3 +1003,39 @@ public machine test_atomic_interruption_fence_vocabulary()
     require_true(!|atomic|::atomic_interruption_fence_scope_valid(|atomic|::ATOMIC_ORDERING_SCOPE_COHERENT_MEMORY));
     require_true(!|atomic|::atomic_interruption_fence_scope_valid(|atomic|::ATOMIC_ORDERING_SCOPE_DEVICE_DMA));
 }
+
+public machine test_secret_core_vocabulary_and_intrinsics()
+    satisfies LanguageCoreTests::run
+    crashes? Trap
+{
+    let bf: |bfiles|::BundledFileResult = |bfiles|::bundled_file_from_core_relative_path("secret.omg");
+    require_true(bf.found && bf.file == |bfiles|::BF_CORE_SECRET);
+    let cv_secrecy: |core_vocabulary|::CoreVocabularyResult = |core_vocabulary|::core_vocabulary_classify_bundled(|bfiles|::BF_CORE_SECRET, "Secrecy");
+    let cv_classified: |core_vocabulary|::CoreVocabularyResult = |core_vocabulary|::core_vocabulary_classify_bundled(|bfiles|::BF_CORE_SECRET, "Classified");
+    let cv_secret: |core_vocabulary|::CoreVocabularyResult = |core_vocabulary|::core_vocabulary_classify_bundled(|bfiles|::BF_CORE_SECRET, "Secret");
+    let cv_declass: |core_vocabulary|::CoreVocabularyResult = |core_vocabulary|::core_vocabulary_classify_bundled(|bfiles|::BF_CORE_SECRET, "Declassification");
+    let cv_spoof: |core_vocabulary|::CoreVocabularyResult = |core_vocabulary|::core_vocabulary_classify_bundled(|bfiles|::BF_CORE_UNSAFE, "Secret");
+    require_true(cv_secrecy.found && cv_secrecy.vocab.tag == |core_vocabulary|::CV_SECRET && cv_secrecy.vocab.sub == |core_vocabulary|::SECRET_SECRECY);
+    require_true(cv_classified.found && cv_classified.vocab.tag == |core_vocabulary|::CV_SECRET && cv_classified.vocab.sub == |core_vocabulary|::SECRET_CLASSIFIED);
+    require_true(cv_secret.found && cv_secret.vocab.tag == |core_vocabulary|::CV_SECRET && cv_secret.vocab.sub == |core_vocabulary|::SECRET_ALIAS);
+    require_true(cv_declass.found && cv_declass.vocab.tag == |core_vocabulary|::CV_SECRET && cv_declass.vocab.sub == |core_vocabulary|::SECRET_DECLASSIFICATION_SERVICE);
+    require_true(!cv_spoof.found);
+    let si_select: |sealed_intrinsics|::SealedIntrinsicResult = |sealed_intrinsics|::sealed_intrinsic_classify_bundled(|bfiles|::BF_CORE_SECRET, "select");
+    let si_declass: |sealed_intrinsics|::SealedIntrinsicResult = |sealed_intrinsics|::sealed_intrinsic_classify_bundled(|bfiles|::BF_CORE_SECRET, "declassify");
+    require_true(si_select.found && |sealed_intrinsics|::sealed_intrinsic_eq(
+        si_select.intrinsic,
+        |sealed_intrinsics|::sealed_intrinsic_new(
+            |sealed_intrinsics|::SI_COMPILER_PRIMITIVE,
+            |sealed_intrinsics|::CP_SECRET,
+            |sealed_intrinsics|::SECRET_PRIM_SELECT
+        )
+    ));
+    require_true(si_declass.found && |sealed_intrinsics|::sealed_intrinsic_eq(
+        si_declass.intrinsic,
+        |sealed_intrinsics|::sealed_intrinsic_new(
+            |sealed_intrinsics|::SI_COMPILER_PRIMITIVE,
+            |sealed_intrinsics|::CP_SECRET,
+            |sealed_intrinsics|::SECRET_PRIM_DECLASSIFY
+        )
+    ));
+}

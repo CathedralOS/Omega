@@ -122,6 +122,14 @@ pub enum CompilerPrimitive {
     ByteWordAccess(ByteWordAccessPrimitive),
     CpuHint(CpuHintPrimitive),
     CpuSupports(CpuFeatureArchitecture),
+    Secret(SecretPrimitive),
+}
+
+/// Compiler-supplied secret scalar operations in `core/secret.omg`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum SecretPrimitive {
+    Select,
+    Declassify,
 }
 
 /// ISA of an authenticated core CPU capability query.
@@ -850,6 +858,12 @@ const ROWS: &[SealedIntrinsicRow] = {
                 SealedIntrinsic::UefiHandoffTermination(UefiHandoffOperation::Transfer),
             Exact("UefiOsHandoffTermination::firmware_return") =>
                 SealedIntrinsic::UefiHandoffTermination(UefiHandoffOperation::FirmwareReturn),
+        }
+        CoreSecret("secret.omg") {
+            Exact("select") =>
+                SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::Secret(SecretPrimitive::Select)),
+            Exact("declassify") =>
+                SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::Secret(SecretPrimitive::Declassify)),
         }
     }
 };

@@ -111,6 +111,10 @@ pub(super) fn primitive(
         TypeKind::Float if matches!(row.data_first, 32 | 64) => {
             Some(word(u64::from(row.data_first) / 8))
         }
+        TypeKind::ClassifiedScalar => {
+            let carrier = TypeId::new(row.data_first)?;
+            primitive(typed, carrier, integer)
+        }
         TypeKind::Never
         | TypeKind::Str
         | TypeKind::Float

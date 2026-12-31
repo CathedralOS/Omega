@@ -414,10 +414,15 @@ impl<'input> SideTableTyper<'input> {
                 let transition = self.ast.statements.transition(*transition_handle);
                 let saved_scope_depth = self.local_bindings.len();
                 let saved_equations = self.active_type_equations.len();
+                let saved_secrecy = self.active_secrecy_refinements.len();
                 let saved_variants = self.active_match_variants.len();
                 for pattern in self.ast.statements.transition_patterns(transition.patterns) {
                     let subject_type = if pattern.subject.is_valid() {
-                        self.type_expression(pattern.subject, None)
+                        let ty = self.type_expression(pattern.subject, None);
+                        if let Some(subject_ty) = ty {
+                            self.reject_classified_match_subject(pattern.subject, subject_ty);
+                        }
+                        ty
                     } else {
                         None
                     };
@@ -426,14 +431,22 @@ impl<'input> SideTableTyper<'input> {
                         subject_type,
                         pattern.subject.is_valid().then_some(pattern.subject),
                     );
+                    let mut seen_cases = (false, false);
+                    self.push_secrecy_refinement_for_match_pattern(
+                        pattern.subject,
+                        MatchPattern::Destructure(pattern.pattern),
+                        &mut seen_cases,
+                    );
                 }
                 if let TransitionGuardNode::When(guard) = transition.guard {
                     self.check_bool_condition(guard);
+                    self.push_secrecy_refinements_from_condition(guard);
                 }
                 for target_handle in transition.targets() {
                     self.type_transition_target(target_handle, return_type);
                 }
                 self.active_match_variants.truncate(saved_variants);
+                self.active_secrecy_refinements.truncate(saved_secrecy);
                 self.active_type_equations.truncate(saved_equations);
                 self.local_bindings.truncate(saved_scope_depth);
             }
@@ -444,23 +457,55 @@ impl<'input> SideTableTyper<'input> {
                 let dispatch = self.ast.statements.dispatch(*dispatch_handle);
                 let mut subject_types = Vec::new();
                 for &subject in self.ast.statements.expression_handles(dispatch.subjects) {
-                    subject_types.push(self.type_expression(subject, None).map(|ty| (subject, ty)));
+                    let subject_ty = self.type_expression(subject, None);
+                    if let Some(ty) = subject_ty {
+                        self.reject_classified_match_subject(subject, ty);
+                    }
+                    subject_types.push(subject_ty.map(|ty| (subject, ty)));
                 }
+                let mut seen_secrecy_cases = vec![(false, false); subject_types.len()];
                 for arm in dispatch.arms.iter() {
                     let saved_scope_depth = self.local_bindings.len();
                     let saved_equations = self.active_type_equations.len();
+                    let saved_secrecy = self.active_secrecy_refinements.len();
                     let saved_variants = self.active_match_variants.len();
-                    for (slot_index, slot) in arm.patterns.iter().enumerate() {
-                        self.type_match_pattern(
-                            slot.pattern,
-                            subject_types.get(slot_index).copied().flatten(),
-                        );
+                    if arm.patterns.is_empty() {
+                        for (slot_index, subject_opt) in subject_types.iter().enumerate() {
+                            if let Some((subject_handle, _)) = subject_opt
+                                && let Some(seen) = seen_secrecy_cases.get_mut(slot_index)
+                            {
+                                self.push_secrecy_refinement_for_match_pattern(
+                                    *subject_handle,
+                                    MatchPattern::Wildcard,
+                                    seen,
+                                );
+                            }
+                        }
+                    } else {
+                        for (slot_index, slot) in arm.patterns.iter().enumerate() {
+                            self.type_match_pattern(
+                                slot.pattern,
+                                subject_types.get(slot_index).copied().flatten(),
+                            );
+                            if let Some((subject_handle, _)) =
+                                subject_types.get(slot_index).copied().flatten()
+                                && let Some(seen) = seen_secrecy_cases.get_mut(slot_index)
+                            {
+                                self.push_secrecy_refinement_for_match_pattern(
+                                    subject_handle,
+                                    slot.pattern,
+                                    seen,
+                                );
+                            }
+                        }
                     }
                     if let TransitionGuardNode::When(guard) = arm.guard {
                         self.check_bool_condition(guard);
+                        self.push_secrecy_refinements_from_condition(guard);
                     }
                     self.type_transition_target(arm.target, return_type);
                     self.active_match_variants.truncate(saved_variants);
+                    self.active_secrecy_refinements.truncate(saved_secrecy);
                     self.active_type_equations.truncate(saved_equations);
                     self.local_bindings.truncate(saved_scope_depth);
                 }
@@ -504,12 +549,16 @@ impl<'input> SideTableTyper<'input> {
     ) {
         match self.ast.statements.transition_target(target_handle) {
             TransitionTargetNode::Value(expression) => {
-                let _ =
-                    self.type_at_destination(*expression, Some(return_type), Destination::Result);
-                self.check_return_reference_lifetime(*expression, return_type);
+                let expected_return = self.refine_type_with_active_secrecy(return_type);
+                let _ = self.type_at_destination(
+                    *expression,
+                    Some(expected_return),
+                    Destination::Result,
+                );
+                self.check_return_reference_lifetime(*expression, expected_return);
                 if self.state_return_type_ref.is_valid() {
                     self.check_binding_domains(
-                        return_type,
+                        expected_return,
                         self.state_return_type_ref,
                         *expression,
                         Destination::Result,
@@ -526,9 +575,25 @@ impl<'input> SideTableTyper<'input> {
     pub(super) fn check_bool_condition(&mut self, expression: ExpressionHandle) {
         // A condition needs truth, not a fixed storage width. Passing legacy
         // `bool` here forces nested `match` arms to reject sized booleans.
-        let Some(condition_type) = self.type_expression(expression, None) else {
+        let Some(raw_condition_type) = self.type_expression(expression, None) else {
             return;
         };
+        let condition_type = self.refine_type_with_active_secrecy(raw_condition_type);
+        if let Some((carrier, _)) = self.typed.type_pool.classified_scalar_parts(condition_type) {
+            if (self.in_contract || self.in_mathematical_definition)
+                && self.is_boolean_carrier(carrier)
+            {
+                return;
+            }
+            self.record_diagnostic(
+                TypeRefusalKind::NonBoolCondition,
+                self.ast.expressions.source_span(expression),
+                Some(TypeId::BOOL),
+                Some(condition_type),
+                "control condition or short-circuit decision cannot depend on a classified Boolean; use `select` or explicit `declassify`".to_owned(),
+            );
+            return;
+        }
         let peeled = self.typed.type_pool.peel_references(condition_type);
         let expected_boolean = if self.is_boolean_carrier(peeled) {
             peeled

@@ -137,6 +137,48 @@ impl<'a> SideTableContext<'a> {
                     active_type_parameters,
                 )
             }
+            TypeKind::ClassifiedScalar => {
+                let carrier_type_id = TypeId::new(row.data_first).ok_or_else(|| {
+                    Unserved::Type("missing carrier for ClassifiedScalar").at_machine(machine_id)
+                })?;
+                if row.data_second == typed_trees::side_table::SECRECY_MODALITY_PARAM
+                    && let Some(parameters_span) = active_type_parameters
+                {
+                    let parameters = self.syntax.items.type_parameters(parameters_span);
+                    if let Some(ordinal) = parameters.iter().rposition(|param| {
+                        self.resolved
+                            .parameter_symbol(param.name.source_span())
+                            .is_some_and(|sym| sym.raw() == row.data_third)
+                    }) && let Some(&raw_arg) = spec_type_arguments.get(ordinal)
+                    {
+                        let variant_sym = prepared_source::side_table::decode_spec_symbol(raw_arg)
+                            .or_else(|| {
+                                TypeId::new(raw_arg)
+                                    .and_then(|ty| self.typed.type_pool.row(ty))
+                                    .filter(|r| r.kind == TypeKind::Data)
+                                    .map(|r| r.data_first)
+                            });
+                        if let Some(sym_raw) = variant_sym
+                            && let Some(sym) = SymbolId::new(sym_raw)
+                            && let Some((owner, variant_index)) = self.resolved.variant_owner(sym)
+                            && self.resolved.intrinsic(owner.raw())
+                                == Some(symbol_resolved_trees::side_table::IntrinsicDeclaration::Secrecy)
+                            && variant_index == 0
+                        {
+                            return self.lookup_type_read_only(
+                                machine_id,
+                                carrier_type_id,
+                                spec_type_arguments,
+                                active_type_parameters,
+                            );
+                        }
+                    }
+                }
+                Err(Unserved::Type(
+                    "classified secret scalar execution lowering is not yet supported",
+                )
+                .at_machine(machine_id))
+            }
             TypeKind::PolicyInteger => {
                 let carrier_type_id = TypeId::new(row.data_first).ok_or_else(|| {
                     Unserved::Type("missing carrier for PolicyInteger").at_machine(machine_id)
@@ -745,6 +787,49 @@ impl<'a> SideTableContext<'a> {
                     Ok(base_value)
                 }
             }
+            TypeKind::ClassifiedScalar => {
+                let carrier_type_id = TypeId::new(row.data_first).ok_or_else(|| {
+                    Unserved::Type("missing carrier for ClassifiedScalar").at_machine(machine_id)
+                })?;
+                if row.data_second == typed_trees::side_table::SECRECY_MODALITY_PARAM
+                    && let Some(parameters_span) = self.active_type_parameters
+                {
+                    let parameters = self.syntax.items.type_parameters(parameters_span);
+                    if let Some(ordinal) = parameters.iter().rposition(|param| {
+                        self.resolved
+                            .parameter_symbol(param.name.source_span())
+                            .is_some_and(|sym| sym.raw() == row.data_third)
+                    }) && let Some(&raw_arg) = spec_type_arguments.get(ordinal)
+                    {
+                        let variant_sym = prepared_source::side_table::decode_spec_symbol(raw_arg)
+                            .or_else(|| {
+                                TypeId::new(raw_arg)
+                                    .and_then(|ty| self.typed.type_pool.row(ty))
+                                    .filter(|r| r.kind == TypeKind::Data)
+                                    .map(|r| r.data_first)
+                            });
+                        if let Some(sym_raw) = variant_sym
+                            && let Some(sym) = SymbolId::new(sym_raw)
+                            && let Some((owner, variant_index)) = self.resolved.variant_owner(sym)
+                            && self.resolved.intrinsic(owner.raw())
+                                == Some(
+                                    symbol_resolved_trees::side_table::IntrinsicDeclaration::Secrecy,
+                                )
+                            && variant_index == 0
+                        {
+                            return self.lower_type(
+                                machine_id,
+                                carrier_type_id,
+                                spec_type_arguments,
+                            );
+                        }
+                    }
+                }
+                Err(Unserved::Type(
+                    "classified secret scalar execution lowering is not yet supported",
+                )
+                .at_machine(machine_id))
+            }
             TypeKind::GenericParam => {
                 self.lower_generic_param_type(machine_id, row, spec_type_arguments)
             }
@@ -793,7 +878,7 @@ impl<'a> SideTableContext<'a> {
                 self.reference_storage(machine_id, inner_type_id, None, lowered)
             }
             TypeKind::Machine => self.lower_machine_type(machine_id, type_id, spec_type_arguments),
-            _ => {
+            TypeKind::MathematicalSort | TypeKind::MathematicalInteger => {
                 Err(Unserved::Type("unlowered TypePool kind on side-table path")
                     .at_machine(machine_id))
             }

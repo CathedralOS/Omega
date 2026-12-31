@@ -345,7 +345,8 @@ pub(super) fn unwrap_carrier_type_row(
         | TypeKind::GenericInstance
         | TypeKind::Machine
         | TypeKind::MathematicalSort
-        | TypeKind::MathematicalInteger => Some(row),
+        | TypeKind::MathematicalInteger
+        | TypeKind::ClassifiedScalar => Some(row),
     }
 }
 
@@ -436,7 +437,8 @@ pub(super) fn zero_value_const(
         | TypeKind::MathematicalSort
         | TypeKind::MathematicalInteger
         | TypeKind::PolicyInteger
-        | TypeKind::ConstInteger => None,
+        | TypeKind::ConstInteger
+        | TypeKind::ClassifiedScalar => None,
     }
 }
 
@@ -555,6 +557,36 @@ pub(super) fn evaluate_binary_const(
     site: ConstDiagnosticSite,
     prepared: &mut impl ConstRefusalSink,
 ) -> Option<PreparedConstValue> {
+    if let (
+        PreparedConstValue::NullaryCase {
+            symbol_id: left_symbol,
+        },
+        PreparedConstValue::NullaryCase {
+            symbol_id: right_symbol,
+        },
+    ) = (left, right)
+    {
+        return match operation.operator {
+            BinaryOperator::Equal => Some(PreparedConstValue::Bool(left_symbol == right_symbol)),
+            BinaryOperator::NotEqual => Some(PreparedConstValue::Bool(left_symbol != right_symbol)),
+            BinaryOperator::Add
+            | BinaryOperator::And
+            | BinaryOperator::BitwiseAnd
+            | BinaryOperator::BitwiseOr
+            | BinaryOperator::BitwiseXor
+            | BinaryOperator::Divide
+            | BinaryOperator::Greater
+            | BinaryOperator::GreaterOrEqual
+            | BinaryOperator::Less
+            | BinaryOperator::LessOrEqual
+            | BinaryOperator::Modulo
+            | BinaryOperator::Multiply
+            | BinaryOperator::Or
+            | BinaryOperator::ShiftLeft
+            | BinaryOperator::ShiftRight
+            | BinaryOperator::Subtract => None,
+        };
+    }
     let left_scalar = prepared_to_const_scalar(left)?;
     let right_scalar = prepared_to_const_scalar(right)?;
     let span = zero_source_span();
@@ -614,7 +646,8 @@ pub(super) fn evaluate_cast_const(
         | TypeKind::MathematicalSort
         | TypeKind::MathematicalInteger
         | TypeKind::PolicyInteger
-        | TypeKind::ConstInteger => return None,
+        | TypeKind::ConstInteger
+        | TypeKind::ClassifiedScalar => return None,
     };
     match eval_cast_scalar(scalar_value, target, zero_source_span()) {
         Ok(result) => result.map(const_scalar_to_prepared),

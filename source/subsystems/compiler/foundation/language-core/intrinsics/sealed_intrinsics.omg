@@ -54,6 +54,10 @@ public const CP_CPU_SUPPORTS: u8 = 15u8;
 public const CP_CORE_RESIDENT: u8 = 16u8;
 public const CP_CORE_RESIDENT_PINNED_FIELD_MUT: u8 = 17u8;
 public const CP_CORE_EACH: u8 = 18u8;
+public const CP_SECRET: u8 = 19u8;
+
+public const SECRET_PRIM_SELECT: u8 = 0u8;
+public const SECRET_PRIM_DECLASSIFY: u8 = 1u8;
 
 public const CORE_RESIDENT_INITIALIZE: u8 = 0u8;
 public const CORE_RESIDENT_INITIALIZE_PINNED: u8 = 1u8;
@@ -560,6 +564,13 @@ public machine sealed_intrinsic_classify_bundled(
             match {
                 bytes_eq(declaration, "UefiOsHandoffTermination::transfer") -> found_si(SI_UEFI_HANDOFF_TERMINATION, UEFI_HANDOFF_TRANSFER, 0u8),
                 bytes_eq(declaration, "UefiOsHandoffTermination::firmware_return") -> found_si(SI_UEFI_HANDOFF_TERMINATION, UEFI_HANDOFF_FIRMWARE_RETURN, 0u8),
+                _ -> none_si()
+            }
+        },
+        |files|::BF_CORE_SECRET -> {
+            match {
+                bytes_eq(declaration, "select") -> found_si(SI_COMPILER_PRIMITIVE, CP_SECRET, SECRET_PRIM_SELECT),
+                bytes_eq(declaration, "declassify") -> found_si(SI_COMPILER_PRIMITIVE, CP_SECRET, SECRET_PRIM_DECLASSIFY),
                 _ -> none_si()
             }
         },
