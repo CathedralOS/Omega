@@ -369,6 +369,7 @@ struct QuotientInfo {
 enum TypeInfo {
     Quotient(QuotientInfo),
     PlainData { decl: u32, shape: PlainData },
+    Record { decl: u32, field_count: usize },
     Integer { decl: u32 },
     Opaque { decl: u32 },
 }
@@ -377,7 +378,10 @@ impl TypeInfo {
     fn term(&self, arena: &mut mathematical_kernel::TermArena) -> TermHandle {
         let decl = match self {
             Self::Quotient(info) => info.decl,
-            Self::PlainData { decl, .. } | Self::Integer { decl } | Self::Opaque { decl } => *decl,
+            Self::PlainData { decl, .. }
+            | Self::Record { decl, .. }
+            | Self::Integer { decl }
+            | Self::Opaque { decl } => *decl,
         };
         arena.insert(Term::Constant {
             declaration: decl,
@@ -399,7 +403,7 @@ impl TypeInfo {
                 &signature.declarations,
                 *decl,
             ),
-            Self::Opaque { .. } => None,
+            Self::Record { .. } | Self::Opaque { .. } => None,
         }
     }
 }
@@ -418,6 +422,7 @@ struct Lowerer<'a, 'syntax> {
     functions: Vec<(u32, u32)>,
     predicates: Vec<(u32, u32)>,
     theorem_statements: Vec<(u32, u32)>,
+    active_records: Vec<u32>,
 }
 
 impl<'a, 'syntax> Lowerer<'a, 'syntax> {
@@ -434,6 +439,7 @@ impl<'a, 'syntax> Lowerer<'a, 'syntax> {
             functions: Vec::new(),
             predicates: Vec::new(),
             theorem_statements: Vec::new(),
+            active_records: Vec::new(),
         }
     }
 
@@ -585,11 +591,15 @@ impl<'a, 'syntax> Lowerer<'a, 'syntax> {
                 self.quotients.push((sym, info.clone()));
                 return Ok(Some(TypeInfo::Quotient(info)));
             }
+            if let SignatureEntryKind::Record { fields, .. } = &self.signature.entries[pos].kind {
+                return Ok(Some(TypeInfo::Record {
+                    decl,
+                    field_count: fields.len(),
+                }));
+            }
             if matches!(
                 &self.signature.entries[pos].kind,
-                SignatureEntryKind::GenericData { .. }
-                    | SignatureEntryKind::TypeParameter { .. }
-                    | SignatureEntryKind::Record { .. }
+                SignatureEntryKind::GenericData { .. } | SignatureEntryKind::TypeParameter { .. }
             ) {
                 return Ok(Some(TypeInfo::Opaque { decl }));
             }
@@ -670,8 +680,68 @@ impl<'a, 'syntax> Lowerer<'a, 'syntax> {
                 }
                 return Ok(Some(TypeInfo::PlainData { decl: data, shape }));
             }
-            // General record or opaque carrier (e.g. `Regular` or `Opaque`): declare as
-            // an opaque carrier type without assuming UIP / setness.
+            // Plain non-generic unrefined record whose fields all lower cleanly
+            // (e.g. `Complex { re: Real; im: Real; }`): declare as a tuple Record
+            // so record literals and field projections reduce in the kernel.
+            let is_plain_record = def.type_parameters.is_empty()
+                && def.quotient.is_none()
+                && def.requires_facts.is_empty()
+                && !members.is_empty()
+                && members
+                    .iter()
+                    .all(|member| matches!(member, DataMember::Field(_)))
+                && !self.active_records.contains(&sym);
+            if is_plain_record {
+                self.active_records.push(sym);
+                let mut field_tys = Vec::new();
+                let mut all_fields_ok = true;
+                for member in members {
+                    let DataMember::Field(field) = member else {
+                        all_fields_ok = false;
+                        break;
+                    };
+                    if field.relevance == language_core::BindingRelevance::Erased {
+                        continue;
+                    }
+                    match self.lower_type_ref(field.type_reference)? {
+                        Some(field_info) => {
+                            field_tys.push(field_info.term(&mut self.signature.arena));
+                        }
+                        None => {
+                            all_fields_ok = false;
+                            break;
+                        }
+                    }
+                }
+                self.active_records.pop();
+                if all_fields_ok
+                    && !field_tys.is_empty()
+                    && let Some(product_type) = self.signature.arena.product_type(&field_tys)
+                {
+                    let decl = self.signature.declarations.len() as u32;
+                    let field_count = field_tys.len();
+                    let type0 = self.type0();
+                    let boxed_name: Box<str> = Box::from(name);
+                    self.signature.entries.push(SignatureEntry {
+                        kind: SignatureEntryKind::Record {
+                            declaration: SymbolHandle::from_parts(sym, 1),
+                            fields: field_tys,
+                            strict_conditions: 0,
+                            type_identity: boxed_name.clone(),
+                        },
+                        name: boxed_name,
+                    });
+                    self.signature.declarations.push(Declaration::definition(
+                        0,
+                        type0,
+                        product_type,
+                    ));
+                    return Ok(Some(TypeInfo::Record { decl, field_count }));
+                }
+            }
+            // General refined/function-bearing record or opaque carrier (e.g.
+            // `Regular` or `OpaqueTarget`): declare as an opaque carrier type
+            // without assuming UIP / setness.
             let decl = self.signature.declarations.len() as u32;
             let type0 = self.type0();
             self.signature.entries.push(SignatureEntry {
@@ -738,6 +808,7 @@ impl<'a, 'syntax> Lowerer<'a, 'syntax> {
         let carrier_decl = match &carrier_info {
             TypeInfo::Quotient(info) => info.decl,
             TypeInfo::PlainData { decl, .. }
+            | TypeInfo::Record { decl, .. }
             | TypeInfo::Integer { decl }
             | TypeInfo::Opaque { decl } => *decl,
         };
@@ -2126,27 +2197,105 @@ impl<'a, 'syntax> Lowerer<'a, 'syntax> {
                 if let Some(ty) = self.context.effective_expression_type(None, expr)
                     && let Some(row) = self.context.typed.type_pool.row(ty)
                     && matches!(row.kind, TypeKind::Data | TypeKind::GenericInstance)
-                    && let Some(TypeInfo::PlainData { decl, shape, .. }) =
-                        self.lower_data_symbol(row.data_first)?
+                    && let Some(info) = self.lower_data_symbol(row.data_first)?
                     && let Some(item_h) = self.context.item_for_symbol(row.data_first)
                     && let Item::Data(data_def) = syntax.items.item(item_h)
                 {
-                    let variant_name = lit.constructor_name.as_str(syntax);
                     let members = syntax.items.data_members(data_def.members);
-                    if let Some(case_idx) = members.iter().position(|member| match member {
-                        DataMember::Variant(v) => v.name.as_str(syntax) == variant_name,
-                        _ => false,
-                    }) {
-                        let fields = syntax.expressions.struct_fields(lit.fields);
-                        let mut arg_terms = Vec::with_capacity(fields.len());
-                        for field in fields {
-                            let Some(val) = self.lower_expr(field.value, env)? else {
-                                return Ok(None);
-                            };
-                            arg_terms.push(val);
+                    let lit_fields = syntax.expressions.struct_fields(lit.fields);
+                    match info {
+                        TypeInfo::PlainData { decl, shape } => {
+                            let variant_name = lit.constructor_name.as_str(syntax);
+                            if let Some(case_idx) = members.iter().position(|member| match member {
+                                DataMember::Variant(v) => v.name.as_str(syntax) == variant_name,
+                                _ => false,
+                            }) {
+                                let mut arg_terms = Vec::with_capacity(lit_fields.len());
+                                for field in lit_fields {
+                                    let Some(val) = self.lower_expr(field.value, env)? else {
+                                        return Ok(None);
+                                    };
+                                    arg_terms.push(val);
+                                }
+                                let ctor = self.const_term(shape.constructor_entry(decl, case_idx));
+                                return Ok(Some(
+                                    self.signature.arena.apply_arguments(ctor, &arg_terms),
+                                ));
+                            }
                         }
-                        let ctor = self.const_term(shape.constructor_entry(decl, case_idx));
-                        return Ok(Some(self.signature.arena.apply_arguments(ctor, &arg_terms)));
+                        TypeInfo::Record { field_count, .. } => {
+                            let mut field_terms = Vec::with_capacity(field_count);
+                            for member in members {
+                                let DataMember::Field(decl_field) = member else {
+                                    return Ok(None);
+                                };
+                                if decl_field.relevance == language_core::BindingRelevance::Erased {
+                                    continue;
+                                }
+                                let expected_name = decl_field.name.as_str(syntax);
+                                let Some(lit_field) = lit_fields
+                                    .iter()
+                                    .find(|f| f.name.as_str(syntax) == expected_name)
+                                else {
+                                    return Ok(None);
+                                };
+                                let Some(val) = self.lower_expr(lit_field.value, env)? else {
+                                    return Ok(None);
+                                };
+                                field_terms.push(val);
+                            }
+                            if field_terms.len() == field_count
+                                && let Some(tuple_term) = self.signature.arena.tuple(&field_terms)
+                            {
+                                return Ok(Some(tuple_term));
+                            }
+                        }
+                        TypeInfo::Quotient(_)
+                        | TypeInfo::Integer { .. }
+                        | TypeInfo::Opaque { .. } => {}
+                    }
+                }
+                Ok(None)
+            }
+            ExpressionNode::Member(member_h) => {
+                let member_expr = syntax.expressions.member(*member_h);
+                if let Some(recv_sym) =
+                    data_symbol_of_expression(self.context, member_expr.receiver)
+                    && let Some(TypeInfo::Record { field_count, .. }) =
+                        self.lower_data_symbol(recv_sym)?
+                    && let Some(item_h) = self.context.item_for_symbol(recv_sym)
+                    && let Item::Data(data_def) = syntax.items.item(item_h)
+                {
+                    let member_name = member_expr.member.as_str(syntax);
+                    let mut field_idx: Option<usize> = None;
+                    let mut non_erased_pos = 0usize;
+                    for member in syntax.items.data_members(data_def.members) {
+                        let DataMember::Field(decl_field) = member else {
+                            return Ok(None);
+                        };
+                        if decl_field.relevance == language_core::BindingRelevance::Erased {
+                            continue;
+                        }
+                        let matched = if let Some(pos) = member_expr.position {
+                            pos as usize == non_erased_pos
+                        } else {
+                            decl_field.name.as_str(syntax) == member_name
+                        };
+                        if matched {
+                            field_idx = Some(non_erased_pos);
+                            break;
+                        }
+                        non_erased_pos += 1;
+                    }
+                    if let Some(index) = field_idx
+                        && index < field_count
+                        && let Some(recv_term) = self.lower_expr(member_expr.receiver, env)?
+                    {
+                        return Ok(Some(self.signature.arena.tuple_component(
+                            recv_term,
+                            index,
+                            field_count,
+                        )));
                     }
                 }
                 Ok(None)
@@ -2163,7 +2312,6 @@ impl<'a, 'syntax> Lowerer<'a, 'syntax> {
             | ExpressionNode::Indexed(_)
             | ExpressionNode::Integer(_)
             | ExpressionNode::Membership(_)
-            | ExpressionNode::Member(_)
             | ExpressionNode::Borrow(_)
             | ExpressionNode::Range(_)
             | ExpressionNode::RequirementBinding(_)

@@ -3339,4 +3339,53 @@ public let bad_math_let(x: Q): |proof|::Identity::<Q>(x, x) =
     );
     let (output, report) = invoke(&neg_in_math_let, &["--check", "--verify"]);
     assert_eq!(output.status.code(), Some(1), "neg_in_math_let: {report}");
+
+    // 13. Positive + negative twin: plain records with quotient fields (`Complex { re: Real; im: Real; }`)
+    //     support record construction and field projection in direct quotient proof machines,
+    //     and still fail closed on false projections.
+    let record_proj_positive = r#"
+use {omega}/language/core/math/nat.omg as nat;
+use {omega}/language/core/math/real.omg as real;
+use {omega}/language/core/math/real_exponential.omg as real_exp;
+use {omega}/language/core/proof/foundation.omg as proof;
+
+public data Complex {
+    re: |real|::Real;
+    im: |real|::Real;
+}
+
+public machine zero() -> |real|::Real {
+    |real_exp|::exponential(|nat|::Nat::Zero, |nat|::Nat::Succ { prev: |nat|::Nat::Zero })
+}
+
+public machine of_real(value: |real|::Real) -> Complex {
+    Complex { re: value, im: zero() }
+}
+
+public machine of_real_re(value: |real|::Real)
+    ensures |proof|::Identity::<|real|::Real>(of_real(value).re, value)
+{
+}
+
+public machine of_real_im(value: |real|::Real)
+    ensures |proof|::Identity::<|real|::Real>(of_real(value).im, zero())
+{
+}
+
+public machine main() {
+}
+"#;
+    let (output, report) = invoke(record_proj_positive, &["--check", "--verify"]);
+    assert!(output.status.success(), "record_proj_positive: {report}");
+
+    let record_proj_negative = record_proj_positive.replace(
+        "ensures |proof|::Identity::<|real|::Real>(of_real(value).re, value)",
+        "ensures |proof|::Identity::<|real|::Real>(of_real(value).re, zero())",
+    );
+    let (output, report) = invoke(&record_proj_negative, &["--check", "--verify"]);
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "record_proj_negative: {report}"
+    );
 }
