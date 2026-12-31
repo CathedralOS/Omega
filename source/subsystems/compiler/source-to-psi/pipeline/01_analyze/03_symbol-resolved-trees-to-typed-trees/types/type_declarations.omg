@@ -1085,137 +1085,233 @@ machine check_unsized_boolean_storage_application(
     application: u32,
     fuel: u64,
     typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable
-)
-    terminates by fuel
-{
-    match {
-        fuel == 0u64 || application == |typed_syntax_side_table|::TYPE_NONE || !|typed_syntax_side_table|::is_ok(typed) -> {},
-        is_unsized_boolean(@typed.pool, application) -> {
-            _ = reject_unsized_boolean_storage(application, 0u64, 0u64, typed);
-        },
-        _ -> {
-            let kind: u8 = |typed_syntax_side_table|::type_kind(@typed.pool, application);
-            let is_element_container: bool8 = kind == |typed_syntax_side_table|::TY_KIND_ARRAY || kind == |typed_syntax_side_table|::TY_KIND_SLICE
-                || kind == |typed_syntax_side_table|::TY_KIND_ATOMIC;
-            match is_element_container {
-                true -> {
-                    let element_type: u32 = |typed_syntax_side_table|::type_data_a(@typed.pool, application);
-                    check_unsized_boolean_storage_application(resolved, element_type, fuel - 1u64, typed);
-                },
-                false ->
-                    match kind == |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE {
-                        true -> {
-                            let owner: u32 = |typed_syntax_side_table|::type_data_a(@typed.pool, application);
-                            let layout_kind: u8 = |resolved_syntax_side_table|::layout_type(resolved, owner);
-                            let is_layout_wrapper: bool8 = layout_kind == |resolved_syntax_side_table|::LAYOUT_STORAGE || layout_kind == |resolved_syntax_side_table|::LAYOUT_ACCESSOR;
-                            match is_layout_wrapper {
-                                true -> {
-                                    let arg_start: u32 = |typed_syntax_side_table|::type_data_b(@typed.pool, application);
-                                    let arg_count: u32 = |typed_syntax_side_table|::type_data_c(@typed.pool, application);
-                                    match arg_count > 0u32 && (arg_start as u64) < (typed.pool.args_count as u64) {
-                                        true -> {
-                                            let first_arg: u32 = |typed_syntax_side_table|::pool_args_get(@typed.pool, arg_start as u64);
-                                            check_unsized_boolean_storage_application(resolved, first_arg, fuel - 1u64, typed);
-                                        },
-                                        false -> {}
-                                    };
-                                },
-                                false ->
-                                    match lookup_symbol_kind(resolved, owner) == |resolved_syntax_side_table|::KIND_DATA && !is_erased_data_type(
-                                            typed,
-                                            application
-                                        ) {
-                                        true -> {
-                                            let first_child: u32 = |resolved_syntax_side_table|::first_child_symbol(resolved, owner);
-                                            walk_owner_members(resolved, owner, application, first_child, fuel - 1u64, typed);
-                                        },
-                                        false -> {}
-                                    }
-                            };
-                        },
-                        false -> {}
-                    }
-            };
-        }
+) {
+    mutable pending_types: [u32; 256];
+    pending_types[0] = application;
+    let max_steps: u64 = match fuel > 0u64 {
+        true -> fuel *| 16u64,
+        false -> 0u64
     };
+    drain_storage_worklist(resolved, @mutable pending_types[..], 1u64, max_steps, typed);
 
-    machine walk_owner_members(
-        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
-        owner: u32,
-        application: u32,
-        child: u32,
-        fuel: u64,
-        typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable
-    )
-        terminates by fuel
-    {
-        let child_id: u64 = child as u64;
-        match {
-            child_id == 0u64 || fuel == 0u64 || !|typed_syntax_side_table|::is_ok(typed) -> {},
-            child_id >(resolved.symbol_count as u64) || child_id > resolved.symbol_kind.length -> {},
-            |resolved_syntax_side_table|::symbol_parent_get(resolved, child_id - 1u64) != owner -> {},
-            _ -> {
-                let next_sibling: u32 = |resolved_syntax_side_table|::next_sibling_symbol(resolved, child);
-                let child_kind: u8 = |resolved_syntax_side_table|::symbol_kind_get(resolved, child_id - 1u64);
-                match child_kind == |resolved_syntax_side_table|::KIND_FIELD && !|resolved_syntax_side_table|::erased_field_get(resolved, child_id - 1u64) {
-                    true -> {
-                        let raw_field_type: u32 = get_sym_type(typed, child);
-                        match raw_field_type != |typed_syntax_side_table|::TYPE_NONE {
-                            true -> {
-                                let substituted: u32 = |substitution|::instantiate(resolved, application, raw_field_type, typed);
-                                check_unsized_boolean_storage_application(resolved, substituted, fuel - 1u64, typed);
-                            },
-                            false -> {}
-                        };
-                    },
-                    false ->
-                        match child_kind == |resolved_syntax_side_table|::KIND_VARIANT {
-                            true -> {
-                                let first_payload: u32 = |resolved_syntax_side_table|::first_child_symbol(resolved, child);
-                                walk_variant_payload(resolved, child, application, first_payload, fuel - 1u64, typed);
-                            },
-                            false -> {}
-                        }
-                };
-                walk_owner_members(resolved, owner, application, next_sibling, fuel - 1u64, typed);
-            }
+    machine push_pending_type(
+        pending: @mutable [u32],
+        count: u64,
+        type_id: u32
+    ) -> u64 {
+        let outcome: u64 = match type_id != |typed_syntax_side_table|::TYPE_NONE && count < pending.length {
+            true -> {
+                pending[count] = type_id;
+                count + 1u64
+            },
+            false -> count
         };
+        outcome
     }
 
-    machine walk_variant_payload(
+    machine push_variant_payload_types(
         resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
         variant_symbol: u32,
         application: u32,
         payload_child: u32,
-        fuel: u64,
+        pending: @mutable [u32],
+        count: u64,
+        remaining: u64,
         typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable
-    )
-        terminates by fuel
+    ) -> u64
+        terminates by remaining
     {
         let child_id: u64 = payload_child as u64;
-        match {
-            child_id == 0u64 || fuel == 0u64 || !|typed_syntax_side_table|::is_ok(typed) -> {},
-            child_id >(resolved.symbol_count as u64) || child_id > resolved.symbol_kind.length -> {},
-            |resolved_syntax_side_table|::symbol_parent_get(resolved, child_id - 1u64) != variant_symbol -> {},
-            _ -> {
-                let next_payload: u32 = |resolved_syntax_side_table|::next_sibling_symbol(resolved, payload_child);
-                let payload_kind: u8 = |resolved_syntax_side_table|::symbol_kind_get(resolved, child_id - 1u64);
-                match payload_kind == |resolved_syntax_side_table|::KIND_FIELD && !|resolved_syntax_side_table|::erased_field_get(resolved, child_id - 1u64) {
+        let active: bool8 = child_id != 0u64 && remaining > 0u64 && |typed_syntax_side_table|::is_ok(typed) && child_id <= (resolved.symbol_count as u64)
+            && child_id <= resolved.symbol_kind.length && |resolved_syntax_side_table|::symbol_parent_get(resolved, child_id - 1u64) == variant_symbol;
+        transition active {
+            false -> count,
+            true -> push_variant_payload_step(resolved, variant_symbol, application, payload_child, child_id, pending, count, remaining, typed)
+        }
+    }
+
+    machine push_variant_payload_step(
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        variant_symbol: u32,
+        application: u32,
+        payload_child: u32,
+        child_id: u64,
+        pending: @mutable [u32],
+        count: u64,
+        remaining: u64,
+        typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable
+    ) -> u64
+        requires child_id > 0u64 && child_id <= resolved.symbol_kind.length && remaining > 0u64
+        terminates by remaining
+    {
+        let next_payload: u32 = |resolved_syntax_side_table|::next_sibling_symbol(resolved, payload_child);
+        let payload_kind: u8 = |resolved_syntax_side_table|::symbol_kind_get(resolved, child_id - 1u64);
+        let next_count: u64 = match payload_kind == |resolved_syntax_side_table|::KIND_FIELD && !|resolved_syntax_side_table|::erased_field_get(
+                resolved,
+                child_id - 1u64
+            ) {
+            true -> {
+                let raw_payload_type: u32 = get_sym_type(typed, payload_child);
+                match raw_payload_type != |typed_syntax_side_table|::TYPE_NONE {
                     true -> {
-                        let raw_payload_type: u32 = get_sym_type(typed, payload_child);
-                        match raw_payload_type != |typed_syntax_side_table|::TYPE_NONE {
-                            true -> {
-                                let substituted: u32 = |substitution|::instantiate(resolved, application, raw_payload_type, typed);
-                                check_unsized_boolean_storage_application(resolved, substituted, fuel - 1u64, typed);
-                            },
-                            false -> {}
-                        };
+                        let substituted: u32 = |substitution|::instantiate(resolved, application, raw_payload_type, typed);
+                        push_pending_type(pending, count, substituted)
                     },
-                    false -> {}
-                };
-                walk_variant_payload(resolved, variant_symbol, application, next_payload, fuel - 1u64, typed);
+                    false -> count
+                }
+            },
+            false -> count
+        };
+        push_variant_payload_types(resolved, variant_symbol, application, next_payload, pending, next_count, remaining - 1u64, typed)
+    }
+
+    machine push_owner_member_types(
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        owner: u32,
+        application: u32,
+        child: u32,
+        pending: @mutable [u32],
+        count: u64,
+        remaining: u64,
+        typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable
+    ) -> u64
+        terminates by remaining
+    {
+        let child_id: u64 = child as u64;
+        let active: bool8 = child_id != 0u64 && remaining > 0u64 && |typed_syntax_side_table|::is_ok(typed) && child_id <= (resolved.symbol_count as u64)
+            && child_id <= resolved.symbol_kind.length && |resolved_syntax_side_table|::symbol_parent_get(resolved, child_id - 1u64) == owner;
+        transition active {
+            false -> count,
+            true -> push_owner_member_step(resolved, owner, application, child, child_id, pending, count, remaining, typed)
+        }
+    }
+
+    machine push_owner_member_step(
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        owner: u32,
+        application: u32,
+        child: u32,
+        child_id: u64,
+        pending: @mutable [u32],
+        count: u64,
+        remaining: u64,
+        typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable
+    ) -> u64
+        requires child_id > 0u64 && child_id <= resolved.symbol_kind.length && remaining > 0u64
+        terminates by remaining
+    {
+        let next_sibling: u32 = |resolved_syntax_side_table|::next_sibling_symbol(resolved, child);
+        let child_kind: u8 = |resolved_syntax_side_table|::symbol_kind_get(resolved, child_id - 1u64);
+        let next_count: u64 = match child_kind == |resolved_syntax_side_table|::KIND_FIELD && !|resolved_syntax_side_table|::erased_field_get(
+                resolved,
+                child_id - 1u64
+            ) {
+            true -> {
+                let raw_field_type: u32 = get_sym_type(typed, child);
+                match raw_field_type != |typed_syntax_side_table|::TYPE_NONE {
+                    true -> {
+                        let substituted: u32 = |substitution|::instantiate(resolved, application, raw_field_type, typed);
+                        push_pending_type(pending, count, substituted)
+                    },
+                    false -> count
+                }
+            },
+            false ->
+                match child_kind == |resolved_syntax_side_table|::KIND_VARIANT {
+                    true -> {
+                        let first_payload: u32 = |resolved_syntax_side_table|::first_child_symbol(resolved, child);
+                        push_variant_payload_types(resolved, child, application, first_payload, pending, count, remaining - 1u64, typed)
+                    },
+                    false -> count
+                }
+        };
+        push_owner_member_types(resolved, owner, application, next_sibling, pending, next_count, remaining - 1u64, typed)
+    }
+
+    machine drain_storage_worklist(
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        pending: @mutable [u32],
+        count: u64,
+        remaining_steps: u64,
+        typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable
+    )
+        terminates by remaining_steps
+    {
+        let active: bool8 = remaining_steps > 0u64 && count > 0u64 && count <= pending.length && |typed_syntax_side_table|::is_ok(typed);
+        transition active {
+            false -> finish_worklist(),
+            true -> drain_storage_worklist_step(resolved, pending, count, remaining_steps, typed)
+        }
+    }
+
+    machine finish_worklist() {
+    }
+
+    machine drain_storage_worklist_step(
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        pending: @mutable [u32],
+        count: u64,
+        remaining_steps: u64,
+        typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable
+    )
+        requires count > 0u64 && count <= pending.length && remaining_steps > 0u64
+        terminates by remaining_steps
+    {
+        let current: u32 = pending[count - 1u64];
+        let base_count: u64 = count - 1u64;
+        let rejected: bool8 = current != |typed_syntax_side_table|::TYPE_NONE && is_unsized_boolean(@typed.pool, current);
+        let next_count: u64 = match {
+            current == |typed_syntax_side_table|::TYPE_NONE -> base_count,
+            rejected -> {
+                _ = reject_unsized_boolean_storage(current, 0u64, 0u64, typed);
+                0u64
+            },
+            _ -> {
+                let kind: u8 = |typed_syntax_side_table|::type_kind(@typed.pool, current);
+                let is_element_container: bool8 = kind == |typed_syntax_side_table|::TY_KIND_ARRAY || kind == |typed_syntax_side_table|::TY_KIND_SLICE
+                    || kind == |typed_syntax_side_table|::TY_KIND_ATOMIC;
+                match is_element_container {
+                    true -> {
+                        let element_type: u32 = |typed_syntax_side_table|::type_data_a(@typed.pool, current);
+                        push_pending_type(pending, base_count, element_type)
+                    },
+                    false ->
+                        match kind == |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE {
+                            true -> {
+                                let owner: u32 = |typed_syntax_side_table|::type_data_a(@typed.pool, current);
+                                let layout_kind: u8 = |resolved_syntax_side_table|::layout_type(resolved, owner);
+                                let is_layout_wrapper: bool8 = layout_kind == |resolved_syntax_side_table|::LAYOUT_STORAGE || layout_kind == |resolved_syntax_side_table|::LAYOUT_ACCESSOR;
+                                match is_layout_wrapper {
+                                    true -> {
+                                        let arg_start: u32 = |typed_syntax_side_table|::type_data_b(@typed.pool, current);
+                                        let arg_count: u32 = |typed_syntax_side_table|::type_data_c(@typed.pool, current);
+                                        match arg_count > 0u32 && (arg_start as u64) < (typed.pool.args_count as u64) {
+                                            true -> {
+                                                let first_arg: u32 = |typed_syntax_side_table|::pool_args_get(@typed.pool, arg_start as u64);
+                                                push_pending_type(pending, base_count, first_arg)
+                                            },
+                                            false -> base_count
+                                        }
+                                    },
+                                    false ->
+                                        match lookup_symbol_kind(resolved, owner) == |resolved_syntax_side_table|::KIND_DATA && !is_erased_data_type(
+                                                typed,
+                                                current
+                                            ) {
+                                            true -> {
+                                                let first_child: u32 = |resolved_syntax_side_table|::first_child_symbol(resolved, owner);
+                                                push_owner_member_types(resolved, owner, current, first_child, pending, base_count, 1024u64, typed)
+                                            },
+                                            false -> base_count
+                                        }
+                                }
+                            },
+                            false -> base_count
+                        }
+                }
             }
         };
+        drain_storage_worklist(resolved, pending, next_count, remaining_steps - 1u64, typed)
     }
 }
 
