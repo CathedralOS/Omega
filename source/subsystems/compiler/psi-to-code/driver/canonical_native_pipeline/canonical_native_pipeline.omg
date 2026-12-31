@@ -815,14 +815,26 @@ machine run_wasm_pipeline(
 ) -> CanonicalNativeResult
     reaches |virtual_memory|::OsPageMemory
 {
-    let fn_cap: u64 = max_admitted_cap(|abstract_ir|::INITIAL_ABSTRACT_FUNCTION_CAPACITY, input.function_count);
-    let blk_cap: u64 = max_admitted_cap(|abstract_ir|::INITIAL_ABSTRACT_BLOCK_CAPACITY, input.block_count);
-    let op_cap: u64 = max_admitted_cap(|abstract_ir|::INITIAL_ABSTRACT_OPERATION_CAPACITY, input.operation_count);
-    let arg_cap: u64 = max_admitted_cap(|abstract_ir|::INITIAL_ABSTRACT_OPERATION_CAPACITY, input.arguments.count);
-    let bind_cap: u64 = max_admitted_cap(|abstract_ir|::INITIAL_ABSTRACT_OPERATION_CAPACITY, input.bindings.count);
-    let fact_cap: u64 = max_admitted_cap(|abstract_ir|::INITIAL_INTEGER_EVIDENCE_CAPACITY, op_cap);
-    let type_cap: u64 = max_admitted_cap(65536u64, admitted_types.length);
-    let selected_outcome: CanonicalNativeResult = match ab_alloc(fn_cap, blk_cap, op_cap, arg_cap, bind_cap, fact_cap, type_cap) {
+    let measured_types: u64 = match input.function_count <= admitted_functions.length && input.operation_count <= admitted_operations.length {
+        true -> |batch_storage|::for_program(input, admitted_functions, admitted_operations).types,
+        false -> input.scalar_types.count
+    };
+    let function_capacity: u64 = max_admitted_cap(16u64, input.function_count);
+    let block_capacity: u64 = max_admitted_cap(16u64, input.block_count);
+    let operation_capacity: u64 = max_admitted_cap(64u64, input.operation_count);
+    let argument_capacity: u64 = max_admitted_cap(64u64, input.arguments.count);
+    let binding_capacity: u64 = max_admitted_cap(64u64, input.bindings.count);
+    let fact_capacity: u64 = max_admitted_cap(16u64, operation_capacity);
+    let type_capacity: u64 = max_admitted_cap(256u64, max_u64_pair(input.scalar_types.count, measured_types));
+    let selected_outcome: CanonicalNativeResult = match ab_alloc(
+            function_capacity,
+            block_capacity,
+            operation_capacity,
+            argument_capacity,
+            binding_capacity,
+            fact_capacity,
+            type_capacity
+        ) {
         AbstractProgramBuffersOutcome::Failed ->
             CanonicalNativeResult {
                 failed_stage: STAGE_ADMIT,

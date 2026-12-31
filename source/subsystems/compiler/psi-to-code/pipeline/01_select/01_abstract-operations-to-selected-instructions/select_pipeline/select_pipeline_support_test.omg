@@ -401,6 +401,10 @@ machine wrapping_shift_immediate_operation(
     }
 }
 
+public const TEST_SELECT_FUNCTION_CAPACITY: u64 = 128u64;
+public const TEST_SELECT_BLOCK_CAPACITY: u64 = 256u64;
+public const TEST_SELECT_OPERATION_CAPACITY: u64 = 1024u64;
+
 machine seed_shifted_add_abstract(
     program: @mutable |abstract_program|::AbstractOperationProgram,
     abstract_functions: @mutable [|abstract_program|::AbstractFunctionEntry],
@@ -410,10 +414,10 @@ machine seed_shifted_add_abstract(
     abstract_types: @mutable [u8],
     target_architecture: u8
 )
-    requires abstract_functions.length == |abstract_program|::INITIAL_ABSTRACT_FUNCTION_CAPACITY
-    requires abstract_blocks.length == |abstract_program|::INITIAL_ABSTRACT_BLOCK_CAPACITY
-    requires abstract_terminators.length == |abstract_program|::INITIAL_ABSTRACT_BLOCK_CAPACITY
-    requires abstract_operations.length == |abstract_program|::INITIAL_ABSTRACT_OPERATION_CAPACITY
+    requires abstract_functions.length == TEST_SELECT_FUNCTION_CAPACITY
+    requires abstract_blocks.length == TEST_SELECT_BLOCK_CAPACITY
+    requires abstract_terminators.length == TEST_SELECT_BLOCK_CAPACITY
+    requires abstract_operations.length == TEST_SELECT_OPERATION_CAPACITY
     requires abstract_types.length == 65536u64
 {
     program.admitted = true;

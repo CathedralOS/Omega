@@ -214,6 +214,11 @@ machine fill_unbounded_forwarding_ops(
     };
 }
 
+public const TEST_STAGE00_FUNCTION_CAPACITY: u64 = 64u64;
+public const TEST_STAGE00_BLOCK_CAPACITY: u64 = 64u64;
+public const TEST_STAGE00_OPERATION_CAPACITY: u64 = 128u64;
+public const TEST_STAGE00_EVIDENCE_CAPACITY: u64 = 64u64;
+
 machine seed_stage00_pipeline_input(
     input: @mutable |abstract_ir|::AdmittedNativeInputProgram,
     admitted_types: @mutable [u8],
@@ -223,9 +228,9 @@ machine seed_stage00_pipeline_input(
     target_arch: u8
 )
     requires admitted_types.length == 65536u64
-        && admitted_functions.length == |abstract_ir|::INITIAL_ABSTRACT_FUNCTION_CAPACITY
-        && admitted_blocks.length == |abstract_ir|::INITIAL_ABSTRACT_BLOCK_CAPACITY
-        && admitted_operations.length == |abstract_ir|::INITIAL_ABSTRACT_OPERATION_CAPACITY
+        && admitted_functions.length == TEST_STAGE00_FUNCTION_CAPACITY
+        && admitted_blocks.length == TEST_STAGE00_BLOCK_CAPACITY
+        && admitted_operations.length == TEST_STAGE00_OPERATION_CAPACITY
 {
     input.target_arch = target_arch;
     input.entry_machine_id = 1u64;

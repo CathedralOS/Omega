@@ -602,20 +602,20 @@ public machine test_wired_all_stage00_admit_subpackages()
 
 public data Stage00PipelineTestBufs {
     ad_types: [u8; 65536];
-    ad_bindings: [|abstract_ir|::ScalarBinding; |abstract_ir|::INITIAL_ABSTRACT_OPERATION_CAPACITY];
-    ad_args: [u32; |abstract_ir|::INITIAL_ABSTRACT_OPERATION_CAPACITY];
-    ad_ev_idx: [u32; |abstract_ir|::INITIAL_ABSTRACT_OPERATION_CAPACITY];
-    ad_ev_rows: [|abstract_ir|::IntegerEvidence; |abstract_ir|::INITIAL_INTEGER_EVIDENCE_CAPACITY];
-    ad_fns: [|abstract_ir|::AdmittedFunctionInput; |abstract_ir|::INITIAL_ABSTRACT_FUNCTION_CAPACITY];
-    ad_blks: [|abstract_ir|::AdmittedBlockInput; |abstract_ir|::INITIAL_ABSTRACT_BLOCK_CAPACITY];
-    ad_ops: [|abstract_ir|::AdmittedOpInput; |abstract_ir|::INITIAL_ABSTRACT_OPERATION_CAPACITY];
-    ab_functions: [|abstract_ir|::AbstractFunctionEntry; |abstract_ir|::INITIAL_ABSTRACT_FUNCTION_CAPACITY];
-    ab_blocks: [|abstract_ir|::AbstractBlockEntry; |abstract_ir|::INITIAL_ABSTRACT_BLOCK_CAPACITY];
-    ab_terminators: [|abstract_ir|::AbstractTerminatorEntry; |abstract_ir|::INITIAL_ABSTRACT_BLOCK_CAPACITY];
-    ab_operations: [|abstract_ir|::AbstractOperationEntry; |abstract_ir|::INITIAL_ABSTRACT_OPERATION_CAPACITY];
-    ab_arguments: [u32; |abstract_ir|::INITIAL_ABSTRACT_OPERATION_CAPACITY];
-    ab_bindings: [|abstract_ir|::ScalarBinding; |abstract_ir|::INITIAL_ABSTRACT_OPERATION_CAPACITY];
-    ab_facts: [|proof_graph|::AcceptedObligationFactRecord; |abstract_ir|::INITIAL_ABSTRACT_OPERATION_CAPACITY];
+    ad_bindings: [|abstract_ir|::ScalarBinding; |test_support|::TEST_STAGE00_OPERATION_CAPACITY];
+    ad_args: [u32; |test_support|::TEST_STAGE00_OPERATION_CAPACITY];
+    ad_ev_idx: [u32; |test_support|::TEST_STAGE00_OPERATION_CAPACITY];
+    ad_ev_rows: [|abstract_ir|::IntegerEvidence; |test_support|::TEST_STAGE00_EVIDENCE_CAPACITY];
+    ad_fns: [|abstract_ir|::AdmittedFunctionInput; |test_support|::TEST_STAGE00_FUNCTION_CAPACITY];
+    ad_blks: [|abstract_ir|::AdmittedBlockInput; |test_support|::TEST_STAGE00_BLOCK_CAPACITY];
+    ad_ops: [|abstract_ir|::AdmittedOpInput; |test_support|::TEST_STAGE00_OPERATION_CAPACITY];
+    ab_functions: [|abstract_ir|::AbstractFunctionEntry; |test_support|::TEST_STAGE00_FUNCTION_CAPACITY];
+    ab_blocks: [|abstract_ir|::AbstractBlockEntry; |test_support|::TEST_STAGE00_BLOCK_CAPACITY];
+    ab_terminators: [|abstract_ir|::AbstractTerminatorEntry; |test_support|::TEST_STAGE00_BLOCK_CAPACITY];
+    ab_operations: [|abstract_ir|::AbstractOperationEntry; |test_support|::TEST_STAGE00_OPERATION_CAPACITY];
+    ab_arguments: [u32; |test_support|::TEST_STAGE00_OPERATION_CAPACITY];
+    ab_bindings: [|abstract_ir|::ScalarBinding; |test_support|::TEST_STAGE00_OPERATION_CAPACITY];
+    ab_facts: [|proof_graph|::AcceptedObligationFactRecord; |test_support|::TEST_STAGE00_OPERATION_CAPACITY];
     ab_types: [u8; 65536];
     input_program: |abstract_ir|::AdmittedNativeInputProgram;
     abstract_program: |abstract_ir|::AbstractOperationProgram;

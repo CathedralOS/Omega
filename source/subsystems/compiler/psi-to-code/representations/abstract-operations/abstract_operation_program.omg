@@ -733,21 +733,13 @@ public const ADMIT_REFUSAL_CAPACITY: u32 = 12u32;
 public const ADMIT_REFUSAL_OBLIGATION: u32 = 14u32;
 public const ADMIT_REFUSAL_INVALID_SPAN: u32 = 13u32;
 
-// Nominal legacy/test capacities for fixed test workspaces; Stage 00 and
-// hosted drivers accept dynamically sized slices up to `u32::MAX`.
-public const INITIAL_ABSTRACT_FUNCTION_CAPACITY: u64 = 32768u64;
 // Zero denotes an absent value. Scalar bindings and terminators carry u32 IDs.
 // This exclusive end checks conversions independently of the backing slices.
 public const VALUE_ID_END: u64 = 1u64 << 32u64;
-// Nominal legacy/test flat-table capacities (not runtime program ceilings).
-// Value identifiers restart in each function.
-public const INITIAL_ABSTRACT_OPERATION_CAPACITY: u64 = 49152u64;
-public const INITIAL_ABSTRACT_BLOCK_CAPACITY: u64 = 32768u64;
 // CallArgumentSpan.count is a u32. Storage is checked against the live operand slice.
 public const ABSTRACT_CALL_ARGS_U32_LIMIT: u64 = 4294967295u64;
-// Nominal test capacity for integer evidence rows; `u32` 1-based indices
-// (`0u32` = absent) address up to `4294967295` live rows in dynamically sized slabs.
-public const INITIAL_INTEGER_EVIDENCE_CAPACITY: u64 = 8192u64;
+// `u32` 1-based integer evidence row indices (`0u32` = absent) address up to
+// `4294967295` live rows in dynamically sized slabs.
 public const NO_INTEGER_EVIDENCE: u32 = 0u32;
 public const INTEGER_EVIDENCE_ROWS_U32_LIMIT: u64 = 4294967295u64;
 // Stage 00/01/03 streaming buffers size dynamically from Pass 0 demand / live slices.

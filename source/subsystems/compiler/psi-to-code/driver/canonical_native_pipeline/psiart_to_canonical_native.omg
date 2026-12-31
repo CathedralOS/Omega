@@ -12,6 +12,7 @@ use {psi_artifact_codec}/inspection/retained_layouts.omg as retained;
 use {psi_artifact_wire}/codecs/machines/scalar/calls/scalar_requirements.omg as conditions;
 use {psi_artifact_codec}/publication/closed_module.omg;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
+use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as structural;
 use {psi_artifact_wire}/codecs/layout/record_inputs.omg as inputs;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg;
 use {psi_artifact_wire}/codecs/scalars/scalar_module_declarations.omg as scope;
@@ -85,40 +86,147 @@ machine sat_mul_u64(
     outcome
 }
 
-machine sum_scalar_block_ops(
-    block_rows: @[|scalar_body|::ScalarBlock],
+data MachineDemand [copy] {
+    total_parameters: u64;
+    field_expansion: u64;
+    max_argument_end: u64;
+}
+
+data BlockDemand [copy] {
+    live_operations: u64;
+    live_arguments: u64;
+    structural_array_operations: u64;
+}
+
+machine advance_machine_demand(
+    body: @|retained|::Body,
+    accumulated: MachineDemand
+) -> MachineDemand {
+    let place_multiplier: u64 = max_u64(1u64, body.layout.place_count);
+    let expanded_fields: u64 = clamp_admitted_len(body.layout.field_count *| place_multiplier);
+    MachineDemand {
+        total_parameters: accumulated.total_parameters +| body.parameter_count,
+        field_expansion: clamp_admitted_len(accumulated.field_expansion +| expanded_fields),
+        max_argument_end: max_u64(accumulated.max_argument_end, body.argument_end)
+    }
+}
+
+machine sum_machine_demand(
+    machines: @[|scalar_inspection|::MachineSummary],
     limit: u64,
-    index: u64,
-    total: u64
-) -> u64
-    requires index <= limit && limit <= block_rows.length
-    terminates by limit - index
+    machine_index: u64,
+    accumulated: MachineDemand
+) -> MachineDemand
+    requires machine_index <= limit && limit <= machines.length
+    terminates by limit - machine_index
 {
-    transition index < limit {
-        false -> total,
-        true -> sum_scalar_block_ops(block_rows, limit, index + 1u64, total +| block_rows[index].op_count)
+    let next: MachineDemand = match machine_index < limit {
+        false -> accumulated,
+        true -> advance_machine_demand(@machines[machine_index].body, accumulated)
+    };
+    transition machine_index < limit {
+        false -> next,
+        true -> sum_machine_demand(machines, limit, machine_index + 1u64, next)
+    }
+}
+
+machine advance_block_operation_demand(
+    operation: @|scalar_body|::ScalarOperation,
+    accumulated: BlockDemand
+) -> BlockDemand {
+    let extra_array_operations: u64 = match operation.kind == |structural|::OP_ESTABLISH_STRUCTURAL_ARRAY {
+        true -> clamp_admitted_len(operation.constant *| operation.right),
+        false -> 0u64
+    };
+    BlockDemand {
+        live_operations: accumulated.live_operations,
+        live_arguments: accumulated.live_arguments +| operation.argument_count,
+        structural_array_operations: clamp_admitted_len(accumulated.structural_array_operations +| extra_array_operations)
+    }
+}
+
+machine sum_block_operation_demand(
+    operations: @[|scalar_body|::ScalarOperation],
+    operation_cursor: u64,
+    operation_end: u64,
+    accumulated: BlockDemand
+) -> BlockDemand
+    requires operation_cursor <= operation_end && operation_end <= operations.length
+    terminates by operation_end - operation_cursor
+{
+    let next: BlockDemand = match operation_cursor < operation_end {
+        false -> accumulated,
+        true -> advance_block_operation_demand(@operations[operation_cursor], accumulated)
+    };
+    transition operation_cursor < operation_end {
+        false -> next,
+        true -> sum_block_operation_demand(operations, operation_cursor + 1u64, operation_end, next)
+    }
+}
+
+machine advance_scalar_block_demand(
+    block: @|scalar_body|::ScalarBlock,
+    operations: @[|scalar_body|::ScalarOperation],
+    accumulated: BlockDemand
+) -> BlockDemand {
+    let with_operations: BlockDemand = BlockDemand {
+        live_operations: accumulated.live_operations +| block.op_count,
+        live_arguments: accumulated.live_arguments,
+        structural_array_operations: accumulated.structural_array_operations
+    };
+    transition block.first_op <= operations.length && block.op_count <= operations.length - block.first_op {
+        true -> sum_block_operation_demand(operations, block.first_op, block.first_op + block.op_count, with_operations),
+        false -> with_operations
+    }
+}
+
+machine sum_scalar_block_demand(
+    block_rows: @[|scalar_body|::ScalarBlock],
+    operations: @[|scalar_body|::ScalarOperation],
+    limit: u64,
+    block_index: u64,
+    accumulated: BlockDemand
+) -> BlockDemand
+    requires block_index <= limit && limit <= block_rows.length
+    terminates by limit - block_index
+{
+    let next: BlockDemand = match block_index < limit {
+        false -> accumulated,
+        true -> advance_scalar_block_demand(@block_rows[block_index], operations, accumulated)
+    };
+    transition block_index < limit {
+        false -> next,
+        true -> sum_scalar_block_demand(block_rows, operations, limit, block_index + 1u64, next)
     }
 }
 
 machine compute_admitted_capacities(
-    function_count: u64,
-    block_count: u64,
+    program: @|scalar_inspection|::ScalarProgram,
+    machines: @[|scalar_inspection|::MachineSummary],
     block_rows: @[|scalar_body|::ScalarBlock],
-    argument_buffer_len: u64,
-    parameter_buffer_len: u64
+    operations: @[|scalar_body|::ScalarOperation]
 ) -> AdmittedInputCapacities {
-    let scan_limit: u64 = match block_count <= block_rows.length {
+    let function_count: u64 = program.count;
+    let block_count: u64 = program.blocks.count;
+    let machine_limit: u64 = match function_count <= machines.length {
+        true -> function_count,
+        false -> machines.length
+    };
+    let block_limit: u64 = match block_count <= block_rows.length {
         true -> block_count,
         false -> block_rows.length
     };
-    let live_ops: u64 = sum_scalar_block_ops(block_rows, scan_limit, 0u64, 0u64);
-    let functions_cap: u64 = clamp_admitted_len(max_u64(|abstract_ir|::INITIAL_ABSTRACT_FUNCTION_CAPACITY, function_count));
-    let blocks_cap: u64 = clamp_admitted_len(max_u64(|abstract_ir|::INITIAL_ABSTRACT_BLOCK_CAPACITY, sat_mul_u64(block_count, 2u64)));
-    let ops_cap: u64 = clamp_admitted_len(max_u64(|abstract_ir|::INITIAL_ABSTRACT_OPERATION_CAPACITY, sat_mul_u64(live_ops, 3u64) +| 8192u64));
-    let args_cap: u64 = clamp_admitted_len(max_u64(sat_mul_u64(ops_cap, 2u64), argument_buffer_len));
-    let param_headroom: u64 = max_u64(parameter_buffer_len, sat_mul_u64(function_count, 16u64));
-    let bindings_cap: u64 = clamp_admitted_len(max_u64(ops_cap, ops_cap +| param_headroom));
-    let types_cap: u64 = clamp_admitted_len(max_u64(65536u64, sat_mul_u64(ops_cap, 2u64)));
+    let machine_demand: MachineDemand = sum_machine_demand(machines, machine_limit, 0u64, MachineDemand { .. });
+    let block_demand: BlockDemand = sum_scalar_block_demand(block_rows, operations, block_limit, 0u64, BlockDemand { .. });
+    let live_arguments: u64 = max_u64(machine_demand.max_argument_end, block_demand.live_arguments);
+    let functions_cap: u64 = clamp_admitted_len(max_u64(16u64, function_count));
+    let blocks_cap: u64 = clamp_admitted_len(max_u64(16u64, sat_mul_u64(block_count, 2u64) +| program.blocks.cases.count));
+    let ops_demand: u64 = sat_mul_u64(block_demand.live_operations, 3u64) +| live_arguments +| block_demand.structural_array_operations +| program.blocks.cases.count +| machine_demand.field_expansion +| program.blocks.records.count;
+    let ops_cap: u64 = clamp_admitted_len(max_u64(64u64, ops_demand));
+    let args_cap: u64 = clamp_admitted_len(max_u64(64u64, max_u64(sat_mul_u64(ops_cap, 2u64), live_arguments)));
+    let parameter_headroom: u64 = max_u64(machine_demand.total_parameters +| program.blocks.param_count, sat_mul_u64(function_count, 16u64));
+    let bindings_cap: u64 = clamp_admitted_len(max_u64(64u64, ops_cap +| parameter_headroom));
+    let types_cap: u64 = clamp_admitted_len(max_u64(256u64, sat_mul_u64(ops_cap, 2u64) +| machine_demand.total_parameters +| machine_demand.field_expansion));
     AdmittedInputCapacities {
         types: types_cap,
         bindings: bindings_cap,
@@ -813,11 +921,10 @@ public machine compile_saved_psi_with_imports_capture_pcc(
                                 |admission|::ExternalImportStorageOutcome::Ok { storage as raw_completed } -> {
                                     let completed_imports: |admission|::ExternalImportStorage = move raw_completed;
                                     let ad_caps: AdmittedInputCapacities = compute_admitted_capacities(
-                                        scratch.summary.count,
-                                        scratch.summary.blocks.count,
+                                        @scratch.summary,
+                                        |dynamic_buffer|::as_slice::<|scalar_inspection|::MachineSummary>(@rows.core.machines),
                                         |dynamic_buffer|::as_slice::<|scalar_body|::ScalarBlock>(@rows.core.block_rows),
-                                        rows.core.arguments.length,
-                                        rows.core.parameters.length
+                                        |dynamic_buffer|::as_slice::<|scalar_body|::ScalarOperation>(@rows.core.operations)
                                     );
                                     let compiled: |driver|::CanonicalNativeResult = match ad_alloc(ad_caps) {
                                         AdmittedInputBuffersOutcome::Failed -> {
@@ -1014,12 +1121,15 @@ public machine compile_saved_psi_with_ad(
                                         |admission|::ExternalImportStorageOutcome::Ok { storage as raw_completed } -> {
                                             let completed_imports: |admission|::ExternalImportStorage = move raw_completed;
                                             let ad_caps: AdmittedInputCapacities = AdmittedInputCapacities {
-                                                types: clamp_admitted_len(max_u64(65536u64, sat_mul_u64(ad_ops.length, 2u64))),
+                                                types: clamp_admitted_len(max_u64(
+                                                    256u64,
+                                                    sat_mul_u64(ad_ops.length, 2u64) +| sat_mul_u64(scratch.summary.count, 16u64)
+                                                )),
                                                 bindings: 1u64,
                                                 arguments: 1u64,
                                                 evidence_index: clamp_admitted_len(max_u64(1u64, ad_ops.length)),
                                                 evidence_rows: clamp_admitted_len(max_u64(1u64, ad_ops.length)),
-                                                functions: clamp_admitted_len(max_u64(|abstract_ir|::INITIAL_ABSTRACT_FUNCTION_CAPACITY, scratch.summary.count)),
+                                                functions: clamp_admitted_len(max_u64(16u64, scratch.summary.count)),
                                                 blocks: 1u64,
                                                 operations: 1u64
                                             };
@@ -1370,13 +1480,7 @@ machine emit_inspected_program(
 ) -> |driver|::CanonicalNativeResult
     reaches |virtual_memory|::OsPageMemory
 {
-    let ad_caps: AdmittedInputCapacities = compute_admitted_capacities(
-        program.count,
-        program.blocks.count,
-        @block_rows[..],
-        arguments.length,
-        parameters.length
-    );
+    let ad_caps: AdmittedInputCapacities = compute_admitted_capacities(program, machines, @block_rows[..], @operations[..]);
     let selected_outcome: |driver|::CanonicalNativeResult = match ad_alloc(ad_caps) {
         AdmittedInputBuffersOutcome::Failed -> failed_bridge(BRIDGE_ERR_INVALID_PSIART, 0, selected_profile),
         AdmittedInputBuffersOutcome::Ok { bufs as ad_raw } -> {
@@ -1645,13 +1749,7 @@ public machine compile_program_wasm_with_imports(
                 |admission|::ExternalImportStorageOutcome::Failed -> failed_bridge(BRIDGE_ERR_UNSUPPORTED_SHAPE, 0, selected_profile),
                 |admission|::ExternalImportStorageOutcome::Ok { storage as raw_completed } -> {
                     let completed_imports: |admission|::ExternalImportStorage = move raw_completed;
-                    let ad_caps: AdmittedInputCapacities = compute_admitted_capacities(
-                        program.count,
-                        program.blocks.count,
-                        @block_rows[..],
-                        arguments.length,
-                        parameters.length
-                    );
+                    let ad_caps: AdmittedInputCapacities = compute_admitted_capacities(program, machines, @block_rows[..], @operations[..]);
                     let wasm_outcome: |driver|::CanonicalNativeResult = match ad_alloc(ad_caps) {
                         AdmittedInputBuffersOutcome::Failed -> failed_bridge(BRIDGE_ERR_INVALID_PSIART, 0, selected_profile),
                         AdmittedInputBuffersOutcome::Ok { bufs as ad_raw } -> {
