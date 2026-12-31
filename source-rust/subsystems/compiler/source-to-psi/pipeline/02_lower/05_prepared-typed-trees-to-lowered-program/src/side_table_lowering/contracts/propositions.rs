@@ -332,23 +332,37 @@ fn byte_literal_comparison(
     right: ExpressionHandle,
 ) -> Checked<Option<Proposition>> {
     let expressions = &context.syntax.expressions;
+    let byte_view = |expression| {
+        let (root, path, record) = resolve_structural_place(context, scope, expression)?;
+        matches!(
+            context.records.get(record).map(|record| &record.shape),
+            Some(StorageShape::ByteSequence(
+                terminal_psi::ByteSequenceCarrier::BorrowedView { .. }
+            ))
+        )
+        .then_some((root, path))
+    };
     let (view, bytes) = if let ExpressionNode::String(bytes) = expressions.expression(left) {
         (right, bytes)
     } else if let ExpressionNode::String(bytes) = expressions.expression(right) {
         (left, bytes)
     } else {
+        if byte_view(left).is_some() && byte_view(right).is_some() {
+            return Err(Unserved::Expression(
+                "byte-view content comparison in contract clause requires a quoted operand",
+            )
+            .at_machine(scope.machine_id));
+        }
         return Ok(None);
     };
-    let Some((root, path, record)) = resolve_structural_place(context, scope, view) else {
+    let Some((root, path)) = byte_view(view) else {
         return Ok(None);
     };
-    if !matches!(
-        context.records.get(record).map(|record| &record.shape),
-        Some(StorageShape::ByteSequence(
-            terminal_psi::ByteSequenceCarrier::BorrowedView { .. }
-        ))
-    ) {
-        return Ok(None);
+    if intrinsic_expression(context, view) == Some(IntrinsicDeclaration::Old) {
+        return Err(
+            Unserved::Expression("old byte view in a contract comparison")
+                .at_machine(scope.machine_id),
+        );
     }
     let index_type = IntegerType::new(IntegerSign::Unsigned, 64).expect("u64");
     let byte_type = IntegerType::new(IntegerSign::Unsigned, 8).expect("u8");

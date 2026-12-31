@@ -3,19 +3,42 @@
 use super::program;
 
 #[test]
+fn two_byte_views_report_the_missing_comparison_not_an_unresolved_parameter() {
+    let source = r#"machine first(left: @[u8], right: @[u8]) -> u8
+    requires left == right
+{
+    0
+}
+machine main() {
+    _ = first("abc", "abd");
+}
+"#;
+    program::assert_check_refused(source, &["byte-view content comparison", "first"]);
+}
+
+#[test]
 fn byte_view_contract_observes_contents() {
     let source = include_str!("../../../fixtures/contracts/run/byte_view_equality/main.omg");
     program::assert_silent_return(source);
     let different = source.replace("first(\"&\")", "first(\"|\")");
-    program::assert_check_refused(&different, &["cannot prove requires contract for call first"]);
+    program::assert_check_refused(
+        &different,
+        &["cannot prove requires contract for call first"],
+    );
     let post = source.replace("requires op", "ensures op");
-    program::assert_check_refused(&post, &["cannot prove ensures contract for exit from first"]);
+    program::assert_check_refused(
+        &post,
+        &["cannot prove ensures contract for exit from first"],
+    );
     let inequality = source.replace("== \"&\"", "!= \"x\"");
     program::assert_silent_return(&inequality);
     let longer = source.replace("\"&\"", "\"abc\"");
     program::assert_silent_return(&longer);
     let mismatch = longer.replace("first(\"abc\")", "first(\"abd\")");
-    program::assert_check_refused(&mismatch, &["cannot prove requires contract for call first"]);
+    program::assert_check_refused(
+        &mismatch,
+        &["cannot prove requires contract for call first"],
+    );
 }
 
 const SOURCE: &str = r#"machine take(view: @[u8], i: u64) -> u8
