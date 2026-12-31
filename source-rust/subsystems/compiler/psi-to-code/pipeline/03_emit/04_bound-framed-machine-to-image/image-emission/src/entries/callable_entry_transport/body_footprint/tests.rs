@@ -394,30 +394,26 @@ fn find_machine_entry_handles_direct_slot_sorted_and_unsorted_tables() {
         (machine_id(3), 30),
     ];
     assert_eq!(
-        find_machine_entry(&dense, true, machine_id(2), |row| row.0),
+        find_machine_entry(&dense, machine_id(2), |row| row.0),
         Some(&(machine_id(2), 20))
     );
-    assert_eq!(
-        find_machine_entry(&dense, true, machine_id(4), |row| row.0),
-        None
-    );
+    assert_eq!(find_machine_entry(&dense, machine_id(4), |row| row.0), None);
 
     let sparse_sorted = [
         (machine_id(2), 20u32),
         (machine_id(5), 50),
-        (machine_id(5), 51),
         (machine_id(9), 90),
     ];
     assert_eq!(
-        find_machine_entry(&sparse_sorted, true, machine_id(5), |row| row.0),
+        find_machine_entry(&sparse_sorted, machine_id(5), |row| row.0),
         Some(&(machine_id(5), 50))
     );
     assert_eq!(
-        find_machine_entry(&sparse_sorted, true, machine_id(9), |row| row.0),
+        find_machine_entry(&sparse_sorted, machine_id(9), |row| row.0),
         Some(&(machine_id(9), 90))
     );
     assert_eq!(
-        find_machine_entry(&sparse_sorted, true, machine_id(7), |row| row.0),
+        find_machine_entry(&sparse_sorted, machine_id(7), |row| row.0),
         None
     );
 
@@ -426,14 +422,13 @@ fn find_machine_entry_handles_direct_slot_sorted_and_unsorted_tables() {
         (machine_id(2), 20),
         (machine_id(5), 50),
     ];
-    assert_eq!(
-        find_machine_entry(&unsorted, false, machine_id(5), |row| row.0),
-        Some(&(machine_id(5), 50))
-    );
-    assert_eq!(
-        find_machine_entry(&unsorted, false, machine_id(3), |row| row.0),
-        None
-    );
+    assert!(!crate::order::strictly_increasing(&unsorted, |row| row.0));
+    let duplicate = [
+        (machine_id(2), 20u32),
+        (machine_id(5), 50),
+        (machine_id(5), 51),
+    ];
+    assert!(!crate::order::strictly_increasing(&duplicate, |row| row.0));
 }
 
 #[test]

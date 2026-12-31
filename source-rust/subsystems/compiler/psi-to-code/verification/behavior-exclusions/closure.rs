@@ -349,8 +349,9 @@ impl VisitedMachines {
     }
 }
 
-// Most modules assign dense 1-based ServiceIds in declaration order; check
-// `id - 1` in O(1) before falling back to binary or linear search.
+// Services are strictly sorted by `ServiceId` in canonical `TerminalModule`s.
+// Probe `id - 1` in O(1) before binary search, rejecting unsorted neighbors or
+// duplicate identities.
 fn service_index(module: &TerminalModule, id: ServiceId) -> Option<usize> {
     let services = &module.interfaces.services;
     if let Some(slot) = usize::try_from(id.get())
@@ -358,22 +359,29 @@ fn service_index(module: &TerminalModule, id: ServiceId) -> Option<usize> {
         .and_then(|value| value.checked_sub(1))
         && let Some(service) = services.get(slot)
         && service.id == id
-        && (slot == 0 || services[slot - 1].id < id)
     {
+        if (slot != 0 && services[slot - 1].id >= id)
+            || services.get(slot + 1).is_some_and(|row| row.id <= id)
+        {
+            return None;
+        }
         return Some(slot);
     }
-    if services.is_sorted_by_key(|service| service.id) {
-        services
-            .binary_search_by_key(&id, |service| service.id)
-            .ok()
-    } else {
-        services.iter().position(|service| service.id == id)
+    let position = services
+        .binary_search_by_key(&id, |service| service.id)
+        .ok()?;
+    if (position != 0 && services[position - 1].id >= id)
+        || services.get(position + 1).is_some_and(|row| row.id <= id)
+    {
+        return None;
     }
+    Some(position)
 }
 
 struct ClosureIndex {
     candidates_by_boundary: Option<Vec<(BoundaryMachineId, usize)>>, // Sorted (boundary, candidate_idx); None when <= 8 candidates.
     callback_targets: Vec<(MachineId, OperationId, MachineId)>, // Sorted by (registrar_machine, registrar_op) for range lookup.
+    services_noncanonical: bool, // True if `module.interfaces.services` is unsorted or has duplicate IDs; fails closed.
     service_reaches_excluded: Vec<bool>, // Parallel to `module.interfaces.services`; true if service or any ancestor is excluded.
     target_plan_fingerprints: Vec<(usize, u64)>, // (plan_idx, report_fingerprint) filtered to `deployment_target`.
     components_by_boundary: Option<Vec<(BoundaryMachineId, usize)>>, // Stably sorted (boundary, component_idx); None when <= 8 components.
@@ -478,59 +486,62 @@ impl ClosureIndex {
         // indices (`0` = end of list) so we can propagate exclusions downward
         // in one worklist pass without allocating a `Vec` per service.
         let services = &module.interfaces.services;
-        let service_reaches_excluded = if exclusions.services().is_empty() || services.is_empty() {
-            Vec::new()
-        } else {
-            let mut reaches = vec![false; services.len()];
-            let mut child_head: Vec<u32> = Vec::new();
-            let mut child_node: Vec<u32> = Vec::new();
-            let mut child_next: Vec<u32> = Vec::new();
-            let mut worklist = Vec::new();
-            for (child_idx, service) in services.iter().enumerate() {
-                let mut excluded = exclusions.excludes_service(service.id);
-                for &parent in &service.parents {
-                    if exclusions.excludes_service(parent) {
-                        excluded = true;
-                    }
-                    if let Some(parent_idx) = service_index(module, parent) {
-                        if child_head.is_empty() {
-                            child_head.resize(services.len(), 0);
-                        }
-                        let edge_id = (child_node.len() + 1) as u32;
-                        child_node.push(child_idx as u32);
-                        child_next.push(child_head[parent_idx]);
-                        child_head[parent_idx] = edge_id;
-                    }
-                }
-                if excluded {
-                    reaches[child_idx] = true;
-                    worklist.push(child_idx);
-                }
-            }
-            if worklist.is_empty() {
+        let services_noncanonical = !services.windows(2).all(|pair| pair[0].id < pair[1].id);
+        let service_reaches_excluded =
+            if services_noncanonical || exclusions.services().is_empty() || services.is_empty() {
                 Vec::new()
             } else {
-                if !child_head.is_empty() {
-                    while let Some(node_index) = worklist.pop() {
-                        let mut cursor = child_head[node_index];
-                        while cursor != 0 {
-                            let edge_slot = (cursor - 1) as usize;
-                            let child_idx = child_node[edge_slot] as usize;
-                            if !reaches[child_idx] {
-                                reaches[child_idx] = true;
-                                worklist.push(child_idx);
+                let mut reaches = vec![false; services.len()];
+                let mut child_head: Vec<u32> = Vec::new();
+                let mut child_node: Vec<u32> = Vec::new();
+                let mut child_next: Vec<u32> = Vec::new();
+                let mut worklist = Vec::new();
+                for (child_idx, service) in services.iter().enumerate() {
+                    let mut excluded = exclusions.excludes_service(service.id);
+                    for &parent in &service.parents {
+                        if exclusions.excludes_service(parent) {
+                            excluded = true;
+                        }
+                        if let Some(parent_idx) = service_index(module, parent) {
+                            if child_head.is_empty() {
+                                child_head.resize(services.len(), 0);
                             }
-                            cursor = child_next[edge_slot];
+                            let edge_id = (child_node.len() + 1) as u32;
+                            child_node.push(child_idx as u32);
+                            child_next.push(child_head[parent_idx]);
+                            child_head[parent_idx] = edge_id;
                         }
                     }
+                    if excluded {
+                        reaches[child_idx] = true;
+                        worklist.push(child_idx);
+                    }
                 }
-                reaches
-            }
-        };
+                if worklist.is_empty() {
+                    Vec::new()
+                } else {
+                    if !child_head.is_empty() {
+                        while let Some(node_index) = worklist.pop() {
+                            let mut cursor = child_head[node_index];
+                            while cursor != 0 {
+                                let edge_slot = (cursor - 1) as usize;
+                                let child_idx = child_node[edge_slot] as usize;
+                                if !reaches[child_idx] {
+                                    reaches[child_idx] = true;
+                                    worklist.push(child_idx);
+                                }
+                                cursor = child_next[edge_slot];
+                            }
+                        }
+                    }
+                    reaches
+                }
+            };
 
         Self {
             candidates_by_boundary,
             callback_targets,
+            services_noncanonical,
             service_reaches_excluded,
             target_plan_fingerprints,
             components_by_boundary,
@@ -560,7 +571,7 @@ impl ClosureIndex {
         exclusions: &BehaviorExclusions,
         service: ServiceId,
     ) -> bool {
-        if exclusions.excludes_service(service) {
+        if self.services_noncanonical || exclusions.excludes_service(service) {
             return true;
         }
         if self.service_reaches_excluded.is_empty() {
@@ -1680,6 +1691,20 @@ mod boundary_reach_tests {
         assert!(!index.service_can_reach_excluded(&module, &exclusions, owner));
         assert!(index.service_can_reach_excluded(&module, &exclusions, parent));
         assert!(index.service_can_reach_excluded(&module, &exclusions, child));
+
+        let mut unsorted = module.clone();
+        unsorted.interfaces.services.reverse();
+        let unsorted_index = ClosureIndex::build(&unsorted, &exclusions, &empty_providers, "", &[]);
+        assert!(unsorted_index.service_can_reach_excluded(&unsorted, &exclusions, owner));
+
+        let mut duplicate = module;
+        duplicate
+            .interfaces
+            .services
+            .push(duplicate.interfaces.services[0].clone());
+        let duplicate_index =
+            ClosureIndex::build(&duplicate, &exclusions, &empty_providers, "", &[]);
+        assert!(duplicate_index.service_can_reach_excluded(&duplicate, &exclusions, owner));
     }
 
     #[test]

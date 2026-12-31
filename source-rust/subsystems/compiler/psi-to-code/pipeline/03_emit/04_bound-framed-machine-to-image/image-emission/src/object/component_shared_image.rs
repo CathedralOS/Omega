@@ -167,11 +167,11 @@ impl ForeignSharedLibraryContainer {
     }
 }
 
-pub fn emit_foreign_shared_library_container_for_platform(
+pub(crate) fn emit_foreign_shared_library_container(
     image: image::FinalImage,
     library_name: Vec<u8>,
     exports: Vec<image::SharedLibraryExport>,
-    macho_platform: target::MachoPlatform,
+    profile: Option<target::TargetProfile>,
 ) -> Result<ForeignSharedLibraryContainer, (image::FinalImage, Diagnostic)> {
     match image.target.object_format {
         target::ObjectFormat::Elf => {
@@ -182,17 +182,27 @@ pub fn emit_foreign_shared_library_container_for_platform(
                     (image, diagnostic)
                 })
         }
-        target::ObjectFormat::MachO => image_macho::emit_macho_foreign_shared_library_for_platform(
-            image,
-            library_name,
-            exports,
-            macho_platform,
-        )
-        .map(ForeignSharedLibraryContainer::MachO)
-        .map_err(|error| {
-            let (image, _, _, diagnostic) = error.into_parts();
-            (image, diagnostic)
-        }),
+        target::ObjectFormat::MachO => {
+            let Some(platform) = profile.and_then(target::TargetProfile::macho_platform) else {
+                return Err((
+                    image,
+                    emission_error(
+                        "Mach-O foreign shared library requires an Apple deployment profile",
+                    ),
+                ));
+            };
+            image_macho::emit_macho_foreign_shared_library_for_platform(
+                image,
+                library_name,
+                exports,
+                platform,
+            )
+            .map(ForeignSharedLibraryContainer::MachO)
+            .map_err(|error| {
+                let (image, _, _, diagnostic) = error.into_parts();
+                (image, diagnostic)
+            })
+        }
         target::ObjectFormat::Coff => {
             image_pe::emit_pe_foreign_shared_library(image, library_name, exports)
                 .map(ForeignSharedLibraryContainer::Pe)
@@ -207,6 +217,34 @@ pub fn emit_foreign_shared_library_container_for_platform(
             image,
             emission_error("target does not support foreign shared library emission"),
         )),
+    }
+}
+
+pub fn emit_foreign_shared_library_container_for_platform(
+    image: image::FinalImage,
+    library_name: Vec<u8>,
+    exports: Vec<image::SharedLibraryExport>,
+    macho_platform: target::MachoPlatform,
+) -> Result<ForeignSharedLibraryContainer, (image::FinalImage, Diagnostic)> {
+    match image.target.object_format {
+        target::ObjectFormat::MachO => image_macho::emit_macho_foreign_shared_library_for_platform(
+            image,
+            library_name,
+            exports,
+            macho_platform,
+        )
+        .map(ForeignSharedLibraryContainer::MachO)
+        .map_err(|error| {
+            let (image, _, _, diagnostic) = error.into_parts();
+            (image, diagnostic)
+        }),
+        target::ObjectFormat::Elf
+        | target::ObjectFormat::Coff
+        | target::ObjectFormat::AlphaTape
+        | target::ObjectFormat::WasmModule
+        | target::ObjectFormat::WasmComponent => {
+            emit_foreign_shared_library_container(image, library_name, exports, None)
+        }
     }
 }
 
@@ -342,4 +380,98 @@ fn validate_component_entry_effects(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use native_object::{
+        ObjectPlan, RelocationPlan, SectionKind, SectionPlan, SymbolKind, SymbolPlan, SymbolSection,
+    };
+
+    fn minimal_macho_arm64_image() -> (image::FinalImage, image::FinalImageSymbolHandle) {
+        let target = target::NativeTarget::macos_arm64();
+        let text = [0xc0, 0x03, 0x5f, 0xd6];
+        let mut object = ObjectPlan::with_capacity(target, 1, 1);
+        object.layout.sections.insert(SectionPlan {
+            kind: SectionKind::Text,
+            size: text.len(),
+            alignment: 4,
+        });
+        object.layout.entry_symbol = object.layout.symbols.insert(SymbolPlan {
+            name: "entry".into(),
+            section: SymbolSection::Section(SectionKind::Text),
+            offset: 0,
+            size: text.len(),
+            kind: SymbolKind::Function,
+        });
+        let relocations = RelocationPlan::with_target(target);
+        let imports = machine_code::import_code::EncodedImportProgram::empty(target);
+        let final_image = image::build_final_image(image::FinalImageInput {
+            target,
+            object: &object,
+            relocations: &relocations,
+            import_program: &imports,
+            text_bytes: &text,
+            data_bytes: &[],
+        });
+        let symbol = final_image.symbol_table.entry_symbol;
+        (final_image, symbol)
+    }
+
+    #[test]
+    fn macho_foreign_shared_library_fails_closed_without_apple_profile() {
+        for rejected in [
+            None,
+            Some(target::TargetProfile::LinuxX64),
+            Some(target::TargetProfile::WindowsX64),
+            Some(target::TargetProfile::Wasm32Wasi),
+        ] {
+            let (final_image, symbol) = minimal_macho_arm64_image();
+            let result = emit_foreign_shared_library_container(
+                final_image,
+                b"libtest.dylib".to_vec(),
+                vec![image::SharedLibraryExport {
+                    symbol,
+                    name: b"entry".to_vec(),
+                    ordinal: None,
+                }],
+                rejected,
+            );
+            let Err((_, diagnostic)) = result else {
+                panic!("expected Mach-O shared library refusal for profile {rejected:?}");
+            };
+            assert!(
+                diagnostic
+                    .message
+                    .contains("requires an Apple deployment profile"),
+                "unexpected diagnostic for {rejected:?}: {}",
+                diagnostic.message
+            );
+        }
+
+        for accepted in [
+            target::TargetProfile::MacosArm64,
+            target::TargetProfile::IosArm64,
+            target::TargetProfile::IosArm64Simulator,
+        ] {
+            let (final_image, symbol) = minimal_macho_arm64_image();
+            emit_foreign_shared_library_container(
+                final_image,
+                b"libtest.dylib".to_vec(),
+                vec![image::SharedLibraryExport {
+                    symbol,
+                    name: b"entry".to_vec(),
+                    ordinal: None,
+                }],
+                Some(accepted),
+            )
+            .unwrap_or_else(|(_, diagnostic)| {
+                panic!(
+                    "expected Mach-O shared library success for {accepted:?}, got {}",
+                    diagnostic.message
+                )
+            });
+        }
+    }
 }

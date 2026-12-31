@@ -60,7 +60,6 @@ pub type Aarch64NormalizedForeignCallFixup = Fixup<
 >;
 pub type ValidatedAarch64SelectedNormalizedForeignCallTemplate =
     Template<Aarch64NormalizedForeignCallFixup>;
-pub type Aarch64NormalizedForeignCallTemplateError = normalized_foreign_call_plan::Error;
 
 pub fn encode_aarch64_selected_normalized_foreign_call_template(
     target: NativeTarget,
@@ -74,7 +73,7 @@ pub fn encode_aarch64_selected_normalized_foreign_call_template(
     record: &SelectedNormalizedForeignCall,
 ) -> Result<
     ValidatedAarch64SelectedNormalizedForeignCallTemplate,
-    Aarch64NormalizedForeignCallTemplateError,
+    normalized_foreign_call_plan::Error,
 > {
     let (boundary, ordinal) = admit_and_check_destinations(
         target,
@@ -90,7 +89,7 @@ pub fn encode_aarch64_selected_normalized_foreign_call_template(
     let fixed = record.call.binding.fixed_activation().is_some();
     let (bytes, fixup) =
         encode_call_bytes_and_fixup(boundary, ordinal, fixed, callback_destinations)
-            .ok_or(Aarch64NormalizedForeignCallTemplateError::AlternativeMismatch)?;
+            .ok_or(normalized_foreign_call_plan::Error::AlternativeMismatch)?;
     Ok(Template::new(
         kind,
         alternative,
@@ -115,7 +114,7 @@ pub fn validate_aarch64_selected_normalized_foreign_call_template(
     record: &SelectedNormalizedForeignCall,
 ) -> Result<
     ValidatedAarch64SelectedNormalizedForeignCallTemplate,
-    Aarch64NormalizedForeignCallTemplateError,
+    normalized_foreign_call_plan::Error,
 > {
     let (boundary, ordinal) = admit_and_check_destinations(
         target,
@@ -131,12 +130,12 @@ pub fn validate_aarch64_selected_normalized_foreign_call_template(
     let fixed = record.call.binding.fixed_activation().is_some();
     let (expected_bytes, expected_fixup) =
         encode_call_bytes_and_fixup(boundary, ordinal, fixed, callback_destinations)
-            .ok_or(Aarch64NormalizedForeignCallTemplateError::MalformedTemplate)?;
+            .ok_or(normalized_foreign_call_plan::Error::MalformedTemplate)?;
     if bytes != expected_bytes.as_slice() {
-        return Err(Aarch64NormalizedForeignCallTemplateError::MalformedTemplate);
+        return Err(normalized_foreign_call_plan::Error::MalformedTemplate);
     }
     if fixup != expected_fixup {
-        return Err(Aarch64NormalizedForeignCallTemplateError::FixupMismatch);
+        return Err(normalized_foreign_call_plan::Error::FixupMismatch);
     }
     Ok(Template::new(
         kind,
@@ -158,7 +157,7 @@ fn admit_and_check_destinations(
     effects: &MachineEncodedEffects,
     callback_destinations: &[Aarch64CallbackMaterializationDestination],
     record: &SelectedNormalizedForeignCall,
-) -> Result<(BoundaryMachineId, u32), Aarch64NormalizedForeignCallTemplateError> {
+) -> Result<(BoundaryMachineId, u32), normalized_foreign_call_plan::Error> {
     let admitted = normalized_foreign_call_plan::admit(
         target,
         physical,
@@ -174,13 +173,13 @@ fn admit_and_check_destinations(
         crate::aarch64_normalized_foreign_call_declaration,
     )?;
     if record.call.callbacks.len() != callback_destinations.len() {
-        return Err(Aarch64NormalizedForeignCallTemplateError::OperandViewMismatch);
+        return Err(normalized_foreign_call_plan::Error::OperandViewMismatch);
     }
     for (cb, actual) in record.call.callbacks.iter().zip(callback_destinations) {
         let [calling_conventions::ValueLocation::Register { register, .. }] =
             cb.application.placement.locations.as_slice()
         else {
-            return Err(Aarch64NormalizedForeignCallTemplateError::OperandViewMismatch);
+            return Err(normalized_foreign_call_plan::Error::OperandViewMismatch);
         };
         let matches = match (&cb.destination, actual) {
             (
@@ -203,7 +202,7 @@ fn admit_and_check_destinations(
             _ => false,
         };
         if !matches {
-            return Err(Aarch64NormalizedForeignCallTemplateError::OperandViewMismatch);
+            return Err(normalized_foreign_call_plan::Error::OperandViewMismatch);
         }
     }
     Ok(admitted)

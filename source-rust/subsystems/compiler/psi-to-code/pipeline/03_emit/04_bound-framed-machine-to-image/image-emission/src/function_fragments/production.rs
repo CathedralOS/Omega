@@ -444,7 +444,7 @@ fn streamed_rows_preserve_empty_ranges_offsets_and_first_error() {
                         provenance: Default::default(),
                         attribution_rows: (0..index % 5)
                             .map(|code_offset| machine_code::SemanticCodeAttribution {
-                                site: machine_code::SemanticCodeSite::Operation(
+                                site: machine_code::PsiProvenance::Operation(
                                     OperationId::new(1).unwrap(),
                                 ),
                                 operation_ordinal: 0,

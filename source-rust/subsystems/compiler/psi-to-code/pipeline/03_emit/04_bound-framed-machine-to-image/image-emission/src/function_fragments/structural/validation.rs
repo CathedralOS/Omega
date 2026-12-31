@@ -3,9 +3,9 @@
 // against `ObjectEmissionInput`.
 
 use super::{
-    Error, MachineId, ObjectBoundarySettlement, ObjectEmissionInput, ObjectFunction,
-    SemanticCodeAttribution, SemanticCodeSite, StructuralSourceLocation, attribution, byte_output,
-    fragment, placed_text_offset, process_exit, semantic_code_site, source,
+    Error, MachineId, ObjectBoundarySettlement, ObjectEmissionInput, ObjectFunction, PsiProvenance,
+    SemanticCodeAttribution, StructuralSourceLocation, attribution, byte_output, fragment,
+    placed_text_offset, process_exit, semantic_code_site, source,
 };
 use calling_conventions::{IndirectPointerLocation, ValueLocation, ValuePlacement};
 pub(in crate::function_fragments) fn validate_function(
@@ -251,7 +251,7 @@ pub(in crate::function_fragments) fn validate_settlements(
                 || row.operation_ordinal
                     != attribution::ordinal(
                         publication,
-                        SemanticCodeSite::Operation(expected.operation),
+                        PsiProvenance::Operation(expected.operation),
                     )?
                 || row.byte_count != 0
                 || row.completion_provider_custody.len() != expected.completion_receipts.len()
@@ -292,10 +292,10 @@ pub(in crate::function_fragments) fn validate_settlements(
     Ok(())
 }
 
-fn semantic_code_site_key(site: SemanticCodeSite) -> (u8, u64) {
+fn semantic_code_site_key(site: PsiProvenance) -> (u8, u64) {
     match site {
-        SemanticCodeSite::Operation(operation) => (0, operation.get()),
-        SemanticCodeSite::Edge(edge) => (1, edge.get()),
+        PsiProvenance::Operation(operation) => (0, operation.get()),
+        PsiProvenance::Edge(edge) => (1, edge.get()),
     }
 }
 
@@ -325,7 +325,7 @@ impl SiteRowIndex {
     fn unique_row_index(
         &self,
         rows: &[SemanticCodeAttribution],
-        site: SemanticCodeSite,
+        site: PsiProvenance,
     ) -> Option<usize> {
         match self {
             Self::SmallLinear => {
@@ -467,13 +467,13 @@ mod site_row_index_tests {
         let mut rows: Vec<SemanticCodeAttribution> = (1..=10)
             .rev()
             .map(|id| SemanticCodeAttribution {
-                site: SemanticCodeSite::Operation(OperationId::new(id).unwrap()),
+                site: PsiProvenance::Operation(OperationId::new(id).unwrap()),
                 operation_ordinal: id as usize,
                 code_offset: (id as usize) * 4,
                 byte_count: 4,
             })
             .collect();
-        let edge_site = SemanticCodeSite::Edge(EdgeId::new(3).unwrap());
+        let edge_site = PsiProvenance::Edge(EdgeId::new(3).unwrap());
         rows.push(SemanticCodeAttribution {
             site: edge_site,
             operation_ordinal: 11,
@@ -483,7 +483,7 @@ mod site_row_index_tests {
         let index = SiteRowIndex::build(&rows, 4);
         assert!(matches!(index, SiteRowIndex::SortedIndex(_)));
         for id in 1..=10 {
-            let site = SemanticCodeSite::Operation(OperationId::new(id).unwrap());
+            let site = PsiProvenance::Operation(OperationId::new(id).unwrap());
             let row_index = index.unique_row_index(&rows, site).unwrap();
             assert_eq!(rows[row_index].site, site);
         }
@@ -491,7 +491,7 @@ mod site_row_index_tests {
         assert_eq!(
             index.unique_row_index(
                 &rows,
-                SemanticCodeSite::Operation(OperationId::new(99).unwrap())
+                PsiProvenance::Operation(OperationId::new(99).unwrap())
             ),
             None
         );
@@ -510,7 +510,7 @@ mod site_row_index_tests {
         assert_eq!(
             direct_index.unique_row_index(
                 &sorted_rows,
-                SemanticCodeSite::Operation(OperationId::new(99).unwrap())
+                PsiProvenance::Operation(OperationId::new(99).unwrap())
             ),
             None
         );

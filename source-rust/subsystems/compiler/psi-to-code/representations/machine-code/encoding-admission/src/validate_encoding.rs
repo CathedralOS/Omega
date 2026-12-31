@@ -21,14 +21,8 @@ pub mod layout;
 pub mod layout_requirements;
 mod validation;
 use OptimizedSelectedFormEncodingError as Error;
-use isa_aarch64::{
-    Aarch64NormalizedForeignCallTemplateError, Aarch64ScalarCallTemplateError,
-    Aarch64SelectedFormEncodingError,
-};
-use isa_x86_64::{
-    X86_64NormalizedForeignCallTemplateError, X86_64ScalarCallTemplateError,
-    X86_64SelectedFormEncodingError,
-};
+use isa_aarch64::Aarch64SelectedFormEncodingError;
+use isa_x86_64::X86_64SelectedFormEncodingError;
 use machine_code::{
     SelectedFormEncoding, SelectedFormEncodingCounts, SelectedFormEncodingRow,
     SelectedFormEncodingState, TargetFrameLayoutPlan,
@@ -57,11 +51,11 @@ pub enum OptimizedSelectedFormEncodingError {
     SizeDeclarationMismatch(SelectedInstructionId),
     CountOverflow,
     X86_64(X86_64SelectedFormEncodingError),
-    X86_64ScalarCall(X86_64ScalarCallTemplateError),
-    X86_64NormalizedForeignCall(X86_64NormalizedForeignCallTemplateError),
+    X86_64ScalarCall(normalized_foreign_call_plan::Error),
+    X86_64NormalizedForeignCall(normalized_foreign_call_plan::Error),
     Aarch64(Aarch64SelectedFormEncodingError),
-    Aarch64ScalarCall(Aarch64ScalarCallTemplateError),
-    Aarch64NormalizedForeignCall(Aarch64NormalizedForeignCallTemplateError),
+    Aarch64ScalarCall(normalized_foreign_call_plan::Error),
+    Aarch64NormalizedForeignCall(normalized_foreign_call_plan::Error),
     ArtifactMismatch,
 }
 

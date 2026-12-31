@@ -53,7 +53,7 @@ impl<'artifact> ScalarConditionSelection<'artifact> {
         let providers: Vec<_> = providers.into_iter().collect();
         let selected = proof_provider_edges(scope, providers.iter().copied())?;
         let applications = scope.applications();
-        let (machines, declarations) = match condition_scope {
+        let (mut machines, declarations) = match condition_scope {
             super::ScalarConditionScope::Source => {
                 applications.membership(primary, &selected, None)
             }
@@ -65,6 +65,12 @@ impl<'artifact> ScalarConditionSelection<'artifact> {
             }
             super::ScalarConditionScope::AbiStorage(_) => (Vec::new(), Vec::new()),
         };
+        if machines.len() > 1 {
+            if !machines.is_sorted() {
+                machines.sort_unstable();
+            }
+            machines.dedup();
+        }
         let source_formation = !matches!(
             condition_scope,
             super::ScalarConditionScope::Invocation(_) | super::ScalarConditionScope::AbiStorage(_)
@@ -124,9 +130,9 @@ impl<'artifact> ScalarConditionSelection<'artifact> {
     }
 
     pub(super) fn include_completed(&mut self, previous: &super::CompletedScalarConditions) {
-        merge_completed_positions(&mut self.ranges, &previous.ranges);
-        merge_completed_positions(&mut self.predicates, &previous.predicates);
-        merge_completed_positions(&mut self.completions, &previous.completions);
+        merge_sorted_unique(&mut self.ranges, &previous.ranges);
+        merge_sorted_unique(&mut self.predicates, &previous.predicates);
+        merge_sorted_unique(&mut self.completions, &previous.completions);
     }
 
     pub fn include_evaluation_entry(&mut self, entry: MachineId) -> Result<(), String> {
@@ -140,13 +146,11 @@ impl<'artifact> ScalarConditionSelection<'artifact> {
             .proof_scope
             .callable_declaration(TargetMachineCallable::Machine(entry))
             .ok_or("scalar evaluation entry has no checked proof declaration")?;
-        if self.application_machines.as_ref().is_some_and(|machines| {
-            if machines.len() > LINEAR_LOOKUP_LIMIT && machines.is_sorted() {
-                sorted_slice_contains(machines, &declaration)
-            } else {
-                machines.contains(&declaration)
-            }
-        }) {
+        if self
+            .application_machines
+            .as_ref()
+            .is_some_and(|machines| sorted_slice_contains(machines, &declaration))
+        {
             return Ok(());
         }
         let extra = Self::select(
@@ -158,13 +162,13 @@ impl<'artifact> ScalarConditionSelection<'artifact> {
             &[],
             &super::ScalarConditionScope::Invocation(vec![declaration]),
         )?;
-        extend_unique(&mut self.ranges, extra.ranges);
-        extend_unique(&mut self.predicates, extra.predicates);
-        extend_unique(&mut self.completions, extra.completions);
+        merge_sorted_unique(&mut self.ranges, &extra.ranges);
+        merge_sorted_unique(&mut self.predicates, &extra.predicates);
+        merge_sorted_unique(&mut self.completions, &extra.completions);
         if let (Some(machines), Some(extra)) =
             (&mut self.application_machines, extra.application_machines)
         {
-            extend_unique(machines, extra);
+            merge_sorted_unique(machines, &extra);
         }
         Ok(())
     }
@@ -560,64 +564,16 @@ impl UniqueProofDeclarations {
     }
 }
 
-fn merge_completed_positions(selected: &mut Vec<usize>, previous: &[usize]) {
-    if previous.is_empty() {
+fn merge_sorted_unique<T: Copy + Ord>(selected: &mut Vec<T>, extra: &[T]) {
+    if extra.is_empty() {
         return;
     }
-    selected.extend_from_slice(previous);
+    selected.extend_from_slice(extra);
     if selected.len() > 1 {
         if !selected.is_sorted() {
             selected.sort_unstable();
         }
         selected.dedup();
-    }
-}
-
-fn extend_unique<T: Copy + Ord>(selected: &mut Vec<T>, extra: impl IntoIterator<Item = T>) {
-    let mut extra = extra.into_iter().peekable();
-    if extra.peek().is_none() {
-        return;
-    }
-    if selected.len() <= LINEAR_LOOKUP_LIMIT {
-        for value in extra {
-            if !selected.contains(&value) {
-                selected.push(value);
-            }
-        }
-        return;
-    }
-    let existing_lookup = LookupSlice::new(selected);
-    let mut added: Vec<T> = Vec::new();
-    for value in extra {
-        if !existing_lookup.contains(&value) {
-            added.push(value);
-        }
-    }
-    drop(existing_lookup);
-    if added.is_empty() {
-        return;
-    }
-    if added.len() <= LINEAR_LOOKUP_LIMIT {
-        let added_start = selected.len();
-        for value in added {
-            if !selected[added_start..].contains(&value) {
-                selected.push(value);
-            }
-        }
-    } else {
-        let mut indexed: Vec<(T, usize)> = added
-            .into_iter()
-            .enumerate()
-            .map(|(order, value)| (value, order))
-            .collect();
-        if indexed.len() > 1 && !indexed.is_sorted() {
-            indexed.sort_unstable();
-        }
-        indexed.dedup_by(|right, left| left.0 == right.0);
-        if indexed.len() > 1 && !indexed.is_sorted_by_key(|&(_, order)| order) {
-            indexed.sort_unstable_by_key(|&(_, order)| order);
-        }
-        selected.extend(indexed.into_iter().map(|(value, _)| value));
     }
 }
 
@@ -950,9 +906,10 @@ pub(crate) mod tests {
         assert!(!unsorted_lookup.contains(&3));
 
         let mut selected = sorted.clone();
-        extend_unique(&mut selected, [4, 41, 41, 1, 2, 1, 43]);
+        merge_sorted_unique(&mut selected, &[4, 41, 41, 1, 2, 1, 43]);
         let mut expected = sorted;
-        expected.extend([41, 1, 43]);
+        expected.extend([1, 41, 43]);
+        expected.sort_unstable();
         assert_eq!(selected, expected);
 
         let mut unique = UniqueProofDeclarations::with_capacity(24);

@@ -26,7 +26,7 @@ pub use realizations::{
     LinuxWriteLineRealization, MetadataOnlyPortRealization, NativeBindingStack,
     NearestIeeeFloatArithmeticRealization, NormalizedForeignCallBinding,
     NormalizedForeignCallMechanism, NormalizedForeignExecution, NormalizedForeignScalarArgument,
-    NormalizedForeignStructuralArgument, NormalizedSystemCallBinding, TableBindingSource,
+    NormalizedSystemCallBinding, TableBindingSource,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

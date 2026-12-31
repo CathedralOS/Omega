@@ -80,14 +80,13 @@ pub use memory::{
 pub use normalized_foreign_call::{
     X86_64CallbackAddressMaterialization, X86_64CallbackMaterializationDestination,
     X86_64NormalizedForeignCallFixup, X86_64NormalizedForeignCallFixupKind,
-    X86_64NormalizedForeignCallFixupState, X86_64NormalizedForeignCallTemplateError,
-    encode_x86_64_selected_normalized_foreign_call_template,
+    X86_64NormalizedForeignCallFixupState, encode_x86_64_selected_normalized_foreign_call_template,
     validate_x86_64_selected_normalized_foreign_call_template,
 };
 pub use scalar_call::{
     X86_64ScalarCallFixup, X86_64ScalarCallFixupKind, X86_64ScalarCallFixupState,
-    X86_64ScalarCallTemplateError, encode_x86_64_selected_dynamic_call_template,
-    encode_x86_64_selected_scalar_call_template, validate_x86_64_selected_scalar_call_template,
+    encode_x86_64_selected_dynamic_call_template, encode_x86_64_selected_scalar_call_template,
+    validate_x86_64_selected_scalar_call_template,
 };
 pub use table_call::{
     encode_x86_64_selected_table_call_form, validate_x86_64_selected_table_call_form,

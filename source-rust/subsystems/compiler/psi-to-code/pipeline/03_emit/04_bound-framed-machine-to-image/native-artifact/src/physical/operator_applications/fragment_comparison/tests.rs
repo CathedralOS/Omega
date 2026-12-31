@@ -1,12 +1,12 @@
 // Unit tests for `fragment_comparison`: verifies hull coverage across private spill gaps and rejection of invalid coordinates or foreign semantic sites.
 
-use super::{MachineId, ObjectCodeAttribution, OperationId, SemanticCodeSite, comparison_interval};
+use super::{MachineId, ObjectCodeAttribution, OperationId, PsiProvenance, comparison_interval};
 
 fn row(offset: usize, length: usize) -> ObjectCodeAttribution {
     ObjectCodeAttribution {
         machine: MachineId::new(1).unwrap(),
         attribution: machine_code::SemanticCodeAttribution {
-            site: SemanticCodeSite::Operation(OperationId::new(2).unwrap()),
+            site: PsiProvenance::Operation(OperationId::new(2).unwrap()),
             operation_ordinal: 3,
             code_offset: offset,
             byte_count: length,
@@ -53,9 +53,9 @@ fn comparison_child_rejects_hostile_coordinates_and_foreign_sites() {
         assert!(check(&rows).is_err(), "coordinate mutation {mutation}");
     }
     for (site, width) in [
-        (SemanticCodeSite::Operation(OperationId::new(7).unwrap()), 4),
+        (PsiProvenance::Operation(OperationId::new(7).unwrap()), 4),
         (
-            SemanticCodeSite::Edge(semantic_vocabulary::EdgeId::new(7).unwrap()),
+            PsiProvenance::Edge(semantic_vocabulary::EdgeId::new(7).unwrap()),
             0,
         ),
     ] {

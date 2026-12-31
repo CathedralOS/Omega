@@ -55,9 +55,9 @@ pub use evidence::{
     relaxation, relaxation_identity,
 };
 pub use text_section::{
-    InternalMachineCallResolutionKind, InternalMachineCallResolutionState,
-    NormalizedForeignCallResolutionKind, NormalizedForeignCallResolutionState, PlacedBlockSpan,
-    PlacedFunctionFragment, PlacedInstructionSpan, PlacedInternalMachineCallResolution,
+    InternalMachineCallResolutionState, NormalizedForeignCallResolutionKind,
+    NormalizedForeignCallResolutionState, PlacedBlockSpan, PlacedFunctionFragment,
+    PlacedInstructionSpan, PlacedInternalMachineCallResolution,
     PlacedNormalizedForeignCallResolution, RelocationFreeTextSectionPlacement,
     TextSectionPlacementPolicy, TextSectionRelocationRequirements,
 };

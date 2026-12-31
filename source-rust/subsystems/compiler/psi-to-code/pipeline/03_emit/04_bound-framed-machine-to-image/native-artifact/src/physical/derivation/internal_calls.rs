@@ -15,7 +15,7 @@ use crate::physical::derivation::settlement_identity::installed_provider_interna
 use crate::physical::fragment_publication::FragmentPublicationBinding;
 use crate::physical::native_byte_span;
 use crate::physical::operator_applications::fragment_call::validate_object_destination;
-use machine_code::SemanticCodeSite;
+use machine_code::PsiProvenance;
 use semantic_vocabulary::{InvocationSite, MachineId};
 use target::{Architecture, NativeTarget};
 use target_vocabulary::CallSiteOwner;
@@ -179,8 +179,8 @@ pub(super) fn derive_boundary_internal_call_child(
         InvocationSite::InvokeNoNormal(_) | InvocationSite::Cleanup { .. } => {
             return Err("invocation cannot acquire boundary selection authority");
         }
-        InvocationSite::Operation(operation) => SemanticCodeSite::Operation(operation),
-        InvocationSite::ExternalCompletion(edge) => SemanticCodeSite::Edge(edge),
+        InvocationSite::Operation(operation) => PsiProvenance::Operation(operation),
+        InvocationSite::ExternalCompletion(edge) => PsiProvenance::Edge(edge),
     };
     if *boundary != occurrence.boundary() {
         return Err("selected boundary internal call changed its boundary");

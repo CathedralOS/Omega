@@ -1064,7 +1064,8 @@ fn verify_access_geometry(
     let graph = backing_geometry::completed_graph(abstracted, targeted)
         .ok_or_else(|| pub_err("placed formation has no complete reference-origin graph"))?;
     let mut geometry =
-        backing_geometry::BackingGeometry::new(abstracted, selected, targeted, &graph);
+        backing_geometry::BackingGeometry::new(abstracted, selected, targeted, &graph)
+            .map_err(pub_err)?;
     for function in &targeted.functions {
         for operation in function.graph.operations() {
             if let TargetUnitOperation::EstablishAccessReference {

@@ -99,8 +99,6 @@ pub struct PlacedInstructionSpan {
     pub byte_count: u64,
 }
 
-pub type InternalMachineCallResolutionKind = crate::SelectedFormInternalMachineFixupKind;
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InternalMachineCallResolutionState {
     ResolvedInSectionV1,
@@ -108,7 +106,7 @@ pub enum InternalMachineCallResolutionState {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PlacedInternalMachineCallResolution {
-    pub kind: InternalMachineCallResolutionKind,
+    pub kind: crate::SelectedFormInternalMachineFixupKind,
     pub state: InternalMachineCallResolutionState,
     pub caller: MachineId,
     pub block: SelectedBlockId,

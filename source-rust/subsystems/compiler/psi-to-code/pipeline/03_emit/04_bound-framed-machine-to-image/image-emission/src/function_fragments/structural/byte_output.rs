@@ -8,7 +8,7 @@ use crate::object_artifact::replay::boundary::runtime_scalar_custody::hosted_i32
 use crate::object_input::ObjectEmissionInput;
 use machine_code::{
     BoundaryExecutionRecord, BoundaryResultRecord, BoundarySettlementRecord,
-    InternalUnitScalarArgumentSourceRecord, SemanticCodeSite,
+    InternalUnitScalarArgumentSourceRecord, PsiProvenance,
 };
 use selected_instructions::{LocalStorageSlotId, SelectedBoundarySettlementPayload};
 use semantic_vocabulary::{IntegerSign, IntegerType, MachineId, ScalarType};
@@ -78,10 +78,7 @@ pub(super) fn settlement_record(
         completion_receipts: std::sync::Arc::from([]),
         completion_provider_custody: std::sync::Arc::from([]),
         native_result: BoundaryResultRecord::Unit,
-        operation_ordinal: attribution::ordinal(
-            publication,
-            SemanticCodeSite::Operation(operation),
-        )?,
+        operation_ordinal: attribution::ordinal(publication, PsiProvenance::Operation(operation))?,
         code_offset,
         byte_count: span.bytes.len(),
     })
@@ -148,7 +145,7 @@ pub(super) fn validate(
         || settlement.operation_ordinal
             != attribution::ordinal(
                 source::publication_function(container, machine)?,
-                SemanticCodeSite::Operation(operation),
+                PsiProvenance::Operation(operation),
             )?
         || !crate::object_artifact::replay::boundary::runtime_scalar_custody::selected_byte_output_bytes_are_exact(
             container.text_section().target,

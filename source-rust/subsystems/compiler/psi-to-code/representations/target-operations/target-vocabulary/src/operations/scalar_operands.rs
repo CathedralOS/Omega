@@ -60,7 +60,7 @@ pub struct LegalizedNormalizedForeignCall {
     pub provider_execution: crate::ExternalExecutionBinding,
     pub binding: crate::NormalizedForeignCallBinding,
     pub scalar_arguments: std::sync::Arc<[crate::NormalizedForeignScalarArgument]>,
-    pub structural_arguments: std::sync::Arc<[crate::NormalizedForeignStructuralArgument]>,
+    pub structural_arguments: std::sync::Arc<[crate::TargetStructuralArgument]>,
     pub structural_indices: std::sync::Arc<[std::sync::Arc<[LegalizedRuntimeIndexOperand]>]>, // Exact bound operands, in structural argument order and then path order.
     pub result: crate::TargetBoundaryResult,
     pub callbacks: std::sync::Arc<[crate::TargetNativeCallbackArgument]>,

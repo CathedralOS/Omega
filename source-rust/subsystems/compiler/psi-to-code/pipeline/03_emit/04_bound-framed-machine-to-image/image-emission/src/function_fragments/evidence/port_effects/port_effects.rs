@@ -20,7 +20,7 @@
 use super::{Error, attribution, host, source, structural::placed_text_offset};
 use crate::ObjectPortEffect;
 use crate::object_input::ObjectEmissionInput;
-use machine_code::{PortEffectRecord, SemanticCodeSite};
+use machine_code::{PortEffectRecord, PsiProvenance};
 use selected_instructions::{MachineAlternativeFamily, MachineAlternativeKey};
 
 enum PortOriginIndex<'a, T> {
@@ -229,7 +229,7 @@ fn append_function_effects_with_spans<'input, 'frag>(
                 value: instruction.value,
                 operation_ordinal: attribution::ordinal(
                     publication,
-                    SemanticCodeSite::Operation(psi_operation),
+                    PsiProvenance::Operation(psi_operation),
                 )?,
                 code_offset,
                 byte_count: span.bytes.len(),

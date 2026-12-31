@@ -5,7 +5,7 @@ use super::{
     ranges_overlap,
 };
 use image_emission::ObjectCodeAttribution;
-use machine_code::SemanticCodeSite;
+use machine_code::PsiProvenance;
 use semantic_vocabulary::{MachineId, OperationId};
 
 pub(super) fn derive(
@@ -66,7 +66,7 @@ fn comparison_interval(
     function_length: usize,
     rows: &[ObjectCodeAttribution],
 ) -> Result<(usize, usize), &'static str> {
-    let site = SemanticCodeSite::Operation(operation);
+    let site = PsiProvenance::Operation(operation);
     let mut first = None;
     let mut end = 0usize;
     let mut first_match_index = 0usize;

@@ -129,10 +129,14 @@ pub fn bind_hosted_cohort_dispatch(
                     "macOS cohort dispatch cannot carry Windows imports or Linux stack plans",
                 ));
             }
-            let platform = artifact
+            let Some(platform) = artifact
                 .profile
                 .and_then(target::TargetProfile::macho_platform)
-                .unwrap_or(target::MachoPlatform::Macos);
+            else {
+                return Err(invalid(
+                    "Mach-O cohort dispatch requires an Apple deployment profile",
+                ));
+            };
             if artifact
                 .target
                 .macho_stack_size_for_platform(dispatch.max_known_stack_bytes, platform)

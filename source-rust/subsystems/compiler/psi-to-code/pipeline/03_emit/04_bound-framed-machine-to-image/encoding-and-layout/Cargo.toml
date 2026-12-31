@@ -51,6 +51,7 @@ isa-x86_64 = { path = "../../../../targets/isa-x86_64" }
 native-pcc-witness = { path = "../../../../verification/native-pcc-verifier/witness" }
 
 [dev-dependencies]
+normalized-foreign-call-plan = { path = "../../../../representations/selected-instructions/foreign-calls" }
 iced-x86 = { version = "1.21", default-features = false, features = ["std", "decoder", "instr_info"] }
 entry-planning = { path = "../../../02_allocate/03_selected-instructions-to-bound-framed-machine/entry-planning", features = ["test-support"] }
 selected-form-encoding-to-resolved-layout = { path = ".", features = ["test-support"] }

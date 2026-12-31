@@ -61,8 +61,7 @@ pub(super) fn derive(
         .semantic_code_attribution_for_ordinal(function.machine, occurrence.operation_ordinal())
         .iter()
         .filter(|row| {
-            row.attribution.site
-                == machine_code::SemanticCodeSite::Operation(occurrence.operation())
+            row.attribution.site == machine_code::PsiProvenance::Operation(occurrence.operation())
                 && row.text_offset <= opcode
                 && row
                     .text_offset

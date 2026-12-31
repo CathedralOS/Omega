@@ -18,7 +18,7 @@ use super::{Error, host};
 use crate::order::strictly_increasing;
 use machine_code::{
     FunctionFragment, FunctionFragmentBranchEvidence, FunctionFragmentControlProvenance as Control,
-    SemanticCodeAttribution, SemanticCodeSite,
+    PsiProvenance, SemanticCodeAttribution,
 };
 use selected_instructions::SelectedSuccessorRole;
 
@@ -51,7 +51,7 @@ fn implementation_successor(
 
 pub(super) fn ordinal(
     source: &target_vocabulary::NativeFunctionPublication,
-    site: SemanticCodeSite,
+    site: PsiProvenance,
 ) -> Result<usize, Error> {
     let ordinal = source.ordinal(site).ok_or(Error::Mismatch(
         "fragment semantic site has no unique authored ordinal",
@@ -69,13 +69,13 @@ pub(super) fn produce_current(
         .map(|block| block.instructions.len())
         .sum();
     let mut rows: Vec<SemanticCodeAttribution> = Vec::with_capacity(estimated);
-    let mut mru0: Option<(SemanticCodeSite, usize)> = None;
-    let mut mru1: Option<(SemanticCodeSite, usize)> = None;
+    let mut mru0: Option<(PsiProvenance, usize)> = None;
+    let mut mru1: Option<(PsiProvenance, usize)> = None;
     for instruction in fragment.instructions() {
         let offset = host(instruction.offset)?;
         let length = instruction.bytes.len();
         let mut push =
-            |site: SemanticCodeSite, code_offset: usize, byte_count: usize| -> Result<(), Error> {
+            |site: PsiProvenance, code_offset: usize, byte_count: usize| -> Result<(), Error> {
                 let operation_ordinal = if let Some((cached_site, cached_ord)) = mru0
                     && cached_site == site
                 {
@@ -101,7 +101,7 @@ pub(super) fn produce_current(
                 Ok(())
             };
         for operation in instruction.provenance.operations_slice() {
-            push(SemanticCodeSite::Operation(*operation), offset, length)?;
+            push(PsiProvenance::Operation(*operation), offset, length)?;
         }
         match &instruction.control {
             Control::OperationTrap { operation } => {
@@ -117,18 +117,18 @@ pub(super) fn produce_current(
             Control::EliminateEmpty { psi_edge }
             | Control::Crash { psi_edge, .. }
             | Control::PrivilegeExit { psi_edge } => {
-                push(SemanticCodeSite::Edge(*psi_edge), offset, length)?
+                push(PsiProvenance::Edge(*psi_edge), offset, length)?
             }
             Control::HostedExitProcess { completion_edge } => {
-                push(SemanticCodeSite::Edge(*completion_edge), offset, length)?;
+                push(PsiProvenance::Edge(*completion_edge), offset, length)?;
             }
             Control::Return { psi_return_edge }
             | Control::TailCall {
                 psi_return_edge, ..
-            } => push(SemanticCodeSite::Edge(*psi_return_edge), offset, length)?,
+            } => push(PsiProvenance::Edge(*psi_return_edge), offset, length)?,
             Control::Jump { successor } if successor.role == SelectedSuccessorRole::Semantic => {
                 push(
-                    SemanticCodeSite::Edge(semantic_edge(successor)?),
+                    PsiProvenance::Edge(semantic_edge(successor)?),
                     offset,
                     length,
                 )?
@@ -159,7 +159,7 @@ pub(super) fn produce_current(
                 }
                 if when_taken.role == SelectedSuccessorRole::Semantic {
                     push(
-                        SemanticCodeSite::Edge(semantic_edge(when_taken)?),
+                        PsiProvenance::Edge(semantic_edge(when_taken)?),
                         offset,
                         length,
                     )?;
@@ -172,7 +172,7 @@ pub(super) fn produce_current(
                 };
                 if when_fallthrough.role == SelectedSuccessorRole::Semantic {
                     push(
-                        SemanticCodeSite::Edge(semantic_edge(when_fallthrough)?),
+                        PsiProvenance::Edge(semantic_edge(when_fallthrough)?),
                         host(branch.when_fallthrough_offset)?,
                         0,
                     )?;
@@ -180,7 +180,7 @@ pub(super) fn produce_current(
             }
             Control::InternalCall { owner, .. } => {
                 if let Some(edge) = owner.edge() {
-                    push(SemanticCodeSite::Edge(edge), offset, length)?;
+                    push(PsiProvenance::Edge(edge), offset, length)?;
                 }
             }
             Control::NormalizedForeignCall {
@@ -189,12 +189,12 @@ pub(super) fn produce_current(
                 if let semantic_vocabulary::InvocationSite::ExternalCompletion(edge) =
                     invocation_site
                 {
-                    push(SemanticCodeSite::Edge(*edge), offset, length)?;
+                    push(PsiProvenance::Edge(*edge), offset, length)?;
                 }
             }
             Control::None => {
                 for edge in instruction.provenance.edges_slice() {
-                    push(SemanticCodeSite::Edge(*edge), offset, length)?;
+                    push(PsiProvenance::Edge(*edge), offset, length)?;
                 }
             }
         }
@@ -249,10 +249,10 @@ pub(super) fn produce_current(
     Ok(rows)
 }
 
-fn hash_semantic_code_site(site: SemanticCodeSite) -> usize {
+fn hash_semantic_code_site(site: PsiProvenance) -> usize {
     let raw = match site {
-        SemanticCodeSite::Operation(operation) => operation.get() << 1,
-        SemanticCodeSite::Edge(edge) => (edge.get() << 1) | 1,
+        PsiProvenance::Operation(operation) => operation.get() << 1,
+        PsiProvenance::Edge(edge) => (edge.get() << 1) | 1,
     };
     let mut mixed = raw.wrapping_add(0x9e37_79b9_7f4a_7c15);
     mixed = (mixed ^ (mixed >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
@@ -264,9 +264,9 @@ fn hash_semantic_code_site(site: SemanticCodeSite) -> usize {
 // stays linear for <= 8 sites to avoid allocating a bucket table, and stores `entry_index + 1`
 // in `buckets` so `0` acts as the empty sentinel.
 struct SiteEndIndex {
-    entries: Vec<(SemanticCodeSite, usize)>,
+    entries: Vec<(PsiProvenance, usize)>,
     buckets: Vec<usize>,
-    last: Option<(SemanticCodeSite, usize)>,
+    last: Option<(PsiProvenance, usize)>,
 }
 
 impl SiteEndIndex {
@@ -283,7 +283,7 @@ impl SiteEndIndex {
         }
     }
 
-    fn get(&self, site: SemanticCodeSite) -> Option<usize> {
+    fn get(&self, site: PsiProvenance) -> Option<usize> {
         if let Some((last_site, last_end)) = self.last
             && last_site == site
         {
@@ -311,7 +311,7 @@ impl SiteEndIndex {
         }
     }
 
-    fn record(&mut self, site: SemanticCodeSite, end: usize) {
+    fn record(&mut self, site: PsiProvenance, end: usize) {
         self.last = Some((site, end));
         if self.buckets.is_empty() {
             if let Some((_, stored_end)) = self
@@ -439,7 +439,7 @@ pub(super) fn validate_current(
         };
         for operation in instruction.provenance.operations_slice() {
             if !present(
-                SemanticCodeSite::Operation(*operation),
+                PsiProvenance::Operation(*operation),
                 host(instruction.offset)?,
                 instruction.bytes.len(),
             ) {
@@ -540,14 +540,14 @@ pub(super) fn validate_current(
                 && let Some(FunctionFragmentBranchEvidence::Conditional(branch)) =
                     instruction.branch.as_deref()
                 && present(
-                    SemanticCodeSite::Edge(edge),
+                    PsiProvenance::Edge(edge),
                     host(branch.when_fallthrough_offset)?,
                     0,
                 )
             {
                 return Ok(());
             }
-            if !attributed.any_at(SemanticCodeSite::Edge(edge), |row| {
+            if !attributed.any_at(PsiProvenance::Edge(edge), |row| {
                 supports(instruction, row.site, row.code_offset, row.byte_count)
                     || (supports(
                         instruction,
@@ -586,7 +586,7 @@ impl<'inputs> AttributionRows<'inputs> {
 
     fn any_at(
         &self,
-        site: SemanticCodeSite,
+        site: PsiProvenance,
         mut predicate: impl FnMut(&SemanticCodeAttribution) -> bool,
     ) -> bool {
         match self {
@@ -715,21 +715,21 @@ fn overlap_range<T>(
 
 fn supports(
     instruction: &machine_code::FunctionFragmentInstructionSpan,
-    site: SemanticCodeSite,
+    site: PsiProvenance,
     offset: usize,
     length: usize,
 ) -> bool {
     let ordinary =
         u64::try_from(offset).ok() == Some(instruction.offset) && length == instruction.bytes.len();
     match site {
-        SemanticCodeSite::Operation(operation) => {
+        PsiProvenance::Operation(operation) => {
             ordinary
                 && instruction
                     .provenance
                     .operations_slice()
                     .contains(&operation)
         }
-        SemanticCodeSite::Edge(edge) => match &instruction.control {
+        PsiProvenance::Edge(edge) => match &instruction.control {
             Control::OperationTrap { .. } => false,
             Control::EliminateEmpty { psi_edge }
             | Control::Crash { psi_edge, .. }

@@ -51,7 +51,7 @@ impl LegalizedStructuralContract {
         &self,
         place: semantic_vocabulary::PlaceId,
     ) -> Option<&StructuralPlaceDeclaration> {
-        // PlaceIds are 1-based and usually dense, so probe `id - 1` before binary search or scan.
+        // PlaceIds are 1-based and usually dense, so probe `id - 1` before binary search.
         if let Some(place_index) = usize::try_from(place.get())
             .ok()
             .and_then(|value| value.checked_sub(1))
@@ -60,15 +60,10 @@ impl LegalizedStructuralContract {
         {
             return Some(row);
         }
-        if self.structural_places.len() > 4 && self.structural_places.is_sorted_by_key(|row| row.id)
-        {
-            return self
-                .structural_places
-                .binary_search_by_key(&place, |row| row.id)
-                .ok()
-                .map(|place_position| &self.structural_places[place_position]);
-        }
-        self.structural_places.iter().find(|row| row.id == place)
+        self.structural_places
+            .binary_search_by_key(&place, |row| row.id)
+            .ok()
+            .map(|place_position| &self.structural_places[place_position])
     }
 
     pub fn structural_type(
@@ -84,13 +79,10 @@ impl LegalizedStructuralContract {
         {
             return Some(declaration);
         }
-        if declarations.len() > 4 && declarations.is_sorted_by_key(|declaration| declaration.id) {
-            return declarations
-                .binary_search_by_key(&id, |declaration| declaration.id)
-                .ok()
-                .map(|declaration_position| &declarations[declaration_position]);
-        }
-        declarations.iter().find(|declaration| declaration.id == id)
+        declarations
+            .binary_search_by_key(&id, |declaration| declaration.id)
+            .ok()
+            .map(|declaration_position| &declarations[declaration_position])
     }
 }
 

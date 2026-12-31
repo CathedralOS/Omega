@@ -103,19 +103,20 @@ pub use fragments::{
 };
 pub use functions::{
     WholeFunctionCrashEvidence, WholeFunctionEntryAssumption, WholeFunctionExitContract,
-    WholeFunctionExitEvidence, WholeFunctionExitLayoutCustody, WholeFunctionExitPolicy,
-    WholeFunctionFrameDisposition, WholeFunctionHardeningPolicy, WholeFunctionProcessExitEvidence,
-    WholeFunctionReturnEvidence, WholeFunctionReturnFragmentEvidence, WholeFunctionReturnMechanism,
+    WholeFunctionExitEvidence, WholeFunctionExitPolicy, WholeFunctionFrameDisposition,
+    WholeFunctionHardeningPolicy, WholeFunctionProcessExitEvidence, WholeFunctionReturnEvidence,
+    WholeFunctionReturnFragmentEvidence, WholeFunctionReturnMechanism,
     WholeFunctionReturnValueEvidence, exit_requirements, frame_demands,
     metadata as function_metadata,
 };
+pub use layout::relaxation_policy::SelectedLayoutRules;
 pub use layout::text_section::{
-    InternalMachineCallResolutionKind, InternalMachineCallResolutionState,
-    NormalizedForeignCallResolutionKind, NormalizedForeignCallResolutionState, PlacedBlockSpan,
-    PlacedCallbackAddressEncoding, PlacedCallbackAddressMaterialization, PlacedFunctionFragment,
-    PlacedInstructionSpan, PlacedInternalMachineCallResolution,
-    PlacedNormalizedForeignCallResolution, RelocationFreeTextSectionPlacement,
-    TextSectionPlacementPolicy, TextSectionRelocationRequirements,
+    InternalMachineCallResolutionState, NormalizedForeignCallResolutionKind,
+    NormalizedForeignCallResolutionState, PlacedBlockSpan, PlacedCallbackAddressEncoding,
+    PlacedCallbackAddressMaterialization, PlacedFunctionFragment, PlacedInstructionSpan,
+    PlacedInternalMachineCallResolution, PlacedNormalizedForeignCallResolution,
+    RelocationFreeTextSectionPlacement, TextSectionPlacementPolicy,
+    TextSectionRelocationRequirements,
 };
 pub use layout::{
     EncodedMachineProgram, FramedMachineProgram, OptimizedMachineLayout, ResolvedBranchEvidence,

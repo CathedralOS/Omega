@@ -23,8 +23,8 @@ impl From<&machine_code::PlacedInternalMachineCallResolution> for CallStackEdge 
             section_offset: call.field_section_offset,
             tail_call: matches!(
                 call.kind,
-                machine_code::InternalMachineCallResolutionKind::X86JumpRelative32FromNextInstructionToInternalMachineV1
-                    | machine_code::InternalMachineCallResolutionKind::Aarch64BranchImmediate26FromInstructionToInternalMachineV1
+                machine_code::SelectedFormInternalMachineFixupKind::X86JumpRelative32FromNextInstructionToInternalMachineV1
+                    | machine_code::SelectedFormInternalMachineFixupKind::Aarch64BranchImmediate26FromInstructionToInternalMachineV1
             ),
         }
     }

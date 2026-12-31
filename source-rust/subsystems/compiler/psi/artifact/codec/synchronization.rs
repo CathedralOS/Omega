@@ -428,10 +428,10 @@ fn weighted_sync_machine_ranges(
 }
 
 /// Flat read-only index for `local_provider_choice` avoiding O(N^2) linear
-/// scans over `provider_candidates` and `boundary_machines`.
+/// scans over `provider_candidates` and `boundary_machines`. Fails closed when
+/// either table is unsorted or contains duplicate canonical keys.
 struct BoundaryProviderIndex {
-    candidates_sorted: bool,
-    boundary_ids_sorted: bool,
+    canonical_tables: bool,
     admission: Admission,
     interrupts: bool,
     verdicts: std::sync::Arc<[std::sync::atomic::AtomicU8]>, // 0 = unchecked, 1 = false, 2 = true.
@@ -476,19 +476,32 @@ fn index_service_boundaries(module: &TerminalModule) -> Option<arena::CsrTable<u
 impl BoundaryProviderIndex {
     fn new(module: &TerminalModule, admission: Admission, interrupts: bool) -> Self {
         let boundaries = &module.interfaces.boundary_machines;
-        let candidates_sorted = module
+        let boundary_ids_canonical = boundaries.windows(2).all(|pair| pair[0].id < pair[1].id);
+        let candidates_canonical = module
             .interfaces
             .provider_candidates
             .windows(2)
-            .all(|pair| pair[0].boundary <= pair[1].boundary);
-        let boundary_ids_sorted = boundaries.windows(2).all(|pair| pair[0].id < pair[1].id);
+            .all(|pair| {
+                let key = |candidate: &terminal_psi::ProviderCandidateConformance| {
+                    (
+                        candidate.boundary,
+                        module.identities.text(candidate.provider_identity),
+                        module
+                            .identities
+                            .text(candidate.provider_declaration.identity()),
+                        module.identities.text(candidate.candidate_identity),
+                        candidate.candidate,
+                    )
+                };
+                key(&pair[0]) < key(&pair[1])
+            });
+        let canonical_tables = boundary_ids_canonical && candidates_canonical;
         let verdicts = (0..boundaries.len())
             .map(|_| std::sync::atomic::AtomicU8::new(0))
             .collect::<Vec<_>>()
             .into();
         Self {
-            candidates_sorted,
-            boundary_ids_sorted,
+            canonical_tables,
             admission,
             interrupts,
             verdicts,
@@ -497,34 +510,30 @@ impl BoundaryProviderIndex {
     }
 
     fn boundary_slot(&self, module: &TerminalModule, id: BoundaryMachineId) -> Option<usize> {
-        let boundaries = &module.interfaces.boundary_machines;
-        if self.boundary_ids_sorted {
-            boundaries.binary_search_by_key(&id, |row| row.id).ok()
-        } else {
-            boundaries.iter().position(|row| row.id == id)
+        if !self.canonical_tables {
+            return None;
         }
+        module
+            .interfaces
+            .boundary_machines
+            .binary_search_by_key(&id, |row| row.id)
+            .ok()
     }
 
     fn has_local_candidate(&self, module: &TerminalModule, id: BoundaryMachineId) -> bool {
-        let candidates = &module.interfaces.provider_candidates;
-        let slice = if self.candidates_sorted {
-            let start = candidates.partition_point(|candidate| candidate.boundary < id);
-            let end =
-                start + candidates[start..].partition_point(|candidate| candidate.boundary == id);
-            &candidates[start..end]
-        } else {
-            candidates.as_slice()
-        };
-        let mut found = false;
-        for candidate in slice {
-            if candidate.boundary == id {
-                if module.machine(candidate.candidate).is_none() {
-                    return false;
-                }
-                found = true;
-            }
+        if !self.canonical_tables {
+            return false;
         }
-        found
+        let candidates = &module.interfaces.provider_candidates;
+        let start = candidates.partition_point(|candidate| candidate.boundary < id);
+        let end = start + candidates[start..].partition_point(|candidate| candidate.boundary == id);
+        let slice = &candidates[start..end];
+        if slice.is_empty() {
+            return false;
+        }
+        slice
+            .iter()
+            .all(|candidate| module.machine(candidate.candidate).is_some())
     }
 
     fn check(&self, module: &TerminalModule, id: BoundaryMachineId) -> bool {

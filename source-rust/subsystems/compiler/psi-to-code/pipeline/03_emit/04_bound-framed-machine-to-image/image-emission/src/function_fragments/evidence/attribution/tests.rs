@@ -2,7 +2,7 @@
 // branch fallthroughs, bridge continuations, operation traps, and corruption rejection.
 
 use super::{
-    Control, FunctionFragment, SelectedSuccessorRole, SemanticCodeAttribution, SemanticCodeSite,
+    Control, FunctionFragment, PsiProvenance, SelectedSuccessorRole, SemanticCodeAttribution,
     produce_current as produce, validate_current as validate,
 };
 use machine_code::{FunctionFragmentBlockSpan, FunctionFragmentInstructionSpan};
@@ -20,7 +20,7 @@ fn attribution_requires_the_published_ordinal_and_complete_interval() {
     validate(&fragment, &source, &rows).unwrap();
     let position = rows
         .iter()
-        .position(|row| row.site == SemanticCodeSite::Operation(operation))
+        .position(|row| row.site == PsiProvenance::Operation(operation))
         .unwrap();
     assert_eq!(
         (
@@ -51,7 +51,7 @@ fn attribution_requires_the_published_ordinal_and_complete_interval() {
     }
     source
         .sites
-        .retain(|(site, _)| *site != SemanticCodeSite::Operation(operation));
+        .retain(|(site, _)| *site != PsiProvenance::Operation(operation));
     assert!(produce(&fragment, &source).is_err());
     assert!(validate(&fragment, &source, &rows).is_err());
 }
@@ -66,7 +66,7 @@ fn fixture() -> (FunctionFragment, NativeFunctionPublication) {
         sites: vec![
             (first.into(), 0),
             (second.into(), 1),
-            (SemanticCodeSite::Edge(edge), 2),
+            (PsiProvenance::Edge(edge), 2),
         ],
         byte_literals: Vec::new(),
         call_targets: Vec::new(),
@@ -141,7 +141,7 @@ fn process_exit_completion_edge_owns_its_terminal_span() {
     validate(&fragment, &source, &rows).unwrap();
     let position = rows
         .iter()
-        .position(|row| row.site == SemanticCodeSite::Edge(psi_return_edge))
+        .position(|row| row.site == PsiProvenance::Edge(psi_return_edge))
         .unwrap();
     assert_eq!(rows[position].code_offset, start);
     assert_eq!(rows[position].byte_count, byte_count);
@@ -187,7 +187,7 @@ fn an_empty_instruction_can_name_another_operation_inside_a_byte_range() {
     let anchor = rows
         .iter()
         .position(|row| {
-            row.site == SemanticCodeSite::Operation(OperationId::new(2).unwrap())
+            row.site == PsiProvenance::Operation(OperationId::new(2).unwrap())
                 && row.byte_count == 0
         })
         .unwrap();
@@ -230,7 +230,7 @@ fn branch_edges_share_an_ordinal_and_keep_their_own_byte_ranges() {
     let (mut fragment, mut source) = fixture();
     let taken = EdgeId::new(3).unwrap();
     let fallthrough = EdgeId::new(4).unwrap();
-    source.sites.push((SemanticCodeSite::Edge(fallthrough), 2));
+    source.sites.push((PsiProvenance::Edge(fallthrough), 2));
     let successor = |edge, block| {
         std::sync::Arc::new(FunctionFragmentSuccessorProvenance {
             role: SelectedSuccessorRole::Semantic,
@@ -275,7 +275,7 @@ fn branch_edges_share_an_ordinal_and_keep_their_own_byte_ranges() {
         assert_eq!(
             *row,
             SemanticCodeAttribution {
-                site: SemanticCodeSite::Edge(edge),
+                site: PsiProvenance::Edge(edge),
                 operation_ordinal: 2,
                 code_offset: offset,
                 byte_count: count,
@@ -310,8 +310,8 @@ fn branch_edges_share_an_ordinal_and_keep_their_own_byte_ranges() {
     assert_eq!(
         edges,
         [
-            (SemanticCodeSite::Edge(taken), 7, 3),
-            (SemanticCodeSite::Edge(fallthrough), 8, 0)
+            (PsiProvenance::Edge(taken), 7, 3),
+            (PsiProvenance::Edge(fallthrough), 8, 0)
         ]
     );
     validate(&fragment, &source, &rows).unwrap();
@@ -323,7 +323,7 @@ fn bridge_continuation_does_not_attribute_the_semantic_edge_twice() {
     let edge = EdgeId::new(4).unwrap();
     source
         .sites
-        .push((SemanticCodeSite::Edge(edge), source.operation_count));
+        .push((PsiProvenance::Edge(edge), source.operation_count));
     source.operation_count += 1;
     let successor = machine_code::FunctionFragmentSuccessorProvenance {
         role: SelectedSuccessorRole::Semantic,
@@ -357,19 +357,19 @@ fn bridge_continuation_does_not_attribute_the_semantic_edge_twice() {
     validate(&fragment, &source, &rows).unwrap();
     let row = rows
         .iter()
-        .find(|row| row.site == SemanticCodeSite::Edge(edge))
+        .find(|row| row.site == PsiProvenance::Edge(edge))
         .unwrap();
     assert_eq!((row.code_offset, row.byte_count), (8, 1));
     let mut forged = rows.clone();
     let row = forged
         .iter_mut()
-        .find(|row| row.site == SemanticCodeSite::Edge(edge))
+        .find(|row| row.site == PsiProvenance::Edge(edge))
         .unwrap();
     row.byte_count = 2;
     assert!(validate(&fragment, &source, &forged).is_err());
     let row = forged
         .iter_mut()
-        .find(|row| row.site == SemanticCodeSite::Edge(edge))
+        .find(|row| row.site == PsiProvenance::Edge(edge))
         .unwrap();
     row.code_offset = 9;
     row.byte_count = 1;
@@ -393,19 +393,19 @@ fn disjoint_same_site_spans_are_not_widened_over_another_operation() {
     assert_eq!((rows[1].code_offset, rows[1].byte_count), (5, 2));
     let forged = vec![
         SemanticCodeAttribution {
-            site: SemanticCodeSite::Operation(OperationId::new(1).unwrap()),
+            site: PsiProvenance::Operation(OperationId::new(1).unwrap()),
             operation_ordinal: 0,
             code_offset: 0,
             byte_count: 7,
         },
         SemanticCodeAttribution {
-            site: SemanticCodeSite::Operation(OperationId::new(2).unwrap()),
+            site: PsiProvenance::Operation(OperationId::new(2).unwrap()),
             operation_ordinal: 1,
             code_offset: 2,
             byte_count: 3,
         },
         SemanticCodeAttribution {
-            site: SemanticCodeSite::Edge(EdgeId::new(3).unwrap()),
+            site: PsiProvenance::Edge(EdgeId::new(3).unwrap()),
             operation_ordinal: 2,
             code_offset: 7,
             byte_count: 1,
@@ -557,7 +557,7 @@ fn duplicate_provenance_entries_on_adjacent_instruction_coalesce_cleanly() {
     let edge_rows = produce(&edge_fragment, &edge_source).unwrap();
     let coalesced_edge = edge_rows
         .iter()
-        .find(|row| row.site == SemanticCodeSite::Edge(edge) && row.code_offset == 0)
+        .find(|row| row.site == PsiProvenance::Edge(edge) && row.code_offset == 0)
         .unwrap();
     assert_eq!(coalesced_edge.byte_count, 5);
     validate(&edge_fragment, &edge_source, &edge_rows).unwrap();

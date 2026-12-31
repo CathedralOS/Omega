@@ -35,7 +35,6 @@ pub type Aarch64ScalarCallFixup =
     ScalarCallFixup<Aarch64ScalarCallFixupKind, Aarch64ScalarCallFixupState>;
 pub type ValidatedAarch64SelectedScalarCallTemplate =
     ScalarCallTemplate<TEMPLATE_LEN, Aarch64ScalarCallFixup>;
-pub type Aarch64ScalarCallTemplateError = normalized_foreign_call_plan::Error;
 
 pub fn encode_aarch64_selected_scalar_call_template(
     target: NativeTarget,
@@ -44,10 +43,10 @@ pub fn encode_aarch64_selected_scalar_call_template(
     alternative: MachineAlternativeKey,
     operand_views: &[RegisterViewId],
     effects: &MachineEncodedEffects,
-) -> Result<ValidatedAarch64SelectedScalarCallTemplate, Aarch64ScalarCallTemplateError> {
+) -> Result<ValidatedAarch64SelectedScalarCallTemplate, normalized_foreign_call_plan::Error> {
     let callee = kind
         .machine_callee()
-        .ok_or(Aarch64ScalarCallTemplateError::InstructionKindMismatch)?;
+        .ok_or(normalized_foreign_call_plan::Error::InstructionKindMismatch)?;
     let is_tail = matches!(kind, Kind::TailCall { .. });
     let template_bytes = if is_tail {
         0x1400_0000_u32.to_le_bytes()
@@ -76,24 +75,24 @@ pub fn validate_aarch64_selected_scalar_call_template(
     effects: &MachineEncodedEffects,
     bytes: &[u8],
     fixup: Aarch64ScalarCallFixup,
-) -> Result<ValidatedAarch64SelectedScalarCallTemplate, Aarch64ScalarCallTemplateError> {
+) -> Result<ValidatedAarch64SelectedScalarCallTemplate, normalized_foreign_call_plan::Error> {
     let abi = aarch64_selected_abi(target)
-        .map_err(|_| Aarch64ScalarCallTemplateError::UnsupportedTarget)?;
+        .map_err(|_| normalized_foreign_call_plan::Error::UnsupportedTarget)?;
     if physical.identity() != crate::canonical_aarch64_physical_register_model_identity() {
-        return Err(Aarch64ScalarCallTemplateError::NonCanonicalPhysicalModel);
+        return Err(normalized_foreign_call_plan::Error::NonCanonicalPhysicalModel);
     }
     let callee = kind
         .machine_callee()
-        .ok_or(Aarch64ScalarCallTemplateError::InstructionKindMismatch)?;
+        .ok_or(normalized_foreign_call_plan::Error::InstructionKindMismatch)?;
     if alternative != kind.call_alternative_key() {
-        return Err(Aarch64ScalarCallTemplateError::AlternativeMismatch);
+        return Err(normalized_foreign_call_plan::Error::AlternativeMismatch);
     }
     let (abi_views, abi_effects) = selected_instructions::calls::private_inputs::ordinary_operands(
         physical,
         operand_views,
         effects,
     )
-    .ok_or(Aarch64ScalarCallTemplateError::OperandViewMismatch)?;
+    .ok_or(normalized_foreign_call_plan::Error::OperandViewMismatch)?;
     let is_tail = matches!(kind, Kind::TailCall { .. });
     let expected = if is_tail {
         expected_tail_call_mechanics(abi, physical, &abi_views)?
@@ -103,21 +102,21 @@ pub fn validate_aarch64_selected_scalar_call_template(
         expected_call_mechanics(abi, physical, kind, &abi_views)?
     };
     if *abi_effects != expected {
-        return Err(Aarch64ScalarCallTemplateError::EffectMismatch);
+        return Err(normalized_foreign_call_plan::Error::EffectMismatch);
     }
     let template_bytes: [u8; TEMPLATE_LEN] = bytes
         .try_into()
-        .map_err(|_| Aarch64ScalarCallTemplateError::MalformedTemplate)?;
+        .map_err(|_| normalized_foreign_call_plan::Error::MalformedTemplate)?;
     let expected_word = if is_tail {
         0x1400_0000_u32
     } else {
         enc::BL_ZERO
     };
     if u32::from_le_bytes(template_bytes) != expected_word {
-        return Err(Aarch64ScalarCallTemplateError::MalformedTemplate);
+        return Err(normalized_foreign_call_plan::Error::MalformedTemplate);
     }
     if fixup != build_fixup(callee, is_tail) {
-        return Err(Aarch64ScalarCallTemplateError::FixupMismatch);
+        return Err(normalized_foreign_call_plan::Error::FixupMismatch);
     }
     Ok(ValidatedAarch64SelectedScalarCallTemplate::new(
         kind,
@@ -222,16 +221,16 @@ fn expected_tail_call_mechanics(
     abi: Aarch64SelectedAbi,
     physical: &ValidatedPhysicalRegisterModel,
     views: &[RegisterViewId],
-) -> Result<MachineEncodedEffects, Aarch64ScalarCallTemplateError> {
+) -> Result<MachineEncodedEffects, normalized_foreign_call_plan::Error> {
     let keys = &call_key_sets(abi == Aarch64SelectedAbi::Darwin).unit;
     let catalog = aarch64_register_constraint_catalog_for(physical);
     let base = catalog
         .constraints
         .iter()
         .find(|row| row_matches_views(row, views) && keys.binary_search(&row.key).is_ok())
-        .ok_or(Aarch64ScalarCallTemplateError::OperandViewMismatch)?;
+        .ok_or(normalized_foreign_call_plan::Error::OperandViewMismatch)?;
     let stripped = selected_instructions::calls::tail_call::instantiate_constraint(base, physical)
-        .ok_or(Aarch64ScalarCallTemplateError::EffectMismatch)?;
+        .ok_or(normalized_foreign_call_plan::Error::EffectMismatch)?;
     let mut expected = effects_from_row(&stripped);
     expected.control = MachineEncodedControlEffect::DirectRelativeTailCallV1;
     Ok(expected)
@@ -257,7 +256,7 @@ fn expected_no_normal_mechanics(
     physical: &ValidatedPhysicalRegisterModel,
     views: &[RegisterViewId],
     effects: &MachineEncodedEffects,
-) -> Result<MachineEncodedEffects, Aarch64ScalarCallTemplateError> {
+) -> Result<MachineEncodedEffects, normalized_foreign_call_plan::Error> {
     let keys = &call_key_sets(abi == Aarch64SelectedAbi::Darwin).no_normal;
     let catalog = aarch64_register_constraint_catalog_for(physical);
     for row in &catalog.constraints {
@@ -268,7 +267,7 @@ fn expected_no_normal_mechanics(
             }
         }
     }
-    Err(Aarch64ScalarCallTemplateError::EffectMismatch)
+    Err(normalized_foreign_call_plan::Error::EffectMismatch)
 }
 
 fn expected_call_mechanics(
@@ -276,7 +275,7 @@ fn expected_call_mechanics(
     physical: &ValidatedPhysicalRegisterModel,
     kind: Kind,
     views: &[RegisterViewId],
-) -> Result<MachineEncodedEffects, Aarch64ScalarCallTemplateError> {
+) -> Result<MachineEncodedEffects, normalized_foreign_call_plan::Error> {
     let darwin = abi == Aarch64SelectedAbi::Darwin;
     let is_unit = matches!(kind, Kind::CallUnit { .. });
     let is_aggregate = matches!(kind, Kind::CallAggregate { .. });
@@ -302,13 +301,13 @@ fn expected_call_mechanics(
             .constraints
             .iter()
             .find(|row| row_matches_views(row, views) && keys.binary_search(&row.key).is_ok())
-            .ok_or(Aarch64ScalarCallTemplateError::OperandViewMismatch)?;
+            .ok_or(normalized_foreign_call_plan::Error::OperandViewMismatch)?;
         return Ok(effects_from_row(row));
     }
     let arity = views
         .len()
         .checked_sub(1)
-        .ok_or(Aarch64ScalarCallTemplateError::OperandViewMismatch)?;
+        .ok_or(normalized_foreign_call_plan::Error::OperandViewMismatch)?;
     let keys = if darwin {
         crate::aarch64_darwin_register_call_keys()
     } else {
@@ -316,14 +315,14 @@ fn expected_call_mechanics(
     };
     let key = *keys
         .get(arity)
-        .ok_or(Aarch64ScalarCallTemplateError::OperandViewMismatch)?;
+        .ok_or(normalized_foreign_call_plan::Error::OperandViewMismatch)?;
     let row = catalog
         .constraints
         .iter()
         .find(|row| row.key == key)
         .expect("canonical scalar-call constraint");
     if !row_matches_views(row, views) {
-        return Err(Aarch64ScalarCallTemplateError::OperandViewMismatch);
+        return Err(normalized_foreign_call_plan::Error::OperandViewMismatch);
     }
     Ok(effects_from_row(row))
 }
@@ -335,9 +334,9 @@ pub fn encode_aarch64_selected_dynamic_call_template(
     alternative: MachineAlternativeKey,
     operand_views: &[RegisterViewId],
     effects: &MachineEncodedEffects,
-) -> Result<(Vec<u8>, MachineEncodedEffects), Aarch64ScalarCallTemplateError> {
+) -> Result<(Vec<u8>, MachineEncodedEffects), normalized_foreign_call_plan::Error> {
     let abi = aarch64_selected_abi(target)
-        .map_err(|_| Aarch64ScalarCallTemplateError::UnsupportedTarget)?;
+        .map_err(|_| normalized_foreign_call_plan::Error::UnsupportedTarget)?;
     let (offset, ordinary_operand_views, abi_effects, selector_operand_index) = admit_dynamic_call(
         physical,
         crate::canonical_aarch64_physical_register_model_identity(),
@@ -352,7 +351,7 @@ pub fn encode_aarch64_selected_dynamic_call_template(
         .view_named("x9")
         .is_some_and(|view| ordinary_operand_views.contains(&view.id))
     {
-        return Err(Aarch64ScalarCallTemplateError::OperandViewMismatch);
+        return Err(normalized_foreign_call_plan::Error::OperandViewMismatch);
     }
     let baseline = expected_call_mechanics(abi, physical, kind, &ordinary_operand_views)?;
     verify_dynamic_call_effects(physical, &baseline, selector_operand_index, &abi_effects)?;

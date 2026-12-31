@@ -15,7 +15,7 @@ enum CallingStorageScope<'account> {
     Policy {
         entry: MachineId,
         account: &'account build_model::accounting::EvaluationInvocationAccount,
-        admission: &'account super::TerminalCallingPolicyAdmission,
+        admission: &'account build_model::admission::AdmittedCompilerEvaluation,
     },
     Description,
 }
@@ -78,7 +78,7 @@ impl CallingProgram {
         target: target::TargetProfile,
         declaration: semantic_vocabulary::CallingSignatureId,
         providers: &[build_providers::plans::ProviderPlan],
-        admission: super::TerminalCallingPolicyAdmission,
+        admission: build_model::admission::AdmittedCompilerEvaluation,
     ) -> Result<BoundaryCallingApplication, String> {
         let owner = self
             .artifact
@@ -162,7 +162,7 @@ impl CallingProgram {
         first: semantic_vocabulary::CallingSignatureId,
         second: semantic_vocabulary::CallingSignatureId,
         providers: &[build_providers::plans::ProviderPlan],
-        admission: super::TerminalCallingPolicyAdmission,
+        admission: build_model::admission::AdmittedCompilerEvaluation,
     ) -> Result<(BoundaryCallingApplication, BoundaryCallingApplication), String> {
         let owner = self
             .artifact
@@ -272,7 +272,7 @@ impl CallingProgram {
         requests: &[(
             terminal_psi::TerminalIdentityIndex,
             &[semantic_vocabulary::CallingSignatureId],
-            &super::TerminalCallingPolicyAdmission,
+            &build_model::admission::AdmittedCompilerEvaluation,
         )],
         providers: &[build_providers::plans::ProviderPlan],
     ) -> Result<Vec<Vec<BoundaryCallingApplication>>, (usize, String)> {
