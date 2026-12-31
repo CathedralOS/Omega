@@ -3132,17 +3132,47 @@ machine trail_record_relation(
     };
 }
 
+data UnwrappedGuardComparison [copy] {
+    term_id: u32;
+    truth: bool8;
+}
+
+machine unwrap_guard_boolean_not(
+    arena: @|sa|::SymbolicPropArena,
+    term_id: u32,
+    truth: bool8,
+    remaining_depth: u32
+) -> UnwrappedGuardComparison
+    terminates by remaining_depth
+    reaches none
+{
+    let looked: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, term_id);
+    let outcome: UnwrappedGuardComparison = match remaining_depth == 0u32 || !looked.found || looked.node.kind != |st|::SCALAR_KIND_BOOLEAN_NOT {
+        true -> UnwrappedGuardComparison { term_id: term_id, truth: truth },
+        false -> {
+            let inner: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, looked.node.a);
+            match !inner.found || inner.node.kind == |st|::SCALAR_KIND_VALUE {
+                true -> UnwrappedGuardComparison { term_id: term_id, truth: truth },
+                false -> unwrap_guard_boolean_not(arena, looked.node.a, !truth, remaining_depth - 1u32)
+            }
+        }
+    };
+    outcome
+}
+
 machine fire_guard_comparison(
     state: @mutable DominatorTrailState,
     arena: @|sa|::SymbolicPropArena,
     cmp_term_id: u32,
-    truth: bool8,
+    raw_truth: bool8,
     obs_source: u32,
     def_source: u32
 )
     reaches |virtual_memory|::OsPageMemory
 {
-    let looked: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, cmp_term_id);
+    let unwrapped: UnwrappedGuardComparison = unwrap_guard_boolean_not(arena, cmp_term_id, raw_truth, 8u32);
+    let truth: bool8 = unwrapped.truth;
+    let looked: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, unwrapped.term_id);
     match !looked.found {
         true -> {},
         false -> {

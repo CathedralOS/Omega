@@ -1688,3 +1688,104 @@ public machine test_w3a_p3_recursive_query_cast_case_and_disj_elim_twins()
         }
     };
 }
+
+// Positive + fail-closed negative twins for `fire_guard_comparison` unwrapping
+// nested `SCALAR_KIND_BOOLEAN_NOT(INTEGER_EQUAL(x, y))` (emitted by `OP_NE`).
+public machine test_trail_boolean_not_nested_comparison_guard_twins()
+    satisfies ProveTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |sa|::symbolic_arena_create() {
+        |sa|::SymbolicPropArenaCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |sa|::SymbolicPropArenaCreateOutcome::Ok { arena as arena_init } -> {
+            mutable arena: |sa|::SymbolicPropArena = move arena_init;
+            match |trail|::trail_create() {
+                |trail|::DominatorTrailCreateOutcome::Failed -> {
+                    |sa|::symbolic_arena_release(move arena);
+                    crash Trap;
+                },
+                |trail|::DominatorTrailCreateOutcome::Ok { state as state_init } -> {
+                    mutable state: |trail|::DominatorTrailState = move state_init;
+                    let u64_ty: u32 = |sa|::symbolic_arena_intern_int_type(
+                        @mutable arena,
+                        |sa|::IntTypeRow {
+                            carrier: |lp_val|::INT_CARRIER_FIXED,
+                            sign: |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED,
+                            bits: 64u16
+                        }
+                    );
+                    let u64_sc: u32 = intern_u64_scalar(@mutable arena);
+                    let bool_sc: u32 = |sa|::symbolic_arena_intern_scalar_type(
+                        @mutable arena,
+                        |sa|::ScalarTypeRow {
+                            kind: |lp_val|::SCALAR_TYPE_BOOLEAN,
+                            int_carrier: |lp_val|::INT_CARRIER_FIXED,
+                            int_sign: |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED,
+                            float_format: 0u8,
+                            int_bits: 0u16,
+                            callable_contract_id: 0u64
+                        }
+                    );
+                    let t_k: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 1u32, u64_sc);
+                    let t_y: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 2u32, u64_sc);
+                    let t_ne_zero: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 3u32, bool_sc);
+                    let t_ne_y: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 4u32, bool_sc);
+                    let t_zero: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable arena, u64_ty, 0u64, false);
+                    let t_true: u32 = |sa|::symbolic_arena_intern_scalar_bool(@mutable arena, true);
+                    let t_false: u32 = |sa|::symbolic_arena_intern_scalar_bool(@mutable arena, false);
+
+                    let t_k_eq_zero: u32 = |sa|::symbolic_arena_intern_scalar_binary(@mutable arena, |st|::SCALAR_KIND_INTEGER_EQUAL, t_k, t_zero, u64_ty);
+                    let t_not_k_eq_zero: u32 = |sa|::symbolic_arena_intern_scalar_unary(@mutable arena, |st|::SCALAR_KIND_BOOLEAN_NOT, t_k_eq_zero, 0u32, 0u32);
+                    let t_k_eq_y: u32 = |sa|::symbolic_arena_intern_scalar_binary(@mutable arena, |st|::SCALAR_KIND_INTEGER_EQUAL, t_k, t_y, u64_ty);
+                    let t_not_k_eq_y: u32 = |sa|::symbolic_arena_intern_scalar_unary(@mutable arena, |st|::SCALAR_KIND_BOOLEAN_NOT, t_k_eq_y, 0u32, 0u32);
+
+                    let p_ne_zero_def: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_EQUAL, t_ne_zero, t_not_k_eq_zero);
+                    let p_ne_zero_true: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_EQUAL, t_ne_zero, t_true);
+                    let p_ne_zero_false: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_EQUAL, t_ne_zero, t_false);
+                    let p_ne_y_def: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_EQUAL, t_ne_y, t_not_k_eq_y);
+                    let p_ne_y_false: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_EQUAL, t_ne_y, t_false);
+
+                    let g_zero_lt_k: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_THAN, t_zero, t_k);
+                    let g_k_eq_zero: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_EQUAL, t_k, t_zero);
+                    let g_k_eq_y: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_EQUAL, t_k, t_y);
+
+                    // Positive twin 1: `ne_zero == !(k == 0)` + `ne_zero == true` proves `0 < k` for unsigned `k`.
+                    require_true(|trail|::trail_begin(@mutable state, 64u64, 1024u64, 1024u64));
+                    |trail|::trail_assume_row(@mutable state, @arena, 1u32, p_ne_zero_def, true);
+                    |trail|::trail_assume_row(@mutable state, @arena, 2u32, p_ne_zero_true, false);
+                    |trail|::trail_relax(@mutable state);
+                    require_true(|trail|::trail_query(@mutable state, @arena, g_zero_lt_k).proved);
+                    require_true(!|trail|::trail_query(@mutable state, @arena, g_k_eq_zero).proved);
+
+                    // Positive twin 2: `ne_y == !(k == y)` + `ne_y == false` proves `k == y`.
+                    require_true(|trail|::trail_begin(@mutable state, 64u64, 1024u64, 1024u64));
+                    |trail|::trail_assume_row(@mutable state, @arena, 10u32, p_ne_y_def, true);
+                    |trail|::trail_assume_row(@mutable state, @arena, 11u32, p_ne_y_false, false);
+                    |trail|::trail_relax(@mutable state);
+                    require_true(|trail|::trail_query(@mutable state, @arena, g_k_eq_y).proved);
+
+                    // Fail-closed negative twin 1: `ne_zero == false` proves `k == 0`, MUST NOT prove `0 < k`.
+                    require_true(|trail|::trail_begin(@mutable state, 64u64, 1024u64, 1024u64));
+                    |trail|::trail_assume_row(@mutable state, @arena, 20u32, p_ne_zero_def, true);
+                    |trail|::trail_assume_row(@mutable state, @arena, 21u32, p_ne_zero_false, false);
+                    |trail|::trail_relax(@mutable state);
+                    require_true(|trail|::trail_query(@mutable state, @arena, g_k_eq_zero).proved);
+                    require_true(!|trail|::trail_query(@mutable state, @arena, g_zero_lt_k).proved);
+
+                    // Fail-closed negative twin 2: unguarded `ne_zero == !(k == 0)` proves neither `0 < k` nor `k == 0`.
+                    require_true(|trail|::trail_begin(@mutable state, 64u64, 1024u64, 1024u64));
+                    |trail|::trail_assume_row(@mutable state, @arena, 30u32, p_ne_zero_def, true);
+                    |trail|::trail_relax(@mutable state);
+                    require_true(!|trail|::trail_query(@mutable state, @arena, g_zero_lt_k).proved);
+                    require_true(!|trail|::trail_query(@mutable state, @arena, g_k_eq_zero).proved);
+
+                    |trail|::trail_release(move state);
+                    |sa|::symbolic_arena_release(move arena);
+                }
+            }
+        }
+    };
+}
