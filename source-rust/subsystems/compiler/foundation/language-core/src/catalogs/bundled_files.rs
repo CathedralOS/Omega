@@ -266,6 +266,65 @@ impl BuildCompanionFile {
     }
 }
 
+/// Installed compiler library files supplied offline under `{omega}/compiler/`.
+/// Source admission recognizes each file once by its toolchain origin, package
+/// absence, `compiler` directory, package-relative path, and complete bytes so
+/// a project-local `compiler/chi.omg` cannot spoof `{omega}/compiler/chi.omg`.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash, record_storage::Record)]
+pub enum CompilerLibraryFile {
+    /// `{omega}/compiler/chi.omg` — pure offline Chi builder and wire framing.
+    Chi,
+    /// `{omega}/compiler/psi.omg` — portable Psi artifact inspection and exchange.
+    Psi,
+    /// `{omega}/compiler/compiler.omg` — explicit toolchain compiler invocation interface.
+    Compiler,
+}
+
+impl CompilerLibraryFile {
+    pub const ALL: [Self; 3] = [Self::Chi, Self::Psi, Self::Compiler];
+
+    /// The library package directory that supplies this file.
+    pub const fn package_directory(self) -> &'static str {
+        match self {
+            Self::Chi | Self::Psi | Self::Compiler => "compiler",
+        }
+    }
+
+    /// Path relative to the supplying `compiler/` root.
+    pub const fn package_relative_path(self) -> &'static str {
+        match self {
+            Self::Chi => "chi.omg",
+            Self::Psi => "psi.omg",
+            Self::Compiler => "compiler.omg",
+        }
+    }
+
+    /// Match a package directory name and package-relative path.
+    pub fn from_package_path(directory: &std::ffi::OsStr, path: &std::path::Path) -> Option<Self> {
+        if let (Some(dir), Some(rel)) = (directory.to_str(), path.to_str()) {
+            match (dir, rel) {
+                ("compiler", "chi.omg") => return Some(Self::Chi),
+                ("compiler", "psi.omg") => return Some(Self::Psi),
+                ("compiler", "compiler.omg") => return Some(Self::Compiler),
+                _ => {
+                    if !rel.contains('\\')
+                        && !rel.contains("//")
+                        && !rel.starts_with("./")
+                        && !rel.contains("/.")
+                        && !rel.ends_with('/')
+                    {
+                        return None;
+                    }
+                }
+            }
+        }
+        Self::ALL.into_iter().find(|file| {
+            directory == file.package_directory()
+                && path == std::path::Path::new(file.package_relative_path())
+        })
+    }
+}
+
 /// Expected source revisions for the core owners retained in saved programs.
 pub mod core_revision {
     include!(concat!(env!("OUT_DIR"), "/core_revisions.rs"));

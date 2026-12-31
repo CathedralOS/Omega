@@ -33,19 +33,29 @@ pub(crate) fn product_file_sources<'graph>(
         return Ok(Vec::new());
     };
     let SourceImportTarget { root, path, .. } = &import.target;
-    let capture = |root: &std::path::Path, logical: &str| {
-        captured_file(root, std::path::Path::new(logical), &storage.filesystem)?
+    let import_span = import.span;
+    let capture = |filesystem: &build_consent::source_acquisition::capture::SourceFileSystem,
+                   root: &std::path::Path,
+                   logical: &str| {
+        captured_file(root, std::path::Path::new(logical), filesystem)?
             .map(|file| vec![file])
             .ok_or_else(|| {
                 vec![
                     Diagnostic::error(format!("no allowed source file `{logical}`"))
                         .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid)
-                        .with_source_span(SourceSpan::new(author, import.span)),
+                        .with_source_span(SourceSpan::new(author, import_span)),
                 ]
             })
     };
     if root.as_deref() == Some("omega") {
+        if let Some(relative) = path.strip_prefix("compiler/") {
+            let relative = relative.to_owned();
+            let compiler_root = super::super::bundled_compiler_root()?;
+            storage.admit_shared_compiler_library(&compiler_root)?;
+            return capture(&storage.filesystem, &compiler_root, &relative);
+        }
         return capture(
+            &storage.filesystem,
             &super::super::bundled_core_root()?,
             core_relative_path(path).map_err(|reason| {
                 vec![
@@ -97,7 +107,7 @@ pub(crate) fn product_file_sources<'graph>(
     }
     if root.is_none() {
         // Unrooted local file when no reconciled graph owns the requester's package.
-        capture(&requester.package_root, path)
+        capture(&storage.filesystem, &requester.package_root, path)
     } else {
         Ok(Vec::new())
     }

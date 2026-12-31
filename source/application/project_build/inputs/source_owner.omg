@@ -67,6 +67,138 @@ machine core_entries(
     outcome
 }
 
+// Collect verified `compiler/` entries from the installed `OMEGA_LIBRARY_ROOT`
+// snapshot so direct products importing `{omega}/compiler/*.omg` authenticate
+// against the same verified toolchain capture as `core/`.
+machine compiler_entries(
+    bytes: @[u8],
+    rows: @[|member|::Entry],
+    tree_rows: @mutable |selected|::Selection,
+    index: u64
+) -> bool8
+    requires index <= rows.length
+    terminates by rows.length - index
+{
+    let outcome: bool8 = match {
+        index == rows.length -> true,
+        _ -> {
+            let row: |member|::Entry = rows[index];
+            let base: u64 = row.start;
+            let end: u64 = row.end;
+            let slot: u64 = tree_rows.count;
+            match {
+                base >= end || end > bytes.length || row.body > row.limit || row.limit > bytes.length -> false,
+                end - base <= 9 || |tree|::cmp_bytes(@bytes[base..base + 9], "compiler/") != 0 -> compiler_entries(bytes, rows, tree_rows, index + 1),
+                slot >= tree_rows.rows.length -> false,
+                _ -> {
+                    tree_rows.rows[slot] = |tree|::TreeEntryRef {
+                        path_start: base + 9,
+                        path_len: end - base - 9,
+                        kind: match row.directory {
+                            true -> |tree|::ENTRY_DIRECTORY,
+                            false -> |tree|::ENTRY_FILE
+                        },
+                        executable: row.executable,
+                        payload_start: row.body,
+                        payload_len: row.limit - row.body
+                    };
+                    tree_rows.count = slot + 1;
+                    compiler_entries(bytes, rows, tree_rows, index + 1)
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine admit_compiler_revisions(
+    library_bytes: @[u8],
+    compiler_rows: @[|tree|::TreeEntryRef],
+    files: @[|custody|::SourceFile],
+    inputs_pool: @[u8],
+    file_limit: u64,
+    index: u64,
+    revision_rows: @mutable [[u8; 32]],
+    revision_count: @mutable u64,
+    encoder: @mutable |digest_encoder|::DomainDigestEncoder
+) -> bool8
+    requires index <= file_limit
+    terminates by file_limit - index
+{
+    let outcome: bool8 = match {
+        index == file_limit -> true,
+        index >= files.length -> false,
+        _ -> {
+            let file: |custody|::SourceFile = files[index];
+            let path_start: u64 = file.path.start;
+            let path_len: u64 = file.path.len;
+            let source_start: u64 = file.source.start;
+            let source_len: u64 = file.source.len;
+            match {
+                path_start > inputs_pool.length || path_len > inputs_pool.length - path_start -> false,
+                source_start > inputs_pool.length || source_len > inputs_pool.length - source_start -> false,
+                !(file.origin == |custody|::SOURCE_ORIGIN_TOOLCHAIN || file.origin == |custody|::SOURCE_ORIGIN_TOOLCHAIN_LIBRARY) ->
+                    admit_compiler_revisions(library_bytes, compiler_rows, files, inputs_pool, file_limit, index + 1, revision_rows, revision_count, encoder),
+                path_len <= 9 || |tree|::cmp_bytes(@inputs_pool[path_start..path_start + 9], "compiler/") != 0 ->
+                    admit_compiler_revisions(library_bytes, compiler_rows, files, inputs_pool, file_limit, index + 1, revision_rows, revision_count, encoder),
+                file.has_package_identity -> false,
+                _ -> {
+                    let relative_path: @[u8] = @inputs_pool[path_start + 9..path_start + path_len];
+                    let slot: |tree|::LookupResult = |tree|::lookup_entry(compiler_rows, library_bytes, relative_path);
+                    match {
+                        !slot.found || slot.index >= compiler_rows.length -> false,
+                        _ -> {
+                            let entry: |tree|::TreeEntryRef = compiler_rows[slot.index];
+                            let verified_bytes: bool8 = entry.kind == |tree|::ENTRY_FILE && entry.payload_start <= library_bytes.length && entry.payload_len <= library_bytes.length - entry.payload_start
+                                && entry.payload_len == source_len && |tree|::cmp_bytes(
+                                @library_bytes[entry.payload_start..entry.payload_start + entry.payload_len],
+                                @inputs_pool[source_start..source_start + source_len]
+                            ) == 0;
+                            match verified_bytes {
+                                false -> false,
+                                true -> {
+                                    mutable encoded: [u8; 128];
+                                    mutable starts: [u64; 1];
+                                    mutable lengths: [u64; 1];
+                                    let revision: |custody|::DigestResult = |custody|::toolchain_source_identity_digest(
+                                        encoder,
+                                        file,
+                                        inputs_pool,
+                                        @mutable encoded[..],
+                                        @mutable starts[..],
+                                        @mutable lengths[..]
+                                    );
+                                    let retained: bool8 = revision.status == |custody|::CUSTODY_OK && |owner|::retain_revision_in_slice(
+                                        revision_rows,
+                                        revision_count,
+                                        revision.digest
+                                    );
+                                    match retained {
+                                        false -> false,
+                                        true ->
+                                            admit_compiler_revisions(
+                                                library_bytes,
+                                                compiler_rows,
+                                                files,
+                                                inputs_pool,
+                                                file_limit,
+                                                index + 1,
+                                                revision_rows,
+                                                revision_count,
+                                                encoder
+                                            )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
 // defaults/build.omg is admitted again under the virtual default Build
 // path. Its revision uses the same canonical entry as any toolchain file.
 machine default_build(
@@ -171,6 +303,8 @@ machine begin(
     library: @mutable |bundled|::Workspace,
     library_buffers: @mutable |bundled|::WorkspaceBuffers,
     library_bytes: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+    inputs: |sources|::ProductView,
+    inputs_pool: @[u8],
     workspace: @mutable Workspace,
     revision_rows: @mutable [[u8; 32]],
     revision_count: @mutable u64
@@ -202,7 +336,7 @@ machine begin(
                         @|dynamic_buffer|::as_slice::<u8>(@$library_bytes)[..used],
                         rows
                     );
-                    let saved: bool8 = run_default_build_with_scratch(
+                    let saved_core: bool8 = run_default_build_with_scratch(
                         @|dynamic_buffer|::as_slice::<u8>(@$library_bytes)[..used],
                         rows,
                         core,
@@ -211,7 +345,41 @@ machine begin(
                         @mutable workspace.encoder
                     );
                     workspace.snapshot.count = 0;
-                    saved
+                    let saved_compiler: bool8 = match saved_core {
+                        false -> false,
+                        true -> {
+                            match !compiler_entries(
+                                    @|dynamic_buffer|::as_slice::<u8>(@$library_bytes)[..used],
+                                    @records_view[..count],
+                                    @mutable workspace.snapshot,
+                                    0
+                                ) || workspace.snapshot.count > workspace.snapshot.rows.length {
+                                true -> false,
+                                false -> {
+                                    let compiler_rows: @[|tree|::TreeEntryRef] = @workspace.snapshot.rows[..workspace.snapshot.count];
+                                    let file_limit: u64 = inputs.workspace.prepared.file_count;
+                                    let start_index: u64 = inputs.workspace.retained;
+                                    match start_index <= file_limit {
+                                        false -> false,
+                                        true ->
+                                            admit_compiler_revisions(
+                                                @|dynamic_buffer|::as_slice::<u8>(@$library_bytes)[..used],
+                                                compiler_rows,
+                                                inputs.files,
+                                                inputs_pool,
+                                                file_limit,
+                                                start_index,
+                                                revision_rows,
+                                                revision_count,
+                                                @mutable workspace.encoder
+                                            )
+                                    }
+                                }
+                            }
+                        }
+                    };
+                    workspace.snapshot.count = 0;
+                    saved_compiler
                 }
             }
         },
@@ -381,7 +549,7 @@ machine direct_with_revisions(
                 |bundled|::WorkspaceBuffersOutcome::Ok { buffers as owned_bufs } -> {
                     mutable library_buffers: |bundled|::WorkspaceBuffers = move owned_bufs;
                     let captured: Capture = match {
-                        !blocks? begin(library, @mutable library_buffers, library_bytes, workspace, @mutable revision_rows[..], @mutable revision_count) ->
+                        !blocks? begin(library, @mutable library_buffers, library_bytes, inputs, @inputs_pool[..used], workspace, @mutable revision_rows[..], @mutable revision_count) ->
                             Capture::Refused,
                         !add_members(inputs.files, inputs.executable, @mutable workspace.snapshot, @inputs_pool[..used], inputs.workspace.retained, 0, executable) ->
                             Capture::Refused,

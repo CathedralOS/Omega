@@ -19,7 +19,7 @@
 // pinned against `language_core::bundled_files::core_revision` in
 // `tests/revisions.rs`.
 
-use language_core::bundled_files::{BuildCompanionFile, BundledFile};
+use language_core::bundled_files::{BuildCompanionFile, BundledFile, CompilerLibraryFile};
 
 pub mod core_vocabulary;
 pub mod sealed_intrinsics;
@@ -127,6 +127,24 @@ pub const fn build_companion_bytes(file: BuildCompanionFile) -> &'static [u8] {
         BuildCompanionFile::SystemFilesystem => include_bytes!(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../../../../../../../source/library/system/filesystem/filesystem.omg"
+        )),
+    }
+}
+
+/// Exact installed bytes of a toolchain compiler library file (`{omega}/compiler/`).
+pub const fn compiler_library_bytes(file: CompilerLibraryFile) -> &'static [u8] {
+    match file {
+        CompilerLibraryFile::Chi => include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../../../../../source/library/compiler/chi.omg"
+        )),
+        CompilerLibraryFile::Psi => include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../../../../../source/library/compiler/psi.omg"
+        )),
+        CompilerLibraryFile::Compiler => include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../../../../../source/library/compiler/compiler.omg"
         )),
     }
 }

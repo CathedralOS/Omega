@@ -18,6 +18,21 @@ logical paths. For example, `use {omega}/build/dependency.omg;` makes
 the Build library start at its own `build/` root. Each helper runs under the
 calling Build's authority. [Staged Build inputs](../../wiki/spec/packages/staged_inputs.md)
 
+Both Build and product code can import the version-matched compiler interfaces
+under `compiler/` offline from the same verified toolchain as `core/`:
+
+- `{omega}/compiler/chi.omg` — pure `reaches none` Chi construction in
+  caller-supplied storage and `CHI\0` wire-header framing/inspection, with zero
+  dependency on the compiler, Psi, or native backends.
+- `{omega}/compiler/psi.omg` — portable `PSITERM\0` artifact header inspection,
+  read-only views, query descriptors, and explicit admission request descriptors.
+- `{omega}/compiler/compiler.omg` — explicit `CompilerInvocation` interface for
+  admitting Chi and compiling to Psi or native code through the installed
+  toolchain's compiler without granting ambient authority or Build exemptions.
+
+See [compiler libraries](../../wiki/spec/packages/toolchain.md#compiler-libraries)
+and [Chi](../../wiki/spec/chi/chi.md).
+
 Find and run consumers with existing tooling:
 
 ```text

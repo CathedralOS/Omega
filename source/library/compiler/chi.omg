@@ -1,0 +1,985 @@
+// Pure offline Chi construction, inspection, and wire-header framing library.
+//
+// Governing specs:
+// - wiki/spec/chi/chi.md
+// - wiki/spec/packages/toolchain.md#compiler-libraries
+//
+// Security and dependency boundary:
+// - Zero imports of `{omega}/compiler/compiler.omg`, `{omega}/compiler/psi.omg`,
+//   native backends, or any runtime loader.
+// - Every operation is `reaches none` and writes exclusively into
+//   caller-supplied storage slices.
+// - Finishing a builder produces untrusted `ChiModuleData` / `ChiArtifact`
+//   values and NEVER mints an admission seal, proof witness, or execution
+//   authority. The receiving compiler owns admission and checking.
+// Optional versioned wire format header (`CHI\0`, Version 1).
+public const CHI_WIRE_MAGIC_0: u8 = 0x43u8;
+public const CHI_WIRE_MAGIC_1: u8 = 0x48u8;
+public const CHI_WIRE_MAGIC_2: u8 = 0x49u8;
+public const CHI_WIRE_MAGIC_3: u8 = 0x00u8;
+public const CHI_WIRE_FORMAT_VERSION: u32 = 1u32;
+public const CHI_WIRE_FLAGS_NONE: u32 = 0u32;
+public const CHI_WIRE_HEADER_BYTES: u64 = 12u64;
+
+// Sentinel for absent dense 1-based handles.
+public const CHI_ID_NONE: u32 = 0u32;
+
+// Dense 1-based handles (`0` means none).
+public data ChiStrId [copy] {
+    index: u32;
+}
+
+public data ChiTypeId [copy] {
+    index: u32;
+}
+
+public data ChiExprId [copy] {
+    index: u32;
+}
+
+public data ChiStmtId [copy] {
+    index: u32;
+}
+
+public data ChiPropId [copy] {
+    index: u32;
+}
+
+public data ChiTermId [copy] {
+    index: u32;
+}
+
+public data ChiLocalNominalId [copy] {
+    index: u32;
+}
+
+public data ChiImportedNominalId [copy] {
+    index: u32;
+}
+
+public data ChiImportedMachineId [copy] {
+    index: u32;
+}
+
+public data ChiMachineId [copy] {
+    index: u32;
+}
+
+// Flat `(start, count)` range referencing an auxiliary caller-supplied table.
+public data ChiSpanRange [copy] {
+    start: u32;
+    count: u32;
+}
+
+// Exact 1-byte wire tags for scalar types (`1..=16`).
+public data ChiScalarType [copy] {
+    # 1 case Bool8;
+    # 2 case U8;
+    # 3 case U16;
+    # 4 case U32;
+    # 5 case U64;
+    # 6 case U128;
+    # 7 case I8;
+    # 8 case I16;
+    # 9 case I32;
+    # 10 case I64;
+    # 11 case I128;
+    # 12 case F32;
+    # 13 case F64;
+    # 14 case Usize;
+    # 15 case Isize;
+    # 16 case F16;
+}
+
+public data ChiSecrecy [copy] {
+    # 0 case Public;
+    # 1 case Secret;
+}
+
+public data ChiOverflowPolicy [copy] {
+    # 0 case Exact;
+    # 1 case Wrapping;
+    # 2 case Saturating;
+}
+
+public data ChiBorrowMode [copy] {
+    # 0 case Owned;
+    # 1 case SharedBorrow;
+    # 2 case MutableBorrow;
+}
+
+public data ChiNominalKind [copy] {
+    # 1 case Record;
+    # 2 case Sum;
+}
+
+public data ChiMultiplicity [copy] {
+    # 0 case Copy;
+    # 1 case Linear;
+}
+
+// Cold diagnostic provenance attached to declarations, operations, or statements.
+// Origins have no compilation or execution authority.
+public data ChiOrigin [copy] {
+    # 0 case None;
+    # 1 case SourceSpan(file_id: u32, start_byte: u32, byte_len: u32);
+    # 2 case GeneratorLocation(guest_pc: u64, operation_index: u32, tag: ChiStrId);
+}
+
+// Concrete Chi value types (`1..=10`).
+public data ChiType [copy] {
+    # 1 case Unit;
+    # 2 case Scalar(scalar: ChiScalarType, secrecy: ChiSecrecy, policy: ChiOverflowPolicy);
+    # 3 case FixedArray(element: ChiTypeId, length: u64);
+    # 4 case SharedSlice(element: ChiTypeId);
+    # 5 case MutableSlice(element: ChiTypeId);
+    # 6 case SharedRef(target: ChiTypeId);
+    # 7 case MutableRef(target: ChiTypeId);
+    # 8 case LocalNominal(decl_index: u32);
+    # 9 case ImportedNominal(import_index: u32);
+    # 10 case PackedVector(element: ChiScalarType, lanes: u16, secrecy: ChiSecrecy);
+}
+
+public data ChiFieldDecl [copy] {
+    name: ChiStrId;
+    field_type: ChiTypeId;
+}
+
+public data ChiSumCaseDecl [copy] {
+    name: ChiStrId;
+    payload_type: ChiTypeId;
+}
+
+public data ChiLocalNominal [copy] {
+    name: ChiStrId;
+    kind: ChiNominalKind;
+    multiplicity: ChiMultiplicity;
+    members: ChiSpanRange;
+    origin: ChiOrigin;
+}
+
+// Request to bind a visible nominal declaration in the receiving compilation.
+// Never carries layout, field offsets, or a trusted producer schema.
+public data ChiImportedNominal [copy] {
+    package_name: ChiStrId;
+    module_path: ChiStrId;
+    declaration_name: ChiStrId;
+    type_args: ChiSpanRange;
+    origin: ChiOrigin;
+}
+
+public data ChiParameter [copy] {
+    name: ChiStrId;
+    value_type: ChiTypeId;
+    borrow_mode: ChiBorrowMode;
+}
+
+// Request to bind an external requirement slot or authored/generated helper machine.
+public data ChiImportedMachine [copy] {
+    package_name: ChiStrId;
+    module_path: ChiStrId;
+    declaration_name: ChiStrId;
+    is_requirement_slot: bool8;
+    parameters: ChiSpanRange;
+    return_type: ChiTypeId;
+    declared_reaches: ChiSpanRange;
+    origin: ChiOrigin;
+}
+
+public data ChiBinaryOp [copy] {
+    # 1 case Add;
+    # 2 case Sub;
+    # 3 case Mul;
+    # 4 case Div;
+    # 5 case Rem;
+    # 6 case BitAnd;
+    # 7 case BitOr;
+    # 8 case BitXor;
+    # 9 case Shl;
+    # 10 case Shr;
+    # 11 case Eq;
+    # 12 case Ne;
+    # 13 case Lt;
+    # 14 case Le;
+    # 15 case Gt;
+    # 16 case Ge;
+    # 17 case LogAnd;
+    # 18 case LogOr;
+}
+
+public data ChiUnaryOp [copy] {
+    # 1 case Neg;
+    # 2 case Not;
+    # 3 case BitNot;
+}
+
+public data ChiCallTarget [copy] {
+    # 1 case LocalMachine(machine_index: u32);
+    # 2 case ImportedMachine(import_index: u32);
+    # 3 case NestedMachine(machine_index: u32);
+}
+
+public data ChiSimdOp [copy] {
+    # 1 case Add;
+    # 2 case Sub;
+    # 3 case Mul;
+    # 4 case Fma;
+    # 5 case BitAnd;
+    # 6 case BitOr;
+    # 7 case BitXor;
+    # 8 case Min;
+    # 9 case Max;
+    # 10 case Splat;
+    # 11 case ExtractLane;
+    # 12 case InsertLane;
+    # 13 case Shuffle;
+    # 14 case PairedSingleMulAdd;
+}
+
+public data ChiFieldInit [copy] {
+    field_name: ChiStrId;
+    value: ChiExprId;
+}
+
+public data ChiExpr [copy] {
+    # 1 case ConstBool(value: bool8);
+    # 2 case ConstInt(value: i128, scalar: ChiScalarType, secrecy: ChiSecrecy, policy: ChiOverflowPolicy);
+    # 3 case ConstFloat(bits: u64, scalar: ChiScalarType);
+    # 4 case Param(parameter_index: u32);
+    # 5 case Local(local_index: u32);
+    # 6 case Binary(operation: ChiBinaryOp, left: ChiExprId, right: ChiExprId);
+    # 7 case Unary(operation: ChiUnaryOp, operand: ChiExprId);
+    # 8 case Cast(operand: ChiExprId, target: ChiTypeId);
+    # 9 case Classify(operand: ChiExprId);
+    # 10 case Declassify(operand: ChiExprId, service_import: u32);
+    # 11 case Select(condition: ChiExprId, when_true: ChiExprId, when_false: ChiExprId);
+    # 12 case SliceLength(slice: ChiExprId);
+    # 13 case IndexLoad(base: ChiExprId, index: ChiExprId);
+    # 14 case Subslice(base: ChiExprId, start: ChiExprId, end: ChiExprId, mutable_access: bool8);
+    # 15 case FieldRead(base: ChiExprId, field_name: ChiStrId);
+    # 16 case BorrowPlace(base: ChiExprId, mutable_access: bool8);
+    # 17 case RecordLiteral(nominal_type: ChiTypeId, fields: ChiSpanRange);
+    # 18 case SumLiteral(nominal_type: ChiTypeId, case_name: ChiStrId, payload: ChiExprId);
+    # 19 case ArrayLiteral(element_type: ChiTypeId, elements: ChiSpanRange);
+    # 20 case Call(target: ChiCallTarget, arguments: ChiSpanRange);
+    # 21 case SimdOp(operation: ChiSimdOp, arguments: ChiSpanRange, lane_mask: u32);
+    # 22 case Move(operand: ChiExprId);
+}
+
+public data ChiExprNode [copy] {
+    expression: ChiExpr;
+    origin: ChiOrigin;
+}
+
+public data ChiCrashCause [copy] {
+    # 1 case Trap;
+    # 2 case Abort;
+    # 3 case ArithmeticOverflow;
+    # 4 case IndexOutOfBounds;
+    # 5 case Unreachable;
+}
+
+public data ChiPattern [copy] {
+    # 0 case Wildcard;
+    # 1 case BoolLiteral(value: bool8);
+    # 2 case IntLiteral(value: i128);
+    # 3 case SumCase(case_name: ChiStrId, binding_local: u32, has_binding: bool8);
+}
+
+public data ChiMatchArm [copy] {
+    pattern: ChiPattern;
+    result_expr: ChiExprId;
+    body_stmts: ChiSpanRange;
+}
+
+public data ChiStmt [copy] {
+    # 1 case Let(local_index: u32, name: ChiStrId, value_type: ChiTypeId, mutable_slot: bool8, initial_value: ChiExprId);
+    # 2 case AssignLocal(local_index: u32, value: ChiExprId);
+    # 3 case AssignField(base: ChiExprId, field_name: ChiStrId, value: ChiExprId);
+    # 4 case IndexStore(base: ChiExprId, index: ChiExprId, value: ChiExprId);
+    # 5 case ExprStmt(expression: ChiExprId);
+    # 6 case LocalMatch(scrutinee: ChiExprId, arms: ChiSpanRange);
+    # 7 case Return(value: ChiExprId);
+    # 8 case Transition(target: ChiCallTarget, arguments: ChiSpanRange);
+    # 9 case Crash(cause: ChiCrashCause);
+}
+
+public data ChiStmtNode [copy] {
+    statement: ChiStmt;
+    origin: ChiOrigin;
+}
+
+public data ChiCompareOp [copy] {
+    # 1 case Eq;
+    # 2 case Ne;
+    # 3 case Lt;
+    # 4 case Le;
+    # 5 case Gt;
+    # 6 case Ge;
+}
+
+public data ChiTermBinaryOp [copy] {
+    # 1 case Add;
+    # 2 case Sub;
+    # 3 case Mul;
+    # 4 case BitAnd;
+    # 5 case BitOr;
+    # 6 case BitXor;
+    # 7 case Shl;
+    # 8 case Shr;
+}
+
+public data ChiTerm [copy] {
+    # 1 case IntConst(value: i128);
+    # 2 case Param(parameter_index: u32);
+    # 3 case Result;
+    # 4 case SliceLength(target: ChiTermId);
+    # 5 case Field(base: ChiTermId, field_name: ChiStrId);
+    # 6 case Binary(operation: ChiTermBinaryOp, left: ChiTermId, right: ChiTermId);
+    # 7 case Old(inner: ChiTermId);
+}
+
+public data ChiProp [copy] {
+    # 1 case BoolConst(value: bool8);
+    # 2 case Compare(operation: ChiCompareOp, left: ChiTermId, right: ChiTermId);
+    # 3 case And(left: ChiPropId, right: ChiPropId);
+    # 4 case Or(left: ChiPropId, right: ChiPropId);
+    # 5 case Not(inner: ChiPropId);
+    # 6 case Implies(premise: ChiPropId, conclusion: ChiPropId);
+}
+
+public data ChiRanking [copy] {
+    # 0 case None;
+    # 1 case Term(measure: ChiTermId);
+    # 2 case Lexicographic(measures: ChiSpanRange);
+}
+
+public data ChiMachine [copy] {
+    name: ChiStrId;
+    is_public: bool8;
+    parent_machine: ChiMachineId;
+    parameters: ChiSpanRange;
+    return_type: ChiTypeId;
+    requires_props: ChiSpanRange;
+    ensures_props: ChiSpanRange;
+    reaches_services: ChiSpanRange;
+    crashes_causes: ChiSpanRange;
+    ranking: ChiRanking;
+    body_stmts: ChiSpanRange;
+    origin: ChiOrigin;
+}
+
+// Tracked element counts for caller-supplied Chi builder storage.
+public data ChiBuilderCursors [copy] {
+    string_bytes_used: u64;
+    string_count: u32;
+    type_count: u32;
+    local_nominal_count: u32;
+    imported_nominal_count: u32;
+    imported_machine_count: u32;
+    term_count: u32;
+    prop_count: u32;
+    expr_count: u32;
+    stmt_count: u32;
+    machine_count: u32;
+    entry_machine: ChiMachineId;
+}
+
+// Caller-supplied mutable storage backing pure `reaches none` Chi construction.
+public data ChiBuilder<'storage> {
+    cursors: ChiBuilderCursors;
+    string_bytes: @'storage mutable [u8];
+    string_spans: @'storage mutable [ChiSpanRange];
+    types: @'storage mutable [ChiType];
+    local_nominals: @'storage mutable [ChiLocalNominal];
+    imported_nominals: @'storage mutable [ChiImportedNominal];
+    imported_machines: @'storage mutable [ChiImportedMachine];
+    terms: @'storage mutable [ChiTerm];
+    props: @'storage mutable [ChiProp];
+    exprs: @'storage mutable [ChiExprNode];
+    stmts: @'storage mutable [ChiStmtNode];
+    machines: @'storage mutable [ChiMachine];
+}
+
+// Read-only borrowed view of untrusted structured Chi module tables.
+// Holds no admission seal, compiler handle, or proof witness.
+public data ChiModuleData<'storage> {
+    string_bytes: @'storage [u8];
+    string_spans: @'storage [ChiSpanRange];
+    types: @'storage [ChiType];
+    local_nominals: @'storage [ChiLocalNominal];
+    imported_nominals: @'storage [ChiImportedNominal];
+    imported_machines: @'storage [ChiImportedMachine];
+    terms: @'storage [ChiTerm];
+    props: @'storage [ChiProp];
+    exprs: @'storage [ChiExprNode];
+    stmts: @'storage [ChiStmtNode];
+    machines: @'storage [ChiMachine];
+    entry_machine: ChiMachineId;
+}
+
+// Untrusted Chi input submitted to the compiler for admission and checking.
+// Can carry either structured in-memory module tables or versioned `CHI\0` wire bytes.
+public data ChiArtifact<'storage> {
+    # 0 case InMemory(module_data: ChiModuleData<'storage>);
+    # 1 case WireBytes(bytes: @'storage [u8]);
+}
+
+public data ChiStrResult [copy] {
+    # 0 case Ok(id: ChiStrId);
+    # 1 case CapacityExceeded;
+}
+
+public data ChiTypeResult [copy] {
+    # 0 case Ok(id: ChiTypeId);
+    # 1 case CapacityExceeded;
+}
+
+public data ChiTermResult [copy] {
+    # 0 case Ok(id: ChiTermId);
+    # 1 case CapacityExceeded;
+}
+
+public data ChiPropResult [copy] {
+    # 0 case Ok(id: ChiPropId);
+    # 1 case CapacityExceeded;
+}
+
+public data ChiExprResult [copy] {
+    # 0 case Ok(id: ChiExprId);
+    # 1 case CapacityExceeded;
+}
+
+public data ChiStmtResult [copy] {
+    # 0 case Ok(id: ChiStmtId);
+    # 1 case CapacityExceeded;
+}
+
+public data ChiMachineResult [copy] {
+    # 0 case Ok(id: ChiMachineId);
+    # 1 case CapacityExceeded;
+}
+
+public data ChiLocalNominalResult [copy] {
+    # 0 case Ok(id: ChiLocalNominalId);
+    # 1 case CapacityExceeded;
+}
+
+public data ChiImportedNominalResult [copy] {
+    # 0 case Ok(id: ChiImportedNominalId);
+    # 1 case CapacityExceeded;
+}
+
+public data ChiImportedMachineResult [copy] {
+    # 0 case Ok(id: ChiImportedMachineId);
+    # 1 case CapacityExceeded;
+}
+
+public data ChiScalarTagResult [copy] {
+    # 0 case Ok(scalar: ChiScalarType);
+    # 1 case UnknownTag(tag: u8);
+}
+
+public data ChiWireHeader [copy] {
+    format_version: u32;
+    flags: u32;
+}
+
+public data ChiWireHeaderResult [copy] {
+    # 0 case Ok(header: ChiWireHeader);
+    # 1 case Truncated;
+    # 2 case InvalidMagic;
+    # 3 case UnsupportedVersion(found_version: u32);
+    # 4 case NonZeroFlags(found_flags: u32);
+}
+
+public data ChiWireWriteResult [copy] {
+    # 0 case Ok(next_offset: u64);
+    # 1 case BufferTooSmall;
+}
+
+public machine empty_cursors(
+) -> ChiBuilderCursors
+    reaches none
+{
+    ChiBuilderCursors {
+        string_bytes_used: 0u64,
+        string_count: 0u32,
+        type_count: 0u32,
+        local_nominal_count: 0u32,
+        imported_nominal_count: 0u32,
+        imported_machine_count: 0u32,
+        term_count: 0u32,
+        prop_count: 0u32,
+        expr_count: 0u32,
+        stmt_count: 0u32,
+        machine_count: 0u32,
+        entry_machine: ChiMachineId { index: CHI_ID_NONE }
+    }
+}
+
+public machine create_builder<'storage>(
+    string_bytes: @'storage mutable [u8],
+    string_spans: @'storage mutable [ChiSpanRange],
+    types: @'storage mutable [ChiType],
+    local_nominals: @'storage mutable [ChiLocalNominal],
+    imported_nominals: @'storage mutable [ChiImportedNominal],
+    imported_machines: @'storage mutable [ChiImportedMachine],
+    terms: @'storage mutable [ChiTerm],
+    props: @'storage mutable [ChiProp],
+    exprs: @'storage mutable [ChiExprNode],
+    stmts: @'storage mutable [ChiStmtNode],
+    machines: @'storage mutable [ChiMachine]
+) -> ChiBuilder<'storage>
+    reaches none
+{
+    ChiBuilder {
+        cursors: empty_cursors(),
+        string_bytes: string_bytes,
+        string_spans: string_spans,
+        types: types,
+        local_nominals: local_nominals,
+        imported_nominals: imported_nominals,
+        imported_machines: imported_machines,
+        terms: terms,
+        props: props,
+        exprs: exprs,
+        stmts: stmts,
+        machines: machines
+    }
+}
+
+machine copy_bytes_into(
+    destination: @mutable [u8],
+    destination_offset: u64,
+    source: @[u8],
+    index: u64
+)
+    requires index <= source.length
+    requires destination_offset <= destination.length
+    requires source.length <= destination.length - destination_offset
+    terminates by source.length - index
+    reaches none
+{
+    match index < source.length {
+        true -> {
+            destination[destination_offset + index] = source[index];
+            copy_bytes_into(destination, destination_offset, source, index + 1u64);
+        },
+        false -> {}
+    };
+}
+
+public machine intern_string<'storage>(
+    builder: @mutable ChiBuilder<'storage>,
+    text: @[u8]
+) -> ChiStrResult
+    reaches none
+{
+    let byte_start: u64 = builder.cursors.string_bytes_used;
+    let slot_index: u64 = builder.cursors.string_count as u64;
+    let fits_span: bool8 = slot_index < builder.string_spans.length && builder.cursors.string_count < 4294967295u32;
+    let fits_bytes: bool8 = byte_start <= builder.string_bytes.length && text.length <= builder.string_bytes.length - byte_start && byte_start <= 4294967295u64
+        && text.length <= 4294967295u64;
+    let outcome: ChiStrResult = match fits_span && fits_bytes {
+        false -> ChiStrResult::CapacityExceeded,
+        true -> {
+            copy_bytes_into(builder.string_bytes, byte_start, text, 0u64);
+            builder.string_spans[slot_index] = ChiSpanRange { start: byte_start as u32, count: text.length as u32 };
+            builder.cursors.string_bytes_used = byte_start + text.length;
+            let next_count: u32 = builder.cursors.string_count + 1u32;
+            builder.cursors.string_count = next_count;
+            ChiStrResult::Ok { id: ChiStrId { index: next_count } }
+        }
+    };
+    outcome
+}
+
+public machine add_type<'storage>(
+    builder: @mutable ChiBuilder<'storage>,
+    value_type: ChiType
+) -> ChiTypeResult
+    reaches none
+{
+    let slot_index: u64 = builder.cursors.type_count as u64;
+    let outcome: ChiTypeResult = match slot_index < builder.types.length && builder.cursors.type_count < 4294967295u32 {
+        false -> ChiTypeResult::CapacityExceeded,
+        true -> {
+            builder.types[slot_index] = value_type;
+            let next_count: u32 = builder.cursors.type_count + 1u32;
+            builder.cursors.type_count = next_count;
+            ChiTypeResult::Ok { id: ChiTypeId { index: next_count } }
+        }
+    };
+    outcome
+}
+
+public machine add_local_nominal<'storage>(
+    builder: @mutable ChiBuilder<'storage>,
+    declaration: ChiLocalNominal
+) -> ChiLocalNominalResult
+    reaches none
+{
+    let slot_index: u64 = builder.cursors.local_nominal_count as u64;
+    let outcome: ChiLocalNominalResult = match slot_index < builder.local_nominals.length && builder.cursors.local_nominal_count < 4294967295u32 {
+        false -> ChiLocalNominalResult::CapacityExceeded,
+        true -> {
+            builder.local_nominals[slot_index] = declaration;
+            let next_count: u32 = builder.cursors.local_nominal_count + 1u32;
+            builder.cursors.local_nominal_count = next_count;
+            ChiLocalNominalResult::Ok { id: ChiLocalNominalId { index: next_count } }
+        }
+    };
+    outcome
+}
+
+public machine add_imported_nominal<'storage>(
+    builder: @mutable ChiBuilder<'storage>,
+    declaration: ChiImportedNominal
+) -> ChiImportedNominalResult
+    reaches none
+{
+    let slot_index: u64 = builder.cursors.imported_nominal_count as u64;
+    let outcome: ChiImportedNominalResult = match slot_index < builder.imported_nominals.length && builder.cursors.imported_nominal_count < 4294967295u32 {
+        false -> ChiImportedNominalResult::CapacityExceeded,
+        true -> {
+            builder.imported_nominals[slot_index] = declaration;
+            let next_count: u32 = builder.cursors.imported_nominal_count + 1u32;
+            builder.cursors.imported_nominal_count = next_count;
+            ChiImportedNominalResult::Ok { id: ChiImportedNominalId { index: next_count } }
+        }
+    };
+    outcome
+}
+
+public machine add_imported_machine<'storage>(
+    builder: @mutable ChiBuilder<'storage>,
+    declaration: ChiImportedMachine
+) -> ChiImportedMachineResult
+    reaches none
+{
+    let slot_index: u64 = builder.cursors.imported_machine_count as u64;
+    let outcome: ChiImportedMachineResult = match slot_index < builder.imported_machines.length && builder.cursors.imported_machine_count < 4294967295u32 {
+        false -> ChiImportedMachineResult::CapacityExceeded,
+        true -> {
+            builder.imported_machines[slot_index] = declaration;
+            let next_count: u32 = builder.cursors.imported_machine_count + 1u32;
+            builder.cursors.imported_machine_count = next_count;
+            ChiImportedMachineResult::Ok { id: ChiImportedMachineId { index: next_count } }
+        }
+    };
+    outcome
+}
+
+public machine add_term<'storage>(
+    builder: @mutable ChiBuilder<'storage>,
+    term: ChiTerm
+) -> ChiTermResult
+    reaches none
+{
+    let slot_index: u64 = builder.cursors.term_count as u64;
+    let outcome: ChiTermResult = match slot_index < builder.terms.length && builder.cursors.term_count < 4294967295u32 {
+        false -> ChiTermResult::CapacityExceeded,
+        true -> {
+            builder.terms[slot_index] = term;
+            let next_count: u32 = builder.cursors.term_count + 1u32;
+            builder.cursors.term_count = next_count;
+            ChiTermResult::Ok { id: ChiTermId { index: next_count } }
+        }
+    };
+    outcome
+}
+
+public machine add_prop<'storage>(
+    builder: @mutable ChiBuilder<'storage>,
+    proposition: ChiProp
+) -> ChiPropResult
+    reaches none
+{
+    let slot_index: u64 = builder.cursors.prop_count as u64;
+    let outcome: ChiPropResult = match slot_index < builder.props.length && builder.cursors.prop_count < 4294967295u32 {
+        false -> ChiPropResult::CapacityExceeded,
+        true -> {
+            builder.props[slot_index] = proposition;
+            let next_count: u32 = builder.cursors.prop_count + 1u32;
+            builder.cursors.prop_count = next_count;
+            ChiPropResult::Ok { id: ChiPropId { index: next_count } }
+        }
+    };
+    outcome
+}
+
+public machine add_expr<'storage>(
+    builder: @mutable ChiBuilder<'storage>,
+    expression: ChiExpr,
+    origin: ChiOrigin
+) -> ChiExprResult
+    reaches none
+{
+    let slot_index: u64 = builder.cursors.expr_count as u64;
+    let outcome: ChiExprResult = match slot_index < builder.exprs.length && builder.cursors.expr_count < 4294967295u32 {
+        false -> ChiExprResult::CapacityExceeded,
+        true -> {
+            builder.exprs[slot_index] = ChiExprNode { expression: expression, origin: origin };
+            let next_count: u32 = builder.cursors.expr_count + 1u32;
+            builder.cursors.expr_count = next_count;
+            ChiExprResult::Ok { id: ChiExprId { index: next_count } }
+        }
+    };
+    outcome
+}
+
+public machine add_stmt<'storage>(
+    builder: @mutable ChiBuilder<'storage>,
+    statement: ChiStmt,
+    origin: ChiOrigin
+) -> ChiStmtResult
+    reaches none
+{
+    let slot_index: u64 = builder.cursors.stmt_count as u64;
+    let outcome: ChiStmtResult = match slot_index < builder.stmts.length && builder.cursors.stmt_count < 4294967295u32 {
+        false -> ChiStmtResult::CapacityExceeded,
+        true -> {
+            builder.stmts[slot_index] = ChiStmtNode { statement: statement, origin: origin };
+            let next_count: u32 = builder.cursors.stmt_count + 1u32;
+            builder.cursors.stmt_count = next_count;
+            ChiStmtResult::Ok { id: ChiStmtId { index: next_count } }
+        }
+    };
+    outcome
+}
+
+public machine add_machine<'storage>(
+    builder: @mutable ChiBuilder<'storage>,
+    machine_decl: ChiMachine
+) -> ChiMachineResult
+    reaches none
+{
+    let slot_index: u64 = builder.cursors.machine_count as u64;
+    let outcome: ChiMachineResult = match slot_index < builder.machines.length && builder.cursors.machine_count < 4294967295u32 {
+        false -> ChiMachineResult::CapacityExceeded,
+        true -> {
+            builder.machines[slot_index] = machine_decl;
+            let next_count: u32 = builder.cursors.machine_count + 1u32;
+            builder.cursors.machine_count = next_count;
+            ChiMachineResult::Ok { id: ChiMachineId { index: next_count } }
+        }
+    };
+    outcome
+}
+
+public machine set_entry_machine<'storage>(
+    builder: @mutable ChiBuilder<'storage>,
+    entry_machine: ChiMachineId
+) -> bool8
+    reaches none
+{
+    let outcome: bool8 = match entry_machine.index <= builder.cursors.machine_count {
+        false -> false,
+        true -> {
+            builder.cursors.entry_machine = entry_machine;
+            true
+        }
+    };
+    outcome
+}
+
+// Finishes construction into an untrusted borrowed `ChiModuleData` view.
+// Never confers admission, verification, or execution authority.
+public machine finish_module<'view, 'storage>(
+    builder: @'view ChiBuilder<'storage>
+) -> ChiModuleData<'view>
+    requires builder.cursors.string_bytes_used <= builder.string_bytes.length
+    requires (builder.cursors.string_count as u64) <= builder.string_spans.length
+    requires (builder.cursors.type_count as u64) <= builder.types.length
+    requires (builder.cursors.local_nominal_count as u64) <= builder.local_nominals.length
+    requires (builder.cursors.imported_nominal_count as u64) <= builder.imported_nominals.length
+    requires (builder.cursors.imported_machine_count as u64) <= builder.imported_machines.length
+    requires (builder.cursors.term_count as u64) <= builder.terms.length
+    requires (builder.cursors.prop_count as u64) <= builder.props.length
+    requires (builder.cursors.expr_count as u64) <= builder.exprs.length
+    requires (builder.cursors.stmt_count as u64) <= builder.stmts.length
+    requires (builder.cursors.machine_count as u64) <= builder.machines.length
+    reaches none
+{
+    ChiModuleData {
+        string_bytes: @builder.string_bytes[0u64..builder.cursors.string_bytes_used],
+        string_spans: @builder.string_spans[0u64..builder.cursors.string_count as u64],
+        types: @builder.types[0u64..builder.cursors.type_count as u64],
+        local_nominals: @builder.local_nominals[0u64..builder.cursors.local_nominal_count as u64],
+        imported_nominals: @builder.imported_nominals[0u64..builder.cursors.imported_nominal_count as u64],
+        imported_machines: @builder.imported_machines[0u64..builder.cursors.imported_machine_count as u64],
+        terms: @builder.terms[0u64..builder.cursors.term_count as u64],
+        props: @builder.props[0u64..builder.cursors.prop_count as u64],
+        exprs: @builder.exprs[0u64..builder.cursors.expr_count as u64],
+        stmts: @builder.stmts[0u64..builder.cursors.stmt_count as u64],
+        machines: @builder.machines[0u64..builder.cursors.machine_count as u64],
+        entry_machine: builder.cursors.entry_machine
+    }
+}
+
+public machine finish_artifact<'view, 'storage>(
+    builder: @'view ChiBuilder<'storage>
+) -> ChiArtifact<'view>
+    requires builder.cursors.string_bytes_used <= builder.string_bytes.length
+    requires (builder.cursors.string_count as u64) <= builder.string_spans.length
+    requires (builder.cursors.type_count as u64) <= builder.types.length
+    requires (builder.cursors.local_nominal_count as u64) <= builder.local_nominals.length
+    requires (builder.cursors.imported_nominal_count as u64) <= builder.imported_nominals.length
+    requires (builder.cursors.imported_machine_count as u64) <= builder.imported_machines.length
+    requires (builder.cursors.term_count as u64) <= builder.terms.length
+    requires (builder.cursors.prop_count as u64) <= builder.props.length
+    requires (builder.cursors.expr_count as u64) <= builder.exprs.length
+    requires (builder.cursors.stmt_count as u64) <= builder.stmts.length
+    requires (builder.cursors.machine_count as u64) <= builder.machines.length
+    reaches none
+{
+    ChiArtifact::InMemory { module_data: finish_module(builder) }
+}
+
+public machine wrap_wire_bytes<'storage>(
+    bytes: @'storage [u8]
+) -> ChiArtifact<'storage>
+    reaches none
+{
+    ChiArtifact::WireBytes { bytes: bytes }
+}
+
+public machine scalar_type_wire_tag(
+    scalar: ChiScalarType
+) -> u8
+    reaches none
+{
+    transition scalar {
+        ChiScalarType::Bool8 -> 1u8,
+        ChiScalarType::U8 -> 2u8,
+        ChiScalarType::U16 -> 3u8,
+        ChiScalarType::U32 -> 4u8,
+        ChiScalarType::U64 -> 5u8,
+        ChiScalarType::U128 -> 6u8,
+        ChiScalarType::I8 -> 7u8,
+        ChiScalarType::I16 -> 8u8,
+        ChiScalarType::I32 -> 9u8,
+        ChiScalarType::I64 -> 10u8,
+        ChiScalarType::I128 -> 11u8,
+        ChiScalarType::F32 -> 12u8,
+        ChiScalarType::F64 -> 13u8,
+        ChiScalarType::Usize -> 14u8,
+        ChiScalarType::Isize -> 15u8,
+        ChiScalarType::F16 -> 16u8
+    }
+}
+
+public machine scalar_type_from_wire_tag(
+    tag: u8
+) -> ChiScalarTagResult
+    reaches none
+{
+    transition tag {
+        1u8 -> ChiScalarTagResult::Ok { scalar: ChiScalarType::Bool8 },
+        2u8 -> ChiScalarTagResult::Ok { scalar: ChiScalarType::U8 },
+        3u8 -> ChiScalarTagResult::Ok { scalar: ChiScalarType::U16 },
+        4u8 -> ChiScalarTagResult::Ok { scalar: ChiScalarType::U32 },
+        5u8 -> ChiScalarTagResult::Ok { scalar: ChiScalarType::U64 },
+        6u8 -> ChiScalarTagResult::Ok { scalar: ChiScalarType::U128 },
+        7u8 -> ChiScalarTagResult::Ok { scalar: ChiScalarType::I8 },
+        8u8 -> ChiScalarTagResult::Ok { scalar: ChiScalarType::I16 },
+        9u8 -> ChiScalarTagResult::Ok { scalar: ChiScalarType::I32 },
+        10u8 -> ChiScalarTagResult::Ok { scalar: ChiScalarType::I64 },
+        11u8 -> ChiScalarTagResult::Ok { scalar: ChiScalarType::I128 },
+        12u8 -> ChiScalarTagResult::Ok { scalar: ChiScalarType::F32 },
+        13u8 -> ChiScalarTagResult::Ok { scalar: ChiScalarType::F64 },
+        14u8 -> ChiScalarTagResult::Ok { scalar: ChiScalarType::Usize },
+        15u8 -> ChiScalarTagResult::Ok { scalar: ChiScalarType::Isize },
+        16u8 -> ChiScalarTagResult::Ok { scalar: ChiScalarType::F16 },
+        _ -> ChiScalarTagResult::UnknownTag { tag: tag }
+    }
+}
+
+machine read_u32_le(
+    bytes: @[u8],
+    offset: u64
+) -> u32
+    requires offset <= bytes.length
+    requires bytes.length - offset >= 4u64
+    reaches none
+{
+    let byte_0: u32 = bytes[offset] as u32;
+    let byte_1: u32 = (bytes[offset + 1u64] as u32) << 8u32;
+    let byte_2: u32 = (bytes[offset + 2u64] as u32) << 16u32;
+    let byte_3: u32 = (bytes[offset + 3u64] as u32) << 24u32;
+    byte_0 | byte_1 | byte_2 | byte_3
+}
+
+machine write_u32_le(
+    output: @mutable [u8],
+    offset: u64,
+    value: u32
+)
+    requires offset <= output.length
+    requires output.length - offset >= 4u64
+    reaches none
+{
+    output[offset] = (value & 0xffu32) as u8;
+    output[offset + 1u64] = ((value >> 8u32) & 0xffu32) as u8;
+    output[offset + 2u64] = ((value >> 16u32) & 0xffu32) as u8;
+    output[offset + 3u64] = ((value >> 24u32) & 0xffu32) as u8;
+}
+
+// Writes the canonical 12-byte `CHI\0` v1 header (`magic + version + flags`)
+// into caller-supplied output storage.
+public machine write_wire_header(
+    output: @mutable [u8],
+    offset: u64
+) -> ChiWireWriteResult
+    reaches none
+{
+    let outcome: ChiWireWriteResult = match offset <= output.length && output.length - offset >= CHI_WIRE_HEADER_BYTES {
+        false -> ChiWireWriteResult::BufferTooSmall,
+        true -> {
+            output[offset] = CHI_WIRE_MAGIC_0;
+            output[offset + 1u64] = CHI_WIRE_MAGIC_1;
+            output[offset + 2u64] = CHI_WIRE_MAGIC_2;
+            output[offset + 3u64] = CHI_WIRE_MAGIC_3;
+            write_u32_le(output, offset + 4u64, CHI_WIRE_FORMAT_VERSION);
+            write_u32_le(output, offset + 8u64, CHI_WIRE_FLAGS_NONE);
+            ChiWireWriteResult::Ok { next_offset: offset + CHI_WIRE_HEADER_BYTES }
+        }
+    };
+    outcome
+}
+
+// Inspects the 12-byte `CHI\0` header and fails closed on truncation, bad magic,
+// unsupported format versions, or nonzero reserved flags.
+// Inspection grants no admission or safety verdict.
+public machine inspect_wire_header(
+    bytes: @[u8]
+) -> ChiWireHeaderResult
+    reaches none
+{
+    let outcome: ChiWireHeaderResult = match bytes.length < CHI_WIRE_HEADER_BYTES {
+        true -> ChiWireHeaderResult::Truncated,
+        false -> {
+            let magic_ok: bool8 = bytes[0u64] == CHI_WIRE_MAGIC_0 && bytes[1u64] == CHI_WIRE_MAGIC_1 && bytes[2u64] == CHI_WIRE_MAGIC_2 && bytes[3u64] == CHI_WIRE_MAGIC_3;
+            match magic_ok {
+                false -> ChiWireHeaderResult::InvalidMagic,
+                true -> {
+                    let format_version: u32 = read_u32_le(bytes, 4u64);
+                    match format_version == CHI_WIRE_FORMAT_VERSION {
+                        false -> ChiWireHeaderResult::UnsupportedVersion { found_version: format_version },
+                        true -> {
+                            let flags: u32 = read_u32_le(bytes, 8u64);
+                            match flags == CHI_WIRE_FLAGS_NONE {
+                                false -> ChiWireHeaderResult::NonZeroFlags { found_flags: flags },
+                                true -> ChiWireHeaderResult::Ok {
+                                        header: ChiWireHeader { format_version: format_version, flags: flags }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}

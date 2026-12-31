@@ -62,6 +62,8 @@ pub struct ProjectCore {
     pub(crate) core_files: Arc<crate::source::source_imports::SharedCoreFiles>,
     pub(crate) build_library_capture: SharedInstalledCapture, // Memoized capture of the installed Build library.
     pub(crate) build_library_files: Arc<crate::source::source_imports::SharedCoreFiles>,
+    pub(crate) compiler_library_capture: SharedInstalledCapture, // Memoized capture of the installed `{omega}/compiler/` library.
+    pub(crate) compiler_library_files: Arc<crate::source::source_imports::SharedCoreFiles>,
     pub(crate) logical_inventories: SharedLogicalInventories, // Shared parsed inventories per captured package root.
 }
 

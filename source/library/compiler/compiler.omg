@@ -1,0 +1,166 @@
+// Public compiler invocation interface bound to the installed toolchain's compiler.
+//
+// Governing specs:
+// - wiki/spec/chi/chi.md
+// - wiki/spec/packages/toolchain.md#compiler-libraries
+//
+// Security boundary:
+// - Importing `{omega}/compiler/compiler.omg` grants NO ambient host services,
+//   provider selections, installation rights, or Build review exemptions.
+// - Every compilation, checking, publication, and native emission request runs
+//   through explicit `CompilerInvocation` reach and the toolchain's sole
+//   admission and lowered-form checking pipeline.
+
+use chi.omg;
+use psi.omg;
+
+public data TargetArchitecture [copy] {
+    # 1 case X86_64;
+    # 2 case Arm64;
+    # 3 case Wasm32;
+    # 4 case Wasm64;
+}
+
+public data TargetOperatingSystem [copy] {
+    # 1 case Linux;
+    # 2 case MacOs;
+    # 3 case Windows;
+    # 4 case Wasi;
+    # 5 case Freestanding;
+}
+
+public data TargetEnvironment [copy] {
+    architecture: TargetArchitecture;
+    operating_system: TargetOperatingSystem;
+}
+
+// Opaque session descriptor binding an explicit target environment.
+// Grants no ambient services, provider selections, or installation rights.
+public data CompilerSession [copy] {
+    session_token: u64;
+    target: TargetEnvironment;
+}
+
+public data CompileDiagnosticSeverity [copy] {
+    # 1 case Error;
+    # 2 case Warning;
+    # 3 case Note;
+}
+
+public data CompileDiagnostic [copy] {
+    severity: CompileDiagnosticSeverity;
+    code: u32;
+    origin: |chi|::ChiOrigin;
+    byte_offset: u64;
+    message_start: u32;
+    message_len: u32;
+}
+
+public data CompileStatus [copy] {
+    # 0 case Succeeded;
+    # 1 case AdmissionRefused;
+    # 2 case CheckRefused;
+    # 3 case EmissionRefused;
+    # 4 case OutputBufferTooSmall;
+    # 5 case UnsupportedTarget;
+}
+
+public data CompileResult [copy] {
+    status: CompileStatus;
+    output_bytes_written: u64;
+    diagnostic_count: u64;
+    artifact_digest: |psi|::PsiCanonicalDigest;
+}
+
+public data CompileChiRequest<'input> {
+    session: CompilerSession;
+    artifact: |chi|::ChiArtifact<'input>;
+    require_deterministic_output: bool8;
+}
+
+// Explicit compiler invocation service boundary backed by the installed
+// toolchain's compiler. Importing this interface grants no ambient authority.
+public boundary trait CompilerInvocation {
+    machine open_session(
+        target: TargetEnvironment
+    ) -> CompilerSession
+        reaches CompilerInvocation;
+
+    machine admit_chi_bytes(
+        session: CompilerSession,
+        chi_bytes: @[u8],
+        diagnostics_output: @mutable [CompileDiagnostic],
+        diagnostic_text_output: @mutable [u8]
+    ) -> CompileResult
+        reaches CompilerInvocation;
+
+    machine compile_chi_to_psi<'input>(
+        request: CompileChiRequest<'input>,
+        psi_output: @mutable [u8],
+        diagnostics_output: @mutable [CompileDiagnostic],
+        diagnostic_text_output: @mutable [u8]
+    ) -> CompileResult
+        reaches CompilerInvocation;
+
+    machine compile_chi_to_native<'input>(
+        request: CompileChiRequest<'input>,
+        native_output: @mutable [u8],
+        diagnostics_output: @mutable [CompileDiagnostic],
+        diagnostic_text_output: @mutable [u8]
+    ) -> CompileResult
+        reaches CompilerInvocation;
+}
+
+public machine open_session(
+    target: TargetEnvironment
+) -> CompilerSession
+    reaches CompilerInvocation
+{
+    CompilerInvocation::open_session(target)
+}
+
+public machine compile_chi_request<'input>(
+    session: CompilerSession,
+    artifact: |chi|::ChiArtifact<'input>
+) -> CompileChiRequest<'input>
+    reaches none
+{
+    CompileChiRequest {
+        session: session,
+        artifact: artifact,
+        require_deterministic_output: true
+    }
+}
+
+public machine admit_chi_bytes(
+    session: CompilerSession,
+    chi_bytes: @[u8],
+    diagnostics_output: @mutable [CompileDiagnostic],
+    diagnostic_text_output: @mutable [u8]
+) -> CompileResult
+    reaches CompilerInvocation
+{
+    CompilerInvocation::admit_chi_bytes(session, chi_bytes, diagnostics_output, diagnostic_text_output)
+}
+
+public machine compile_chi_to_psi<'input>(
+    request: CompileChiRequest<'input>,
+    psi_output: @mutable [u8],
+    diagnostics_output: @mutable [CompileDiagnostic],
+    diagnostic_text_output: @mutable [u8]
+) -> CompileResult
+    reaches CompilerInvocation
+{
+    CompilerInvocation::compile_chi_to_psi(request, psi_output, diagnostics_output, diagnostic_text_output)
+}
+
+public machine compile_chi_to_native<'input>(
+    request: CompileChiRequest<'input>,
+    native_output: @mutable [u8],
+    diagnostics_output: @mutable [CompileDiagnostic],
+    diagnostic_text_output: @mutable [u8]
+) -> CompileResult
+    reaches CompilerInvocation
+{
+    CompilerInvocation::compile_chi_to_native(request, native_output, diagnostics_output, diagnostic_text_output)
+}

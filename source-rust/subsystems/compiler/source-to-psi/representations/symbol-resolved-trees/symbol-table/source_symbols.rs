@@ -212,6 +212,28 @@ pub fn recognize_build_companion_file(
         .then_some(companion)
 }
 
+/// Authenticate a single source file against the installed `{omega}/compiler/`
+/// toolchain libraries (`chi.omg`, `psi.omg`, `compiler.omg`).
+/// Only a file supplied outside any admitted package graph with
+/// `SourceOrigin::ToolchainLibrary`, package root directory `compiler`, and
+/// exact compiled-in bytes is recognized; a project-local `compiler/chi.omg`
+/// never authenticates as a toolchain compiler library.
+pub fn recognize_compiler_library_file(
+    file: &source_admission::SourceFile,
+) -> Option<language_core::bundled_files::CompilerLibraryFile> {
+    use language_core::bundled_files::CompilerLibraryFile;
+    if file.origin != source_admission::SourceOrigin::ToolchainLibrary
+        || file.package_identity.is_some()
+    {
+        return None;
+    }
+    let relative = file.path.strip_prefix(&file.package_root).ok()?;
+    let library_file =
+        CompilerLibraryFile::from_package_path(file.package_root.file_name()?, relative)?;
+    (bundled_declarations::compiler_library_bytes(library_file) == file.source.as_bytes())
+        .then_some(library_file)
+}
+
 #[cfg(test)]
 mod installed_core_custody {
     use super::*;
@@ -253,5 +275,70 @@ mod installed_core_custody {
             )
             .is_some()
         );
+    }
+
+    #[test]
+    fn compiler_library_recognition_requires_toolchain_library_origin_and_exact_bytes() {
+        use language_core::bundled_files::CompilerLibraryFile;
+        use source_admission::{SourceFile, SourceOrigin};
+        use std::path::PathBuf;
+
+        for expected in CompilerLibraryFile::ALL {
+            let bytes = bundled_declarations::compiler_library_bytes(expected);
+            let source_text = std::str::from_utf8(bytes).expect("valid UTF-8 compiler library");
+            let make_file = |root: &str, origin: SourceOrigin, package_identity, contents: &str| {
+                let root = PathBuf::from(root);
+                SourceFile {
+                    source_id: source_text::SourceId(0),
+                    path: root
+                        .join(expected.package_relative_path())
+                        .into_boxed_path(),
+                    package_root: root.into_boxed_path(),
+                    package_identity,
+                    dependency_scope: source_provenance::DependencyScope::Product,
+                    origin,
+                    resolution_stratum: Default::default(),
+                    source: contents.into(),
+                }
+            };
+            let authentic = make_file(
+                "installation/compiler",
+                SourceOrigin::ToolchainLibrary,
+                None,
+                source_text,
+            );
+            assert_eq!(recognize_compiler_library_file(&authentic), Some(expected));
+
+            // User-origin copy with identical path and bytes must never authenticate.
+            let spoofed_user = make_file("project/compiler", SourceOrigin::User, None, source_text);
+            assert_eq!(recognize_compiler_library_file(&spoofed_user), None);
+
+            // Package-owned file must never authenticate.
+            let spoofed_pkg = make_file(
+                "installation/compiler",
+                SourceOrigin::ToolchainLibrary,
+                Some(PackageKeyIdentity::from_digest([7u8; 32]).unwrap()),
+                source_text,
+            );
+            assert_eq!(recognize_compiler_library_file(&spoofed_pkg), None);
+
+            // Wrong directory or modified bytes must fail closed.
+            let wrong_dir = make_file(
+                "installation/build",
+                SourceOrigin::ToolchainLibrary,
+                None,
+                source_text,
+            );
+            assert_eq!(recognize_compiler_library_file(&wrong_dir), None);
+
+            let altered = format!("{source_text}\n// tampered\n");
+            let tampered = make_file(
+                "installation/compiler",
+                SourceOrigin::ToolchainLibrary,
+                None,
+                &altered,
+            );
+            assert_eq!(recognize_compiler_library_file(&tampered), None);
+        }
     }
 }

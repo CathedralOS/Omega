@@ -114,6 +114,16 @@ pub(super) fn load_source_frontiers(
             Ok(()) => continue,
             Err(frontier) => frontier,
         };
+        let frontier = match try_admit_compiler_library_batch(
+            frontier,
+            source_storage,
+            routing,
+            timings,
+            catalogue,
+        )? {
+            Ok(()) => continue,
+            Err(frontier) => frontier,
+        };
         let frontier = match &routing {
             SourceRouting::Compilation {
                 package_inputs: Some(package_inputs),
@@ -132,6 +142,7 @@ pub(super) fn load_source_frontiers(
             &source_storage.filesystem,
             source_storage.core_files.as_deref(),
             source_storage.build_library_files.as_deref(),
+            source_storage.compiler_library_files.as_deref(),
             timings,
         )?;
         let prepared_metadata: Vec<_> = loaded
@@ -485,6 +496,69 @@ fn try_admit_build_library_batch(
     Ok(Ok(()))
 }
 
+fn try_admit_compiler_library_batch(
+    frontier: Vec<(PathBuf, source_provenance::DependencyScope)>,
+    source_storage: &mut SourceStorage,
+    routing: SourceRouting<'_>,
+    timings: &mut CompileTimings,
+    catalogue: &mut source_compiler::CompilationSources,
+) -> Result<Result<(), Vec<(PathBuf, source_provenance::DependencyScope)>>, Vec<Diagnostic>> {
+    let Some(compiler_lib) = source_storage
+        .compiler_library_files
+        .as_ref()
+        .map(std::sync::Arc::clone)
+    else {
+        return Ok(Err(frontier));
+    };
+    if !source_storage
+        .installed_roots
+        .has_exclusive_compiler_library(compiler_lib.root())
+        || !compiler_lib.owns_mount(&source_storage.filesystem)
+        || !core_routing_eligible(routing, compiler_lib.root())
+    {
+        return Ok(Err(frontier));
+    }
+    let mut indices = Vec::with_capacity(frontier.len());
+    for &(ref path, scope) in &frontier {
+        let Some(index) = compiler_lib.direct_index(path) else {
+            return Ok(Err(frontier));
+        };
+        let Some((_, _, verified_imports)) = compiler_lib.resolved_unit(index) else {
+            return Ok(Err(frontier));
+        };
+        if !verified_imports.is_empty() {
+            return Ok(Err(frontier));
+        }
+        indices.push((index, scope));
+    }
+
+    let (admitted, units) = admit_verified_toolchain_units(
+        &indices,
+        compiler_lib.root(),
+        source_storage,
+        catalogue,
+        compiler_lib.as_ref(),
+        |cache, index| {
+            let (text, parsed, _) = cache
+                .resolved_unit(index)
+                .expect("verified compiler-library unit remains retained");
+            (
+                cache.file_path(index),
+                cache.file_origin(index),
+                text.clone(),
+                std::sync::Arc::clone(parsed),
+            )
+        },
+    )?;
+    let parsed = SourceInput(admitted.into_iter().collect()).append_reusing_arcs(
+        &mut source_storage.syntax_trees,
+        timings,
+        units,
+    )?;
+    source_storage.attach_parsed(parsed);
+    Ok(Ok(()))
+}
+
 fn collect_parsed_units(
     storage: &mut SourceStorage,
     files: &[source_admission::LoadedSource],
@@ -493,7 +567,9 @@ fn collect_parsed_units(
 ) -> Result<Vec<Option<std::sync::Arc<source_compiler::RetainedSourceParse>>>, Vec<Diagnostic>> {
     // Most installed frontiers repeat across siblings. Avoid locking the
     // shared parser table for every batch once this mount knows every unit.
-    if (storage.core_files.is_some() || storage.build_library_files.is_some())
+    if (storage.core_files.is_some()
+        || storage.build_library_files.is_some()
+        || storage.compiler_library_files.is_some())
         && let Some(units) = files
             .iter()
             .map(|file| {
@@ -507,6 +583,12 @@ fn collect_parsed_units(
                             .as_deref()
                             .and_then(|build_lib| build_lib.parsed(file))
                     })
+                    .or_else(|| {
+                        storage
+                            .compiler_library_files
+                            .as_deref()
+                            .and_then(|compiler_lib| compiler_lib.parsed(file))
+                    })
                     .map(Some)
             })
             .collect::<Option<Vec<_>>>()
@@ -517,6 +599,7 @@ fn collect_parsed_units(
     for cache in [
         storage.core_files.as_deref(),
         storage.build_library_files.as_deref(),
+        storage.compiler_library_files.as_deref(),
     ]
     .into_iter()
     .flatten()
@@ -565,6 +648,7 @@ fn append_parsed_units(
         for cache in [
             storage.core_files.as_deref(),
             storage.build_library_files.as_deref(),
+            storage.compiler_library_files.as_deref(),
         ]
         .into_iter()
         .flatten()

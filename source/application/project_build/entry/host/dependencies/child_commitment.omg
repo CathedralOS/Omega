@@ -211,11 +211,12 @@ machine installed(
             true
         },
         _ -> {
-            // Authored {omega} imports expose language/core and build. Their
-            // installed roots end in core and build respectively.
+            // Authored {omega} imports expose language/core, build, and compiler.
+            // Their installed roots end in core, build, and compiler respectively.
             let root: u64 = match {
                 path.length > 14 && |bytes|::bytes_equal(@path[..14], "language/core/") -> 13,
                 path.length > 6 && |bytes|::bytes_equal(@path[..6], "build/") -> 5,
+                path.length > 9 && |bytes|::bytes_equal(@path[..9], "compiler/") -> 8,
                 _ -> 0
             };
             match root != 0 {

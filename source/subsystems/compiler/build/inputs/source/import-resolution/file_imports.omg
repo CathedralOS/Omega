@@ -14,6 +14,7 @@ public const PURPOSE_BUILD: u8 = 1u8;
 public const CORE_STRIP_OK: u8 = 0u8;
 public const CORE_STRIP_ERR_BUILD_ONLY_IN_BUILD: u8 = 1u8;
 public const CORE_STRIP_ERR_EXPECTED_CORE_PREFIX: u8 = 2u8;
+public const CORE_STRIP_OK_COMPILER: u8 = 3u8;
 
 public const SELECTION_SELECTED: u8 = 0u8;
 public const SELECTION_PACKAGE: u8 = 1u8;
@@ -30,6 +31,7 @@ public const ROOT_TARGET_LOCAL: u8 = 0u8;
 public const ROOT_TARGET_TOOLCHAIN_CORE: u8 = 1u8;
 public const ROOT_TARGET_TOOLCHAIN_BUILD: u8 = 2u8;
 public const ROOT_TARGET_PACKAGE: u8 = 3u8;
+public const ROOT_TARGET_TOOLCHAIN_COMPILER: u8 = 4u8;
 
 public const CAPTURE_OK_FOUND: u8 = 0u8;
 public const CAPTURE_OK_ABSENT: u8 = 1u8;
@@ -145,11 +147,21 @@ public machine is_build_file(
     root_is_omega && has_prefix(relative, @build_prefix[..])
 }
 
-// Mirrors `files.rs::core_relative_path`.
+// Mirrors `files.rs::is_compiler_file`.
+public machine is_compiler_file(
+    root_is_omega: bool8,
+    relative: @[u8]
+) -> bool8 {
+    let compiler_prefix: [u8; 9] = "compiler/";
+    root_is_omega && has_prefix(relative, @compiler_prefix[..])
+}
+
+// Mirrors `files.rs::core_relative_path` plus `{omega}/compiler/` recognition.
 public machine core_relative_strip(
     relative: @[u8]
 ) -> CoreRelativeResult {
     let build_prefix: [u8; 6] = "build/";
+    let compiler_prefix: [u8; 9] = "compiler/";
     let core_prefix: [u8; 14] = "language/core/";
     let outcome: CoreRelativeResult = match has_prefix(relative, @build_prefix[..]) {
         true -> CoreRelativeResult {
@@ -157,12 +169,17 @@ public machine core_relative_strip(
                 prefix_offset: 0u64
             },
         false -> {
-            match has_prefix(relative, @core_prefix[..]) {
-                true -> CoreRelativeResult { status: CORE_STRIP_OK, prefix_offset: 14u64 },
-                false -> CoreRelativeResult {
-                        status: CORE_STRIP_ERR_EXPECTED_CORE_PREFIX,
-                        prefix_offset: 0u64
+            match has_prefix(relative, @compiler_prefix[..]) {
+                true -> CoreRelativeResult { status: CORE_STRIP_OK_COMPILER, prefix_offset: 9u64 },
+                false -> {
+                    match has_prefix(relative, @core_prefix[..]) {
+                        true -> CoreRelativeResult { status: CORE_STRIP_OK, prefix_offset: 14u64 },
+                        false -> CoreRelativeResult {
+                                status: CORE_STRIP_ERR_EXPECTED_CORE_PREFIX,
+                                prefix_offset: 0u64
+                            }
                     }
+                }
             }
         }
     };
@@ -176,6 +193,7 @@ public machine select_toolchain_import(
     captured_file_found: bool8
 ) -> FileSelectionOutcome {
     let build_prefix: [u8; 6] = "build/";
+    let compiler_prefix: [u8; 9] = "compiler/";
     let outcome: FileSelectionOutcome = match source_scope == SCOPE_BUILD && has_prefix(relative, @build_prefix[..]) {
         true -> {
             match captured_file_found {
@@ -194,40 +212,64 @@ public machine select_toolchain_import(
             }
         },
         false -> {
-            let core_result: CoreRelativeResult = core_relative_strip(relative);
-            match core_result.status != CORE_STRIP_OK {
-                true ->
-                    FileSelectionOutcome {
-                        kind: SELECTION_ERR_TOOLCHAIN_INVALID,
-                        target_kind: ROOT_TARGET_TOOLCHAIN_CORE,
-                        owner_package: 0u64,
-                        is_foreign: false
-                    },
-                false -> {
+            match has_prefix(relative, @compiler_prefix[..]) {
+                true -> {
+                    // `{omega}/compiler/` is admitted in both Build and Product scopes
+                    // and always fails closed when missing (never unbound, project, or Git).
                     match captured_file_found {
                         true ->
                             FileSelectionOutcome {
                                 kind: SELECTION_SELECTED,
+                                target_kind: ROOT_TARGET_TOOLCHAIN_COMPILER,
+                                owner_package: 0u64,
+                                is_foreign: false
+                            },
+                        false ->
+                            FileSelectionOutcome {
+                                kind: SELECTION_ERR_MISSING_CAPTURED_FILE,
+                                target_kind: ROOT_TARGET_TOOLCHAIN_COMPILER,
+                                owner_package: 0u64,
+                                is_foreign: false
+                            }
+                    }
+                },
+                false -> {
+                    let core_result: CoreRelativeResult = core_relative_strip(relative);
+                    match core_result.status != CORE_STRIP_OK {
+                        true ->
+                            FileSelectionOutcome {
+                                kind: SELECTION_ERR_TOOLCHAIN_INVALID,
                                 target_kind: ROOT_TARGET_TOOLCHAIN_CORE,
                                 owner_package: 0u64,
                                 is_foreign: false
                             },
                         false -> {
-                            match source_scope == SCOPE_BUILD {
+                            match captured_file_found {
                                 true ->
                                     FileSelectionOutcome {
-                                        kind: SELECTION_UNBOUND,
+                                        kind: SELECTION_SELECTED,
                                         target_kind: ROOT_TARGET_TOOLCHAIN_CORE,
                                         owner_package: 0u64,
                                         is_foreign: false
                                     },
-                                false ->
-                                    FileSelectionOutcome {
-                                        kind: SELECTION_ERR_MISSING_CAPTURED_FILE,
-                                        target_kind: ROOT_TARGET_TOOLCHAIN_CORE,
-                                        owner_package: 0u64,
-                                        is_foreign: false
+                                false -> {
+                                    match source_scope == SCOPE_BUILD {
+                                        true ->
+                                            FileSelectionOutcome {
+                                                kind: SELECTION_UNBOUND,
+                                                target_kind: ROOT_TARGET_TOOLCHAIN_CORE,
+                                                owner_package: 0u64,
+                                                is_foreign: false
+                                            },
+                                        false ->
+                                            FileSelectionOutcome {
+                                                kind: SELECTION_ERR_MISSING_CAPTURED_FILE,
+                                                target_kind: ROOT_TARGET_TOOLCHAIN_CORE,
+                                                owner_package: 0u64,
+                                                is_foreign: false
+                                            }
                                     }
+                                }
                             }
                         }
                     }

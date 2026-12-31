@@ -586,16 +586,27 @@ machine matches_import(
     let outcome: bool8 = match installed {
         false -> |import_path|::exact_path_matches_components(path, source, components),
         true -> {
-            let prefix: |custody|::StripResult = |custody|::strip_path_prefix(path, "language/core");
-            let start: u64 = match prefix.ok {
-                true -> prefix.offset,
-                false -> 0u64
-            };
-            match {
-                start >= path.length -> false,
-                components.length > 2u64 && component_equals(source, components[0u64], "language") && component_equals(source, components[1u64], "core") ->
-                    |import_path|::exact_path_matches_components(@path[start..], source, @components[2u64..]),
-                _ -> |import_path|::exact_path_matches_components(@path[start..], source, components)
+            let compiler_prefix: |custody|::StripResult = |custody|::strip_path_prefix(path, "compiler");
+            match compiler_prefix.ok && compiler_prefix.offset < path.length {
+                true -> {
+                    match components.length > 1u64 && component_equals(source, components[0u64], "compiler") {
+                        true -> |import_path|::exact_path_matches_components(@path[compiler_prefix.offset..], source, @components[1u64..]),
+                        false -> |import_path|::exact_path_matches_components(path, source, components)
+                    }
+                },
+                false -> {
+                    let prefix: |custody|::StripResult = |custody|::strip_path_prefix(path, "language/core");
+                    let start: u64 = match prefix.ok {
+                        true -> prefix.offset,
+                        false -> 0u64
+                    };
+                    match {
+                        start >= path.length -> false,
+                        components.length > 2u64 && component_equals(source, components[0u64], "language") && component_equals(source, components[1u64], "core") ->
+                            |import_path|::exact_path_matches_components(@path[start..], source, @components[2u64..]),
+                        _ -> |import_path|::exact_path_matches_components(@path[start..], source, components)
+                    }
+                }
             }
         }
     };

@@ -52,6 +52,28 @@ public machine test_file_imports_and_reconciled_custody()
     let tb_bad: |file_imports|::FileSelectionOutcome = |file_imports|::select_toolchain_import(|file_imports|::SCOPE_PRODUCT, @p_build[..], true);
     require_true(tb_bad.kind == |file_imports|::SELECTION_ERR_TOOLCHAIN_INVALID);
 
+    // `{omega}/compiler/...` is admitted in BOTH Build and Product scopes and fails closed when missing.
+    let p_compiler: [u8; 16] = "compiler/chi.omg";
+    require_true(|file_imports|::is_compiler_file(true, @p_compiler[..]));
+    require_true(!|file_imports|::is_compiler_file(false, @p_compiler[..]));
+    require_true(!|file_imports|::is_compiler_file(true, @p_core[..]));
+    let compiler_strip: |file_imports|::CoreRelativeResult = |file_imports|::core_relative_strip(@p_compiler[..]);
+    require_true(compiler_strip.status == |file_imports|::CORE_STRIP_OK_COMPILER && compiler_strip.prefix_offset == 9u64);
+    let tc_build_ok: |file_imports|::FileSelectionOutcome = |file_imports|::select_toolchain_import(|file_imports|::SCOPE_BUILD, @p_compiler[..], true);
+    require_true(tc_build_ok.kind == |file_imports|::SELECTION_SELECTED && tc_build_ok.target_kind == |file_imports|::ROOT_TARGET_TOOLCHAIN_COMPILER);
+    let tc_product_ok: |file_imports|::FileSelectionOutcome = |file_imports|::select_toolchain_import(|file_imports|::SCOPE_PRODUCT, @p_compiler[..], true);
+    require_true(tc_product_ok.kind == |file_imports|::SELECTION_SELECTED && tc_product_ok.target_kind == |file_imports|::ROOT_TARGET_TOOLCHAIN_COMPILER);
+    let tc_build_missing: |file_imports|::FileSelectionOutcome = |file_imports|::select_toolchain_import(|file_imports|::SCOPE_BUILD, @p_compiler[..], false);
+    require_true(tc_build_missing.kind == |file_imports|::SELECTION_ERR_MISSING_CAPTURED_FILE && tc_build_missing.target_kind == |file_imports|::ROOT_TARGET_TOOLCHAIN_COMPILER);
+    let tc_product_missing: |file_imports|::FileSelectionOutcome = |file_imports|::select_toolchain_import(
+        |file_imports|::SCOPE_PRODUCT,
+        @p_compiler[..],
+        false
+    );
+    require_true(tc_product_missing.kind == |file_imports|::SELECTION_ERR_MISSING_CAPTURED_FILE && tc_product_missing.target_kind == |file_imports|::ROOT_TARGET_TOOLCHAIN_COMPILER);
+    let tc_other_bad: |file_imports|::FileSelectionOutcome = |file_imports|::select_toolchain_import(|file_imports|::SCOPE_BUILD, @p_other[..], true);
+    require_true(tc_other_bad.kind == |file_imports|::SELECTION_ERR_TOOLCHAIN_INVALID);
+
     // Standalone `{omega}/language/core/...` succeeds even with no current_root; local/dep fails without root.
     let s_core: |file_imports|::FileSelectionOutcome = |file_imports|::file_import_select_standalone(
         |file_imports|::StandaloneImportInput {

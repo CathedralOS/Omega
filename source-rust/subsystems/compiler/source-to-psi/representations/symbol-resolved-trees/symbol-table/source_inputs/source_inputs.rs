@@ -22,7 +22,7 @@
 // Provenance: unit tests live in inline `mod tests` and `mod identity_tests`
 // at the bottom of this file.
 
-use language_core::bundled_files::{BuildCompanionFile, BundledFile};
+use language_core::bundled_files::{BuildCompanionFile, BundledFile, CompilerLibraryFile};
 use record_storage::{Record, RecordError, RecordReader, RecordWriter};
 use source_admission::SourceFile;
 use source_admission::SourceOrigin;
@@ -436,11 +436,12 @@ impl Record for SourceMap {
     }
 }
 
-/// Embedded library file matched against compiler bytes (core or Build companion).
+/// Embedded library file matched against compiler bytes (core, Build companion, or compiler library).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum AdmittedBundledFile {
     Core(BundledFile),
     BuildCompanion(BuildCompanionFile),
+    CompilerLibrary(CompilerLibraryFile),
 }
 
 fn recognize_bundled_file(file: &SourceFile) -> Option<AdmittedBundledFile> {
@@ -449,6 +450,10 @@ fn recognize_bundled_file(file: &SourceFile) -> Option<AdmittedBundledFile> {
         .or_else(|| {
             crate::source_symbols::recognize_build_companion_file(file)
                 .map(AdmittedBundledFile::BuildCompanion)
+        })
+        .or_else(|| {
+            crate::source_symbols::recognize_compiler_library_file(file)
+                .map(AdmittedBundledFile::CompilerLibrary)
         })
 }
 

@@ -1,6 +1,6 @@
 // We resolve an authored `use` filename in its owning package, a directly granted
 // dependency, or the installed `{omega}` toolchain roots (`build/` in Build scope,
-// `language/core/` otherwise).
+// `compiler/` in both Build and Product scopes, `language/core/` otherwise).
 //
 // `FileImport::standalone` and `FileImport::reconciled` classify each import into
 // an immediately selected captured file (`FileSelection::Selected`), a deferred
@@ -46,6 +46,7 @@ pub(super) struct FileImport<'a> {
     source: &'a ParsedSourceSummary,
     core_files: Option<&'a core_files::CoreFiles>,
     build_library_files: Option<&'a core_files::CoreFiles>,
+    compiler_library_files: Option<&'a core_files::CoreFiles>,
 }
 
 pub(super) enum FileSelection {
@@ -64,6 +65,7 @@ impl<'a> FileImport<'a> {
             source,
             core_files: None,
             build_library_files: None,
+            compiler_library_files: None,
         }
     }
 
@@ -77,6 +79,14 @@ impl<'a> FileImport<'a> {
         files: Option<&'a core_files::CoreFiles>,
     ) -> Self {
         self.build_library_files = files;
+        self
+    }
+
+    pub(super) fn with_compiler_library_files(
+        mut self,
+        files: Option<&'a core_files::CoreFiles>,
+    ) -> Self {
+        self.compiler_library_files = files;
         self
     }
 
@@ -105,22 +115,35 @@ impl<'a> FileImport<'a> {
         ]
     }
 
+    fn lookup_captured(
+        &self,
+        root: &Path,
+        relative: &str,
+        filesystem: &SourceFileSystem,
+    ) -> Result<Option<PathBuf>, Vec<Diagnostic>> {
+        match self
+            .core_files
+            .and_then(|files| files.resolve(root, relative))
+            .or_else(|| {
+                self.build_library_files
+                    .and_then(|files| files.resolve(root, relative))
+            })
+            .or_else(|| {
+                self.compiler_library_files
+                    .and_then(|files| files.resolve(root, relative))
+            }) {
+            Some(path) => Ok(Some(path)),
+            None => captured_file(root, Path::new(relative), filesystem),
+        }
+    }
+
     fn select_captured(
         &self,
         root: &Path,
         relative: &str,
         filesystem: &SourceFileSystem,
     ) -> Result<FileSelection, Vec<Diagnostic>> {
-        let selected = match self
-            .core_files
-            .and_then(|files| files.resolve(root, relative))
-            .or_else(|| {
-                self.build_library_files
-                    .and_then(|files| files.resolve(root, relative))
-            }) {
-            Some(path) => Some(path),
-            None => captured_file(root, Path::new(relative), filesystem)?,
-        };
+        let selected = self.lookup_captured(root, relative, filesystem)?;
         let Some(path) = selected else {
             if self.source.scope == DependencyScope::Build {
                 return Ok(FileSelection::Unbound);
@@ -137,11 +160,40 @@ impl<'a> FileImport<'a> {
         }))
     }
 
+    /// Selects a captured file and always fails closed when absent, in both
+    /// `Build` and `Product` scopes (never leaving missing `{omega}/compiler/`
+    /// imports unbound or searching project/Git fallbacks).
+    fn select_captured_fail_closed(
+        &self,
+        root: &Path,
+        relative: &str,
+        filesystem: &SourceFileSystem,
+    ) -> Result<FileSelection, Vec<Diagnostic>> {
+        let Some(path) = self.lookup_captured(root, relative, filesystem)? else {
+            return Err(self.error(format!(
+                "no admitted toolchain compiler library `{}` in {}",
+                relative,
+                root.display()
+            )));
+        };
+        Ok(FileSelection::Selected(ResolvedSourceImport {
+            occurrence: self.occurrence(),
+            path: path.into(),
+        }))
+    }
+
     fn toolchain(&self, filesystem: &SourceFileSystem) -> Result<FileSelection, Vec<Diagnostic>> {
         if self.source.scope == DependencyScope::Build
             && let Some(relative) = self.path.strip_prefix("build/")
         {
             return self.select_captured(&super::bundled_build_root()?, relative, filesystem);
+        }
+        if let Some(relative) = self.path.strip_prefix("compiler/") {
+            return self.select_captured_fail_closed(
+                &super::bundled_compiler_root()?,
+                relative,
+                filesystem,
+            );
         }
         let relative = core_relative_path(self.path).map_err(|reason| self.error(reason.into()))?;
         self.select_captured(&super::bundled_core_root()?, relative, filesystem)
@@ -282,6 +334,10 @@ pub(super) fn is_build_file(root: Option<&str>, path: &str) -> bool {
     root == Some("omega") && path.starts_with("build/")
 }
 
+pub(super) fn is_compiler_file(root: Option<&str>, path: &str) -> bool {
+    root == Some("omega") && path.starts_with("compiler/")
+}
+
 impl super::SourceStorage {
     /// Capture the selected installation before resolving its first authored Build import.
     /// Closed custody keeps the loaded declarations local to their directory and file bindings.
@@ -302,6 +358,28 @@ impl super::SourceStorage {
             })
         {
             self.admit_shared_build_library(&super::bundled_build_root()?)?;
+        }
+        Ok(())
+    }
+
+    /// Capture the installed `{omega}/compiler/` toolchain library root on demand
+    /// before resolving any `{omega}/compiler/...` import in either Build or Product scope.
+    pub(super) fn capture_imported_compiler_library(
+        &mut self,
+        parsed: &source_compiler::ParsedSourceBatch,
+    ) -> Result<(), Vec<Diagnostic>> {
+        if parsed
+            .sources
+            .span_or_empty(parsed.batch)
+            .iter()
+            .any(|unit| {
+                unit.imports.iter().any(|import| {
+                    import.used_in(unit.scope)
+                        && is_compiler_file(import.target.root.as_deref(), &import.target.path)
+                })
+            })
+        {
+            self.admit_shared_compiler_library(&super::bundled_compiler_root()?)?;
         }
         Ok(())
     }

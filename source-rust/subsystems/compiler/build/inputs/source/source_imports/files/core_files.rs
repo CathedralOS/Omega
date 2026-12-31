@@ -229,7 +229,9 @@ impl CoreFiles {
             let (relative, authored_path) = match import.target.root.as_deref() {
                 None => (import.target.path.as_ref(), import.target.path.clone()),
                 Some("omega") => {
-                    if super::is_build_file(Some("omega"), &import.target.path) {
+                    if super::is_build_file(Some("omega"), &import.target.path)
+                        || super::is_compiler_file(Some("omega"), &import.target.path)
+                    {
                         return None;
                     }
                     let relative = super::core_relative_path(&import.target.path).ok()?;
@@ -267,6 +269,7 @@ impl CoreFiles {
             }
             if import.target.root.as_deref() != Some("omega")
                 || super::is_build_file(Some("omega"), &import.target.path)
+                || super::is_compiler_file(Some("omega"), &import.target.path)
             {
                 return None;
             }

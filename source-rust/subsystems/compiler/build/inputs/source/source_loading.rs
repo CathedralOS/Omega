@@ -13,6 +13,7 @@ pub(crate) fn load_source_files(
     filesystem: &SourceFileSystem,
     core_files: Option<&super::source_imports::CoreFiles>,
     build_library_files: Option<&super::source_imports::CoreFiles>,
+    compiler_library_files: Option<&super::source_imports::CoreFiles>,
     timings: &mut CompileTimings,
 ) -> Result<Vec<SourceContents>, Vec<Diagnostic>> {
     let file_count = frontier.len() as u64;
@@ -24,6 +25,10 @@ pub(crate) fn load_source_files(
                     .and_then(|files| files.read_direct(&path, filesystem))
                     .or_else(|| {
                         build_library_files.and_then(|files| files.read_direct(&path, filesystem))
+                    })
+                    .or_else(|| {
+                        compiler_library_files
+                            .and_then(|files| files.read_direct(&path, filesystem))
                     })
                     .unwrap_or_else(|| filesystem.read_to_string(&path))
                     .map_err(|error| {
@@ -106,6 +111,7 @@ mod tests {
             &SourceFileSystem::new(),
             None,
             None,
+            None,
             &mut timings,
         )
         .unwrap();
@@ -124,6 +130,7 @@ mod tests {
         let errors = load_source_files(
             vec![(unreadable.clone(), DependencyScope::Product)],
             &SourceFileSystem::new(),
+            None,
             None,
             None,
             &mut timings,
