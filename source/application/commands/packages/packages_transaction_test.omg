@@ -1,0 +1,590 @@
+// End-to-end positive and fail-closed negative twin integration tests for
+// PM-3 live package transactions (`install`, `update`, `--resume`,
+// `--discard-review`, `--dangerously-accept-all`), hardened Git snapshot
+// acquisition/materialization, tamper-proof review recovery, and real
+// double-verified `omega.lock` v4 publication.
+
+use arguments/build_inputs.omg as capture;
+use commands/packages/candidate_host.omg;
+use commands/packages/recovery.omg as publication;
+use project_build/inputs/host_target.omg as hosted;
+use project_build/native/native_capture.omg;
+use project_build/project_build.omg;
+use {backend_target}/target_profile.omg as profile;
+use {omega}/language/core/authority/filesystem_authority.omg;
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
+use {omega}/language/core/collections/slice.omg as slice_ops;
+use {omega}/language/core/process/program_launch.omg;
+use {omega_package_manager}/driver/driver.omg as package_driver;
+use {omega_package_manager}/driver/planning/command_plan.omg as planning;
+use {omega_package_manager}/driver/transactions/publication_recovery.omg as tx_recovery;
+use {omega_package_manager}/driver/transactions/transaction_driver.omg as tx_driver;
+use {platform_custody}/capabilities/capability_and_custody.omg as cap_custody;
+use {platform_custody}/capabilities/host_capability.omg as custody;
+use {platform_custody}/directories/temporary_directory.omg as temp_dir;
+use {platform_custody}/files/record_file.omg;
+use {system}/console_process/console_process.omg;
+use {system}/filesystem/filesystem.omg;
+use {system}/filesystem/filesystem_host.omg as fs_host;
+use {system}/time/time_host.omg;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/pages.omg as vm_pages;
+use {system}/virtual_memory/virtual_memory.omg;
+use {wire}/record_views.omg as views;
+
+public trait PackagesTransactionPm3Tests {
+    machine run()
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort;
+}
+
+machine pm3_test_require(
+    condition: bool8
+)
+    crashes? Trap
+{
+    match condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+machine pm3_test_create_dir(
+    path: @[u8]
+) -> bool8
+    blocks?
+    reaches |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+{
+    let ok: bool8 = match |byte_obs|::no_nul(path) {
+        false -> false,
+        true -> blocks? do_mkdir(path)
+    };
+    ok
+
+    machine do_mkdir(
+        checked: @[u8]
+    ) -> bool8
+        requires |byte_obs|::no_nul(checked)
+        blocks?
+        reaches |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+    {
+        let res: |filesystem|::UnitResult = blocks? |filesystem|::Filesystem::create_dir(checked as + |fs_host|::Path);
+        res in |filesystem|::UnitResult::Ok
+    }
+}
+
+machine pm3_test_write_file(
+    root: @[u8],
+    rel: @[u8],
+    content: @[u8]
+) -> bool8
+    blocks?
+    terminates?
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
+{
+    mutable opts: |cap_custody|::OpenOptionsSpec = |cap_custody|::default_open_options();
+    opts.write = true;
+    opts.create = true;
+    opts.truncate = true;
+    opts.follow_symlinks = false;
+    let opened: |custody|::HostOpenOutcome = blocks? |custody|::open_file_with(root, rel, @opts);
+    let ok: bool8 = match opened.status != |custody|::HOST_OK {
+        true -> false,
+        false -> {
+            let w: |custody|::HostUnitOutcome = blocks? |custody|::write_all_to_file(opened.file, content);
+            let s: |custody|::HostUnitOutcome = blocks? |custody|::sync_file(opened.file);
+            let c: |custody|::HostUnitOutcome = blocks? |custody|::close_file(opened.file);
+            w.status == |custody|::HOST_OK && s.status == |custody|::HOST_OK && c.status == |custody|::HOST_OK
+        }
+    };
+    ok
+}
+
+machine pm3_test_file_exists(
+    root: @[u8],
+    rel: @[u8]
+) -> bool8
+    blocks?
+    reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+{
+    let st: |custody|::HostStatOutcome = blocks? |custody|::stat_path(root, rel, false);
+    st.status == |custody|::HOST_OK && st.file_type == |cap_custody|::FILE_TYPE_REGULAR
+}
+
+machine pm3_test_audit_lock_file(
+    root: @[u8],
+    target_id: u64
+) -> bool8
+    blocks?
+    terminates?
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
+{
+    let st: |custody|::HostStatOutcome = blocks? |custody|::stat_path(root, "omega.lock", false);
+    let outcome: bool8 = match st.status != |custody|::HOST_OK || st.size_bytes == 0u64 || st.size_bytes > 1048576u64 {
+        true -> false,
+        false ->
+            match |dynamic_buffer|::allocate_zeroed::<u8>(st.size_bytes) {
+                |dynamic_buffer|::CreateOutcome::Failed -> false,
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as owned_lock } -> {
+                    mutable lock_buf: |dynamic_buffer|::DynamicBuffer<u8> = move owned_lock;
+                    let rd: |custody|::HostIoOutcome = blocks? |custody|::read_regular_file_bytes(
+                        root,
+                        "omega.lock",
+                        |dynamic_buffer|::as_mut_slice::<u8>(@mutable lock_buf)
+                    );
+                    let audited: bool8 = match rd.status != |custody|::HOST_OK || rd.byte_count != st.size_bytes {
+                        true -> false,
+                        false -> {
+                            let tids: [u64; 1] = [target_id];
+                            |tx_driver|::audit_lockfile_v4_bytes(|dynamic_buffer|::as_slice::<u8>(@lock_buf), @tids[..])
+                        }
+                    };
+                    |dynamic_buffer|::release::<u8>(move lock_buf);
+                    audited
+                }
+            }
+    };
+    outcome
+}
+
+machine pm3_test_run_cmd(
+    exe: @[u8],
+    args: @[@[u8]],
+    cwd: @[u8]
+) -> bool8
+    blocks?
+    terminates?
+    reaches |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
+{
+    let envp: [@[u8]; 4] = [
+        "GIT_AUTHOR_NAME=OmegaTest",
+        "GIT_AUTHOR_EMAIL=test@example.invalid",
+        "GIT_COMMITTER_NAME=OmegaTest",
+        "GIT_COMMITTER_EMAIL=test@example.invalid"
+    ];
+    let out_res: |dynamic_buffer|::CreateOutcome<u8> = |dynamic_buffer|::allocate_zeroed::<u8>(16384u64);
+    let outcome: bool8 = match out_res {
+        |dynamic_buffer|::CreateOutcome::Failed -> false,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as owned_out } -> {
+            mutable out_buf: |dynamic_buffer|::DynamicBuffer<u8> = move owned_out;
+            let res: bool8 = match |dynamic_buffer|::allocate_zeroed::<u8>(16384u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> false,
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as owned_err } -> {
+                    mutable err_buf: |dynamic_buffer|::DynamicBuffer<u8> = move owned_err;
+                    let raw: |native_capture|::Result = blocks? |native_capture|::run_command_with_stdin(
+                        exe,
+                        args,
+                        cwd,
+                        @envp[..],
+                        "",
+                        |dynamic_buffer|::as_mut_slice::<u8>(@mutable out_buf),
+                        |dynamic_buffer|::as_mut_slice::<u8>(@mutable err_buf)
+                    );
+                    |dynamic_buffer|::release::<u8>(move err_buf);
+                    match raw {
+                        |native_capture|::Result::Observed { status,.. } ->
+                            match status {
+                                |console_process|::ExitStatus::Exited { code } -> code == 0u32,
+                                _ -> false
+                            },
+                        _ -> false
+                    }
+                }
+            };
+            |dynamic_buffer|::release::<u8>(move out_buf);
+            res
+        }
+    };
+    outcome
+}
+
+machine pm3_test_make_temp_dir(
+    prefix: @[u8],
+    out_buf: @mutable [u8; 128]
+) -> u64
+    ensures result <= 128u64
+    blocks?
+    reaches |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |time_host|::TimeHost
+{
+    let ticks: u64 = |time_host|::TimeHost::monotonic_ticks();
+    mutable name_buf: [u8; 64];
+    let fmt: |record_file|::FormatNameResult = |temp_dir|::format_temporary_directory_name(prefix, ticks, 0u64, @mutable name_buf[..]);
+    let outcome: u64 = match fmt.status != |temp_dir|::TEMP_DIR_OK || fmt.len == 0u64 || fmt.len > 64u64 {
+        true -> 0u64,
+        false -> {
+            let pfx: @[u8] = "/tmp/";
+            _ = |slice_ops|::copy_bytes_range(pfx, @mutable out_buf[..], 0u64, 0u64, pfx.length);
+            _ = |slice_ops|::copy_bytes_range(@name_buf[0u64..fmt.len], @mutable out_buf[..], 0u64, pfx.length, fmt.len);
+            let total: u64 = pfx.length + fmt.len;
+            match blocks? pm3_test_create_dir(@out_buf[0u64..total]) {
+                true -> total,
+                false -> 0u64
+            }
+        }
+    };
+    outcome
+}
+
+machine pm3_test_cleanup_dir(
+    path: @[u8]
+)
+    blocks?
+    terminates?
+    reaches |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
+{
+    let rm_args: [@[u8]; 3] = ["-rf", "--", path];
+    _ = blocks? pm3_test_run_cmd("/bin/rm", @rm_args[..], "/tmp");
+}
+
+machine pm3_test_swap_first_byte(
+    buf: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+    new_byte: u8
+) -> u8
+    requires buf.length > 0u64
+{
+    let slice: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(buf);
+    let old: u8 = slice[0u64];
+    slice[0u64] = new_byte;
+    old
+}
+
+machine pm3_make_single_arg(
+    arg_text: @[u8],
+    args_slice: @mutable [|capture|::BuildArguments],
+    sel_out: @mutable |planning|::Selection
+) -> bool8 {
+    let ok: bool8 = match args_slice.length == 0u64 {
+        true -> false,
+        false ->
+            match arg_text.length == 0u64 || arg_text.length > args_slice[0u64].bytes.length {
+                true -> false,
+                false -> {
+                    _ = |slice_ops|::copy_bytes_range(arg_text, @mutable args_slice[0u64].bytes[..], 0u64, 0u64, arg_text.length);
+                    args_slice[0u64].spans[0u64] = |views|::FieldSpan { offset: 0u64, length: arg_text.length };
+                    sel_out.count = 1u64;
+                    sel_out.used = arg_text.length;
+                    true
+                }
+            }
+    };
+    ok
+}
+
+// End-to-end test 1: local Path `install`, review files (`review-<target>.txt`,
+// `review-build.txt`, `source-diff.txt`), tampered review refusal, `--resume`
+// `--dangerously-accept-all` real `omega.lock` v4 publication & `lock_audit_bridge`
+// verification, plus `--discard-review`.
+public machine test_pm3_local_install_tamper_refusal_resume_publish_and_discard()
+    satisfies PackagesTransactionPm3Tests::run
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    mutable proj_buf: [u8; 128];
+    let proj_len: u64 = blocks? pm3_test_make_temp_dir("pm3loc", @mutable proj_buf);
+    pm3_test_require(proj_len > 0u64);
+    let proj: @[u8] = @proj_buf[0u64..proj_len];
+
+    mutable dep_dir_buf: [u8; 160];
+    _ = |slice_ops|::copy_bytes_range(proj, @mutable dep_dir_buf[..], 0u64, 0u64, proj_len);
+    let dep_suffix: @[u8] = "/dep_a";
+    _ = |slice_ops|::copy_bytes_range(dep_suffix, @mutable dep_dir_buf[..], 0u64, proj_len, dep_suffix.length);
+    let dep_dir_ok: bool8 = blocks? pm3_test_create_dir(@dep_dir_buf[0u64..proj_len + dep_suffix.length]);
+
+    let root_build: @[u8] = "use {omega}/build/dependency.omg;\n\nmachine build(\n    builder: @mutable BuildPlan\n) {\n    builder.product = BuildProduct::Application { name: \"demo_app\" };\n}\n";
+    let dep_build: @[u8] = "use {omega}/build/dependency.omg;\n\nmachine build(\n    builder: @mutable BuildPlan\n) {\n    builder.product = BuildProduct::Package { name: \"dep_a\" };\n}\n";
+    let setup_ok: bool8 = dep_dir_ok && blocks? pm3_test_write_file(proj, "build.omg", root_build) && blocks? pm3_test_write_file(
+        proj,
+        "dep_a/build.omg",
+        dep_build
+    );
+
+    mutable selection: |planning|::Selection = zero_value::<|planning|::Selection>();
+    selection.update = false;
+    selection.accept_all = false;
+    let host_profile: u8 = |hosted|::HostTarget::profile();
+    let host_tid: u64 = |package_driver|::parse_target_profile_id(|profile|::profile_identity(host_profile));
+    let empty_profiles: [u8; 0] = [];
+    let args_res: |vm_pages|::ZeroedAllocation<|capture|::BuildArguments> = |vm_pages|::allocate_zeroed::<|capture|::BuildArguments>(1u64);
+    let flow_ok: bool8 = match args_res {
+        |vm_pages|::ZeroedAllocation::Failed -> false,
+        |vm_pages|::ZeroedAllocation::Ready { storage as owned_args } -> {
+            mutable args_buf: |vm_pages|::PageBuffer<|capture|::BuildArguments> = move owned_args;
+            let arg_ok: bool8 = pm3_make_single_arg("dep_a", |vm_pages|::as_mut_slice::<|capture|::BuildArguments>(@mutable args_buf), @mutable selection);
+            let inner_ok: bool8 = match !arg_ok {
+                true -> false,
+                false ->
+                    match |dynamic_buffer|::allocate_zeroed::<u8>(4096u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> false,
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as owned_manual } -> {
+                            mutable manual_buf: |dynamic_buffer|::DynamicBuffer<u8> = move owned_manual;
+                            let args_slice: @[|capture|::BuildArguments] = |vm_pages|::as_slice::<|capture|::BuildArguments>(@args_buf);
+                            let checked_flow: bool8 = match args_slice.length == 0u64 {
+                                true -> false,
+                                false -> {
+                                    // Step 1: Fresh install generates proposal + review-<target>.txt + review-build.txt + source-diff.txt.
+                                    let begin_out: |publication|::Outcome = blocks? |publication|::complete(
+                                        proj,
+                                        |tx_recovery|::Request::Begin,
+                                        @selection,
+                                        @empty_profiles[..],
+                                        @args_slice[0u64],
+                                        |dynamic_buffer|::as_mut_slice::<u8>(@mutable manual_buf)
+                                    );
+                                    let step1_ok: bool8 = match begin_out {
+                                        |publication|::Outcome::ReviewRequired { target_count, has_build_review, has_source_diff,.. } ->
+                                            target_count >= 1u64 && has_build_review && has_source_diff,
+                                        _ -> false
+                                    };
+                                    mutable target_rel: [u8; 128];
+                                    let target_rel_out: |tx_driver|::PathWriteOutcome = |tx_driver|::format_review_document_rel_path(
+                                        host_tid,
+                                        @mutable target_rel[..]
+                                    );
+                                    let files_after_begin: bool8 = target_rel_out.ok && target_rel_out.written > 0u64 && target_rel_out.written <= target_rel.length
+                                        && blocks? pm3_test_file_exists(proj, "build/package-manager/proposal") && blocks? pm3_test_file_exists(
+                                        proj,
+                                        "build/package-manager/review-build.txt"
+                                    ) && blocks? pm3_test_file_exists(proj, "build/package-manager/source-diff.txt") && blocks? pm3_test_file_exists(
+                                        proj,
+                                        @target_rel[0u64..target_rel_out.written]
+                                    ) && !blocks? pm3_test_file_exists(proj, "omega.lock");
+
+                                    // Step 2: Negative twin — tampering with non-decision line in review-<target>.txt MUST fail closed.
+                                    let rev_rel: @[u8] = match target_rel_out.ok && target_rel_out.written <= target_rel.length {
+                                        true -> @target_rel[0u64..target_rel_out.written],
+                                        false -> ""
+                                    };
+                                    let rev_st: |custody|::HostStatOutcome = blocks? |custody|::stat_path(proj, rev_rel, false);
+                                    let tamper_ok: bool8 = match rev_rel.length == 0u64 || rev_st.status != |custody|::HOST_OK || rev_st.size_bytes == 0u64
+                                            || rev_st.size_bytes > 1048576u64 {
+                                        true -> false,
+                                        false ->
+                                            match |dynamic_buffer|::allocate_zeroed::<u8>(rev_st.size_bytes) {
+                                                |dynamic_buffer|::CreateOutcome::Failed -> false,
+                                                |dynamic_buffer|::CreateOutcome::Ok { buffer as owned_rev } -> {
+                                                    mutable saved_rev: |dynamic_buffer|::DynamicBuffer<u8> = move owned_rev;
+                                                    let rd_rev: |custody|::HostIoOutcome = blocks? |custody|::read_regular_file_bytes(
+                                                        proj,
+                                                        rev_rel,
+                                                        |dynamic_buffer|::as_mut_slice::<u8>(@mutable saved_rev)
+                                                    );
+                                                    let checked: bool8 = match rd_rev.status != |custody|::HOST_OK || rd_rev.byte_count != rev_st.size_bytes {
+                                                        true -> false,
+                                                        false -> {
+                                                            let orig_byte: u8 = pm3_test_swap_first_byte(@mutable saved_rev, 88u8);
+                                                            let wrote_bad: bool8 = blocks? pm3_test_write_file(
+                                                                proj,
+                                                                rev_rel,
+                                                                |dynamic_buffer|::as_slice::<u8>(@saved_rev)
+                                                            );
+                                                            selection.accept_all = true;
+                                                            let bad_res: |publication|::Outcome = blocks? |publication|::complete(
+                                                                proj,
+                                                                |tx_recovery|::Request::ResumeInstall,
+                                                                @selection,
+                                                                @empty_profiles[..],
+                                                                @args_slice[0u64],
+                                                                |dynamic_buffer|::as_mut_slice::<u8>(@mutable manual_buf)
+                                                            );
+                                                            _ = pm3_test_swap_first_byte(@mutable saved_rev, orig_byte);
+                                                            let restored: bool8 = blocks? pm3_test_write_file(
+                                                                proj,
+                                                                rev_rel,
+                                                                |dynamic_buffer|::as_slice::<u8>(@saved_rev)
+                                                            );
+                                                            let refused: bool8 = match bad_res {
+                                                                |publication|::Outcome::TransactionError { code } -> code == |tx_driver|::TX_ERR_REVIEW_CORRUPT,
+                                                                _ -> false
+                                                            };
+                                                            wrote_bad && restored && refused && !blocks? pm3_test_file_exists(proj, "omega.lock")
+                                                        }
+                                                    };
+                                                    |dynamic_buffer|::release::<u8>(move saved_rev);
+                                                    checked
+                                                }
+                                            }
+                                    };
+
+                                    // Step 3: Positive twin — `--resume --dangerously-accept-all` publishes REAL verified `omega.lock` v4!
+                                    selection.accept_all = true;
+                                    let pub_out: |publication|::Outcome = blocks? |publication|::complete(
+                                        proj,
+                                        |tx_recovery|::Request::ResumeInstall,
+                                        @selection,
+                                        @empty_profiles[..],
+                                        @args_slice[0u64],
+                                        |dynamic_buffer|::as_mut_slice::<u8>(@mutable manual_buf)
+                                    );
+                                    let step3_ok: bool8 = match pub_out {
+                                        |publication|::Outcome::Published { package_count, target_count, accepted_count } ->
+                                            package_count >= 2u64 && target_count >= 1u64 && accepted_count > 0u64,
+                                        _ -> false
+                                    };
+                                    let lock_ok: bool8 = blocks? pm3_test_file_exists(proj, "omega.lock") && !blocks? pm3_test_file_exists(
+                                        proj,
+                                        "build/package-manager/proposal"
+                                    ) && !blocks? pm3_test_file_exists(proj, "build/package-manager/pending") && blocks? pm3_test_audit_lock_file(
+                                        proj,
+                                        host_tid
+                                    );
+
+                                    // Step 4: Fresh `update` followed by `--discard-review` cleans proposal while keeping omega.lock intact!
+                                    mutable upd_sel: |planning|::Selection = zero_value::<|planning|::Selection>();
+                                    upd_sel.update = true;
+                                    upd_sel.accept_all = false;
+                                    let upd_begin: |publication|::Outcome = blocks? |publication|::complete(
+                                        proj,
+                                        |tx_recovery|::Request::Begin,
+                                        @upd_sel,
+                                        @empty_profiles[..],
+                                        @args_slice[0u64],
+                                        |dynamic_buffer|::as_mut_slice::<u8>(@mutable manual_buf)
+                                    );
+                                    let upd_ok: bool8 = match upd_begin {
+                                        |publication|::Outcome::ReviewRequired { target_count,.. } -> target_count >= 1u64,
+                                        _ -> false
+                                    };
+                                    let disc_out: |publication|::Outcome = blocks? |publication|::complete(
+                                        proj,
+                                        |tx_recovery|::Request::Discard,
+                                        @upd_sel,
+                                        @empty_profiles[..],
+                                        @args_slice[0u64],
+                                        |dynamic_buffer|::as_mut_slice::<u8>(@mutable manual_buf)
+                                    );
+                                    let step4_ok: bool8 = upd_ok && (disc_out in |publication|::Outcome::Discarded) && !blocks? pm3_test_file_exists(
+                                        proj,
+                                        "build/package-manager/proposal"
+                                    ) && blocks? pm3_test_file_exists(proj, "omega.lock");
+
+                                    step1_ok && files_after_begin && tamper_ok && step3_ok && lock_ok && step4_ok
+                                }
+                            };
+                            |dynamic_buffer|::release::<u8>(move manual_buf);
+                            checked_flow
+                        }
+                    }
+            };
+            |vm_pages|::release_plain::<|capture|::BuildArguments>(move args_buf);
+            inner_ok
+        }
+    };
+
+    blocks? pm3_test_cleanup_dir(proj);
+    pm3_test_require(setup_ok && flow_ok);
+}
+
+// End-to-end test 2: Real local `file://` bare Git repo acquisition, fail-closed
+// production `file://` refusal, authenticated snapshot materialization, and
+// `project_build::prematerialize_root_git_dependencies` + `lookup_authenticated_git_snapshot_dir`.
+public machine test_pm3_live_git_acquisition_policy_refusal_and_materialization()
+    satisfies PackagesTransactionPm3Tests::run
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    mutable work_buf: [u8; 128];
+    let work_len: u64 = blocks? pm3_test_make_temp_dir("pm3git", @mutable work_buf);
+    pm3_test_require(work_len > 0u64);
+    let work_root: @[u8] = @work_buf[0u64..work_len];
+
+    mutable repo_buf: [u8; 160];
+    _ = |slice_ops|::copy_bytes_range(work_root, @mutable repo_buf[..], 0u64, 0u64, work_len);
+    let repo_suf: @[u8] = "/repo";
+    _ = |slice_ops|::copy_bytes_range(repo_suf, @mutable repo_buf[..], 0u64, work_len, repo_suf.length);
+    let repo_dir: @[u8] = @repo_buf[0u64..work_len + repo_suf.length];
+
+    mutable mat_buf: [u8; 160];
+    _ = |slice_ops|::copy_bytes_range(work_root, @mutable mat_buf[..], 0u64, 0u64, work_len);
+    let mat_suf: @[u8] = "/mat";
+    _ = |slice_ops|::copy_bytes_range(mat_suf, @mutable mat_buf[..], 0u64, work_len, mat_suf.length);
+    let mat_dir: @[u8] = @mat_buf[0u64..work_len + mat_suf.length];
+
+    mutable url_buf: [u8; 180];
+    let file_pfx: @[u8] = "file://";
+    _ = |slice_ops|::copy_bytes_range(file_pfx, @mutable url_buf[..], 0u64, 0u64, file_pfx.length);
+    _ = |slice_ops|::copy_bytes_range(repo_dir, @mutable url_buf[..], 0u64, file_pfx.length, repo_dir.length);
+    let repo_url: @[u8] = @url_buf[0u64..file_pfx.length + repo_dir.length];
+
+    let dep_build_src: @[u8] = "use {omega}/build/dependency.omg;\n\nmachine build(\n    builder: @mutable BuildPlan\n) {\n    builder.product = BuildProduct::Package { name: \"git_dep\" };\n}\n";
+    let init_args: [@[u8]; 2] = ["init", repo_dir];
+    let add_args: [@[u8]; 4] = ["-C", repo_dir, "add", "build.omg"];
+    let commit_args: [@[u8]; 5] = ["-C", repo_dir, "commit", "-m", "v1"];
+    let tag_args: [@[u8]; 4] = ["-C", repo_dir, "tag", "v1.0.0"];
+    let repo_setup_ok: bool8 = blocks? pm3_test_create_dir(repo_dir) && blocks? pm3_test_run_cmd("/usr/bin/git", @init_args[..], work_root) && blocks? pm3_test_write_file(
+        repo_dir,
+        "build.omg",
+        dep_build_src
+    ) && blocks? pm3_test_run_cmd("/usr/bin/git", @add_args[..], work_root) && blocks? pm3_test_run_cmd("/usr/bin/git", @commit_args[..], work_root)
+        && blocks? pm3_test_run_cmd("/usr/bin/git", @tag_args[..], work_root);
+
+    let all_ok: bool8 = match !repo_setup_ok {
+        true -> false,
+        false ->
+            match |dynamic_buffer|::allocate_zeroed::<u8>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> false,
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as owned_pool } -> {
+                    mutable pool: |dynamic_buffer|::DynamicBuffer<u8> = move owned_pool;
+                    // 1. Negative twin: production policy (`allow_test_file = false`) MUST refuse `file://`.
+                    let denied: |project_build|::AuthenticatedGitSnapshot = blocks? |candidate_host|::acquire_git_dependency_for_transaction(
+                        repo_url,
+                        true,
+                        "v1.0.0",
+                        false,
+                        "",
+                        @mutable pool
+                    );
+                    // 2. Positive twin: `allow_test_file = true` authenticates SHA-1/tree/Merkle/BLAKE3 & safely materializes!
+                    let ok_snap: |project_build|::AuthenticatedGitSnapshot = blocks? |candidate_host|::acquire_git_dependency_for_transaction(
+                        repo_url,
+                        true,
+                        "v1.0.0",
+                        true,
+                        mat_dir,
+                        @mutable pool
+                    );
+                    let mat_has_build: bool8 = blocks? pm3_test_file_exists(mat_dir, "build.omg");
+                    // 3. `project_build` live `Source::Git` pre-materialization + lookup round-trip & negative twin.
+                    let app_with_git_start: @[u8] = "use {omega}/build/dependency.omg;\n\nmachine build(\n    builder: @mutable BuildPlan\n) {\n    _ = Build::dependency(builder, |dependency|::from_source(Source::Git { repository: \"";
+                    let app_with_git_end: @[u8] = "\", revision: \"v1.0.0\", selection: PackageSelection::Root }));\n    builder.product = BuildProduct::Application { name: \"git_app\" };\n}\n";
+                    |dynamic_buffer|::clear::<u8>(@mutable pool);
+                    let built_src: bool8 = |dynamic_buffer|::extend_bytes_in_place(@mutable pool, app_with_git_start) && |dynamic_buffer|::extend_bytes_in_place(
+                        @mutable pool,
+                        repo_url
+                    ) && |dynamic_buffer|::extend_bytes_in_place(@mutable pool, app_with_git_end);
+                    let host_profile: u8 = |hosted|::HostTarget::profile();
+                    let host_tid: u64 = |package_driver|::parse_target_profile_id(|profile|::profile_identity(host_profile));
+                    let premat_ok: bool8 = built_src && blocks? |project_build|::prematerialize_root_git_dependencies(
+                        work_root,
+                        |dynamic_buffer|::as_slice::<u8>(@pool),
+                        host_tid,
+                        true
+                    );
+                    mutable rel_found: [u8; 128];
+                    let found_len: u64 = blocks? |project_build|::lookup_authenticated_git_snapshot_dir(work_root, repo_url, @mutable rel_found);
+                    let missing_len: u64 = blocks? |project_build|::lookup_authenticated_git_snapshot_dir(
+                        work_root,
+                        "https://unauthenticated.invalid/org/repo.git",
+                        @mutable rel_found
+                    );
+                    |dynamic_buffer|::release::<u8>(move pool);
+                    !denied.ok && denied.error_code == |project_build|::PM3_GIT_ERR_POLICY && ok_snap.ok && ok_snap.error_code == |project_build|::PM3_GIT_OK
+                        && ok_snap.commit_hex_len >= 40u64 && ok_snap.tree_hex_len >= 40u64 && ok_snap.file_count == 1u64 && ok_snap.materialized
+                        && mat_has_build && premat_ok && found_len > 0u64 && missing_len == 0u64
+                }
+            }
+    };
+
+    blocks? pm3_test_cleanup_dir(work_root);
+    pm3_test_require(all_ok);
+}

@@ -1,12 +1,12 @@
 // Resume completes a recorded publication. Discard also completes any
 // recorded publication before it can clear an uncommitted review.
 use commands/packages/build_edit.omg;
+use commands/packages/candidate_host.omg;
+use project_build/project_build.omg;
 use project_build/inputs/host_target.omg as hosted;
 use {backend_target}/target_profile.omg as profile;
 use {cli_command_policies}/policy.omg as command_policies;
-use {omega_package_manager}/package_manager.omg;
 use {omega_package_manager}/driver/driver.omg as package_driver;
-use {package_manager_review_build_session}/session.omg as build_session;
 use {omega_package_manager}/driver/planning/command_plan.omg as planning;
 use {omega_package_manager}/driver/review/build_edit.omg as edit;
 use {omega_package_manager}/driver/review/review_admission.omg as admission;
@@ -19,6 +19,8 @@ use {platform_custody}/capabilities/host_capability.omg as custody;
 use {platform_custody}/capabilities/capability_and_custody.omg;
 use {platform_custody}/files/record_file.omg as record;
 use {omega}/language/core/authority/filesystem_authority.omg;
+use {omega}/language/core/process/program_launch.omg;
+use {system}/time/time_host.omg;
 use {omega}/language/core/collections/byte_observation.omg as bytes;
 use {omega}/language/core/collections/slice.omg as slice_operations;
 use {system}/filesystem/filesystem.omg;
@@ -33,7 +35,7 @@ use {wire}/record_views.omg as views;
 // holds four such images plus its framing. A larger record stays pending.
 const FILE_LIMIT: u64 = 1048576;
 const INTENT_LIMIT: u64 = 4 * FILE_LIMIT + 256;
-const REVIEW_DOC_BUFFER: u64 = |tx_driver|::ROOT_REVIEW_BYTES;
+const INITIAL_REVIEW_BYTES: u64 = 4096u64;
 
 data Workspace [linear] {
     proposal: |dynamic_buffer|::DynamicBuffer<u8>;
@@ -43,6 +45,14 @@ data Workspace [linear] {
     proposed_build: |dynamic_buffer|::DynamicBuffer<u8>;
     review_doc: |dynamic_buffer|::DynamicBuffer<u8>;
     review_rewritten: |dynamic_buffer|::DynamicBuffer<u8>;
+    build_review_doc: |dynamic_buffer|::DynamicBuffer<u8>;
+    source_diff_doc: |dynamic_buffer|::DynamicBuffer<u8>;
+    published_lock: |dynamic_buffer|::DynamicBuffer<u8>;
+    journal: |dynamic_buffer|::DynamicBuffer<u8>;
+    review_present: |dynamic_buffer|::DynamicBuffer<bool8>;
+    review_bytes: |dynamic_buffer|::DynamicBuffer<u64>;
+    review_outcomes: |dynamic_buffer|::DynamicBuffer<u64>;
+    candidates: |candidate_host|::CandidateEvaluationBundle;
 }
 
 data WorkspaceCreateOutcome {
@@ -62,8 +72,24 @@ machine release_workspace(
         check,
         proposed_build,
         review_doc,
-        review_rewritten
+        review_rewritten,
+        build_review_doc,
+        source_diff_doc,
+        published_lock,
+        journal,
+        review_present,
+        review_bytes,
+        review_outcomes,
+        candidates
     } = move workspace;
+    |candidate_host|::release_candidate_bundle(move candidates);
+    |dynamic_buffer|::release::<u64>(move review_outcomes);
+    |dynamic_buffer|::release::<u64>(move review_bytes);
+    |dynamic_buffer|::release::<bool8>(move review_present);
+    |dynamic_buffer|::release::<u8>(move journal);
+    |dynamic_buffer|::release::<u8>(move published_lock);
+    |dynamic_buffer|::release::<u8>(move source_diff_doc);
+    |dynamic_buffer|::release::<u8>(move build_review_doc);
     |dynamic_buffer|::release::<u8>(move review_rewritten);
     |dynamic_buffer|::release::<u8>(move review_doc);
     |dynamic_buffer|::release::<u8>(move proposed_build);
@@ -79,20 +105,20 @@ machine allocate_workspace(
 {
     let outcome: WorkspaceCreateOutcome = match allocate_bytes_buffer(FILE_LIMIT) {
         |dynamic_buffer|::CreateOutcome::Failed -> WorkspaceCreateOutcome::Failed,
-        |dynamic_buffer|::CreateOutcome::Ok { buffer as proposal } -> {
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as proposal } ->
             match allocate_bytes_buffer(FILE_LIMIT) {
                 |dynamic_buffer|::CreateOutcome::Failed -> {
                     |dynamic_buffer|::release::<u8>(move proposal);
                     WorkspaceCreateOutcome::Failed
                 },
-                |dynamic_buffer|::CreateOutcome::Ok { buffer as declaration } -> {
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as declaration } ->
                     match allocate_bytes_buffer(FILE_LIMIT) {
                         |dynamic_buffer|::CreateOutcome::Failed -> {
                             |dynamic_buffer|::release::<u8>(move declaration);
                             |dynamic_buffer|::release::<u8>(move proposal);
                             WorkspaceCreateOutcome::Failed
                         },
-                        |dynamic_buffer|::CreateOutcome::Ok { buffer as lock } -> {
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as lock } ->
                             match allocate_bytes_buffer(FILE_LIMIT) {
                                 |dynamic_buffer|::CreateOutcome::Failed -> {
                                     |dynamic_buffer|::release::<u8>(move lock);
@@ -101,18 +127,15 @@ machine allocate_workspace(
                                     WorkspaceCreateOutcome::Failed
                                 },
                                 |dynamic_buffer|::CreateOutcome::Ok { buffer as check } ->
-                                    allocate_workspace_tail(move proposal, move declaration, move lock, move check)
+                                    allocate_workspace_mid(move proposal, move declaration, move lock, move check)
                             }
-                        }
                     }
-                }
             }
-        }
     };
     outcome
 }
 
-machine allocate_workspace_tail(
+machine allocate_workspace_mid(
     proposal: |dynamic_buffer|::DynamicBuffer<u8>,
     declaration: |dynamic_buffer|::DynamicBuffer<u8>,
     lock: |dynamic_buffer|::DynamicBuffer<u8>,
@@ -128,8 +151,8 @@ machine allocate_workspace_tail(
             |dynamic_buffer|::release::<u8>(move proposal);
             WorkspaceCreateOutcome::Failed
         },
-        |dynamic_buffer|::CreateOutcome::Ok { buffer as proposed_build } -> {
-            match allocate_bytes_buffer(REVIEW_DOC_BUFFER) {
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as proposed_build } ->
+            match allocate_bytes_buffer(INITIAL_REVIEW_BYTES) {
                 |dynamic_buffer|::CreateOutcome::Failed -> {
                     |dynamic_buffer|::release::<u8>(move proposed_build);
                     |dynamic_buffer|::release::<u8>(move check);
@@ -138,8 +161,8 @@ machine allocate_workspace_tail(
                     |dynamic_buffer|::release::<u8>(move proposal);
                     WorkspaceCreateOutcome::Failed
                 },
-                |dynamic_buffer|::CreateOutcome::Ok { buffer as review_doc } -> {
-                    match allocate_bytes_buffer(REVIEW_DOC_BUFFER) {
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as review_doc } ->
+                    match allocate_bytes_buffer(INITIAL_REVIEW_BYTES) {
                         |dynamic_buffer|::CreateOutcome::Failed -> {
                             |dynamic_buffer|::release::<u8>(move review_doc);
                             |dynamic_buffer|::release::<u8>(move proposed_build);
@@ -150,21 +173,215 @@ machine allocate_workspace_tail(
                             WorkspaceCreateOutcome::Failed
                         },
                         |dynamic_buffer|::CreateOutcome::Ok { buffer as review_rewritten } ->
-                            WorkspaceCreateOutcome::Ok {
-                                workspace: Workspace {
-                                    proposal: move proposal,
-                                    declaration: move declaration,
-                                    lock: move lock,
-                                    check: move check,
-                                    proposed_build: move proposed_build,
-                                    review_doc: move review_doc,
-                                    review_rewritten: move review_rewritten
-                                }
+                            match allocate_bytes_buffer(INITIAL_REVIEW_BYTES) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release::<u8>(move review_rewritten);
+                                    |dynamic_buffer|::release::<u8>(move review_doc);
+                                    |dynamic_buffer|::release::<u8>(move proposed_build);
+                                    |dynamic_buffer|::release::<u8>(move check);
+                                    |dynamic_buffer|::release::<u8>(move lock);
+                                    |dynamic_buffer|::release::<u8>(move declaration);
+                                    |dynamic_buffer|::release::<u8>(move proposal);
+                                    WorkspaceCreateOutcome::Failed
+                                },
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as build_review_doc } ->
+                                    allocate_workspace_tail(
+                                        move proposal,
+                                        move declaration,
+                                        move lock,
+                                        move check,
+                                        move proposed_build,
+                                        move review_doc,
+                                        move review_rewritten,
+                                        move build_review_doc
+                                    )
                             }
                     }
-                }
             }
-        }
+    };
+    outcome
+}
+
+machine allocate_workspace_tail(
+    proposal: |dynamic_buffer|::DynamicBuffer<u8>,
+    declaration: |dynamic_buffer|::DynamicBuffer<u8>,
+    lock: |dynamic_buffer|::DynamicBuffer<u8>,
+    check: |dynamic_buffer|::DynamicBuffer<u8>,
+    proposed_build: |dynamic_buffer|::DynamicBuffer<u8>,
+    review_doc: |dynamic_buffer|::DynamicBuffer<u8>,
+    review_rewritten: |dynamic_buffer|::DynamicBuffer<u8>,
+    build_review_doc: |dynamic_buffer|::DynamicBuffer<u8>
+) -> WorkspaceCreateOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: WorkspaceCreateOutcome = match allocate_bytes_buffer(INITIAL_REVIEW_BYTES) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
+            |dynamic_buffer|::release::<u8>(move build_review_doc);
+            |dynamic_buffer|::release::<u8>(move review_rewritten);
+            |dynamic_buffer|::release::<u8>(move review_doc);
+            |dynamic_buffer|::release::<u8>(move proposed_build);
+            |dynamic_buffer|::release::<u8>(move check);
+            |dynamic_buffer|::release::<u8>(move lock);
+            |dynamic_buffer|::release::<u8>(move declaration);
+            |dynamic_buffer|::release::<u8>(move proposal);
+            WorkspaceCreateOutcome::Failed
+        },
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as source_diff_doc } ->
+            match allocate_bytes_buffer(INITIAL_REVIEW_BYTES) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<u8>(move source_diff_doc);
+                    |dynamic_buffer|::release::<u8>(move build_review_doc);
+                    |dynamic_buffer|::release::<u8>(move review_rewritten);
+                    |dynamic_buffer|::release::<u8>(move review_doc);
+                    |dynamic_buffer|::release::<u8>(move proposed_build);
+                    |dynamic_buffer|::release::<u8>(move check);
+                    |dynamic_buffer|::release::<u8>(move lock);
+                    |dynamic_buffer|::release::<u8>(move declaration);
+                    |dynamic_buffer|::release::<u8>(move proposal);
+                    WorkspaceCreateOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as published_lock } ->
+                    match allocate_bytes_buffer(INITIAL_REVIEW_BYTES) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<u8>(move published_lock);
+                            |dynamic_buffer|::release::<u8>(move source_diff_doc);
+                            |dynamic_buffer|::release::<u8>(move build_review_doc);
+                            |dynamic_buffer|::release::<u8>(move review_rewritten);
+                            |dynamic_buffer|::release::<u8>(move review_doc);
+                            |dynamic_buffer|::release::<u8>(move proposed_build);
+                            |dynamic_buffer|::release::<u8>(move check);
+                            |dynamic_buffer|::release::<u8>(move lock);
+                            |dynamic_buffer|::release::<u8>(move declaration);
+                            |dynamic_buffer|::release::<u8>(move proposal);
+                            WorkspaceCreateOutcome::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as journal } ->
+                            allocate_workspace_final(
+                                move proposal,
+                                move declaration,
+                                move lock,
+                                move check,
+                                move proposed_build,
+                                move review_doc,
+                                move review_rewritten,
+                                move build_review_doc,
+                                move source_diff_doc,
+                                move published_lock,
+                                move journal
+                            )
+                    }
+            }
+    };
+    outcome
+}
+
+machine allocate_workspace_final(
+    proposal: |dynamic_buffer|::DynamicBuffer<u8>,
+    declaration: |dynamic_buffer|::DynamicBuffer<u8>,
+    lock: |dynamic_buffer|::DynamicBuffer<u8>,
+    check: |dynamic_buffer|::DynamicBuffer<u8>,
+    proposed_build: |dynamic_buffer|::DynamicBuffer<u8>,
+    review_doc: |dynamic_buffer|::DynamicBuffer<u8>,
+    review_rewritten: |dynamic_buffer|::DynamicBuffer<u8>,
+    build_review_doc: |dynamic_buffer|::DynamicBuffer<u8>,
+    source_diff_doc: |dynamic_buffer|::DynamicBuffer<u8>,
+    published_lock: |dynamic_buffer|::DynamicBuffer<u8>,
+    journal: |dynamic_buffer|::DynamicBuffer<u8>
+) -> WorkspaceCreateOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: WorkspaceCreateOutcome = match |dynamic_buffer|::allocate_zeroed::<bool8>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
+            |dynamic_buffer|::release::<u8>(move journal);
+            |dynamic_buffer|::release::<u8>(move published_lock);
+            |dynamic_buffer|::release::<u8>(move source_diff_doc);
+            |dynamic_buffer|::release::<u8>(move build_review_doc);
+            |dynamic_buffer|::release::<u8>(move review_rewritten);
+            |dynamic_buffer|::release::<u8>(move review_doc);
+            |dynamic_buffer|::release::<u8>(move proposed_build);
+            |dynamic_buffer|::release::<u8>(move check);
+            |dynamic_buffer|::release::<u8>(move lock);
+            |dynamic_buffer|::release::<u8>(move declaration);
+            |dynamic_buffer|::release::<u8>(move proposal);
+            WorkspaceCreateOutcome::Failed
+        },
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as review_present } ->
+            match |dynamic_buffer|::allocate_zeroed::<u64>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<bool8>(move review_present);
+                    |dynamic_buffer|::release::<u8>(move journal);
+                    |dynamic_buffer|::release::<u8>(move published_lock);
+                    |dynamic_buffer|::release::<u8>(move source_diff_doc);
+                    |dynamic_buffer|::release::<u8>(move build_review_doc);
+                    |dynamic_buffer|::release::<u8>(move review_rewritten);
+                    |dynamic_buffer|::release::<u8>(move review_doc);
+                    |dynamic_buffer|::release::<u8>(move proposed_build);
+                    |dynamic_buffer|::release::<u8>(move check);
+                    |dynamic_buffer|::release::<u8>(move lock);
+                    |dynamic_buffer|::release::<u8>(move declaration);
+                    |dynamic_buffer|::release::<u8>(move proposal);
+                    WorkspaceCreateOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as review_bytes } ->
+                    match |dynamic_buffer|::allocate_zeroed::<u64>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<u64>(move review_bytes);
+                            |dynamic_buffer|::release::<bool8>(move review_present);
+                            |dynamic_buffer|::release::<u8>(move journal);
+                            |dynamic_buffer|::release::<u8>(move published_lock);
+                            |dynamic_buffer|::release::<u8>(move source_diff_doc);
+                            |dynamic_buffer|::release::<u8>(move build_review_doc);
+                            |dynamic_buffer|::release::<u8>(move review_rewritten);
+                            |dynamic_buffer|::release::<u8>(move review_doc);
+                            |dynamic_buffer|::release::<u8>(move proposed_build);
+                            |dynamic_buffer|::release::<u8>(move check);
+                            |dynamic_buffer|::release::<u8>(move lock);
+                            |dynamic_buffer|::release::<u8>(move declaration);
+                            |dynamic_buffer|::release::<u8>(move proposal);
+                            WorkspaceCreateOutcome::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as review_outcomes } ->
+                            match |candidate_host|::allocate_candidate_bundle() {
+                                |candidate_host|::CandidateBundleOutcome::Failed -> {
+                                    |dynamic_buffer|::release::<u64>(move review_outcomes);
+                                    |dynamic_buffer|::release::<u64>(move review_bytes);
+                                    |dynamic_buffer|::release::<bool8>(move review_present);
+                                    |dynamic_buffer|::release::<u8>(move journal);
+                                    |dynamic_buffer|::release::<u8>(move published_lock);
+                                    |dynamic_buffer|::release::<u8>(move source_diff_doc);
+                                    |dynamic_buffer|::release::<u8>(move build_review_doc);
+                                    |dynamic_buffer|::release::<u8>(move review_rewritten);
+                                    |dynamic_buffer|::release::<u8>(move review_doc);
+                                    |dynamic_buffer|::release::<u8>(move proposed_build);
+                                    |dynamic_buffer|::release::<u8>(move check);
+                                    |dynamic_buffer|::release::<u8>(move lock);
+                                    |dynamic_buffer|::release::<u8>(move declaration);
+                                    |dynamic_buffer|::release::<u8>(move proposal);
+                                    WorkspaceCreateOutcome::Failed
+                                },
+                                |candidate_host|::CandidateBundleOutcome::Ok { bundle as candidates } ->
+                                    WorkspaceCreateOutcome::Ok {
+                                        workspace: Workspace {
+                                            proposal: move proposal,
+                                            declaration: move declaration,
+                                            lock: move lock,
+                                            check: move check,
+                                            proposed_build: move proposed_build,
+                                            review_doc: move review_doc,
+                                            review_rewritten: move review_rewritten,
+                                            build_review_doc: move build_review_doc,
+                                            source_diff_doc: move source_diff_doc,
+                                            published_lock: move published_lock,
+                                            journal: move journal,
+                                            review_present: move review_present,
+                                            review_bytes: move review_bytes,
+                                            review_outcomes: move review_outcomes,
+                                            candidates: move candidates
+                                        }
+                                    }
+                            }
+                    }
+            }
     };
     outcome
 }
@@ -182,7 +399,7 @@ public data Outcome [copy] {
     case BuildEdit(result: |build_edit|::BuildEditResult);
     case Review(state: |admission|::ReviewState);
     case Published(package_count: u64, target_count: u64, accepted_count: u64);
-    case ReviewRequired(target_count: u64, resolved_targets: [u64; 32], accepted_count: u64);
+    case ReviewRequired(target_count: u64, resolved_targets: [u64; 32], accepted_count: u64, has_build_review: bool8, has_source_diff: bool8);
     case AdmissionError(status: u8);
     case TargetResolveError(status: u8);
     case TransactionError(code: u8);
@@ -917,11 +1134,24 @@ machine map_requested_profiles_loop(
     outcome
 }
 
+const ACCEPT_ALL_ROUND_LIMIT: u64 = 4u64;
+
+data TargetReview [copy] {
+    case Failed(code: u8);
+    case Verified(outcome: u64, length: u64, auto_accepted_decisions: u64);
+}
+
+data ReviewCollection [copy] {
+    ok: bool8;
+    error_code: u8;
+    accepted_targets: u64;
+    auto_accepted_decisions: u64;
+}
+
 machine write_pending_reviews_loop<'path>(
     lease: @Lease<'path>,
     target_ids: @[u64],
     target_index: u64,
-    source_digest: @[u8; 32],
     has_baseline: bool8,
     baseline_digest: @[u8; 32],
     work: @mutable Workspace
@@ -941,36 +1171,33 @@ machine write_pending_reviews_loop<'path>(
             match !path_output.ok || path_output.written == 0u64 || path_output.written > relative_path_buffer.length {
                 true -> false,
                 false -> {
-                    let document_buffer: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable work.review_doc);
-                    let document_length: u64 = |tx_driver|::render_policy_review_document(
-                        source_digest,
+                    let pkgs_s: @[|tx_driver|::CandidatePackageInput] = |dynamic_buffer|::as_slice::<|tx_driver|::CandidatePackageInput>(@work.candidates.packages);
+                    let pool_s: @[u8] = |dynamic_buffer|::as_slice::<u8>(@work.candidates.text_pool);
+                    let rendered: |tx_driver|::PathWriteOutcome = |tx_driver|::session_render_target_review(
+                        target_ids[target_index],
+                        pkgs_s,
+                        pool_s,
+                        @work.candidates.eval.source_subject_digest,
                         has_baseline,
                         baseline_digest,
-                        source_digest,
+                        @work.candidates.eval.comparison_digest,
+                        @work.candidates.session,
                         false,
-                        document_buffer
+                        @mutable work.review_doc
                     );
-                    match document_length == 0u64 || document_length > document_buffer.length {
+                    let doc_all: @[u8] = |dynamic_buffer|::as_slice::<u8>(@work.review_doc);
+                    match !rendered.ok || rendered.written == 0u64 || rendered.written > doc_all.length {
                         true -> false,
                         false -> {
                             let wrote: bool8 = blocks? write_state_record(
                                 lease,
                                 @relative_path_buffer[0u64..path_output.written],
-                                @document_buffer[0u64..document_length],
+                                @doc_all[0u64..rendered.written],
                                 0u64
                             );
                             match wrote {
                                 false -> false,
-                                true ->
-                                    blocks? write_pending_reviews_loop(
-                                        lease,
-                                        target_ids,
-                                        target_index + 1u64,
-                                        source_digest,
-                                        has_baseline,
-                                        baseline_digest,
-                                        work
-                                    )
+                                true -> blocks? write_pending_reviews_loop(lease, target_ids, target_index + 1u64, has_baseline, baseline_digest, work)
                             }
                         }
                     }
@@ -981,27 +1208,66 @@ machine write_pending_reviews_loop<'path>(
     outcome
 }
 
-data ReviewCollection [copy] {
-    ok: bool8;
-    error_code: u8;
-    accepted_count: u64;
-    present: [bool8; 8];
-    bytes: [u64; 8];
-    outcomes: [u64; 8];
+machine write_build_and_source_reviews<'path>(
+    lease: @Lease<'path>,
+    target_ids: @[u64],
+    has_baseline: bool8,
+    baseline_digest: @[u8; 32],
+    work: @mutable Workspace
+) -> bool8
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
+    blocks?
+    terminates?
+{
+    let pkgs_s: @[|tx_driver|::CandidatePackageInput] = |dynamic_buffer|::as_slice::<|tx_driver|::CandidatePackageInput>(@work.candidates.packages);
+    let pool_s: @[u8] = |dynamic_buffer|::as_slice::<u8>(@work.candidates.text_pool);
+    let build_rendered: |tx_driver|::PathWriteOutcome = |tx_driver|::session_render_review_build(
+        target_ids,
+        pkgs_s,
+        pool_s,
+        @work.candidates.eval.source_subject_digest,
+        has_baseline,
+        baseline_digest,
+        @work.candidates.eval.comparison_digest,
+        @work.candidates.session,
+        false,
+        @mutable work.build_review_doc
+    );
+    let diff_rendered: |tx_driver|::PathWriteOutcome = |tx_driver|::render_source_diff_document_dynamic(
+        pkgs_s,
+        pool_s,
+        has_baseline,
+        "build/package-manager/source-diff.txt",
+        @mutable work.source_diff_doc
+    );
+    mutable build_rel: [u8; 128];
+    mutable diff_rel: [u8; 128];
+    let build_path: |tx_driver|::PathWriteOutcome = |tx_driver|::format_review_build_rel_path(@mutable build_rel[..]);
+    let diff_path: |tx_driver|::PathWriteOutcome = |tx_driver|::format_source_diff_rel_path(@mutable diff_rel[..]);
+    let bdoc_all: @[u8] = |dynamic_buffer|::as_slice::<u8>(@work.build_review_doc);
+    let ddoc_all: @[u8] = |dynamic_buffer|::as_slice::<u8>(@work.source_diff_doc);
+    let outcome: bool8 = match !build_rendered.ok || build_rendered.written == 0u64 || build_rendered.written > bdoc_all.length || !diff_rendered.ok
+            || diff_rendered.written == 0u64 || diff_rendered.written > ddoc_all.length || !build_path.ok || build_path.written == 0u64 || build_path.written > build_rel.length
+            || !diff_path.ok || diff_path.written == 0u64 || diff_path.written > diff_rel.length {
+        true -> false,
+        false ->
+            blocks? write_state_record(lease, @build_rel[0u64..build_path.written], @bdoc_all[0u64..build_rendered.written], 0u64) && blocks? write_state_record(
+                lease,
+                @diff_rel[0u64..diff_path.written],
+                @ddoc_all[0u64..diff_rendered.written],
+                0u64
+            )
+    };
+    outcome
 }
 
-data TargetReview [copy] {
-    case Failed(code: u8);
-    case Verified(outcome: u64, length: u64, edited: bool8);
-}
-
-// A fresh command writes the pending review. Resume requires that file and
-// persists only a verified automatic edit. Rejections stay untouched.
+// Reads and verifies a single review document (`review-<target>.txt`) through
+// the sole tamper-proof `inspect_driver` / `review/decision/document` path.
+// Persists only verified `--dangerously-accept-all` edits; rejections stay untouched.
 machine read_target_review<'path>(
     lease: @Lease<'path>,
     target_id: u64,
     accept_all: bool8,
-    source_digest: @[u8; 32],
     has_baseline: bool8,
     baseline_digest: @[u8; 32],
     work: @mutable Workspace
@@ -1016,37 +1282,65 @@ machine read_target_review<'path>(
         true -> TargetReview::Failed { code: |tx_driver|::TX_ERR_REVIEW_FORMAT },
         false -> {
             let name: @[u8] = @path[..formatted.written];
-            let document_buffer: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable work.review_doc);
-            let rewritten_buffer: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable work.review_rewritten);
-            let observed: Observation = blocks? observe(lease.root, name, document_buffer);
+            let pkgs_s: @[|tx_driver|::CandidatePackageInput] = |dynamic_buffer|::as_slice::<|tx_driver|::CandidatePackageInput>(@work.candidates.packages);
+            let pool_s: @[u8] = |dynamic_buffer|::as_slice::<u8>(@work.candidates.text_pool);
+            let tpl_res: |tx_driver|::PathWriteOutcome = |tx_driver|::session_render_target_review(
+                target_id,
+                pkgs_s,
+                pool_s,
+                @work.candidates.eval.source_subject_digest,
+                has_baseline,
+                baseline_digest,
+                @work.candidates.eval.comparison_digest,
+                @work.candidates.session,
+                false,
+                @mutable work.review_doc
+            );
+            let tpl_all: @[u8] = |dynamic_buffer|::as_slice::<u8>(@work.review_doc);
+            let info: |custody|::HostStatOutcome = blocks? |custody|::stat_path(lease.root, name, false);
             match {
-                !observed.ok || observed.length > document_buffer.length -> TargetReview::Failed { code: |tx_driver|::TX_ERR_REVIEW_CORRUPT },
-                !observed.present -> TargetReview::Failed { code: |tx_driver|::TX_ERR_REVIEW_MISSING },
+                !tpl_res.ok || tpl_res.written == 0u64 || tpl_res.written > tpl_all.length -> TargetReview::Failed { code: |tx_driver|::TX_ERR_REVIEW_FORMAT },
+                missing(info) -> TargetReview::Failed { code: |tx_driver|::TX_ERR_REVIEW_MISSING },
+                !regular(info) || info.nlink != 1u64 || info.size_bytes == 0u64 || info.size_bytes > FILE_LIMIT ->
+                    TargetReview::Failed { code: |tx_driver|::TX_ERR_REVIEW_CORRUPT },
+                !|dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(@mutable work.check, info.size_bytes) ->
+                    TargetReview::Failed { code: |tx_driver|::TX_ERR_REVIEW_CORRUPT },
                 _ -> {
-                    let review: |tx_driver|::ReviewRecovery = |tx_driver|::recover_root_review(
-                        source_digest,
-                        has_baseline,
-                        baseline_digest,
-                        @document_buffer[..observed.length],
-                        accept_all,
-                        rewritten_buffer
-                    );
-                    match {
-                        !review.ok || review.edited_bytes > rewritten_buffer.length -> TargetReview::Failed { code: |tx_driver|::TX_ERR_REVIEW_CORRUPT },
-                        review.edited_bytes == 0u64 -> TargetReview::Verified {
-                                outcome: review.outcome,
-                                length: observed.length,
-                                edited: false
-                            },
-                        _ -> {
-                            let written: bool8 = blocks? write_state_record(lease, name, @rewritten_buffer[..review.edited_bytes], 0u64);
-                            match written {
-                                false -> TargetReview::Failed { code: |tx_driver|::TX_ERR_REVIEW_CORRUPT },
-                                true -> TargetReview::Verified {
-                                        outcome: review.outcome,
-                                        length: review.edited_bytes,
-                                        edited: true
+                    let observed: Observation = blocks? observe(lease.root, name, |dynamic_buffer|::as_mut_slice::<u8>(@mutable work.check));
+                    let actual_all: @[u8] = |dynamic_buffer|::as_slice::<u8>(@work.check);
+                    match !observed.ok || !observed.present || observed.info.nlink != 1u64 || observed.length > actual_all.length {
+                        true -> TargetReview::Failed { code: |tx_driver|::TX_ERR_REVIEW_CORRUPT },
+                        false -> {
+                            let rec: |tx_driver|::DynamicReviewRecovery = |tx_driver|::session_recover_policy_review(
+                                @work.candidates.eval.comparison_digest,
+                                @mutable work.candidates.session,
+                                @tpl_all[0u64..tpl_res.written],
+                                @actual_all[0u64..observed.length],
+                                accept_all,
+                                @mutable work.review_rewritten
+                            );
+                            let rew_all: @[u8] = |dynamic_buffer|::as_slice::<u8>(@work.review_rewritten);
+                            match {
+                                !rec.ok -> TargetReview::Failed { code: |tx_driver|::TX_ERR_REVIEW_CORRUPT },
+                                rec.edited_bytes == 0u64 ->
+                                    TargetReview::Verified {
+                                        outcome: rec.outcome,
+                                        length: observed.length,
+                                        auto_accepted_decisions: 0u64
+                                    },
+                                rec.edited_bytes > rew_all.length -> TargetReview::Failed { code: |tx_driver|::TX_ERR_REVIEW_CORRUPT },
+                                _ -> {
+                                    let written: bool8 = blocks? write_state_record(lease, name, @rew_all[0u64..rec.edited_bytes], 0u64);
+                                    match written {
+                                        false -> TargetReview::Failed { code: |tx_driver|::TX_ERR_REVIEW_CORRUPT },
+                                        true ->
+                                            TargetReview::Verified {
+                                                outcome: rec.outcome,
+                                                length: rec.edited_bytes,
+                                                auto_accepted_decisions: rec.auto_accepted_decisions
+                                            }
                                     }
+                                }
                             }
                         }
                     }
@@ -1057,12 +1351,106 @@ machine read_target_review<'path>(
     selected_outcome
 }
 
+// Verifies `review-build.txt` if present on disk through the same sole tamper-proof
+// `inspect_driver` / `review/decision/document` path so non-decision tampering or
+// explicit build-review rejection cannot bypass publication.
+machine verify_build_review_if_present<'path>(
+    lease: @Lease<'path>,
+    target_ids: @[u64],
+    accept_all: bool8,
+    has_baseline: bool8,
+    baseline_digest: @[u8; 32],
+    work: @mutable Workspace
+) -> TargetReview
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
+    blocks?
+    terminates?
+{
+    mutable path: [u8; 128];
+    let formatted: |tx_driver|::PathWriteOutcome = |tx_driver|::format_review_build_rel_path(@mutable path[..]);
+    let outcome: TargetReview = match !formatted.ok || formatted.written == 0u64 || formatted.written > path.length {
+        true -> TargetReview::Failed { code: |tx_driver|::TX_ERR_REVIEW_FORMAT },
+        false -> {
+            let name: @[u8] = @path[0u64..formatted.written];
+            let info: |custody|::HostStatOutcome = blocks? |custody|::stat_path(lease.root, name, false);
+            match missing(info) {
+                true -> TargetReview::Verified {
+                        outcome: |tx_driver|::REVIEW_ALL_ACCEPTED,
+                        length: 0u64,
+                        auto_accepted_decisions: 0u64
+                    },
+                false -> {
+                    let pkgs_s: @[|tx_driver|::CandidatePackageInput] = |dynamic_buffer|::as_slice::<|tx_driver|::CandidatePackageInput>(@work.candidates.packages);
+                    let pool_s: @[u8] = |dynamic_buffer|::as_slice::<u8>(@work.candidates.text_pool);
+                    let tpl_res: |tx_driver|::PathWriteOutcome = |tx_driver|::session_render_review_build(
+                        target_ids,
+                        pkgs_s,
+                        pool_s,
+                        @work.candidates.eval.source_subject_digest,
+                        has_baseline,
+                        baseline_digest,
+                        @work.candidates.eval.comparison_digest,
+                        @work.candidates.session,
+                        false,
+                        @mutable work.build_review_doc
+                    );
+                    let tpl_all: @[u8] = |dynamic_buffer|::as_slice::<u8>(@work.build_review_doc);
+                    match !tpl_res.ok || tpl_res.written == 0u64 || tpl_res.written > tpl_all.length || !regular(info) || info.nlink != 1u64 || info.size_bytes == 0u64
+                            || info.size_bytes > FILE_LIMIT || !|dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(@mutable work.check, info.size_bytes) {
+                        true -> TargetReview::Failed { code: |tx_driver|::TX_ERR_REVIEW_CORRUPT },
+                        false -> {
+                            let observed: Observation = blocks? observe(lease.root, name, |dynamic_buffer|::as_mut_slice::<u8>(@mutable work.check));
+                            let actual_all: @[u8] = |dynamic_buffer|::as_slice::<u8>(@work.check);
+                            match !observed.ok || !observed.present || observed.info.nlink != 1u64 || observed.length > actual_all.length {
+                                true -> TargetReview::Failed { code: |tx_driver|::TX_ERR_REVIEW_CORRUPT },
+                                false -> {
+                                    let rec: |tx_driver|::DynamicReviewRecovery = |tx_driver|::session_recover_policy_review(
+                                        @work.candidates.eval.comparison_digest,
+                                        @mutable work.candidates.session,
+                                        @tpl_all[0u64..tpl_res.written],
+                                        @actual_all[0u64..observed.length],
+                                        accept_all,
+                                        @mutable work.review_rewritten
+                                    );
+                                    let rew_all: @[u8] = |dynamic_buffer|::as_slice::<u8>(@work.review_rewritten);
+                                    match {
+                                        !rec.ok -> TargetReview::Failed { code: |tx_driver|::TX_ERR_REVIEW_CORRUPT },
+                                        rec.edited_bytes == 0u64 ->
+                                            TargetReview::Verified {
+                                                outcome: rec.outcome,
+                                                length: observed.length,
+                                                auto_accepted_decisions: 0u64
+                                            },
+                                        rec.edited_bytes > rew_all.length -> TargetReview::Failed { code: |tx_driver|::TX_ERR_REVIEW_CORRUPT },
+                                        _ -> {
+                                            let written: bool8 = blocks? write_state_record(lease, name, @rew_all[0u64..rec.edited_bytes], 0u64);
+                                            match written {
+                                                false -> TargetReview::Failed { code: |tx_driver|::TX_ERR_REVIEW_CORRUPT },
+                                                true ->
+                                                    TargetReview::Verified {
+                                                        outcome: rec.outcome,
+                                                        length: rec.edited_bytes,
+                                                        auto_accepted_decisions: rec.auto_accepted_decisions
+                                                    }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
 machine collect_review_docs_loop<'path>(
     lease: @Lease<'path>,
     target_ids: @[u64],
     target_index: u64,
     accept_all: bool8,
-    source_digest: @[u8; 32],
     has_baseline: bool8,
     baseline_digest: @[u8; 32],
     work: @mutable Workspace,
@@ -1072,70 +1460,38 @@ machine collect_review_docs_loop<'path>(
     blocks?
     terminates?
 {
-    let selected_outcome: ReviewCollection = match {
-        target_index >= target_ids.length -> reviews,
-        target_index >= reviews.outcomes.length || reviews.accepted_count > target_index ->
-            ReviewCollection { ok: false, error_code: |tx_driver|::TX_ERR_REVIEW_CORRUPT, .. },
-        _ -> {
-            let review: TargetReview = blocks? read_target_review(
-                lease,
-                target_ids[target_index],
-                accept_all,
-                source_digest,
-                has_baseline,
-                baseline_digest,
-                work
-            );
+    let selected_outcome: ReviewCollection = match target_index >= target_ids.length {
+        true -> reviews,
+        false -> {
+            let review: TargetReview = blocks? read_target_review(lease, target_ids[target_index], accept_all, has_baseline, baseline_digest, work);
             match review {
                 TargetReview::Failed { code } -> ReviewCollection { ok: false, error_code: code, .. },
-                TargetReview::Verified { outcome, length, edited } -> {
-                    mutable next: ReviewCollection = reviews;
-                    next.present[target_index] = true;
-                    next.bytes[target_index] = length;
-                    next.outcomes[target_index] = outcome;
-                    match edited {
-                        true -> {
-                            next.accepted_count = reviews.accepted_count + 1u64;
-                        },
-                        false -> {}
-                    };
-                    blocks? collect_review_docs_loop(
-                        lease,
-                        target_ids,
-                        target_index + 1u64,
-                        accept_all,
-                        source_digest,
-                        has_baseline,
-                        baseline_digest,
-                        work,
-                        next
-                    )
+                TargetReview::Verified { outcome, length, auto_accepted_decisions } -> {
+                    let present_mut: @mutable [bool8] = |dynamic_buffer|::as_mut_slice::<bool8>(@mutable work.review_present);
+                    let bytes_mut: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable work.review_bytes);
+                    let outcomes_mut: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable work.review_outcomes);
+                    match target_index >= present_mut.length || target_index >= bytes_mut.length || target_index >= outcomes_mut.length {
+                        true -> ReviewCollection { ok: false, error_code: |tx_driver|::TX_ERR_REVIEW_CORRUPT, .. },
+                        false -> {
+                            present_mut[target_index] = true;
+                            bytes_mut[target_index] = length;
+                            outcomes_mut[target_index] = outcome;
+                            mutable next: ReviewCollection = reviews;
+                            match outcome == |tx_driver|::REVIEW_ALL_ACCEPTED {
+                                true -> {
+                                    next.accepted_targets = reviews.accepted_targets +| 1u64;
+                                },
+                                false -> {}
+                            };
+                            next.auto_accepted_decisions = reviews.auto_accepted_decisions +| auto_accepted_decisions;
+                            blocks? collect_review_docs_loop(lease, target_ids, target_index + 1u64, accept_all, has_baseline, baseline_digest, work, next)
+                        }
+                    }
                 }
             }
         }
     };
     selected_outcome
-}
-
-machine gate_verified_lock_publication(
-    compiler_identity_before: @[u8; 32],
-    compiler_identity_after: @[u8; 32]
-) -> u8 {
-    mutable session: |build_session|::PackageBuildSession = |build_session|::session_create();
-    let reserved: |build_session|::ReserveOccurrenceResult = |build_session|::session_reserve_occurrence(@mutable session, true);
-    let id_status: u64 = |package_manager|::pm_verify_compiler_identity_pair(compiler_identity_before, compiler_identity_before, compiler_identity_after);
-    // Refuse publication instead of writing a synthetic omega.lock
-    // derived only from blake3(proposed_build). Real publication requires
-    // compiler-verified occurrence rows supplied to pm_publish_verified_lock_v4_with_scratch.
-    let primary_status: u8 = match reserved.status != |build_session|::SESSION_OK || id_status != |tx_driver|::LOCK_VERIFY_OK {
-        true -> |tx_driver|::TX_ERR_LOCK_ENCODE,
-        false -> |tx_driver|::TX_ERR_LOCK_ENCODE
-    };
-    let final_status: u8 = |build_session|::session_dispose_preserving_primary(@mutable session, primary_status, true);
-    transition final_status == 0u8 {
-        true -> |tx_driver|::TX_ERR_LOCK_ENCODE,
-        false -> final_status
-    }
 }
 
 machine execute_resume_transaction<'path>(
@@ -1147,11 +1503,16 @@ machine execute_resume_transaction<'path>(
     has_lock: bool8,
     lock_length: u64,
     proposal_length: u64,
-    is_resume_request: bool8
+    is_resume_request: bool8,
+    allow_test_file: bool8,
+    accept_round: u64,
+    accumulated_auto_accepted: u64
 ) -> Outcome
-    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
+    crashes? Trap
+    crashes? Abort
 {
     let outcome: Outcome = match build_length > FILE_LIMIT || lock_length > FILE_LIMIT || proposal_length == 0u64 || proposal_length > FILE_LIMIT {
         true -> Outcome::Unavailable,
@@ -1167,6 +1528,10 @@ machine execute_resume_transaction<'path>(
                         true -> |tx_driver|::CMD_RESUME_UPDATE,
                         false -> |tx_driver|::CMD_RESUME_INSTALL
                     }
+            };
+            let command_kind: u8 = match selection.update {
+                true -> |proposal_codec|::COMMAND_UPDATE,
+                false -> |proposal_codec|::COMMAND_INSTALL
             };
             let proposal_bytes: @[u8] = |dynamic_buffer|::as_slice::<u8>(@work.proposal);
             match proposal_length > proposal_bytes.length {
@@ -1204,14 +1569,21 @@ machine execute_resume_transaction<'path>(
                                     );
                                     let proposed_build_offset: u64 = recovered.proposed_build_offset;
                                     let proposed_build_length: u64 = recovered.proposed_build_length;
-                                    match target_count == 0u64 || target_count > 8u64 || proposed_build_offset > proposal_length || proposed_build_length > proposal_length - proposed_build_offset
+                                    match target_count == 0u64 || target_count > 32u64 || proposed_build_offset > proposal_length || proposed_build_length > proposal_length - proposed_build_offset
                                             || proposed_build_length > FILE_LIMIT {
                                         true -> Outcome::TransactionError { code: |tx_driver|::TX_ERR_PROPOSAL_ENCODE },
                                         false -> {
                                             let proposed_destination: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable work.proposed_build);
-                                            match proposed_build_length <= proposed_destination.length {
-                                                false -> Outcome::Unavailable,
-                                                true -> {
+                                            let sized_review_vecs: bool8 = |dynamic_buffer|::resize_zeroed_in_place::<bool8>(
+                                                @mutable work.review_present,
+                                                target_count
+                                            ) && |dynamic_buffer|::resize_zeroed_in_place::<u64>(@mutable work.review_bytes, target_count) && |dynamic_buffer|::resize_zeroed_in_place::<u64>(
+                                                @mutable work.review_outcomes,
+                                                target_count
+                                            );
+                                            match !sized_review_vecs || proposed_build_length > proposed_destination.length {
+                                                true -> Outcome::Unavailable,
+                                                false -> {
                                                     copy_slice_bytes(
                                                         proposed_destination,
                                                         @proposal_bytes[proposed_build_offset..proposed_build_offset + proposed_build_length],
@@ -1219,50 +1591,234 @@ machine execute_resume_transaction<'path>(
                                                     );
                                                     let proposed_bytes: @[u8] = |dynamic_buffer|::as_slice::<u8>(@work.proposed_build);
                                                     let lock_bytes: @[u8] = |dynamic_buffer|::as_slice::<u8>(@work.lock);
-                                                    match proposed_build_length > proposed_bytes.length || lock_length > lock_bytes.length {
+                                                    let declaration_bytes: @[u8] = |dynamic_buffer|::as_slice::<u8>(@work.declaration);
+                                                    match proposed_build_length > proposed_bytes.length || lock_length > lock_bytes.length || build_length > declaration_bytes.length {
                                                         true -> Outcome::Unavailable,
                                                         false -> {
-                                                            let proposed_hash: |blake3|::Hash = |blake3|::hash(@proposed_bytes[0u64..proposed_build_length]);
                                                             let base_hash: |blake3|::Hash = match has_lock {
                                                                 true -> |blake3|::hash(@lock_bytes[0u64..lock_length]),
                                                                 false -> |blake3|::Hash { bytes: zero_value::<[u8; 32]>() }
                                                             };
-                                                            let initial_review: ReviewCollection = ReviewCollection {
-                                                                ok: true,
-                                                                error_code: |tx_driver|::TX_ERR_NONE,
-                                                                accepted_count: 0u64,
-                                                                ..
-                                                            };
-                                                            let reviews: ReviewCollection = blocks? collect_review_docs_loop(
-                                                                lease,
-                                                                @target_ids[0u64..target_count],
-                                                                0u64,
-                                                                selection.accept_all,
-                                                                @proposed_hash.bytes,
+                                                            let eval_status: |candidate_host|::CandidateTransactionStatus = blocks? |candidate_host|::evaluate_project_candidates_for_transaction(
+                                                                lease.root,
+                                                                @proposed_bytes[0u64..proposed_build_length],
+                                                                target_ids[0u64],
                                                                 has_lock,
                                                                 @base_hash.bytes,
-                                                                work,
-                                                                initial_review
+                                                                allow_test_file,
+                                                                @mutable work.candidates
                                                             );
-                                                            match !reviews.ok {
-                                                                true -> Outcome::TransactionError { code: reviews.error_code },
-                                                                false ->
-                                                                    match reviews.accepted_count < target_count {
-                                                                        true ->
-                                                                            Outcome::ReviewRequired {
-                                                                                target_count: target_count,
-                                                                                resolved_targets: target_ids,
-                                                                                accepted_count: reviews.accepted_count
-                                                                            },
-                                                                        false -> {
-                                                                            let compiler_id: |blake3|::Hash = |blake3|::hash("omega-hosted-compiler-v1");
-                                                                            let gated_code: u8 = gate_verified_lock_publication(
-                                                                                @compiler_id.bytes,
-                                                                                @compiler_id.bytes
-                                                                            );
-                                                                            Outcome::TransactionError { code: gated_code }
+                                                            match !eval_status.ok {
+                                                                true -> Outcome::TransactionError { code: eval_status.error_code },
+                                                                false -> {
+                                                                    let compiler_before: [u8; 32] = work.candidates.compiler_identity;
+                                                                    let initial_review: ReviewCollection = ReviewCollection {
+                                                                        ok: true,
+                                                                        error_code: |tx_driver|::TX_ERR_NONE,
+                                                                        accepted_targets: 0u64,
+                                                                        auto_accepted_decisions: 0u64
+                                                                    };
+                                                                    let reviews: ReviewCollection = blocks? collect_review_docs_loop(
+                                                                        lease,
+                                                                        @target_ids[0u64..target_count],
+                                                                        0u64,
+                                                                        selection.accept_all,
+                                                                        has_lock,
+                                                                        @base_hash.bytes,
+                                                                        work,
+                                                                        initial_review
+                                                                    );
+                                                                    let build_rev: TargetReview = match !reviews.ok {
+                                                                        true -> TargetReview::Failed { code: reviews.error_code },
+                                                                        false ->
+                                                                            blocks? verify_build_review_if_present(
+                                                                                lease,
+                                                                                @target_ids[0u64..target_count],
+                                                                                selection.accept_all,
+                                                                                has_lock,
+                                                                                @base_hash.bytes,
+                                                                                work
+                                                                            )
+                                                                    };
+                                                                    match build_rev {
+                                                                        TargetReview::Failed { code } -> Outcome::TransactionError { code: code },
+                                                                        TargetReview::Verified { outcome as build_out, auto_accepted_decisions as build_auto,.. } -> {
+                                                                            let total_auto: u64 = accumulated_auto_accepted +| reviews.auto_accepted_decisions +| build_auto;
+                                                                            let all_accepted: bool8 = reviews.accepted_targets == target_count
+                                                                                && build_out == |tx_driver|::REVIEW_ALL_ACCEPTED;
+                                                                            match !all_accepted {
+                                                                                true -> {
+                                                                                    let can_continue: bool8 = accept_round < ACCEPT_ALL_ROUND_LIMIT - 1u64
+                                                                                        && |command_policies|::should_continue_accept_all(
+                                                                                        selection.accept_all,
+                                                                                        |command_policies|::PackageCommandStatusKind::ReviewRequired,
+                                                                                        accept_round
+                                                                                    );
+                                                                                    match accept_round < ACCEPT_ALL_ROUND_LIMIT - 1u64 && can_continue
+                                                                                            && (reviews.auto_accepted_decisions > 0u64 || build_auto > 0u64) {
+                                                                                        true ->
+                                                                                            blocks? execute_resume_transaction(
+                                                                                                lease,
+                                                                                                selection,
+                                                                                                requested_profiles,
+                                                                                                work,
+                                                                                                build_length,
+                                                                                                has_lock,
+                                                                                                lock_length,
+                                                                                                proposal_length,
+                                                                                                true,
+                                                                                                allow_test_file,
+                                                                                                accept_round + 1u64,
+                                                                                                total_auto
+                                                                                            ),
+                                                                                        false ->
+                                                                                            Outcome::ReviewRequired {
+                                                                                                target_count: target_count,
+                                                                                                resolved_targets: target_ids,
+                                                                                                accepted_count: total_auto,
+                                                                                                has_build_review: true,
+                                                                                                has_source_diff: true
+                                                                                            }
+                                                                                    }
+                                                                                },
+                                                                                false -> {
+                                                                                    // Publish REAL double-verified `omega.lock` v4 and commit atomically via two-file journal.
+                                                                                    let pkgs_s: @[|tx_driver|::CandidatePackageInput] = |dynamic_buffer|::as_slice::<|tx_driver|::CandidatePackageInput>(@work.candidates.packages);
+                                                                                    let edges_s: @[|tx_driver|::CandidateEdgeInput] = |dynamic_buffer|::as_slice::<|tx_driver|::CandidateEdgeInput>(@work.candidates.edges);
+                                                                                    let pool_s: @[u8] = |dynamic_buffer|::as_slice::<u8>(@work.candidates.text_pool);
+                                                                                    let pub_res: |tx_driver|::VerifiedLockOutcome = |tx_driver|::session_publish_verified_lock_v4(
+                                                                                        @target_ids[0u64..target_count],
+                                                                                        pkgs_s,
+                                                                                        edges_s,
+                                                                                        pool_s,
+                                                                                        @compiler_before,
+                                                                                        @work.candidates.compiler_identity,
+                                                                                        has_lock,
+                                                                                        @base_hash.bytes,
+                                                                                        @work.candidates.eval.comparison_digest,
+                                                                                        @work.candidates.session,
+                                                                                        @mutable work.published_lock
+                                                                                    );
+                                                                                    let pub_lock_all: @[u8] = |dynamic_buffer|::as_slice::<u8>(@work.published_lock);
+                                                                                    match !pub_res.ok || pub_res.written == 0u64 || pub_res.written > FILE_LIMIT
+                                                                                            || pub_res.written > pub_lock_all.length {
+                                                                                        true ->
+                                                                                            Outcome::TransactionError { code: |tx_driver|::TX_ERR_LOCK_ENCODE },
+                                                                                        false -> {
+                                                                                            let prop_cur: @[u8] = |dynamic_buffer|::as_slice::<u8>(@work.proposal);
+                                                                                            let decl_cur: @[u8] = |dynamic_buffer|::as_slice::<u8>(@work.declaration);
+                                                                                            let proposed_cur: @[u8] = |dynamic_buffer|::as_slice::<u8>(@work.proposed_build);
+                                                                                            let lock_cur: @[u8] = |dynamic_buffer|::as_slice::<u8>(@work.lock);
+                                                                                            let present_s: @[bool8] = |dynamic_buffer|::as_slice::<bool8>(@work.review_present);
+                                                                                            let rbytes_s: @[u64] = |dynamic_buffer|::as_slice::<u64>(@work.review_bytes);
+                                                                                            let rout_s: @[u64] = |dynamic_buffer|::as_slice::<u64>(@work.review_outcomes);
+                                                                                            match proposal_length > prop_cur.length || build_length > decl_cur.length
+                                                                                                    || proposed_build_length > proposed_cur.length
+                                                                                                    || lock_length > lock_cur.length || target_count > present_s.length
+                                                                                                    || target_count > rbytes_s.length || target_count > rout_s.length {
+                                                                                                true -> Outcome::Unavailable,
+                                                                                                false -> {
+                                                                                                    let j_res: |tx_driver|::JournalPrepareOutcome = |tx_driver|::plan_and_encode_publication_journal_dynamic(
+                                                                                                        command_kind,
+                                                                                                        @target_ids[0u64..target_count],
+                                                                                                        @present_s[0u64..target_count],
+                                                                                                        @rbytes_s[0u64..target_count],
+                                                                                                        @rout_s[0u64..target_count],
+                                                                                                        true,
+                                                                                                        @prop_cur[0u64..proposal_length],
+                                                                                                        @decl_cur[0u64..build_length],
+                                                                                                        @proposed_cur[0u64..proposed_build_length],
+                                                                                                        has_lock,
+                                                                                                        @lock_cur[0u64..lock_length],
+                                                                                                        @pub_lock_all[0u64..pub_res.written],
+                                                                                                        FILE_LIMIT,
+                                                                                                        INTENT_LIMIT,
+                                                                                                        @mutable work.journal
+                                                                                                    );
+                                                                                                    let j_all: @[u8] = |dynamic_buffer|::as_slice::<u8>(@work.journal);
+                                                                                                    match j_res.plan_status != |tx_driver|::PLAN_READY
+                                                                                                            || j_res.error_code != |tx_driver|::TX_ERR_NONE
+                                                                                                            || j_res.journal_written == 0u64 || j_res.journal_written > j_all.length {
+                                                                                                        true ->
+                                                                                                            Outcome::TransactionError {
+                                                                                                                code: match j_res.error_code != |tx_driver|::TX_ERR_NONE {
+                                                                                                                    true -> j_res.error_code,
+                                                                                                                    false -> |tx_driver|::TX_ERR_JOURNAL_ENCODE
+                                                                                                                }
+                                                                                                            },
+                                                                                                        false -> {
+                                                                                                            let wrote_j: bool8 = blocks? write_state_record(
+                                                                                                                lease,
+                                                                                                                "build/package-manager/pending",
+                                                                                                                @j_all[0u64..j_res.journal_written],
+                                                                                                                0u64
+                                                                                                            );
+                                                                                                            let synced_proj: bool8 = match wrote_j {
+                                                                                                                true ->
+                                                                                                                    blocks? sync_directory(
+                                                                                                                        lease.root,
+                                                                                                                        ".",
+                                                                                                                        lease.directory
+                                                                                                                    ),
+                                                                                                                false -> false
+                                                                                                            };
+                                                                                                            let synced_state: bool8 = match synced_proj {
+                                                                                                                true ->
+                                                                                                                    blocks? sync_directory(
+                                                                                                                        lease.root,
+                                                                                                                        "build/package-manager",
+                                                                                                                        lease.state
+                                                                                                                    ),
+                                                                                                                false -> false
+                                                                                                            };
+                                                                                                            let pending_stat: |custody|::HostStatOutcome = match synced_state {
+                                                                                                                true ->
+                                                                                                                    blocks? |custody|::stat_path(
+                                                                                                                        lease.root,
+                                                                                                                        "build/package-manager/pending",
+                                                                                                                        false
+                                                                                                                    ),
+                                                                                                                false -> |custody|::HostStatOutcome { .. }
+                                                                                                            };
+                                                                                                            match !synced_state || !regular(pending_stat)
+                                                                                                                    || pending_stat.size_bytes != j_res.journal_written {
+                                                                                                                true -> Outcome::Unavailable,
+                                                                                                                false -> {
+                                                                                                                    mutable commit_lease: Lease<'path> = $lease;
+                                                                                                                    commit_lease.request = match selection.update {
+                                                                                                                        true ->
+                                                                                                                            |recovery|::Request::ResumeUpdate,
+                                                                                                                        false ->
+                                                                                                                            |recovery|::Request::ResumeInstall
+                                                                                                                    };
+                                                                                                                    commit_lease.pending = pending_stat;
+                                                                                                                    let committed: Outcome = blocks? commit_journal_with_owned_buffers(
+                                                                                                                        @commit_lease,
+                                                                                                                        work,
+                                                                                                                        j_res.journal_written
+                                                                                                                    );
+                                                                                                                    match committed {
+                                                                                                                        Outcome::Recovered ->
+                                                                                                                            Outcome::Published {
+                                                                                                                                package_count: work.candidates.package_count,
+                                                                                                                                target_count: target_count,
+                                                                                                                                accepted_count: total_auto
+                                                                                                                            },
+                                                                                                                        _ -> committed
+                                                                                                                    }
+                                                                                                                }
+                                                                                                            }
+                                                                                                        }
+                                                                                                    }
+                                                                                                }
+                                                                                            }
+                                                                                        }
+                                                                                    }
+                                                                                }
+                                                                            }
                                                                         }
                                                                     }
+                                                                }
                                                             }
                                                         }
                                                     }
@@ -1276,6 +1832,46 @@ machine execute_resume_transaction<'path>(
                     }
                 }
             }
+        }
+    };
+    outcome
+}
+
+// Helper that holds distinct OS-page intent & current buffers so `advance`
+// can borrow `@mutable work` without aliasing `work.journal` or `work.current_check`.
+machine commit_journal_with_owned_buffers<'path>(
+    commit_lease: @Lease<'path>,
+    work: @mutable Workspace,
+    journal_len: u64
+) -> Outcome
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
+    blocks?
+    terminates?
+{
+    let outcome: Outcome = match allocate_bytes_buffer(INTENT_LIMIT) {
+        |dynamic_buffer|::CreateOutcome::Failed -> Outcome::Unavailable,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as owned_intent } -> {
+            mutable intent_buf: |dynamic_buffer|::DynamicBuffer<u8> = move owned_intent;
+            let res: Outcome = match allocate_bytes_buffer(INTENT_LIMIT) {
+                |dynamic_buffer|::CreateOutcome::Failed -> Outcome::Unavailable,
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as owned_current } -> {
+                    mutable current_buf: |dynamic_buffer|::DynamicBuffer<u8> = move owned_current;
+                    let j_src: @[u8] = |dynamic_buffer|::as_slice::<u8>(@work.journal);
+                    let i_dst: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable intent_buf);
+                    let step_out: Outcome = match journal_len > j_src.length || journal_len > i_dst.length {
+                        true -> Outcome::Unavailable,
+                        false -> {
+                            copy_slice_bytes(@mutable i_dst[0u64..journal_len], @j_src[0u64..journal_len], 0u64);
+                            let i_ro: @[u8] = |dynamic_buffer|::as_slice::<u8>(@intent_buf);
+                            blocks? advance(commit_lease, work, i_ro, |dynamic_buffer|::as_mut_slice::<u8>(@mutable current_buf), 4u64)
+                        }
+                    };
+                    |dynamic_buffer|::release::<u8>(move current_buf);
+                    step_out
+                }
+            };
+            |dynamic_buffer|::release::<u8>(move intent_buf);
+            res
         }
     };
     outcome
@@ -1295,11 +1891,14 @@ machine execute_fresh_transaction<'path>(
     build_length: u64,
     has_lock: bool8,
     lock_length: u64,
-    proposed_build_length: u64
+    proposed_build_length: u64,
+    allow_test_file: bool8
 ) -> Outcome
-    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
+    crashes? Trap
+    crashes? Abort
 {
     let outcome: Outcome = match build_length > FILE_LIMIT || lock_length > FILE_LIMIT || proposed_build_length > FILE_LIMIT {
         true -> Outcome::Unavailable,
@@ -1350,68 +1949,101 @@ machine execute_fresh_transaction<'path>(
                                 @mutable sorted_request[..],
                                 @mutable target_ids[..]
                             );
-                            match !targets_output.ok || targets_output.count == 0u64 || targets_output.count > 8u64 {
+                            match !targets_output.ok || targets_output.count == 0u64 || targets_output.count > 32u64 {
                                 true -> Outcome::TargetResolveError { status: targets_output.status },
                                 false -> {
-                                    let prop_output: |tx_driver|::ProposalBuildOutcome = |tx_driver|::build_canonical_proposal(
-                                        command_kind,
-                                        @declaration_bytes[0u64..build_length],
+                                    let base_hash: |blake3|::Hash = match has_lock {
+                                        true -> |blake3|::hash(@lock_bytes[0u64..lock_length]),
+                                        false -> |blake3|::Hash { bytes: zero_value::<[u8; 32]>() }
+                                    };
+                                    let eval_status: |candidate_host|::CandidateTransactionStatus = blocks? |candidate_host|::evaluate_project_candidates_for_transaction(
+                                        lease.root,
                                         @proposed_bytes[0u64..proposed_build_length],
+                                        target_ids[0u64],
                                         has_lock,
-                                        @lock_bytes[0u64..lock_length],
-                                        @target_ids[0u64..targets_output.count],
-                                        |dynamic_buffer|::as_mut_slice::<u8>(@mutable work.proposal)
+                                        @base_hash.bytes,
+                                        allow_test_file,
+                                        @mutable work.candidates
                                     );
-                                    let prop_bytes: @[u8] = |dynamic_buffer|::as_slice::<u8>(@work.proposal);
-                                    match !prop_output.ok || prop_output.written == 0u64 || prop_output.written > FILE_LIMIT || prop_output.written > prop_bytes.length {
-                                        true -> Outcome::TransactionError { code: |tx_driver|::TX_ERR_PROPOSAL_ENCODE },
+                                    match !eval_status.ok {
+                                        true -> Outcome::TransactionError { code: eval_status.error_code },
                                         false -> {
-                                            let wrote_prop: bool8 = blocks? write_state_record(
-                                                lease,
-                                                "build/package-manager/proposal",
-                                                @prop_bytes[0u64..prop_output.written],
-                                                0u64
+                                            let closure_bytes: @[u8] = |tx_driver|::session_source_closure_bytes(@work.candidates.session);
+                                            let decl_cur: @[u8] = |dynamic_buffer|::as_slice::<u8>(@work.declaration);
+                                            let proposed_cur: @[u8] = |dynamic_buffer|::as_slice::<u8>(@work.proposed_build);
+                                            let lock_cur: @[u8] = |dynamic_buffer|::as_slice::<u8>(@work.lock);
+                                            let prop_output: |tx_driver|::ProposalBuildOutcome = |tx_driver|::build_canonical_proposal_dynamic(
+                                                command_kind,
+                                                @decl_cur[0u64..build_length],
+                                                @proposed_cur[0u64..proposed_build_length],
+                                                has_lock,
+                                                @lock_cur[0u64..lock_length],
+                                                @target_ids[0u64..targets_output.count],
+                                                closure_bytes,
+                                                @mutable work.proposal
                                             );
-                                            match !wrote_prop {
-                                                true -> Outcome::Unavailable,
+                                            let prop_bytes: @[u8] = |dynamic_buffer|::as_slice::<u8>(@work.proposal);
+                                            match !prop_output.ok || prop_output.written == 0u64 || prop_output.written > FILE_LIMIT || prop_output.written > prop_bytes.length {
+                                                true -> Outcome::TransactionError { code: |tx_driver|::TX_ERR_PROPOSAL_ENCODE },
                                                 false -> {
-                                                    let proposed_hash: |blake3|::Hash = |blake3|::hash(@proposed_bytes[0u64..proposed_build_length]);
-                                                    let base_hash: |blake3|::Hash = match has_lock {
-                                                        true -> |blake3|::hash(@lock_bytes[0u64..lock_length]),
-                                                        false -> |blake3|::Hash { bytes: zero_value::<[u8; 32]>() }
-                                                    };
-                                                    let wrote_reviews: bool8 = blocks? write_pending_reviews_loop(
+                                                    let wrote_prop: bool8 = blocks? write_state_record(
                                                         lease,
-                                                        @target_ids[0u64..targets_output.count],
-                                                        0u64,
-                                                        @proposed_hash.bytes,
-                                                        has_lock,
-                                                        @base_hash.bytes,
-                                                        work
+                                                        "build/package-manager/proposal",
+                                                        @prop_bytes[0u64..prop_output.written],
+                                                        0u64
                                                     );
-                                                    match !wrote_reviews {
-                                                        true -> Outcome::TransactionError { code: |tx_driver|::TX_ERR_REVIEW_FORMAT },
-                                                        false ->
-                                                            match should_auto_resume_accept_all(selection.accept_all) {
+                                                    match !wrote_prop {
+                                                        true -> Outcome::Unavailable,
+                                                        false -> {
+                                                            let wrote_targets: bool8 = blocks? write_pending_reviews_loop(
+                                                                lease,
+                                                                @target_ids[0u64..targets_output.count],
+                                                                0u64,
+                                                                has_lock,
+                                                                @base_hash.bytes,
+                                                                work
+                                                            );
+                                                            let wrote_extra: bool8 = match wrote_targets {
                                                                 true ->
-                                                                    blocks? execute_resume_transaction(
+                                                                    blocks? write_build_and_source_reviews(
                                                                         lease,
-                                                                        selection,
-                                                                        requested_profiles,
-                                                                        work,
-                                                                        build_length,
+                                                                        @target_ids[0u64..targets_output.count],
                                                                         has_lock,
-                                                                        lock_length,
-                                                                        prop_output.written,
-                                                                        false
+                                                                        @base_hash.bytes,
+                                                                        work
                                                                     ),
+                                                                false -> false
+                                                            };
+                                                            match !wrote_extra {
+                                                                true -> Outcome::TransactionError { code: |tx_driver|::TX_ERR_REVIEW_FORMAT },
                                                                 false ->
-                                                                    Outcome::ReviewRequired {
-                                                                        target_count: targets_output.count,
-                                                                        resolved_targets: target_ids,
-                                                                        accepted_count: 0u64
+                                                                    match should_auto_resume_accept_all(selection.accept_all) {
+                                                                        true ->
+                                                                            blocks? execute_resume_transaction(
+                                                                                lease,
+                                                                                selection,
+                                                                                requested_profiles,
+                                                                                work,
+                                                                                build_length,
+                                                                                has_lock,
+                                                                                lock_length,
+                                                                                prop_output.written,
+                                                                                false,
+                                                                                allow_test_file,
+                                                                                0u64,
+                                                                                0u64
+                                                                            ),
+                                                                        false ->
+                                                                            Outcome::ReviewRequired {
+                                                                                target_count: targets_output.count,
+                                                                                resolved_targets: target_ids,
+                                                                                accepted_count: 0u64,
+                                                                                has_build_review: true,
+                                                                                has_source_diff: true
+                                                                            }
                                                                     }
                                                             }
+                                                        }
                                                     }
                                                 }
                                             }
@@ -1438,9 +2070,10 @@ machine plan_build_edit_step<'path>(
     build_length: u64,
     has_lock: bool8,
     lock_length: u64,
-    manual_proposal_output: @mutable [u8]
+    manual_proposal_output: @mutable [u8],
+    allow_test_file: bool8
 ) -> Outcome
-    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap
@@ -1479,44 +2112,70 @@ machine plan_build_edit_step<'path>(
                                 build_length,
                                 has_lock,
                                 lock_length,
-                                replacement_length
+                                replacement_length,
+                                allow_test_file
                             ),
                         _ -> Outcome::BuildEdit { result: edit_res }
                     }
                 },
                 |planning|::Plan::GitRequest -> {
-                    let request: |edit|::DependencyRequest = |edit|::DependencyRequest {
-                        source_kind: |rendering|::SRC_GIT,
-                        has_alias: selection.alias.length > 0u64,
-                        alias: selection.alias,
-                        primary: arguments.spans[0],
-                        revision: selection.revision,
-                        selection_kind: match selection.member.length > 0u64 {
-                            true -> |rendering|::SEL_NAMED,
-                            false -> |rendering|::SEL_ROOT
-                        },
-                        selection_package: selection.member
-                    };
-                    let edit_res: |build_edit|::BuildEditResult = |build_edit|::plan_install_build_edit(
-                        @declaration_bytes[0u64..build_length],
-                        @arguments.bytes[..],
-                        @request,
-                        manual_proposal_output,
-                        |dynamic_buffer|::as_mut_slice::<u8>(@mutable work.proposed_build)
-                    );
-                    match edit_res {
-                        |build_edit|::BuildEditResult::Ready { replacement_length,.. } ->
-                            blocks? execute_fresh_transaction(
-                                lease,
-                                selection,
-                                requested_profiles,
-                                work,
-                                build_length,
-                                has_lock,
-                                lock_length,
-                                replacement_length
-                            ),
-                        _ -> Outcome::BuildEdit { result: edit_res }
+                    let loc_span: |views|::FieldSpan = arguments.spans[0];
+                    let rev_span: |views|::FieldSpan = selection.revision;
+                    let spans_ok: bool8 = loc_span.length > 0u64 && loc_span.offset <= arguments.bytes.length && loc_span.length <= arguments.bytes.length - loc_span.offset
+                        && rev_span.offset <= arguments.bytes.length && rev_span.length <= arguments.bytes.length - rev_span.offset;
+                    match !spans_ok {
+                        true -> Outcome::TransactionError { code: |tx_driver|::TX_ERR_GIT_ACQUISITION },
+                        false -> {
+                            let git_loc: @[u8] = @arguments.bytes[loc_span.offset..loc_span.offset + loc_span.length];
+                            let git_rev: @[u8] = @arguments.bytes[rev_span.offset..rev_span.offset + rev_span.length];
+                            let pre_snap: |project_build|::AuthenticatedGitSnapshot = blocks? |candidate_host|::acquire_git_dependency_for_transaction(
+                                git_loc,
+                                rev_span.length > 0u64,
+                                git_rev,
+                                allow_test_file,
+                                "",
+                                @mutable work.review_rewritten
+                            );
+                            match !pre_snap.ok {
+                                true -> Outcome::TransactionError { code: |tx_driver|::TX_ERR_GIT_ACQUISITION },
+                                false -> {
+                                    let request: |edit|::DependencyRequest = |edit|::DependencyRequest {
+                                        source_kind: |rendering|::SRC_GIT,
+                                        has_alias: selection.alias.length > 0u64,
+                                        alias: selection.alias,
+                                        primary: loc_span,
+                                        revision: rev_span,
+                                        selection_kind: match selection.member.length > 0u64 {
+                                            true -> |rendering|::SEL_NAMED,
+                                            false -> |rendering|::SEL_ROOT
+                                        },
+                                        selection_package: selection.member
+                                    };
+                                    let edit_res: |build_edit|::BuildEditResult = |build_edit|::plan_install_build_edit(
+                                        @declaration_bytes[0u64..build_length],
+                                        @arguments.bytes[..],
+                                        @request,
+                                        manual_proposal_output,
+                                        |dynamic_buffer|::as_mut_slice::<u8>(@mutable work.proposed_build)
+                                    );
+                                    match edit_res {
+                                        |build_edit|::BuildEditResult::Ready { replacement_length,.. } ->
+                                            blocks? execute_fresh_transaction(
+                                                lease,
+                                                selection,
+                                                requested_profiles,
+                                                work,
+                                                build_length,
+                                                has_lock,
+                                                lock_length,
+                                                replacement_length,
+                                                allow_test_file
+                                            ),
+                                        _ -> Outcome::BuildEdit { result: edit_res }
+                                    }
+                                }
+                            }
+                        }
                     }
                 },
                 |planning|::Plan::SelectUpdates -> {
@@ -1537,7 +2196,8 @@ machine plan_build_edit_step<'path>(
                                         build_length,
                                         has_lock,
                                         lock_length,
-                                        build_length
+                                        build_length,
+                                        allow_test_file
                                     )
                                 }
                             }
@@ -1562,7 +2222,8 @@ machine plan_build_edit_step<'path>(
                                         build_length,
                                         has_lock,
                                         lock_length,
-                                        replacement_length
+                                        replacement_length,
+                                        allow_test_file
                                     ),
                                 _ -> Outcome::BuildEdit { result: edit_res }
                             }
@@ -1575,7 +2236,17 @@ machine plan_build_edit_step<'path>(
                         false -> Outcome::Unavailable,
                         true -> {
                             copy_slice_bytes(proposed_destination, @declaration_bytes[0u64..build_length], 0u64);
-                            blocks? execute_fresh_transaction(lease, selection, requested_profiles, work, build_length, has_lock, lock_length, build_length)
+                            blocks? execute_fresh_transaction(
+                                lease,
+                                selection,
+                                requested_profiles,
+                                work,
+                                build_length,
+                                has_lock,
+                                lock_length,
+                                build_length,
+                                allow_test_file
+                            )
                         }
                     }
                 },
@@ -1595,9 +2266,10 @@ machine inspect_review<'path>(
     requested_profiles: @[u8],
     arguments: @|capture|::BuildArguments,
     work: @mutable Workspace,
-    manual_proposal_output: @mutable [u8]
+    manual_proposal_output: @mutable [u8],
+    allow_test_file: bool8
 ) -> Outcome
-    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap
@@ -1647,7 +2319,8 @@ machine inspect_review<'path>(
                         build.length,
                         lock.present,
                         lock.length,
-                        manual_proposal_output
+                        manual_proposal_output,
+                        allow_test_file
                     )
                 },
                 |admission|::ReviewState::ProposalReady ->
@@ -1660,7 +2333,10 @@ machine inspect_review<'path>(
                         lock.present,
                         lock.length,
                         proposal.length,
-                        true
+                        true,
+                        allow_test_file,
+                        0u64,
+                        0u64
                     ),
                 _ -> Outcome::Review { state: state }
             }
@@ -1678,9 +2354,10 @@ machine under_lock<'path>(
     workspace: @mutable Workspace,
     intent_buffer: @mutable [u8],
     current_buffer: @mutable [u8],
-    manual_proposal_output: @mutable [u8]
+    manual_proposal_output: @mutable [u8],
+    allow_test_file: bool8
 ) -> Outcome
-    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap
@@ -1701,7 +2378,7 @@ machine under_lock<'path>(
             let result: Outcome = match {
                 !valid || !frozen.ok -> Outcome::Unavailable,
                 !frozen.present && request in |recovery|::Request::Discard -> blocks? discard_proposal(@lease, workspace),
-                !frozen.present -> blocks? inspect_review(@lease, selection, requested_profiles, arguments, workspace, manual_proposal_output),
+                !frozen.present -> blocks? inspect_review(@lease, selection, requested_profiles, arguments, workspace, manual_proposal_output, allow_test_file),
                 frozen.info.nlink != 1 -> Outcome::Unavailable,
                 request in |recovery|::Request::Begin -> Outcome::PendingPublication,
                 lease.created_owner && !(request in |recovery|::Request::Discard) -> Outcome::Unavailable,
@@ -1709,7 +2386,7 @@ machine under_lock<'path>(
                     let project_sync: bool8 = blocks? sync_directory(root, ".", lease.directory);
                     let state_sync: bool8 = blocks? sync_directory(root, "build/package-manager", lease.state);
                     match project_sync && state_sync {
-                        true -> blocks? advance(@lease, workspace, @intent_buffer[..], current_buffer, 3),
+                        true -> blocks? advance(@lease, workspace, @intent_buffer[..], current_buffer, 4u64),
                         false -> Outcome::Unavailable
                     }
                 }
@@ -1733,9 +2410,10 @@ machine in_slots_with_current(
     arguments: @|capture|::BuildArguments,
     workspace: @mutable Workspace,
     intent_buffer: @mutable [u8],
-    manual_proposal_output: @mutable [u8]
+    manual_proposal_output: @mutable [u8],
+    allow_test_file: bool8
 ) -> Outcome
-    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap
@@ -1754,7 +2432,8 @@ machine in_slots_with_current(
                 workspace,
                 intent_buffer,
                 |dynamic_buffer|::as_mut_slice::<u8>(@mutable active),
-                manual_proposal_output
+                manual_proposal_output,
+                allow_test_file
             );
             |dynamic_buffer|::release::<u8>(move active);
             result
@@ -1770,9 +2449,10 @@ machine in_slots_with_intent(
     requested_profiles: @[u8],
     arguments: @|capture|::BuildArguments,
     workspace: @mutable Workspace,
-    manual_proposal_output: @mutable [u8]
+    manual_proposal_output: @mutable [u8],
+    allow_test_file: bool8
 ) -> Outcome
-    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap
@@ -1790,7 +2470,8 @@ machine in_slots_with_intent(
                 arguments,
                 workspace,
                 |dynamic_buffer|::as_mut_slice::<u8>(@mutable active),
-                manual_proposal_output
+                manual_proposal_output,
+                allow_test_file
             );
             |dynamic_buffer|::release::<u8>(move active);
             result
@@ -1799,33 +2480,16 @@ machine in_slots_with_intent(
     outcome
 }
 
-machine in_slots(
-    root: @[u8],
-    request: |recovery|::Request,
-    selection: @|planning|::Selection,
-    requested_profiles: @[u8],
-    arguments: @|capture|::BuildArguments,
-    workspace: @mutable Workspace,
-    manual_proposal_output: @mutable [u8]
-) -> Outcome
-    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
-    blocks?
-    terminates?
-    crashes? Trap
-    crashes? Abort
-{
-    blocks? in_slots_with_intent(root, request, selection, requested_profiles, arguments, workspace, manual_proposal_output)
-}
-
-public machine complete(
+public machine complete_with_policy(
     path: @[u8],
     request: |recovery|::Request,
     selection: @|planning|::Selection,
     requested_profiles: @[u8],
     arguments: @|capture|::BuildArguments,
-    manual_proposal_out: @mutable [u8]
+    manual_proposal_out: @mutable [u8],
+    allow_test_file: bool8
 ) -> Outcome
-    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap
@@ -1845,14 +2509,15 @@ public machine complete(
                         WorkspaceCreateOutcome::Failed -> Outcome::Unavailable,
                         WorkspaceCreateOutcome::Ok { workspace as owned } -> {
                             mutable workspace: Workspace = move owned;
-                            let result: Outcome = blocks? in_slots(
+                            let result: Outcome = blocks? in_slots_with_intent(
                                 root,
                                 request,
                                 selection,
                                 requested_profiles,
                                 arguments,
                                 @mutable workspace,
-                                manual_proposal_out
+                                manual_proposal_out,
+                                allow_test_file
                             );
                             release_workspace(move workspace);
                             result
@@ -1865,6 +2530,23 @@ public machine complete(
         }
     };
     outcome
+}
+
+public machine complete(
+    path: @[u8],
+    request: |recovery|::Request,
+    selection: @|planning|::Selection,
+    requested_profiles: @[u8],
+    arguments: @|capture|::BuildArguments,
+    manual_proposal_out: @mutable [u8]
+) -> Outcome
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    blocks? complete_with_policy(path, request, selection, requested_profiles, arguments, manual_proposal_out, false)
 }
 
 public data AuditSnapshot [copy] {
