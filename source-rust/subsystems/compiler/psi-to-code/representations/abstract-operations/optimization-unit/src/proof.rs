@@ -450,12 +450,14 @@ pub struct SourceOwnedCleanupInvocation {
 }
 
 fn collect_machine_owned_cleanups(
-    machines: &[terminal_psi::TerminalMachine],
+    module: &TerminalModule,
+    range: std::ops::Range<usize>,
 ) -> Vec<SourceOwnedCleanupInvocation> {
     let mut rows = Vec::new();
-    for machine in machines {
-        for block in &machine.blocks {
-            for (edge, actions) in block.terminator.cleanup_rosters() {
+    for machine_slot in range {
+        let machine = &module.machines[machine_slot];
+        let mut push_terminator = |terminator: &terminal_psi::Terminator| {
+            for (edge, actions) in terminator.cleanup_rosters() {
                 for (ordinal, action) in actions.iter().enumerate() {
                     if let terminal_psi::TerminalAffineCleanupAction::InvokeOwned(invocation) =
                         action
@@ -472,6 +474,16 @@ fn collect_machine_owned_cleanups(
                     }
                 }
             }
+        };
+        if let Some((slab, span)) = module.machine_body(machine_slot) {
+            for block_row in slab.blocks(span) {
+                let terminator = slab.terminator(block_row).decode_terminator(slab);
+                push_terminator(&terminator);
+            }
+        } else {
+            for block in &machine.blocks {
+                push_terminator(&block.terminator);
+            }
         }
     }
     rows
@@ -481,7 +493,7 @@ fn source_owned_cleanups_in<Workers: crate::function_ranges::FunctionRanges>(
     module: &TerminalModule,
 ) -> Vec<SourceOwnedCleanupInvocation> {
     let parts = crate::function_ranges::map_ranges::<Workers, _>(module.machines.len(), |range| {
-        collect_machine_owned_cleanups(&module.machines[range])
+        collect_machine_owned_cleanups(module, range)
     });
     let total: usize = parts.iter().map(Vec::len).sum();
     let mut rows = Vec::with_capacity(total);
@@ -499,15 +511,31 @@ fn source_owned_cleanups(module: &TerminalModule) -> Vec<SourceOwnedCleanupInvoc
 }
 
 fn module_has_no_owned_cleanups(module: &TerminalModule) -> bool {
-    for machine in &module.machines {
-        for block in &machine.blocks {
-            for (_, actions) in block.terminator.cleanup_rosters() {
-                for action in actions {
-                    if matches!(
-                        action,
-                        terminal_psi::TerminalAffineCleanupAction::InvokeOwned(_)
-                    ) {
-                        return false;
+    for (machine_slot, machine) in module.machines.iter().enumerate() {
+        if let Some((slab, span)) = module.machine_body(machine_slot) {
+            for block_row in slab.blocks(span) {
+                let terminator = slab.terminator(block_row).decode_terminator(slab);
+                for (_, actions) in terminator.cleanup_rosters() {
+                    for action in actions {
+                        if matches!(
+                            action,
+                            terminal_psi::TerminalAffineCleanupAction::InvokeOwned(_)
+                        ) {
+                            return false;
+                        }
+                    }
+                }
+            }
+        } else {
+            for block in &machine.blocks {
+                for (_, actions) in block.terminator.cleanup_rosters() {
+                    for action in actions {
+                        if matches!(
+                            action,
+                            terminal_psi::TerminalAffineCleanupAction::InvokeOwned(_)
+                        ) {
+                            return false;
+                        }
                     }
                 }
             }

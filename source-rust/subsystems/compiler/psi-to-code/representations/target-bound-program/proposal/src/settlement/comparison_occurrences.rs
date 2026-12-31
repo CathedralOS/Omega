@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 // Validates IEEE float and integer comparison occurrence proposals against a Terminal module and execution scope.
 
 use native_intrinsics::{CompilerNumericType, CompilerPrimitiveIntegerComparisonOperation};
@@ -56,45 +57,56 @@ impl TerminalIeeeFloatComparisonOccurrenceProposal {
         validate_comparison_scope(module, execution_machines)?;
         let scope_membership = DenseExecutionScope::new(execution_machines);
         let workers = worker_budget::current_workers().max(1);
-        let comparisons = if workers <= 1 || module.machines.len() < 64 {
-            module
-                .machines
-                .iter()
-                .filter(|machine| scope_membership.contains(machine.id))
-                .flat_map(|machine| {
-                    machine.blocks.iter().flat_map(move |block| {
-                        block.operations.iter().filter_map(move |operation| {
-                            matches!(
+        fn scan_slot_range<'module>(
+            module: &'module terminal_psi::TerminalModule,
+            scope_membership: &DenseExecutionScope<'_>,
+            start_slot: usize,
+            chunk: &'module [terminal_psi::TerminalMachine],
+        ) -> Vec<(
+            usize,
+            &'module terminal_psi::TerminalMachine,
+            Cow<'module, terminal_psi::Operation>,
+        )> {
+            let mut found = Vec::new();
+            for (offset, machine) in chunk.iter().enumerate() {
+                if !scope_membership.contains(machine.id) {
+                    continue;
+                }
+                let slot = start_slot + offset;
+                if let Some((slab, span)) = module.machine_body(slot) {
+                    for op_row in slab.ops(span) {
+                        if op_row.op_tag()
+                            == Some(terminal_psi::machines::body_slab::OpTag::IeeeFloatCompare)
+                        {
+                            found.push((slot, machine, Cow::Owned(op_row.decode_operation(slab))));
+                        }
+                    }
+                } else {
+                    for block in &machine.blocks {
+                        for operation in &block.operations {
+                            if matches!(
                                 operation.kind,
                                 terminal_psi::OperationKind::IeeeFloatCompare { .. }
-                            )
-                            .then_some((machine, operation))
-                        })
-                    })
-                })
-                .collect::<Vec<_>>()
+                            ) {
+                                found.push((slot, machine, Cow::Borrowed(operation)));
+                            }
+                        }
+                    }
+                }
+            }
+            found
+        }
+        let comparisons = if workers <= 1 || module.machines.len() < 64 {
+            scan_slot_range(module, &scope_membership, 0, &module.machines)
         } else {
             use worker_budget::prelude::*;
             let chunk_size = module.machines.len().div_ceil(workers).max(1);
             let chunks = module
                 .machines
                 .par_chunks(chunk_size)
-                .map(|chunk| {
-                    chunk
-                        .iter()
-                        .filter(|machine| scope_membership.contains(machine.id))
-                        .flat_map(|machine| {
-                            machine.blocks.iter().flat_map(move |block| {
-                                block.operations.iter().filter_map(move |operation| {
-                                    matches!(
-                                        operation.kind,
-                                        terminal_psi::OperationKind::IeeeFloatCompare { .. }
-                                    )
-                                    .then_some((machine, operation))
-                                })
-                            })
-                        })
-                        .collect::<Vec<_>>()
+                .enumerate()
+                .map(|(chunk_index, chunk)| {
+                    scan_slot_range(module, &scope_membership, chunk_index * chunk_size, chunk)
                 })
                 .collect_vec();
             let mut combined = Vec::with_capacity(chunks.iter().map(Vec::len).sum());
@@ -104,6 +116,7 @@ impl TerminalIeeeFloatComparisonOccurrenceProposal {
             combined
         };
         Self::validate_scanned(
+            module,
             plans,
             plan_digests,
             occurrences,
@@ -112,12 +125,17 @@ impl TerminalIeeeFloatComparisonOccurrenceProposal {
         )
     }
 
-    pub(super) fn validate_scanned(
+    pub(super) fn validate_scanned<'module>(
+        module: &'module terminal_psi::TerminalModule,
         plans: &[build_providers::plans::ProviderPlan],
         plan_digests: Option<&[semantic_vocabulary::provider_identity::ProviderPlanDigest]>,
         occurrences: &[Self],
         execution_machines: &[semantic_vocabulary::MachineId],
-        mut comparisons: Vec<(&terminal_psi::TerminalMachine, &terminal_psi::Operation)>,
+        mut comparisons: Vec<(
+            usize,
+            &'module terminal_psi::TerminalMachine,
+            Cow<'module, terminal_psi::Operation>,
+        )>,
     ) -> Result<(), &'static str> {
         let scope_membership = DenseExecutionScope::new(execution_machines);
         let workers = worker_budget::current_workers().max(1);
@@ -130,9 +148,9 @@ impl TerminalIeeeFloatComparisonOccurrenceProposal {
             return Ok(());
         }
         if comparisons.len() > 1
-            && !comparisons.is_sorted_by_key(|(machine, operation)| (machine.id, operation.id))
+            && !comparisons.is_sorted_by_key(|(_, machine, operation)| (machine.id, operation.id))
         {
-            comparisons.sort_unstable_by_key(|(machine, operation)| (machine.id, operation.id));
+            comparisons.sort_unstable_by_key(|(_, machine, operation)| (machine.id, operation.id));
         }
         let mut computed_digests: Vec<
             Option<semantic_vocabulary::provider_identity::ProviderPlanDigest>,
@@ -168,16 +186,16 @@ impl TerminalIeeeFloatComparisonOccurrenceProposal {
             for occurrence in chunk {
                 let key = (occurrence.terminal_machine, occurrence.terminal_operation);
                 let first = comparisons
-                    .partition_point(|(machine, operation)| (machine.id, operation.id) < key);
-                let Some(&(machine, operation)) = comparisons.get(first) else {
+                    .partition_point(|(_, machine, operation)| (machine.id, operation.id) < key);
+                let Some((machine_slot, machine, operation)) = comparisons.get(first) else {
                     return Err("Terminal IEEE comparison does not name one exact operation");
                 };
                 if (machine.id, operation.id) != key
-                    || comparisons
-                        .get(first + 1)
-                        .is_some_and(|(other_machine, other_operation)| {
+                    || comparisons.get(first + 1).is_some_and(
+                        |(_, other_machine, other_operation)| {
                             (other_machine.id, other_operation.id) == key
-                        })
+                        },
+                    )
                 {
                     return Err("Terminal IEEE comparison does not name one exact operation");
                 }
@@ -196,12 +214,15 @@ impl TerminalIeeeFloatComparisonOccurrenceProposal {
                 {
                     return Err("Terminal IEEE comparison changed operation or result type");
                 }
-                let machine_pointer = machine as *const terminal_psi::TerminalMachine;
+                let machine_pointer = *machine as *const terminal_psi::TerminalMachine;
                 if !current_scalars
                     .as_ref()
                     .is_some_and(|(pointer, _)| *pointer == machine_pointer)
                 {
-                    current_scalars = Some((machine_pointer, sorted_scalar_declarations(machine)));
+                    current_scalars = Some((
+                        machine_pointer,
+                        sorted_scalar_declarations(module, *machine_slot, machine),
+                    ));
                 }
                 let scalars = &current_scalars.as_ref().expect("populated").1;
                 for operand in [left, right] {
@@ -295,10 +316,11 @@ impl TerminalIntegerComparisonOccurrenceProposal {
         let mut machines_by_id = module
             .machines
             .iter()
-            .map(|machine| (machine.id, machine))
+            .enumerate()
+            .map(|(slot, machine)| (machine.id, slot, machine))
             .collect::<Vec<_>>();
-        if machines_by_id.len() > 1 && !machines_by_id.is_sorted_by_key(|(id, _)| *id) {
-            machines_by_id.sort_unstable_by_key(|(id, _)| *id);
+        if machines_by_id.len() > 1 && !machines_by_id.is_sorted_by_key(|(id, _, _)| *id) {
+            machines_by_id.sort_unstable_by_key(|(id, _, _)| *id);
         }
         let mut computed_digests: Vec<
             Option<semantic_vocabulary::provider_identity::ProviderPlanDigest>,
@@ -330,51 +352,89 @@ impl TerminalIntegerComparisonOccurrenceProposal {
             let mut current_machine: Option<IndexedComparisonMachine<'_>> = None;
             for occurrence in chunk {
                 let first =
-                    machines_by_id.partition_point(|(id, _)| *id < occurrence.terminal_machine);
+                    machines_by_id.partition_point(|(id, _, _)| *id < occurrence.terminal_machine);
                 let mut matching_machines = machines_by_id[first..]
                     .iter()
-                    .take_while(|(id, _)| *id == occurrence.terminal_machine)
-                    .map(|(_, machine)| *machine);
-                let Some(first_machine) = matching_machines.next() else {
+                    .take_while(|(id, _, _)| *id == occurrence.terminal_machine)
+                    .map(|&(_, slot, machine)| (slot, machine));
+                let Some((first_slot, first_machine)) = matching_machines.next() else {
                     return Err("Terminal integer comparison does not name one exact operation");
                 };
-                let (machine, operation, indexed) = if matching_machines.next().is_none() {
+                let (machine_slot, machine, operation, indexed) = if matching_machines
+                    .next()
+                    .is_none()
+                {
                     let machine_pointer = first_machine as *const terminal_psi::TerminalMachine;
                     if !current_machine
                         .as_ref()
                         .is_some_and(|entry| entry.machine_ptr == machine_pointer)
                     {
-                        current_machine = Some(IndexedComparisonMachine::new(first_machine));
+                        current_machine = Some(IndexedComparisonMachine::new(
+                            module,
+                            first_slot,
+                            first_machine,
+                        ));
                     }
                     let entry = current_machine.as_ref().expect("populated");
                     let operation = entry
                         .unique_operation(occurrence.terminal_operation)
                         .ok_or("Terminal integer comparison does not name one exact operation")?;
-                    (first_machine, operation, Some(entry))
+                    (
+                        first_slot,
+                        first_machine,
+                        Cow::Borrowed(operation),
+                        Some(entry),
+                    )
                 } else {
-                    let mut matching = machines_by_id[first..]
+                    let mut found: Option<(
+                        usize,
+                        &terminal_psi::TerminalMachine,
+                        Cow<'_, terminal_psi::Operation>,
+                    )> = None;
+                    for &(_, slot, candidate_machine) in machines_by_id[first..]
                         .iter()
-                        .take_while(|(id, _)| *id == occurrence.terminal_machine)
-                        .flat_map(|(_, machine)| {
-                            machine.blocks.iter().flat_map(move |block| {
-                                block
-                                    .operations
-                                    .iter()
-                                    .map(move |operation| (*machine, operation))
-                            })
-                        })
-                        .filter(|(_, operation)| operation.id == occurrence.terminal_operation);
-                    let Some((machine, operation)) = matching.next() else {
+                        .take_while(|(id, _, _)| *id == occurrence.terminal_machine)
+                    {
+                        if let Some((slab, span)) = module.machine_body(slot) {
+                            for op_row in slab.ops(span) {
+                                if op_row.header(slab).id == occurrence.terminal_operation {
+                                    if found.is_some() {
+                                        return Err(
+                                            "Terminal integer comparison does not name one exact operation",
+                                        );
+                                    }
+                                    found = Some((
+                                        slot,
+                                        candidate_machine,
+                                        Cow::Owned(op_row.decode_operation(slab)),
+                                    ));
+                                }
+                            }
+                        } else {
+                            for block in &candidate_machine.blocks {
+                                for candidate_op in &block.operations {
+                                    if candidate_op.id == occurrence.terminal_operation {
+                                        if found.is_some() {
+                                            return Err(
+                                                "Terminal integer comparison does not name one exact operation",
+                                            );
+                                        }
+                                        found = Some((
+                                            slot,
+                                            candidate_machine,
+                                            Cow::Borrowed(candidate_op),
+                                        ));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    let Some((slot, machine, operation)) = found else {
                         return Err(
                             "Terminal integer comparison does not name one exact operation",
                         );
                     };
-                    if matching.next().is_some() {
-                        return Err(
-                            "Terminal integer comparison does not name one exact operation",
-                        );
-                    }
-                    (machine, operation, None)
+                    (slot, machine, operation, None)
                 };
                 use CompilerPrimitiveIntegerComparisonOperation as Comparison;
                 use terminal_psi::OperationKind;
@@ -405,15 +465,31 @@ impl TerminalIntegerComparisonOccurrenceProposal {
                 if occurrence.comparison == Comparison::NotEqual {
                     let negations = match indexed {
                         Some(entry) => entry.boolean_not_count(result.id),
-                        None => machine
-                            .operations()
-                            .filter(|candidate| {
-                                matches!(
-                                    candidate.kind,
-                                    OperationKind::BooleanNot { operand } if operand == result.id
-                                )
-                            })
-                            .count(),
+                        None => {
+                            if let Some((slab, span)) = module.machine_body(machine_slot) {
+                                slab.ops(span)
+                                    .iter()
+                                    .filter(|op_row| {
+                                        op_row.op_tag()
+                                            == Some(terminal_psi::machines::body_slab::OpTag::BooleanNot)
+                                            && matches!(
+                                                op_row.decode_kind(slab),
+                                                OperationKind::BooleanNot { operand } if operand == result.id
+                                            )
+                                    })
+                                    .count()
+                            } else {
+                                machine
+                                    .operations()
+                                    .filter(|candidate| {
+                                        matches!(
+                                            candidate.kind,
+                                            OperationKind::BooleanNot { operand } if operand == result.id
+                                        )
+                                    })
+                                    .count()
+                            }
+                        }
                     };
                     if negations != 1 {
                         return Err("Terminal integer comparison changed its authored negation");
@@ -428,21 +504,8 @@ impl TerminalIntegerComparisonOccurrenceProposal {
                             unique_scalar_type(&entry.scalars, operand) == Some(scalar_type)
                         }
                         None => {
-                            let mut declarations = machine
-                                .parameters
-                                .iter()
-                                .copied()
-                                .chain(machine.block_parameters().copied())
-                                .chain(
-                                    machine
-                                        .operations()
-                                        .filter_map(|operation| operation.result.scalar()),
-                                )
-                                .filter(|declaration| declaration.id == operand);
-                            declarations
-                                .next()
-                                .is_some_and(|declaration| declaration.scalar_type == scalar_type)
-                                && declarations.next().is_none()
+                            let scalars = sorted_scalar_declarations(module, machine_slot, machine);
+                            unique_scalar_type(&scalars, operand) == Some(scalar_type)
                         }
                     };
                     if !matched {
@@ -629,20 +692,41 @@ fn plan_digest_at(
 }
 
 fn sorted_scalar_declarations(
+    module: &terminal_psi::TerminalModule,
+    machine_slot: usize,
     machine: &terminal_psi::TerminalMachine,
 ) -> Vec<(semantic_vocabulary::ValueId, ScalarType)> {
-    let mut scalars = machine
+    let mut scalars: Vec<(semantic_vocabulary::ValueId, ScalarType)> = machine
         .parameters
         .iter()
-        .copied()
-        .chain(machine.block_parameters().copied())
-        .chain(
-            machine
-                .operations()
-                .filter_map(|operation| operation.result.scalar()),
-        )
         .map(|declaration| (declaration.id, declaration.scalar_type))
-        .collect::<Vec<_>>();
+        .collect();
+    if let Some((slab, span)) = module.machine_body(machine_slot) {
+        for position in 0..slab.blocks(span).len() {
+            for parameter in slab.block_fields(span, position).parameters {
+                scalars.push((parameter.id, parameter.scalar_type));
+            }
+        }
+        for op_row in slab.ops(span) {
+            if let terminal_psi::machines::body_slab::ResultFields::Scalar(result) =
+                op_row.header(slab).result
+            {
+                scalars.push((result.id, result.scalar_type));
+            }
+        }
+    } else {
+        scalars.extend(
+            machine
+                .block_parameters()
+                .copied()
+                .chain(
+                    machine
+                        .operations()
+                        .filter_map(|operation| operation.result.scalar()),
+                )
+                .map(|declaration| (declaration.id, declaration.scalar_type)),
+        );
+    }
     if scalars.len() > 1 && !scalars.is_sorted_by_key(|(id, _)| *id) {
         scalars.sort_unstable_by_key(|(id, _)| *id);
     }
@@ -671,14 +755,18 @@ struct IndexedComparisonMachine<'a> {
     machine_ptr: *const terminal_psi::TerminalMachine, // Identity key for cache invalidation across iterations.
     operations: Vec<(
         semantic_vocabulary::OperationId,
-        &'a terminal_psi::Operation,
+        Cow<'a, terminal_psi::Operation>,
     )>, // Sorted by `OperationId`.
     scalars: Vec<(semantic_vocabulary::ValueId, ScalarType)>, // Sorted by `ValueId`; duplicates are rejected by `unique_scalar_type`.
     boolean_nots: Vec<semantic_vocabulary::ValueId>, // Sorted operand IDs of every `BooleanNot` in the machine.
 }
 
 impl<'a> IndexedComparisonMachine<'a> {
-    fn new(machine: &'a terminal_psi::TerminalMachine) -> Self {
+    fn new(
+        module: &'a terminal_psi::TerminalModule,
+        machine_slot: usize,
+        machine: &'a terminal_psi::TerminalMachine,
+    ) -> Self {
         let mut operations = Vec::new();
         let mut boolean_nots = Vec::new();
         let mut scalars: Vec<(semantic_vocabulary::ValueId, ScalarType)> = machine
@@ -686,17 +774,35 @@ impl<'a> IndexedComparisonMachine<'a> {
             .iter()
             .map(|declaration| (declaration.id, declaration.scalar_type))
             .collect();
-        for block in &machine.blocks {
-            for parameter in &block.parameters {
-                scalars.push((parameter.id, parameter.scalar_type));
+        if let Some((slab, span)) = module.machine_body(machine_slot) {
+            for position in 0..slab.blocks(span).len() {
+                for parameter in slab.block_fields(span, position).parameters {
+                    scalars.push((parameter.id, parameter.scalar_type));
+                }
             }
-            for operation in &block.operations {
-                operations.push((operation.id, operation));
+            for op_row in slab.ops(span) {
+                let operation = op_row.decode_operation(slab);
                 if let Some(result) = operation.result.scalar() {
                     scalars.push((result.id, result.scalar_type));
                 }
                 if let terminal_psi::OperationKind::BooleanNot { operand } = operation.kind {
                     boolean_nots.push(operand);
+                }
+                operations.push((operation.id, Cow::Owned(operation)));
+            }
+        } else {
+            for block in &machine.blocks {
+                for parameter in &block.parameters {
+                    scalars.push((parameter.id, parameter.scalar_type));
+                }
+                for operation in &block.operations {
+                    operations.push((operation.id, Cow::Borrowed(operation)));
+                    if let Some(result) = operation.result.scalar() {
+                        scalars.push((result.id, result.scalar_type));
+                    }
+                    if let terminal_psi::OperationKind::BooleanNot { operand } = operation.kind {
+                        boolean_nots.push(operand);
+                    }
                 }
             }
         }
@@ -720,12 +826,12 @@ impl<'a> IndexedComparisonMachine<'a> {
     fn unique_operation(
         &self,
         operation_id: semantic_vocabulary::OperationId,
-    ) -> Option<&'a terminal_psi::Operation> {
+    ) -> Option<&terminal_psi::Operation> {
         let first = self
             .operations
             .partition_point(|(id, _)| *id < operation_id);
-        let &(id, operation) = self.operations.get(first)?;
-        if id != operation_id
+        let (id, operation) = self.operations.get(first)?;
+        if *id != operation_id
             || self
                 .operations
                 .get(first + 1)
@@ -733,7 +839,7 @@ impl<'a> IndexedComparisonMachine<'a> {
         {
             return None;
         }
-        Some(operation)
+        Some(operation.as_ref())
     }
 
     fn boolean_not_count(&self, operand: semantic_vocabulary::ValueId) -> usize {

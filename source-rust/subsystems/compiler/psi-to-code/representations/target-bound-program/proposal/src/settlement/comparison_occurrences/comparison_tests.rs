@@ -348,4 +348,9 @@ fn settlement_preserves_builtin_omission_and_first_missing_plan() {
     let first = run(1, &module).unwrap_err();
     assert!(first.contains("Terminal comparison 8:"));
     assert_eq!(first, run(16, &module).unwrap_err());
+    let mut slab_module = module.clone();
+    slab_module.pack_wave_bodies_and_clear_blocks();
+    assert!(slab_module.machines.iter().all(|row| row.blocks.is_empty()));
+    assert_eq!(first, run(1, &slab_module).unwrap_err());
+    assert_eq!(first, run(16, &slab_module).unwrap_err());
 }

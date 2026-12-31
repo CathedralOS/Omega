@@ -955,18 +955,23 @@ fn inspect_machine<'module>(
     // Follow selected runtime callbacks (`SelectMachine`) and registered
     // callback applications reachable from this machine, while leaving
     // dormant unreferenced bodies outside the checked closure.
-    if let Some(body) = module.machine(machine.machine) {
-        for block in &body.blocks {
-            for operation in &block.operations {
-                match &operation.kind {
+    if let Some(machine_slot) = module
+        .machines
+        .iter()
+        .position(|candidate| candidate.id == machine.machine)
+    {
+        let body = &module.machines[machine_slot];
+        let mut visit_operation =
+            |block_id: BlockId, operation_id: OperationId, kind: &OperationKind| {
+                match kind {
                     OperationKind::SelectMachine { descriptor } => {
                         if let Some(selected) = module.execution.callables.descriptor(*descriptor) {
                             enqueue_callee(
                                 module,
                                 entry,
                                 machine.machine,
-                                block.id,
-                                Some(operation.id),
+                                block_id,
+                                Some(operation_id),
                                 selected.machine,
                                 report,
                                 pending,
@@ -995,8 +1000,8 @@ fn inspect_machine<'module>(
                                             entry,
                                             machine: machine.machine,
                                             site: ProhibitedSite::CheckedInstruction {
-                                                block: block.id,
-                                                operation: operation.id,
+                                                block: block_id,
+                                                operation: operation_id,
                                             },
                                         });
                                     }
@@ -1010,8 +1015,8 @@ fn inspect_machine<'module>(
                                             entry,
                                             machine: machine.machine,
                                             site: ProhibitedSite::CheckedInstruction {
-                                                block: block.id,
-                                                operation: operation.id,
+                                                block: block_id,
+                                                operation: operation_id,
                                             },
                                         });
                                     }
@@ -1021,14 +1026,14 @@ fn inspect_machine<'module>(
                     }
                     OperationKind::BoundaryCall { .. } => {
                         for &(_, _, candidate_id) in
-                            index.callback_targets_for(machine.machine, operation.id)
+                            index.callback_targets_for(machine.machine, operation_id)
                         {
                             enqueue_callee(
                                 module,
                                 entry,
                                 machine.machine,
-                                block.id,
-                                Some(operation.id),
+                                block_id,
+                                Some(operation_id),
                                 candidate_id,
                                 report,
                                 pending,
@@ -1155,6 +1160,28 @@ fn inspect_machine<'module>(
                     | OperationKind::TrappingInteger { .. }
                     | OperationKind::AtomicAccess { .. }
                     | OperationKind::AtomicFence { .. } => {}
+                }
+            };
+        if let Some((slab, span)) = module.machine_body(machine_slot) {
+            for (position, block_row) in slab.blocks(span).iter().enumerate() {
+                let block_id = slab.block_fields(span, position).id;
+                for op_row in slab.block_ops(block_row) {
+                    if matches!(
+                        op_row.op_tag(),
+                        Some(
+                            terminal_psi::machines::body_slab::OpTag::SelectMachine
+                                | terminal_psi::machines::body_slab::OpTag::CallMachine
+                        )
+                    ) {
+                        let operation = op_row.decode_operation(slab);
+                        visit_operation(block_id, operation.id, &operation.kind);
+                    }
+                }
+            }
+        } else {
+            for block in &body.blocks {
+                for operation in &block.operations {
+                    visit_operation(block.id, operation.id, &operation.kind);
                 }
             }
         }
@@ -2184,6 +2211,35 @@ mod boundary_reach_tests {
         assert_eq!(
             establish_behavior_exclusions_with_components(
                 &module,
+                &[entry_a, helper],
+                &trap_exclusions,
+                &providers,
+                "linux_x86_64",
+                &[],
+            )
+            .verdict(),
+            BehaviorExclusionVerdict::Prohibited
+        );
+
+        // WaveBodySlab parity: clearing `machine.blocks` after packing produces identical verdicts.
+        let mut slab_module = module.clone();
+        slab_module.pack_wave_bodies_and_clear_blocks();
+        assert!(slab_module.machines.iter().all(|row| row.blocks.is_empty()));
+        assert_eq!(
+            establish_behavior_exclusions_with_components(
+                &slab_module,
+                &[entry_a, entry_b],
+                &service_exclusions,
+                &providers,
+                "linux_x86_64",
+                &[],
+            )
+            .verdict(),
+            BehaviorExclusionVerdict::Prohibited
+        );
+        assert_eq!(
+            establish_behavior_exclusions_with_components(
+                &slab_module,
                 &[entry_a, helper],
                 &trap_exclusions,
                 &providers,

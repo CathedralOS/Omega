@@ -1,11 +1,13 @@
 // Role: indexes requested `(MachineId, OperationId)` registrar sites in one sorted pass so placement and import settlement can enforce exact multiplicity 1.
 
+use std::borrow::Cow;
+
 use semantic_vocabulary::{MachineId, OperationId};
 use terminal_psi::Operation;
 
 struct RequestedCallbackOperation<'terminal> {
     identity: (MachineId, OperationId), // Keyed by both machine and local op ID because `OperationId` is only unique per machine.
-    first_match: Option<&'terminal Operation>, // Retained first matching operation; returned only when `match_count == 1`.
+    first_match: Option<Cow<'terminal, Operation>>, // Retained first matching operation; returned only when `match_count == 1`.
     match_count: usize, // Exact number of matching operations observed; != 1 causes `find()` to fail closed.
 }
 
@@ -35,7 +37,7 @@ impl<'terminal> CallbackTerminalOperations<'terminal> {
                     requested.binary_search_by_key(&(machine, operation.id), |entry| entry.identity)
                 {
                     let entry = &mut requested[position];
-                    entry.first_match.get_or_insert(operation);
+                    entry.first_match.get_or_insert(Cow::Borrowed(operation));
                     entry.match_count += 1;
                 }
             }
@@ -69,7 +71,7 @@ impl<'terminal> CallbackTerminalOperations<'terminal> {
             let group_end = index
                 + requested[index..].partition_point(|entry| entry.identity.0 == target_machine);
             let group = &mut requested[index..group_end];
-            if machines_sorted {
+            let slot_range = if machines_sorted {
                 // Check dense direct slot first when machine IDs are dense and unique.
                 let direct_slot = target_machine
                     .get()
@@ -79,43 +81,46 @@ impl<'terminal> CallbackTerminalOperations<'terminal> {
                         machines
                             .get(slot)
                             .is_some_and(|machine| machine.id == target_machine)
-                            && slot
-                                .checked_sub(1)
-                                .is_none_or(|prev| machines[prev].id != target_machine)
-                            && machines
-                                .get(slot + 1)
-                                .is_none_or(|next| next.id != target_machine)
+                            && (slot == 0 || machines[slot - 1].id != target_machine)
+                            && (slot + 1 >= machines.len()
+                                || machines[slot + 1].id != target_machine)
                     });
-                let matching_slice = if let Some(slot) = direct_slot {
-                    &machines[slot..=slot]
+                if let Some(slot) = direct_slot {
+                    slot..slot + 1
                 } else {
                     let start = machines.partition_point(|machine| machine.id < target_machine);
                     let end = start
                         + machines[start..].partition_point(|machine| machine.id == target_machine);
-                    &machines[start..end]
-                };
-                for machine in matching_slice {
-                    for operation in machine.operations() {
+                    start..end
+                }
+            } else {
+                0..machines.len()
+            };
+            for slot in slot_range {
+                let machine = &machines[slot];
+                if !machines_sorted && machine.id != target_machine {
+                    continue;
+                }
+                if let Some((slab, span)) = module.machine_body(slot) {
+                    for op_row in slab.ops(span) {
+                        let op_id = op_row.header(slab).id;
                         if let Ok(position) =
-                            group.binary_search_by_key(&operation.id, |entry| entry.identity.1)
+                            group.binary_search_by_key(&op_id, |entry| entry.identity.1)
                         {
                             let entry = &mut group[position];
-                            entry.first_match.get_or_insert(operation);
+                            if entry.first_match.is_none() {
+                                entry.first_match = Some(Cow::Owned(op_row.decode_operation(slab)));
+                            }
                             entry.match_count += 1;
                         }
                     }
-                }
-            } else {
-                for machine in machines
-                    .iter()
-                    .filter(|machine| machine.id == target_machine)
-                {
+                } else {
                     for operation in machine.operations() {
                         if let Ok(position) =
                             group.binary_search_by_key(&operation.id, |entry| entry.identity.1)
                         {
                             let entry = &mut group[position];
-                            entry.first_match.get_or_insert(operation);
+                            entry.first_match.get_or_insert(Cow::Borrowed(operation));
                             entry.match_count += 1;
                         }
                     }
@@ -126,13 +131,13 @@ impl<'terminal> CallbackTerminalOperations<'terminal> {
         Self { requested }
     }
 
-    pub fn find(&self, operation: (MachineId, OperationId)) -> Result<&'terminal Operation, usize> {
+    pub fn find(&self, operation: (MachineId, OperationId)) -> Result<&Operation, usize> {
         let position = self
             .requested
             .binary_search_by_key(&operation, |entry| entry.identity)
             .map_err(|_| 0usize)?;
         let entry = &self.requested[position];
-        match (entry.match_count, entry.first_match) {
+        match (entry.match_count, entry.first_match.as_deref()) {
             (1, Some(operation)) => Ok(operation),
             (match_count, _) => Err(match_count),
         }

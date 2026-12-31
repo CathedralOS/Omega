@@ -484,12 +484,13 @@ impl ScalarDemand<'_> {
             }
         }
         let max_type_id = dense_declarations.len().saturating_sub(1);
-        let reached_machines: Vec<&terminal_psi::TerminalMachine> = module
+        let reached_machines: Vec<(usize, &terminal_psi::TerminalMachine)> = module
             .machines
             .iter()
-            .filter(|machine| self.contains_machine(machine.id))
+            .enumerate()
+            .filter(|(_, machine)| self.contains_machine(machine.id))
             .collect();
-        let scan_chunk = |chunk: &[&terminal_psi::TerminalMachine]| -> Result<
+        let scan_chunk = |chunk: &[(usize, &terminal_psi::TerminalMachine)]| -> Result<
             (
                 Vec<semantic_vocabulary::StructuralTypeId>,
                 Vec<semantic_vocabulary::ScalarApplicationId>,
@@ -508,7 +509,12 @@ impl ScalarDemand<'_> {
             let mut dense_param_fixed_transport: Vec<bool> = Vec::new();
             let mut dense_place_dirty: Vec<usize> = Vec::new();
             let mut borrowed_slices: Vec<semantic_vocabulary::PlaceId> = Vec::new();
-            for &machine in chunk {
+            for &(machine_slot, machine) in chunk {
+                let slab_body = module.machine_body(machine_slot);
+                let materialized_blocks =
+                    slab_body.map(|(slab, span)| slab.materialize_blocks(span));
+                let machine_blocks: &[terminal_psi::Block] =
+                    materialized_blocks.as_deref().unwrap_or(&machine.blocks);
                 for slot in dense_place_dirty.drain(..) {
                     dense_place_types[slot] = None;
                     dense_param_fixed_transport[slot] = false;
@@ -521,11 +527,11 @@ impl ScalarDemand<'_> {
                         max_place_id = raw;
                     }
                 }
-                for formal in machine
-                    .structural_parameters
-                    .iter()
-                    .chain(machine.block_structural_parameters())
-                {
+                for formal in machine.structural_parameters.iter().chain(
+                    machine_blocks
+                        .iter()
+                        .flat_map(|block| block.structural_parameters.iter()),
+                ) {
                     let raw = formal.place.get() as usize;
                     if raw <= 65_536 && raw > max_place_id {
                         max_place_id = raw;
@@ -559,11 +565,11 @@ impl ScalarDemand<'_> {
                         }
                     }
                 }
-                for formal in machine
-                    .structural_parameters
-                    .iter()
-                    .chain(machine.block_structural_parameters())
-                {
+                for formal in machine.structural_parameters.iter().chain(
+                    machine_blocks
+                        .iter()
+                        .flat_map(|block| block.structural_parameters.iter()),
+                ) {
                     let needs_inline = parameter_storage(formal).is_some();
                     if needs_inline {
                         roots.push(formal.structural_type);
@@ -601,7 +607,13 @@ impl ScalarDemand<'_> {
                     if raw < dense_place_types.len() {
                         dense_place_types[raw]
                     } else {
-                        machine.structural_place_type(place)
+                        machine.structural_place_type(place).or_else(|| {
+                            machine_blocks
+                                .iter()
+                                .flat_map(|block| block.structural_parameters.iter())
+                                .find(|formal| formal.place == place)
+                                .map(|formal| formal.structural_type)
+                        })
                     }
                 };
                 let needs_argument_storage = |argument: &terminal_psi::StructuralArgument| {
@@ -619,7 +631,7 @@ impl ScalarDemand<'_> {
                             .is_some_and(|formal| parameter_storage(formal).is_none())
                     }
                 };
-                for block in &machine.blocks {
+                for block in machine_blocks {
                     for operation in &block.operations {
                         if let terminal_psi::OperationKind::ReadScalarApplication { application } =
                             operation.kind

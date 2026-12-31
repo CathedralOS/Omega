@@ -184,15 +184,30 @@ impl NativeScopeSource {
         {
             return exits;
         }
-        for machine in &module.machines {
-            for block in &machine.blocks {
-                if let terminal_psi::Terminator::ExternalCompletion { boundary, .. } =
-                    block.terminator
-                    && candidates
-                        .binary_search_by_key(&boundary, |candidate| candidate.boundary)
-                        .is_ok()
-                {
-                    exits.push(boundary);
+        for (machine_slot, machine) in module.machines.iter().enumerate() {
+            if let Some((slab, span)) = module.machine_body(machine_slot) {
+                for block_row in slab.blocks(span) {
+                    if slab.terminator(block_row).term_tag()
+                        == Some(terminal_psi::machines::body_slab::TermTag::ExternalCompletion)
+                        && let terminal_psi::Terminator::ExternalCompletion { boundary, .. } =
+                            slab.terminator(block_row).decode_terminator(slab)
+                        && candidates
+                            .binary_search_by_key(&boundary, |candidate| candidate.boundary)
+                            .is_ok()
+                    {
+                        exits.push(boundary);
+                    }
+                }
+            } else {
+                for block in &machine.blocks {
+                    if let terminal_psi::Terminator::ExternalCompletion { boundary, .. } =
+                        block.terminator
+                        && candidates
+                            .binary_search_by_key(&boundary, |candidate| candidate.boundary)
+                            .is_ok()
+                    {
+                        exits.push(boundary);
+                    }
                 }
             }
         }

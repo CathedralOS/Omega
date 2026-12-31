@@ -15,18 +15,28 @@ pub(super) fn collect<'parameter>(
     parameters: impl Iterator<Item = &'parameter StructuralParameterDeclaration> + Clone,
     forwarded: &mut Vec<(MachineId, ValueId, ValueId)>,
 ) {
-    let Some(machine) = module.machine(function.machine) else {
+    let Some(machine_slot) = module
+        .machines
+        .iter()
+        .position(|candidate| candidate.id == function.machine)
+    else {
         return;
     };
+    let machine = &module.machines[machine_slot];
     let Some(entry) = function.block(function.entry_block) else {
         return;
     };
     if machine.entry != entry.id {
         return;
     }
+    let materialized = module
+        .machine_body(machine_slot)
+        .map(|(slab, span)| slab.materialize_blocks(span));
+    let machine_blocks: &[terminal_psi::Block] = materialized.as_deref().unwrap_or(&machine.blocks);
     let sources = LengthSources {
         module,
         machine,
+        machine_blocks,
         function,
         descriptors: std::cell::OnceCell::new(),
     };
@@ -63,9 +73,18 @@ pub(super) fn collect<'parameter>(
     }
 }
 
+fn find_block(blocks: &[terminal_psi::Block], id: BlockId) -> Option<&terminal_psi::Block> {
+    usize::try_from(id.get().saturating_sub(1))
+        .ok()
+        .and_then(|slot| blocks.get(slot))
+        .filter(|block| block.id == id)
+        .or_else(|| blocks.iter().find(|block| block.id == id))
+}
+
 struct LengthSources<'body> {
     module: &'body TerminalModule,
     machine: &'body TerminalMachine,
+    machine_blocks: &'body [terminal_psi::Block],
     function: &'body legalized_operations::native_geometry::NativeBody<'body>,
     descriptors: std::cell::OnceCell<Vec<Descriptor<'body>>>,
 }
@@ -87,7 +106,7 @@ impl LengthSources<'_> {
         } else {
             super::whole_byte_length(instruction)?
         };
-        let operations = &self.machine.block(&block)?.operations;
+        let operations = &find_block(self.machine_blocks, block)?.operations;
         let index = operations
             .iter()
             .position(|row| row.id == instruction.operation)?;
@@ -122,7 +141,7 @@ impl LengthSources<'_> {
             }
             let descriptors = self
                 .descriptors
-                .get_or_init(|| eliminated(self.machine, self.function));
+                .get_or_init(|| eliminated(self.machine, self.machine_blocks, self.function));
             fn unique_one<T>(mut matches: impl Iterator<Item = T>) -> Option<T> {
                 let first = matches.next()?;
                 matches.next().is_none().then_some(first)
@@ -154,12 +173,13 @@ impl LengthSources<'_> {
 
 fn eliminated<'body>(
     machine: &'body TerminalMachine,
+    machine_blocks: &'body [terminal_psi::Block],
     function: &legalized_operations::native_geometry::NativeBody<'_>,
 ) -> Vec<Descriptor<'body>> {
-    if machine.blocks.len() != function.blocks.len() {
+    if machine_blocks.len() != function.blocks.len() {
         return Vec::new();
     }
-    let Some(entry) = machine.block(&machine.entry) else {
+    let Some(entry) = find_block(machine_blocks, machine.entry) else {
         return Vec::new();
     };
     let Terminator::Jump {
@@ -170,7 +190,7 @@ fn eliminated<'body>(
     else {
         return Vec::new();
     };
-    let Some(header) = machine.block(target) else {
+    let Some(header) = find_block(machine_blocks, *target) else {
         return Vec::new();
     };
     let parameter_count = header.structural_parameters.len();
@@ -206,7 +226,7 @@ fn eliminated<'body>(
             slot,
             parameter,
         };
-        if descriptor.preserved(machine, function, parameter_count) {
+        if descriptor.preserved(machine, machine_blocks, function, parameter_count) {
             descriptors.push(descriptor);
         }
     }
@@ -325,6 +345,7 @@ impl Descriptor<'_> {
     fn preserved(
         &self,
         machine: &TerminalMachine,
+        machine_blocks: &[terminal_psi::Block],
         function: &legalized_operations::native_geometry::NativeBody<'_>,
         parameter_count: usize,
     ) -> bool {
@@ -332,7 +353,7 @@ impl Descriptor<'_> {
             return false;
         }
         let mut established = false;
-        for block in &machine.blocks {
+        for block in machine_blocks {
             let Some(lowered) = function.block(block.id) else {
                 return false;
             };
@@ -886,7 +907,12 @@ fn check_shared_backedge_copy(
             );
             inputs
         };
-    assert_eq!(forwarded(&module, &function).len(), 1);
+    let expected_forwarded = forwarded(&module, &function);
+    assert_eq!(expected_forwarded.len(), 1);
+    let mut slab_module = module.clone();
+    slab_module.pack_wave_bodies_and_clear_blocks();
+    assert!(slab_module.machines.iter().all(|row| row.blocks.is_empty()));
+    assert_eq!(forwarded(&slab_module, &function), expected_forwarded);
     for mutation in 0..4 {
         let mut changed = function.clone();
         let rows = &mut changed.blocks[1].instructions;
