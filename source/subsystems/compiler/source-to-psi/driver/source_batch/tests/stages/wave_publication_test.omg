@@ -158,6 +158,66 @@ public machine test_branch_guarded_exact_shift_left_and_right_twins(
     |frontend|::stage06_workspace_release(move workspace);
 }
 
+// Branch-guarded exact ADD, SUB, MUL, DIV, REM, and CAST (including the
+// `alpha_forge::apply_relative_fixup` and `linux_pack_inherited_with_pointers`
+// patterns) must publish cleanly through Stage 07, while unguarded exact ops
+// remain rejected fail-closed at Stage 06.
+public machine test_branch_guarded_exact_arithmetic_all_ops_twins(
+    publication: @mutable |frontend|::CanonicalPsiartWorkspace
+)
+    satisfies WavePublicationTests::run
+    crashes? Trap
+{
+    mutable output: [u8; 65536];
+    mutable workspace: |frontend|::Stage06Workspace = |fixtures|::open_stage06_workspace();
+    let positive: @[u8] = "public machine apply_rel_step(target_rva: u64, site_rva: u64, is_rel8: bool8) -> u32 { let out: u32 = match target_rva <= 4294967295u64 && site_rva <= 4294967295u64 { false -> 0u32, true -> { let disp_w: i64 = match is_rel8 { true -> 1i64, false -> 4i64 }; let disp: i64 = (target_rva as i64) - ((site_rva as i64) + disp_w); match disp >= -128i64 && disp <= 127i64 { false -> 0u32, true -> match disp >= 0i64 { true -> (disp as u8) as u32, false -> ((256i64 + disp) as u8) as u32 } } } }; out } public machine pack_mul_step(entry_count: u64) -> u64 { let pointer_slots: u64 = match entry_count < 2305843009213693951u64 { true -> entry_count + 1u64, false -> 0u64 }; let out: u64 = match pointer_slots > 0u64 { true -> pointer_slots * 8u64, false -> 0u64 }; out } public machine guarded_div_rem(a: u64, b: u64, sa: i64, sb: i64) -> u64 { let uq: u64 = match b > 0u64 { true -> (a / b) +| (a % b), false -> 0u64 }; let sq: i64 = match sb > 0i64 { true -> sa / sb, false -> 0i64 }; let _: i64 = sq; uq } public machine entry() -> u64 { (apply_rel_step(100u64, 90u64, true) as u64) +| pack_mul_step(10u64) +| guarded_div_rem(20u64, 3u64, 20i64, 3i64) }";
+    let ok_res: |frontend|::CanonicalPsiartResult = |frontend|::compile_source_to_canonical_psiart_v4(
+        positive,
+        @mutable workspace,
+        publication,
+        @mutable output[..]
+    );
+    |checks|::require_true(ok_res.ok && ok_res.written > 0 && |frontend|::admitted(@workspace));
+
+    let neg_add: @[u8] = "public machine bad_add(a: i64, b: i64) -> i64 { a + b }";
+    let r_add: |frontend|::CanonicalPsiartResult = |frontend|::compile_source_to_canonical_psiart_v4(
+        neg_add,
+        @mutable workspace,
+        publication,
+        @mutable output[..]
+    );
+    |checks|::require_true(!r_add.ok && r_add.written == 0 && !|frontend|::admitted(@workspace));
+
+    let neg_mul: @[u8] = "public machine bad_mul(a: u64) -> u64 { a * 8u64 }";
+    let r_mul: |frontend|::CanonicalPsiartResult = |frontend|::compile_source_to_canonical_psiart_v4(
+        neg_mul,
+        @mutable workspace,
+        publication,
+        @mutable output[..]
+    );
+    |checks|::require_true(!r_mul.ok && r_mul.written == 0 && !|frontend|::admitted(@workspace));
+
+    let neg_div: @[u8] = "public machine bad_div(a: i64, b: i64) -> i64 { a / b }";
+    let r_div: |frontend|::CanonicalPsiartResult = |frontend|::compile_source_to_canonical_psiart_v4(
+        neg_div,
+        @mutable workspace,
+        publication,
+        @mutable output[..]
+    );
+    |checks|::require_true(!r_div.ok && r_div.written == 0 && !|frontend|::admitted(@workspace));
+
+    let neg_cast: @[u8] = "public machine bad_cast(a: u64) -> i64 { a as i64 }";
+    let r_cast: |frontend|::CanonicalPsiartResult = |frontend|::compile_source_to_canonical_psiart_v4(
+        neg_cast,
+        @mutable workspace,
+        publication,
+        @mutable output[..]
+    );
+    |checks|::require_true(!r_cast.ok && r_cast.written == 0 && !|frontend|::admitted(@workspace));
+
+    |frontend|::stage06_workspace_release(move workspace);
+}
+
 machine callers(
     source: @mutable [u8],
     offset: u64,
