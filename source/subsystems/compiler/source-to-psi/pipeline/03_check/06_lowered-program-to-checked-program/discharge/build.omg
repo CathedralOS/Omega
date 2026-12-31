@@ -53,4 +53,5 @@ machine build(
     _ = builder.tests.group::<|asm_obl_tests|::AssemblyObligationsTests::run>();
     _ = builder.tests.group::<|substitution_tests|::SubstitutionTests::run>();
     _ = builder.tests.group::<|machine_tests|::SymbolicMachineCoordinatorTests::run>();
+    _ = builder.tests.group::<|machine_tests|::EffectsAndSyncGateTests::run>();
 }

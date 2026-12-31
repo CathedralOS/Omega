@@ -8,6 +8,7 @@ use {checked_program}/checked_program_verdict.omg as cverdict;
 use {compiler_foundation}/language-core/core_vocabulary.omg as vocabulary;
 use {compiler_foundation}/semantic-records/scalars/scalar_terms.omg as st;
 use {compiler_foundation}/semantic-records/scalars/scalars.omg;
+use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {lowered_program_names}/control_flow/edges.omg as lp_edges;
 use {lowered_program_names}/lowered_program_ir.omg as lp_ir;
 use {lowered_program_names}/lowered_types.omg as lp_ty;
@@ -18,12 +19,15 @@ use {lowered_program_names}/proofs/symbolic_tables.omg as sym_tables;
 use {lowered_program_names}/publication_facts.omg as publication;
 use {lowered_program_names}/values/bindings.omg as lp_bind;
 use {lowered_program_names}/values/values.omg as lp_val;
+use {stage06_effects_check}/fx_control.omg as fx_ctrl;
+use {stage06_effects_check}/gs_regime.omg as gs_reg;
 use {stage06_obligations}/minted.omg;
 use {stage06_proof_arithmetic}/symbolic_adapter.omg as arith_adapt;
 use {stage06_proof_prove}/dominator_trail.omg as trail;
 use {stage06_verdict_checks}/verdict_bridge.omg as bridge;
 use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/virtual_memory.omg;
+use assembly_obligations.omg as asm_obl;
 use discharge.omg as disc;
 use loan_phase.omg as lp;
 use machine.omg as mach;
@@ -32,6 +36,12 @@ use semantic_facts.omg as sf;
 use verification_symbolic.omg as v_sym;
 
 public trait SymbolicMachineCoordinatorTests {
+    machine run()
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap;
+}
+
+public trait EffectsAndSyncGateTests {
     machine run()
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap;
@@ -2653,213 +2663,160 @@ public machine test_linear_move_through_term_jump_twins()
                         255u8
                     },
                     |prep|::MachinePreparedScratchCreateOutcome::Ok { scratch as prep_init } ->
-                        match |lp|::loan_phase_scratch_create() {
-                            |lp|::LoanPhaseScratchCreateOutcome::Failed -> {
+                        match |dynamic_buffer|::allocate::<|sf|::DischargedObligationRecord>(8u64) {
+                            |dynamic_buffer|::CreateOutcome::<|sf|::DischargedObligationRecord>::Failed -> {
                                 |prep|::machine_prepared_scratch_release(move prep_init);
                                 |lp_ir|::lowered_program_release(move prog_init);
                                 assert_coord(false);
                                 255u8
                             },
-                            |lp|::LoanPhaseScratchCreateOutcome::Ok { scratch as loan_init } ->
-                                match |dynamic_buffer|::allocate::<|sf|::DischargedObligationRecord>(8u64) {
-                                    |dynamic_buffer|::CreateOutcome::<|sf|::DischargedObligationRecord>::Failed -> {
-                                        |lp|::loan_phase_scratch_release(move loan_init);
-                                        |prep|::machine_prepared_scratch_release(move prep_init);
-                                        |lp_ir|::lowered_program_release(move prog_init);
-                                        assert_coord(false);
-                                        255u8
+                            |dynamic_buffer|::CreateOutcome::<|sf|::DischargedObligationRecord>::Ok { buffer as dis_init } -> {
+                                mutable program: |lp_ir|::LoweredProgram = move prog_init;
+                                mutable prep_sc: |prep|::MachinePreparedScratch = move prep_init;
+                                mutable dis: |dynamic_buffer|::DynamicBuffer<|sf|::DischargedObligationRecord> = move dis_init;
+                                |lp_ir|::init_lowered_program(@mutable program);
+
+                                // Seed type pool: slot 16 = linear data record (sym_id 1).
+                                assert_coord(|lp_ty|::ensure_type_pool_capacity(@mutable program.types.pool, 20u64));
+                                let kinds: @mutable [u8] = |lp_ty|::pool_kind_mut_slice(@mutable program.types.pool);
+                                assert_coord(kinds.length >= 20u64);
+                                kinds[15u64] = |lp_ty|::TY_KIND_DATA;
+                                let data_a: @mutable [u32] = |lp_ty|::pool_data_a_mut_slice(@mutable program.types.pool);
+                                assert_coord(data_a.length >= 20u64);
+                                data_a[15u64] = 1u32;
+                                program.types.pool.count = 16u32;
+                                let lin_type: u32 = 16u32;
+
+                                |lp_ir|::set_affine_record(@mutable program, 0u64, true);
+                                |lp_ir|::set_record_at(@mutable program, 0u64, |lp_ir|::SourceRecord::Fields { first: 0u32, count: 1u32 });
+                                _ = |lp_ir|::set_fields_at(@mutable program, 0u64, |lp_ir|::SourceField { symbol: 10u32, type_id: |lp_ty|::TYPE_U64,.. });
+                                program.field_count = 1u64;
+                                assert_coord(|lp_ty|::ensure_sym_types_capacity(@mutable program.types, 24u64));
+                                assert_coord(|publication|::ensure_publication_symbol_capacity(@mutable program.types.publication, 24u64));
+                                program.types.symbol_count = 24u64;
+                                program.types.publication.symbol_count = 24u32;
+                                _ = |lp_ty|::set_sym_type_at(@mutable program.types, 0u64, lin_type);
+                                _ = |lp_ty|::set_sym_type_at(@mutable program.types, 9u64, |lp_ty|::TYPE_U64);
+                                let mult: @mutable [u8] = |publication|::multiplicity_mut_slice(@mutable program.types.publication);
+                                assert_coord(mult.length >= 1u64);
+                                mult[0u64] = 2u8; // MULTIPLICITY_LINEAR
+
+                                let p_flag: u32 = |lp_ir|::append_local(@mutable program, 20u32, |lp_ty|::TYPE_BOOL, true, false);
+                                let p_b: u32 = |lp_ir|::append_local(@mutable program, 21u32, lin_type, true, false);
+                                let p_cb: u32 = |lp_ir|::append_local(@mutable program, 22u32, lin_type, true, false);
+
+                                let b_entry: u32 = |lp_ir|::append_block(@mutable program);
+                                let b_true: u32 = |lp_ir|::append_block(@mutable program);
+                                let b_false: u32 = |lp_ir|::append_block(@mutable program);
+                                let b_merge: u32 = |lp_ir|::append_block(@mutable program);
+
+                                |lp_ir|::begin_block_insts(@mutable program, b_entry);
+                                let v_flag: u32 = |lp_ir|::append_inst(
+                                    @mutable program,
+                                    b_entry,
+                                    |lp_ir|::OP_LOAD_LOCAL,
+                                    |lp_ty|::TYPE_BOOL,
+                                    p_flag,
+                                    0u32,
+                                    0u64
+                                );
+                                |lp_ir|::set_block_terminator(@mutable program, b_entry, |lp_ir|::TERM_BRANCH, v_flag, 0u32, b_true, b_false);
+
+                                |lp_ir|::begin_block_insts(@mutable program, b_true);
+                                let v_b_t: u32 = |lp_ir|::append_inst(@mutable program, b_true, |lp_ir|::OP_LOAD_LOCAL, lin_type, p_b, 0u32, 0u64);
+                                let arg_base_t: u32 = program.arg_count;
+                                _ = |lp_ir|::append_arg(@mutable program, v_b_t);
+                                let v_call_t: u32 = |lp_ir|::append_inst(@mutable program, b_true, |lp_ir|::OP_CALL, lin_type, 802u32, arg_base_t, 1u64);
+                                |lp_ir|::set_block_terminator(@mutable program, b_true, |lp_ir|::TERM_JUMP, v_call_t, 0u32, b_merge, 0u32);
+
+                                |lp_ir|::begin_block_insts(@mutable program, b_false);
+                                match mode {
+                                    0u8 -> {
+                                        let v_b_f: u32 = |lp_ir|::append_inst(@mutable program, b_false, |lp_ir|::OP_LOAD_LOCAL, lin_type, p_b, 0u32, 0u64);
+                                        |lp_ir|::set_block_terminator(@mutable program, b_false, |lp_ir|::TERM_JUMP, v_b_f, 0u32, b_merge, 0u32);
                                     },
-                                    |dynamic_buffer|::CreateOutcome::<|sf|::DischargedObligationRecord>::Ok { buffer as dis_init } -> {
-                                        mutable program: |lp_ir|::LoweredProgram = move prog_init;
-                                        mutable prep_sc: |prep|::MachinePreparedScratch = move prep_init;
-                                        mutable loan_sc: |lp|::LoanPhaseScratch = move loan_init;
-                                        mutable dis: |dynamic_buffer|::DynamicBuffer<|sf|::DischargedObligationRecord> = move dis_init;
-                                        |lp_ir|::init_lowered_program(@mutable program);
-
-                                        // Seed type pool: slot 16 = linear data record (sym_id 1).
-                                        assert_coord(|lp_ty|::ensure_type_pool_capacity(@mutable program.types.pool, 20u64));
-                                        let kinds: @mutable [u8] = |lp_ty|::pool_kind_mut_slice(@mutable program.types.pool);
-                                        assert_coord(kinds.length >= 20u64);
-                                        kinds[15u64] = |lp_ty|::TY_KIND_DATA;
-                                        let data_a: @mutable [u32] = |lp_ty|::pool_data_a_mut_slice(@mutable program.types.pool);
-                                        assert_coord(data_a.length >= 20u64);
-                                        data_a[15u64] = 1u32;
-                                        program.types.pool.count = 16u32;
-                                        let lin_type: u32 = 16u32;
-
-                                        |lp_ir|::set_affine_record(@mutable program, 0u64, true);
-                                        |lp_ir|::set_record_at(@mutable program, 0u64, |lp_ir|::SourceRecord::Fields { first: 0u32, count: 1u32 });
-                                        _ = |lp_ir|::set_fields_at(
-                                            @mutable program,
-                                            0u64,
-                                            |lp_ir|::SourceField { symbol: 10u32, type_id: |lp_ty|::TYPE_U64, .. }
-                                        );
-                                        program.field_count = 1u64;
-                                        assert_coord(|lp_ty|::ensure_sym_types_capacity(@mutable program.types, 24u64));
-                                        assert_coord(|publication|::ensure_publication_symbol_capacity(@mutable program.types.publication, 24u64));
-                                        program.types.symbol_count = 24u64;
-                                        program.types.publication.symbol_count = 24u32;
-                                        _ = |lp_ty|::set_sym_type_at(@mutable program.types, 0u64, lin_type);
-                                        _ = |lp_ty|::set_sym_type_at(@mutable program.types, 9u64, |lp_ty|::TYPE_U64);
-                                        let mult: @mutable [u8] = |publication|::multiplicity_mut_slice(@mutable program.types.publication);
-                                        assert_coord(mult.length >= 1u64);
-                                        mult[0u64] = 2u8; // MULTIPLICITY_LINEAR
-
-                                        let p_flag: u32 = |lp_ir|::append_local(@mutable program, 20u32, |lp_ty|::TYPE_BOOL, true, false);
-                                        let p_b: u32 = |lp_ir|::append_local(@mutable program, 21u32, lin_type, true, false);
-                                        let p_cb: u32 = |lp_ir|::append_local(@mutable program, 22u32, lin_type, true, false);
-
-                                        let b_entry: u32 = |lp_ir|::append_block(@mutable program);
-                                        let b_true: u32 = |lp_ir|::append_block(@mutable program);
-                                        let b_false: u32 = |lp_ir|::append_block(@mutable program);
-                                        let b_merge: u32 = |lp_ir|::append_block(@mutable program);
-
-                                        |lp_ir|::begin_block_insts(@mutable program, b_entry);
-                                        let v_flag: u32 = |lp_ir|::append_inst(
-                                            @mutable program,
-                                            b_entry,
-                                            |lp_ir|::OP_LOAD_LOCAL,
-                                            |lp_ty|::TYPE_BOOL,
-                                            p_flag,
-                                            0u32,
-                                            0u64
-                                        );
-                                        |lp_ir|::set_block_terminator(@mutable program, b_entry, |lp_ir|::TERM_BRANCH, v_flag, 0u32, b_true, b_false);
-
-                                        |lp_ir|::begin_block_insts(@mutable program, b_true);
-                                        let v_b_t: u32 = |lp_ir|::append_inst(@mutable program, b_true, |lp_ir|::OP_LOAD_LOCAL, lin_type, p_b, 0u32, 0u64);
-                                        let arg_base_t: u32 = program.arg_count;
-                                        _ = |lp_ir|::append_arg(@mutable program, v_b_t);
-                                        let v_call_t: u32 = |lp_ir|::append_inst(@mutable program, b_true, |lp_ir|::OP_CALL, lin_type, 802u32, arg_base_t, 1u64);
-                                        |lp_ir|::set_block_terminator(@mutable program, b_true, |lp_ir|::TERM_JUMP, v_call_t, 0u32, b_merge, 0u32);
-
-                                        |lp_ir|::begin_block_insts(@mutable program, b_false);
-                                        match mode {
-                                            0u8 -> {
-                                                let v_b_f: u32 = |lp_ir|::append_inst(
-                                                    @mutable program,
-                                                    b_false,
-                                                    |lp_ir|::OP_LOAD_LOCAL,
-                                                    lin_type,
-                                                    p_b,
-                                                    0u32,
-                                                    0u64
-                                                );
-                                                |lp_ir|::set_block_terminator(@mutable program, b_false, |lp_ir|::TERM_JUMP, v_b_f, 0u32, b_merge, 0u32);
-                                            },
-                                            1u8 -> {
-                                                |lp_ir|::set_block_terminator(@mutable program, b_false, |lp_ir|::TERM_JUMP, 0u32, 0u32, b_merge, 0u32);
-                                            },
-                                            3u8 -> {
-                                                // Positive twin: abnormal `TERM_CRASH` with live `[linear]` param is admitted (1:1 with Rust oracle).
-                                                |lp_ir|::set_block_terminator(@mutable program, b_false, |lp_ir|::TERM_CRASH, 0u32, 0u32, 0u32, 0u32);
-                                            },
-                                            _ -> {
-                                                let v_b_f1: u32 = |lp_ir|::append_inst(
-                                                    @mutable program,
-                                                    b_false,
-                                                    |lp_ir|::OP_LOAD_LOCAL,
-                                                    lin_type,
-                                                    p_b,
-                                                    0u32,
-                                                    0u64
-                                                );
-                                                let arg_base_f: u32 = program.arg_count;
-                                                _ = |lp_ir|::append_arg(@mutable program, v_b_f1);
-                                                _ = |lp_ir|::append_inst(@mutable program, b_false, |lp_ir|::OP_CALL, lin_type, 802u32, arg_base_f, 1u64);
-                                                let v_b_f2: u32 = |lp_ir|::append_inst(
-                                                    @mutable program,
-                                                    b_false,
-                                                    |lp_ir|::OP_LOAD_LOCAL,
-                                                    lin_type,
-                                                    p_b,
-                                                    0u32,
-                                                    0u64
-                                                );
-                                                |lp_ir|::set_block_terminator(@mutable program, b_false, |lp_ir|::TERM_JUMP, v_b_f2, 0u32, b_merge, 0u32);
-                                            }
-                                        };
-
-                                        |lp_ir|::begin_block_insts(@mutable program, b_merge);
-                                        let v_param: u32 = |lp_ir|::append_inst(@mutable program, b_merge, |lp_ir|::OP_BLOCK_PARAM, lin_type, 0u32, 0u32, 0u64);
-                                        |lp_ir|::set_block_terminator(@mutable program, b_merge, |lp_ir|::TERM_RETURN, v_param, 0u32, 0u32, 0u32);
-
-                                        let b_callee: u32 = |lp_ir|::append_block(@mutable program);
-                                        |lp_ir|::begin_block_insts(@mutable program, b_callee);
-                                        let v_cb: u32 = |lp_ir|::append_inst(@mutable program, b_callee, |lp_ir|::OP_LOAD_LOCAL, lin_type, p_cb, 0u32, 0u64);
-                                        |lp_ir|::set_block_terminator(@mutable program, b_callee, |lp_ir|::TERM_RETURN, v_cb, 0u32, 0u32, 0u32);
-
-                                        _ = |lp_ir|::append_machine(
-                                            @mutable program,
-                                            |lp_ir|::LoweredMachine {
-                                                sym_id: 801u32,
-                                                return_type: lin_type,
-                                                local_start: 0u32,
-                                                local_count: 2u32,
-                                                param_count: 2u32,
-                                                block_start: 0u32,
-                                                block_count: 4u32,
-                                                entry_block: b_entry,
-                                                ..
-                                            }
-                                        );
-                                        _ = |lp_ir|::append_machine(
-                                            @mutable program,
-                                            |lp_ir|::LoweredMachine {
-                                                sym_id: 802u32,
-                                                return_type: lin_type,
-                                                local_start: 2u32,
-                                                local_count: 1u32,
-                                                param_count: 1u32,
-                                                block_start: 4u32,
-                                                block_count: 1u32,
-                                                entry_block: b_callee,
-                                                ..
-                                            }
-                                        );
-                                        let empty_span: |sym_tables|::MachineWaveSpan = |sym_tables|::MachineWaveSpan {
-                                            machine_id: 1u32,
-                                            value_start: 0u32,
-                                            value_len: 0u32,
-                                            knowledge_start: 0u32,
-                                            knowledge_len: 0u32,
-                                            place_start: 0u32,
-                                            place_len: 0u32,
-                                            obligation_start: 0u32,
-                                            obligation_len: 0u32,
-                                            edge_start: 0u32,
-                                            edge_len: 0u32,
-                                            invocation_start: 0u32,
-                                            invocation_len: 0u32,
-                                            collection_start: 0u32,
-                                            collection_len: 0u32,
-                                            aux_flags: 0u32
-                                        };
-                                        let p_out: |prep|::PrepareMachineOutcome = |prep|::prepare_machine_structure(
-                                            @program,
-                                            0u64,
-                                            empty_span,
-                                            @mutable prep_sc
-                                        );
-                                        assert_coord(p_out.status == 0u8);
-                                        let l_out: |lp|::LoanPhaseOutcome = |lp|::run_loan_phase_symbolic(
-                                            @program,
-                                            0u64,
-                                            empty_span,
-                                            @prep_sc.graph_dom,
-                                            |lp|::loan_phase_extension_hook_default(),
-                                            @mutable loan_sc,
-                                            @mutable dis
-                                        );
-                                        let st_code: u8 = l_out.status;
-
-                                        |dynamic_buffer|::release::<|sf|::DischargedObligationRecord>(move dis);
-                                        |lp|::loan_phase_scratch_release(move loan_sc);
-                                        |prep|::machine_prepared_scratch_release(move prep_sc);
-                                        |lp_ir|::lowered_program_release(move program);
-                                        st_code
+                                    1u8 -> {
+                                        |lp_ir|::set_block_terminator(@mutable program, b_false, |lp_ir|::TERM_JUMP, 0u32, 0u32, b_merge, 0u32);
+                                    },
+                                    3u8 -> {
+                                        // Positive twin: abnormal `TERM_CRASH` with live `[linear]` param is admitted (1:1 with Rust oracle).
+                                        |lp_ir|::set_block_terminator(@mutable program, b_false, |lp_ir|::TERM_CRASH, 0u32, 0u32, 0u32, 0u32);
+                                    },
+                                    _ -> {
+                                        let v_b_f1: u32 = |lp_ir|::append_inst(@mutable program, b_false, |lp_ir|::OP_LOAD_LOCAL, lin_type, p_b, 0u32, 0u64);
+                                        let arg_base_f: u32 = program.arg_count;
+                                        _ = |lp_ir|::append_arg(@mutable program, v_b_f1);
+                                        _ = |lp_ir|::append_inst(@mutable program, b_false, |lp_ir|::OP_CALL, lin_type, 802u32, arg_base_f, 1u64);
+                                        let v_b_f2: u32 = |lp_ir|::append_inst(@mutable program, b_false, |lp_ir|::OP_LOAD_LOCAL, lin_type, p_b, 0u32, 0u64);
+                                        |lp_ir|::set_block_terminator(@mutable program, b_false, |lp_ir|::TERM_JUMP, v_b_f2, 0u32, b_merge, 0u32);
                                     }
-                                }
+                                };
+
+                                |lp_ir|::begin_block_insts(@mutable program, b_merge);
+                                let v_param: u32 = |lp_ir|::append_inst(@mutable program, b_merge, |lp_ir|::OP_BLOCK_PARAM, lin_type, 0u32, 0u32, 0u64);
+                                |lp_ir|::set_block_terminator(@mutable program, b_merge, |lp_ir|::TERM_RETURN, v_param, 0u32, 0u32, 0u32);
+
+                                let b_callee: u32 = |lp_ir|::append_block(@mutable program);
+                                |lp_ir|::begin_block_insts(@mutable program, b_callee);
+                                let v_cb: u32 = |lp_ir|::append_inst(@mutable program, b_callee, |lp_ir|::OP_LOAD_LOCAL, lin_type, p_cb, 0u32, 0u64);
+                                |lp_ir|::set_block_terminator(@mutable program, b_callee, |lp_ir|::TERM_RETURN, v_cb, 0u32, 0u32, 0u32);
+
+                                _ = |lp_ir|::append_machine(
+                                    @mutable program,
+                                    |lp_ir|::LoweredMachine {
+                                        sym_id: 801u32,
+                                        return_type: lin_type,
+                                        local_start: 0u32,
+                                        local_count: 2u32,
+                                        param_count: 2u32,
+                                        block_start: 0u32,
+                                        block_count: 4u32,
+                                        entry_block: b_entry,
+                                        ..
+                                    }
+                                );
+                                _ = |lp_ir|::append_machine(
+                                    @mutable program,
+                                    |lp_ir|::LoweredMachine {
+                                        sym_id: 802u32,
+                                        return_type: lin_type,
+                                        local_start: 2u32,
+                                        local_count: 1u32,
+                                        param_count: 1u32,
+                                        block_start: 4u32,
+                                        block_count: 1u32,
+                                        entry_block: b_callee,
+                                        ..
+                                    }
+                                );
+                                let empty_span: |sym_tables|::MachineWaveSpan = |sym_tables|::MachineWaveSpan {
+                                    machine_id: 1u32,
+                                    value_start: 0u32,
+                                    value_len: 0u32,
+                                    knowledge_start: 0u32,
+                                    knowledge_len: 0u32,
+                                    place_start: 0u32,
+                                    place_len: 0u32,
+                                    obligation_start: 0u32,
+                                    obligation_len: 0u32,
+                                    edge_start: 0u32,
+                                    edge_len: 0u32,
+                                    invocation_start: 0u32,
+                                    invocation_len: 0u32,
+                                    collection_start: 0u32,
+                                    collection_len: 0u32,
+                                    aux_flags: 0u32
+                                };
+                                let p_out: |prep|::PrepareMachineOutcome = |prep|::prepare_machine_structure(@program, 0u64, empty_span, @mutable prep_sc);
+                                assert_coord(p_out.status == 0u8);
+                                let l_out: |lp|::LoanPhaseOutcome = |lp|::run_loan_phase_symbolic(@program, 0u64, empty_span, @prep_sc.graph_dom, @mutable dis);
+                                let st_code: u8 = l_out.status;
+
+                                |dynamic_buffer|::release::<|sf|::DischargedObligationRecord>(move dis);
+                                |prep|::machine_prepared_scratch_release(move prep_sc);
+                                |lp_ir|::lowered_program_release(move program);
+                                st_code
+                            }
                         }
                 }
         };
@@ -3042,5 +2999,988 @@ public machine test_byte_word_read_write_guarded_index_hints_twins()
                 true,
             _ -> has_guarded_hint(rows, slot, coll, idx, cursor + 1u64)
         }
+    }
+}
+
+// ============================================================================
+// FX Control (`fxsave64`/`fxrstor64`), GS Regime (`swapgs`), and Sync
+// Termination Positive & Fail-Closed Negative Twins through `check_wave_symbolic`
+// ============================================================================
+
+machine run_single_wave_expect(
+    program: @|lp_ir|::LoweredProgram,
+    expect_admitted: bool8,
+    expected_refusal: u8
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |cverdict|::verdict_create() {
+        |cverdict|::VerdictCreateOutcome::Failed -> assert_coord(false),
+        |cverdict|::VerdictCreateOutcome::Ok { verdict as v_init } ->
+            match |disc|::symbolic_discharge_session_create() {
+                |disc|::SymbolicDischargeSessionCreateOutcome::Failed -> {
+                    |cverdict|::verdict_release(move v_init);
+                    assert_coord(false);
+                },
+                |disc|::SymbolicDischargeSessionCreateOutcome::Ok { session as s_init } -> {
+                    mutable verdict: |cverdict|::CheckedProgramVerdict = move v_init;
+                    mutable session: |disc|::SymbolicDischargeSession = move s_init;
+                    let wave_out: |disc|::WaveCheckOutcome = |disc|::check_wave_symbolic(
+                        program,
+                        @mutable session,
+                        64u64,
+                        0u64,
+                        program.machine_count as u64,
+                        |mach|::machine_check_policy_default(),
+                        @mutable verdict
+                    );
+                    match expect_admitted {
+                        true -> {
+                            assert_coord(wave_out.ok && wave_out.status == |disc|::WAVE_CHECK_OK);
+                            let fin: |disc|::FinishWavesOutcome = |disc|::finish_waves_symbolic(program, @mutable session, @mutable verdict);
+                            assert_coord(fin.admitted && fin.status == |disc|::FINISH_OK);
+                        },
+                        false -> {
+                            assert_coord(!wave_out.ok && wave_out.status == |disc|::WAVE_CHECK_ERR_MACHINE_REFUSED);
+                            assert_coord(wave_out.refusal_kind == expected_refusal);
+                            assert_coord(verdict.refusal.kind == expected_refusal);
+                        }
+                    };
+                    |disc|::symbolic_discharge_session_release(move session);
+                    |cverdict|::verdict_release(move verdict);
+                }
+            }
+    };
+}
+
+machine seed_fx_type_pool(
+    program: @mutable |lp_ir|::LoweredProgram
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    // Slot 1: u64 (TY_KIND_INT)
+    // Slot 2: [u8; 512] (TY_KIND_ARRAY)
+    // Slot 3: @mutable [u8; 512] (TY_KIND_REFERENCE, data_a = 2, data_b = REF_ACCESS_MUTABLE)
+    // Slot 4: @[u8; 512] (TY_KIND_REFERENCE, data_a = 2, data_b = REF_ACCESS_SHARED)
+    // Slot 5: f64 (TY_KIND_FLOAT)
+    let ok: bool8 = match !|lp_ty|::ensure_type_pool_capacity(@mutable program.types.pool, 8u64) {
+        true -> false,
+        false ->
+            match set_pool_kinds(@mutable program.types.pool) && set_pool_da(@mutable program.types.pool) && set_pool_db(@mutable program.types.pool) {
+                false -> false,
+                true -> {
+                    program.types.pool.count = 5u32;
+                    true
+                }
+            }
+    };
+    ok
+
+    machine set_pool_kinds(
+        pool: @mutable |lp_ty|::TypePool
+    ) -> bool8
+        reaches none
+    {
+        let kinds: @mutable [u8] = |lp_ty|::pool_kind_mut_slice(pool);
+        let outcome: bool8 = match kinds.length >= 8u64 {
+            false -> false,
+            true -> {
+                kinds[0u64] = |lp_ty|::TY_KIND_INT;
+                kinds[1u64] = |lp_ty|::TY_KIND_ARRAY;
+                kinds[2u64] = |lp_ty|::TY_KIND_REFERENCE;
+                kinds[3u64] = |lp_ty|::TY_KIND_REFERENCE;
+                kinds[4u64] = |lp_ty|::TY_KIND_FLOAT;
+                true
+            }
+        };
+        outcome
+    }
+
+    machine set_pool_da(
+        pool: @mutable |lp_ty|::TypePool
+    ) -> bool8
+        reaches none
+    {
+        let da: @mutable [u32] = |lp_ty|::pool_data_a_mut_slice(pool);
+        let outcome: bool8 = match da.length >= 8u64 {
+            false -> false,
+            true -> {
+                da[2u64] = 2u32;
+                da[3u64] = 2u32;
+                true
+            }
+        };
+        outcome
+    }
+
+    machine set_pool_db(
+        pool: @mutable |lp_ty|::TypePool
+    ) -> bool8
+        reaches none
+    {
+        let db: @mutable [u32] = |lp_ty|::pool_data_b_mut_slice(pool);
+        let outcome: bool8 = match db.length >= 8u64 {
+            false -> false,
+            true -> {
+                db[2u64] = |lp_ty|::REF_ACCESS_MUTABLE;
+                db[3u64] = |lp_ty|::REF_ACCESS_SHARED;
+                true
+            }
+        };
+        outcome
+    }
+}
+
+machine push_empty_invocation(
+    tables: @mutable |sym_tables|::WaveCheckTables,
+    site_block: u32,
+    site_op: u32,
+    callee_id: u64
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let empty_acts: [|lp_edges|::Actual; 0] = [];
+    let empty_reqs: [u32; 0] = [];
+    |lp_edges|::invocation_table_push(
+        @mutable tables.invocations,
+        site_block,
+        site_op,
+        |lp_edges|::Callee { kind: |lp_edges|::CALLEE_DECLARED, id: callee_id },
+        @empty_acts[..],
+        @empty_reqs[..],
+        0u32,
+        0u32,
+        false,
+        false
+    )
+}
+
+machine test_fx_control_positive_and_negative_twins()
+    satisfies EffectsAndSyncGateTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    // mode 0 (POSITIVE): fxsave64(@mutable saved) -> fxrstor64(@guest) -> fxrstor64(@saved) -> return
+    run_fx_case(0u8, true, |cverdict|::CHECK_REFUSAL_NONE);
+    // mode 1 (NEGATIVE): fxrstor64(@guest) -> return without restoring canonical image
+    run_fx_case(1u8, false, |cverdict|::CHECK_REFUSAL_INVALID_POLICY);
+    // mode 2 (NEGATIVE): fxsave(@saved) -> fxrstor(@guest) -> OP_CONST_FLOAT -> fxrstor(@saved) -> return
+    run_fx_case(2u8, false, |cverdict|::CHECK_REFUSAL_INVALID_POLICY);
+    // mode 3 (NEGATIVE): fxsave(@saved) -> fxrstor(@guest) -> OP_CALL -> fxrstor(@saved) -> return
+    run_fx_case(3u8, false, |cverdict|::CHECK_REFUSAL_INVALID_POLICY);
+    // mode 4 (NEGATIVE): fxsave(@saved) -> OP_STORE_LOCAL(saved) -> fxrstor(@guest) -> fxrstor(@saved) -> return
+    run_fx_case(4u8, false, |cverdict|::CHECK_REFUSAL_INVALID_POLICY);
+    // mode 5 (NEGATIVE): saved is shared `@[u8; 512]` param (`REF_ACCESS_SHARED`) -> fxsave -> fxrstor(guest) -> fxrstor(saved)
+    run_fx_case(5u8, false, |cverdict|::CHECK_REFUSAL_INVALID_POLICY);
+    // mode 6 (NEGATIVE): invalid FX_WIRE_OP_FX_STATE sub-tag (9u8) fails closed
+    run_fx_case(6u8, false, |cverdict|::CHECK_REFUSAL_INVALID_POLICY);
+
+    machine push_fx_align_obl(
+        tables: @mutable |sym_tables|::WaveCheckTables,
+        op_id: u32,
+        prev_op_id: u32,
+        align_prop: u32
+    ) -> u32
+        reaches |virtual_memory|::OsPageMemory
+    {
+        |lp_obl|::obligation_table_push(
+            @mutable tables.obligations,
+            |lp_obl|::ObligationRow {
+                kind: |lp_obl|::OBL_ASSEMBLY_INSTRUCTION_CONTRACT,
+                primary_id: op_id as u64,
+                secondary_id: 1u64,
+                aux_tag: |lp_obl|::ASM_FX_STATE_BUFFER_ALIGNMENT,
+                aux_id: align_prop as u64,
+                created_at: |lp_obl|::ProgramPoint {
+                    kind: |lp_obl|::PT_AFTER_OPERATION,
+                    primary_id: prev_op_id as u64,
+                    action_ordinal: 0u32
+                }
+            }
+        )
+    }
+
+    machine run_fx_case(
+        mode: u8,
+        expect_admitted: bool8,
+        expected_refusal: u8
+    )
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        match |lp_ir|::lowered_program_create() {
+            |lp_ir|::LoweredProgramCreateOutcome::Failed -> assert_coord(false),
+            |lp_ir|::LoweredProgramCreateOutcome::Ok { program as prog_init } -> {
+                mutable program: |lp_ir|::LoweredProgram = move prog_init;
+                |lp_ir|::init_lowered_program(@mutable program);
+                assert_coord(seed_fx_type_pool(@mutable program));
+
+                // Value 1 + entry knowledge proving 16-byte FX alignment (`v1 & 15 == 0`) so
+                // `OBL_ASSEMBLY_INSTRUCTION_CONTRACT(ASM_FX_STATE_BUFFER_ALIGNMENT)` discharges cleanly
+                // and every case exercises real Step 5e `verify_machine_fx_control`.
+                let fx_sty: u32 = intern_u64_sty(@mutable program.wave_tables.body_props);
+                let fx_ity: u32 = intern_u64_ity(@mutable program.wave_tables.body_props);
+                let align_goal: |asm_obl|::AsmGoalSymbolic = |asm_obl|::asm_goal_symbolic(
+                    @mutable program.wave_tables.body_props,
+                    |asm_obl|::ASM_CHECK_FX_STATE_BUFFER_ALIGNMENT,
+                    1u32,
+                    0u32,
+                    0u32,
+                    0u32,
+                    fx_sty,
+                    fx_ity
+                );
+                assert_coord(align_goal.ok && align_goal.prop_id != |sa|::SYMBOLIC_NONE);
+                assert_coord(|sym_tables|::wave_tables_push_value(@mutable program.wave_tables, test_param_value_row(0u64)) == 1u32);
+                assert_coord(push_entry_knowledge(@mutable program.wave_tables, align_goal.prop_id, 1u64) == 1u32);
+
+                // Locals for machine 0:
+                //   local 1 (`guest`): `@[u8; 512]` param (type 4)
+                //   local 2 (`saved`): owned mutable `[u8; 512]` local (type 2), or shared `@[u8; 512]` param (type 4) in mode 5
+                let l_guest: u32 = |lp_ir|::append_local(@mutable program, 10u32, 4u32, true, false);
+                let saved_ty: u32 = match mode == 5u8 {
+                    true -> 4u32,
+                    false -> 2u32
+                };
+                let saved_is_param: bool8 = mode == 5u8;
+                let saved_is_mut: bool8 = mode != 5u8;
+                let l_saved: u32 = |lp_ir|::append_local(@mutable program, 11u32, saved_ty, saved_is_param, saved_is_mut);
+
+                let b0: u32 = |lp_ir|::append_block(@mutable program);
+                |lp_ir|::begin_block_insts(@mutable program, b0);
+
+                // Initialize owned local `l_saved` before borrowing so Step 2 (`loan_phase`) admits it.
+                match mode != 5u8 {
+                    true -> {
+                        let v_init: u32 = |lp_ir|::append_inst(@mutable program, b0, |lp_ir|::OP_ESTABLISH_ZEROED_STRUCTURAL, 2u32, 0u32, 0u32, 0u64);
+                        _ = |lp_ir|::append_inst(@mutable program, b0, |lp_ir|::OP_STORE_LOCAL, |lp_ty|::TYPE_UNIT, l_saved, v_init, 0u64);
+                    },
+                    false -> {}
+                };
+
+                let v_guest_ref: u32 = |lp_ir|::append_inst(@mutable program, b0, |lp_ir|::OP_LOAD_LOCAL, 4u32, l_guest, 0u32, 0u64);
+
+                let fxsave_meta: u32 = |lp_ir|::pack_descriptor_op_meta(|fx_ctrl|::FX_WIRE_OP_FX_STATE, |fx_ctrl|::FX_SUB_SAVE, 0u16);
+                let fxrstor_meta: u32 = |lp_ir|::pack_descriptor_op_meta(|fx_ctrl|::FX_WIRE_OP_FX_STATE, |fx_ctrl|::FX_SUB_RESTORE, 0u16);
+                let fxbad_meta: u32 = |lp_ir|::pack_descriptor_op_meta(|fx_ctrl|::FX_WIRE_OP_FX_STATE, 9u8, 0u16);
+
+                mutable obl_cnt: u32 = 0u32;
+                mutable inv_cnt: u32 = 0u32;
+                match mode {
+                    0u8 -> {
+                        let v_l1: u32 = |lp_ir|::append_inst(@mutable program, b0, |lp_ir|::OP_LOAD_LOCAL, 2u32, l_saved, 0u32, 0u64);
+                        let v_s1: u32 = |lp_ir|::append_inst(@mutable program, b0, |lp_ir|::OP_BORROW, 3u32, v_l1, |lp_ty|::REF_ACCESS_MUTABLE, 0u64);
+                        let a_save: u32 = program.arg_count;
+                        _ = |lp_ir|::append_arg(@mutable program, v_s1);
+                        let op_save: u32 = |lp_ir|::append_inst(@mutable program, b0, |lp_ir|::OP_DESCRIPTOR_OP, |lp_ty|::TYPE_UNIT, fxsave_meta, a_save, 1u64);
+                        assert_coord(push_fx_align_obl(@mutable program.wave_tables, op_save, v_s1, align_goal.prop_id) != 0u32);
+
+                        let a_guest: u32 = program.arg_count;
+                        _ = |lp_ir|::append_arg(@mutable program, v_guest_ref);
+                        let op_guest: u32 = |lp_ir|::append_inst(
+                            @mutable program,
+                            b0,
+                            |lp_ir|::OP_DESCRIPTOR_OP,
+                            |lp_ty|::TYPE_UNIT,
+                            fxrstor_meta,
+                            a_guest,
+                            1u64
+                        );
+                        assert_coord(push_fx_align_obl(@mutable program.wave_tables, op_guest, op_save, align_goal.prop_id) != 0u32);
+
+                        let v_l2: u32 = |lp_ir|::append_inst(@mutable program, b0, |lp_ir|::OP_LOAD_LOCAL, 2u32, l_saved, 0u32, 0u64);
+                        let v_s2: u32 = |lp_ir|::append_inst(@mutable program, b0, |lp_ir|::OP_BORROW, 4u32, v_l2, |lp_ty|::REF_ACCESS_SHARED, 0u64);
+                        let a_rest: u32 = program.arg_count;
+                        _ = |lp_ir|::append_arg(@mutable program, v_s2);
+                        let op_rest: u32 = |lp_ir|::append_inst(@mutable program, b0, |lp_ir|::OP_DESCRIPTOR_OP, |lp_ty|::TYPE_UNIT, fxrstor_meta, a_rest, 1u64);
+                        assert_coord(push_fx_align_obl(@mutable program.wave_tables, op_rest, v_s2, align_goal.prop_id) != 0u32);
+                        obl_cnt = 3u32;
+                    },
+                    1u8 -> {
+                        let a_guest: u32 = program.arg_count;
+                        _ = |lp_ir|::append_arg(@mutable program, v_guest_ref);
+                        let op_guest: u32 = |lp_ir|::append_inst(
+                            @mutable program,
+                            b0,
+                            |lp_ir|::OP_DESCRIPTOR_OP,
+                            |lp_ty|::TYPE_UNIT,
+                            fxrstor_meta,
+                            a_guest,
+                            1u64
+                        );
+                        assert_coord(push_fx_align_obl(@mutable program.wave_tables, op_guest, v_guest_ref, align_goal.prop_id) != 0u32);
+                        obl_cnt = 1u32;
+                    },
+                    2u8 -> {
+                        let v_l1: u32 = |lp_ir|::append_inst(@mutable program, b0, |lp_ir|::OP_LOAD_LOCAL, 2u32, l_saved, 0u32, 0u64);
+                        let v_s1: u32 = |lp_ir|::append_inst(@mutable program, b0, |lp_ir|::OP_BORROW, 3u32, v_l1, |lp_ty|::REF_ACCESS_MUTABLE, 0u64);
+                        let a_save: u32 = program.arg_count;
+                        _ = |lp_ir|::append_arg(@mutable program, v_s1);
+                        let op_save: u32 = |lp_ir|::append_inst(@mutable program, b0, |lp_ir|::OP_DESCRIPTOR_OP, |lp_ty|::TYPE_UNIT, fxsave_meta, a_save, 1u64);
+                        assert_coord(push_fx_align_obl(@mutable program.wave_tables, op_save, v_s1, align_goal.prop_id) != 0u32);
+
+                        let a_guest: u32 = program.arg_count;
+                        _ = |lp_ir|::append_arg(@mutable program, v_guest_ref);
+                        let op_guest: u32 = |lp_ir|::append_inst(
+                            @mutable program,
+                            b0,
+                            |lp_ir|::OP_DESCRIPTOR_OP,
+                            |lp_ty|::TYPE_UNIT,
+                            fxrstor_meta,
+                            a_guest,
+                            1u64
+                        );
+                        assert_coord(push_fx_align_obl(@mutable program.wave_tables, op_guest, op_save, align_goal.prop_id) != 0u32);
+
+                        // Float instruction under arbitrary FX control MUST be refused.
+                        _ = |lp_ir|::append_inst(@mutable program, b0, |lp_ir|::OP_CONST_FLOAT, 5u32, 0u32, 0u32, 0u64);
+
+                        let v_l2: u32 = |lp_ir|::append_inst(@mutable program, b0, |lp_ir|::OP_LOAD_LOCAL, 2u32, l_saved, 0u32, 0u64);
+                        let v_s2: u32 = |lp_ir|::append_inst(@mutable program, b0, |lp_ir|::OP_BORROW, 4u32, v_l2, |lp_ty|::REF_ACCESS_SHARED, 0u64);
+                        let a_rest: u32 = program.arg_count;
+                        _ = |lp_ir|::append_arg(@mutable program, v_s2);
+                        let op_rest: u32 = |lp_ir|::append_inst(@mutable program, b0, |lp_ir|::OP_DESCRIPTOR_OP, |lp_ty|::TYPE_UNIT, fxrstor_meta, a_rest, 1u64);
+                        assert_coord(push_fx_align_obl(@mutable program.wave_tables, op_rest, v_s2, align_goal.prop_id) != 0u32);
+                        obl_cnt = 3u32;
+                    },
+                    3u8 -> {
+                        let v_l1: u32 = |lp_ir|::append_inst(@mutable program, b0, |lp_ir|::OP_LOAD_LOCAL, 2u32, l_saved, 0u32, 0u64);
+                        let v_s1: u32 = |lp_ir|::append_inst(@mutable program, b0, |lp_ir|::OP_BORROW, 3u32, v_l1, |lp_ty|::REF_ACCESS_MUTABLE, 0u64);
+                        let a_save: u32 = program.arg_count;
+                        _ = |lp_ir|::append_arg(@mutable program, v_s1);
+                        let op_save: u32 = |lp_ir|::append_inst(@mutable program, b0, |lp_ir|::OP_DESCRIPTOR_OP, |lp_ty|::TYPE_UNIT, fxsave_meta, a_save, 1u64);
+                        assert_coord(push_fx_align_obl(@mutable program.wave_tables, op_save, v_s1, align_goal.prop_id) != 0u32);
+
+                        let a_guest: u32 = program.arg_count;
+                        _ = |lp_ir|::append_arg(@mutable program, v_guest_ref);
+                        let op_guest: u32 = |lp_ir|::append_inst(
+                            @mutable program,
+                            b0,
+                            |lp_ir|::OP_DESCRIPTOR_OP,
+                            |lp_ty|::TYPE_UNIT,
+                            fxrstor_meta,
+                            a_guest,
+                            1u64
+                        );
+                        assert_coord(push_fx_align_obl(@mutable program.wave_tables, op_guest, op_save, align_goal.prop_id) != 0u32);
+
+                        // Ordinary machine call under arbitrary FX control MUST be refused.
+                        let op_call: u32 = |lp_ir|::append_inst(@mutable program, b0, |lp_ir|::OP_CALL, |lp_ty|::TYPE_UNIT, 202u32, 0u32, 0u64);
+                        assert_coord(push_empty_invocation(@mutable program.wave_tables, b0, op_call, 202u64) != 0u32);
+                        inv_cnt = 1u32;
+
+                        let v_l2: u32 = |lp_ir|::append_inst(@mutable program, b0, |lp_ir|::OP_LOAD_LOCAL, 2u32, l_saved, 0u32, 0u64);
+                        let v_s2: u32 = |lp_ir|::append_inst(@mutable program, b0, |lp_ir|::OP_BORROW, 4u32, v_l2, |lp_ty|::REF_ACCESS_SHARED, 0u64);
+                        let a_rest: u32 = program.arg_count;
+                        _ = |lp_ir|::append_arg(@mutable program, v_s2);
+                        let op_rest: u32 = |lp_ir|::append_inst(@mutable program, b0, |lp_ir|::OP_DESCRIPTOR_OP, |lp_ty|::TYPE_UNIT, fxrstor_meta, a_rest, 1u64);
+                        assert_coord(push_fx_align_obl(@mutable program.wave_tables, op_rest, v_s2, align_goal.prop_id) != 0u32);
+                        obl_cnt = 3u32;
+                    },
+                    4u8 -> {
+                        let v_l1: u32 = |lp_ir|::append_inst(@mutable program, b0, |lp_ir|::OP_LOAD_LOCAL, 2u32, l_saved, 0u32, 0u64);
+                        let v_s1: u32 = |lp_ir|::append_inst(@mutable program, b0, |lp_ir|::OP_BORROW, 3u32, v_l1, |lp_ty|::REF_ACCESS_MUTABLE, 0u64);
+                        let a_save: u32 = program.arg_count;
+                        _ = |lp_ir|::append_arg(@mutable program, v_s1);
+                        let op_save: u32 = |lp_ir|::append_inst(@mutable program, b0, |lp_ir|::OP_DESCRIPTOR_OP, |lp_ty|::TYPE_UNIT, fxsave_meta, a_save, 1u64);
+                        assert_coord(push_fx_align_obl(@mutable program.wave_tables, op_save, v_s1, align_goal.prop_id) != 0u32);
+
+                        // Overwriting `l_saved` invalidates its canonical FXSAVE image!
+                        let v_overwrite: u32 = |lp_ir|::append_inst(@mutable program, b0, |lp_ir|::OP_ESTABLISH_ZEROED_STRUCTURAL, 2u32, 0u32, 0u32, 0u64);
+                        let op_clobber: u32 = |lp_ir|::append_inst(
+                            @mutable program,
+                            b0,
+                            |lp_ir|::OP_STORE_LOCAL,
+                            |lp_ty|::TYPE_UNIT,
+                            l_saved,
+                            v_overwrite,
+                            0u64
+                        );
+
+                        let a_guest: u32 = program.arg_count;
+                        _ = |lp_ir|::append_arg(@mutable program, v_guest_ref);
+                        let op_guest: u32 = |lp_ir|::append_inst(
+                            @mutable program,
+                            b0,
+                            |lp_ir|::OP_DESCRIPTOR_OP,
+                            |lp_ty|::TYPE_UNIT,
+                            fxrstor_meta,
+                            a_guest,
+                            1u64
+                        );
+                        assert_coord(push_fx_align_obl(@mutable program.wave_tables, op_guest, op_clobber, align_goal.prop_id) != 0u32);
+
+                        let v_l2: u32 = |lp_ir|::append_inst(@mutable program, b0, |lp_ir|::OP_LOAD_LOCAL, 2u32, l_saved, 0u32, 0u64);
+                        let v_s2: u32 = |lp_ir|::append_inst(@mutable program, b0, |lp_ir|::OP_BORROW, 4u32, v_l2, |lp_ty|::REF_ACCESS_SHARED, 0u64);
+                        let a_rest: u32 = program.arg_count;
+                        _ = |lp_ir|::append_arg(@mutable program, v_s2);
+                        let op_rest: u32 = |lp_ir|::append_inst(@mutable program, b0, |lp_ir|::OP_DESCRIPTOR_OP, |lp_ty|::TYPE_UNIT, fxrstor_meta, a_rest, 1u64);
+                        assert_coord(push_fx_align_obl(@mutable program.wave_tables, op_rest, v_s2, align_goal.prop_id) != 0u32);
+                        obl_cnt = 3u32;
+                    },
+                    5u8 -> {
+                        let v_s1: u32 = |lp_ir|::append_inst(@mutable program, b0, |lp_ir|::OP_LOAD_LOCAL, 4u32, l_saved, 0u32, 0u64);
+                        let a_save: u32 = program.arg_count;
+                        _ = |lp_ir|::append_arg(@mutable program, v_s1);
+                        let op_save: u32 = |lp_ir|::append_inst(@mutable program, b0, |lp_ir|::OP_DESCRIPTOR_OP, |lp_ty|::TYPE_UNIT, fxsave_meta, a_save, 1u64);
+                        assert_coord(push_fx_align_obl(@mutable program.wave_tables, op_save, v_s1, align_goal.prop_id) != 0u32);
+
+                        let a_guest: u32 = program.arg_count;
+                        _ = |lp_ir|::append_arg(@mutable program, v_guest_ref);
+                        let op_guest: u32 = |lp_ir|::append_inst(
+                            @mutable program,
+                            b0,
+                            |lp_ir|::OP_DESCRIPTOR_OP,
+                            |lp_ty|::TYPE_UNIT,
+                            fxrstor_meta,
+                            a_guest,
+                            1u64
+                        );
+                        assert_coord(push_fx_align_obl(@mutable program.wave_tables, op_guest, op_save, align_goal.prop_id) != 0u32);
+
+                        let a_rest: u32 = program.arg_count;
+                        _ = |lp_ir|::append_arg(@mutable program, v_s1);
+                        let op_rest: u32 = |lp_ir|::append_inst(@mutable program, b0, |lp_ir|::OP_DESCRIPTOR_OP, |lp_ty|::TYPE_UNIT, fxrstor_meta, a_rest, 1u64);
+                        assert_coord(push_fx_align_obl(@mutable program.wave_tables, op_rest, op_guest, align_goal.prop_id) != 0u32);
+                        obl_cnt = 3u32;
+                    },
+                    _ -> {
+                        let v_l1: u32 = |lp_ir|::append_inst(@mutable program, b0, |lp_ir|::OP_LOAD_LOCAL, 2u32, l_saved, 0u32, 0u64);
+                        let v_s1: u32 = |lp_ir|::append_inst(@mutable program, b0, |lp_ir|::OP_BORROW, 3u32, v_l1, |lp_ty|::REF_ACCESS_MUTABLE, 0u64);
+                        let a_save: u32 = program.arg_count;
+                        _ = |lp_ir|::append_arg(@mutable program, v_s1);
+                        let op_bad: u32 = |lp_ir|::append_inst(@mutable program, b0, |lp_ir|::OP_DESCRIPTOR_OP, |lp_ty|::TYPE_UNIT, fxbad_meta, a_save, 1u64);
+                        assert_coord(push_fx_align_obl(@mutable program.wave_tables, op_bad, v_s1, align_goal.prop_id) != 0u32);
+                        obl_cnt = 1u32;
+                    }
+                };
+                |lp_ir|::set_block_terminator(@mutable program, b0, |lp_ir|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
+                assert_coord(push_return_edge(@mutable program.wave_tables, b0) != 0u32);
+
+                let param_cnt: u32 = match mode == 5u8 {
+                    true -> 2u32,
+                    false -> 1u32
+                };
+                _ = |lp_ir|::append_machine(
+                    @mutable program,
+                    |lp_ir|::LoweredMachine {
+                        sym_id: 201u32,
+                        spec_id: 201u32,
+                        param_start: 0u32,
+                        param_count: param_cnt,
+                        return_type: |lp_ty|::TYPE_UNIT,
+                        entry_block: b0,
+                        block_start: 0u32,
+                        block_count: 1u32,
+                        local_start: 0u32,
+                        local_count: 2u32,
+                        assembly_verbatim: false
+                    }
+                );
+                assert_coord(|dynamic_buffer|::push_in_place::<|sym_tables|::MachineContractSpan>(
+                    @mutable program.symbolic_catalog.machine_spans,
+                    |prep|::empty_machine_contract_span(1u32)
+                ));
+                assert_coord(|dynamic_buffer|::push_in_place::<|sym_tables|::MachineWaveSpan>(
+                    @mutable program.wave_tables.machine_spans,
+                    |sym_tables|::MachineWaveSpan {
+                        machine_id: 1u32,
+                        value_start: 0u32,
+                        value_len: 1u32,
+                        knowledge_start: 0u32,
+                        knowledge_len: 1u32,
+                        obligation_start: 0u32,
+                        obligation_len: obl_cnt,
+                        edge_start: 0u32,
+                        edge_len: 1u32,
+                        invocation_start: 0u32,
+                        invocation_len: inv_cnt,
+                        ..
+                    }
+                ));
+
+                // Helper callee machine 202 for mode 3 (valid target so Step 5a passes and Step 5e rejects!).
+                match mode == 3u8 {
+                    true -> {
+                        let b1: u32 = |lp_ir|::append_block(@mutable program);
+                        |lp_ir|::begin_block_insts(@mutable program, b1);
+                        |lp_ir|::set_block_terminator(@mutable program, b1, |lp_ir|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
+                        assert_coord(push_return_edge(@mutable program.wave_tables, b1) != 0u32);
+                        _ = |lp_ir|::append_machine(
+                            @mutable program,
+                            |lp_ir|::LoweredMachine {
+                                sym_id: 202u32,
+                                spec_id: 202u32,
+                                param_start: 0u32,
+                                param_count: 0u32,
+                                return_type: |lp_ty|::TYPE_UNIT,
+                                entry_block: b1,
+                                block_start: 1u32,
+                                block_count: 1u32,
+                                local_start: 2u32,
+                                local_count: 0u32,
+                                assembly_verbatim: false
+                            }
+                        );
+                        assert_coord(|dynamic_buffer|::push_in_place::<|sym_tables|::MachineContractSpan>(
+                            @mutable program.symbolic_catalog.machine_spans,
+                            |prep|::empty_machine_contract_span(2u32)
+                        ));
+                        assert_coord(|dynamic_buffer|::push_in_place::<|sym_tables|::MachineWaveSpan>(
+                            @mutable program.wave_tables.machine_spans,
+                            |sym_tables|::MachineWaveSpan { machine_id: 2u32, edge_start: 1u32, edge_len: 1u32, .. }
+                        ));
+                    },
+                    false -> {}
+                };
+
+                program.wave_start = 0u32;
+                program.wave_end = program.machine_count;
+                run_single_wave_expect(@program, expect_admitted, expected_refusal);
+                |lp_ir|::lowered_program_release(move program);
+            }
+        };
+    }
+}
+
+machine test_gs_regime_positive_and_negative_twins()
+    satisfies EffectsAndSyncGateTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    // mode 0 (POSITIVE): swapgs -> swapgs -> return
+    run_gs_case(0u8, true, |cverdict|::CHECK_REFUSAL_NONE);
+    // mode 1 (POSITIVE): swapgs -> hlt -> return (halted path never returns to ordinary checked code)
+    run_gs_case(1u8, true, |cverdict|::CHECK_REFUSAL_NONE);
+    // mode 2 (NEGATIVE): single unbalanced swapgs -> return
+    run_gs_case(2u8, false, |cverdict|::CHECK_REFUSAL_INVALID_POLICY);
+    // mode 3 (NEGATIVE): swapgs -> OP_CALL -> swapgs -> return (ordinary call under user GS)
+    run_gs_case(3u8, false, |cverdict|::CHECK_REFUSAL_INVALID_POLICY);
+    // mode 4 (NEGATIVE): diamond branch with swapgs on only one arm joining before return
+    run_gs_case(4u8, false, |cverdict|::CHECK_REFUSAL_INVALID_POLICY);
+
+    machine run_gs_case(
+        mode: u8,
+        expect_admitted: bool8,
+        expected_refusal: u8
+    )
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        match |lp_ir|::lowered_program_create() {
+            |lp_ir|::LoweredProgramCreateOutcome::Failed -> assert_coord(false),
+            |lp_ir|::LoweredProgramCreateOutcome::Ok { program as prog_init } -> {
+                mutable program: |lp_ir|::LoweredProgram = move prog_init;
+                |lp_ir|::init_lowered_program(@mutable program);
+                let swapgs_tag: u32 = |gs_reg|::GS_REG_TAG_SWAP_GS_BASE as u32;
+                let hlt_tag: u32 = |gs_reg|::GS_REG_TAG_PROCESSOR_HALT as u32;
+
+                mutable edge_cnt: u32 = 0u32;
+                mutable inv_cnt: u32 = 0u32;
+                match mode == 4u8 {
+                    true -> {
+                        let p_cond: u32 = |lp_ir|::append_local(@mutable program, 30u32, |lp_ty|::TYPE_BOOL, true, false);
+                        let b_entry: u32 = |lp_ir|::append_block(@mutable program);
+                        let b_left: u32 = |lp_ir|::append_block(@mutable program);
+                        let b_right: u32 = |lp_ir|::append_block(@mutable program);
+                        let b_join: u32 = |lp_ir|::append_block(@mutable program);
+
+                        |lp_ir|::begin_block_insts(@mutable program, b_entry);
+                        let v_cond: u32 = |lp_ir|::append_inst(@mutable program, b_entry, |lp_ir|::OP_LOAD_LOCAL, |lp_ty|::TYPE_BOOL, p_cond, 0u32, 0u64);
+                        |lp_ir|::set_block_terminator(@mutable program, b_entry, |lp_ir|::TERM_BRANCH, v_cond, 0u32, b_left, b_right);
+
+                        |lp_ir|::begin_block_insts(@mutable program, b_left);
+                        _ = |lp_ir|::append_inst(@mutable program, b_left, |lp_ir|::OP_REGISTER_ACCESS, |lp_ty|::TYPE_UNIT, swapgs_tag, 0u32, 0u64);
+                        |lp_ir|::set_block_terminator(@mutable program, b_left, |lp_ir|::TERM_JUMP, 0u32, 0u32, b_join, 0u32);
+
+                        |lp_ir|::begin_block_insts(@mutable program, b_right);
+                        |lp_ir|::set_block_terminator(@mutable program, b_right, |lp_ir|::TERM_JUMP, 0u32, 0u32, b_join, 0u32);
+
+                        |lp_ir|::begin_block_insts(@mutable program, b_join);
+                        |lp_ir|::set_block_terminator(@mutable program, b_join, |lp_ir|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
+
+                        assert_coord(push_block_edge(@mutable program.wave_tables, b_entry, b_left as u64) != 0u32);
+                        assert_coord(push_block_edge(@mutable program.wave_tables, b_entry, b_right as u64) != 0u32);
+                        assert_coord(push_block_edge(@mutable program.wave_tables, b_left, b_join as u64) != 0u32);
+                        assert_coord(push_block_edge(@mutable program.wave_tables, b_right, b_join as u64) != 0u32);
+                        assert_coord(push_return_edge(@mutable program.wave_tables, b_join) != 0u32);
+                        edge_cnt = 5u32;
+
+                        _ = |lp_ir|::append_machine(
+                            @mutable program,
+                            |lp_ir|::LoweredMachine {
+                                sym_id: 301u32,
+                                spec_id: 301u32,
+                                param_start: 0u32,
+                                param_count: 1u32,
+                                return_type: |lp_ty|::TYPE_UNIT,
+                                entry_block: b_entry,
+                                block_start: 0u32,
+                                block_count: 4u32,
+                                local_start: 0u32,
+                                local_count: 1u32,
+                                assembly_verbatim: false
+                            }
+                        );
+                    },
+                    false -> {
+                        let b0: u32 = |lp_ir|::append_block(@mutable program);
+                        |lp_ir|::begin_block_insts(@mutable program, b0);
+                        match mode {
+                            0u8 -> {
+                                _ = |lp_ir|::append_inst(@mutable program, b0, |lp_ir|::OP_REGISTER_ACCESS, |lp_ty|::TYPE_UNIT, swapgs_tag, 0u32, 0u64);
+                                _ = |lp_ir|::append_inst(@mutable program, b0, |lp_ir|::OP_REGISTER_ACCESS, |lp_ty|::TYPE_UNIT, swapgs_tag, 0u32, 0u64);
+                            },
+                            1u8 -> {
+                                _ = |lp_ir|::append_inst(@mutable program, b0, |lp_ir|::OP_REGISTER_ACCESS, |lp_ty|::TYPE_UNIT, swapgs_tag, 0u32, 0u64);
+                                _ = |lp_ir|::append_inst(@mutable program, b0, |lp_ir|::OP_REGISTER_ACCESS, |lp_ty|::TYPE_UNIT, hlt_tag, 0u32, 0u64);
+                            },
+                            2u8 -> {
+                                _ = |lp_ir|::append_inst(@mutable program, b0, |lp_ir|::OP_REGISTER_ACCESS, |lp_ty|::TYPE_UNIT, swapgs_tag, 0u32, 0u64);
+                            },
+                            _ -> {
+                                _ = |lp_ir|::append_inst(@mutable program, b0, |lp_ir|::OP_REGISTER_ACCESS, |lp_ty|::TYPE_UNIT, swapgs_tag, 0u32, 0u64);
+                                let op_call: u32 = |lp_ir|::append_inst(@mutable program, b0, |lp_ir|::OP_CALL, |lp_ty|::TYPE_UNIT, 302u32, 0u32, 0u64);
+                                assert_coord(push_empty_invocation(@mutable program.wave_tables, b0, op_call, 302u64) != 0u32);
+                                inv_cnt = 1u32;
+                                _ = |lp_ir|::append_inst(@mutable program, b0, |lp_ir|::OP_REGISTER_ACCESS, |lp_ty|::TYPE_UNIT, swapgs_tag, 0u32, 0u64);
+                            }
+                        };
+                        |lp_ir|::set_block_terminator(@mutable program, b0, |lp_ir|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
+                        assert_coord(push_return_edge(@mutable program.wave_tables, b0) != 0u32);
+                        edge_cnt = 1u32;
+                        _ = |lp_ir|::append_machine(
+                            @mutable program,
+                            |lp_ir|::LoweredMachine {
+                                sym_id: 301u32,
+                                spec_id: 301u32,
+                                param_start: 0u32,
+                                param_count: 0u32,
+                                return_type: |lp_ty|::TYPE_UNIT,
+                                entry_block: b0,
+                                block_start: 0u32,
+                                block_count: 1u32,
+                                local_start: 0u32,
+                                local_count: 0u32,
+                                assembly_verbatim: false
+                            }
+                        );
+                    }
+                };
+                assert_coord(|dynamic_buffer|::push_in_place::<|sym_tables|::MachineContractSpan>(
+                    @mutable program.symbolic_catalog.machine_spans,
+                    |prep|::empty_machine_contract_span(1u32)
+                ));
+                assert_coord(|dynamic_buffer|::push_in_place::<|sym_tables|::MachineWaveSpan>(
+                    @mutable program.wave_tables.machine_spans,
+                    |sym_tables|::MachineWaveSpan {
+                        machine_id: 1u32,
+                        edge_start: 0u32,
+                        edge_len: edge_cnt,
+                        invocation_start: 0u32,
+                        invocation_len: inv_cnt,
+                        ..
+                    }
+                ));
+
+                match mode == 3u8 {
+                    true -> {
+                        let b1: u32 = |lp_ir|::append_block(@mutable program);
+                        |lp_ir|::begin_block_insts(@mutable program, b1);
+                        |lp_ir|::set_block_terminator(@mutable program, b1, |lp_ir|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
+                        assert_coord(push_return_edge(@mutable program.wave_tables, b1) != 0u32);
+                        _ = |lp_ir|::append_machine(
+                            @mutable program,
+                            |lp_ir|::LoweredMachine {
+                                sym_id: 302u32,
+                                spec_id: 302u32,
+                                param_start: 0u32,
+                                param_count: 0u32,
+                                return_type: |lp_ty|::TYPE_UNIT,
+                                entry_block: b1,
+                                block_start: 1u32,
+                                block_count: 1u32,
+                                local_start: 0u32,
+                                local_count: 0u32,
+                                assembly_verbatim: false
+                            }
+                        );
+                        assert_coord(|dynamic_buffer|::push_in_place::<|sym_tables|::MachineContractSpan>(
+                            @mutable program.symbolic_catalog.machine_spans,
+                            |prep|::empty_machine_contract_span(2u32)
+                        ));
+                        assert_coord(|dynamic_buffer|::push_in_place::<|sym_tables|::MachineWaveSpan>(
+                            @mutable program.wave_tables.machine_spans,
+                            |sym_tables|::MachineWaveSpan { machine_id: 2u32, edge_start: 1u32, edge_len: 1u32, .. }
+                        ));
+                    },
+                    false -> {}
+                };
+
+                program.wave_start = 0u32;
+                program.wave_end = program.machine_count;
+                run_single_wave_expect(@program, expect_admitted, expected_refusal);
+                |lp_ir|::lowered_program_release(move program);
+            }
+        };
+    }
+}
+
+machine test_sync_termination_positive_and_negative_twins()
+    satisfies EffectsAndSyncGateTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    // mode 0 (POSITIVE): authentic Toolchain `concurrency/synchronization.omg` CAS-mismatch retry loop + acquisition_progress
+    run_sync_case(0u8, true, |cverdict|::CHECK_REFUSAL_NONE);
+    // mode 1 (POSITIVE): authentic Toolchain `concurrency/synchronization.omg` parked-wait retry loop (progress in entry, wait in loop)
+    run_sync_case(1u8, true, |cverdict|::CHECK_REFUSAL_NONE);
+    // mode 2 (POSITIVE): non-core `may_diverge` cyclic atomic loop bypasses core-sync gate cleanly
+    run_sync_case(2u8, true, |cverdict|::CHECK_REFUSAL_NONE);
+    // mode 3 (NEGATIVE): non-core `FileOwner::Package` unranked cyclic atomic loop refused
+    run_sync_case(3u8, false, |cverdict|::CHECK_REFUSAL_UNRANKED_CYCLE);
+    // mode 4 (NEGATIVE): authentic core sync WITHOUT `AtomicParking::acquisition_progress` refused
+    run_sync_case(4u8, false, |cverdict|::CHECK_REFUSAL_UNRANKED_CYCLE);
+    // mode 5 (NEGATIVE): authentic core sync WITH `acquisition_progress` but unguarded busy-spin refused
+    run_sync_case(5u8, false, |cverdict|::CHECK_REFUSAL_UNRANKED_CYCLE);
+
+    machine run_sync_case(
+        mode: u8,
+        expect_admitted: bool8,
+        expected_refusal: u8
+    )
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        match |lp_ir|::lowered_program_create() {
+            |lp_ir|::LoweredProgramCreateOutcome::Failed -> assert_coord(false),
+            |lp_ir|::LoweredProgramCreateOutcome::Ok { program as prog_init } -> {
+                mutable program: |lp_ir|::LoweredProgram = move prog_init;
+                |lp_ir|::init_lowered_program(@mutable program);
+                assert_coord(seed_fx_type_pool(@mutable program));
+
+                // Publication symbols:
+                //   sym 1: module (`concurrency/synchronization.omg`)
+                //   sym 2: machine (`lock_retry`, parent = 1)
+                //   sym 3: trait `AtomicParking`
+                //   sym 4: member `acquisition_progress` (owner = 3)
+                //   sym 5: member `wait` (owner = 3)
+                assert_coord(|publication|::ensure_publication_symbol_capacity(@mutable program.types.publication, 8u64));
+                program.types.publication.symbol_count = 8u32;
+                let n_file: u32 = |publication|::intern_name(@mutable program.types.publication.names, "concurrency/synchronization.omg");
+                let n_mach: u32 = |publication|::intern_name(@mutable program.types.publication.names, "lock_retry");
+                let n_park: u32 = |publication|::intern_name(@mutable program.types.publication.names, "AtomicParking");
+                let n_prog: u32 = |publication|::intern_name(@mutable program.types.publication.names, "acquisition_progress");
+                let n_wait: u32 = |publication|::intern_name(@mutable program.types.publication.names, "wait");
+                assert_coord(n_file != 0u32 && n_mach != 0u32 && n_park != 0u32 && n_prog != 0u32 && n_wait != 0u32);
+
+                seed_sync_pub_symbols(@mutable program.types.publication, n_file, n_mach, n_park, n_prog, n_wait);
+
+                assert_coord(|lp_ty|::set_boundary_owner(@mutable program.types, 3u64, 3u32));
+                assert_coord(|lp_ty|::set_boundary_owner(@mutable program.types, 4u64, 3u32));
+                // Boundary application 1 = AtomicParking::acquisition_progress, 2 = AtomicParking::wait.
+                assert_coord(|lp_ty|::push_boundary_application(@mutable program.types, |lp_ty|::BoundaryApplication { symbol: 4u32,.. }));
+                assert_coord(|lp_ty|::push_boundary_application(@mutable program.types, |lp_ty|::BoundaryApplication { symbol: 5u32,.. }));
+
+                // Imported module file owner: Toolchain (non-zero revision) for modes 0,1,4,5; Package for modes 2,3.
+                mutable rev: [u8; 32];
+                rev[0u64] = 0x5au8;
+                let owner: |publication|::FileOwner = match mode == 2u8 || mode == 3u8 {
+                    true -> |publication|::FileOwner::Package { key: |provenance|::PackageKeyIdentity { .. } },
+                    false -> |publication|::FileOwner::Toolchain { revision: rev }
+                };
+                assert_coord(|publication|::push_imported_file(
+                    @mutable program.types.publication,
+                    |publication|::ModuleFile { scope: 1u32, filename: n_file, owner: owner }
+                ));
+
+                // Local 1: atomic word storage (`@mutable u64` param, type 3)
+                let l_word: u32 = |lp_ir|::append_local(@mutable program, 40u32, 3u32, true, false);
+                let b_entry: u32 = |lp_ir|::append_block(@mutable program);
+                let b_loop: u32 = |lp_ir|::append_block(@mutable program);
+                let b_done: u32 = |lp_ir|::append_block(@mutable program);
+
+                mutable inv_cnt: u32 = 0u32;
+                // Entry block: call `AtomicParking::acquisition_progress()` except in mode 4 (negative twin).
+                |lp_ir|::begin_block_insts(@mutable program, b_entry);
+                match mode != 4u8 {
+                    true -> {
+                        let op_prog: u32 = |lp_ir|::append_inst(@mutable program, b_entry, |lp_ir|::OP_BOUNDARY_CALL, |lp_ty|::TYPE_UNIT, 1u32, 0u32, 0u64);
+                        assert_coord(push_empty_invocation(@mutable program.wave_tables, b_entry, op_prog, 4u64) != 0u32);
+                        inv_cnt = inv_cnt +| 1u32;
+                    },
+                    false -> {}
+                };
+                |lp_ir|::set_block_terminator(@mutable program, b_entry, |lp_ir|::TERM_JUMP, 0u32, 0u32, b_loop, 0u32);
+
+                // Loop block:
+                |lp_ir|::begin_block_insts(@mutable program, b_loop);
+                let v_word: u32 = |lp_ir|::append_inst(@mutable program, b_loop, |lp_ir|::OP_LOAD_LOCAL, 3u32, l_word, 0u32, 0u64);
+                let a_load: u32 = program.arg_count;
+                _ = |lp_ir|::append_arg(@mutable program, v_word);
+                let v_obs: u32 = |lp_ir|::append_inst(@mutable program, b_loop, |lp_ir|::OP_ATOMIC_OP, 1u32, |lp_ir|::ATOMIC_OP_LOAD, a_load, 1u64);
+                match mode {
+                    1u8 -> {
+                        // Parked wait on `(word, obs)` -> unconditional retry loop.
+                        let a_wait: u32 = program.arg_count;
+                        _ = |lp_ir|::append_arg(@mutable program, v_word);
+                        _ = |lp_ir|::append_arg(@mutable program, v_obs);
+                        let op_wait: u32 = |lp_ir|::append_inst(@mutable program, b_loop, |lp_ir|::OP_BOUNDARY_CALL, |lp_ty|::TYPE_UNIT, 2u32, a_wait, 2u64);
+                        assert_coord(push_empty_invocation(@mutable program.wave_tables, b_loop, op_wait, 5u64) != 0u32);
+                        inv_cnt = inv_cnt +| 1u32;
+                        let v_zero: u32 = |lp_ir|::append_inst(@mutable program, b_loop, |lp_ir|::OP_CONST_UINT, 1u32, 0u32, 0u32, 0u64);
+                        let v_cmp: u32 = |lp_ir|::append_inst(@mutable program, b_loop, |lp_ir|::OP_EQ, |lp_ty|::TYPE_BOOL, v_obs, v_zero, 0u64);
+                        |lp_ir|::set_block_terminator(@mutable program, b_loop, |lp_ir|::TERM_BRANCH, v_cmp, 0u32, b_done, b_loop);
+                    },
+                    5u8 -> {
+                        // Unguarded busy-spin: load and branch back on `obs != 0` with NO CAS and NO wait.
+                        let v_zero: u32 = |lp_ir|::append_inst(@mutable program, b_loop, |lp_ir|::OP_CONST_UINT, 1u32, 0u32, 0u32, 0u64);
+                        let v_busy: u32 = |lp_ir|::append_inst(@mutable program, b_loop, |lp_ir|::OP_NE, |lp_ty|::TYPE_BOOL, v_obs, v_zero, 0u64);
+                        |lp_ir|::set_block_terminator(@mutable program, b_loop, |lp_ir|::TERM_BRANCH, v_busy, 0u32, b_loop, b_done);
+                    },
+                    _ -> {
+                        // CAS retry: `prior = cas(word, obs, 1)` -> branch `prior != obs` back to `b_loop`, else `b_done`.
+                        let v_one: u32 = |lp_ir|::append_inst(@mutable program, b_loop, |lp_ir|::OP_CONST_UINT, 1u32, 0u32, 0u32, 1u64);
+                        let a_cas: u32 = program.arg_count;
+                        _ = |lp_ir|::append_arg(@mutable program, v_word);
+                        _ = |lp_ir|::append_arg(@mutable program, v_obs);
+                        _ = |lp_ir|::append_arg(@mutable program, v_one);
+                        let v_prior: u32 = |lp_ir|::append_inst(
+                            @mutable program,
+                            b_loop,
+                            |lp_ir|::OP_ATOMIC_OP,
+                            1u32,
+                            |lp_ir|::ATOMIC_OP_COMPARE_EXCHANGE,
+                            a_cas,
+                            3u64
+                        );
+                        let v_mismatch: u32 = |lp_ir|::append_inst(@mutable program, b_loop, |lp_ir|::OP_NE, |lp_ty|::TYPE_BOOL, v_prior, v_obs, 0u64);
+                        |lp_ir|::set_block_terminator(@mutable program, b_loop, |lp_ir|::TERM_BRANCH, v_mismatch, 0u32, b_loop, b_done);
+                    }
+                };
+
+                |lp_ir|::begin_block_insts(@mutable program, b_done);
+                |lp_ir|::set_block_terminator(@mutable program, b_done, |lp_ir|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
+
+                _ = |lp_ir|::append_machine(
+                    @mutable program,
+                    |lp_ir|::LoweredMachine {
+                        sym_id: 2u32,
+                        spec_id: 2u32,
+                        param_start: 0u32,
+                        param_count: 1u32,
+                        return_type: |lp_ty|::TYPE_UNIT,
+                        entry_block: b_entry,
+                        block_start: 0u32,
+                        block_count: 3u32,
+                        local_start: 0u32,
+                        local_count: 1u32,
+                        assembly_verbatim: false
+                    }
+                );
+                set_sync_may_diverge(@mutable program, mode == 2u8);
+                assert_coord(|dynamic_buffer|::push_in_place::<|sym_tables|::MachineContractSpan>(
+                    @mutable program.symbolic_catalog.machine_spans,
+                    |prep|::empty_machine_contract_span(1u32)
+                ));
+                let _e1: u32 = push_block_edge(@mutable program.wave_tables, 1u32, 2u64);
+                let _e2: u32 = push_block_edge(@mutable program.wave_tables, 2u32, 2u64);
+                let _e3: u32 = push_block_edge(@mutable program.wave_tables, 2u32, 3u64);
+                let _e4: u32 = push_return_edge(@mutable program.wave_tables, 3u32);
+                assert_coord(|dynamic_buffer|::push_in_place::<|sym_tables|::MachineWaveSpan>(
+                    @mutable program.wave_tables.machine_spans,
+                    |sym_tables|::MachineWaveSpan {
+                        machine_id: 1u32,
+                        edge_start: 0u32,
+                        edge_len: 4u32,
+                        invocation_start: 0u32,
+                        invocation_len: inv_cnt,
+                        ..
+                    }
+                ));
+
+                program.wave_start = 0u32;
+                program.wave_end = 1u32;
+                run_single_wave_expect(@program, expect_admitted, expected_refusal);
+                |lp_ir|::lowered_program_release(move program);
+            }
+        };
+    }
+
+    machine seed_sync_pub_symbols(
+        pub_facts: @mutable |publication|::Publication,
+        n_file: u32,
+        n_mach: u32,
+        n_park: u32,
+        n_prog: u32,
+        n_wait: u32
+    )
+        reaches none
+        crashes? Trap
+    {
+        set_kinds(pub_facts);
+        set_names(pub_facts, n_file, n_mach, n_park, n_prog, n_wait);
+        set_parents(pub_facts);
+
+        machine set_kinds(
+            pub_facts: @mutable |publication|::Publication
+        )
+            reaches none
+            crashes? Trap
+        {
+            let skinds: @mutable [u8] = |publication|::symbol_kind_mut_slice(pub_facts);
+            assert_coord(skinds.length >= 8u64);
+            skinds[0u64] = |publication|::KIND_MODULE;
+            skinds[1u64] = |publication|::KIND_MACHINE;
+            skinds[2u64] = |publication|::KIND_TRAIT;
+            skinds[3u64] = |publication|::KIND_MACHINE;
+            skinds[4u64] = |publication|::KIND_MACHINE;
+        }
+
+        machine set_names(
+            pub_facts: @mutable |publication|::Publication,
+            n_file: u32,
+            n_mach: u32,
+            n_park: u32,
+            n_prog: u32,
+            n_wait: u32
+        )
+            reaches none
+            crashes? Trap
+        {
+            let snames: @mutable [u32] = |publication|::symbol_name_mut_slice(pub_facts);
+            assert_coord(snames.length >= 8u64);
+            snames[0u64] = n_file;
+            snames[1u64] = n_mach;
+            snames[2u64] = n_park;
+            snames[3u64] = n_prog;
+            snames[4u64] = n_wait;
+        }
+
+        machine set_parents(
+            pub_facts: @mutable |publication|::Publication
+        )
+            reaches none
+            crashes? Trap
+        {
+            let sparents: @mutable [u32] = |publication|::symbol_parent_mut_slice(pub_facts);
+            assert_coord(sparents.length >= 8u64);
+            sparents[1u64] = 1u32;
+            sparents[3u64] = 3u32;
+            sparents[4u64] = 3u32;
+        }
+    }
+
+    machine set_sync_may_diverge(
+        program: @mutable |lp_ir|::LoweredProgram,
+        may_div: bool8
+    )
+        reaches none
+        crashes? Trap
+    {
+        let meta: @mutable [|lp_ir|::MachineContractRow] = |lp_ir|::machine_meta_mut_slice(program);
+        assert_coord(meta.length >= 1u64);
+        meta[0u64].progress.may_diverge = may_div;
     }
 }

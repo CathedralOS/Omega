@@ -2,11 +2,8 @@
 // contracts, storage bindings, and derived scalar operation result equations
 // on the unified 16-byte `SymbolicPropArena` and `WaveCheckTables`.
 //
-// 1:1 port of `source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/src/discharge/substitution.rs`
-// (preserving the legacy 2-function `lookup`/`bind` surface until Wave 3A retires
-// legacy `engine/*` and `verification_test.omg` callers).
+// 1:1 port of `source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/src/discharge/substitution.rs`.
 
-use goals.omg;
 use {compiler_foundation}/semantic-records/scalars/scalars.omg;
 use {compiler_foundation}/semantic-records/scalars/scalar_terms.omg as st;
 use {lowered_program_names}/control_flow/edges.omg as lp_edges;
@@ -15,7 +12,6 @@ use {lowered_program_names}/proofs/obligations.omg as lp_obl;
 use {lowered_program_names}/proofs/symbolic_arena.omg as sa;
 use {lowered_program_names}/proofs/symbolic_tables.omg as sym_tables;
 use {lowered_program_names}/values/values.omg as lp_val;
-use {stage06_proof_search}/translation.omg as graph;
 use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 
@@ -24,77 +20,6 @@ use {system}/virtual_memory/virtual_memory.omg;
 // and `W2-1B` (`proofs/known`, `proofs/search`).
 public const SYMBOLIC_INT_SIGN_UNSIGNED: u8 = |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED;
 public const SYMBOLIC_INT_SIGN_SIGNED: u8 = |lp_val|::SYMBOLIC_INT_SIGN_SIGNED;
-
-// ---------------------------------------------------------------------------
-// Legacy mini-Cell binding exports (retained intact until Wave 3A cleanup).
-// ---------------------------------------------------------------------------
-
-public const SSA: u8 = 1u8;
-public const PARAMETER: u8 = 2u8;
-public const FIELD: u8 = 3u8;
-public const EXTENT: u8 = 4u8;
-public const ZERO: u8 = 5u8;
-
-// Projection keys use the substituted parent handle. No path hashing,
-// name matching or conflation of a field with its enclosing record.
-machine lookup(
-    cells: @[|graph|::Cell],
-    remaining: u64,
-    key: |graph|::TermKey,
-    width: u32
-) -> u32
-    requires remaining <= cells.length
-    reaches none
-    terminates by remaining
-{
-    let outcome: u32 = match remaining > 0u64 {
-        false -> |graph|::INVALID,
-        true -> {
-            let index: u64 = remaining - 1u64;
-            let node: |graph|::Node = cells[index].node;
-            match node.kind == |graph|::TERM && node.width == width && node.key.origin == key.origin && node.key.root == key.root && node.key.version == key.version
-                    && node.key.field == key.field && index < 4294967295u64 {
-                true -> index as u32,
-                false -> lookup(cells, index, key, width)
-            }
-        }
-    };
-    outcome
-}
-
-public machine bind(
-    state: @mutable |goals|::Goals,
-    cells: @mutable [|graph|::Cell],
-    key: |graph|::TermKey,
-    width: u32
-) -> |graph|::Endpoint
-    reaches none
-{
-    let count: u64 = state.count as u64;
-    let parent: u64 = key.root as u64;
-    let valid: bool8 = match {
-        key.origin == SSA || key.origin == PARAMETER -> key.root != 0u32 && key.field == 0u32,
-        key.origin == ZERO -> key.root == 0u32 && key.field == 0u32 && key.version == 0u32,
-        key.origin == FIELD || key.origin == EXTENT ->
-            parent < count && parent < cells.length && cells[parent].node.kind == |graph|::TERM && cells[parent].node.key.origin != ZERO && ((key.origin == FIELD
-                && key.field > 0u32) || (key.origin == EXTENT && key.field == 0u32 && width == 64u32)),
-        _ -> false
-    };
-    let outcome: |graph|::Endpoint = match !valid || state.failed || count > cells.length || width > 64u32 {
-        true -> {
-            state.failed = true;
-            |graph|::point(|graph|::INVALID)
-        },
-        false -> {
-            let existing: u32 = lookup(cells, count, key, width);
-            match existing == |graph|::INVALID {
-                false -> |graph|::point(existing),
-                true -> |graph|::point(|goals|::append(state, cells, |graph|::Node { kind: |graph|::TERM, key: key, width: width,.. }))
-            }
-        }
-    };
-    outcome
-}
 
 // ---------------------------------------------------------------------------
 // SymbolicPropArena substitution status, refusal, and binding vocabulary.

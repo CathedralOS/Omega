@@ -7,7 +7,6 @@ use lineage.omg;
 use leaves.omg;
 use projected_callables.omg;
 use bitset.omg;
-use places.omg;
 
 public trait StorageTests {
     machine run()
@@ -927,87 +926,6 @@ public machine test_projected_callable_origin_worklist_fails_closed_on_bad_csr_a
     assert_true(|projected_callables|::merge_sorted_origin_sets(2u64, @destination_origins[..], 2u64, @source_mixed[..], @mutable tiny_output[..]).merged_count == |projected_callables|::NOT_FOUND);
 }
 
-public machine test_wired_stage06_storage_subpackages()
-    satisfies StorageTests::run
-    crashes? Trap
-{
-    // 1. plain-byte element check (`stage06_storage_views`)
-    assert_true(|places|::backing_is_plain_byte_element(false, false, true, true, false, 8u64));
-    assert_true(!|places|::backing_is_plain_byte_element(false, false, true, true, false, 16u64));
-
-    // 2. bindings (`stage06_storage_bindings`)
-    assert_true(|places|::binding_segment_kind_is_canonical(0u64));
-    assert_true(!|places|::binding_segment_kind_is_canonical(5u64));
-
-    // 3. establishment (`stage06_storage_establishment`)
-    assert_true(|places|::establishment_is_deferred_recast(true, true, true, 2u64));
-    assert_true(!|places|::establishment_is_deferred_recast(true, true, true, 1u64));
-
-    // 4. lifecycle (`stage06_storage_lifecycle`)
-    assert_true(|places|::lifecycle_storage_family_refusal(1u64) == 1u64);
-    assert_true(|places|::lifecycle_storage_family_refusal(0u64) == 4u64);
-
-    // 5. loans (`stage06_storage_loans`)
-    let by_obligation: [u64; 2] = [0u64, 18446744073709551615u64];
-    assert_true(|places|::loans_lookup_parent_slot(0u64, 1u64, @by_obligation[..]) == 0u64);
-    assert_true(|places|::loans_lookup_parent_slot(1u64, 1u64, @by_obligation[..]) == 18446744073709551615u64);
-
-    // 6. log (`stage06_storage_log`)
-    let words: [u64; 1] = [4u64];
-    assert_true(|places|::log_written_roots_contains(@words[..], 3u64));
-    assert_true(!|places|::log_written_roots_contains(@words[..], 0u64));
-
-    // 7. omission (`stage06_storage_omission`)
-    assert_true(|places|::omission_field_segments_equal(7u64, 7u64));
-    assert_true(!|places|::omission_field_segments_equal(7u64, 8u64));
-
-    // 8. reaching (`stage06_storage_reaching`)
-    assert_true(|places|::reaching_named_case_kind(10u64, 2u64, 10u64, 5u64) == 11u64);
-    assert_true(|places|::reaching_named_case_kind(10u64, 2u64, 99u64, 5u64) == 12u64);
-
-    // 9. reads (`stage06_storage_reads`)
-    assert_true(|places|::reads_classify_recordable_source(true, false, false, false, false, false, false) == 1u64);
-    assert_true(|places|::reads_classify_recordable_source(true, false, false, false, true, false, false) == 0u64);
-
-    // 10. structure (`stage06_storage_structure`)
-    assert_true(|places|::structure_has_declaration_at_id(1u64, 1u64));
-    assert_true(!|places|::structure_has_declaration_at_id(1u64, 2u64));
-
-    // 11. views (`stage06_storage_views`)
-    assert_true(|places|::views_structural_access_covers(2u64, 1u64));
-    assert_true(!|places|::views_structural_access_covers(1u64, 2u64));
-
-    // 12. direct modules `lineage`, `leaves`, `projected_callables`
-    let field_segment: |lineage|::Segment = |places|::places_seg_field(19u64);
-    assert_true(field_segment.a == 19u64);
-    let no_declarations: [|leaves|::TypeDecl; 0] = [];
-    let no_fields: [|leaves|::FieldDecl; 0] = [];
-    let no_cases: [|leaves|::CaseDecl; 0] = [];
-    mutable memo_buffer: [u8; 1];
-    mutable inline_stack: [|leaves|::InlineFrame; 4];
-    let inline_result: |leaves|::InlineCheckResult = |places|::places_inline_array_element_into(
-        @no_declarations[..],
-        @no_fields[..],
-        @no_cases[..],
-        99u64,
-        @mutable memo_buffer[..],
-        @mutable inline_stack[..]
-    );
-    assert_true(!inline_result.is_inline);
-    let destination_origins: [u32; 2] = [1u32, 5u32];
-    let source_origins: [u32; 2] = [3u32, 5u32];
-    mutable merged_output: [u32; 4];
-    let sorted_origin_merge_result: |projected_callables|::SortedOriginMergeResult = |places|::places_merge_sorted_origin_sets(
-        2u64,
-        @destination_origins[..],
-        2u64,
-        @source_origins[..],
-        @mutable merged_output[..]
-    );
-    assert_true(sorted_origin_merge_result.changed && sorted_origin_merge_result.merged_count == 3u64 && merged_output[0u64] == 1u32 && merged_output[1u64] == 3u32
-        && merged_output[2u64] == 5u32);
-}
-
 machine fill_80_node_origin_chain(
     offsets: @mutable [u32],
     targets: @mutable [u32],
@@ -1117,7 +1035,7 @@ public machine test_leaves_into_beyond_64_depth_and_fail_closed()
     mutable inline_stack: [|leaves|::InlineFrame; 80];
     mutable walk_stack: [|leaves|::WalkFrame; 80];
 
-    let inline_valid: |leaves|::InlineCheckResult = |places|::places_inline_array_element_into(
+    let inline_valid: |leaves|::InlineCheckResult = |leaves|::inline_array_element_into(
         @declarations[..],
         @fields[..],
         @cases[..],
@@ -1130,7 +1048,7 @@ public machine test_leaves_into_beyond_64_depth_and_fail_closed()
     // Undersized inline stack conservatively fails closed (`is_inline == false`) on an uncached memo.
     mutable memo_fail: [u8; 70];
     mutable empty_inline: [|leaves|::InlineFrame; 0];
-    let inline_fail: |leaves|::InlineCheckResult = |places|::places_inline_array_element_into(
+    let inline_fail: |leaves|::InlineCheckResult = |leaves|::inline_array_element_into(
         @declarations[..],
         @fields[..],
         @cases[..],
@@ -1144,7 +1062,7 @@ public machine test_leaves_into_beyond_64_depth_and_fail_closed()
     let empty_offsets: [u64; 1] = [0u64];
     let empty_segments: [|lineage|::Segment; 0] = [];
     let shape: |leaves|::PlaceShape = make_typed_shape(0u64);
-    let walk_valid: |leaves|::LeafWalkResult = |places|::places_walk_any_leaf_into(
+    let walk_valid: |leaves|::LeafWalkResult = |leaves|::walk_any_leaf_into(
         @declarations[..],
         @fields[..],
         @cases[..],
@@ -1165,7 +1083,7 @@ public machine test_leaves_into_beyond_64_depth_and_fail_closed()
 
     // Established root shortcut at 70-deep record chain must use caller-owned inline_stack and skip all leaves.
     let established_root_offsets: [u64; 2] = [0u64, 0u64];
-    let walk_established: |leaves|::LeafWalkResult = |places|::places_walk_any_leaf_into(
+    let walk_established: |leaves|::LeafWalkResult = |leaves|::walk_any_leaf_into(
         @declarations[..],
         @fields[..],
         @cases[..],
@@ -1186,7 +1104,7 @@ public machine test_leaves_into_beyond_64_depth_and_fail_closed()
 
     // Undersized walk stack fails closed with STATUS_BUFFER_TOO_SMALL.
     mutable empty_walk: [|leaves|::WalkFrame; 0];
-    let walk_fail: |leaves|::LeafWalkResult = |places|::places_walk_any_leaf_into(
+    let walk_fail: |leaves|::LeafWalkResult = |leaves|::walk_any_leaf_into(
         @declarations[..],
         @fields[..],
         @cases[..],
@@ -1212,7 +1130,7 @@ public machine test_inline_bitset_inline_and_spill_twins()
 {
     // 1. Inline fast path (<= 64): spill buffer stays untouched even if pre-filled with sentinel.
     mutable spill: [u64; 4] = [999u64, 999u64, 999u64, 999u64];
-    let initial_header: |bitset|::InlineBitsetHeader = |places|::places_inline_bitset_new();
+    let initial_header: |bitset|::InlineBitsetHeader = |bitset|::inline_bitset_new();
     assert_true(|bitset|::inline_bitset_is_empty(initial_header, @spill[..]));
     let inserted_seven: |bitset|::InlineBitsetMutation = |bitset|::inline_bitset_insert(initial_header, @mutable spill[..], 7u64);
     assert_true(inserted_seven.ok && inserted_seven.changed_or_prev && !inserted_seven.header.spill_dirty && spill[0u64] == 999u64);
@@ -1304,7 +1222,7 @@ public machine test_lifted_projected_callables_1200_blocks_4800_positions()
     // Origin at (block 0, pos 0); sole use at (block 1199, pos 3) -> 4,799 live positions strictly after origin.
     let use_blocks: [u32; 1] = [1199u32];
     let use_positions: [u32; 1] = [3u32];
-    let live_count: u64 = |places|::places_collect_backward_live_positions_bfs(
+    let live_count: u64 = |projected_callables|::collect_backward_live_positions_bfs(
         1200u64,
         4800u64,
         0u64,
@@ -1326,7 +1244,7 @@ public machine test_lifted_projected_callables_1200_blocks_4800_positions()
     assert_true(live_count == 4799u64);
 
     // Negative twin: undersized live_blocks output fails closed with NOT_FOUND.
-    let live_overflow: u64 = |places|::places_collect_backward_live_positions_bfs(
+    let live_overflow: u64 = |projected_callables|::collect_backward_live_positions_bfs(
         1200u64,
         4800u64,
         0u64,
@@ -1348,7 +1266,7 @@ public machine test_lifted_projected_callables_1200_blocks_4800_positions()
     assert_true(live_overflow == |projected_callables|::NOT_FOUND);
 
     // 2. Wired origin-graph CSR worklist over 1,200 nodes with dirty in_worklist.
-    let origin_graph_result: u64 = |places|::places_propagate_origin_graph_worklist(
+    let origin_graph_result: u64 = |projected_callables|::propagate_origin_graph_worklist(
         1200u64,
         @scratch.edge_offsets[..],
         @scratch.edge_targets[..],

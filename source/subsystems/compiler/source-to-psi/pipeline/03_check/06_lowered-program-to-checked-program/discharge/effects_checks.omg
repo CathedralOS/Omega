@@ -1,0 +1,2697 @@
+// Real Stage 06 extraction & verification bridge for:
+// - `effects/effects_check/fx_control.omg` (`fxsave64`/`fxrstor64` canonical FPU/SSE control)
+// - `effects/effects_check/gs_regime.omg` (`swapgs` persistent x86-64 `GS.base` regime)
+// - `control_flow/sync_termination.omg` (sealed `omega::core` synchronization retry termination)
+//
+// Extracts real per-machine CFG blocks, instructions, canonical storage locations,
+// root invalidations, boundary identities, and cyclic retry edges directly from
+// `LoweredProgram` + `MachinePreparedScratch` into growable `DynamicBuffer`s and
+// fails closed on any unproved or malformed state.
+//
+// Hard invariants: ZERO fixed scratch arrays, ZERO `Unsafe`, ZERO fail-open wildcards,
+// strict tail-call / decreasing `terminates by` proofs, `0` warnings.
+
+use {lowered_program_names}/lowered_program_ir.omg as lp_ir;
+use {lowered_program_names}/lowered_types.omg;
+use {lowered_program_names}/publication_facts.omg as publication;
+use {stage06_control_flow_check}/graph.omg as cf_graph;
+use {stage06_control_flow_check}/sync_termination.omg as sync_term;
+use {stage06_effects_check}/fx_control.omg as fx_ctrl;
+use {stage06_effects_check}/gs_regime.omg as gs_reg;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+use preparation.omg as prep;
+
+// Packed-float Psi wire tags (`OP_PACKED_OPERATION`).
+const WIRE_OP_PACKED_FLOAT_BINARY: u8 = 148u8;
+const WIRE_OP_PACKED_FLOAT_TERNARY: u8 = 149u8;
+const WIRE_OP_PACKED_FLOAT_UNARY: u8 = 153u8;
+
+// Static path segment kinds for FX canonical-image key interning.
+const FX_PATH_SEG_FIELD: u8 = 1u8;
+const FX_PATH_SEG_FIXED_INDEX: u8 = 2u8;
+const FX_PATH_SEG_REFERENT: u8 = 3u8;
+
+// ASCII constants for sync termination boundary checks.
+const SYNC_METHOD_ACQ_PROGRESS: [u8; 20] = [
+    97u8, 99u8, 113u8, 117u8, 105u8, 115u8, 105u8, 116u8, 105u8, 111u8, 110u8, 95u8, 112u8, 114u8, 111u8, 103u8, 114u8, 101u8, 115u8, 115u8
+];
+const SYNC_METHOD_WAIT: [u8; 4] = [119u8, 97u8, 105u8, 116u8];
+
+public data EffectsGateOutcome [copy] {
+    ok: bool8;
+    site_block: u32;
+    site_inst: u32;
+    detail_code: u32;
+}
+
+machine gate_ok(
+) -> EffectsGateOutcome
+    reaches none
+{
+    EffectsGateOutcome {
+        ok: true,
+        site_block: 0u32,
+        site_inst: 0u32,
+        detail_code: 0u32
+    }
+}
+
+machine gate_fail(
+    site_block: u32,
+    site_inst: u32,
+    detail_code: u32
+) -> EffectsGateOutcome
+    reaches none
+{
+    EffectsGateOutcome {
+        ok: false,
+        site_block: site_block,
+        site_inst: site_inst,
+        detail_code: detail_code
+    }
+}
+
+// Maps a 1-based global `block_id` into a 0-based machine-local block slot,
+// returning `b_count` (sentinel out-of-range -> fail closed) if invalid.
+machine map_block_to_local_slot(
+    block_id: u32,
+    b_start: u64,
+    b_count: u64
+) -> u64
+    reaches none
+{
+    let raw: u64 = block_id as u64;
+    let outcome: u64 = match raw > b_start && (raw - 1u64 - b_start) < b_count {
+        true -> raw - 1u64 - b_start,
+        false -> b_count
+    };
+    outcome
+}
+
+// Pushes mapped 0-based local successor block indices for `blk` into `succs_out`.
+// Out-of-range targets push `b_count` (clamped) so the downstream CFG verifier fails closed.
+machine append_block_succs(
+    blk: |lp_ir|::LoweredBlock,
+    b_start: u64,
+    b_count: u64,
+    succs_out: @mutable |dynamic_buffer|::DynamicBuffer<u32>
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match blk.terminator_kind {
+        |lp_ir|::TERM_JUMP -> {
+            let dst: u64 = map_block_to_local_slot(blk.term_target_true, b_start, b_count);
+            |dynamic_buffer|::push_in_place::<u32>(succs_out, |prep|::u64_to_u32_clamped(dst))
+        },
+        |lp_ir|::TERM_BRANCH -> {
+            let dst_t: u64 = map_block_to_local_slot(blk.term_target_true, b_start, b_count);
+            let dst_f: u64 = map_block_to_local_slot(blk.term_target_false, b_start, b_count);
+            |dynamic_buffer|::push_in_place::<u32>(succs_out, |prep|::u64_to_u32_clamped(dst_t)) && |dynamic_buffer|::push_in_place::<u32>(
+                succs_out,
+                |prep|::u64_to_u32_clamped(dst_f)
+            )
+        },
+        |lp_ir|::TERM_RETURN -> true,
+        |lp_ir|::TERM_TAIL_CALL -> true,
+        |lp_ir|::TERM_CRASH -> true,
+        _ -> false
+    };
+    outcome
+}
+
+// ============================================================================
+// 1. Real FX Control Extraction & Verification (`fx_control.omg`)
+// ============================================================================
+
+data FxPathSeg [copy] {
+    kind: u8;
+    value: u64;
+}
+
+data FxImageKeyRow [copy] {
+    root_local: u32;
+    path_start: u32;
+    path_len: u32;
+}
+
+data FxResolvedLoc [copy] {
+    ok: bool8;
+    root_local: u32;
+    is_exclusive_static: bool8;
+}
+
+data FxBuildScratch [linear] {
+    blocks: |dynamic_buffer|::DynamicBuffer<|fx_ctrl|::FxBlock>;
+    ops: |dynamic_buffer|::DynamicBuffer<|fx_ctrl|::FxDynOp>;
+    succs: |dynamic_buffer|::DynamicBuffer<u32>;
+    image_keys: |dynamic_buffer|::DynamicBuffer<FxImageKeyRow>;
+    image_paths: |dynamic_buffer|::DynamicBuffer<FxPathSeg>;
+    image_slot_roots: |dynamic_buffer|::DynamicBuffer<u32>;
+    inv_roots_pool: |dynamic_buffer|::DynamicBuffer<u32>;
+    seg_scratch: |dynamic_buffer|::DynamicBuffer<FxPathSeg>;
+}
+
+data FxBuildScratchOutcome {
+    case Ok(scratch: FxBuildScratch);
+    case Failed;
+}
+
+machine fx_build_scratch_create(
+) -> FxBuildScratchOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: FxBuildScratchOutcome = match |dynamic_buffer|::allocate::<|fx_ctrl|::FxBlock>(0u64) {
+        |dynamic_buffer|::CreateOutcome::<|fx_ctrl|::FxBlock>::Failed -> FxBuildScratchOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::<|fx_ctrl|::FxBlock>::Ok { buffer as blocks } ->
+            match |dynamic_buffer|::allocate::<|fx_ctrl|::FxDynOp>(0u64) {
+                |dynamic_buffer|::CreateOutcome::<|fx_ctrl|::FxDynOp>::Failed -> {
+                    |dynamic_buffer|::release::<|fx_ctrl|::FxBlock>(move blocks);
+                    FxBuildScratchOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::<|fx_ctrl|::FxDynOp>::Ok { buffer as ops } ->
+                    match |dynamic_buffer|::allocate::<u32>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::<u32>::Failed -> {
+                            |dynamic_buffer|::release::<|fx_ctrl|::FxDynOp>(move ops);
+                            |dynamic_buffer|::release::<|fx_ctrl|::FxBlock>(move blocks);
+                            FxBuildScratchOutcome::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::<u32>::Ok { buffer as succs } ->
+                            match |dynamic_buffer|::allocate::<FxImageKeyRow>(0u64) {
+                                |dynamic_buffer|::CreateOutcome::<FxImageKeyRow>::Failed -> {
+                                    |dynamic_buffer|::release::<u32>(move succs);
+                                    |dynamic_buffer|::release::<|fx_ctrl|::FxDynOp>(move ops);
+                                    |dynamic_buffer|::release::<|fx_ctrl|::FxBlock>(move blocks);
+                                    FxBuildScratchOutcome::Failed
+                                },
+                                |dynamic_buffer|::CreateOutcome::<FxImageKeyRow>::Ok { buffer as image_keys } ->
+                                    match |dynamic_buffer|::allocate::<FxPathSeg>(0u64) {
+                                        |dynamic_buffer|::CreateOutcome::<FxPathSeg>::Failed -> {
+                                            |dynamic_buffer|::release::<FxImageKeyRow>(move image_keys);
+                                            |dynamic_buffer|::release::<u32>(move succs);
+                                            |dynamic_buffer|::release::<|fx_ctrl|::FxDynOp>(move ops);
+                                            |dynamic_buffer|::release::<|fx_ctrl|::FxBlock>(move blocks);
+                                            FxBuildScratchOutcome::Failed
+                                        },
+                                        |dynamic_buffer|::CreateOutcome::<FxPathSeg>::Ok { buffer as image_paths } ->
+                                            match |dynamic_buffer|::allocate::<u32>(0u64) {
+                                                |dynamic_buffer|::CreateOutcome::<u32>::Failed -> {
+                                                    |dynamic_buffer|::release::<FxPathSeg>(move image_paths);
+                                                    |dynamic_buffer|::release::<FxImageKeyRow>(move image_keys);
+                                                    |dynamic_buffer|::release::<u32>(move succs);
+                                                    |dynamic_buffer|::release::<|fx_ctrl|::FxDynOp>(move ops);
+                                                    |dynamic_buffer|::release::<|fx_ctrl|::FxBlock>(move blocks);
+                                                    FxBuildScratchOutcome::Failed
+                                                },
+                                                |dynamic_buffer|::CreateOutcome::<u32>::Ok { buffer as image_slot_roots } ->
+                                                    match |dynamic_buffer|::allocate::<u32>(0u64) {
+                                                        |dynamic_buffer|::CreateOutcome::<u32>::Failed -> {
+                                                            |dynamic_buffer|::release::<u32>(move image_slot_roots);
+                                                            |dynamic_buffer|::release::<FxPathSeg>(move image_paths);
+                                                            |dynamic_buffer|::release::<FxImageKeyRow>(move image_keys);
+                                                            |dynamic_buffer|::release::<u32>(move succs);
+                                                            |dynamic_buffer|::release::<|fx_ctrl|::FxDynOp>(move ops);
+                                                            |dynamic_buffer|::release::<|fx_ctrl|::FxBlock>(move blocks);
+                                                            FxBuildScratchOutcome::Failed
+                                                        },
+                                                        |dynamic_buffer|::CreateOutcome::<u32>::Ok { buffer as inv_roots_pool } ->
+                                                            match |dynamic_buffer|::allocate::<FxPathSeg>(0u64) {
+                                                                |dynamic_buffer|::CreateOutcome::<FxPathSeg>::Failed -> {
+                                                                    |dynamic_buffer|::release::<u32>(move inv_roots_pool);
+                                                                    |dynamic_buffer|::release::<u32>(move image_slot_roots);
+                                                                    |dynamic_buffer|::release::<FxPathSeg>(move image_paths);
+                                                                    |dynamic_buffer|::release::<FxImageKeyRow>(move image_keys);
+                                                                    |dynamic_buffer|::release::<u32>(move succs);
+                                                                    |dynamic_buffer|::release::<|fx_ctrl|::FxDynOp>(move ops);
+                                                                    |dynamic_buffer|::release::<|fx_ctrl|::FxBlock>(move blocks);
+                                                                    FxBuildScratchOutcome::Failed
+                                                                },
+                                                                |dynamic_buffer|::CreateOutcome::<FxPathSeg>::Ok { buffer as seg_scratch } ->
+                                                                    FxBuildScratchOutcome::Ok {
+                                                                        scratch: FxBuildScratch {
+                                                                            blocks: move blocks,
+                                                                            ops: move ops,
+                                                                            succs: move succs,
+                                                                            image_keys: move image_keys,
+                                                                            image_paths: move image_paths,
+                                                                            image_slot_roots: move image_slot_roots,
+                                                                            inv_roots_pool: move inv_roots_pool,
+                                                                            seg_scratch: move seg_scratch
+                                                                        }
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+machine fx_build_scratch_release(
+    scratch: FxBuildScratch
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let {
+        blocks,
+        ops,
+        succs,
+        image_keys,
+        image_paths,
+        image_slot_roots,
+        inv_roots_pool,
+        seg_scratch
+    } = move scratch;
+    |dynamic_buffer|::release::<FxPathSeg>(move seg_scratch);
+    |dynamic_buffer|::release::<u32>(move inv_roots_pool);
+    |dynamic_buffer|::release::<u32>(move image_slot_roots);
+    |dynamic_buffer|::release::<FxPathSeg>(move image_paths);
+    |dynamic_buffer|::release::<FxImageKeyRow>(move image_keys);
+    |dynamic_buffer|::release::<u32>(move succs);
+    |dynamic_buffer|::release::<|fx_ctrl|::FxDynOp>(move ops);
+    |dynamic_buffer|::release::<|fx_ctrl|::FxBlock>(move blocks);
+}
+
+machine type_is_ieee_float(
+    pool: @|lowered_types|::TypePool,
+    type_id: u32
+) -> bool8
+    reaches none
+{
+    let kind: u8 = |lowered_types|::type_kind(pool, type_id);
+    type_id == |lowered_types|::TYPE_F32 || type_id == |lowered_types|::TYPE_F64 || kind == |lowered_types|::TY_KIND_FLOAT || kind == |lowered_types|::TY_KIND_UNTYPED_FLOAT
+}
+
+machine inst_is_packed_float(
+    pool: @|lowered_types|::TypePool,
+    inst: |lp_ir|::LoweredInst
+) -> bool8
+    reaches none
+{
+    let outcome: bool8 = match inst.op != |lp_ir|::OP_PACKED_OPERATION {
+        true -> false,
+        false -> {
+            let wire_tag: u8 = |lp_ir|::packed_op_wire_tag(inst.arg_a);
+            let tag_float: bool8 = wire_tag == WIRE_OP_PACKED_FLOAT_BINARY || wire_tag == WIRE_OP_PACKED_FLOAT_TERNARY || wire_tag == WIRE_OP_PACKED_FLOAT_UNARY;
+            let elem_float: bool8 = |lowered_types|::type_kind(pool, inst.type_id) == |lowered_types|::TY_KIND_ARRAY && type_is_ieee_float(
+                pool,
+                |lowered_types|::type_data_a(pool, inst.type_id)
+            );
+            tag_float || elem_float
+        }
+    };
+    outcome
+}
+
+// Verifies no other `OP_STORE_LOCAL` inside `lowered_machine` writes `target_local`
+// besides `defining_store`, mirroring `fx_control.rs::descriptor_place_is_immutable`.
+machine local_has_other_store(
+    blocks: @[|lp_ir|::LoweredBlock],
+    insts: @[|lp_ir|::LoweredInst],
+    b_start: u64,
+    b_count: u64,
+    target_local: u32,
+    defining_store: u32
+) -> bool8
+    requires b_start <=
+    blocks.length && b_count <=
+    blocks.length - b_start
+    reaches none
+{
+    scan_blocks(blocks, insts, b_start, b_count, target_local, defining_store, 0u64)
+
+    machine scan_insts(
+        insts: @[|lp_ir|::LoweredInst],
+        i_start: u64,
+        i_count: u64,
+        target_local: u32,
+        defining_store: u32,
+        pos: u64
+    ) -> bool8
+        requires pos <= i_count
+        reaches none
+        terminates by i_count - pos
+    {
+        let found: bool8 = match pos == i_count {
+            true -> false,
+            false -> {
+                let gidx: u64 = i_start +| pos;
+                let hits: bool8 = match gidx < insts.length {
+                    false -> true,
+                    true -> {
+                        let inst_id: u32 = |prep|::u64_to_u32_clamped(gidx +| 1u64);
+                        inst_id != defining_store && insts[gidx].op == |lp_ir|::OP_STORE_LOCAL && insts[gidx].arg_a == target_local
+                    }
+                };
+                match hits {
+                    true -> true,
+                    false -> scan_insts(insts, i_start, i_count, target_local, defining_store, pos + 1u64)
+                }
+            }
+        };
+        found
+    }
+
+    machine scan_blocks(
+        blocks: @[|lp_ir|::LoweredBlock],
+        insts: @[|lp_ir|::LoweredInst],
+        b_start: u64,
+        b_count: u64,
+        target_local: u32,
+        defining_store: u32,
+        slot: u64
+    ) -> bool8
+        requires b_start <=
+        blocks.length && b_count <=
+        blocks.length - b_start && slot <= b_count
+        reaches none
+        terminates by b_count - slot
+    {
+        let found: bool8 = match slot == b_count {
+            true -> false,
+            false -> {
+                let blk: |lp_ir|::LoweredBlock = blocks[b_start + slot];
+                match scan_insts(insts, blk.inst_start as u64, blk.inst_count as u64, target_local, defining_store, 0u64) {
+                    true -> true,
+                    false -> scan_blocks(blocks, insts, b_start, b_count, target_local, defining_store, slot + 1u64)
+                }
+            }
+        };
+        found
+    }
+}
+
+// Resolves an SSA operand to its underlying root local and static projection path
+// (up to 16 immutable borrow/deref/field/fixed-index/single-store-ref hops),
+// mirroring `fx_control.rs::resolve_storage_location` & `is_exclusive_root`.
+machine resolve_fx_ssa_location(
+    program: @|lp_ir|::LoweredProgram,
+    blocks: @[|lp_ir|::LoweredBlock],
+    insts: @[|lp_ir|::LoweredInst],
+    locals: @[|lp_ir|::LoweredLocal],
+    b_start: u64,
+    b_count: u64,
+    ssa_id: u32,
+    seg_out: @mutable |dynamic_buffer|::DynamicBuffer<FxPathSeg>
+) -> FxResolvedLoc
+    requires b_start <=
+    blocks.length && b_count <=
+    blocks.length - b_start
+    reaches |virtual_memory|::OsPageMemory
+{
+    |dynamic_buffer|::clear::<FxPathSeg>(seg_out);
+    walk(program, blocks, insts, locals, b_start, b_count, ssa_id, true, 16u64, seg_out)
+
+    machine walk(
+        program: @|lp_ir|::LoweredProgram,
+        blocks: @[|lp_ir|::LoweredBlock],
+        insts: @[|lp_ir|::LoweredInst],
+        locals: @[|lp_ir|::LoweredLocal],
+        b_start: u64,
+        b_count: u64,
+        cur_ssa: u32,
+        static_ok: bool8,
+        remaining: u64,
+        seg_out: @mutable |dynamic_buffer|::DynamicBuffer<FxPathSeg>
+    ) -> FxResolvedLoc
+        requires b_start <=
+        blocks.length && b_count <=
+        blocks.length - b_start
+        reaches |virtual_memory|::OsPageMemory
+        terminates by remaining
+    {
+        let fail_unknown: FxResolvedLoc = FxResolvedLoc { ok: true, root_local: 0u32, is_exclusive_static: false };
+        let outcome: FxResolvedLoc = match remaining == 0u64 || cur_ssa == 0u32 || ((cur_ssa - 1u32) as u64) >= insts.length {
+            true -> fail_unknown,
+            false -> {
+                let inst: |lp_ir|::LoweredInst = insts[(cur_ssa - 1u32) as u64];
+                match {
+                    inst.op == |lp_ir|::OP_BORROW -> walk(program, blocks, insts, locals, b_start, b_count, inst.arg_a, static_ok, remaining - 1u64, seg_out),
+                    inst.op == |lp_ir|::OP_DEREF -> {
+                        let skip_ref: bool8 = inst.arg_a > 0u32 && ((inst.arg_a - 1u32) as u64) < insts.length && insts[(inst.arg_a - 1u32) as u64].op == |lp_ir|::OP_BORROW;
+                        match skip_ref {
+                            true -> walk(program, blocks, insts, locals, b_start, b_count, inst.arg_a, static_ok, remaining - 1u64, seg_out),
+                            false ->
+                                match !|dynamic_buffer|::push_in_place::<FxPathSeg>(seg_out, FxPathSeg { kind: FX_PATH_SEG_REFERENT, value: 0u64 }) {
+                                    true -> FxResolvedLoc { ok: false, root_local: 0u32, is_exclusive_static: false },
+                                    false -> walk(program, blocks, insts, locals, b_start, b_count, inst.arg_a, static_ok, remaining - 1u64, seg_out)
+                                }
+                        }
+                    },
+                    inst.op == |lp_ir|::OP_FIELD_READ ->
+                        match !|dynamic_buffer|::push_in_place::<FxPathSeg>(seg_out, FxPathSeg { kind: FX_PATH_SEG_FIELD, value: inst.arg_b as u64 }) {
+                            true -> FxResolvedLoc { ok: false, root_local: 0u32, is_exclusive_static: false },
+                            false -> walk(program, blocks, insts, locals, b_start, b_count, inst.arg_a, static_ok, remaining - 1u64, seg_out)
+                        },
+                    inst.op == |lp_ir|::OP_INDEX_READ -> {
+                        let has_const_idx: bool8 = inst.arg_b > 0u32 && ((inst.arg_b - 1u32) as u64) < insts.length && insts[(inst.arg_b - 1u32) as u64].op == |lp_ir|::OP_CONST_UINT;
+                        match has_const_idx {
+                            true -> {
+                                let idx_val: u64 = insts[(inst.arg_b - 1u32) as u64].imm_u64;
+                                match !|dynamic_buffer|::push_in_place::<FxPathSeg>(seg_out, FxPathSeg { kind: FX_PATH_SEG_FIXED_INDEX, value: idx_val }) {
+                                    true -> FxResolvedLoc { ok: false, root_local: 0u32, is_exclusive_static: false },
+                                    false -> walk(program, blocks, insts, locals, b_start, b_count, inst.arg_a, static_ok, remaining - 1u64, seg_out)
+                                }
+                            },
+                            false -> walk(program, blocks, insts, locals, b_start, b_count, inst.arg_a, false, remaining - 1u64, seg_out)
+                        }
+                    },
+                    inst.op == |lp_ir|::OP_PARAM || inst.op == |lp_ir|::OP_LOAD_LOCAL -> {
+                        let local_id: u32 = inst.arg_a;
+                        match local_id == 0u32 || ((local_id - 1u32) as u64) >= locals.length {
+                            true -> fail_unknown,
+                            false -> {
+                                let loc: |lp_ir|::LoweredLocal = locals[(local_id - 1u32) as u64];
+                                let tkind: u8 = |lowered_types|::type_kind(@program.types.pool, loc.type_id);
+                                let is_ref_local: bool8 = !loc.is_param && tkind == |lowered_types|::TY_KIND_REFERENCE;
+                                match is_ref_local {
+                                    true -> {
+                                        let def_st: u32 = loc.defining_store;
+                                        let single_store: bool8 = def_st > 0u32 && def_st != 4294967295u32 && ((def_st - 1u32) as u64) < insts.length
+                                            && insts[(def_st - 1u32) as u64].op == |lp_ir|::OP_STORE_LOCAL && insts[(def_st - 1u32) as u64].arg_a == local_id
+                                            && !local_has_other_store(blocks, insts, b_start, b_count, local_id, def_st);
+                                        match single_store {
+                                            true ->
+                                                walk(
+                                                    program,
+                                                    blocks,
+                                                    insts,
+                                                    locals,
+                                                    b_start,
+                                                    b_count,
+                                                    insts[(def_st - 1u32) as u64].arg_b,
+                                                    static_ok,
+                                                    remaining - 1u64,
+                                                    seg_out
+                                                ),
+                                            false -> FxResolvedLoc { ok: true, root_local: local_id, is_exclusive_static: false }
+                                        }
+                                    },
+                                    false -> {
+                                        let is_excl: bool8 = match loc.is_param {
+                                            true ->
+                                                tkind != |lowered_types|::TY_KIND_REFERENCE || |lowered_types|::type_data_b(@program.types.pool, loc.type_id) == |lowered_types|::REF_ACCESS_MUTABLE,
+                                            false -> tkind != |lowered_types|::TY_KIND_REFERENCE
+                                        };
+                                        FxResolvedLoc {
+                                            ok: true,
+                                            root_local: local_id,
+                                            is_exclusive_static: static_ok && is_excl
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    _ -> fail_unknown
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine fx_paths_equal(
+    pool: @[FxPathSeg],
+    start: u64,
+    len: u64,
+    needle: @[FxPathSeg],
+    cursor: u64
+) -> bool8
+    requires start <= pool.length && len <= pool.length - start && len == needle.length && cursor <= len
+    reaches none
+    terminates by len - cursor
+{
+    let equal: bool8 = match cursor == len {
+        true -> true,
+        false ->
+            match pool[start + cursor].kind == needle[cursor].kind && pool[start + cursor].value == needle[cursor].value {
+                false -> false,
+                true -> fx_paths_equal(pool, start, len, needle, cursor + 1u64)
+            }
+    };
+    equal
+}
+
+data FxInternSlotOutcome [copy] {
+    ok: bool8;
+    slot: u32;
+}
+
+machine intern_fx_image_key(
+    root_local: u32,
+    path_segs: @[FxPathSeg],
+    keys_buf: @mutable |dynamic_buffer|::DynamicBuffer<FxImageKeyRow>,
+    paths_buf: @mutable |dynamic_buffer|::DynamicBuffer<FxPathSeg>,
+    slot_roots_buf: @mutable |dynamic_buffer|::DynamicBuffer<u32>
+) -> FxInternSlotOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let existing: u64 = find_key(
+        |dynamic_buffer|::as_slice::<FxImageKeyRow>(@$keys_buf),
+        |dynamic_buffer|::as_slice::<FxPathSeg>(@$paths_buf),
+        root_local,
+        path_segs,
+        0u64
+    );
+    let outcome: FxInternSlotOutcome = match existing < keys_buf.length {
+        true -> FxInternSlotOutcome { ok: true, slot: |prep|::u64_to_u32_clamped(existing) },
+        false -> {
+            let p_start: u64 = paths_buf.length;
+            let p_len: u64 = path_segs.length;
+            let next_slot: u64 = keys_buf.length;
+            match next_slot >= 4294967294u64 || p_start > 4294967294u64 || p_len > 4294967294u64 {
+                true -> FxInternSlotOutcome { ok: false, slot: 0u32 },
+                false -> {
+                    let copied: bool8 = append_segs(path_segs, paths_buf, 0u64);
+                    let pushed: bool8 = copied && |dynamic_buffer|::push_in_place::<FxImageKeyRow>(
+                        keys_buf,
+                        FxImageKeyRow {
+                            root_local: root_local,
+                            path_start: p_start as u32,
+                            path_len: p_len as u32
+                        }
+                    ) && |dynamic_buffer|::push_in_place::<u32>(slot_roots_buf, root_local);
+                    match !pushed {
+                        true -> FxInternSlotOutcome { ok: false, slot: 0u32 },
+                        false -> FxInternSlotOutcome { ok: true, slot: next_slot as u32 }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine find_key(
+        keys: @[FxImageKeyRow],
+        paths: @[FxPathSeg],
+        root_local: u32,
+        needle: @[FxPathSeg],
+        cursor: u64
+    ) -> u64
+        requires cursor <= keys.length
+        reaches none
+        terminates by keys.length - cursor
+    {
+        let found: u64 = match cursor == keys.length {
+            true -> keys.length,
+            false -> {
+                let row: FxImageKeyRow = keys[cursor];
+                let r_start: u64 = row.path_start as u64;
+                let r_len: u64 = row.path_len as u64;
+                let matches_row: bool8 = row.root_local == root_local && r_len == needle.length && r_start <= paths.length && r_len <= paths.length - r_start
+                    && fx_paths_equal(paths, r_start, r_len, needle, 0u64);
+                match matches_row {
+                    true -> cursor,
+                    false -> find_key(keys, paths, root_local, needle, cursor + 1u64)
+                }
+            }
+        };
+        found
+    }
+
+    machine append_segs(
+        src: @[FxPathSeg],
+        dst: @mutable |dynamic_buffer|::DynamicBuffer<FxPathSeg>,
+        cursor: u64
+    ) -> bool8
+        requires cursor <= src.length
+        reaches |virtual_memory|::OsPageMemory
+        terminates by src.length - cursor
+    {
+        let ok: bool8 = match cursor == src.length {
+            true -> true,
+            false ->
+                match |dynamic_buffer|::push_in_place::<FxPathSeg>(dst, src[cursor]) {
+                    false -> false,
+                    true -> append_segs(src, dst, cursor + 1u64)
+                }
+        };
+        ok
+    }
+}
+
+// Appends every tracked root in `image_slot_roots` into `inv_roots_pool`
+// (fail-closed conservative invalidation when a mutating instruction's target
+// root cannot be statically narrowed).
+machine push_all_tracked_roots(
+    image_slot_roots: @[u32],
+    inv_roots_pool: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+    cursor: u64
+) -> bool8
+    requires cursor <= image_slot_roots.length
+    reaches |virtual_memory|::OsPageMemory
+    terminates by image_slot_roots.length - cursor
+{
+    let ok: bool8 = match cursor == image_slot_roots.length {
+        true -> true,
+        false ->
+            match |dynamic_buffer|::push_in_place::<u32>(inv_roots_pool, image_slot_roots[cursor]) {
+                false -> false,
+                true -> push_all_tracked_roots(image_slot_roots, inv_roots_pool, cursor + 1u64)
+            }
+    };
+    ok
+}
+
+// Pass 1 over machine instructions: pre-interns every `fxsave64`/`fxrstor64`
+// exclusive static location so `image_slot_roots` is complete before building
+// `inv_roots_pool` invalidation spans in Pass 2.
+machine pre_intern_fx_images(
+    program: @|lp_ir|::LoweredProgram,
+    blocks: @[|lp_ir|::LoweredBlock],
+    insts: @[|lp_ir|::LoweredInst],
+    args: @[u32],
+    locals: @[|lp_ir|::LoweredLocal],
+    b_start: u64,
+    b_count: u64,
+    scratch: @mutable FxBuildScratch
+) -> EffectsGateOutcome
+    requires b_start <=
+    blocks.length && b_count <=
+    blocks.length - b_start
+    reaches |virtual_memory|::OsPageMemory
+{
+    walk_blocks(program, blocks, insts, args, locals, b_start, b_count, 0u64, scratch)
+
+    machine walk_insts(
+        program: @|lp_ir|::LoweredProgram,
+        blocks: @[|lp_ir|::LoweredBlock],
+        insts: @[|lp_ir|::LoweredInst],
+        args: @[u32],
+        locals: @[|lp_ir|::LoweredLocal],
+        b_start: u64,
+        b_count: u64,
+        block_id: u32,
+        i_start: u64,
+        i_count: u64,
+        pos: u64,
+        scratch: @mutable FxBuildScratch
+    ) -> EffectsGateOutcome
+        requires b_start <=
+        blocks.length && b_count <=
+        blocks.length - b_start && pos <= i_count
+        reaches |virtual_memory|::OsPageMemory
+        terminates by i_count - pos
+    {
+        let outcome: EffectsGateOutcome = match pos == i_count {
+            true -> gate_ok(),
+            false -> {
+                let gidx: u64 = i_start +| pos;
+                match gidx >= insts.length {
+                    true -> gate_fail(block_id, |prep|::u64_to_u32_clamped(gidx +| 1u64), |fx_ctrl|::FX_ERR_ANALYSIS_INCOMPLETE as u32),
+                    false -> {
+                        let inst: |lp_ir|::LoweredInst = insts[gidx];
+                        let inst_id: u32 = |prep|::u64_to_u32_clamped(gidx +| 1u64);
+                        let is_fx: bool8 = inst.op == |lp_ir|::OP_DESCRIPTOR_OP && |lp_ir|::descriptor_op_wire_tag(inst.arg_a) == |fx_ctrl|::FX_WIRE_OP_FX_STATE;
+                        let step_out: EffectsGateOutcome = match !is_fx {
+                            true -> gate_ok(),
+                            false -> {
+                                let sub_tag: u8 = |lp_ir|::descriptor_op_sub_tag(inst.arg_a);
+                                let valid_sub: bool8 = sub_tag == |fx_ctrl|::FX_SUB_SAVE || sub_tag == |fx_ctrl|::FX_SUB_RESTORE;
+                                let a_start: u64 = inst.arg_b as u64;
+                                match !valid_sub || inst.imm_u64 == 0u64 || a_start >= args.length {
+                                    true -> gate_fail(block_id, inst_id, |fx_ctrl|::FX_ERR_ANALYSIS_INCOMPLETE as u32),
+                                    false -> {
+                                        let buf_ssa: u32 = args[a_start];
+                                        let loc: FxResolvedLoc = resolve_fx_ssa_location(
+                                            program,
+                                            blocks,
+                                            insts,
+                                            locals,
+                                            b_start,
+                                            b_count,
+                                            buf_ssa,
+                                            @mutable scratch.seg_scratch
+                                        );
+                                        match !loc.ok {
+                                            true -> gate_fail(block_id, inst_id, |fx_ctrl|::FX_ERR_ANALYSIS_INCOMPLETE as u32),
+                                            false ->
+                                                match loc.is_exclusive_static && loc.root_local != 0u32 {
+                                                    false -> gate_ok(),
+                                                    true -> {
+                                                        let interned: FxInternSlotOutcome = intern_fx_image_key(
+                                                            loc.root_local,
+                                                            |dynamic_buffer|::as_slice::<FxPathSeg>(@scratch.seg_scratch),
+                                                            @mutable scratch.image_keys,
+                                                            @mutable scratch.image_paths,
+                                                            @mutable scratch.image_slot_roots
+                                                        );
+                                                        match interned.ok {
+                                                            true -> gate_ok(),
+                                                            false -> gate_fail(block_id, inst_id, |fx_ctrl|::FX_ERR_ANALYSIS_INCOMPLETE as u32)
+                                                        }
+                                                    }
+                                                }
+                                        }
+                                    }
+                                }
+                            }
+                        };
+                        match !step_out.ok {
+                            true -> step_out,
+                            false -> walk_insts(program, blocks, insts, args, locals, b_start, b_count, block_id, i_start, i_count, pos + 1u64, scratch)
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine walk_blocks(
+        program: @|lp_ir|::LoweredProgram,
+        blocks: @[|lp_ir|::LoweredBlock],
+        insts: @[|lp_ir|::LoweredInst],
+        args: @[u32],
+        locals: @[|lp_ir|::LoweredLocal],
+        b_start: u64,
+        b_count: u64,
+        slot: u64,
+        scratch: @mutable FxBuildScratch
+    ) -> EffectsGateOutcome
+        requires b_start <=
+        blocks.length && b_count <=
+        blocks.length - b_start && slot <= b_count
+        reaches |virtual_memory|::OsPageMemory
+        terminates by b_count - slot
+    {
+        let outcome: EffectsGateOutcome = match slot == b_count {
+            true -> gate_ok(),
+            false -> {
+                let blk: |lp_ir|::LoweredBlock = blocks[b_start + slot];
+                let block_id: u32 = |prep|::u64_to_u32_clamped(b_start +| slot +| 1u64);
+                let res: EffectsGateOutcome = walk_insts(
+                    program,
+                    blocks,
+                    insts,
+                    args,
+                    locals,
+                    b_start,
+                    b_count,
+                    block_id,
+                    blk.inst_start as u64,
+                    blk.inst_count as u64,
+                    0u64,
+                    scratch
+                );
+                match !res.ok {
+                    true -> res,
+                    false -> walk_blocks(program, blocks, insts, args, locals, b_start, b_count, slot + 1u64, scratch)
+                }
+            }
+        };
+        outcome
+    }
+}
+
+// Appends roots potentially mutated by a call/descriptor/register instruction's argument span.
+machine collect_arg_mutated_roots(
+    program: @|lp_ir|::LoweredProgram,
+    blocks: @[|lp_ir|::LoweredBlock],
+    insts: @[|lp_ir|::LoweredInst],
+    args: @[u32],
+    locals: @[|lp_ir|::LoweredLocal],
+    b_start: u64,
+    b_count: u64,
+    arg_start: u64,
+    arg_count: u64,
+    only_mutable_refs: bool8,
+    cursor: u64,
+    scratch: @mutable FxBuildScratch
+) -> bool8
+    requires b_start <=
+    blocks.length && b_count <=
+    blocks.length - b_start && cursor <= arg_count
+    reaches |virtual_memory|::OsPageMemory
+    terminates by arg_count - cursor
+{
+    let ok: bool8 = match cursor == arg_count {
+        true -> true,
+        false -> {
+            let a_idx: u64 = arg_start +| cursor;
+            match a_idx >= args.length {
+                true -> push_all_tracked_roots(|dynamic_buffer|::as_slice::<u32>(@scratch.image_slot_roots), @mutable scratch.inv_roots_pool, 0u64),
+                false -> {
+                    let arg_ssa: u32 = args[a_idx];
+                    let maybe_mut: bool8 = match !only_mutable_refs {
+                        true -> true,
+                        false ->
+                            match arg_ssa == 0u32 || ((arg_ssa - 1u32) as u64) >= insts.length {
+                                true -> true,
+                                false -> {
+                                    let ty: u32 = insts[(arg_ssa - 1u32) as u64].type_id;
+                                    let tk: u8 = |lowered_types|::type_kind(@program.types.pool, ty);
+                                    !(tk == |lowered_types|::TY_KIND_INT || tk == |lowered_types|::TY_KIND_BOOL || tk == |lowered_types|::TY_KIND_UNIT
+                                        || tk == |lowered_types|::TY_KIND_FLOAT || tk == |lowered_types|::TY_KIND_STR || (tk == |lowered_types|::TY_KIND_REFERENCE
+                                        && |lowered_types|::type_data_b(@program.types.pool, ty) == |lowered_types|::REF_ACCESS_SHARED))
+                                }
+                            }
+                    };
+                    let step_ok: bool8 = match !maybe_mut {
+                        true -> true,
+                        false -> {
+                            let loc: FxResolvedLoc = resolve_fx_ssa_location(
+                                program,
+                                blocks,
+                                insts,
+                                locals,
+                                b_start,
+                                b_count,
+                                arg_ssa,
+                                @mutable scratch.seg_scratch
+                            );
+                            match !loc.ok {
+                                true -> false,
+                                false ->
+                                    match loc.root_local != 0u32 {
+                                        true -> |dynamic_buffer|::push_in_place::<u32>(@mutable scratch.inv_roots_pool, loc.root_local),
+                                        false ->
+                                            push_all_tracked_roots(
+                                                |dynamic_buffer|::as_slice::<u32>(@scratch.image_slot_roots),
+                                                @mutable scratch.inv_roots_pool,
+                                                0u64
+                                            )
+                                    }
+                            }
+                        }
+                    };
+                    match !step_ok {
+                        true -> false,
+                        false ->
+                            collect_arg_mutated_roots(
+                                program,
+                                blocks,
+                                insts,
+                                args,
+                                locals,
+                                b_start,
+                                b_count,
+                                arg_start,
+                                arg_count,
+                                only_mutable_refs,
+                                cursor + 1u64,
+                                scratch
+                            )
+                    }
+                }
+            }
+        }
+    };
+    ok
+}
+
+machine append_fx_inst_op(
+    program: @|lp_ir|::LoweredProgram,
+    blocks: @[|lp_ir|::LoweredBlock],
+    insts: @[|lp_ir|::LoweredInst],
+    args: @[u32],
+    locals: @[|lp_ir|::LoweredLocal],
+    b_start: u64,
+    b_count: u64,
+    block_id: u32,
+    inst: |lp_ir|::LoweredInst,
+    inst_id: u32,
+    scratch: @mutable FxBuildScratch
+) -> EffectsGateOutcome
+    requires b_start <=
+    blocks.length && b_count <=
+    blocks.length - b_start
+    reaches |virtual_memory|::OsPageMemory
+{
+    let is_fx: bool8 = inst.op == |lp_ir|::OP_DESCRIPTOR_OP && |lp_ir|::descriptor_op_wire_tag(inst.arg_a) == |fx_ctrl|::FX_WIRE_OP_FX_STATE;
+    let outcome: EffectsGateOutcome = match is_fx {
+        true -> {
+            let sub_tag: u8 = |lp_ir|::descriptor_op_sub_tag(inst.arg_a);
+            let op_kind: u8 = |fx_ctrl|::classify_fx_operation(inst.op, |fx_ctrl|::FX_WIRE_OP_FX_STATE, sub_tag, 0u16, false, false, false);
+            let a_start: u64 = inst.arg_b as u64;
+            match (op_kind != |fx_ctrl|::FX_OP_FXSAVE && op_kind != |fx_ctrl|::FX_OP_FXRSTOR) || inst.imm_u64 == 0u64 || a_start >= args.length {
+                true -> gate_fail(block_id, inst_id, |fx_ctrl|::FX_ERR_ANALYSIS_INCOMPLETE as u32),
+                false -> {
+                    let buf_ssa: u32 = args[a_start];
+                    let loc: FxResolvedLoc = resolve_fx_ssa_location(program, blocks, insts, locals, b_start, b_count, buf_ssa, @mutable scratch.seg_scratch);
+                    match !loc.ok {
+                        true -> gate_fail(block_id, inst_id, |fx_ctrl|::FX_ERR_ANALYSIS_INCOMPLETE as u32),
+                        false -> {
+                            let slot_res: FxInternSlotOutcome = match loc.is_exclusive_static && loc.root_local != 0u32 {
+                                true ->
+                                    intern_fx_image_key(
+                                        loc.root_local,
+                                        |dynamic_buffer|::as_slice::<FxPathSeg>(@scratch.seg_scratch),
+                                        @mutable scratch.image_keys,
+                                        @mutable scratch.image_paths,
+                                        @mutable scratch.image_slot_roots
+                                    ),
+                                false -> FxInternSlotOutcome { ok: true, slot: 0u32 }
+                            };
+                            match !slot_res.ok {
+                                true -> gate_fail(block_id, inst_id, |fx_ctrl|::FX_ERR_ANALYSIS_INCOMPLETE as u32),
+                                false -> {
+                                    let row: |fx_ctrl|::FxDynOp = |fx_ctrl|::FxDynOp {
+                                        kind: op_kind,
+                                        op_id: inst_id,
+                                        image_slot: slot_res.slot,
+                                        root_place_id: loc.root_local,
+                                        resolved_root_place_id: loc.root_local,
+                                        is_exclusive_static: loc.is_exclusive_static && loc.root_local != 0u32,
+                                        invalidated_root_start: 0u32,
+                                        invalidated_root_len: 0u32
+                                    };
+                                    match |dynamic_buffer|::push_in_place::<|fx_ctrl|::FxDynOp>(@mutable scratch.ops, row) {
+                                        true -> gate_ok(),
+                                        false -> gate_fail(block_id, inst_id, |fx_ctrl|::FX_ERR_ANALYSIS_INCOMPLETE as u32)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        false -> {
+            let reg_tag: u16 = match inst.op == |lp_ir|::OP_REGISTER_ACCESS && inst.arg_a <= 65535u32 {
+                true -> inst.arg_a as u16,
+                false -> 0u16
+            };
+            let is_call: bool8 = inst.op == |lp_ir|::OP_CALL || inst.op == |lp_ir|::OP_BOUNDARY_CALL || inst.op == |lp_ir|::OP_INDIRECT_CALL;
+            let is_float: bool8 = inst.op == |lp_ir|::OP_CONST_FLOAT || inst.op == |lp_ir|::OP_FLOAT_OPERATION || type_is_ieee_float(
+                @program.types.pool,
+                inst.type_id
+            ) || inst_is_packed_float(@program.types.pool, inst);
+            let is_write: bool8 = inst.op == |lp_ir|::OP_STORE_LOCAL || inst.op == |lp_ir|::OP_FIELD_WRITE || inst.op == |lp_ir|::OP_INDEX_WRITE
+                || inst.op == |lp_ir|::OP_BYTE_WORD_WRITE || (inst.op == |lp_ir|::OP_ATOMIC_OP && inst.arg_a != |lp_ir|::ATOMIC_OP_LOAD) || inst.op == |lp_ir|::OP_DESCRIPTOR_OP
+                || (inst.op == |lp_ir|::OP_REGISTER_ACCESS && reg_tag != |fx_ctrl|::FX_REG_TAG_PROCESSOR_HALT && inst.imm_u64 > 0u64) || inst.op == |lp_ir|::OP_BORROW_AT
+                || inst.op == |lp_ir|::OP_UPGRADE_MUTABILITY;
+            let fx_kind: u8 = match {
+                inst.op == |lp_ir|::OP_REGISTER_ACCESS && reg_tag == |fx_ctrl|::FX_REG_TAG_PROCESSOR_HALT -> |fx_ctrl|::FX_OP_HALT,
+                is_call || is_float -> |fx_ctrl|::FX_OP_FLOAT_OR_CALL,
+                is_write -> |fx_ctrl|::FX_OP_WRITE_STORAGE,
+                _ -> |fx_ctrl|::FX_OP_OTHER
+            };
+            let inv_start: u64 = scratch.inv_roots_pool.length;
+            let inv_ok: bool8 = match is_call || is_write {
+                false -> true,
+                true ->
+                    match {
+                        is_call ->
+                            collect_arg_mutated_roots(
+                                program,
+                                blocks,
+                                insts,
+                                args,
+                                locals,
+                                b_start,
+                                b_count,
+                                inst.arg_b as u64,
+                                inst.imm_u64,
+                                true,
+                                0u64,
+                                scratch
+                            ),
+                        inst.op == |lp_ir|::OP_STORE_LOCAL -> {
+                            let loc_id: u32 = inst.arg_a;
+                            let is_deref_store: bool8 = loc_id > 0u32 && ((loc_id - 1u32) as u64) < locals.length && |lowered_types|::type_kind(
+                                @program.types.pool,
+                                locals[(loc_id - 1u32) as u64].type_id
+                            ) == |lowered_types|::TY_KIND_REFERENCE && inst.type_id != locals[(loc_id - 1u32) as u64].type_id;
+                            let direct_ok: bool8 = match loc_id != 0u32 {
+                                true -> |dynamic_buffer|::push_in_place::<u32>(@mutable scratch.inv_roots_pool, loc_id),
+                                false -> true
+                            };
+                            match !direct_ok || !is_deref_store {
+                                true -> direct_ok,
+                                false ->
+                                    push_all_tracked_roots(|dynamic_buffer|::as_slice::<u32>(@scratch.image_slot_roots), @mutable scratch.inv_roots_pool, 0u64)
+                            }
+                        },
+                        inst.op == |lp_ir|::OP_FIELD_WRITE || inst.op == |lp_ir|::OP_INDEX_WRITE || inst.op == |lp_ir|::OP_BYTE_WORD_WRITE -> {
+                            let loc: FxResolvedLoc = resolve_fx_ssa_location(
+                                program,
+                                blocks,
+                                insts,
+                                locals,
+                                b_start,
+                                b_count,
+                                inst.arg_a,
+                                @mutable scratch.seg_scratch
+                            );
+                            match !loc.ok {
+                                true -> false,
+                                false ->
+                                    match loc.root_local != 0u32 {
+                                        true -> |dynamic_buffer|::push_in_place::<u32>(@mutable scratch.inv_roots_pool, loc.root_local),
+                                        false ->
+                                            push_all_tracked_roots(
+                                                |dynamic_buffer|::as_slice::<u32>(@scratch.image_slot_roots),
+                                                @mutable scratch.inv_roots_pool,
+                                                0u64
+                                            )
+                                    }
+                            }
+                        },
+                        (inst.op == |lp_ir|::OP_ATOMIC_OP && inst.arg_a != |lp_ir|::ATOMIC_OP_LOAD) || inst.op == |lp_ir|::OP_DESCRIPTOR_OP ->
+                            collect_arg_mutated_roots(
+                                program,
+                                blocks,
+                                insts,
+                                args,
+                                locals,
+                                b_start,
+                                b_count,
+                                inst.arg_b as u64,
+                                match inst.imm_u64 > 0u64 {
+                                    true -> 1u64,
+                                    false -> 0u64
+                                },
+                                false,
+                                0u64,
+                                scratch
+                            ),
+                        inst.op == |lp_ir|::OP_REGISTER_ACCESS && reg_tag != |fx_ctrl|::FX_REG_TAG_PROCESSOR_HALT && inst.imm_u64 > 0u64 ->
+                            collect_arg_mutated_roots(
+                                program,
+                                blocks,
+                                insts,
+                                args,
+                                locals,
+                                b_start,
+                                b_count,
+                                inst.arg_b as u64,
+                                inst.imm_u64,
+                                true,
+                                0u64,
+                                scratch
+                            ),
+                        inst.op == |lp_ir|::OP_BORROW_AT || inst.op == |lp_ir|::OP_UPGRADE_MUTABILITY ->
+                            push_all_tracked_roots(|dynamic_buffer|::as_slice::<u32>(@scratch.image_slot_roots), @mutable scratch.inv_roots_pool, 0u64),
+                        _ -> false
+                    }
+            };
+            let inv_len: u64 = scratch.inv_roots_pool.length -| inv_start;
+            match !inv_ok || inv_start > 4294967294u64 || inv_len > 4294967294u64 {
+                true -> gate_fail(block_id, inst_id, |fx_ctrl|::FX_ERR_ANALYSIS_INCOMPLETE as u32),
+                false -> {
+                    let row: |fx_ctrl|::FxDynOp = |fx_ctrl|::FxDynOp {
+                        kind: fx_kind,
+                        op_id: inst_id,
+                        image_slot: 0u32,
+                        root_place_id: 0u32,
+                        resolved_root_place_id: 0u32,
+                        is_exclusive_static: false,
+                        invalidated_root_start: inv_start as u32,
+                        invalidated_root_len: inv_len as u32
+                    };
+                    match |dynamic_buffer|::push_in_place::<|fx_ctrl|::FxDynOp>(@mutable scratch.ops, row) {
+                        true -> gate_ok(),
+                        false -> gate_fail(block_id, inst_id, |fx_ctrl|::FX_ERR_ANALYSIS_INCOMPLETE as u32)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine build_fx_blocks(
+    program: @|lp_ir|::LoweredProgram,
+    blocks: @[|lp_ir|::LoweredBlock],
+    insts: @[|lp_ir|::LoweredInst],
+    args: @[u32],
+    locals: @[|lp_ir|::LoweredLocal],
+    b_start: u64,
+    b_count: u64,
+    slot: u64,
+    scratch: @mutable FxBuildScratch
+) -> EffectsGateOutcome
+    requires b_start <=
+    blocks.length && b_count <=
+    blocks.length - b_start && slot <= b_count
+    reaches |virtual_memory|::OsPageMemory
+    terminates by b_count - slot
+{
+    let outcome: EffectsGateOutcome = match slot == b_count {
+        true -> gate_ok(),
+        false -> {
+            let blk: |lp_ir|::LoweredBlock = blocks[b_start + slot];
+            let block_id: u32 = |prep|::u64_to_u32_clamped(b_start +| slot +| 1u64);
+            let op_start: u64 = scratch.ops.length;
+            let inst_res: EffectsGateOutcome = walk_block_insts(
+                program,
+                blocks,
+                insts,
+                args,
+                locals,
+                b_start,
+                b_count,
+                block_id,
+                blk.inst_start as u64,
+                blk.inst_count as u64,
+                0u64,
+                scratch
+            );
+            match !inst_res.ok {
+                true -> inst_res,
+                false -> {
+                    let op_end: u64 = scratch.ops.length;
+                    let succ_start: u64 = scratch.succs.length;
+                    let succs_ok: bool8 = append_block_succs(blk, b_start, b_count, @mutable scratch.succs);
+                    let succ_end: u64 = scratch.succs.length;
+                    let term_kind: u8 = |fx_ctrl|::classify_fx_terminator(blk.terminator_kind, false);
+                    let pushed: bool8 = succs_ok && op_start <= 4294967294u64 && op_end <= 4294967294u64 && succ_start <= 4294967294u64 && succ_end <= 4294967294u64
+                        && |dynamic_buffer|::push_in_place::<|fx_ctrl|::FxBlock>(
+                        @mutable scratch.blocks,
+                        |fx_ctrl|::FxBlock {
+                            op_start: op_start as u32,
+                            op_end: op_end as u32,
+                            term_kind: term_kind,
+                            edge_id: block_id,
+                            succ_start: succ_start as u32,
+                            succ_end: succ_end as u32
+                        }
+                    );
+                    match !pushed {
+                        true -> gate_fail(block_id, 0u32, |fx_ctrl|::FX_ERR_ANALYSIS_INCOMPLETE as u32),
+                        false -> build_fx_blocks(program, blocks, insts, args, locals, b_start, b_count, slot + 1u64, scratch)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine walk_block_insts(
+        program: @|lp_ir|::LoweredProgram,
+        blocks: @[|lp_ir|::LoweredBlock],
+        insts: @[|lp_ir|::LoweredInst],
+        args: @[u32],
+        locals: @[|lp_ir|::LoweredLocal],
+        b_start: u64,
+        b_count: u64,
+        block_id: u32,
+        i_start: u64,
+        i_count: u64,
+        pos: u64,
+        scratch: @mutable FxBuildScratch
+    ) -> EffectsGateOutcome
+        requires b_start <=
+        blocks.length && b_count <=
+        blocks.length - b_start && pos <= i_count
+        reaches |virtual_memory|::OsPageMemory
+        terminates by i_count - pos
+    {
+        let outcome: EffectsGateOutcome = match pos == i_count {
+            true -> gate_ok(),
+            false -> {
+                let gidx: u64 = i_start +| pos;
+                match gidx >= insts.length {
+                    true -> gate_fail(block_id, |prep|::u64_to_u32_clamped(gidx +| 1u64), |fx_ctrl|::FX_ERR_ANALYSIS_INCOMPLETE as u32),
+                    false -> {
+                        let inst_id: u32 = |prep|::u64_to_u32_clamped(gidx +| 1u64);
+                        let res: EffectsGateOutcome = append_fx_inst_op(
+                            program,
+                            blocks,
+                            insts,
+                            args,
+                            locals,
+                            b_start,
+                            b_count,
+                            block_id,
+                            insts[gidx],
+                            inst_id,
+                            scratch
+                        );
+                        match !res.ok {
+                            true -> res,
+                            false -> walk_block_insts(program, blocks, insts, args, locals, b_start, b_count, block_id, i_start, i_count, pos + 1u64, scratch)
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+public machine verify_machine_fx_control(
+    program: @|lp_ir|::LoweredProgram,
+    lowered_machine: |lp_ir|::LoweredMachine,
+    fx_pool: @mutable |fx_ctrl|::FxDynStatePool
+) -> EffectsGateOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let blocks: @[|lp_ir|::LoweredBlock] = |dynamic_buffer|::as_slice::<|lp_ir|::LoweredBlock>(@program.blocks);
+    let insts: @[|lp_ir|::LoweredInst] = |dynamic_buffer|::as_slice::<|lp_ir|::LoweredInst>(@program.insts);
+    let args: @[u32] = |dynamic_buffer|::as_slice::<u32>(@program.args);
+    let locals: @[|lp_ir|::LoweredLocal] = |dynamic_buffer|::as_slice::<|lp_ir|::LoweredLocal>(@program.locals);
+    let b_start: u64 = lowered_machine.block_start as u64;
+    let b_count: u64 = lowered_machine.block_count as u64;
+    let entry_idx: u64 = map_block_to_local_slot(lowered_machine.entry_block, b_start, b_count);
+    let outcome: EffectsGateOutcome = match b_count == 0u64 || b_start > blocks.length || b_count > blocks.length - b_start || entry_idx >= b_count {
+        true -> gate_fail(0u32, 0u32, |fx_ctrl|::FX_ERR_ANALYSIS_INCOMPLETE as u32),
+        false ->
+            match fx_build_scratch_create() {
+                FxBuildScratchOutcome::Failed -> gate_fail(0u32, 0u32, |fx_ctrl|::FX_ERR_ANALYSIS_INCOMPLETE as u32),
+                FxBuildScratchOutcome::Ok { scratch as sc_init } -> {
+                    mutable scratch: FxBuildScratch = move sc_init;
+                    let pre_res: EffectsGateOutcome = pre_intern_fx_images(program, blocks, insts, args, locals, b_start, b_count, @mutable scratch);
+                    let res: EffectsGateOutcome = match !pre_res.ok {
+                        true -> pre_res,
+                        false -> {
+                            let build_res: EffectsGateOutcome = build_fx_blocks(program, blocks, insts, args, locals, b_start, b_count, 0u64, @mutable scratch);
+                            match !build_res.ok {
+                                true -> build_res,
+                                false -> {
+                                    let fx_res: |fx_ctrl|::FxCheckResult = |fx_ctrl|::validate_fx_control_dynamic(
+                                        @program.wave_tables,
+                                        entry_idx,
+                                        |dynamic_buffer|::as_slice::<|fx_ctrl|::FxBlock>(@scratch.blocks),
+                                        |dynamic_buffer|::as_slice::<|fx_ctrl|::FxDynOp>(@scratch.ops),
+                                        |dynamic_buffer|::as_slice::<u32>(@scratch.succs),
+                                        |dynamic_buffer|::as_slice::<u32>(@scratch.image_slot_roots),
+                                        |dynamic_buffer|::as_slice::<u32>(@scratch.inv_roots_pool),
+                                        fx_pool
+                                    );
+                                    match fx_res.error_code == |fx_ctrl|::FX_OK {
+                                        true -> gate_ok(),
+                                        false -> gate_fail(0u32, fx_res.site_id, fx_res.error_code as u32)
+                                    }
+                                }
+                            }
+                        }
+                    };
+                    fx_build_scratch_release(move scratch);
+                    res
+                }
+            }
+    };
+    outcome
+}
+
+// ============================================================================
+// 2. Real GS Regime Extraction & Verification (`gs_regime.omg`)
+// ============================================================================
+
+data GsBuildScratch [linear] {
+    blocks: |dynamic_buffer|::DynamicBuffer<|gs_reg|::GsBlock>;
+    ops: |dynamic_buffer|::DynamicBuffer<|gs_reg|::GsOp>;
+    succs: |dynamic_buffer|::DynamicBuffer<u32>;
+}
+
+data GsBuildScratchOutcome {
+    case Ok(scratch: GsBuildScratch);
+    case Failed;
+}
+
+machine gs_build_scratch_create(
+) -> GsBuildScratchOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: GsBuildScratchOutcome = match |dynamic_buffer|::allocate::<|gs_reg|::GsBlock>(0u64) {
+        |dynamic_buffer|::CreateOutcome::<|gs_reg|::GsBlock>::Failed -> GsBuildScratchOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::<|gs_reg|::GsBlock>::Ok { buffer as blocks } ->
+            match |dynamic_buffer|::allocate::<|gs_reg|::GsOp>(0u64) {
+                |dynamic_buffer|::CreateOutcome::<|gs_reg|::GsOp>::Failed -> {
+                    |dynamic_buffer|::release::<|gs_reg|::GsBlock>(move blocks);
+                    GsBuildScratchOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::<|gs_reg|::GsOp>::Ok { buffer as ops } ->
+                    match |dynamic_buffer|::allocate::<u32>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::<u32>::Failed -> {
+                            |dynamic_buffer|::release::<|gs_reg|::GsOp>(move ops);
+                            |dynamic_buffer|::release::<|gs_reg|::GsBlock>(move blocks);
+                            GsBuildScratchOutcome::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::<u32>::Ok { buffer as succs } ->
+                            GsBuildScratchOutcome::Ok {
+                                scratch: GsBuildScratch { blocks: move blocks, ops: move ops, succs: move succs }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+machine gs_build_scratch_release(
+    scratch: GsBuildScratch
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let { blocks, ops, succs } = move scratch;
+    |dynamic_buffer|::release::<u32>(move succs);
+    |dynamic_buffer|::release::<|gs_reg|::GsOp>(move ops);
+    |dynamic_buffer|::release::<|gs_reg|::GsBlock>(move blocks);
+}
+
+machine build_gs_blocks(
+    blocks: @[|lp_ir|::LoweredBlock],
+    insts: @[|lp_ir|::LoweredInst],
+    b_start: u64,
+    b_count: u64,
+    slot: u64,
+    scratch: @mutable GsBuildScratch
+) -> EffectsGateOutcome
+    requires b_start <=
+    blocks.length && b_count <=
+    blocks.length - b_start && slot <= b_count
+    reaches |virtual_memory|::OsPageMemory
+    terminates by b_count - slot
+{
+    let outcome: EffectsGateOutcome = match slot == b_count {
+        true -> gate_ok(),
+        false -> {
+            let blk: |lp_ir|::LoweredBlock = blocks[b_start + slot];
+            let block_id: u32 = |prep|::u64_to_u32_clamped(b_start +| slot +| 1u64);
+            let op_start: u64 = scratch.ops.length;
+            let inst_ok: bool8 = walk_gs_insts(insts, blk.inst_start as u64, blk.inst_count as u64, 0u64, @mutable scratch.ops);
+            let op_end: u64 = scratch.ops.length;
+            let succ_start: u64 = scratch.succs.length;
+            let succs_ok: bool8 = inst_ok && append_block_succs(blk, b_start, b_count, @mutable scratch.succs);
+            let succ_end: u64 = scratch.succs.length;
+            let term_kind: u8 = |gs_reg|::classify_gs_terminator(blk.terminator_kind, false, 0u8);
+            let pushed: bool8 = succs_ok && op_start <= 4294967294u64 && op_end <= 4294967294u64 && succ_start <= 4294967294u64 && succ_end <= 4294967294u64
+                && |dynamic_buffer|::push_in_place::<|gs_reg|::GsBlock>(
+                @mutable scratch.blocks,
+                |gs_reg|::GsBlock {
+                    op_start: op_start as u32,
+                    op_end: op_end as u32,
+                    term_kind: term_kind,
+                    edge_id: block_id,
+                    succ_start: succ_start as u32,
+                    succ_end: succ_end as u32
+                }
+            );
+            match !pushed {
+                true -> gate_fail(block_id, 0u32, |gs_reg|::GS_ERR_ANALYSIS_INCOMPLETE as u32),
+                false -> build_gs_blocks(blocks, insts, b_start, b_count, slot + 1u64, scratch)
+            }
+        }
+    };
+    outcome
+
+    machine walk_gs_insts(
+        insts: @[|lp_ir|::LoweredInst],
+        i_start: u64,
+        i_count: u64,
+        pos: u64,
+        ops_out: @mutable |dynamic_buffer|::DynamicBuffer<|gs_reg|::GsOp>
+    ) -> bool8
+        requires pos <= i_count
+        reaches |virtual_memory|::OsPageMemory
+        terminates by i_count - pos
+    {
+        let ok: bool8 = match pos == i_count {
+            true -> true,
+            false -> {
+                let gidx: u64 = i_start +| pos;
+                match gidx >= insts.length {
+                    true -> false,
+                    false -> {
+                        let inst: |lp_ir|::LoweredInst = insts[gidx];
+                        let inst_id: u32 = |prep|::u64_to_u32_clamped(gidx +| 1u64);
+                        let reg_tag: u16 = match inst.op == |lp_ir|::OP_REGISTER_ACCESS && inst.arg_a <= 65535u32 {
+                            true -> inst.arg_a as u16,
+                            false -> 0u16
+                        };
+                        let is_call: bool8 = inst.op == |lp_ir|::OP_CALL || inst.op == |lp_ir|::OP_BOUNDARY_CALL || inst.op == |lp_ir|::OP_INDIRECT_CALL;
+                        let kind: u8 = |gs_reg|::classify_gs_operation(inst.op, reg_tag, is_call);
+                        match |dynamic_buffer|::push_in_place::<|gs_reg|::GsOp>(ops_out, |gs_reg|::GsOp { kind: kind, op_id: inst_id }) {
+                            false -> false,
+                            true -> walk_gs_insts(insts, i_start, i_count, pos + 1u64, ops_out)
+                        }
+                    }
+                }
+            }
+        };
+        ok
+    }
+}
+
+public machine verify_machine_gs_regime(
+    program: @|lp_ir|::LoweredProgram,
+    lowered_machine: |lp_ir|::LoweredMachine,
+    enters_with_user_gs: bool8,
+    gs_scratch: @mutable |gs_reg|::GsDynamicScratch
+) -> EffectsGateOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let blocks: @[|lp_ir|::LoweredBlock] = |dynamic_buffer|::as_slice::<|lp_ir|::LoweredBlock>(@program.blocks);
+    let insts: @[|lp_ir|::LoweredInst] = |dynamic_buffer|::as_slice::<|lp_ir|::LoweredInst>(@program.insts);
+    let b_start: u64 = lowered_machine.block_start as u64;
+    let b_count: u64 = lowered_machine.block_count as u64;
+    let entry_idx: u64 = map_block_to_local_slot(lowered_machine.entry_block, b_start, b_count);
+    let outcome: EffectsGateOutcome = match b_count == 0u64 || b_start > blocks.length || b_count > blocks.length - b_start || entry_idx >= b_count {
+        true -> gate_fail(0u32, 0u32, |gs_reg|::GS_ERR_ANALYSIS_INCOMPLETE as u32),
+        false ->
+            match gs_build_scratch_create() {
+                GsBuildScratchOutcome::Failed -> gate_fail(0u32, 0u32, |gs_reg|::GS_ERR_ANALYSIS_INCOMPLETE as u32),
+                GsBuildScratchOutcome::Ok { scratch as sc_init } -> {
+                    mutable scratch: GsBuildScratch = move sc_init;
+                    let build_res: EffectsGateOutcome = build_gs_blocks(blocks, insts, b_start, b_count, 0u64, @mutable scratch);
+                    let res: EffectsGateOutcome = match !build_res.ok {
+                        true -> build_res,
+                        false -> {
+                            let gs_res: |gs_reg|::GsCheckResult = |gs_reg|::validate_gs_regime_dynamic(
+                                entry_idx,
+                                enters_with_user_gs,
+                                |dynamic_buffer|::as_slice::<|gs_reg|::GsBlock>(@scratch.blocks),
+                                |dynamic_buffer|::as_slice::<|gs_reg|::GsOp>(@scratch.ops),
+                                |dynamic_buffer|::as_slice::<u32>(@scratch.succs),
+                                gs_scratch
+                            );
+                            match gs_res.error_code == |gs_reg|::GS_OK {
+                                true -> gate_ok(),
+                                false -> gate_fail(0u32, gs_res.site_id, gs_res.error_code as u32)
+                            }
+                        }
+                    };
+                    gs_build_scratch_release(move scratch);
+                    res
+                }
+            }
+    };
+    outcome
+}
+
+// ============================================================================
+// 3. Real Synchronization-Proved Termination Extraction (`sync_termination.omg`)
+// ============================================================================
+
+data SyncExtractScratch [linear] {
+    identity_bytes: |dynamic_buffer|::DynamicBuffer<u8>;
+    owner_bytes: |dynamic_buffer|::DynamicBuffer<u8>;
+    retry_edges: |dynamic_buffer|::DynamicBuffer<|sync_term|::SyncRetryCycleEdge>;
+    obs_word_by_inst: |dynamic_buffer|::DynamicBuffer<u32>;
+    obs_word_by_local: |dynamic_buffer|::DynamicBuffer<u32>;
+    block_park_word: |dynamic_buffer|::DynamicBuffer<u32>;
+    seg_scratch: |dynamic_buffer|::DynamicBuffer<FxPathSeg>;
+}
+
+data SyncExtractScratchOutcome {
+    case Ok(scratch: SyncExtractScratch);
+    case Failed;
+}
+
+machine sync_extract_scratch_create(
+) -> SyncExtractScratchOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: SyncExtractScratchOutcome = match |dynamic_buffer|::allocate::<u8>(0u64) {
+        |dynamic_buffer|::CreateOutcome::<u8>::Failed -> SyncExtractScratchOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::<u8>::Ok { buffer as identity_bytes } ->
+            match |dynamic_buffer|::allocate::<u8>(0u64) {
+                |dynamic_buffer|::CreateOutcome::<u8>::Failed -> {
+                    |dynamic_buffer|::release::<u8>(move identity_bytes);
+                    SyncExtractScratchOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::<u8>::Ok { buffer as owner_bytes } ->
+                    match |dynamic_buffer|::allocate::<|sync_term|::SyncRetryCycleEdge>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::<|sync_term|::SyncRetryCycleEdge>::Failed -> {
+                            |dynamic_buffer|::release::<u8>(move owner_bytes);
+                            |dynamic_buffer|::release::<u8>(move identity_bytes);
+                            SyncExtractScratchOutcome::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::<|sync_term|::SyncRetryCycleEdge>::Ok { buffer as retry_edges } ->
+                            match |dynamic_buffer|::allocate::<u32>(0u64) {
+                                |dynamic_buffer|::CreateOutcome::<u32>::Failed -> {
+                                    |dynamic_buffer|::release::<|sync_term|::SyncRetryCycleEdge>(move retry_edges);
+                                    |dynamic_buffer|::release::<u8>(move owner_bytes);
+                                    |dynamic_buffer|::release::<u8>(move identity_bytes);
+                                    SyncExtractScratchOutcome::Failed
+                                },
+                                |dynamic_buffer|::CreateOutcome::<u32>::Ok { buffer as obs_word_by_inst } ->
+                                    match |dynamic_buffer|::allocate::<u32>(0u64) {
+                                        |dynamic_buffer|::CreateOutcome::<u32>::Failed -> {
+                                            |dynamic_buffer|::release::<u32>(move obs_word_by_inst);
+                                            |dynamic_buffer|::release::<|sync_term|::SyncRetryCycleEdge>(move retry_edges);
+                                            |dynamic_buffer|::release::<u8>(move owner_bytes);
+                                            |dynamic_buffer|::release::<u8>(move identity_bytes);
+                                            SyncExtractScratchOutcome::Failed
+                                        },
+                                        |dynamic_buffer|::CreateOutcome::<u32>::Ok { buffer as obs_word_by_local } ->
+                                            match |dynamic_buffer|::allocate::<u32>(0u64) {
+                                                |dynamic_buffer|::CreateOutcome::<u32>::Failed -> {
+                                                    |dynamic_buffer|::release::<u32>(move obs_word_by_local);
+                                                    |dynamic_buffer|::release::<u32>(move obs_word_by_inst);
+                                                    |dynamic_buffer|::release::<|sync_term|::SyncRetryCycleEdge>(move retry_edges);
+                                                    |dynamic_buffer|::release::<u8>(move owner_bytes);
+                                                    |dynamic_buffer|::release::<u8>(move identity_bytes);
+                                                    SyncExtractScratchOutcome::Failed
+                                                },
+                                                |dynamic_buffer|::CreateOutcome::<u32>::Ok { buffer as block_park_word } ->
+                                                    match |dynamic_buffer|::allocate::<FxPathSeg>(0u64) {
+                                                        |dynamic_buffer|::CreateOutcome::<FxPathSeg>::Failed -> {
+                                                            |dynamic_buffer|::release::<u32>(move block_park_word);
+                                                            |dynamic_buffer|::release::<u32>(move obs_word_by_local);
+                                                            |dynamic_buffer|::release::<u32>(move obs_word_by_inst);
+                                                            |dynamic_buffer|::release::<|sync_term|::SyncRetryCycleEdge>(move retry_edges);
+                                                            |dynamic_buffer|::release::<u8>(move owner_bytes);
+                                                            |dynamic_buffer|::release::<u8>(move identity_bytes);
+                                                            SyncExtractScratchOutcome::Failed
+                                                        },
+                                                        |dynamic_buffer|::CreateOutcome::<FxPathSeg>::Ok { buffer as seg_scratch } ->
+                                                            SyncExtractScratchOutcome::Ok {
+                                                                scratch: SyncExtractScratch {
+                                                                    identity_bytes: move identity_bytes,
+                                                                    owner_bytes: move owner_bytes,
+                                                                    retry_edges: move retry_edges,
+                                                                    obs_word_by_inst: move obs_word_by_inst,
+                                                                    obs_word_by_local: move obs_word_by_local,
+                                                                    block_park_word: move block_park_word,
+                                                                    seg_scratch: move seg_scratch
+                                                                }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+machine sync_extract_scratch_release(
+    scratch: SyncExtractScratch
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let {
+        identity_bytes,
+        owner_bytes,
+        retry_edges,
+        obs_word_by_inst,
+        obs_word_by_local,
+        block_park_word,
+        seg_scratch
+    } = move scratch;
+    |dynamic_buffer|::release::<FxPathSeg>(move seg_scratch);
+    |dynamic_buffer|::release::<u32>(move block_park_word);
+    |dynamic_buffer|::release::<u32>(move obs_word_by_local);
+    |dynamic_buffer|::release::<u32>(move obs_word_by_inst);
+    |dynamic_buffer|::release::<|sync_term|::SyncRetryCycleEdge>(move retry_edges);
+    |dynamic_buffer|::release::<u8>(move owner_bytes);
+    |dynamic_buffer|::release::<u8>(move identity_bytes);
+}
+
+machine append_bytes_slice(
+    dst: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+    src: @[u8]
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    step(dst, src, 0u64)
+
+    machine step(
+        dst: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+        src: @[u8],
+        cursor: u64
+    ) -> bool8
+        requires cursor <= src.length
+        reaches |virtual_memory|::OsPageMemory
+        terminates by src.length - cursor
+    {
+        let ok: bool8 = match cursor == src.length {
+            true -> true,
+            false ->
+                match |dynamic_buffer|::push_in_place::<u8>(dst, src[cursor]) {
+                    false -> false,
+                    true -> step(dst, src, cursor + 1u64)
+                }
+        };
+        ok
+    }
+}
+
+machine append_bytes_normalized_path(
+    dst: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+    src: @[u8]
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    step(dst, src, 0u64)
+
+    machine step(
+        dst: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+        src: @[u8],
+        cursor: u64
+    ) -> bool8
+        requires cursor <= src.length
+        reaches |virtual_memory|::OsPageMemory
+        terminates by src.length - cursor
+    {
+        let ok: bool8 = match cursor == src.length {
+            true -> true,
+            false -> {
+                let raw_byte: u8 = src[cursor];
+                let norm_byte: u8 = match raw_byte == 92u8 {
+                    true -> 47u8,
+                    false -> raw_byte
+                };
+                match |dynamic_buffer|::push_in_place::<u8>(dst, norm_byte) {
+                    false -> false,
+                    true -> step(dst, src, cursor + 1u64)
+                }
+            }
+        };
+        ok
+    }
+}
+
+machine append_pub_name(
+    pub_facts: @|publication|::Publication,
+    name_id: u32,
+    normalize_slashes: bool8,
+    dst: @mutable |dynamic_buffer|::DynamicBuffer<u8>
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let bytes: @[u8] = |publication|::name_bytes_slice(@pub_facts.names);
+    let starts: @[u32] = |publication|::name_starts_slice(@pub_facts.names);
+    let lengths: @[u16] = |publication|::name_lengths_slice(@pub_facts.names);
+    let ok: bool8 = match name_id == 0u32 || ((name_id - 1u32) as u64) >= starts.length || ((name_id - 1u32) as u64) >= lengths.length {
+        true -> true,
+        false -> {
+            let s: u64 = starts[(name_id - 1u32) as u64] as u64;
+            let l: u64 = lengths[(name_id - 1u32) as u64] as u64;
+            match s <= bytes.length && l <= bytes.length - s {
+                false -> false,
+                true ->
+                    match normalize_slashes {
+                        true -> append_bytes_normalized_path(dst, @bytes[s..s + l]),
+                        false -> append_bytes_slice(dst, @bytes[s..s + l])
+                    }
+            }
+        }
+    };
+    ok
+}
+
+machine hex_nibble(
+    v: u8
+) -> u8
+    reaches none
+{
+    let n: u8 = v & 15u8;
+    transition n < 10u8 {
+        true -> 48u8 +| n,
+        false -> 87u8 +| n
+    }
+}
+
+machine append_hex32(
+    dst: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+    rev: @[u8; 32],
+    cursor: u64
+) -> bool8
+    requires cursor <= 32u64
+    reaches |virtual_memory|::OsPageMemory
+    terminates by 32u64 - cursor
+{
+    let ok: bool8 = match cursor == 32u64 {
+        true -> true,
+        false -> {
+            let b: u8 = rev[cursor];
+            match |dynamic_buffer|::push_in_place::<u8>(dst, hex_nibble(b >> 4u8)) && |dynamic_buffer|::push_in_place::<u8>(dst, hex_nibble(b)) {
+                false -> false,
+                true -> append_hex32(dst, rev, cursor + 1u64)
+            }
+        }
+    };
+    ok
+}
+
+machine revision_is_nonzero(
+    rev: @[u8; 32],
+    cursor: u64
+) -> bool8
+    requires cursor <= 32u64
+    reaches none
+    terminates by 32u64 - cursor
+{
+    let nonzero: bool8 = match cursor == 32u64 {
+        true -> false,
+        false ->
+            match rev[cursor] != 0u8 {
+                true -> true,
+                false -> revision_is_nonzero(rev, cursor + 1u64)
+            }
+    };
+    nonzero
+}
+
+// Walks `symbol_parent` from `sym_id` up to its enclosing `KIND_MODULE` symbol.
+machine find_enclosing_module_symbol(
+    pub_facts: @|publication|::Publication,
+    sym_id: u32,
+    remaining: u64
+) -> u32
+    reaches none
+    terminates by remaining
+{
+    let found: u32 = match remaining == 0u64 || sym_id == 0u32 {
+        true -> 0u32,
+        false -> {
+            let kind: u8 = |publication|::symbol_kind_at(pub_facts, (sym_id - 1u32) as u64);
+            match kind == |publication|::KIND_MODULE {
+                true -> sym_id,
+                false -> {
+                    let parent: u32 = |publication|::symbol_parent_at(pub_facts, (sym_id - 1u32) as u64);
+                    match parent == 0u32 || parent == sym_id {
+                        true -> 0u32,
+                        false -> find_enclosing_module_symbol(pub_facts, parent, remaining - 1u64)
+                    }
+                }
+            }
+        }
+    };
+    found
+}
+
+data ModuleFileLookup [copy] {
+    found: bool8;
+    file: |publication|::ModuleFile;
+}
+
+machine find_module_file_for_scope(
+    files: @[|publication|::ModuleFile],
+    count: u64,
+    scope_sym: u32,
+    cursor: u64
+) -> ModuleFileLookup
+    requires count <= files.length && cursor <= count
+    reaches none
+    terminates by count - cursor
+{
+    let outcome: ModuleFileLookup = match cursor == count {
+        true -> ModuleFileLookup { found: false, file: |publication|::ModuleFile { .. } },
+        false ->
+            match files[cursor].scope == scope_sym {
+                true -> ModuleFileLookup { found: true, file: files[cursor] },
+                false -> find_module_file_for_scope(files, count, scope_sym, cursor + 1u64)
+            }
+    };
+    outcome
+}
+
+// Builds authentic `machine_identity` and `expected_owner` byte slices from
+// `program.types.publication`. Only non-zero `FileOwner::Toolchain` files match
+// `expected_owner`; `FileOwner::Package`, missing files, and zero revisions fail closed.
+machine build_machine_sync_identity(
+    pub_facts: @|publication|::Publication,
+    machine_sym: u32,
+    ident_out: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+    owner_out: @mutable |dynamic_buffer|::DynamicBuffer<u8>
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    |dynamic_buffer|::clear::<u8>(ident_out);
+    |dynamic_buffer|::clear::<u8>(owner_out);
+    let mod_sym: u32 = find_enclosing_module_symbol(pub_facts, machine_sym, 64u64);
+    let files: @[|publication|::ModuleFile] = |publication|::imported_files_slice(pub_facts);
+    let fcount: u64 = match pub_facts.imported_file_count <= files.length {
+        true -> pub_facts.imported_file_count,
+        false -> files.length
+    };
+    let mf_lk: ModuleFileLookup = match mod_sym == 0u32 {
+        true -> ModuleFileLookup { found: false, file: |publication|::ModuleFile { .. } },
+        false -> find_module_file_for_scope(files, fcount, mod_sym, 0u64)
+    };
+    let filename_id: u32 = match mf_lk.found && mf_lk.file.filename != 0u32 {
+        true -> mf_lk.file.filename,
+        false ->
+            match mod_sym > 0u32 {
+                true -> |publication|::module_filename_at(pub_facts, (mod_sym - 1u32) as u64),
+                false -> 0u32
+            }
+    };
+    let mach_name_id: u32 = match machine_sym > 0u32 {
+        true -> |publication|::symbol_name_at(pub_facts, (machine_sym - 1u32) as u64),
+        false -> 0u32
+    };
+    let is_toolchain: bool8 = match mf_lk.found {
+        false -> false,
+        true ->
+            match mf_lk.file.owner {
+                |publication|::FileOwner::Toolchain { revision } -> revision_is_nonzero(@revision, 0u64),
+                |publication|::FileOwner::Package { .. } -> false
+            }
+    };
+    let owner_ok: bool8 = match is_toolchain {
+        false -> append_bytes_slice(owner_out, "toolchain(core_sync)"),
+        true ->
+            match mf_lk.file.owner {
+                |publication|::FileOwner::Toolchain { revision } ->
+                    append_bytes_slice(owner_out, "toolchain(") && append_hex32(owner_out, @revision, 0u64) && append_bytes_slice(owner_out, ")"),
+                |publication|::FileOwner::Package { .. } -> false
+            }
+    };
+    let ident_ok: bool8 = match !owner_ok {
+        true -> false,
+        false ->
+            match is_toolchain {
+                true ->
+                    append_bytes_slice(ident_out, "nominal(") && append_bytes_slice(ident_out, |dynamic_buffer|::as_slice::<u8>(@$owner_out))
+                        && append_bytes_slice(ident_out, ",path(") && append_pub_name(pub_facts, filename_id, true, ident_out) && append_bytes_slice(
+                        ident_out,
+                        "::"
+                    ) && append_pub_name(pub_facts, mach_name_id, false, ident_out) && append_bytes_slice(ident_out, "))"),
+                false ->
+                    append_bytes_slice(ident_out, "nominal(pkg(untrusted),path(") && append_pub_name(pub_facts, filename_id, true, ident_out)
+                        && append_bytes_slice(ident_out, "::") && append_pub_name(pub_facts, mach_name_id, false, ident_out) && append_bytes_slice(
+                        ident_out,
+                        "))"
+                    )
+            }
+    };
+    ident_ok
+}
+
+machine boundary_call_matches_atomic_parking(
+    program: @|lp_ir|::LoweredProgram,
+    app_id: u32,
+    method: @[u8]
+) -> bool8
+    reaches none
+{
+    let app_slot: u64 = (app_id as u64) -| 1u64;
+    let outcome: bool8 = match app_id == 0u32 || app_slot >= program.types.boundary_applications.length {
+        true -> false,
+        false -> {
+            let member_sym: u32 = |lowered_types|::boundary_application_at(@program.types, app_slot).symbol;
+            let owner_sym: u32 = match member_sym > 0u32 {
+                true -> |lowered_types|::boundary_owner_at(@program.types, (member_sym - 1u32) as u64),
+                false -> 0u32
+            };
+            let parent_sym: u32 = match owner_sym != 0u32 {
+                true -> owner_sym,
+                false ->
+                    match member_sym > 0u32 {
+                        true -> |publication|::symbol_parent_at(@program.types.publication, (member_sym - 1u32) as u64),
+                        false -> 0u32
+                    }
+            };
+            let sem_name_id: u32 = match parent_sym > 0u32 {
+                true -> |publication|::symbol_name_at(@program.types.publication, (parent_sym - 1u32) as u64),
+                false -> 0u32
+            };
+            let call_name_id: u32 = match member_sym > 0u32 {
+                true -> |publication|::symbol_name_at(@program.types.publication, (member_sym - 1u32) as u64),
+                false -> 0u32
+            };
+            let bytes: @[u8] = |publication|::name_bytes_slice(@program.types.publication.names);
+            let starts: @[u32] = |publication|::name_starts_slice(@program.types.publication.names);
+            let lengths: @[u16] = |publication|::name_lengths_slice(@program.types.publication.names);
+            let sem_valid: bool8 = sem_name_id > 0u32 && ((sem_name_id - 1u32) as u64) < starts.length && ((sem_name_id - 1u32) as u64) < lengths.length;
+            let call_valid: bool8 = call_name_id > 0u32 && ((call_name_id - 1u32) as u64) < starts.length && ((call_name_id - 1u32) as u64) < lengths.length;
+            match !sem_valid || !call_valid {
+                true -> false,
+                false -> {
+                    let ss: u64 = starts[(sem_name_id - 1u32) as u64] as u64;
+                    let sl: u64 = lengths[(sem_name_id - 1u32) as u64] as u64;
+                    let cs: u64 = starts[(call_name_id - 1u32) as u64] as u64;
+                    let cl: u64 = lengths[(call_name_id - 1u32) as u64] as u64;
+                    ss <= bytes.length && sl <= bytes.length - ss && cs <= bytes.length && cl <= bytes.length - cs && |sync_term|::is_atomic_parking_boundary(
+                        @bytes[ss..ss + sl],
+                        @bytes[cs..cs + cl],
+                        method
+                    )
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// Seeds observed atomic state words (Load / Swap / RMW) and propagates across
+// local store/load pairs so `expected` values in CAS and `AtomicParking::wait`
+// are verified to come from an observation of the same atomic state word.
+machine seed_sync_atomic_observations(
+    program: @|lp_ir|::LoweredProgram,
+    blocks: @[|lp_ir|::LoweredBlock],
+    insts: @[|lp_ir|::LoweredInst],
+    args: @[u32],
+    locals: @[|lp_ir|::LoweredLocal],
+    b_start: u64,
+    b_count: u64,
+    scratch: @mutable SyncExtractScratch
+) -> bool8
+    requires b_start <=
+    blocks.length && b_count <=
+    blocks.length - b_start
+    reaches |virtual_memory|::OsPageMemory
+{
+    let resized: bool8 = |dynamic_buffer|::resize_zeroed_in_place::<u32>(@mutable scratch.obs_word_by_inst, insts.length) && |dynamic_buffer|::resize_zeroed_in_place::<u32>(
+        @mutable scratch.obs_word_by_local,
+        locals.length
+    ) && |dynamic_buffer|::resize_zeroed_in_place::<u32>(@mutable scratch.block_park_word, b_count);
+    let outcome: bool8 = match !resized {
+        true -> false,
+        false ->
+            seed_blocks(program, blocks, insts, args, locals, b_start, b_count, 0u64, scratch) && propagate_locals(
+                blocks,
+                insts,
+                b_start,
+                b_count,
+                0u64,
+                scratch
+            ) && propagate_loads(blocks, insts, b_start, b_count, 0u64, scratch)
+    };
+    outcome
+
+    machine is_observing_atomic_op(
+        op_code: u32
+    ) -> bool8
+        reaches none
+    {
+        op_code == |lp_ir|::ATOMIC_OP_LOAD || op_code == |lp_ir|::ATOMIC_OP_SWAP || op_code == |lp_ir|::ATOMIC_OP_FETCH_ADD || op_code == |lp_ir|::ATOMIC_OP_FETCH_SUB
+            || op_code == |lp_ir|::ATOMIC_OP_FETCH_AND || op_code == |lp_ir|::ATOMIC_OP_FETCH_OR || op_code == |lp_ir|::ATOMIC_OP_FETCH_XOR
+    }
+
+    machine seed_insts(
+        program: @|lp_ir|::LoweredProgram,
+        blocks: @[|lp_ir|::LoweredBlock],
+        insts: @[|lp_ir|::LoweredInst],
+        args: @[u32],
+        locals: @[|lp_ir|::LoweredLocal],
+        b_start: u64,
+        b_count: u64,
+        i_start: u64,
+        i_count: u64,
+        pos: u64,
+        scratch: @mutable SyncExtractScratch
+    ) -> bool8
+        requires b_start <=
+        blocks.length && b_count <=
+        blocks.length - b_start && pos <= i_count
+        reaches |virtual_memory|::OsPageMemory
+        terminates by i_count - pos
+    {
+        let ok: bool8 = match pos == i_count {
+            true -> true,
+            false -> {
+                let gidx: u64 = i_start +| pos;
+                match gidx >= insts.length {
+                    true -> false,
+                    false -> {
+                        let inst: |lp_ir|::LoweredInst = insts[gidx];
+                        let step_ok: bool8 = match inst.op == |lp_ir|::OP_ATOMIC_OP && is_observing_atomic_op(inst.arg_a) && inst.imm_u64 > 0u64
+                                && (inst.arg_b as u64) < args.length {
+                            false -> true,
+                            true -> {
+                                let word_ssa: u32 = args[inst.arg_b as u64];
+                                let loc: FxResolvedLoc = resolve_fx_ssa_location(
+                                    program,
+                                    blocks,
+                                    insts,
+                                    locals,
+                                    b_start,
+                                    b_count,
+                                    word_ssa,
+                                    @mutable scratch.seg_scratch
+                                );
+                                match !loc.ok {
+                                    true -> false,
+                                    false -> {
+                                        let obs_mut: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable scratch.obs_word_by_inst);
+                                        match loc.root_local != 0u32 && gidx < obs_mut.length {
+                                            true -> {
+                                                obs_mut[gidx] = loc.root_local;
+                                            },
+                                            false -> {}
+                                        };
+                                        true
+                                    }
+                                }
+                            }
+                        };
+                        match !step_ok {
+                            true -> false,
+                            false -> seed_insts(program, blocks, insts, args, locals, b_start, b_count, i_start, i_count, pos + 1u64, scratch)
+                        }
+                    }
+                }
+            }
+        };
+        ok
+    }
+
+    machine seed_blocks(
+        program: @|lp_ir|::LoweredProgram,
+        blocks: @[|lp_ir|::LoweredBlock],
+        insts: @[|lp_ir|::LoweredInst],
+        args: @[u32],
+        locals: @[|lp_ir|::LoweredLocal],
+        b_start: u64,
+        b_count: u64,
+        slot: u64,
+        scratch: @mutable SyncExtractScratch
+    ) -> bool8
+        requires b_start <=
+        blocks.length && b_count <=
+        blocks.length - b_start && slot <= b_count
+        reaches |virtual_memory|::OsPageMemory
+        terminates by b_count - slot
+    {
+        let ok: bool8 = match slot == b_count {
+            true -> true,
+            false -> {
+                let blk: |lp_ir|::LoweredBlock = blocks[b_start + slot];
+                match seed_insts(program, blocks, insts, args, locals, b_start, b_count, blk.inst_start as u64, blk.inst_count as u64, 0u64, scratch) {
+                    false -> false,
+                    true -> seed_blocks(program, blocks, insts, args, locals, b_start, b_count, slot + 1u64, scratch)
+                }
+            }
+        };
+        ok
+    }
+
+    machine propagate_locals_insts(
+        insts: @[|lp_ir|::LoweredInst],
+        i_start: u64,
+        i_count: u64,
+        pos: u64,
+        scratch: @mutable SyncExtractScratch
+    )
+        requires pos <= i_count
+        reaches none
+        terminates by i_count - pos
+    {
+        match pos == i_count {
+            true -> {},
+            false -> {
+                let gidx: u64 = i_start +| pos;
+                match gidx < insts.length && insts[gidx].op == |lp_ir|::OP_STORE_LOCAL {
+                    true -> {
+                        let lid: u32 = insts[gidx].arg_a;
+                        let rhs: u32 = insts[gidx].arg_b;
+                        let obs_i: @[u32] = |dynamic_buffer|::as_slice::<u32>(@scratch.obs_word_by_inst);
+                        let obs_l: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable scratch.obs_word_by_local);
+                        match lid > 0u32 && ((lid - 1u32) as u64) < obs_l.length && rhs > 0u32 && ((rhs - 1u32) as u64) < obs_i.length {
+                            true -> {
+                                let w: u32 = obs_i[(rhs - 1u32) as u64];
+                                match w != 0u32 {
+                                    true -> {
+                                        obs_l[(lid - 1u32) as u64] = w;
+                                    },
+                                    false -> {}
+                                };
+                            },
+                            false -> {}
+                        };
+                    },
+                    false -> {}
+                };
+                propagate_locals_insts(insts, i_start, i_count, pos + 1u64, scratch)
+            }
+        };
+    }
+
+    machine propagate_locals(
+        blocks: @[|lp_ir|::LoweredBlock],
+        insts: @[|lp_ir|::LoweredInst],
+        b_start: u64,
+        b_count: u64,
+        slot: u64,
+        scratch: @mutable SyncExtractScratch
+    ) -> bool8
+        requires b_start <=
+        blocks.length && b_count <=
+        blocks.length - b_start && slot <= b_count
+        reaches none
+        terminates by b_count - slot
+    {
+        let ok: bool8 = match slot == b_count {
+            true -> true,
+            false -> {
+                let blk: |lp_ir|::LoweredBlock = blocks[b_start + slot];
+                propagate_locals_insts(insts, blk.inst_start as u64, blk.inst_count as u64, 0u64, scratch);
+                propagate_locals(blocks, insts, b_start, b_count, slot + 1u64, scratch)
+            }
+        };
+        ok
+    }
+
+    machine propagate_loads_insts(
+        insts: @[|lp_ir|::LoweredInst],
+        i_start: u64,
+        i_count: u64,
+        pos: u64,
+        scratch: @mutable SyncExtractScratch
+    )
+        requires pos <= i_count
+        reaches none
+        terminates by i_count - pos
+    {
+        match pos == i_count {
+            true -> {},
+            false -> {
+                let gidx: u64 = i_start +| pos;
+                match gidx < insts.length && insts[gidx].op == |lp_ir|::OP_LOAD_LOCAL {
+                    true -> {
+                        let lid: u32 = insts[gidx].arg_a;
+                        let obs_l: @[u32] = |dynamic_buffer|::as_slice::<u32>(@scratch.obs_word_by_local);
+                        let obs_i: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable scratch.obs_word_by_inst);
+                        match lid > 0u32 && ((lid - 1u32) as u64) < obs_l.length && gidx < obs_i.length && obs_i[gidx] == 0u32 {
+                            true -> {
+                                obs_i[gidx] = obs_l[(lid - 1u32) as u64];
+                            },
+                            false -> {}
+                        };
+                    },
+                    false -> {}
+                };
+                propagate_loads_insts(insts, i_start, i_count, pos + 1u64, scratch)
+            }
+        };
+    }
+
+    machine propagate_loads(
+        blocks: @[|lp_ir|::LoweredBlock],
+        insts: @[|lp_ir|::LoweredInst],
+        b_start: u64,
+        b_count: u64,
+        slot: u64,
+        scratch: @mutable SyncExtractScratch
+    ) -> bool8
+        requires b_start <=
+        blocks.length && b_count <=
+        blocks.length - b_start && slot <= b_count
+        reaches none
+        terminates by b_count - slot
+    {
+        let ok: bool8 = match slot == b_count {
+            true -> true,
+            false -> {
+                let blk: |lp_ir|::LoweredBlock = blocks[b_start + slot];
+                propagate_loads_insts(insts, blk.inst_start as u64, blk.inst_count as u64, 0u64, scratch);
+                propagate_loads(blocks, insts, b_start, b_count, slot + 1u64, scratch)
+            }
+        };
+        ok
+    }
+}
+
+data ParkScanResult [copy] {
+    ok: bool8;
+    has_progress_profile: bool8;
+}
+
+// Scans each block for verified `AtomicParking::acquisition_progress` + `AtomicParking::wait(word, expected)`.
+machine scan_sync_parked_waits(
+    program: @|lp_ir|::LoweredProgram,
+    blocks: @[|lp_ir|::LoweredBlock],
+    insts: @[|lp_ir|::LoweredInst],
+    args: @[u32],
+    locals: @[|lp_ir|::LoweredLocal],
+    b_start: u64,
+    b_count: u64,
+    slot: u64,
+    any_progress: bool8,
+    scratch: @mutable SyncExtractScratch
+) -> ParkScanResult
+    requires b_start <=
+    blocks.length && b_count <=
+    blocks.length - b_start && slot <= b_count
+    reaches |virtual_memory|::OsPageMemory
+    terminates by b_count - slot
+{
+    let outcome: ParkScanResult = match slot == b_count {
+        true -> ParkScanResult { ok: true, has_progress_profile: any_progress },
+        false -> {
+            let blk: |lp_ir|::LoweredBlock = blocks[b_start + slot];
+            let has_prog: bool8 = block_has_progress(program, insts, blk.inst_start as u64, blk.inst_count as u64, 0u64);
+            let found_word: u32 = find_verified_wait_word(
+                program,
+                blocks,
+                insts,
+                args,
+                locals,
+                b_start,
+                b_count,
+                blk.inst_start as u64,
+                blk.inst_count as u64,
+                0u64,
+                scratch
+            );
+            let bp_mut: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable scratch.block_park_word);
+            match slot < bp_mut.length && found_word != 0u32 {
+                true -> {
+                    bp_mut[slot] = found_word;
+                },
+                false -> {}
+            };
+            scan_sync_parked_waits(program, blocks, insts, args, locals, b_start, b_count, slot + 1u64, any_progress || has_prog, scratch)
+        }
+    };
+    outcome
+
+    machine block_has_progress(
+        program: @|lp_ir|::LoweredProgram,
+        insts: @[|lp_ir|::LoweredInst],
+        i_start: u64,
+        i_count: u64,
+        pos: u64
+    ) -> bool8
+        requires pos <= i_count
+        reaches none
+        terminates by i_count - pos
+    {
+        let found: bool8 = match pos == i_count {
+            true -> false,
+            false -> {
+                let gidx: u64 = i_start +| pos;
+                let hits: bool8 = gidx < insts.length && insts[gidx].op == |lp_ir|::OP_BOUNDARY_CALL && boundary_call_matches_atomic_parking(
+                    program,
+                    insts[gidx].arg_a,
+                    @SYNC_METHOD_ACQ_PROGRESS[..]
+                );
+                match hits {
+                    true -> true,
+                    false -> block_has_progress(program, insts, i_start, i_count, pos + 1u64)
+                }
+            }
+        };
+        found
+    }
+
+    machine find_verified_wait_word(
+        program: @|lp_ir|::LoweredProgram,
+        blocks: @[|lp_ir|::LoweredBlock],
+        insts: @[|lp_ir|::LoweredInst],
+        args: @[u32],
+        locals: @[|lp_ir|::LoweredLocal],
+        b_start: u64,
+        b_count: u64,
+        i_start: u64,
+        i_count: u64,
+        pos: u64,
+        scratch: @mutable SyncExtractScratch
+    ) -> u32
+        requires b_start <=
+        blocks.length && b_count <=
+        blocks.length - b_start && pos <= i_count
+        reaches |virtual_memory|::OsPageMemory
+        terminates by i_count - pos
+    {
+        let word: u32 = match pos == i_count {
+            true -> 0u32,
+            false -> {
+                let gidx: u64 = i_start +| pos;
+                let is_wait: bool8 = gidx < insts.length && insts[gidx].op == |lp_ir|::OP_BOUNDARY_CALL && insts[gidx].imm_u64 >= 2u64 && boundary_call_matches_atomic_parking(
+                    program,
+                    insts[gidx].arg_a,
+                    @SYNC_METHOD_WAIT[..]
+                );
+                let matched_word: u32 = match !is_wait {
+                    true -> 0u32,
+                    false -> {
+                        let a_start: u64 = insts[gidx].arg_b as u64;
+                        match a_start + 1u64 < args.length {
+                            false -> 0u32,
+                            true -> {
+                                let word_ssa: u32 = args[a_start];
+                                let expected_ssa: u32 = args[a_start + 1u64];
+                                let loc: FxResolvedLoc = resolve_fx_ssa_location(
+                                    program,
+                                    blocks,
+                                    insts,
+                                    locals,
+                                    b_start,
+                                    b_count,
+                                    word_ssa,
+                                    @mutable scratch.seg_scratch
+                                );
+                                let obs_i: @[u32] = |dynamic_buffer|::as_slice::<u32>(@scratch.obs_word_by_inst);
+                                let exp_word: u32 = match expected_ssa > 0u32 && ((expected_ssa - 1u32) as u64) < obs_i.length {
+                                    true -> obs_i[(expected_ssa - 1u32) as u64],
+                                    false -> 0u32
+                                };
+                                match loc.ok && loc.root_local != 0u32 && exp_word == loc.root_local {
+                                    true -> loc.root_local,
+                                    false -> 0u32
+                                }
+                            }
+                        }
+                    }
+                };
+                match matched_word != 0u32 {
+                    true -> matched_word,
+                    false -> find_verified_wait_word(program, blocks, insts, args, locals, b_start, b_count, i_start, i_count, pos + 1u64, scratch)
+                }
+            }
+        };
+        word
+    }
+}
+
+// Verifies if `(src_slot, dst_slot)` is strictly the `prior != expected` mismatch
+// contention arm of a `CompareExchange` on a single observed atomic word.
+machine cas_contention_edge_word(
+    program: @|lp_ir|::LoweredProgram,
+    blocks: @[|lp_ir|::LoweredBlock],
+    insts: @[|lp_ir|::LoweredInst],
+    args: @[u32],
+    locals: @[|lp_ir|::LoweredLocal],
+    b_start: u64,
+    b_count: u64,
+    src_slot: u64,
+    dst_slot: u64,
+    scratch: @mutable SyncExtractScratch
+) -> u32
+    requires b_start <=
+    blocks.length && b_count <=
+    blocks.length - b_start && src_slot < b_count
+    reaches |virtual_memory|::OsPageMemory
+{
+    let blk: |lp_ir|::LoweredBlock = blocks[b_start + src_slot];
+    let dst_global_id: u32 = |prep|::u64_to_u32_clamped(b_start +| dst_slot +| 1u64);
+    let outcome: u32 = match blk.terminator_kind != |lp_ir|::TERM_BRANCH || blk.term_target_true == blk.term_target_false {
+        true -> 0u32,
+        false -> {
+            let taken_on_true: bool8 = blk.term_target_true == dst_global_id;
+            let taken_on_false: bool8 = blk.term_target_false == dst_global_id;
+            let cond_id: u32 = blk.term_val_a;
+            match (!taken_on_true && !taken_on_false) || cond_id == 0u32 || ((cond_id - 1u32) as u64) >= insts.length {
+                true -> 0u32,
+                false -> {
+                    let cond_inst: |lp_ir|::LoweredInst = insts[(cond_id - 1u32) as u64];
+                    // Unwrap optional `OP_LOG_NOT`.
+                    let unwrapped_id: u32 = match cond_inst.op == |lp_ir|::OP_LOG_NOT {
+                        true -> cond_inst.arg_a,
+                        false -> cond_id
+                    };
+                    let negated: bool8 = cond_inst.op == |lp_ir|::OP_LOG_NOT;
+                    match unwrapped_id == 0u32 || ((unwrapped_id - 1u32) as u64) >= insts.length {
+                        true -> 0u32,
+                        false -> {
+                            let cmp_inst: |lp_ir|::LoweredInst = insts[(unwrapped_id - 1u32) as u64];
+                            // Mismatch arm: `NE` on true (or `!NE` on false), or `EQ` on false (or `!EQ` on true).
+                            let is_mismatch_arm: bool8 = match {
+                                cmp_inst.op == |lp_ir|::OP_NE -> taken_on_true != negated,
+                                cmp_inst.op == |lp_ir|::OP_EQ -> taken_on_false != negated,
+                                _ -> false
+                            };
+                            match !is_mismatch_arm {
+                                true -> 0u32,
+                                false ->
+                                    find_cas_for_pair(
+                                        program,
+                                        blocks,
+                                        insts,
+                                        args,
+                                        locals,
+                                        b_start,
+                                        b_count,
+                                        blk.inst_start as u64,
+                                        blk.inst_count as u64,
+                                        cmp_inst.arg_a,
+                                        cmp_inst.arg_b,
+                                        0u64,
+                                        scratch
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine find_cas_for_pair(
+        program: @|lp_ir|::LoweredProgram,
+        blocks: @[|lp_ir|::LoweredBlock],
+        insts: @[|lp_ir|::LoweredInst],
+        args: @[u32],
+        locals: @[|lp_ir|::LoweredLocal],
+        b_start: u64,
+        b_count: u64,
+        i_start: u64,
+        i_count: u64,
+        lhs_ssa: u32,
+        rhs_ssa: u32,
+        pos: u64,
+        scratch: @mutable SyncExtractScratch
+    ) -> u32
+        requires b_start <=
+        blocks.length && b_count <=
+        blocks.length - b_start && pos <= i_count
+        reaches |virtual_memory|::OsPageMemory
+        terminates by i_count - pos
+    {
+        let word: u32 = match pos == i_count {
+            true -> 0u32,
+            false -> {
+                let gidx: u64 = i_start +| pos;
+                let inst_id: u32 = |prep|::u64_to_u32_clamped(gidx +| 1u64);
+                let is_cas: bool8 = gidx < insts.length && insts[gidx].op == |lp_ir|::OP_ATOMIC_OP && (insts[gidx].arg_a == |lp_ir|::ATOMIC_OP_COMPARE_EXCHANGE
+                    || insts[gidx].arg_a == |lp_ir|::ATOMIC_OP_COMPARE_EXCHANGE_ONCE) && insts[gidx].imm_u64 >= 2u64;
+                let matched_word: u32 = match !is_cas {
+                    true -> 0u32,
+                    false -> {
+                        let a_start: u64 = insts[gidx].arg_b as u64;
+                        match a_start + 1u64 < args.length {
+                            false -> 0u32,
+                            true -> {
+                                let word_ssa: u32 = args[a_start];
+                                let expected_ssa: u32 = args[a_start + 1u64];
+                                let pair_ok: bool8 = (lhs_ssa == inst_id && rhs_ssa == expected_ssa) || (lhs_ssa == expected_ssa && rhs_ssa == inst_id);
+                                match !pair_ok {
+                                    true -> 0u32,
+                                    false -> {
+                                        let loc: FxResolvedLoc = resolve_fx_ssa_location(
+                                            program,
+                                            blocks,
+                                            insts,
+                                            locals,
+                                            b_start,
+                                            b_count,
+                                            word_ssa,
+                                            @mutable scratch.seg_scratch
+                                        );
+                                        let obs_i: @[u32] = |dynamic_buffer|::as_slice::<u32>(@scratch.obs_word_by_inst);
+                                        let exp_word: u32 = match expected_ssa > 0u32 && ((expected_ssa - 1u32) as u64) < obs_i.length {
+                                            true -> obs_i[(expected_ssa - 1u32) as u64],
+                                            false -> 0u32
+                                        };
+                                        match loc.ok && loc.root_local != 0u32 && exp_word == loc.root_local {
+                                            true -> loc.root_local,
+                                            false -> 0u32
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                };
+                match matched_word != 0u32 {
+                    true -> matched_word,
+                    false -> find_cas_for_pair(program, blocks, insts, args, locals, b_start, b_count, i_start, i_count, lhs_ssa, rhs_ssa, pos + 1u64, scratch)
+                }
+            }
+        };
+        word
+    }
+}
+
+machine collect_sync_retry_edges(
+    program: @|lp_ir|::LoweredProgram,
+    blocks: @[|lp_ir|::LoweredBlock],
+    insts: @[|lp_ir|::LoweredInst],
+    args: @[u32],
+    locals: @[|lp_ir|::LoweredLocal],
+    cfg_edges: @[|cf_graph|::EdgeRow],
+    block_has_cycle: @[u8],
+    b_start: u64,
+    b_count: u64,
+    cursor: u64,
+    guarded_word: u32,
+    scratch: @mutable SyncExtractScratch
+) -> EffectsGateOutcome
+    requires b_start <=
+    blocks.length && b_count <=
+    blocks.length - b_start && cursor <= cfg_edges.length
+    reaches |virtual_memory|::OsPageMemory
+    terminates by cfg_edges.length - cursor
+{
+    let outcome: EffectsGateOutcome = match cursor == cfg_edges.length {
+        true -> gate_ok(),
+        false -> {
+            let e: |cf_graph|::EdgeRow = cfg_edges[cursor];
+            let src_valid: bool8 = e.source_block > 0u64 && (e.source_block - 1u64) < b_count && (e.source_block - 1u64) < block_has_cycle.length;
+            let dst_valid: bool8 = e.target_block > 0u64 && (e.target_block - 1u64) < b_count && (e.target_block - 1u64) < block_has_cycle.length;
+            let in_cycle: bool8 = src_valid && dst_valid && block_has_cycle[e.source_block - 1u64] != 0u8 && block_has_cycle[e.target_block - 1u64] != 0u8;
+            match !in_cycle {
+                true ->
+                    collect_sync_retry_edges(
+                        program,
+                        blocks,
+                        insts,
+                        args,
+                        locals,
+                        cfg_edges,
+                        block_has_cycle,
+                        b_start,
+                        b_count,
+                        cursor + 1u64,
+                        guarded_word,
+                        scratch
+                    ),
+                false -> {
+                    let src_slot: u64 = e.source_block - 1u64;
+                    let dst_slot: u64 = e.target_block - 1u64;
+                    let cas_word: u32 = cas_contention_edge_word(program, blocks, insts, args, locals, b_start, b_count, src_slot, dst_slot, scratch);
+                    let park_ro: @[u32] = |dynamic_buffer|::as_slice::<u32>(@scratch.block_park_word);
+                    let park_word: u32 = match src_slot < park_ro.length {
+                        true -> park_ro[src_slot],
+                        false -> 0u32
+                    };
+                    let edge_kind: u8 = match {
+                        cas_word != 0u32 -> |sync_term|::SYNC_RETRY_CAS_CONTENTION,
+                        park_word != 0u32 -> |sync_term|::SYNC_RETRY_PARKED_WAIT,
+                        _ -> |sync_term|::SYNC_RETRY_CONTROL_FLOW
+                    };
+                    let witness_word: u32 = match {
+                        cas_word != 0u32 -> cas_word,
+                        park_word != 0u32 -> park_word,
+                        _ -> 0u32
+                    };
+                    let mismatch: bool8 = witness_word != 0u32 && guarded_word != 0u32 && witness_word != guarded_word;
+                    match mismatch {
+                        true -> gate_fail(|prep|::u64_to_u32_clamped(e.source_block), 0u32, |sync_term|::SYNC_TERM_WORD_MISMATCH as u32),
+                        false -> {
+                            let next_word: u32 = match witness_word != 0u32 {
+                                true -> witness_word,
+                                false -> guarded_word
+                            };
+                            let pushed: bool8 = |dynamic_buffer|::push_in_place::<|sync_term|::SyncRetryCycleEdge>(
+                                @mutable scratch.retry_edges,
+                                |sync_term|::SyncRetryCycleEdge {
+                                    edge_id: cursor + 1u64,
+                                    source_block: e.source_block,
+                                    target_block: e.target_block,
+                                    kind: edge_kind
+                                }
+                            );
+                            match !pushed {
+                                true -> gate_fail(0u32, 0u32, |sync_term|::SYNC_TERM_CAPACITY_EXHAUSTED as u32),
+                                false ->
+                                    collect_sync_retry_edges(
+                                        program,
+                                        blocks,
+                                        insts,
+                                        args,
+                                        locals,
+                                        cfg_edges,
+                                        block_has_cycle,
+                                        b_start,
+                                        b_count,
+                                        cursor + 1u64,
+                                        next_word,
+                                        scratch
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public machine verify_machine_sync_termination(
+    program: @|lp_ir|::LoweredProgram,
+    lowered_machine: |lp_ir|::LoweredMachine,
+    prepared: @|prep|::MachinePreparedScratch
+) -> EffectsGateOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let blocks: @[|lp_ir|::LoweredBlock] = |dynamic_buffer|::as_slice::<|lp_ir|::LoweredBlock>(@program.blocks);
+    let insts: @[|lp_ir|::LoweredInst] = |dynamic_buffer|::as_slice::<|lp_ir|::LoweredInst>(@program.insts);
+    let args: @[u32] = |dynamic_buffer|::as_slice::<u32>(@program.args);
+    let locals: @[|lp_ir|::LoweredLocal] = |dynamic_buffer|::as_slice::<|lp_ir|::LoweredLocal>(@program.locals);
+    let b_start: u64 = lowered_machine.block_start as u64;
+    let b_count: u64 = lowered_machine.block_count as u64;
+    let outcome: EffectsGateOutcome = match b_count == 0u64 || b_start > blocks.length || b_count > blocks.length - b_start {
+        true -> gate_fail(0u32, 0u32, |sync_term|::SYNC_TERM_INVALID_GRAPH as u32),
+        false ->
+            match sync_extract_scratch_create() {
+                SyncExtractScratchOutcome::Failed -> gate_fail(0u32, 0u32, |sync_term|::SYNC_TERM_CAPACITY_EXHAUSTED as u32),
+                SyncExtractScratchOutcome::Ok { scratch as sc_init } -> {
+                    mutable scratch: SyncExtractScratch = move sc_init;
+                    let id_ok: bool8 = build_machine_sync_identity(
+                        @program.types.publication,
+                        lowered_machine.sym_id,
+                        @mutable scratch.identity_bytes,
+                        @mutable scratch.owner_bytes
+                    );
+                    let res: EffectsGateOutcome = match !id_ok {
+                        true -> gate_fail(0u32, 0u32, |sync_term|::SYNC_TERM_CAPACITY_EXHAUSTED as u32),
+                        false -> {
+                            let obs_ok: bool8 = seed_sync_atomic_observations(program, blocks, insts, args, locals, b_start, b_count, @mutable scratch);
+                            match !obs_ok {
+                                true -> gate_fail(0u32, 0u32, |sync_term|::SYNC_TERM_CAPACITY_EXHAUSTED as u32),
+                                false -> {
+                                    let park_res: ParkScanResult = scan_sync_parked_waits(
+                                        program,
+                                        blocks,
+                                        insts,
+                                        args,
+                                        locals,
+                                        b_start,
+                                        b_count,
+                                        0u64,
+                                        false,
+                                        @mutable scratch
+                                    );
+                                    match !park_res.ok {
+                                        true -> gate_fail(0u32, 0u32, |sync_term|::SYNC_TERM_CAPACITY_EXHAUSTED as u32),
+                                        false -> {
+                                            let edge_res: EffectsGateOutcome = collect_sync_retry_edges(
+                                                program,
+                                                blocks,
+                                                insts,
+                                                args,
+                                                locals,
+                                                |dynamic_buffer|::as_slice::<|cf_graph|::EdgeRow>(@prepared.cfg_edges),
+                                                |dynamic_buffer|::as_slice::<u8>(@prepared.block_has_cycle),
+                                                b_start,
+                                                b_count,
+                                                0u64,
+                                                0u32,
+                                                @mutable scratch
+                                            );
+                                            match !edge_res.ok {
+                                                true -> edge_res,
+                                                false -> {
+                                                    let sync_out: |sync_term|::SyncVerifyOutcome = |sync_term|::verify_sync_termination_wave(
+                                                        lowered_machine,
+                                                        |dynamic_buffer|::as_slice::<u8>(@scratch.identity_bytes),
+                                                        |dynamic_buffer|::as_slice::<u8>(@scratch.owner_bytes),
+                                                        park_res.has_progress_profile,
+                                                        |dynamic_buffer|::as_slice::<|sync_term|::SyncRetryCycleEdge>(@scratch.retry_edges),
+                                                        @program.wave_tables
+                                                    );
+                                                    match sync_out.status == |sync_term|::SYNC_TERM_OK {
+                                                        true -> gate_ok(),
+                                                        false -> gate_fail(0u32, |prep|::u64_to_u32_clamped(sync_out.failing_edge_id), sync_out.status as u32)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    };
+                    sync_extract_scratch_release(move scratch);
+                    res
+                }
+            }
+    };
+    outcome
+}
