@@ -4065,9 +4065,8 @@ machine substitute_atomic_prop(
     {
         let case_id: u64 = (node.b as u64) | ((node.aux as u64) << 32u64);
         let ans: SubstCaseOutcome = resolve_case_binding(@$arena, bindings, node.a, case_id);
-        let outcome: SubstPropOutcome = match ans.status == SUBST_OK {
-            false -> SubstPropOutcome { status: ans.status, prop_id: |sa|::SYMBOLIC_NONE },
-            true ->
+        let outcome: SubstPropOutcome = match {
+            ans.status == SUBST_OK ->
                 match {
                     ans.answer_kind == CASE_ANSWER_TRUE -> {
                         let truth_id: u32 = |sa|::symbolic_arena_intern_truth(arena);
@@ -4091,7 +4090,63 @@ machine substitute_atomic_prop(
                         }
                     },
                     _ -> SubstPropOutcome { status: SUBST_UNPROVED, prop_id: |sa|::SYMBOLIC_NONE }
+                },
+            ans.status == SUBST_UNPROVED && bindings.mode == BINDING_MODE_STORAGE -> {
+                let subj_lookup: |sa|::CaseSubjectLookup = |sa|::symbolic_arena_get_case_subject(@$arena, node.a);
+                match subj_lookup.found {
+                    false -> SubstPropOutcome { status: SUBST_REFUSED_FOREIGN, prop_id: |sa|::SYMBOLIC_NONE },
+                    true -> {
+                        let mapped_place: u64 = resolve_whole_place_binding(bindings, subj_lookup.row.root_place);
+                        match mapped_place == 0u64 {
+                            true -> SubstPropOutcome { status: SUBST_UNPROVED, prop_id: |sa|::SYMBOLIC_NONE },
+                            false -> {
+                                let new_subj: u32 = match subj_lookup.row.path_len == 0u32 {
+                                    true -> {
+                                        let empty_segs: [|sa|::PathSegmentRow; 0] = [];
+                                        |sa|::symbolic_arena_intern_case_subject(arena, mapped_place, @empty_segs[..])
+                                    },
+                                    false ->
+                                        match |dynamic_buffer|::allocate::<|sa|::PathSegmentRow>(0u64) {
+                                            |dynamic_buffer|::CreateOutcome::Failed -> |sa|::SYMBOLIC_NONE,
+                                            |dynamic_buffer|::CreateOutcome::Ok { buffer as path_buf_in } -> {
+                                                mutable path_buf: |dynamic_buffer|::DynamicBuffer<|sa|::PathSegmentRow> = move path_buf_in;
+                                                let pool: @[|sa|::PathSegmentRow] = |dynamic_buffer|::as_slice::<|sa|::PathSegmentRow>(@arena.scalars.path_segments);
+                                                let p_start: u64 = subj_lookup.row.path_start as u64;
+                                                let p_len: u64 = subj_lookup.row.path_len as u64;
+                                                let copied: bool8 = p_start <= pool.length && p_len <= pool.length - p_start && |dynamic_buffer|::extend_from_slice_in_place::<|sa|::PathSegmentRow>(
+                                                    @mutable path_buf,
+                                                    @pool[p_start..(p_start + p_len)]
+                                                );
+                                                let interned_subj: u32 = match copied {
+                                                    false -> |sa|::SYMBOLIC_NONE,
+                                                    true ->
+                                                        |sa|::symbolic_arena_intern_case_subject(
+                                                            arena,
+                                                            mapped_place,
+                                                            |dynamic_buffer|::as_slice::<|sa|::PathSegmentRow>(@path_buf)
+                                                        )
+                                                };
+                                                |dynamic_buffer|::release::<|sa|::PathSegmentRow>(move path_buf);
+                                                interned_subj
+                                            }
+                                        }
+                                };
+                                match new_subj == |sa|::SYMBOLIC_NONE {
+                                    true -> SubstPropOutcome { status: SUBST_ALLOC_FAILED, prop_id: |sa|::SYMBOLIC_NONE },
+                                    false -> {
+                                        let rewritten: u32 = |sa|::symbolic_arena_intern_case_membership(arena, new_subj, case_id);
+                                        match rewritten == |sa|::SYMBOLIC_NONE {
+                                            true -> SubstPropOutcome { status: SUBST_ALLOC_FAILED, prop_id: |sa|::SYMBOLIC_NONE },
+                                            false -> SubstPropOutcome { status: SUBST_OK, prop_id: rewritten }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
+            },
+            _ -> SubstPropOutcome { status: ans.status, prop_id: |sa|::SYMBOLIC_NONE }
         };
         outcome
     }
