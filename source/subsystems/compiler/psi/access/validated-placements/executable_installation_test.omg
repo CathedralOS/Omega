@@ -1,0 +1,245 @@
+// Positive and negative twin tests for sealed `AdmittedExecutableQualification`,
+// linear `CodePlacement` lifecycle, W^X enforcement, digest validation, and
+// retirement/quarantine gates.
+
+use executable_installation.omg as ei;
+
+public trait ExecutableInstallationTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    condition: bool8
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine sample_digest(
+    seed: u64
+) -> |ei|::Digest256
+    requires seed <= 1000000u64
+{
+    |ei|::Digest256 {
+        word0: seed,
+        word1: seed + 1u64,
+        word2: seed + 2u64,
+        word3: seed + 3u64
+    }
+}
+
+machine sample_artifact(
+) -> |ei|::AdmittedExecutableQualification {
+    |ei|::admit_executable_artifact(7u64, sample_digest(17u64), sample_digest(34u64), 4u32, 4096u64, 9001u64)
+}
+
+machine run_full_lifecycle(
+    wx_mode: u8,
+    audience: u8,
+    replacement_quiescence_proved: bool8
+)
+    crashes? Trap
+{
+    let artifact: |ei|::AdmittedExecutableQualification = sample_artifact();
+    assert_true(|ei|::artifact_is_valid(artifact));
+
+    let mat_digest: |ei|::Digest256 = sample_digest(51u64);
+    let step_writable: |ei|::CodePlacementStep = |ei|::code_placement_new_writable(9001u64, 8192u64);
+    assert_true(step_writable.status == |ei|::EI_OK);
+    assert_true(step_writable.placement.phase == |ei|::PHASE_WRITABLE);
+
+    let step_mat: |ei|::CodePlacementStep = |ei|::code_placement_materialize(step_writable.placement, artifact, mat_digest);
+    assert_true(step_mat.status == |ei|::EI_OK);
+    assert_true(step_mat.placement.phase == |ei|::PHASE_MATERIALIZED);
+
+    let step_frozen: |ei|::CodePlacementStep = |ei|::code_placement_freeze(step_mat.placement);
+    assert_true(step_frozen.status == |ei|::EI_OK);
+    assert_true(step_frozen.placement.phase == |ei|::PHASE_FROZEN);
+
+    let step_valid: |ei|::CodePlacementStep = |ei|::code_placement_validate_final_bytes(step_frozen.placement, mat_digest, 4096u64);
+    assert_true(step_valid.status == |ei|::EI_OK);
+    assert_true(step_valid.placement.phase == |ei|::PHASE_VALIDATED);
+
+    let report: |ei|::InstallationProviderReport = |ei|::InstallationProviderReport {
+        wx_mode: wx_mode,
+        audience: audience,
+        local_installation_complete: true,
+        visibility_complete: true,
+        replacement_quiescence_proved: replacement_quiescence_proved
+    };
+    let step_installed: |ei|::CodePlacementStep = |ei|::code_placement_install(step_valid.placement, report);
+    assert_true(step_installed.status == |ei|::EI_OK);
+    assert_true(step_installed.placement.phase == |ei|::PHASE_INSTALLED);
+    assert_true(step_installed.placement.wx_mode == wx_mode);
+    assert_true(step_installed.placement.audience == audience);
+
+    let facts: |ei|::RetirementCompletionFacts = |ei|::RetirementCompletionFacts {
+        quiescent: true,
+        execute_removed: true,
+        write_restored: true,
+        provider_completed: true,
+        active_entry_pins: 0u64
+    };
+    let step_retired: |ei|::CodePlacementStep = |ei|::code_placement_retire(step_installed.placement, facts);
+    assert_true(step_retired.status == |ei|::EI_OK);
+    assert_true(step_retired.placement.phase == |ei|::PHASE_WRITABLE);
+}
+
+// Positive twin: full linear lifecycle passes under HardwareEnforced and ConventionOnly W^X.
+public machine test_full_executable_installation_lifecycle_passes()
+    satisfies ExecutableInstallationTests::run
+    crashes? Trap
+{
+    run_full_lifecycle(|ei|::WX_HARDWARE_ENFORCED, |ei|::AUDIENCE_DORMANT_OR_LOCAL, false);
+    run_full_lifecycle(|ei|::WX_HARDWARE_ENFORCED, |ei|::AUDIENCE_FUTURE_REMOTE_FETCHER, false);
+    run_full_lifecycle(|ei|::WX_CONVENTION_ONLY, |ei|::AUDIENCE_ACTIVE_EXECUTOR_REPLACEMENT, true);
+}
+
+// Negative twin 1: WriteXorExecuteMode::Unsupported and unknown tags reject.
+public machine test_unsupported_wx_rejects()
+    satisfies ExecutableInstallationTests::run
+    crashes? Trap
+{
+    let artifact: |ei|::AdmittedExecutableQualification = sample_artifact();
+    let mat_digest: |ei|::Digest256 = sample_digest(68u64);
+    let step_w: |ei|::CodePlacementStep = |ei|::code_placement_new_writable(9001u64, 8192u64);
+    let step_m: |ei|::CodePlacementStep = |ei|::code_placement_materialize(step_w.placement, artifact, mat_digest);
+    let step_f: |ei|::CodePlacementStep = |ei|::code_placement_freeze(step_m.placement);
+    let step_v: |ei|::CodePlacementStep = |ei|::code_placement_validate_final_bytes(step_f.placement, mat_digest, 4096u64);
+    assert_true(step_v.status == |ei|::EI_OK);
+
+    let unsupported_report: |ei|::InstallationProviderReport = |ei|::InstallationProviderReport {
+        wx_mode: |ei|::WX_UNSUPPORTED,
+        audience: |ei|::AUDIENCE_DORMANT_OR_LOCAL,
+        local_installation_complete: true,
+        visibility_complete: true,
+        replacement_quiescence_proved: true
+    };
+    let rejected: |ei|::CodePlacementStep = |ei|::code_placement_install(step_v.placement, unsupported_report);
+    assert_true(rejected.status == |ei|::EI_ERR_WX_UNSUPPORTED);
+    assert_true(rejected.placement.phase == |ei|::PHASE_VALIDATED);
+
+    let unknown_wx_report: |ei|::InstallationProviderReport = |ei|::InstallationProviderReport {
+        wx_mode: 99u8,
+        audience: |ei|::AUDIENCE_DORMANT_OR_LOCAL,
+        local_installation_complete: true,
+        visibility_complete: true,
+        replacement_quiescence_proved: true
+    };
+    let rejected_unknown: |ei|::CodePlacementStep = |ei|::code_placement_install(rejected.placement, unknown_wx_report);
+    assert_true(rejected_unknown.status == |ei|::EI_ERR_WX_UNSUPPORTED);
+    assert_true(rejected_unknown.placement.phase == |ei|::PHASE_VALIDATED);
+}
+
+// Negative twin 2: mutated artifact and tampered final bytes after freeze reject.
+public machine test_mutated_artifact_and_tampered_final_bytes_reject()
+    satisfies ExecutableInstallationTests::run
+    crashes? Trap
+{
+    let artifact: |ei|::AdmittedExecutableQualification = sample_artifact();
+    let mat_digest: |ei|::Digest256 = sample_digest(85u64);
+    let tampered_digest: |ei|::Digest256 = sample_digest(153u64);
+
+    let step_w: |ei|::CodePlacementStep = |ei|::code_placement_new_writable(9001u64, 8192u64);
+    let step_m: |ei|::CodePlacementStep = |ei|::code_placement_materialize(step_w.placement, artifact, mat_digest);
+    let step_f: |ei|::CodePlacementStep = |ei|::code_placement_freeze(step_m.placement);
+    let tampered: |ei|::CodePlacementStep = |ei|::code_placement_validate_final_bytes(step_f.placement, tampered_digest, 4096u64);
+    assert_true(tampered.status == |ei|::EI_ERR_FINAL_BYTES_DIGEST_MISMATCH);
+    assert_true(tampered.placement.phase == |ei|::PHASE_FROZEN);
+
+    let mutated: |ei|::AdmittedExecutableQualification = |ei|::invalidate_artifact_on_mutation(artifact);
+    assert_true(!|ei|::artifact_is_valid(mutated));
+    let fresh_w: |ei|::CodePlacementStep = |ei|::code_placement_new_writable(9001u64, 8192u64);
+    let rejected_mutated: |ei|::CodePlacementStep = |ei|::code_placement_materialize(fresh_w.placement, mutated, mat_digest);
+    assert_true(rejected_mutated.status == |ei|::EI_ERR_ARTIFACT_MUTATED);
+    assert_true(rejected_mutated.placement.phase == |ei|::PHASE_WRITABLE);
+}
+
+// Negative twin 3: out-of-order state transitions reject and preserve state.
+public machine test_out_of_order_transitions_reject()
+    satisfies ExecutableInstallationTests::run
+    crashes? Trap
+{
+    let artifact: |ei|::AdmittedExecutableQualification = sample_artifact();
+    let mat_digest: |ei|::Digest256 = sample_digest(102u64);
+    let valid_report: |ei|::InstallationProviderReport = |ei|::InstallationProviderReport {
+        wx_mode: |ei|::WX_HARDWARE_ENFORCED,
+        audience: |ei|::AUDIENCE_DORMANT_OR_LOCAL,
+        local_installation_complete: true,
+        visibility_complete: true,
+        replacement_quiescence_proved: true
+    };
+
+    let step_w: |ei|::CodePlacementStep = |ei|::code_placement_new_writable(9001u64, 8192u64);
+    let bad_freeze: |ei|::CodePlacementStep = |ei|::code_placement_freeze(step_w.placement);
+    assert_true(bad_freeze.status == |ei|::EI_ERR_INVALID_PHASE);
+    let bad_install: |ei|::CodePlacementStep = |ei|::code_placement_install(step_w.placement, valid_report);
+    assert_true(bad_install.status == |ei|::EI_ERR_INVALID_PHASE);
+
+    let step_m: |ei|::CodePlacementStep = |ei|::code_placement_materialize(step_w.placement, artifact, mat_digest);
+    let bad_validate: |ei|::CodePlacementStep = |ei|::code_placement_validate_final_bytes(step_m.placement, mat_digest, 4096u64);
+    assert_true(bad_validate.status == |ei|::EI_ERR_INVALID_PHASE);
+
+    let step_f: |ei|::CodePlacementStep = |ei|::code_placement_freeze(step_m.placement);
+    let write_after_freeze: |ei|::CodePlacementStep = |ei|::code_placement_materialize(step_f.placement, artifact, mat_digest);
+    assert_true(write_after_freeze.status == |ei|::EI_ERR_INVALID_PHASE);
+    let install_before_validate: |ei|::CodePlacementStep = |ei|::code_placement_install(step_f.placement, valid_report);
+    assert_true(install_before_validate.status == |ei|::EI_ERR_INVALID_PHASE);
+}
+
+// Negative twin 4: incomplete retirement drain transitions to Quarantined and
+// permanently blocks address-space reclamation or reuse.
+public machine test_incomplete_retirement_drain_quarantines_and_blocks_reuse()
+    satisfies ExecutableInstallationTests::run
+    crashes? Trap
+{
+    let artifact: |ei|::AdmittedExecutableQualification = sample_artifact();
+    let mat_digest: |ei|::Digest256 = sample_digest(119u64);
+    let step_w: |ei|::CodePlacementStep = |ei|::code_placement_new_writable(9001u64, 8192u64);
+    let step_m: |ei|::CodePlacementStep = |ei|::code_placement_materialize(step_w.placement, artifact, mat_digest);
+    let step_f: |ei|::CodePlacementStep = |ei|::code_placement_freeze(step_m.placement);
+    let step_v: |ei|::CodePlacementStep = |ei|::code_placement_validate_final_bytes(step_f.placement, mat_digest, 4096u64);
+    let report: |ei|::InstallationProviderReport = |ei|::InstallationProviderReport {
+        wx_mode: |ei|::WX_HARDWARE_ENFORCED,
+        audience: |ei|::AUDIENCE_ACTIVE_EXECUTOR_REPLACEMENT,
+        local_installation_complete: true,
+        visibility_complete: true,
+        replacement_quiescence_proved: true
+    };
+    let step_i: |ei|::CodePlacementStep = |ei|::code_placement_install(step_v.placement, report);
+    assert_true(step_i.status == |ei|::EI_OK);
+
+    let live_pin_facts: |ei|::RetirementCompletionFacts = |ei|::RetirementCompletionFacts {
+        quiescent: true,
+        execute_removed: true,
+        write_restored: true,
+        provider_completed: true,
+        active_entry_pins: 1u64
+    };
+    let quarantined: |ei|::CodePlacementStep = |ei|::code_placement_retire(step_i.placement, live_pin_facts);
+    assert_true(quarantined.status == |ei|::EI_ERR_QUARANTINED_INCOMPLETE_DRAIN);
+    assert_true(quarantined.placement.phase == |ei|::PHASE_QUARANTINED);
+
+    // Quarantined placement can never be re-materialized or retired back to Writable.
+    let reuse_attempt: |ei|::CodePlacementStep = |ei|::code_placement_materialize(quarantined.placement, artifact, mat_digest);
+    assert_true(reuse_attempt.status == |ei|::EI_ERR_PLACEMENT_QUARANTINED);
+    assert_true(reuse_attempt.placement.phase == |ei|::PHASE_QUARANTINED);
+
+    let clean_facts: |ei|::RetirementCompletionFacts = |ei|::RetirementCompletionFacts {
+        quiescent: true,
+        execute_removed: true,
+        write_restored: true,
+        provider_completed: true,
+        active_entry_pins: 0u64
+    };
+    let retry_retire: |ei|::CodePlacementStep = |ei|::code_placement_retire(quarantined.placement, clean_facts);
+    assert_true(retry_retire.status == |ei|::EI_ERR_PLACEMENT_QUARANTINED);
+    assert_true(retry_retire.placement.phase == |ei|::PHASE_QUARANTINED);
+}

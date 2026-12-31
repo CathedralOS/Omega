@@ -25,6 +25,8 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::wildcard_enum_match_arm)]
 
+#[path = "src/executable_installation.rs"]
+pub mod executable_installation;
 #[path = "src/execution/execution.rs"]
 mod execution;
 #[path = "src/linux_arguments.rs"]
@@ -40,6 +42,11 @@ mod runtime_boundary;
 
 /// Low-level host bindings and entry storage for embedders of the PSI interpreter.
 pub mod embedding {
+    pub use crate::executable_installation::{
+        HostExecutableInstallationError, HostExecutableInstallationRequest,
+        HostExecutableReceiverGate, admit_host_executable_artifact, wx_mode_from_policy_tag,
+        wx_mode_to_policy_tag,
+    };
     pub use crate::execution::{
         EstablishedEntry, HostContext, HostedTerminalProgram, establish_host_entry,
         establish_private_entry_ram, execute_installed,

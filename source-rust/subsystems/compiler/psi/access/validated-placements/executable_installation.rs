@@ -88,6 +88,17 @@ impl AdmittedExecutableQualification {
     }
 }
 
+/// Construct a non-zero `PlacementId` for a receiver-admitted executable
+/// placement. Rejects zero.
+pub fn executable_placement_id(raw_id: u64) -> Result<PlacementId, AccessPlanDiagnostic> {
+    if raw_id == 0 {
+        return Err(AccessPlanDiagnostic(
+            "executable code placement identity must be non-zero".into(),
+        ));
+    }
+    Ok(PlacementId(raw_id))
+}
+
 /// Seal an immutable artifact as `Artifact::AdmittedExecutable` after canonical
 /// decode and receiver contract/evidence admission.
 pub fn admit_executable_artifact(
@@ -594,5 +605,95 @@ mod tests {
             .materialize(&artifact, [0x44; 32])
             .expect_err("mutated artifact must not materialize");
         assert!(error.0.contains("AdmittedExecutable"));
+    }
+
+    #[test]
+    fn executable_installation_rejects_out_of_order_transitions_and_quarantined_reuse() {
+        let placement_id = test_placement_id();
+        let artifact = admit_executable_artifact(
+            test_qual_id(),
+            [0x11; 32],
+            [0x22; 32],
+            1,
+            4096,
+            placement_id,
+        )
+        .expect("admit");
+        let writable = CodePlacement::new_writable(placement_id, 8192).expect("writable");
+        // Cannot freeze, validate, install, or retire before materializing.
+        let (writable, _) = writable.freeze().expect_err("freeze before materialize");
+        let (writable, _) = writable
+            .validate_final_bytes([0x55; 32], 4096)
+            .expect_err("validate before freeze");
+        let (writable, _) = writable
+            .install(InstallationProviderReport {
+                wx_mode: WriteXorExecuteMode::HardwareEnforced,
+                audience: InstallationAudience::DormantOrLocal,
+                local_installation_complete: true,
+                visibility_complete: true,
+                replacement_quiescence_proved: true,
+            })
+            .expect_err("install before validate");
+        let materialized = writable
+            .materialize(&artifact, [0x55; 32])
+            .expect("materialize");
+        // Cannot validate before freeze.
+        let (materialized, _) = materialized
+            .validate_final_bytes([0x55; 32], 4096)
+            .expect_err("validate before freeze");
+        let frozen = materialized.freeze().expect("freeze");
+        // Cannot materialize (write) after freeze or install before validate.
+        let (frozen, _) = frozen
+            .materialize(&artifact, [0x66; 32])
+            .expect_err("write after freeze");
+        let (frozen, _) = frozen
+            .install(InstallationProviderReport {
+                wx_mode: WriteXorExecuteMode::HardwareEnforced,
+                audience: InstallationAudience::DormantOrLocal,
+                local_installation_complete: true,
+                visibility_complete: true,
+                replacement_quiescence_proved: true,
+            })
+            .expect_err("install before validate");
+        let installed = frozen
+            .validate_final_bytes([0x55; 32], 4096)
+            .expect("validate")
+            .install(InstallationProviderReport {
+                wx_mode: WriteXorExecuteMode::HardwareEnforced,
+                audience: InstallationAudience::DormantOrLocal,
+                local_installation_complete: true,
+                visibility_complete: true,
+                replacement_quiescence_proved: true,
+            })
+            .expect("install");
+        let (quarantined, _) = installed
+            .retire(RetirementCompletionFacts {
+                quiescent: false,
+                execute_removed: true,
+                write_restored: true,
+                provider_completed: true,
+            })
+            .expect_err("incomplete drain must quarantine");
+        // Quarantined placement can never be re-materialized, installed, or retired.
+        let (quarantined, _) = quarantined
+            .materialize(&artifact, [0x55; 32])
+            .expect_err("quarantined placement must not be reused");
+        let (quarantined, _) = quarantined
+            .install(InstallationProviderReport {
+                wx_mode: WriteXorExecuteMode::HardwareEnforced,
+                audience: InstallationAudience::DormantOrLocal,
+                local_installation_complete: true,
+                visibility_complete: true,
+                replacement_quiescence_proved: true,
+            })
+            .expect_err("quarantined placement must not install");
+        let (_, _) = quarantined
+            .retire(RetirementCompletionFacts {
+                quiescent: true,
+                execute_removed: true,
+                write_restored: true,
+                provider_completed: true,
+            })
+            .expect_err("quarantined placement must not retire back to writable");
     }
 }

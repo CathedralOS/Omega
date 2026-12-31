@@ -41,7 +41,7 @@ pub use device_access::{
 pub use executable_installation::{
     AdmittedExecutableQualification, CodePlacement, CodePlacementPhase, InstallationAudience,
     InstallationProviderReport, RetirementCompletionFacts, WriteXorExecuteMode,
-    admit_executable_artifact,
+    admit_executable_artifact, executable_placement_id,
 };
 pub use plan::{
     AccessPlan, PlacementId, PlacementSnapshot, ValidatedPlacement, normalize_access_plan,
