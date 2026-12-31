@@ -214,8 +214,11 @@ pub fn caller_demand(
         // Reserve slot 0 for entry arguments so crossing frontiers append
         // without shifting the vector.
         let mut frontiers = vec![Vec::new()];
-        for block in &body.blocks {
-            for operation in &block.operations {
+        let body_ref =
+            crate::module_analyses::body_cursor::MachineBodyRef::from_machine_in(module, body);
+        for block_slot in 0..body_ref.len() {
+            for op_index in 0..body_ref.block_op_count(block_slot) {
+                let operation = body_ref.op_at(block_slot, op_index);
                 if let Some(call) = operation.declared_invocation() {
                     child(module, call.callee, &mut children)?;
                 } else if let OperationKind::CallMachine { contract, .. } = operation.kind {
@@ -274,10 +277,11 @@ pub fn caller_demand(
                 });
                 frontiers.push(values);
             }
-            if let Some((_, call)) = block.terminator.declared_invocation() {
+            let terminator = body_ref.terminator_at(block_slot);
+            if let Some((_, call)) = terminator.declared_invocation() {
                 child(module, call.callee, &mut children)?;
             }
-            for (_, actions) in block.terminator.cleanup_rosters() {
+            for (_, actions) in terminator.cleanup_rosters() {
                 children.extend(
                     actions
                         .iter()

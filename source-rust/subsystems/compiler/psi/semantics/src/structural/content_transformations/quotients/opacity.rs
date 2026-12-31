@@ -257,8 +257,17 @@ pub(crate) fn validate_quotient_opacity(module: &TerminalModule) -> Result<(), &
                 }
             }
         }
-        for block in &machine.blocks {
-            if let terminal_psi::Terminator::StructuralCase { source, path, .. } = &block.terminator
+        let body =
+            crate::module_analyses::body_cursor::MachineBodyRef::from_machine_in(module, machine);
+        for block_slot in 0..body.len() {
+            if let Some((_, term_row)) = body.slab_term_row(block_slot)
+                && term_row.term_tag()
+                    != Some(terminal_psi::machines::body_slab::TermTag::StructuralCase)
+            {
+                continue;
+            }
+            if let terminal_psi::Terminator::StructuralCase { source, path, .. } =
+                &*body.terminator_at(block_slot)
             {
                 let root = binding_types
                     .get(*source)

@@ -239,26 +239,33 @@ pub(crate) fn validate_producers(
     let has_ancestry = derivations
         .iter()
         .any(|derived| !derived.ancestry.is_empty());
+    let body =
+        crate::module_analyses::body_cursor::MachineBodyRef::from_machine_in(module, machine);
     let mut consumer_position = None;
-    let mut operation_index: Vec<(OperationId, semantic_vocabulary::BlockId, usize, &Operation)> =
-        if has_ancestry {
-            Vec::with_capacity(
-                machine
-                    .blocks
-                    .iter()
-                    .map(|block| block.operations.len())
-                    .sum(),
-            )
-        } else {
-            Vec::new()
-        };
-    for block in &machine.blocks {
-        for (ordinal, candidate) in block.operations.iter().enumerate() {
-            if candidate.id == operation.id && consumer_position.is_none() {
-                consumer_position = Some((block.id, ordinal));
+    let mut operation_index: Vec<(
+        OperationId,
+        semantic_vocabulary::BlockId,
+        usize,
+        std::borrow::Cow<'_, Operation>,
+    )> = if has_ancestry {
+        Vec::with_capacity((0..body.len()).map(|s| body.block_op_count(s)).sum())
+    } else {
+        Vec::new()
+    };
+    for block_slot in 0..body.len() {
+        let block_id = body.block_id(block_slot);
+        for ordinal in 0..body.block_op_count(block_slot) {
+            let candidate_id = body.op_id_at(block_slot, ordinal);
+            if candidate_id == operation.id && consumer_position.is_none() {
+                consumer_position = Some((block_id, ordinal));
             }
             if has_ancestry {
-                operation_index.push((candidate.id, block.id, ordinal, candidate));
+                operation_index.push((
+                    candidate_id,
+                    block_id,
+                    ordinal,
+                    body.op_at(block_slot, ordinal),
+                ));
             }
         }
     }
@@ -284,7 +291,7 @@ pub(crate) fn validate_producers(
             let entry_index = operation_index
                 .binary_search_by_key(&step.producer_operation, |(identity, _, _, _)| *identity)
                 .map_err(|_| "content ancestry producer is absent")?;
-            let (_, producer_block, producer_ord, producer) = operation_index[entry_index];
+            let (_, producer_block, producer_ord, ref producer) = operation_index[entry_index];
             if (producer_block == consumer_block && producer_ord >= consumer_ord)
                 || !dominators.dominates(producer_block, consumer_block)
             {
@@ -384,12 +391,21 @@ fn call_input_origins(
             super::forwarding::call_input(module, callee, &output.path, projection, traversal)?;
         return Ok(vec![transferred_input(callee, operation, input)?]);
     }
+    let callee_body =
+        crate::module_analyses::body_cursor::MachineBodyRef::from_machine_in(module, callee);
     let mut origin = None;
-    for block in &callee.blocks {
+    for block_slot in 0..callee_body.len() {
         traversal.visit()?;
+        if let Some((_, term_row)) = callee_body.slab_term_row(block_slot)
+            && term_row.term_tag()
+                != Some(terminal_psi::machines::body_slab::TermTag::ReturnStructural)
+        {
+            continue;
+        }
+        let terminator = callee_body.terminator_at(block_slot);
         let terminal_psi::Terminator::ReturnStructural {
             returned_claims, ..
-        } = &block.terminator
+        } = &*terminator
         else {
             continue;
         };
@@ -554,55 +570,59 @@ pub(super) fn local_roots(
     traversal.active.push(key);
     let result = (|| {
         let mut roots = arrivals::roots(module, machine, claim, projection, traversal)?;
-        for operation in machine.blocks.iter().flat_map(|block| &block.operations) {
-            traversal.visit()?;
-            let mut candidates = Vec::new();
-            if let OperationKind::TransformContent { derivations, .. } = &operation.kind {
-                for derived in derivations.iter().filter(|derived| {
-                    derived
-                        .outputs
-                        .iter()
-                        .any(|output| output.claim == claim && output.projection == projection)
-                }) {
-                    if derived.inputs.is_empty() {
-                        return Err("content ancestry transformation has no parent");
-                    }
-                    let mut parents = Vec::new();
-                    for input in &derived.inputs {
-                        if input.projection != projection {
-                            return Err("content ancestry changes qualification owner");
+        let body =
+            crate::module_analyses::body_cursor::MachineBodyRef::from_machine_in(module, machine);
+        for block_slot in 0..body.len() {
+            for op_index in 0..body.block_op_count(block_slot) {
+                let operation = body.op_at(block_slot, op_index);
+                traversal.visit()?;
+                let mut candidates = Vec::new();
+                if let OperationKind::TransformContent { derivations, .. } = &operation.kind {
+                    for derived in derivations.iter().filter(|derived| {
+                        derived
+                            .outputs
+                            .iter()
+                            .any(|output| output.claim == claim && output.projection == projection)
+                    }) {
+                        if derived.inputs.is_empty() {
+                            return Err("content ancestry transformation has no parent");
                         }
-                        parents.push(input.claim);
+                        let mut parents = Vec::new();
+                        for input in &derived.inputs {
+                            if input.projection != projection {
+                                return Err("content ancestry changes qualification owner");
+                            }
+                            parents.push(input.claim);
+                        }
+                        candidates.push(parents);
                     }
-                    candidates.push(parents);
-                }
-            } else if operation.kind.direct_callee().is_some()
-                && operation
-                    .result
-                    .as_structural()
-                    .is_some_and(|result| result.claims.iter().any(|output| output.claim == claim))
-            {
-                candidates.push(call_input_origins(
-                    module, operation, claim, projection, traversal,
-                )?);
-            } else if let OperationKind::BoundaryCall { boundary, .. } = &operation.kind
-                && let Some(result) = operation.result.as_structural()
-                && let Some(binding) = result.claims.iter().find(|output| output.claim == claim)
-            {
-                let (result_domains, _) = terminal_psi::StructuralPathQualification::select(
-                    &result.qualifications,
-                    &result.projected_qualifications,
-                    &binding.path,
-                );
-                let establishes_projection =
-                    module
-                        .boundary_machine(*boundary)
-                        .is_some_and(|declaration| {
-                            let contract_result = declaration.structural_contract_result();
-                            module.types.structural_domains.iter().any(|domain| {
-                                let establishes_at_path = result_domains.contains(&domain.id)
-                                    || contract_result.is_some_and(|(declared_result, carrier)| {
-                                        declaration.membership_ensures.iter().any(|row| {
+                } else if operation.kind.direct_callee().is_some()
+                    && operation.result.as_structural().is_some_and(|result| {
+                        result.claims.iter().any(|output| output.claim == claim)
+                    })
+                {
+                    candidates.push(call_input_origins(
+                        module, &operation, claim, projection, traversal,
+                    )?);
+                } else if let OperationKind::BoundaryCall { boundary, .. } = &operation.kind
+                    && let Some(result) = operation.result.as_structural()
+                    && let Some(binding) = result.claims.iter().find(|output| output.claim == claim)
+                {
+                    let (result_domains, _) = terminal_psi::StructuralPathQualification::select(
+                        &result.qualifications,
+                        &result.projected_qualifications,
+                        &binding.path,
+                    );
+                    let establishes_projection =
+                        module
+                            .boundary_machine(*boundary)
+                            .is_some_and(|declaration| {
+                                let contract_result = declaration.structural_contract_result();
+                                module.types.structural_domains.iter().any(|domain| {
+                                    let establishes_at_path = result_domains.contains(&domain.id)
+                                        || contract_result.is_some_and(
+                                            |(declared_result, carrier)| {
+                                                declaration.membership_ensures.iter().any(|row| {
                                             let terminal_psi::RuntimeDomainMembership::Structural {
                                                 root,
                                                 path,
@@ -625,51 +645,54 @@ pub(super) fn local_roots(
                                                 resolved.as_slice() == binding.path.as_ref()
                                             })
                                         })
-                                    });
-                                establishes_at_path
-                                    && domain
-                                        .content_projection
-                                        .as_ref()
-                                        .is_some_and(|row| row.identity == projection)
-                                    && domain.authorizes_boundary_requirement(
-                                        declaration.identity,
-                                        declaration
-                                            .declaration
+                                            },
+                                        );
+                                    establishes_at_path
+                                        && domain
+                                            .content_projection
                                             .as_ref()
-                                            .map(|callable| &callable.source.state),
-                                    )
-                            })
-                        });
-                if establishes_projection {
-                    if roots.as_ref().is_some_and(|previous| previous != &[claim]) {
+                                            .is_some_and(|row| row.identity == projection)
+                                        && domain.authorizes_boundary_requirement(
+                                            declaration.identity,
+                                            declaration
+                                                .declaration
+                                                .as_ref()
+                                                .map(|callable| &callable.source.state),
+                                        )
+                                })
+                            });
+                    if establishes_projection {
+                        if roots.as_ref().is_some_and(|previous| previous != &[claim]) {
+                            return Err("content ancestry has conflicting producer input rosters");
+                        }
+                        roots = Some(vec![claim]);
+                        continue;
+                    }
+                    candidates.push(boundary_input_origins(
+                        module, machine, &operation, claim, projection, traversal,
+                    )?);
+                }
+                for parents in candidates {
+                    let mut candidate = Vec::new();
+                    for parent in parents {
+                        candidate
+                            .extend(local_roots(module, machine, parent, projection, traversal)?);
+                    }
+                    if candidate.len() > 1 {
+                        if !candidate.is_sorted() {
+                            candidate.sort_unstable();
+                        }
+                        candidate.dedup();
+                    }
+                    if candidate.is_empty()
+                        || roots
+                            .as_ref()
+                            .is_some_and(|previous| previous != &candidate)
+                    {
                         return Err("content ancestry has conflicting producer input rosters");
                     }
-                    roots = Some(vec![claim]);
-                    continue;
+                    roots = Some(candidate);
                 }
-                candidates.push(boundary_input_origins(
-                    module, machine, operation, claim, projection, traversal,
-                )?);
-            }
-            for parents in candidates {
-                let mut candidate = Vec::new();
-                for parent in parents {
-                    candidate.extend(local_roots(module, machine, parent, projection, traversal)?);
-                }
-                if candidate.len() > 1 {
-                    if !candidate.is_sorted() {
-                        candidate.sort_unstable();
-                    }
-                    candidate.dedup();
-                }
-                if candidate.is_empty()
-                    || roots
-                        .as_ref()
-                        .is_some_and(|previous| previous != &candidate)
-                {
-                    return Err("content ancestry has conflicting producer input rosters");
-                }
-                roots = Some(candidate);
             }
         }
         roots.ok_or("content ancestry cannot relate the returned qualification to an input")

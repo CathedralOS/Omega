@@ -464,8 +464,8 @@ struct BlockLiveness {
 }
 
 impl BlockLiveness {
-    fn compute(machine: &TerminalMachine) -> Self {
-        let block_count = machine.blocks.len();
+    fn compute(body: crate::module_analyses::body_cursor::MachineBodyRef<'_>) -> Self {
+        let block_count = body.len();
         if block_count == 0 {
             return Self {
                 names: Vec::new(),
@@ -486,10 +486,11 @@ impl BlockLiveness {
         let mut uses: Vec<Name> = Vec::new();
         let mut defs: Vec<Name> = Vec::new();
         let mut op_uses = Vec::new();
-        for block in &machine.blocks {
+        for block_slot in 0..block_count {
+            let block = body.block_at(block_slot);
             uses.clear();
             defs.clear();
-            push_terminator_uses(block, &mut op_uses);
+            push_terminator_uses(&block, &mut op_uses);
             for used in op_uses.drain(..) {
                 use_set.insert(used);
             }
@@ -503,7 +504,7 @@ impl BlockLiveness {
                     use_set.insert(used);
                 }
             }
-            for defined in entry_definitions(block) {
+            for defined in entry_definitions(&block) {
                 use_set.remove(defined);
                 defs.push(defined);
             }
@@ -549,13 +550,13 @@ impl BlockLiveness {
         // Pre-resolve successor block indices into a flat CSR-style list.
         let mut succ_offsets = Vec::with_capacity(block_count + 1);
         let mut succ_targets = Vec::new();
-        for block in &machine.blocks {
+        for block_slot in 0..block_count {
             succ_offsets.push(succ_targets.len());
-            for successor in block.terminator.successor_target_iter() {
-                if let Some(slot) = machine.block_slot(successor) {
+            body.visit_successor_targets(block_slot, |successor| {
+                if let Some(slot) = body.block_slot(successor) {
                     succ_targets.push(slot);
                 }
-            }
+            });
         }
         succ_offsets.push(succ_targets.len());
 
@@ -586,12 +587,12 @@ impl BlockLiveness {
 
     fn collect_live_out(
         &self,
-        machine: &TerminalMachine,
+        body: crate::module_analyses::body_cursor::MachineBodyRef<'_>,
         block: &Block,
     ) -> Result<Vec<Name>, &'static str> {
         let mut live_out_bits = vec![0u64; self.words];
         for successor in block.terminator.successor_target_iter() {
-            let slot = machine
+            let slot = body
                 .block_slot(successor)
                 .ok_or("a suspension crossing's block leaves for an absent block")?;
             let base = slot * self.words;
@@ -654,11 +655,16 @@ impl<'a, 'r> MachineFrontiers<'a, 'r> {
     }
 
     fn with_rows(rows: DescriptorRowSource<'r, 'a>, machine: &'a TerminalMachine) -> Self {
+        let module = rows.module();
         Self {
-            module: rows.module(),
+            module,
             machine,
             rows,
-            liveness: BlockLiveness::compute(machine),
+            liveness: BlockLiveness::compute(
+                crate::module_analyses::body_cursor::MachineBodyRef::from_machine_in(
+                    module, machine,
+                ),
+            ),
             scalar_declarations: Default::default(),
             loan_graph: Default::default(),
         }
@@ -675,22 +681,39 @@ impl<'a, 'r> MachineFrontiers<'a, 'r> {
                     TerminalSuspensionStorage::Parameter,
                 ));
             }
-            for block in &machine.blocks {
-                for declared in &block.parameters {
+            let body = crate::module_analyses::body_cursor::MachineBodyRef::from_machine_in(
+                self.module,
+                machine,
+            );
+            for block_slot in 0..body.len() {
+                for declared in body.block_parameters(block_slot) {
                     declarations.push((
                         declared.id,
                         declared.scalar_type,
                         TerminalSuspensionStorage::Parameter,
                     ));
                 }
-            }
-            for candidate in machine.operations() {
-                if let Some(result) = candidate.result.scalar_ref() {
-                    declarations.push((
-                        result.id,
-                        result.scalar_type,
-                        TerminalSuspensionStorage::Local,
-                    ));
+                for op_index in 0..body.block_op_count(block_slot) {
+                    if let Some((slab, op_row)) = body.slab_op_row(block_slot, op_index) {
+                        if op_row.result_kind == 1
+                            && let terminal_psi::machines::body_slab::ResultFields::Scalar(result) =
+                                op_row.header(slab).result
+                        {
+                            declarations.push((
+                                result.id,
+                                result.scalar_type,
+                                TerminalSuspensionStorage::Local,
+                            ));
+                        }
+                    } else if let Some(result) =
+                        body.op_at(block_slot, op_index).result.scalar_ref()
+                    {
+                        declarations.push((
+                            result.id,
+                            result.scalar_type,
+                            TerminalSuspensionStorage::Local,
+                        ));
+                    }
                 }
             }
             if declarations.len() > 1 && !declarations.windows(2).all(|pair| pair[0].0 < pair[1].0)
@@ -744,27 +767,24 @@ impl<'a, 'r> MachineFrontiers<'a, 'r> {
     ) -> Result<TerminalSuspensionCallPlan, &'static str> {
         let module = self.module;
         let machine = self.machine;
-        let (block_position, position) = machine
-            .blocks
-            .iter()
-            .enumerate()
-            .find_map(|(block_position, block)| {
-                block
-                    .operations
-                    .iter()
-                    .position(|candidate| candidate.id == operation)
+        let body =
+            crate::module_analyses::body_cursor::MachineBodyRef::from_machine_in(module, machine);
+        let (block_position, position) = (0..body.len())
+            .find_map(|block_position| {
+                (0..body.block_op_count(block_position))
+                    .find(|&op_index| body.op_id_at(block_position, op_index) == operation)
                     .map(|position| (block_position, position))
             })
             .ok_or("a suspension crossing names no operation of its machine")?;
-        let block = &machine.blocks[block_position];
+        let block = body.block_at(block_position);
         let call = &block.operations[position];
         let (target, true) = suspension_call(module, call)
             .ok_or("a suspension crossing has no call with a published contract")?
         else {
             return Err("a suspension crossing is on a call that cannot suspend");
         };
-        let live_out = self.liveness.collect_live_out(machine, block)?;
-        let mut live = live_after(block, position, live_out);
+        let live_out = self.liveness.collect_live_out(body, &block)?;
+        let mut live = live_after(&block, position, live_out);
         // The parked call has not completed, so its result is not established.
         if let Some(defined) = operation_definition(call)
             && let Ok(defined_index) = live.binary_search(&defined)

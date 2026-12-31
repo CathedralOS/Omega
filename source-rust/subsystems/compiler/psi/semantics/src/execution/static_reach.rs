@@ -119,14 +119,38 @@ pub fn crash_flags(routes: &[terminal_psi::CrashRouteBucket]) -> [bool; 2] {
 }
 
 pub fn direct_machine_crashes(machine: &terminal_psi::TerminalMachine) -> [bool; 2] {
+    direct_machine_crashes_body(
+        crate::module_analyses::body_cursor::MachineBodyRef::from_blocks(&machine.blocks),
+    )
+}
+
+pub(crate) fn direct_machine_crashes_body(
+    body: crate::module_analyses::body_cursor::MachineBodyRef<'_>,
+) -> [bool; 2] {
     let mut flags = [false; 2];
-    for block in &machine.blocks {
-        for operation in &block.operations {
-            if matches!(operation.kind, OperationKind::TrappingInteger { .. }) {
+    for block_slot in 0..body.len() {
+        for op_index in 0..body.block_op_count(block_slot) {
+            if let Some((_, row)) = body.slab_op_row(block_slot, op_index) {
+                if row.op_tag() == Some(terminal_psi::machines::body_slab::OpTag::TrappingInteger) {
+                    flags[0] = true;
+                }
+            } else if matches!(
+                body.op_at(block_slot, op_index).kind,
+                OperationKind::TrappingInteger { .. }
+            ) {
                 flags[0] = true;
             }
         }
-        if let Terminator::Crash { cause, .. } = &block.terminator {
+        if let Some((slab, term_row)) = body.slab_term_row(block_slot) {
+            if term_row.term_tag() == Some(terminal_psi::machines::body_slab::TermTag::Crash)
+                && let Terminator::Crash { cause, .. } = term_row.decode_terminator(slab)
+            {
+                match cause {
+                    CrashCause::Trap => flags[0] = true,
+                    CrashCause::Abort => flags[1] = true,
+                }
+            }
+        } else if let Terminator::Crash { cause, .. } = &*body.terminator_at(block_slot) {
             match cause {
                 CrashCause::Trap => flags[0] = true,
                 CrashCause::Abort => flags[1] = true,
@@ -563,9 +587,9 @@ pub fn derive<'bounds>(
     for parameter in parameters {
         let owner_idx = position(&machines, dense_machines, parameter.owner)?;
         has_parameters[owner_idx] = true;
-        let requirement =
-            &module.machines[position(&machines, dense_machines, parameter.requirement)?];
-        if !requirement.blocks.is_empty() || requirement.declaration.is_some() {
+        let req_slot = position(&machines, dense_machines, parameter.requirement)?;
+        let requirement = &module.machines[req_slot];
+        if module.machine_has_body(req_slot) || requirement.declaration.is_some() {
             return Err("static callback projection has an executable requirement".into());
         }
         projections.push(parameter.requirement);
@@ -599,7 +623,7 @@ pub fn derive<'bounds>(
                 concrete: reach.clone(),
                 parameters: Vec::new(),
             })
-        } else if !machine.blocks.is_empty() {
+        } else if module.machine_has_body(machine_idx) {
             Some(StaticReachTerm::default())
         } else if let Some(reach) = abstract_reach(machine.id) {
             match reach {
@@ -607,7 +631,7 @@ pub fn derive<'bounds>(
                     concrete: reach.to_vec(),
                     parameters: Vec::new(),
                 }),
-                None if machine.blocks.is_empty() && has_parameters[machine_idx] => {
+                None if !module.machine_has_body(machine_idx) && has_parameters[machine_idx] => {
                     Some(StaticReachTerm::default())
                 }
                 None => None,
@@ -643,7 +667,7 @@ pub fn derive<'bounds>(
                 ContractDependency::parameter(machine.id, crashes[1]),
                 ContractDependency::parameter(machine.id, may_diverge),
             ]
-        } else if machine.blocks.is_empty() {
+        } else if !module.machine_has_body(machine_idx) {
             [
                 machine.published_may_suspend.into(),
                 machine.published_may_block.into(),
@@ -660,9 +684,10 @@ pub fn derive<'bounds>(
                 may_diverge.into(),
             ]
         };
-        fixed.push(machine.blocks.is_empty() || machine.declared_service_reach.is_some());
-        operational_fixed.push(machine.blocks.is_empty());
-        declared_bounds.push(if machine.blocks.is_empty() {
+        let bodyless = !module.machine_has_body(machine_idx);
+        fixed.push(bodyless || machine.declared_service_reach.is_some());
+        operational_fixed.push(bodyless);
+        declared_bounds.push(if bodyless {
             [None; 5]
         } else {
             declared_boolean_bounds(module, machine, has_parameters[machine_idx])

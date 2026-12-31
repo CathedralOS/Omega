@@ -53,10 +53,21 @@ pub enum ControlGraphError {
 type SuccessorTable = Vec<(BlockId, Vec<(EdgeId, BlockId)>)>;
 
 pub fn successors(machine: &TerminalMachine) -> SuccessorTable {
-    let mut rows: SuccessorTable = machine
-        .blocks
-        .iter()
-        .map(|block| (block.id, block.terminator.successor_edges()))
+    successors_body(
+        crate::module_analyses::body_cursor::MachineBodyRef::from_blocks(&machine.blocks),
+    )
+}
+
+pub(crate) fn successors_body(
+    body: crate::module_analyses::body_cursor::MachineBodyRef<'_>,
+) -> SuccessorTable {
+    let mut rows: SuccessorTable = (0..body.len())
+        .map(|slot| {
+            (
+                body.block_id(slot),
+                body.terminator_at(slot).successor_edges(),
+            )
+        })
         .collect();
     if rows.len() > 1 && !rows.is_sorted_by_key(|(block, _)| *block) {
         rows.sort_unstable_by_key(|(block, _)| *block);
@@ -377,15 +388,21 @@ impl NormalCompletionGraph for ModuleCompletionGraph<'_> {
     fn entry(&mut self, identity: MachineId) -> Result<BlockId, Self::Error> {
         let machine_slot = self.machine_slot(identity)?;
         let machine = &self.module.machines[machine_slot];
+        let body = crate::module_analyses::body_cursor::MachineBodyRef::from_module(
+            self.module,
+            machine_slot,
+        );
         if !self.block_indices.is_registered(machine_slot) {
-            validate_control_graph(machine).map_err(|error| {
+            validate_control_graph_body(machine, body).map_err(|error| {
                 CompletionGraphError::InvalidControl {
                     machine: identity,
                     error,
                 }
             })?;
-            self.block_indices
-                .register(machine_slot, machine.blocks.iter().map(|block| block.id));
+            self.block_indices.register(
+                machine_slot,
+                (0..body.len()).map(|slot| body.block_id(slot)),
+            );
         }
         Ok(machine.entry)
     }
@@ -395,17 +412,20 @@ impl NormalCompletionGraph for ModuleCompletionGraph<'_> {
         block_id: BlockId,
     ) -> Result<NormalCompletionDisposition, Self::Error> {
         let machine_slot = self.machine_slot(machine_id)?;
-        let machine = &self.module.machines[machine_slot];
-        let block = if let Some(found) = self.block_indices.lookup(machine_slot, block_id) {
-            found.map(|slot| &machine.blocks[slot])
+        let body = crate::module_analyses::body_cursor::MachineBodyRef::from_module(
+            self.module,
+            machine_slot,
+        );
+        let block_slot = if let Some(found) = self.block_indices.lookup(machine_slot, block_id) {
+            found
         } else {
-            machine.block(&block_id)
+            body.block_slot(block_id)
         }
         .ok_or(CompletionGraphError::InvalidControl {
             machine: machine_id,
             error: ControlGraphError::UnknownTarget(block_id),
         })?;
-        Ok(completion_disposition(&block.terminator))
+        Ok(completion_disposition(&body.terminator_at(block_slot)))
     }
 }
 
@@ -453,11 +473,18 @@ impl IndexedSuccessors {
 fn index_machine_successors(
     machine: &TerminalMachine,
 ) -> Result<IndexedSuccessors, ControlGraphError> {
-    let mut sorted_blocks: Vec<(BlockId, usize)> = machine
-        .blocks
-        .iter()
-        .enumerate()
-        .map(|(raw_index, block)| (block.id, raw_index))
+    index_machine_successors_body(
+        machine,
+        crate::module_analyses::body_cursor::MachineBodyRef::from_blocks(&machine.blocks),
+    )
+}
+
+fn index_machine_successors_body(
+    machine: &TerminalMachine,
+    body: crate::module_analyses::body_cursor::MachineBodyRef<'_>,
+) -> Result<IndexedSuccessors, ControlGraphError> {
+    let mut sorted_blocks: Vec<(BlockId, usize)> = (0..body.len())
+        .map(|raw_index| (body.block_id(raw_index), raw_index))
         .collect();
     if sorted_blocks.len() > 1 && !sorted_blocks.is_sorted_by_key(|(id, _)| *id) {
         sorted_blocks.sort_unstable_by_key(|(id, _)| *id);
@@ -474,11 +501,18 @@ fn index_machine_successors(
     target_offsets.push(0);
     for &(block_id, raw_index) in &sorted_blocks {
         block_ids.push(block_id);
-        for target in machine.blocks[raw_index].terminator.successor_target_iter() {
-            let target_index = sorted_blocks
-                .binary_search_by_key(&target, |(id, _)| *id)
-                .map_err(|_| ControlGraphError::UnknownTarget(target))?;
-            target_slots.push(target_index);
+        let mut unknown: Option<BlockId> = None;
+        body.visit_successor_targets(raw_index, |target| {
+            if unknown.is_some() {
+                return;
+            }
+            match sorted_blocks.binary_search_by_key(&target, |(id, _)| *id) {
+                Ok(target_index) => target_slots.push(target_index),
+                Err(_) => unknown = Some(target),
+            }
+        });
+        if let Some(target) = unknown {
+            return Err(ControlGraphError::UnknownTarget(target));
         }
         target_offsets.push(target_slots.len());
     }
@@ -488,6 +522,13 @@ fn index_machine_successors(
         target_offsets,
         target_slots,
     })
+}
+
+pub(crate) fn validate_control_graph_body(
+    machine: &TerminalMachine,
+    body: crate::module_analyses::body_cursor::MachineBodyRef<'_>,
+) -> Result<(), ControlGraphError> {
+    index_machine_successors_body(machine, body).map(|_| ())
 }
 
 fn validate_indexed_control_graph(
@@ -762,7 +803,17 @@ fn dominators_from_finished(
 }
 
 pub fn checked_dominators(machine: &TerminalMachine) -> Result<DominatorTree, ControlGraphError> {
-    let indexed = index_machine_successors(machine)?;
+    checked_dominators_body(
+        machine,
+        crate::module_analyses::body_cursor::MachineBodyRef::from_blocks(&machine.blocks),
+    )
+}
+
+pub(crate) fn checked_dominators_body(
+    machine: &TerminalMachine,
+    body: crate::module_analyses::body_cursor::MachineBodyRef<'_>,
+) -> Result<DominatorTree, ControlGraphError> {
+    let indexed = index_machine_successors_body(machine, body)?;
     let (finished, visit_state, _) = finished_indices_with_cycle_flag(
         indexed.entry_index,
         &indexed.target_offsets,
@@ -782,7 +833,17 @@ pub fn checked_dominators(machine: &TerminalMachine) -> Result<DominatorTree, Co
 }
 
 pub fn dominators(machine: &TerminalMachine) -> DominatorTree {
-    let indexed = index_machine_successors(machine).expect("validated control graph");
+    dominators_body(
+        machine,
+        crate::module_analyses::body_cursor::MachineBodyRef::from_blocks(&machine.blocks),
+    )
+}
+
+pub(crate) fn dominators_body(
+    machine: &TerminalMachine,
+    body: crate::module_analyses::body_cursor::MachineBodyRef<'_>,
+) -> DominatorTree {
+    let indexed = index_machine_successors_body(machine, body).expect("validated control graph");
     let (finished, _, _) = finished_indices_with_cycle_flag(
         indexed.entry_index,
         &indexed.target_offsets,

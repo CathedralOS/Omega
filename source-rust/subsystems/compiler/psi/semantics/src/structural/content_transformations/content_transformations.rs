@@ -218,18 +218,16 @@ pub fn validate_shape(
     for derived in derivations {
         boundary_correspondence::validate_authority(module, machine, derived)?;
     }
-    let position = machine
-        .blocks
-        .iter()
-        .find_map(|block| {
-            block
-                .operations
-                .iter()
-                .position(|candidate| candidate.id == operation.id)
+    let body =
+        crate::module_analyses::body_cursor::MachineBodyRef::from_machine_in(module, machine);
+    let position = (0..body.len())
+        .find_map(|block_slot| {
+            (0..body.block_op_count(block_slot))
+                .find(|&ordinal| body.op_id_at(block_slot, ordinal) == operation.id)
                 .and_then(|ordinal| {
                     u32::try_from(ordinal)
                         .ok()
-                        .map(|ordinal| (block.id, ordinal))
+                        .map(|ordinal| (body.block_id(block_slot), ordinal))
                 })
         })
         .ok_or("content transformation position is absent")?;

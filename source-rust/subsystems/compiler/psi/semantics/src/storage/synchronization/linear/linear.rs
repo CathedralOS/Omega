@@ -247,18 +247,23 @@ pub fn token_wait_failure(
             // the continuation before reusing the entry's token lifetimes.
             let mut expected = entry;
             for (index, call) in callers.iter().chain(std::iter::once(&parked)).enumerate() {
-                let invocation = module
-                    .machine(expected)
-                    .filter(|_| expected == call.machine)
-                    .and_then(|machine| machine.block(&call.block))
-                    .and_then(|block| {
-                        block
-                            .operations
-                            .iter()
-                            .find(|operation| operation.id == call.operation)
-                    })
-                    .and_then(|operation| operation.declared_invocation());
-                match invocation.map(|invocation| invocation.callee) {
+                let invocation = (expected == call.machine)
+                    .then(|| module.machine_position(expected))
+                    .flatten()
+                    .and_then(|slot| {
+                        let body = crate::module_analyses::body_cursor::MachineBodyRef::from_module(
+                            module, slot,
+                        );
+                        let block_slot = body.block_slot(call.block)?;
+                        (0..body.block_op_count(block_slot))
+                            .find(|&op_index| body.op_id_at(block_slot, op_index) == call.operation)
+                            .and_then(|op_index| {
+                                body.op_at(block_slot, op_index)
+                                    .declared_invocation()
+                                    .map(|inv| inv.callee)
+                            })
+                    });
+                match invocation {
                     Some(terminal_psi::TargetMachineCallable::Machine(next))
                         if index < callers.len() =>
                     {

@@ -252,20 +252,21 @@ pub fn parameter(
 /// proof formal. Only then do the machine's `ensures` hold wherever its
 /// `requires` do; a body that runs code establishes them only once it
 /// returns, and may not return at all.
-fn returns_without_running(machine: &terminal_psi::TerminalMachine) -> bool {
-    returns_with_operations(machine, |_| false)
+fn returns_without_running(
+    machine: &terminal_psi::TerminalMachine,
+    body: crate::module_analyses::body_cursor::MachineBodyRef<'_>,
+) -> bool {
+    returns_with_operations(machine, body, |_| false)
 }
 
 fn returns_with_operations(
     machine: &terminal_psi::TerminalMachine,
+    body: crate::module_analyses::body_cursor::MachineBodyRef<'_>,
     allowed: impl Fn(&terminal_psi::Operation) -> bool,
 ) -> bool {
     use terminal_psi::TerminalAffineCleanupAction as Cleanup;
-    if !machine
-        .blocks
-        .first()
-        .is_some_and(|block| block.id == machine.entry)
-    {
+    let block_count = body.len();
+    if block_count == 0 || body.block_id(0) != machine.entry {
         return false;
     }
     let passive = |actions: &[Cleanup]| {
@@ -273,30 +274,20 @@ fn returns_with_operations(
             .iter()
             .all(|action| !matches!(action, Cleanup::InvokeOwned(_)))
     };
-    let blocks_sorted = machine
-        .blocks
-        .windows(2)
-        .all(|pair| pair[0].id < pair[1].id);
+    let blocks_sorted = (1..block_count).all(|i| body.block_id(i - 1) < body.block_id(i));
     let mut sorted_block_positions: Option<Vec<(semantic_vocabulary::BlockId, usize)>> = None;
     if !blocks_sorted {
-        if machine.blocks.len() > 8 {
-            let mut entries: Vec<_> = machine
-                .blocks
-                .iter()
-                .enumerate()
-                .map(|(at, block)| (block.id, at))
-                .collect();
+        if block_count > 8 {
+            let mut entries: Vec<_> = (0..block_count).map(|at| (body.block_id(at), at)).collect();
             entries.sort_unstable_by_key(|(id, _)| *id);
             if entries.windows(2).any(|pair| pair[0].0 == pair[1].0) {
                 return false;
             }
             sorted_block_positions = Some(entries);
         } else {
-            for (index, left) in machine.blocks.iter().enumerate() {
-                if machine.blocks[index + 1..]
-                    .iter()
-                    .any(|right| right.id == left.id)
-                {
+            for index in 0..block_count {
+                let left_id = body.block_id(index);
+                if (index + 1..block_count).any(|right| body.block_id(right) == left_id) {
                     return false;
                 }
             }
@@ -308,14 +299,22 @@ fn returns_with_operations(
                 .get()
                 .checked_sub(1)
                 .and_then(|slot| usize::try_from(slot).ok())
-                && machine.blocks.get(slot).is_some_and(|block| block.id == id)
+                && slot < block_count
+                && body.block_id(slot) == id
             {
                 return Some(slot);
             }
-            return machine
-                .blocks
-                .binary_search_by_key(&id, |block| block.id)
-                .ok();
+            let mut lo = 0usize;
+            let mut hi = block_count;
+            while lo < hi {
+                let mid = lo + (hi - lo) / 2;
+                match body.block_id(mid).cmp(&id) {
+                    std::cmp::Ordering::Less => lo = mid + 1,
+                    std::cmp::Ordering::Greater => hi = mid,
+                    std::cmp::Ordering::Equal => return Some(mid),
+                }
+            }
+            return None;
         }
         if let Some(entries) = sorted_block_positions.as_ref() {
             entries
@@ -323,12 +322,12 @@ fn returns_with_operations(
                 .ok()
                 .map(|index| entries[index].1)
         } else {
-            machine.blocks.iter().position(|block| block.id == id)
+            (0..block_count).find(|&slot| body.block_id(slot) == id)
         }
     };
-    machine.blocks.iter().enumerate().all(|(at, block)| {
-        block.operations.iter().all(&allowed)
-            && match &block.terminator {
+    (0..block_count).all(|at| {
+        (0..body.block_op_count(at)).all(|op_index| allowed(&body.op_at(at, op_index)))
+            && match &*body.terminator_at(at) {
                 Terminator::Jump {
                     target,
                     cleanup_actions,
@@ -355,11 +354,13 @@ fn returns_after_logical_calls(
     if machine.attachment.is_some() {
         return false;
     }
-    if returns_without_running(machine) {
+    let body =
+        crate::module_analyses::body_cursor::MachineBodyRef::from_machine_in(module, machine);
+    if returns_without_running(machine, body) {
         return true;
     }
     let types = crate::MachineScalarIndex::new(machine);
-    returns_with_operations(machine, |operation| {
+    returns_with_operations(machine, body, |operation| {
         if operation.static_reach_binding.is_some()
             || operation.required_contract.is_some()
             || operation.suspension_crossing.is_some()
@@ -382,7 +383,13 @@ fn returns_after_logical_calls(
                 && claim_transfers.is_empty()
                 && crash_continuations.is_empty()
                 && module.machine(*callee).is_some_and(|candidate_machine| {
-                    candidate_machine.attachment.is_none() && does_no_work(candidate_machine)
+                    let candidate_body =
+                        crate::module_analyses::body_cursor::MachineBodyRef::from_machine_in(
+                            module,
+                            candidate_machine,
+                        );
+                    candidate_machine.attachment.is_none()
+                        && does_no_work(candidate_machine, candidate_body)
                 })
                 && named_contract(module, machine.id, *callee).is_ok();
         }
@@ -392,12 +399,19 @@ fn returns_after_logical_calls(
 
 /// One block with no operations that returns: the body does nothing and
 /// terminates, whatever termination the contract publishes.
-fn does_no_work(machine: &terminal_psi::TerminalMachine) -> bool {
-    matches!(machine.blocks.as_slice(), [block]
-        if block.id == machine.entry
-            && block.operations.is_empty()
-            && matches!(block.terminator, Terminator::ReturnUnit { ref cleanup_actions, .. }
-                if cleanup_actions.is_empty()))
+fn does_no_work(
+    machine: &terminal_psi::TerminalMachine,
+    body: crate::module_analyses::body_cursor::MachineBodyRef<'_>,
+) -> bool {
+    body.len() == 1
+        && body.block_id(0) == machine.entry
+        && body.block_op_count(0) == 0
+        && matches!(
+            &*body.terminator_at(0),
+            Terminator::ReturnUnit {
+                cleanup_actions, ..
+            } if cleanup_actions.is_empty()
+        )
 }
 
 /// The implication a named machine states, when the machine does no work:
@@ -421,6 +435,8 @@ pub(crate) fn named_contract(
         .machine(named)
         .ok_or("named theorem application has no machine")?;
     let contract = &machine.contract;
+    let machine_body =
+        crate::module_analyses::body_cursor::MachineBodyRef::from_machine_in(module, machine);
     let refusal = if machine.attachment.is_some() {
         Some("named theorem application names a provider-attached machine")
     } else if !matches!(contract.result, terminal_psi::TerminalMachineResult::Unit) {
@@ -444,8 +460,9 @@ pub(crate) fn named_contract(
         || !contract.membership_ensures.is_empty()
     {
         Some("named theorem application names a machine with a guarantee about its outcome")
-    } else if !does_no_work(machine)
-        && (contract.structural_parameters.is_empty() || !returns_without_running(machine))
+    } else if !does_no_work(machine, machine_body)
+        && (contract.structural_parameters.is_empty()
+            || !returns_without_running(machine, machine_body))
     {
         // A record formal's root is discarded as the body returns, which
         // runs nothing.
@@ -580,11 +597,14 @@ pub fn application<'a>(
     if application.successor == machine.entry {
         return Err("logical successor has another incoming path");
     }
+    let body =
+        crate::module_analyses::body_cursor::MachineBodyRef::from_machine_in(module, machine);
     let mut incoming_count = 0usize;
     let mut incoming_edge = None;
     let mut ordinary_jump_sources = 0usize;
-    for block in &machine.blocks {
-        for (edge, target) in block.terminator.successor_edge_iter() {
+    for block_slot in 0..body.len() {
+        let terminator = body.terminator_at(block_slot);
+        for (edge, target) in terminator.successor_edge_iter() {
             if target == application.successor {
                 incoming_count += 1;
                 if incoming_count == 1 {
@@ -595,7 +615,7 @@ pub fn application<'a>(
             }
         }
         if matches!(
-            &block.terminator,
+            &*terminator,
             Terminator::Jump {
                 edge,
                 target,

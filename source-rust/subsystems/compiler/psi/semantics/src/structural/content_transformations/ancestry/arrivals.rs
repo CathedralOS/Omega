@@ -8,6 +8,7 @@ use terminal_psi::{StructuralAccess, StructuralPathSegment, TerminalMachine, Ter
 
 fn source_claim(
     machine: &TerminalMachine,
+    body: crate::module_analyses::body_cursor::MachineBodyRef<'_>,
     dominators: &crate::control_graph::DominatorTree,
     predecessor: BlockId,
     place: PlaceId,
@@ -28,13 +29,14 @@ fn source_claim(
             retain(entry.claim)?;
         }
     }
-    for block in &machine.blocks {
+    for block_slot in 0..body.len() {
+        let block_id = body.block_id(block_slot);
         traversal.visit()?;
-        if !dominators.dominates(block.id, predecessor) {
+        if !dominators.dominates(block_id, predecessor) {
             continue;
         }
-        if block
-            .structural_parameters
+        if body
+            .block_structural_parameters(block_slot)
             .iter()
             .any(|parameter| parameter.place == place)
         {
@@ -45,7 +47,8 @@ fn source_claim(
                 }
             }
         }
-        for operation in &block.operations {
+        for op_index in 0..body.block_op_count(block_slot) {
+            let operation = body.op_at(block_slot, op_index);
             traversal.visit()?;
             if let Some(result) = operation
                 .result
@@ -81,28 +84,33 @@ pub(crate) fn roots(
     if entries.next().is_some() {
         return Err("content arrival has ambiguous destination claim declarations");
     }
-    let mut parameters =
-        machine.blocks.iter().flat_map(|block| {
-            block.structural_parameters.iter().enumerate().filter_map(
-                move |(position, parameter)| {
-                    (parameter.place == entry.input).then_some((block, position, parameter))
-                },
-            )
-        });
-    let (destination, position, parameter) = parameters
+    let body =
+        crate::module_analyses::body_cursor::MachineBodyRef::from_machine_in(module, machine);
+    let mut parameters = (0..body.len()).flat_map(|block_slot| {
+        let block_id = body.block_id(block_slot);
+        body.block_structural_parameters(block_slot)
+            .iter()
+            .enumerate()
+            .filter_map(move |(position, parameter)| {
+                (parameter.place == entry.input).then_some((block_id, position, parameter))
+            })
+    });
+    let (destination_id, position, parameter) = parameters
         .next()
         .ok_or("content arrival lacks its destination formal")?;
     if parameters.next().is_some() || parameter.access != StructuralAccess::Owned {
         return Err("content arrival lacks one exact owned destination formal");
     }
-    let dominators = crate::control_graph::dominators(machine);
+    let dominators = crate::control_graph::dominators_body(machine, body);
     let mut roots = None;
     let mut incoming = false;
-    for predecessor in &machine.blocks {
+    for pred_slot in 0..body.len() {
+        let predecessor_id = body.block_id(pred_slot);
+        let terminator = body.terminator_at(pred_slot);
         traversal.visit()?;
-        for (_, target, arguments) in predecessor.terminator.successor_edge_transfers() {
+        for (_, target, arguments) in terminator.successor_edge_transfers() {
             traversal.visit()?;
-            if target != destination.id {
+            if target != destination_id {
                 continue;
             }
             incoming = true;
@@ -117,8 +125,9 @@ pub(crate) fn roots(
             path.extend_from_slice(&entry.path);
             let source = source_claim(
                 machine,
+                body,
                 &dominators,
-                predecessor.id,
+                predecessor_id,
                 actual.place,
                 &path,
                 traversal,
