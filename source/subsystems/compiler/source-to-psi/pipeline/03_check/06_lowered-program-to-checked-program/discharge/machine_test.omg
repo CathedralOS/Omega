@@ -25,6 +25,7 @@ use {stage06_verdict_checks}/verdict_bridge.omg as bridge;
 use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 use discharge.omg as disc;
+use loan_phase.omg as lp;
 use machine.omg as mach;
 use preparation.omg as prep;
 use semantic_facts.omg as sf;
@@ -951,7 +952,7 @@ machine test_multi_wave_admitted_full_pipeline()
 }
 
 // ============================================================================
-// Test 3: Negative Twin — Tampered Missing Obligation (`minted` anti-forgery!)
+// Test 3: Negative Twin â€” Tampered Missing Obligation (`minted` anti-forgery!)
 // ============================================================================
 
 machine test_negative_tampered_minted_missing_obligation()
@@ -1047,7 +1048,7 @@ machine test_negative_tampered_minted_missing_obligation()
 }
 
 // ============================================================================
-// Test 4: Negative Twins — Unproved Overflow (`OP_ADD`) & Bounds (`OP_INDEX_READ`)
+// Test 4: Negative Twins â€” Unproved Overflow (`OP_ADD`) & Bounds (`OP_INDEX_READ`)
 // ============================================================================
 
 machine populate_unproved_add_case(
@@ -1255,7 +1256,7 @@ machine test_negative_unproved_overflow_and_bounds()
 }
 
 // ============================================================================
-// Test 5: Negative Twin — Active-Loan Conflict (`CHECK_REFUSAL_LOAN_CONFLICT`)
+// Test 5: Negative Twin â€” Active-Loan Conflict (`CHECK_REFUSAL_LOAN_CONFLICT`)
 // ============================================================================
 
 machine test_negative_active_loan_conflict()
@@ -1366,7 +1367,7 @@ machine test_negative_active_loan_conflict()
 }
 
 // ============================================================================
-// Test 6: Negative Twins — Unstated Crash Route & Unsafe-Atom Excess (Direct + Cross-Wave)
+// Test 6: Negative Twins â€” Unstated Crash Route & Unsafe-Atom Excess (Direct + Cross-Wave)
 // ============================================================================
 
 machine test_negative_unstated_crash_and_unsafe_atom_excess()
@@ -1700,7 +1701,7 @@ machine test_negative_unstated_crash_and_unsafe_atom_excess()
 }
 
 // ============================================================================
-// Test 7: Negative Twins — Unproved Authored Join & Unranked Call Cycle
+// Test 7: Negative Twins â€” Unproved Authored Join & Unranked Call Cycle
 // ============================================================================
 
 machine test_negative_unproved_join_and_unranked_call_cycle()
@@ -1952,7 +1953,7 @@ machine test_negative_unproved_join_and_unranked_call_cycle()
 }
 
 // ============================================================================
-// Test 8: Positive & Fail-Closed Negative Twins — Trail Bounds Snapshot
+// Test 8: Positive & Fail-Closed Negative Twins â€” Trail Bounds Snapshot
 // Projection for `ORIGIN_STORAGE_CONTENT` (`OP_LOAD_LOCAL`) and
 // `ORIGIN_BLOCK_PARAMETER` (`OP_BLOCK_PARAM`) (`S3-S07-OP-MUL`).
 // ============================================================================
@@ -2616,4 +2617,252 @@ public machine test_polynomial_equality_twins()
             assert_coord(ok_pred && !bad_pred && ok_twice && !bad_twice);
         }
     };
+}
+
+// Positive + fail-closed negative twins for Stage 06 `loan_phase` `TERM_JUMP(term_val_a)`
+// linear ownership transfer (`XTASK-UNUSED-MOVE-KIND25`):
+// - mode 0 (POS): true arm moves `[linear]` param via `OP_CALL`, false arm moves it via `TERM_JUMP(term_val_a)` -> `LOAN_PHASE_OK`.
+// - mode 1 (NEG): false arm jumps WITHOUT moving `[linear]` param (`term_val_a == 0`) -> `LOAN_PHASE_ERR_UNUSED_RESULT` (`kind=25`).
+// - mode 2 (NEG): false arm moves `[linear]` param into `OP_CALL` AND ALSO passes it via `TERM_JUMP(term_val_a)` -> refused fail-closed.
+public machine test_linear_move_through_term_jump_twins()
+    satisfies SymbolicMachineCoordinatorTests::run
+    crashes? Trap
+    reaches |virtual_memory|::OsPageMemory
+{
+    assert_coord(run_term_jump_case(0u8) == |lp|::LOAN_PHASE_OK);
+    assert_coord(run_term_jump_case(1u8) == |lp|::LOAN_PHASE_ERR_UNUSED_RESULT);
+    assert_coord(run_term_jump_case(2u8) != |lp|::LOAN_PHASE_OK);
+    assert_coord(run_term_jump_case(3u8) == |lp|::LOAN_PHASE_OK);
+
+    machine run_term_jump_case(
+        mode: u8
+    ) -> u8
+        crashes? Trap
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let out_status: u8 = match |lp_ir|::lowered_program_create() {
+            |lp_ir|::LoweredProgramCreateOutcome::Failed -> {
+                assert_coord(false);
+                255u8
+            },
+            |lp_ir|::LoweredProgramCreateOutcome::Ok { program as prog_init } ->
+                match |prep|::machine_prepared_scratch_create() {
+                    |prep|::MachinePreparedScratchCreateOutcome::Failed -> {
+                        |lp_ir|::lowered_program_release(move prog_init);
+                        assert_coord(false);
+                        255u8
+                    },
+                    |prep|::MachinePreparedScratchCreateOutcome::Ok { scratch as prep_init } ->
+                        match |lp|::loan_phase_scratch_create() {
+                            |lp|::LoanPhaseScratchCreateOutcome::Failed -> {
+                                |prep|::machine_prepared_scratch_release(move prep_init);
+                                |lp_ir|::lowered_program_release(move prog_init);
+                                assert_coord(false);
+                                255u8
+                            },
+                            |lp|::LoanPhaseScratchCreateOutcome::Ok { scratch as loan_init } ->
+                                match |dynamic_buffer|::allocate::<|sf|::DischargedObligationRecord>(8u64) {
+                                    |dynamic_buffer|::CreateOutcome::<|sf|::DischargedObligationRecord>::Failed -> {
+                                        |lp|::loan_phase_scratch_release(move loan_init);
+                                        |prep|::machine_prepared_scratch_release(move prep_init);
+                                        |lp_ir|::lowered_program_release(move prog_init);
+                                        assert_coord(false);
+                                        255u8
+                                    },
+                                    |dynamic_buffer|::CreateOutcome::<|sf|::DischargedObligationRecord>::Ok { buffer as dis_init } -> {
+                                        mutable program: |lp_ir|::LoweredProgram = move prog_init;
+                                        mutable prep_sc: |prep|::MachinePreparedScratch = move prep_init;
+                                        mutable loan_sc: |lp|::LoanPhaseScratch = move loan_init;
+                                        mutable dis: |dynamic_buffer|::DynamicBuffer<|sf|::DischargedObligationRecord> = move dis_init;
+                                        |lp_ir|::init_lowered_program(@mutable program);
+
+                                        // Seed type pool: slot 16 = linear data record (sym_id 1).
+                                        assert_coord(|lp_ty|::ensure_type_pool_capacity(@mutable program.types.pool, 20u64));
+                                        let kinds: @mutable [u8] = |lp_ty|::pool_kind_mut_slice(@mutable program.types.pool);
+                                        assert_coord(kinds.length >= 20u64);
+                                        kinds[15u64] = |lp_ty|::TY_KIND_DATA;
+                                        let data_a: @mutable [u32] = |lp_ty|::pool_data_a_mut_slice(@mutable program.types.pool);
+                                        assert_coord(data_a.length >= 20u64);
+                                        data_a[15u64] = 1u32;
+                                        program.types.pool.count = 16u32;
+                                        let lin_type: u32 = 16u32;
+
+                                        |lp_ir|::set_affine_record(@mutable program, 0u64, true);
+                                        |lp_ir|::set_record_at(@mutable program, 0u64, |lp_ir|::SourceRecord::Fields { first: 0u32, count: 1u32 });
+                                        _ = |lp_ir|::set_fields_at(
+                                            @mutable program,
+                                            0u64,
+                                            |lp_ir|::SourceField { symbol: 10u32, type_id: |lp_ty|::TYPE_U64, .. }
+                                        );
+                                        program.field_count = 1u64;
+                                        assert_coord(|lp_ty|::ensure_sym_types_capacity(@mutable program.types, 24u64));
+                                        assert_coord(|publication|::ensure_publication_symbol_capacity(@mutable program.types.publication, 24u64));
+                                        program.types.symbol_count = 24u64;
+                                        program.types.publication.symbol_count = 24u32;
+                                        _ = |lp_ty|::set_sym_type_at(@mutable program.types, 0u64, lin_type);
+                                        _ = |lp_ty|::set_sym_type_at(@mutable program.types, 9u64, |lp_ty|::TYPE_U64);
+                                        let mult: @mutable [u8] = |publication|::multiplicity_mut_slice(@mutable program.types.publication);
+                                        assert_coord(mult.length >= 1u64);
+                                        mult[0u64] = 2u8; // MULTIPLICITY_LINEAR
+
+                                        let p_flag: u32 = |lp_ir|::append_local(@mutable program, 20u32, |lp_ty|::TYPE_BOOL, true, false);
+                                        let p_b: u32 = |lp_ir|::append_local(@mutable program, 21u32, lin_type, true, false);
+                                        let p_cb: u32 = |lp_ir|::append_local(@mutable program, 22u32, lin_type, true, false);
+
+                                        let b_entry: u32 = |lp_ir|::append_block(@mutable program);
+                                        let b_true: u32 = |lp_ir|::append_block(@mutable program);
+                                        let b_false: u32 = |lp_ir|::append_block(@mutable program);
+                                        let b_merge: u32 = |lp_ir|::append_block(@mutable program);
+
+                                        |lp_ir|::begin_block_insts(@mutable program, b_entry);
+                                        let v_flag: u32 = |lp_ir|::append_inst(
+                                            @mutable program,
+                                            b_entry,
+                                            |lp_ir|::OP_LOAD_LOCAL,
+                                            |lp_ty|::TYPE_BOOL,
+                                            p_flag,
+                                            0u32,
+                                            0u64
+                                        );
+                                        |lp_ir|::set_block_terminator(@mutable program, b_entry, |lp_ir|::TERM_BRANCH, v_flag, 0u32, b_true, b_false);
+
+                                        |lp_ir|::begin_block_insts(@mutable program, b_true);
+                                        let v_b_t: u32 = |lp_ir|::append_inst(@mutable program, b_true, |lp_ir|::OP_LOAD_LOCAL, lin_type, p_b, 0u32, 0u64);
+                                        let arg_base_t: u32 = program.arg_count;
+                                        _ = |lp_ir|::append_arg(@mutable program, v_b_t);
+                                        let v_call_t: u32 = |lp_ir|::append_inst(@mutable program, b_true, |lp_ir|::OP_CALL, lin_type, 802u32, arg_base_t, 1u64);
+                                        |lp_ir|::set_block_terminator(@mutable program, b_true, |lp_ir|::TERM_JUMP, v_call_t, 0u32, b_merge, 0u32);
+
+                                        |lp_ir|::begin_block_insts(@mutable program, b_false);
+                                        match mode {
+                                            0u8 -> {
+                                                let v_b_f: u32 = |lp_ir|::append_inst(
+                                                    @mutable program,
+                                                    b_false,
+                                                    |lp_ir|::OP_LOAD_LOCAL,
+                                                    lin_type,
+                                                    p_b,
+                                                    0u32,
+                                                    0u64
+                                                );
+                                                |lp_ir|::set_block_terminator(@mutable program, b_false, |lp_ir|::TERM_JUMP, v_b_f, 0u32, b_merge, 0u32);
+                                            },
+                                            1u8 -> {
+                                                |lp_ir|::set_block_terminator(@mutable program, b_false, |lp_ir|::TERM_JUMP, 0u32, 0u32, b_merge, 0u32);
+                                            },
+                                            3u8 -> {
+                                                // Positive twin: abnormal `TERM_CRASH` with live `[linear]` param is admitted (1:1 with Rust oracle).
+                                                |lp_ir|::set_block_terminator(@mutable program, b_false, |lp_ir|::TERM_CRASH, 0u32, 0u32, 0u32, 0u32);
+                                            },
+                                            _ -> {
+                                                let v_b_f1: u32 = |lp_ir|::append_inst(
+                                                    @mutable program,
+                                                    b_false,
+                                                    |lp_ir|::OP_LOAD_LOCAL,
+                                                    lin_type,
+                                                    p_b,
+                                                    0u32,
+                                                    0u64
+                                                );
+                                                let arg_base_f: u32 = program.arg_count;
+                                                _ = |lp_ir|::append_arg(@mutable program, v_b_f1);
+                                                _ = |lp_ir|::append_inst(@mutable program, b_false, |lp_ir|::OP_CALL, lin_type, 802u32, arg_base_f, 1u64);
+                                                let v_b_f2: u32 = |lp_ir|::append_inst(
+                                                    @mutable program,
+                                                    b_false,
+                                                    |lp_ir|::OP_LOAD_LOCAL,
+                                                    lin_type,
+                                                    p_b,
+                                                    0u32,
+                                                    0u64
+                                                );
+                                                |lp_ir|::set_block_terminator(@mutable program, b_false, |lp_ir|::TERM_JUMP, v_b_f2, 0u32, b_merge, 0u32);
+                                            }
+                                        };
+
+                                        |lp_ir|::begin_block_insts(@mutable program, b_merge);
+                                        let v_param: u32 = |lp_ir|::append_inst(@mutable program, b_merge, |lp_ir|::OP_BLOCK_PARAM, lin_type, 0u32, 0u32, 0u64);
+                                        |lp_ir|::set_block_terminator(@mutable program, b_merge, |lp_ir|::TERM_RETURN, v_param, 0u32, 0u32, 0u32);
+
+                                        let b_callee: u32 = |lp_ir|::append_block(@mutable program);
+                                        |lp_ir|::begin_block_insts(@mutable program, b_callee);
+                                        let v_cb: u32 = |lp_ir|::append_inst(@mutable program, b_callee, |lp_ir|::OP_LOAD_LOCAL, lin_type, p_cb, 0u32, 0u64);
+                                        |lp_ir|::set_block_terminator(@mutable program, b_callee, |lp_ir|::TERM_RETURN, v_cb, 0u32, 0u32, 0u32);
+
+                                        _ = |lp_ir|::append_machine(
+                                            @mutable program,
+                                            |lp_ir|::LoweredMachine {
+                                                sym_id: 801u32,
+                                                return_type: lin_type,
+                                                local_start: 0u32,
+                                                local_count: 2u32,
+                                                param_count: 2u32,
+                                                block_start: 0u32,
+                                                block_count: 4u32,
+                                                entry_block: b_entry,
+                                                ..
+                                            }
+                                        );
+                                        _ = |lp_ir|::append_machine(
+                                            @mutable program,
+                                            |lp_ir|::LoweredMachine {
+                                                sym_id: 802u32,
+                                                return_type: lin_type,
+                                                local_start: 2u32,
+                                                local_count: 1u32,
+                                                param_count: 1u32,
+                                                block_start: 4u32,
+                                                block_count: 1u32,
+                                                entry_block: b_callee,
+                                                ..
+                                            }
+                                        );
+                                        let empty_span: |sym_tables|::MachineWaveSpan = |sym_tables|::MachineWaveSpan {
+                                            machine_id: 1u32,
+                                            value_start: 0u32,
+                                            value_len: 0u32,
+                                            knowledge_start: 0u32,
+                                            knowledge_len: 0u32,
+                                            place_start: 0u32,
+                                            place_len: 0u32,
+                                            obligation_start: 0u32,
+                                            obligation_len: 0u32,
+                                            edge_start: 0u32,
+                                            edge_len: 0u32,
+                                            invocation_start: 0u32,
+                                            invocation_len: 0u32,
+                                            collection_start: 0u32,
+                                            collection_len: 0u32,
+                                            aux_flags: 0u32
+                                        };
+                                        let p_out: |prep|::PrepareMachineOutcome = |prep|::prepare_machine_structure(
+                                            @program,
+                                            0u64,
+                                            empty_span,
+                                            @mutable prep_sc
+                                        );
+                                        assert_coord(p_out.status == 0u8);
+                                        let l_out: |lp|::LoanPhaseOutcome = |lp|::run_loan_phase_symbolic(
+                                            @program,
+                                            0u64,
+                                            empty_span,
+                                            @prep_sc.graph_dom,
+                                            |lp|::loan_phase_extension_hook_default(),
+                                            @mutable loan_sc,
+                                            @mutable dis
+                                        );
+                                        let st_code: u8 = l_out.status;
+
+                                        |dynamic_buffer|::release::<|sf|::DischargedObligationRecord>(move dis);
+                                        |lp|::loan_phase_scratch_release(move loan_sc);
+                                        |prep|::machine_prepared_scratch_release(move prep_sc);
+                                        |lp_ir|::lowered_program_release(move program);
+                                        st_code
+                                    }
+                                }
+                        }
+                }
+        };
+        out_status
+    }
 }
