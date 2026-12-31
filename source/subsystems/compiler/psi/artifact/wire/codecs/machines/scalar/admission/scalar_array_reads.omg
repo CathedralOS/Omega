@@ -297,7 +297,8 @@ public machine check_array_reads(
             let arguments: |inputs|::Span = operation.record_arguments;
             // A local whose address is taken on only one branch still
             // needs its storage established before the split.
-            let takes_address: bool8 = (|scalar|::invocation(operation.kind) || operation.kind == |storage_ops|::OP_ESTABLISH_REFERENCE) && arguments.count != 0;
+            let takes_address: bool8 = (|scalar|::invocation(operation.kind) || operation.kind == |storage_ops|::OP_ESTABLISH_REFERENCE || operation.kind == |scalar|::OP_ESTABLISH_ACCESS_REFERENCE)
+                && arguments.count != 0;
             let measure: bool8 = operation.kind == |scalar|::INTEGER_CONSTANT && place != 0;
             let observation: bool8 = |scalar|::storage_observation(operation.kind) && place > 0 && place <= body.layout.array_elements.length
                 && body.layout.array_elements[place - 1].tag != 0;

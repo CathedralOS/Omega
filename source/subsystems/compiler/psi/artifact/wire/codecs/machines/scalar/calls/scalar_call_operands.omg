@@ -14,6 +14,7 @@ use {psi_wire_machine_wire}/machine_wire.omg as formation;
 use codecs/machines/scalar_machine_body.omg as scalar;
 use codecs/machines/scalar/rows/scalar_row_fields.omg as row_fields;
 use codecs/machines/scalar/rows/scalar_block_rows.omg as block_rows;
+use codecs/sections/calling/access_and_calling_catalog.omg as calling;
 
 public machine returns_record(
     kind: u8
@@ -123,6 +124,117 @@ public machine call_evidence(
     outcome
 }
 
+machine placed_access_result_width_matches(
+    scalar_type: |scalar|::ScalarType,
+    width_bytes: u8
+) -> bool8 {
+    let bits: u16 = (width_bytes as u16) *| 8u16;
+    transition {
+        scalar_type.tag == |places|::SCALAR_INTEGER -> scalar_type.width == bits,
+        scalar_type.tag == |places|::SCALAR_IEEE_FLOAT ->
+            (width_bytes == 4u8 && scalar_type.width == 32u16) || (width_bytes == 8u8 && scalar_type.width == 64u16),
+        scalar_type.tag == |places|::SCALAR_BOOLEAN_BITS -> width_bytes == 1u8 && scalar_type.width == 8u16,
+        _ -> false
+    }
+}
+
+machine shared_references_match_origin(
+    locals: @|local_records|::Locals,
+    origin: u64,
+    remaining: u64
+) -> bool8
+    requires remaining <= locals.slots.length
+    terminates by remaining
+{
+    let outcome: bool8 = match remaining == 0u64 {
+        true -> true,
+        false -> {
+            let place: u64 = remaining;
+            match |sets|::contains (locals.shared_references, place) {
+                false -> shared_references_match_origin(locals, origin, remaining - 1u64),
+                true -> {
+                    let parent: |local_records|::Place = locals.slots[place - 1u64];
+                    match parent.live && parent.referent != 0u64 && parent.origin == origin {
+                        false -> false,
+                        true -> shared_references_match_origin(locals, origin, remaining - 1u64)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine read_placed_access_argument(
+    bytes: @[u8],
+    cursor_position: @mutable |cursor|::Cursor,
+    operation: @mutable |scalar|::ScalarOperation,
+    records: @mutable |inputs|::Table,
+    record_rows: @mutable [|inputs|::Input],
+    locals: @mutable |local_records|::Locals,
+    kind: u8,
+    width_bytes: u8,
+    carrier: u64,
+    view_field: u32,
+    entry: bool8
+) -> bool8 {
+    let count: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, cursor_position);
+    let is_write: bool8 = kind == |calling|::ACCESSOR_KIND_WRITE;
+    let is_read: bool8 = kind == |calling|::ACCESSOR_KIND_READ;
+    let lane_ok: bool8 = (is_write && operation.call_kind == |scalar|::CALL_UNIT && operation.argument_count == 1u64 && operation.result.id == 0u64)
+        || (is_read && operation.call_kind == |scalar|::CALL_SCALAR && operation.argument_count == 0u64 && operation.result.id != 0u64 && placed_access_result_width_matches(
+        operation.result.scalar_type,
+        width_bytes
+    ));
+    let outcome: bool8 = match {
+        !count.ok || count.value != 1u32 || !lane_ok -> false,
+        _ -> {
+            mutable reader: |wire|::WireReader = |wire|::WireReader { offset: cursor_position.offset };
+            mutable source: |operands|::StructuralArgument;
+            let status: u8 = |local_records|::read_argument(locals, @mutable reader, bytes, @mutable source);
+            cursor_position.offset = reader.offset;
+            match {
+                status != |err|::CODEC_OK || source.place == 0u64 || source.place > locals.slots.length -> false,
+                locals.open_reference != source.place || |local_records|::has_open_views(locals) -> false,
+                source.path.len != 2u64 || source.path.segments[0].tag != |places|::SEG_REFERENT || source.path.segments[1].tag != |places|::SEG_FIELD || source.path.segments[1].field_index != view_field ->
+                    false,
+                _ -> {
+                    let home: |local_records|::Place = locals.slots[source.place - 1u64];
+                    let parents_ok: bool8 = |sets|::empty(locals.shared_references) || shared_references_match_origin(locals, home.origin, locals.slots.length);
+                    let access_ok: bool8 = match is_write {
+                        true -> source.access == |tags|::ACCESS_MUTABLE_BORROW && home.access == |tags|::ACCESS_MUTABLE_BORROW,
+                        false ->
+                            source.access == |tags|::ACCESS_SHARED_BORROW && (home.access == |tags|::ACCESS_SHARED_BORROW || home.access == |tags|::ACCESS_MUTABLE_BORROW)
+                    };
+                    let value: |inputs|::Input = |inputs|::Input {
+                        place: source.place,
+                        storage: home.referent,
+                        via: source.place,
+                        count: 1u64,
+                        multiplicity: home.multiplicity,
+                        access: source.access,
+                        reference: true,
+                        ..
+                    };
+                    match home.live && home.access_view && home.referent == carrier && home.origin != 0u64 && parents_ok && access_ok && |inputs|::append(
+                            records,
+                            record_rows,
+                            @mutable operation.record_arguments,
+                            value
+                        ) {
+                        false -> false,
+                        true -> {
+                            locals.ordered = locals.ordered || !entry;
+                            true
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
 public machine record_arguments(
     bytes: @[u8],
     cursor_position: @mutable |cursor|::Cursor,
@@ -132,17 +244,35 @@ public machine record_arguments(
     locals: @mutable |local_records|::Locals,
     entry: bool8
 ) -> bool8 {
-    let count: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, cursor_position);
-    let outcome: bool8 = match {
-        !count.ok -> false,
-        !|scalar|::invocation(operation.kind) -> false,
-        count.value == 0 -> operation.call_kind != |scalar|::CALL_STRUCTURAL_SCALAR,
-        count.value > 64 -> false,
-        !read_record_arguments(bytes, cursor_position, records, record_rows, @mutable operation.record_arguments, locals, count.value as u64, |inputs|::Uses { .. }) ->
-            false,
+    let outcome: bool8 = match operation.external {
+        |scalar|::ExternalCall::PlacedAccess { kind, observable as _, width_bytes, byte_offset as _, carrier, schema as _, view_field } ->
+            |scalar|::invocation(operation.kind) && read_placed_access_argument(
+                bytes,
+                cursor_position,
+                operation,
+                records,
+                record_rows,
+                locals,
+                kind,
+                width_bytes,
+                carrier,
+                view_field,
+                entry
+            ),
         _ -> {
-            locals.ordered = locals.ordered || !entry;
-            true
+            let count: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, cursor_position);
+            match {
+                !count.ok -> false,
+                !|scalar|::invocation(operation.kind) -> false,
+                count.value == 0 -> operation.call_kind != |scalar|::CALL_STRUCTURAL_SCALAR,
+                count.value > 64 -> false,
+                !read_record_arguments(bytes, cursor_position, records, record_rows, @mutable operation.record_arguments, locals, count.value as u64, |inputs|::Uses { .. }) ->
+                    false,
+                _ -> {
+                    locals.ordered = locals.ordered || !entry;
+                    true
+                }
+            }
         }
     };
     outcome
@@ -333,8 +463,19 @@ machine pass_access(
                             match {
                                 !owner.live || owner.referent != 0 -> false,
                                 position == 0 -> {
-                                    |local_records|::describe_input(owner, input);
-                                    owner.storage == home.referent && owner.count == home.count && owner.extent == home.extent && owner.element_storage == home.element_storage
+                                    let plain_scalar_recast: bool8 = owner.primitive && home.extent == 0 && owner.extent == 0 && home.count > 0;
+                                    match plain_scalar_recast {
+                                        true -> {
+                                            input.array_extent = 0;
+                                            input.element_fields = 0;
+                                            input.count = home.count;
+                                            true
+                                        },
+                                        false -> {
+                                            |local_records|::describe_input(owner, input);
+                                            owner.storage == home.referent && owner.count == home.count && owner.extent == home.extent && owner.element_storage == home.element_storage
+                                        }
+                                    }
                                 },
                                 home.extent != 0 || home.count == 0 || owner.count != home.projection.owner_width || home.count > owner.count -| (position - 1) ->
                                     false,

@@ -649,6 +649,31 @@ public machine inspect_program_with_tables(
                     };
                     scratch.summary.count = 0u64;
                     |scalar|::reset_blocks(@mutable scratch.summary.blocks);
+                    mutable placed_sites: [|scalar|::CallSite; 64];
+                    mutable placed_ids: [u64; 64];
+                    let install_ok: bool8 = installed == 0 || (installed <= bindings.length && |selected_providers|::install_with_externals(
+                        semantic,
+                        target,
+                        @ids[..count],
+                        @summary.counts,
+                        @scratch.tables,
+                        @boundary_machines[..],
+                        @catalog_machines[..],
+                        external_boundaries,
+                        @mutable bindings[..installed]
+                    ));
+                    let placed_count_res: |report|::ReportWriteResult = match install_ok && installed != 0 && installed <= bindings.length {
+                        true -> collect_placed_access_sites(@bindings[..installed], @mutable placed_sites[..], @mutable placed_ids[..], 0u64, 0u64),
+                        false -> |report|::ReportWriteResult { ok: true, written: 0u64 }
+                    };
+                    let placed_count: u64 = match placed_count_res.ok && placed_count_res.written <= placed_sites.length {
+                        true -> placed_count_res.written,
+                        false -> 0u64
+                    };
+                    let placed_calls: |report|::ReportWriteResult = match native_admission && placed_count_res.ok && placed_count != 0u64 {
+                        true -> |report|::count_matching_boundary_calls(semantic, @summary, @catalog_machines[..], @placed_ids[..placed_count]),
+                        false -> |report|::ReportWriteResult { ok: true, written: 0u64 }
+                    };
                     match {
                         selected && (root == 0 || !matches_entry(summary.entry, root)) ->
                             HostedInspectOutcome::Done { status: InspectionStatus::UnsupportedShape },
@@ -663,8 +688,7 @@ public machine inspect_program_with_tables(
                         // The component stack is free until body linking starts.
                         summary.counts.machine_count +| summary.counts.boundary_machine_count > pub_known.length || summary.counts.machine_count +| summary.counts.boundary_machine_count > open.length || summary.counts.machine_count > entry_seen.length ->
                             HostedInspectOutcome::Retry,
-                        installed != 0 && !|selected_providers|::install_with_externals(semantic, target, @ids[..count], @summary.counts, @scratch.tables, @boundary_machines[..], @catalog_machines[..], external_boundaries, @mutable bindings[..installed]) ->
-                            HostedInspectOutcome::Done { status: InspectionStatus::UnsupportedShape },
+                        !install_ok || !placed_count_res.ok || !placed_calls.ok -> HostedInspectOutcome::Done { status: InspectionStatus::UnsupportedShape },
                         !|scope|::bind_program_graph_with_scratch(semantic, summary.next_semantic_table, @ids[..count], types, @scratch.tables, @structural_types[..], @boundary_machines[..], @unoptimized_behavior[..], @callable_descriptors[..], @machine_envelopes[..], @boundary_envelopes[..], @catalog_machines[..], @descriptor_edges[..], @native_layouts[..], @summary.counts, root, @ids[count..count + size], @goals[..checked], @mutable scratch.graph, graph_rows, graph_sites, graph_progress, record_count != 0, @bindings[..installed], pub_known, open, entry_seen) ->
                             match scratch.graph.parameter_shortage {
                                 true -> HostedInspectOutcome::Retry,
@@ -678,7 +702,7 @@ public machine inspect_program_with_tables(
                             },
                         summary.counts.callable_contract_count > callable_contracts.length || summary.counts.callable_descriptor_count > callable_descriptors.length ->
                             HostedInspectOutcome::Retry,
-                        !match native_admission { true -> |report|::matches_native_calls_with_exits(semantic, @summary, @callable_descriptors[..], @catalog_machines[..], scratch.graph.boundary_call_count, scratch.graph.external_exit_count, scratch.graph.process_exit_boundary_count != 0), false -> |report|::matches_sync_obligation_count(semantic, @summary, @callable_descriptors[..], @catalog_machines[..], scratch.graph.boundary_call_count) } ->
+                        !match native_admission { true -> |report|::matches_native_calls_with_exits(semantic, @summary, @callable_descriptors[..], @catalog_machines[..], scratch.graph.boundary_call_count +| placed_calls.written, scratch.graph.external_exit_count, scratch.graph.process_exit_boundary_count != 0), false -> |report|::matches_sync_obligation_count(semantic, @summary, @callable_descriptors[..], @catalog_machines[..], scratch.graph.boundary_call_count) } ->
                             HostedInspectOutcome::Done { status: InspectionStatus::UnsupportedShape },
                         _ -> {
                             scratch.summary.identity = summary.identity;
@@ -704,6 +728,7 @@ public machine inspect_program_with_tables(
                                 @callable_contracts[..],
                                 @callable_descriptors[..],
                                 @graph_sites[..],
+                                @placed_sites[..placed_count],
                                 @graph_progress[..],
                                 @summary,
                                 machines,
@@ -1814,6 +1839,31 @@ machine close_scalar_with_arena(
     };
     scratch.summary.count = 0u64;
     |scalar|::reset_blocks(@mutable scratch.summary.blocks);
+    mutable placed_sites: [|scalar|::CallSite; 64];
+    mutable placed_ids: [u64; 64];
+    let install_ok: bool8 = installed == 0 || (installed <= bindings.length && |selected_providers|::install_with_externals(
+        bytes,
+        target,
+        identities,
+        @module.counts,
+        @scratch.tables,
+        boundary_machines,
+        catalog_machines,
+        external_boundaries,
+        @mutable bindings[..installed]
+    ));
+    let placed_count_res: |report|::ReportWriteResult = match install_ok && installed != 0 && installed <= bindings.length {
+        true -> collect_placed_access_sites(@bindings[..installed], @mutable placed_sites[..], @mutable placed_ids[..], 0u64, 0u64),
+        false -> |report|::ReportWriteResult { ok: true, written: 0u64 }
+    };
+    let placed_count: u64 = match placed_count_res.ok && placed_count_res.written <= placed_sites.length {
+        true -> placed_count_res.written,
+        false -> 0u64
+    };
+    let placed_calls: |report|::ReportWriteResult = match native_admission && placed_count_res.ok && placed_count != 0u64 {
+        true -> |report|::count_matching_boundary_calls(bytes, module, catalog_machines, @placed_ids[..placed_count]),
+        false -> |report|::ReportWriteResult { ok: true, written: 0u64 }
+    };
     let outcome: InspectionStatus = match {
         selected && (root == 0 || !matches_entry(module.entry, root)) -> InspectionStatus::UnsupportedShape,
         module.sections.pub_evidence_start > artifact.length || module.sections.pub_evidence_len > artifact.length - module.sections.pub_evidence_start ->
@@ -1821,15 +1871,14 @@ machine close_scalar_with_arena(
         !native_admission && module.counts.scalar_domain_count != 0 -> InspectionStatus::UnsupportedShape,
         record_count > structural_types.length -> InspectionStatus::UnsupportedShape,
         installed > bindings.length -> InspectionStatus::UnsupportedShape,
-        installed != 0 && !|selected_providers|::install_with_externals(bytes, target, identities, @module.counts, @scratch.tables, boundary_machines, catalog_machines, external_boundaries, @mutable bindings[..installed]) ->
-            InspectionStatus::UnsupportedShape,
+        !install_ok || !placed_count_res.ok || !placed_calls.ok -> InspectionStatus::UnsupportedShape,
         !|scope|::bind_program_graph_with_scratch(bytes, module.next_semantic_table, identities, types, @scratch.tables, structural_types, boundary_machines, unoptimized_behavior, callable_descriptors, machine_envelopes, boundary_envelopes, catalog_machines, descriptor_edges, native_layouts, @module.counts, root, keys, @goals[..checked], @mutable scratch.graph, graph_rows, |metadata_arena|::scratch_as_mut_slice::<|scalar|::CallSite>(@mutable link_arena.part_a.graph_sites), |metadata_arena|::scratch_as_mut_slice::<bool8>(@mutable link_arena.part_a.graph_progress), record_count != 0, @bindings[..installed], |metadata_arena|::scratch_as_mut_slice::<u64>(@mutable link_arena.part_a.declared), |metadata_arena|::scratch_as_mut_slice::<u64>(@mutable link_arena.part_b.open), |metadata_arena|::scratch_as_mut_slice::<bool8>(@mutable link_arena.part_a.entry_seen)) ->
             InspectionStatus::UnsupportedShape,
         scratch.graph.count > machines.length -> InspectionStatus::UnsupportedShape,
         module.entry in |prefix|::CallableEntry::None -> InspectionStatus::MissingEntry { fingerprint: module.identity.program_fingerprint },
         module.counts.callable_contract_count > callable_contracts.length || module.counts.callable_descriptor_count > callable_descriptors.length ->
             InspectionStatus::UnsupportedShape,
-        !match native_admission { true -> |report|::matches_native_calls_with_exits(bytes, module, callable_descriptors, catalog_machines, scratch.graph.boundary_call_count, scratch.graph.external_exit_count, scratch.graph.process_exit_boundary_count != 0), false -> |report|::matches_sync_obligation_count(bytes, module, callable_descriptors, catalog_machines, scratch.graph.boundary_call_count) } ->
+        !match native_admission { true -> |report|::matches_native_calls_with_exits(bytes, module, callable_descriptors, catalog_machines, scratch.graph.boundary_call_count +| placed_calls.written, scratch.graph.external_exit_count, scratch.graph.process_exit_boundary_count != 0), false -> |report|::matches_sync_obligation_count(bytes, module, callable_descriptors, catalog_machines, scratch.graph.boundary_call_count) } ->
             InspectionStatus::UnsupportedShape,
         _ -> {
             scratch.summary.identity = module.identity;
@@ -1851,6 +1900,7 @@ machine close_scalar_with_arena(
                 callable_contracts,
                 callable_descriptors,
                 |metadata_arena|::scratch_as_slice::<|scalar|::CallSite>(@link_arena.part_a.graph_sites),
+                @placed_sites[..placed_count],
                 |metadata_arena|::scratch_as_slice::<bool8>(@link_arena.part_a.graph_progress),
                 module,
                 machines,
@@ -1904,6 +1954,42 @@ machine close_scalar_with_arena(
     outcome
 }
 
+machine collect_placed_access_sites(
+    bindings: @[|scope|::ProviderBody],
+    placed_sites: @mutable [|scalar|::CallSite],
+    placed_ids: @mutable [u64],
+    entry_index: u64,
+    written: u64
+) -> |report|::ReportWriteResult
+    requires entry_index <= bindings.length
+    terminates by bindings.length - entry_index
+{
+    let outcome: |report|::ReportWriteResult = match entry_index == bindings.length {
+        true -> |report|::ReportWriteResult { ok: true, written: written },
+        false -> {
+            let body: |scope|::ProviderBody = bindings[entry_index];
+            match body.external in |scalar|::ExternalCall::PlacedAccess {
+                false -> collect_placed_access_sites(bindings, placed_sites, placed_ids, entry_index + 1u64, written),
+                true ->
+                    match written >= placed_sites.length || written >= placed_ids.length || body.boundary == 0u64 {
+                        true -> |report|::ReportWriteResult { ok: false, written: 0u64 },
+                        false -> {
+                            placed_sites[written] = |scalar|::CallSite {
+                                boundary: body.boundary,
+                                external: body.external,
+                                boundary_crash_mask: body.crash_mask,
+                                ..
+                            };
+                            placed_ids[written] = body.boundary;
+                            collect_placed_access_sites(bindings, placed_sites, placed_ids, entry_index + 1u64, written + 1u64)
+                        }
+                    }
+            }
+        }
+    };
+    outcome
+}
+
 machine close_scalar_in_slices_with_flow(
     changes: @mutable [|predicates|::Field],
     field_bindings: @mutable [|predicates|::Field],
@@ -1918,6 +2004,7 @@ machine close_scalar_in_slices_with_flow(
     callable_contracts: @[|callables|::CallableContractRow],
     callable_descriptors: @[|callables|::MachineDescriptorRow],
     graph_sites: @[|scalar|::CallSite],
+    placed_sites: @[|scalar|::CallSite],
     graph_progress: @[bool8],
     module: @|mod_insp|::ModuleSummary,
     machines: @mutable [MachineSummary],
@@ -1982,9 +2069,10 @@ machine close_scalar_in_slices_with_flow(
     mutable discovered: u64 = 0u64;
     mutable open_count: u64 = 0u64;
     let outcome: InspectionStatus = match {
+        module.counts.access_view_plan_count > scratch.tables.access_view_plans.length -> InspectionStatus::UnsupportedShape,
         !|scope|::index_primitive_domains(bytes, @structural_types[..record_count], @scratch.tables.structural_domains[..], module.counts.structural_domain_count, @mutable scratch.tables.qualifications) ->
             InspectionStatus::UnsupportedShape,
-        !bodies_with_flow(types, bytes, @scratch.tables.qualifications, @callable_contracts[..module.counts.callable_contract_count], native_admission, @scratch.tables.evidence_rows[..], keys, @goals[..checked], @mutable work, @structural_types[..record_count], scalar_invariants, @scratch.graph, graph_rows, graph_sites, identities, machines, parameters, operations, arguments, block_rows, block_parameters, block_literals, record_rows, proof_rows, rt_rows, rr_rows, @mutable scratch.summary, rl_places, rl_fields, rl_key_segments, rl_domains, rl_clauses, domain_rows, selection_rows, route_rows, heads, wrappers, @mutable policy_bindings, @mutable array_defs, @mutable scratch.local_places, @mutable block_defs, tail_edges, tail_callees, runtime_ids, block_transfers, flow_offsets, flow_targets, flow_order, flow_stack, flow_marks, flow_cursors, flow_reached, flow_parents, @mutable scratch.row_scratch.body, 0, 0, 0, 0) ->
+        !bodies_with_flow(types, bytes, @scratch.tables.qualifications, @callable_contracts[..module.counts.callable_contract_count], native_admission, @scratch.tables.evidence_rows[..], keys, @goals[..checked], @mutable work, @structural_types[..record_count], @scratch.tables.access_view_plans[..module.counts.access_view_plan_count], placed_sites, scalar_invariants, @scratch.graph, graph_rows, graph_sites, identities, machines, parameters, operations, arguments, block_rows, block_parameters, block_literals, record_rows, proof_rows, rt_rows, rr_rows, @mutable scratch.summary, rl_places, rl_fields, rl_key_segments, rl_domains, rl_clauses, domain_rows, selection_rows, route_rows, heads, wrappers, @mutable policy_bindings, @mutable array_defs, @mutable scratch.local_places, @mutable block_defs, tail_edges, tail_callees, runtime_ids, block_transfers, flow_offsets, flow_targets, flow_order, flow_stack, flow_marks, flow_cursors, flow_reached, flow_parents, @mutable scratch.row_scratch.body, 0, 0, 0, 0) ->
             InspectionStatus::UnsupportedShape,
         !|callbacks|::resolve(@scratch.graph, graph_rows, @scratch.summary, @machines[..], parameters, operations, arguments, @callable_descriptors[..module.counts.callable_descriptor_count], formals) ->
             InspectionStatus::UnsupportedShape,
@@ -2010,6 +2098,8 @@ machine bodies_with_flow(
     goals: @[|evidence|::GoalLink],
     work: @mutable |loading|::LoadAccount,
     storage: @[|record_types|::StructuralRow],
+    access_plans: @[|access_calling|::AccessViewPlanRow],
+    placed_sites: @[|scalar|::CallSite],
     invariants: @[|proof_crash|::InvariantSpan],
     graph: @|scope|::ScalarGraph,
     graph_rows: @[|scope|::GraphMachine],
@@ -2096,6 +2186,8 @@ machine bodies_with_flow(
                         contracts,
                         native_admission,
                         storage,
+                        access_plans,
+                        placed_sites,
                         machine_row.decl,
                         machine_row.decl.machine_start,
                         @graph_sites[first..first + count],
@@ -2191,6 +2283,8 @@ machine bodies_with_flow(
                                 goals,
                                 work,
                                 storage,
+                                access_plans,
+                                placed_sites,
                                 invariants,
                                 graph,
                                 graph_rows,
@@ -2258,6 +2352,8 @@ machine checked_body_into_with_flow(
     contracts: @[|callables|::CallableContractRow],
     native_admission: bool8,
     storage: @[|record_types|::StructuralRow],
+    access_plans: @[|access_calling|::AccessViewPlanRow],
+    placed_sites: @[|scalar|::CallSite],
     declaration: |scope|::ScalarDeclarationLayout,
     start: u64,
     sites: @[|scalar|::CallSite],
@@ -2296,7 +2392,7 @@ machine checked_body_into_with_flow(
     flow_parents: @mutable [u64],
     body: @mutable |scalar|::ScalarBodyResult
 ) {
-    |scalar|::read_with_records_and_exits_reusing_with_scratch(
+    |scalar|::read_with_records_exits_and_access_plans_reusing_with_scratch(
         invariant,
         entry_rows,
         bytes,
@@ -2310,6 +2406,8 @@ machine checked_body_into_with_flow(
         parameters,
         operations,
         sites,
+        access_plans,
+        placed_sites,
         exit_edges,
         arguments,
         first_argument,
@@ -3480,7 +3578,10 @@ machine check_calls_slices(
                         loaded_callee,
                         resolved,
                         operation_index + 1,
-                        ordinal +| 1
+                        match operation.external in |scalar|::ExternalCall::PlacedAccess {
+                            true -> ordinal,
+                            false -> ordinal +| 1
+                        }
                     )
                 },
                 _ -> {
@@ -4053,13 +4154,18 @@ machine call_rows_slices(
                 let runtime: bool8 = ops[index].kind == |scalar|::CALL_MACHINE;
                 let site: u64 = row.first_call +| ordinal;
                 match !runtime && !(ops[index].external in |scalar|::ExternalCall::None) {
-                    true -> {
-                        match ordinal < row.call_count && site < graph_sites.length && |scalar|::same_external(graph_sites[site].external, ops[index].external)
-                                && (!graph_sites[site].may_block || row.decl.may_block) && (!graph_sites[site].may_suspend || row.decl.may_suspend) {
-                            true -> calls(graph, graph_rows, graph_sites, formal, row, ops, descriptors, index + 1, ordinal +| 1),
-                            false -> false
-                        }
-                    },
+                    true ->
+                        match ops[index].external in |scalar|::ExternalCall::PlacedAccess {
+                            true -> calls(graph, graph_rows, graph_sites, formal, row, ops, descriptors, index + 1, ordinal),
+                            false ->
+                                match ordinal < row.call_count && site < graph_sites.length && |scalar|::same_external(
+                                        graph_sites[site].external,
+                                        ops[index].external
+                                    ) && (!graph_sites[site].may_block || row.decl.may_block) && (!graph_sites[site].may_suspend || row.decl.may_suspend) {
+                                    true -> calls(graph, graph_rows, graph_sites, formal, row, ops, descriptors, index + 1, ordinal +| 1),
+                                    false -> false
+                                }
+                        },
                     false -> {
                         let callee: u64 = match runtime {
                             true ->

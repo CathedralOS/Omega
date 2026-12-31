@@ -711,6 +711,8 @@ public const SYNC_SCAN_MAP: u8 = 3u8;
 
 public const SYNC_SCAN_CONTROL: u8 = 4u8;
 
+public const SYNC_SCAN_BOUNDARY_IDS: u8 = 5u8;
+
 // Cleanup calls suppress the *whole* successor roster in control-v1. Check
 // all arms before committing any edge bytes to the bounded output.
 public data SyncTerminatorPass [copy] {
@@ -957,7 +959,7 @@ public machine sync_observe_row(
                     state.out_ok = false;
                 }
             },
-        mode == SYNC_SCAN_SLOTS -> {},
+        mode == SYNC_SCAN_SLOTS || mode == SYNC_SCAN_BOUNDARY_IDS -> {},
         mode == SYNC_SCAN_MAP -> sync_write_hex_byte(state, output_bytes, tag),
         mode == SYNC_SCAN_CONTROL ->
             match {
@@ -1009,6 +1011,21 @@ machine sync_observe_boundary(
                 false -> sync_write_byte(state, output_bytes, 48u8)
             };
         },
+        mode == SYNC_SCAN_BOUNDARY_IDS -> {
+            match !is_exit {
+                true -> {
+                    sync_write_byte(state, output_bytes, (boundary_id & 255u64) as u8);
+                    sync_write_byte(state, output_bytes, ((boundary_id >> 8u64) & 255u64) as u8);
+                    sync_write_byte(state, output_bytes, ((boundary_id >> 16u64) & 255u64) as u8);
+                    sync_write_byte(state, output_bytes, ((boundary_id >> 24u64) & 255u64) as u8);
+                    sync_write_byte(state, output_bytes, ((boundary_id >> 32u64) & 255u64) as u8);
+                    sync_write_byte(state, output_bytes, ((boundary_id >> 40u64) & 255u64) as u8);
+                    sync_write_byte(state, output_bytes, ((boundary_id >> 48u64) & 255u64) as u8);
+                    sync_write_byte(state, output_bytes, ((boundary_id >> 56u64) & 255u64) as u8);
+                },
+                false -> {}
+            };
+        },
         _ ->
             match mode == SYNC_SCAN_CONTROL {
                 true -> {
@@ -1021,7 +1038,7 @@ machine sync_observe_boundary(
                 false -> {}
             }
     };
-    transition mode != SYNC_SCAN_CONTROL {
+    transition mode != SYNC_SCAN_CONTROL && mode != SYNC_SCAN_BOUNDARY_IDS {
         true -> sync_observe_row(state, output_bytes, mode, 38u8),
         false -> {}
     }

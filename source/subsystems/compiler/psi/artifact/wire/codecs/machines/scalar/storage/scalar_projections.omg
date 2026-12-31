@@ -427,7 +427,7 @@ public machine read_scalar_projection(
         locals.open_reference != 0 || locals.slots[place - 1].referent != 0 -> {
             let home: |local_records|::Place = locals.slots[place - 1];
             match {
-                observe || !|local_records|::active_reference(locals, place) || home.referent == 0 || projection.len != 1 || projection.segments[0].tag != |places|::SEG_REFERENT ->
+                observe || !|local_records|::active_reference(locals, place) || home.referent == 0 || home.access_view || projection.len != 1 || projection.segments[0].tag != |places|::SEG_REFERENT ->
                     false,
                 // A projected write needs the owner's frame and restoration
                 // proof. Calls supply both through their actual input.

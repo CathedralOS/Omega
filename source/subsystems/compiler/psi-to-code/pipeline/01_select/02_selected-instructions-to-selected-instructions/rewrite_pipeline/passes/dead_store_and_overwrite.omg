@@ -326,7 +326,7 @@ machine sweep_block_loop(
             let left: u64 = instruction.source_left_vreg as u64;
             let right: u64 = instruction.source_right_vreg as u64;
             let third: u64 = instruction.source_third_vreg as u64;
-            let is_store: bool8 = operation == |selected_ir|::SEL_OP_STORE_MEM;
+            let is_store: bool8 = operation == |selected_ir|::SEL_OP_STORE_MEM && !instruction.memory_observable;
             let memory_offset: u32 = instruction.memory_offset;
             let memory_w: u8 = normalized_width(instruction.memory_width_bytes);
             let register_cls: u8 = instruction.register_class;
@@ -335,7 +335,7 @@ machine sweep_block_loop(
             let reads_l: bool8 = |operands|::opcode_reads_left_operand(operation);
             let reads_r: bool8 = |operands|::opcode_reads_right_operand(operation);
             let reads_t: bool8 = |operands|::opcode_reads_third_operand(operation);
-            let memory_barrier: bool8 = is_memory_or_call_barrier(operation) || instruction.trapping_index != 0u16;
+            let memory_barrier: bool8 = is_memory_or_call_barrier(operation) || instruction.trapping_index != 0u16 || instruction.memory_observable;
             let definition_barrier: bool8 = is_full_def_barrier(operation) || instruction.trapping_index != 0u16;
             match operation == |selected_ir|::SEL_OP_NOP {
                 true ->

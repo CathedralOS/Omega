@@ -264,7 +264,7 @@ machine inventory_rows(
 {
     let outcome: bool8 = match {
         index == records.length -> layout_index == layouts.length,
-        records[index].header.shape.shape_tag != |types|::TAG_RECORD_PACKED ->
+        records[index].header.shape.shape_tag != |types|::TAG_RECORD_PACKED && !(selected && (records[index].header.shape.shape_tag == |types|::TAG_RECORD_TARGET_LAYOUT || records[index].header.shape.shape_tag == |types|::TAG_RECORD_ACCESS_VIEW || records[index].header.shape.shape_tag == |types|::TAG_RECORD_ACCESSOR)) ->
             match selected || valid_non_record_inventory_row(bytes, records, index) {
                 true -> inventory_rows(bytes, records, layouts, selected, layout_index, index + 1),
                 false -> false
@@ -273,23 +273,46 @@ machine inventory_rows(
         _ -> {
             let row: |catalog|::StructuralRow = records[index];
             let handle: |types|::DeclarationHeader = row.header;
+            let shape_tag: u8 = handle.shape.shape_tag;
+            let is_packed: bool8 = shape_tag == |types|::TAG_RECORD_PACKED;
+            let is_target_layout: bool8 = shape_tag == |types|::TAG_RECORD_TARGET_LAYOUT;
+            let is_access_record: bool8 = shape_tag == |types|::TAG_RECORD_ACCESS_VIEW || shape_tag == |types|::TAG_RECORD_ACCESSOR;
             let native: |layout|::NativeLayoutRecordRow = layouts[layout_index];
             let anonymous: bool8 = selected && native.data_identity == 0;
+            let identity_ok: bool8 = anonymous || is_target_layout || (handle.identity == native.data_identity && handle.identity == handle.declaration_identity);
+            let policy_ok: bool8 = match is_target_layout {
+                true ->
+                    native.policy_identity != 0 && native.semantic_identity != 0 && native.realization_count > 0 && native.private_callback_demand_count == 0,
+                false ->
+                    native.policy_identity == 0 && native.semantic_identity == 0 && native.realization_count == 0 && native.private_callback_demand_count == 0
+            };
+            let fields_start: u64 = match is_packed {
+                true -> 0u64,
+                false -> |catalog|::record_fields_start(bytes, row)
+            };
             match {
-                handle.shape.shape_tag != |types|::TAG_RECORD_PACKED || handle.type_id != native.record_id -> false,
-                !anonymous && (handle.identity != native.data_identity || handle.identity != handle.declaration_identity) -> false,
-                native.policy_identity != 0 || native.semantic_identity != 0 || native.realization_count != 0 || native.private_callback_demand_count != 0 ->
-                    false,
+                (!is_packed && !is_target_layout && !is_access_record) || handle.type_id != native.record_id -> false,
+                !identity_ok || !policy_ok -> false,
                 native.field_count != row.field_count || row.payload_end > bytes.length || native.realizations_start > bytes.length -> false,
+                !is_packed && (fields_start == 0u64 || fields_start > row.payload_end) -> false,
                 _ -> {
                     mutable fields_reader: |wire|::WireReader = |wire|::WireReader { offset: handle.shape.offset };
                     mutable names: |wire|::WireReader = |wire|::WireReader { offset: native.fields_start };
-                    let fields_count: |wire|::ReadU32Result = |wire|::read_u32(@mutable fields_reader, bytes);
+                    let fields_count_ok: bool8 = match is_packed {
+                        true -> {
+                            let fields_count: |wire|::ReadU32Result = |wire|::read_u32(@mutable fields_reader, bytes);
+                            fields_count.status == |codec|::CODEC_OK && (fields_count.value as u64) == row.field_count
+                        },
+                        false -> true
+                    };
+                    let field_cursor: u64 = match is_packed {
+                        true -> fields_reader.offset,
+                        false -> fields_start
+                    };
                     let names_count: |wire|::ReadU32Result = |wire|::read_u32(@mutable names, bytes);
                     match {
-                        fields_count.status != |codec|::CODEC_OK || names_count.status != |codec|::CODEC_OK || (names_count.value as u64) != native.field_count || (fields_count.value as u64) != row.field_count ->
-                            false,
-                        !matching_fields(anonymous, @bytes[..row.payload_end], fields_reader.offset, @bytes[..native.realizations_start], @mutable names, row.field_count) ->
+                        !fields_count_ok || names_count.status != |codec|::CODEC_OK || (names_count.value as u64) != native.field_count -> false,
+                        !matching_fields(anonymous, is_packed, !is_access_record, @bytes[..row.payload_end], field_cursor, @bytes[..native.realizations_start], @mutable names, row.field_count) ->
                             false,
                         _ -> inventory_rows(bytes, records, layouts, selected, layout_index + 1, index + 1)
                     }
@@ -301,6 +324,8 @@ machine inventory_rows(
 
     machine matching_fields(
         anonymous: bool8,
+        packed: bool8,
+        exact_end: bool8,
         declarations: @[u8],
         offset: u64,
         inventory: @[u8],
@@ -311,7 +336,7 @@ machine inventory_rows(
     {
         mutable field: |fields|::FieldDeclaration;
         let outcome: bool8 = match {
-            remaining == 0 -> offset == declarations.length && reader.offset == inventory.length,
+            remaining == 0 -> (!exact_end || offset == declarations.length) && reader.offset == inventory.length,
             |fields|::decode_field(declarations, offset, @mutable field) != |codec|::CODEC_OK -> false,
             field.header.relevance != |fields|::TAG_RELEVANCE_RELEVANT && field.header.relevance != |fields|::TAG_RELEVANCE_ERASED -> false,
             _ -> {
@@ -319,9 +344,9 @@ machine inventory_rows(
                 let name: |wire|::ReadU32Result = |wire|::read_u32(reader, inventory);
                 match {
                     id.status != |codec|::CODEC_OK || name.status != |codec|::CODEC_OK -> false,
-                    field.header.field_id != id.value || (anonymous && name.value != 0) || (!anonymous && field.header.declaration_identity != name.value) ->
-                        false,
-                    _ -> matching_fields(anonymous, declarations, field.end, inventory, reader, remaining - 1)
+                    field.header.field_id != id.value -> false,
+                    packed && ((anonymous && name.value != 0) || (!anonymous && field.header.declaration_identity != name.value)) -> false,
+                    _ -> matching_fields(anonymous, packed, exact_end, declarations, field.end, inventory, reader, remaining - 1)
                 }
             }
         };
@@ -413,6 +438,9 @@ public data Place [copy] {
     // A saved record or array loan carries an address for reborrowing.
     // It has no scalar dereference or return representation.
     record_loan: bool8;
+    // A checked placed access-view reference (TAG_RECORD_ACCESS_VIEW referent).
+    // Only placed accessor boundary calls may dereference it.
+    access_view: bool8;
     access: u8;
     decomposed_member: u64;
     origin: u64;
@@ -2912,6 +2940,7 @@ machine record_layout(
                         view_stride: prior.view_stride,
                         referent: prior.referent,
                         record_loan: prior.record_loan,
+                        access_view: prior.access_view,
                         access: prior.access,
                         first: prior.first,
                         extent: prior.extent,
@@ -3066,6 +3095,12 @@ machine sum_index(
     outcome
 }
 
+machine access_view_record(
+    row: @|catalog|::StructuralRow
+) -> bool8 {
+    row.header.shape.shape_tag == |types|::TAG_RECORD_ACCESS_VIEW && !row.header.shape.declares_requires && row.clause_count == 0 && passive_cleanup(row)
+}
+
 machine local_reference(
     records: @[|catalog|::StructuralRow],
     index: u64,
@@ -3080,10 +3115,8 @@ machine local_reference(
                 && row.header.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED);
             row.header.shape.shape_tag == |types|::TAG_REFERENCE && multiplicity_ok && plain_local(@row) && |inputs|::borrowed(row.target_access)
                 && target < index && (records[target].header.shape.shape_tag == |types|::TAG_PRIMITIVE_SCALAR || (allow_record && (packed_record(@records[target])
-                || (row.target_access != |tags|::ACCESS_WRITE_ONLY_BORROW && plain_fixed_array(
-                @records[target],
-                records[target].header.declaration_identity == 0
-            )))))
+                || (row.target_access != |tags|::ACCESS_WRITE_ONLY_BORROW && access_view_record(@records[target])) || (row.target_access != |tags|::ACCESS_WRITE_ONLY_BORROW
+                && plain_fixed_array(@records[target], records[target].header.declaration_identity == 0)))))
         }
     };
     outcome
@@ -3191,6 +3224,11 @@ machine read_storage(
                     place.element_storage = records[target].target_type;
                     place.record_loan = true;
                     extent.ok && extent.length != 0 && scalar_carrier(bytes, records, place.element_storage, anonymous).tag != 0
+                },
+                access_view_record(@records[target]) -> {
+                    place.record_loan = false;
+                    place.access_view = true;
+                    reserve_unit_leaf(locals, true)
                 },
                 _ -> {
                     place.record_loan = packed_record(@records[target]);
@@ -7622,6 +7660,12 @@ public machine cleanup_with_loans(
                                     },
                                     false -> {}
                                 };
+                                match |sets|::contains (locals.shared_references, destination) {
+                                    true -> {
+                                        locals.shared_references = |sets|::set(locals.shared_references, destination, false);
+                                    },
+                                    false -> {}
+                                };
                                 walk(bytes, cursor_position, locals, remaining - 1, allow_retire, arguments, order, |sets|::set(roots, destination, false))
                             },
                             action.tag == |operands|::TAG_CLEANUP_RETIRE_HOME && |sets|::contains (locals.decomposed, destination) && discard_alias_clear && locals.slots[destination - 1].multiplicity == |tags|::MULTIPLICITY_AFFINE && locals.slots[destination - 1].decomposed_member != 0 && locals.slots[destination - 1].extent == 0 && !locals.slots[destination - 1].byte_view && locals.slots[destination - 1].referent == 0 -> {
@@ -8308,6 +8352,7 @@ public machine transfer(
                             locals.slots[destination - 1].from_call = value.from_call;
                             locals.slots[destination - 1].origin = value.origin;
                             locals.slots[destination - 1].projection = value.projection;
+                            locals.slots[destination - 1].access_view = value.access_view;
                             locals.open_reference = destination;
                         },
                         false -> {}

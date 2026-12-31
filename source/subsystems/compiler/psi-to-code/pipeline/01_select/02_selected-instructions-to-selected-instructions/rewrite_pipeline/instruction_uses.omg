@@ -80,7 +80,7 @@ machine removable_row(
 ) -> bool8 {
     let blocked_float: bool8 = instruction.opcode == |selected_ir|::SEL_OP_SCALAR_FLOAT && (|machine_forms|::float_op_is_trapping(instruction.auxiliary_kind)
         || |machine_forms|::float_op_is_ternary(instruction.auxiliary_kind));
-    opcode_is_pure_dce_candidate(instruction.opcode) && !blocked_float && !instruction.writes_flags && instruction.trapping_index == 0u16
+    opcode_is_pure_dce_candidate(instruction.opcode) && !blocked_float && !instruction.writes_flags && instruction.trapping_index == 0u16 && !instruction.memory_observable
 }
 
 machine reset_used(

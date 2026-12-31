@@ -848,6 +848,105 @@ public machine matches_native_calls_with_exits(
     classify_calls_with_exits(semantic, summary, callable_descriptors, machines, expected_calls, expected_exits, allow_process_exits, CallReview::Native).dispatch in ExecutionCalls::Ready
 }
 
+public machine count_matching_boundary_calls(
+    semantic: @[u8],
+    summary: @|module_inspection|::ModuleSummary,
+    machine_rows: @[|catalog|::MachineEntryRow],
+    boundary_ids: @[u64]
+) -> ReportWriteResult {
+    let count: u64 = summary.counts.machine_count;
+    let outcome: ReportWriteResult = match {
+        boundary_ids.length == 0u64 -> ReportWriteResult { ok: true, written: 0u64 },
+        count > machine_rows.length || semantic.length != summary.expanded_length -> ReportWriteResult { ok: false, written: 0u64 },
+        _ -> scan_placed_machines(semantic, @machine_rows[..count], boundary_ids, 0u64, 0u64)
+    };
+    outcome
+
+    machine contains_boundary_id(
+        boundary_ids: @[u64],
+        target_id: u64,
+        entry_index: u64
+    ) -> bool8
+        requires entry_index <= boundary_ids.length
+        terminates by boundary_ids.length - entry_index
+    {
+        transition {
+            entry_index == boundary_ids.length -> false,
+            boundary_ids[entry_index] == target_id -> true,
+            _ -> contains_boundary_id(boundary_ids, target_id, entry_index + 1u64)
+        }
+    }
+
+    machine count_emitted_ids(
+        emitted: @[u8],
+        boundary_ids: @[u64],
+        offset: u64,
+        matched: u64
+    ) -> u64
+        requires offset <= emitted.length
+        terminates by emitted.length - offset
+    {
+        let outcome: u64 = match emitted.length - offset < 8u64 {
+            true -> matched,
+            false -> {
+                let boundary_id: u64 = (emitted[offset] as u64) | ((emitted[offset + 1u64] as u64) << 8u64) | ((emitted[offset + 2u64] as u64) << 16u64) | ((emitted[offset + 3u64] as u64) << 24u64) | ((emitted[offset + 4u64] as u64) << 32u64) | ((emitted[offset + 5u64] as u64) << 40u64) | ((emitted[offset + 6u64] as u64) << 48u64) | ((emitted[offset + 7u64] as u64) << 56u64);
+                count_emitted_ids(
+                    emitted,
+                    boundary_ids,
+                    offset + 8u64,
+                    match contains_boundary_id(boundary_ids, boundary_id, 0u64) {
+                        true -> matched +| 1u64,
+                        false -> matched
+                    }
+                )
+            }
+        };
+        outcome
+    }
+
+    machine scan_placed_machines(
+        semantic: @[u8],
+        machines: @[|catalog|::MachineEntryRow],
+        boundary_ids: @[u64],
+        index: u64,
+        total: u64
+    ) -> ReportWriteResult
+        requires index <= machines.length
+        terminates by machines.length - index
+    {
+        let outcome: ReportWriteResult = match index == machines.length {
+            true -> ReportWriteResult { ok: true, written: total },
+            false -> {
+                let row: |catalog|::MachineEntryRow = machines[index];
+                match row.body.sync.populated && row.body.sync.boundary_calls == 0u64 {
+                    true -> scan_placed_machines(semantic, machines, boundary_ids, index + 1u64, total),
+                    false -> {
+                        mutable state: |machine_body|::MachineSyncScanState = |machine_body|::zero_machine_sync_scan_state();
+                        mutable id_bytes: [u8; 4096];
+                        let status: u8 = |machine_body|::scan_machine_body_sync(
+                            semantic,
+                            row.body.start,
+                            row.body.blocks_end,
+                            false,
+                            |machine_body|::SYNC_SCAN_BOUNDARY_IDS,
+                            @mutable state,
+                            @mutable id_bytes[..]
+                        );
+                        match status == |codec|::CODEC_OK && state.out_ok && state.out_pos <= id_bytes.length && (state.out_pos % 8u64) == 0u64 {
+                            false -> ReportWriteResult { ok: false, written: 0u64 },
+                            true -> {
+                                let matched: u64 = count_emitted_ids(@id_bytes[..state.out_pos], boundary_ids, 0u64, 0u64);
+                                scan_placed_machines(semantic, machines, boundary_ids, index + 1u64, total +| matched)
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
 data CallReview [copy] {
     case NoEffects;
     case Direct;

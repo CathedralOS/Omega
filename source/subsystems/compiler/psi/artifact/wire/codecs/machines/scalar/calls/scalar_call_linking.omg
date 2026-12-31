@@ -1204,8 +1204,25 @@ machine proves_call(
                     true -> |range_evidence|::order_premise(prior, goal),
                     false -> |conditions|::Comparison { .. }
                 };
+                let same_observed_field: bool8 = field && |scalar|::fixed_integer(goal.ty) && (goal.relation == |proposition|::EQUAL || goal.relation == |proposition|::LESS_OR_EQUAL)
+                    && match goal.left {
+                    |conditions|::Term::Value { id } ->
+                        match goal.right {
+                            |conditions|::Term::Field { place, slot } ->
+                                value_matches_field(table, block_rows, record_rows, rt_rows, rr_rows, block, prior, id, place, slot, goal.ty),
+                            _ -> false
+                        },
+                    |conditions|::Term::Field { place, slot } ->
+                        match goal.right {
+                            |conditions|::Term::Value { id } ->
+                                value_matches_field(table, block_rows, record_rows, rt_rows, rr_rows, block, prior, id, place, slot, goal.ty),
+                            _ -> false
+                        },
+                    _ -> false
+                };
                 match {
                     direct -> true,
+                    same_observed_field -> true,
                     (original.left in |conditions|::Term::ArrayElement || original.right in |conditions|::Term::ArrayElement) && forwarded_element(table, block_rows, record_rows, caller, block, span, ops, prior, original) ->
                         true,
                     field && |range_evidence|::guarded_comparison_with_records(record_rows, rt_rows, rr_rows, table, block_rows, block_params, caller, prior, arguments, caller_params, block, goal) ->
@@ -1265,6 +1282,42 @@ machine proves_call(
                             )
                         ) || prove_upper_from_scaled_sum(table, block_rows, block_params, caller, block, arguments, caller_params, prior, goal)
                 }
+            }
+        };
+        outcome
+    }
+
+    machine value_matches_field(
+        table: @|scalar|::ScalarBlocks,
+        block_rows: @[|scalar|::ScalarBlock],
+        record_rows: @[|inputs|::Input],
+        rt_rows: @[|scalar|::RuntimeIndex],
+        rr_rows: @[|inputs|::RecordResult],
+        block: u64,
+        prior: @[|scalar|::ScalarOperation],
+        value_id: u64,
+        place: u64,
+        slot: u64,
+        ty: |scalar|::ScalarType
+    ) -> bool8 {
+        let pos: u64 = |crash_guards|::producer(prior, prior.length, value_id);
+        let outcome: bool8 = match {
+            block >= block_rows.length || pos >= prior.length -> false,
+            _ -> {
+                let start: u64 = block_rows[block].first_op;
+                let op: |scalar|::ScalarOperation = prior[pos];
+                pos >= start && op.kind == |structural|::OP_SCALAR_STRUCTURAL_FIELD && op.runtime_index_slot == 0 && op.left == place && op.constant == slot
+                    && |scalar|::same_type(op.result.scalar_type, ty) && |range_evidence|::unchanged_in_place(
+                    table,
+                    record_rows,
+                    rt_rows,
+                    rr_rows,
+                    prior,
+                    pos + 1,
+                    prior.length,
+                    place,
+                    slot
+                )
             }
         };
         outcome

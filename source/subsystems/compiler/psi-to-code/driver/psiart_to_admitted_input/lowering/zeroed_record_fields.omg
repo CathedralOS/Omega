@@ -18,6 +18,7 @@ use {local_slot_forwarding}/local_slot_forwarding.omg as forwarding;
 use {native_abstract_operations}/abstract_operation_program.omg;
 use {native_machine_forms}/literals.omg;
 use {native_abstract_operations}/operations/calls.omg;
+use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg as calling;
 
 public data LocalField [copy] {
     place: u64;
@@ -7184,5 +7185,164 @@ public machine lower_core_memory_call(
             _ -> rejected
         };
         outcome
+    }
+}
+
+// Lowers a checked placed scalar accessor call (`ExternalCall::PlacedAccess`)
+// into an admitted field load or store carrying the exact byte offset, width,
+// access permissions, and `storage_observable` flag for `External` policies.
+public machine lower_placed_access_call(
+    types: @[|body|::ScalarType],
+    records: @|inputs|::Table,
+    record_rows: @[|inputs|::Input],
+    arguments: @[u64],
+    locals: @mutable LocalFields,
+    zext: @mutable [u8],
+    fields_buffer: @mutable [FieldBytes],
+    homes_buffer: @mutable [RecordHome],
+    arrays_buffer: @mutable [ArrayHome],
+    operation: |body|::ScalarOperation,
+    mapped_result_type: u8,
+    destination: u64,
+    operations: @mutable [|abstract_operation_program|::AdmittedOpInput]
+) -> FieldStep
+    requires zext.length <= |abstract_operation_program|::VALUE_ID_END
+        && homes_buffer.length == LOCAL_HOMES_CAPACITY
+        && arrays_buffer.length == LOCAL_HOMES_CAPACITY
+        && destination <= operations.length
+{
+    let rejected: FieldStep = FieldStep { ok: false, next_dest: destination };
+    let arg_start: u64 = operation.argument_start;
+    let arg_count: u64 = operation.argument_count;
+    let rec_start: u64 = operation.record_arguments.first as u64;
+    let rec_count: u64 = operation.record_arguments.count as u64;
+    let spans_ok: bool8 = operation.id != 0u64 && operation.callee == 0u64 && operation.obligation == 0u64 && destination < operations.length
+        && arg_start <= arguments.length && arg_count <= arguments.length - arg_start && rec_count == 1u64 && rec_start < records.count && rec_start < record_rows.length;
+    let outcome: FieldStep = match !spans_ok {
+        true -> rejected,
+        false ->
+            match operation.external {
+                |body|::ExternalCall::PlacedAccess { kind, observable, width_bytes, byte_offset, carrier as _, schema as _, view_field as _ } -> {
+                    let receiver: |inputs|::Input = record_rows[rec_start];
+                    let place: u64 = receiver.place;
+                    let width_ok: bool8 = width_bytes == 1u8 || width_bytes == 2u8 || width_bytes == 4u8 || width_bytes == 8u8;
+                    let receiver_ok: bool8 = place > 0u64 && place <= homes_buffer.length && receiver.reference && homes_buffer[place - 1u64].reference
+                        && homes_buffer[place - 1u64].address != 0u64;
+                    match !width_ok || !receiver_ok {
+                        true -> rejected,
+                        false -> {
+                            let base_address: u64 = homes_buffer[place - 1u64].address;
+                            match {
+                                kind == |calling|::ACCESSOR_KIND_WRITE -> {
+                                    let writable_ok: bool8 = |inputs|::writable(receiver.access) && operation.call_kind == |body|::CALL_UNIT && arg_count == 1u64
+                                        && operation.result.id == 0u64 && arg_start < arguments.length;
+                                    match writable_ok {
+                                        false -> rejected,
+                                        true -> {
+                                            let value_id: u64 = arguments[arg_start];
+                                            let value_type: |body|::ScalarType = |value_types|::get(types, value_id);
+                                            let value_width_ok: bool8 = scalar_width_matches(value_type, width_bytes);
+                                            let field: LocalField = LocalField {
+                                                place: place,
+                                                position: 0u64,
+                                                slot: 0u32,
+                                                address: base_address,
+                                                byte_offset: byte_offset,
+                                                byte_size: width_bytes as u32,
+                                                shared: false,
+                                                written: false
+                                            };
+                                            match value_id > 0u64 && value_id < zext.length && value_width_ok {
+                                                false -> rejected,
+                                                true -> {
+                                                    let step: FieldStep = access_field(
+                                                        operations,
+                                                        destination,
+                                                        field,
+                                                        value_id,
+                                                        0u64,
+                                                        |abstract_operation_program|::SCALAR_TYPE_UNIT
+                                                    );
+                                                    match step.ok {
+                                                        false -> rejected,
+                                                        true -> {
+                                                            operations[destination].psi_operation = operation.id;
+                                                            operations[destination].storage_observable = observable;
+                                                            step
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                },
+                                kind == |calling|::ACCESSOR_KIND_READ -> {
+                                    let result_id: u64 = operation.result.id;
+                                    let readable_ok: bool8 = operation.call_kind == |body|::CALL_SCALAR && arg_count == 0u64 && result_id > 0u64
+                                        && result_id < zext.length && mapped_result_type != |abstract_operation_program|::SCALAR_TYPE_UNIT && scalar_width_matches(
+                                        operation.result.scalar_type,
+                                        width_bytes
+                                    );
+                                    match readable_ok {
+                                        false -> rejected,
+                                        true -> {
+                                            let field: LocalField = LocalField {
+                                                place: place,
+                                                position: 0u64,
+                                                slot: 0u32,
+                                                address: base_address,
+                                                byte_offset: byte_offset,
+                                                byte_size: width_bytes as u32,
+                                                shared: true,
+                                                written: false
+                                            };
+                                            let step: FieldStep = read_address(
+                                                locals,
+                                                zext,
+                                                fields_buffer,
+                                                homes_buffer,
+                                                arrays_buffer,
+                                                field,
+                                                operation.result.scalar_type,
+                                                result_id,
+                                                mapped_result_type,
+                                                destination,
+                                                operations
+                                            );
+                                            match step.ok {
+                                                false -> rejected,
+                                                true -> {
+                                                    operations[destination].psi_operation = operation.id;
+                                                    operations[destination].storage_observable = observable;
+                                                    step
+                                                }
+                                            }
+                                        }
+                                    }
+                                },
+                                _ -> rejected
+                            }
+                        }
+                    }
+                },
+                _ -> rejected
+            }
+    };
+    outcome
+
+    machine scalar_width_matches(
+        scalar_type: |body|::ScalarType,
+        width_bytes: u8
+    ) -> bool8 {
+        let bits: u16 = (width_bytes as u16) *| 8u16;
+        let is_int: bool8 = |body|::fixed_integer(scalar_type);
+        let is_flt: bool8 = |body|::is_float(scalar_type);
+        let is_bool: bool8 = |body|::is_boolean(scalar_type);
+        transition {
+            is_int -> scalar_type.width == bits,
+            is_flt -> (width_bytes == 4u8 && scalar_type.width == 32u16) || (width_bytes == 8u8 && scalar_type.width == 64u16),
+            is_bool -> width_bytes == 1u8 && scalar_type.width == 8u16,
+            _ -> false
+        }
     }
 }

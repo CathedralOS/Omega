@@ -1093,3 +1093,154 @@ machine at_origin(
     let offset: |wire|::ReadU64Result = |wire|::read_u64(reader, bytes);
     slot.status == |codec|::CODEC_OK && slot.value == |cat_root|::LAYOUT_SLOT_AT && offset.status == |codec|::CODEC_OK && offset.value == 0
 }
+
+public data PlacedScalarAccessor [copy] {
+    ok: bool8;
+    observable: bool8;
+    width_bytes: u8;
+    byte_offset: u32;
+    cell_size: u64;
+    cell_alignment: u64;
+}
+
+// Validates a checked placed scalar read/write accessor against the plan's
+// normalized layout entry, optional offset table, byte window, and field
+// permissions (both `Stable` and observable `External`).
+public machine validate_placed_scalar_accessor(
+    bytes: @[u8],
+    plan: @|cat_root|::AccessViewPlanRow,
+    operation: AccessOperation
+) -> PlacedScalarAccessor {
+    let invalid: PlacedScalarAccessor = PlacedScalarAccessor { .. };
+    let slot_index: u64 = operation.slot as u64;
+    let is_read: bool8 = operation.kind == |cat_root|::ACCESSOR_KIND_READ;
+    let is_write: bool8 = operation.kind == |cat_root|::ACCESSOR_KIND_WRITE;
+    let cell: |cat_root|::CellPlacement = plan.placement;
+    let outcome: PlacedScalarAccessor = match {
+        !operation.matched || (!is_read && !is_write) -> invalid,
+        cell.size == 0u64 || cell.alignment == 0u64 -> invalid,
+        slot_index >= plan.layout_entry_count || slot_index >= plan.field_access_count -> invalid,
+        _ -> {
+            mutable entry_reader: |wire|::WireReader = |wire|::WireReader { offset: cell.entry_start };
+            let skipped_entries: u8 = skip_layout_entries(@mutable entry_reader, bytes, slot_index);
+            let field_name: |wire|::ReadSpanResult = match skipped_entries == |codec|::CODEC_OK {
+                true -> |wire|::read_string_span(@mutable entry_reader, bytes),
+                false -> |wire|::ReadSpanResult { status: skipped_entries, .. }
+            };
+            let has_member: |wire|::ReadBoolResult = match field_name.status == |codec|::CODEC_OK {
+                true -> |wire|::read_bool(@mutable entry_reader, bytes),
+                false -> |wire|::ReadBoolResult { status: field_name.status, .. }
+            };
+            let member_status: u8 = match has_member.status == |codec|::CODEC_OK {
+                false -> has_member.status,
+                true ->
+                    match has_member.value {
+                        true -> |wire|::read_u64(@mutable entry_reader, bytes).status,
+                        false -> |codec|::CODEC_OK
+                    }
+            };
+            let slot_tag: |wire|::ReadU8Result = match member_status == |codec|::CODEC_OK {
+                true -> |wire|::read_u8(@mutable entry_reader, bytes),
+                false -> |wire|::ReadU8Result { status: member_status, .. }
+            };
+            let field_offset: |wire|::ReadU64Result = match slot_tag.status == |codec|::CODEC_OK && slot_tag.value == |cat_root|::LAYOUT_SLOT_AT {
+                true -> |wire|::read_u64(@mutable entry_reader, bytes),
+                false -> |wire|::ReadU64Result { status: |codec|::CODEC_ERR_INVALID_TAG, .. }
+            };
+            mutable policy_reader: |wire|::WireReader = |wire|::WireReader { offset: cell.permissions_start };
+            let skipped_policies: u8 = match field_offset.status == |codec|::CODEC_OK {
+                true -> skip_field_access_entries(@mutable policy_reader, bytes, slot_index),
+                false -> field_offset.status
+            };
+            let access_kind: |wire|::ReadU8Result = match skipped_policies == |codec|::CODEC_OK {
+                true -> |wire|::read_u8(@mutable policy_reader, bytes),
+                false -> |wire|::ReadU8Result { status: skipped_policies, .. }
+            };
+            let width_bits: |wire|::ReadU16Result = match access_kind.status == |codec|::CODEC_OK && (access_kind.value == |cat_root|::FIELD_ACCESS_STABLE
+                    || access_kind.value == |cat_root|::FIELD_ACCESS_EXTERNAL) {
+                true -> |wire|::read_u16(@mutable policy_reader, bytes),
+                false -> |wire|::ReadU16Result { status: |codec|::CODEC_ERR_INVALID_TAG, .. }
+            };
+            let valid_width: bool8 = width_bits.status == |codec|::CODEC_OK && (width_bits.value == 8u16 || width_bits.value == 16u16 || width_bits.value == 32u16
+                || width_bits.value == 64u16);
+            let width_bytes: u8 = match valid_width {
+                true -> (width_bits.value / 8u16) as u8,
+                false -> 0u8
+            };
+            let window_ok: bool8 = valid_width && field_offset.status == |codec|::CODEC_OK && field_offset.value <= 0xffffffffu64 && (width_bytes as u64) <= cell.size
+                && field_offset.value <= cell.size - (width_bytes as u64) && offset_table_matches(bytes, cell.offsets_start, slot_index, field_offset.value);
+            match {
+                !window_ok -> invalid,
+                access_kind.value == |cat_root|::FIELD_ACCESS_STABLE -> {
+                    let flags: |permissions|::ReadPermissions = |permissions|::decode_ordinary(@mutable policy_reader, bytes);
+                    let exposure_ok: bool8 = flags.status == |codec|::CODEC_OK && read_exposure_tag(@mutable policy_reader, bytes) == |codec|::CODEC_OK;
+                    let permitted: bool8 = exposure_ok && ((is_read && |permissions|::permits_ordinary_read(flags)) || (is_write && |permissions|::permits_ordinary_write(flags)));
+                    match permitted {
+                        true ->
+                            PlacedScalarAccessor {
+                                ok: true,
+                                observable: false,
+                                width_bytes: width_bytes,
+                                byte_offset: field_offset.value as u32,
+                                cell_size: cell.size,
+                                cell_alignment: cell.alignment
+                            },
+                        false -> invalid
+                    }
+                },
+                access_kind.value == |cat_root|::FIELD_ACCESS_EXTERNAL -> {
+                    let read_mode: |wire|::ReadU8Result = |wire|::read_u8(@mutable policy_reader, bytes);
+                    let write_flag: |wire|::ReadBoolResult = match read_mode.status == |codec|::CODEC_OK {
+                        true -> |wire|::read_bool(@mutable policy_reader, bytes),
+                        false -> |wire|::ReadBoolResult { status: read_mode.status, .. }
+                    };
+                    let exposure_ok: bool8 = write_flag.status == |codec|::CODEC_OK && read_exposure_tag(@mutable policy_reader, bytes) == |codec|::CODEC_OK;
+                    let permitted: bool8 = exposure_ok && ((is_read && read_mode.value == |cat_root|::EXTERNAL_READ_READ) || (is_write && write_flag.value));
+                    match permitted {
+                        true ->
+                            PlacedScalarAccessor {
+                                ok: true,
+                                observable: true,
+                                width_bytes: width_bytes,
+                                byte_offset: field_offset.value as u32,
+                                cell_size: cell.size,
+                                cell_alignment: cell.alignment
+                            },
+                        false -> invalid
+                    }
+                },
+                _ -> invalid
+            }
+        }
+    };
+    outcome
+
+    machine offset_table_matches(
+        bytes: @[u8],
+        offsets_start: u64,
+        slot_index: u64,
+        expected_offset: u64
+    ) -> bool8 {
+        mutable reader: |wire|::WireReader = |wire|::WireReader { offset: offsets_start };
+        let present: |wire|::ReadBoolResult = |wire|::read_bool(@mutable reader, bytes);
+        let outcome: bool8 = match {
+            present.status != |codec|::CODEC_OK -> false,
+            !present.value -> true,
+            _ -> {
+                let count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable reader, bytes, 8u64);
+                match count.status != |codec|::CODEC_OK || slot_index >= count.value {
+                    true -> false,
+                    false -> {
+                        let skip_status: u8 = |ac_wire|::skip_fixed_bytes(@mutable reader, bytes, slot_index *| 8u64);
+                        let actual: |wire|::ReadU64Result = match skip_status == |codec|::CODEC_OK {
+                            true -> |wire|::read_u64(@mutable reader, bytes),
+                            false -> |wire|::ReadU64Result { status: skip_status, .. }
+                        };
+                        actual.status == |codec|::CODEC_OK && actual.value == expected_offset
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}

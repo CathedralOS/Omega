@@ -55,6 +55,7 @@ use codecs/machines/scalar/rows/scalar_formations.omg as formations;
 use codecs/machines/scalar/calls/scalar_call_linking.omg as call_linking;
 use codecs/machines/scalar/calls/scalar_range_evidence.omg as range_evidence;
 use codecs/machines/scalar/calls/normal_returns.omg;
+use codecs/sections/calling/access_and_calling_catalog.omg as calling;
 
 // Operation tags from the public BlockRow schema. Proof-bearing operations
 // need their obligations and cannot be encoded as ordinary scalar leaves.
@@ -86,6 +87,7 @@ public const CALL_STRUCTURAL: u8 = |blocks|::DIRECT_CALL_KIND_STRUCTURAL;
 public const CALL_STRUCTURAL_WITH_SCALARS: u8 = |blocks|::DIRECT_CALL_KIND_STRUCTURAL_WITH_SCALARS;
 public const OP_ATOMIC_ACCESS: u8 = 93;
 public const OP_ATOMIC_FENCE: u8 = 119;
+public const OP_ESTABLISH_ACCESS_REFERENCE: u8 = 120;
 public const OP_REGISTER_ACCESS_SERVICE: u8 = 121;
 public const OP_GLOBAL_DESCRIPTOR_TABLE: u8 = 133;
 public const OP_ACTIVATE_TASK_REGISTER: u8 = 134;
@@ -183,8 +185,9 @@ public machine storage_observation(
 public machine reference_operation(
     kind: u8
 ) -> bool8 {
-    kind == |storage_ops|::OP_ESTABLISH_REFERENCE || kind == |structural|::OP_ESTABLISH_ELEMENT_VIEW || kind == |structural|::OP_ESTABLISH_MUTABLE_ELEMENT_VIEW
-        || kind == |structural|::OP_BYTE_SEQUENCE_SUBSLICE || kind == |structural|::OP_ELEMENT_VIEW_SUBSLICE || kind == |structural|::OP_RELEASE_REFERENCE
+    kind == |storage_ops|::OP_ESTABLISH_REFERENCE || kind == OP_ESTABLISH_ACCESS_REFERENCE || kind == |structural|::OP_ESTABLISH_ELEMENT_VIEW
+        || kind == |structural|::OP_ESTABLISH_MUTABLE_ELEMENT_VIEW || kind == |structural|::OP_BYTE_SEQUENCE_SUBSLICE || kind == |structural|::OP_ELEMENT_VIEW_SUBSLICE
+        || kind == |structural|::OP_RELEASE_REFERENCE
 }
 
 public machine local_record_operation(
@@ -388,6 +391,7 @@ public data ExternalCall [copy] {
     case CoreResident(operation: u8);
     case CoreResidentPinnedFieldMut(owner: u64, field: u64);
     case CoreEach(operation: u8);
+    case PlacedAccess(kind: u8, observable: bool8, width_bytes: u8, byte_offset: u32, carrier: u64, schema: u64, view_field: u32);
 }
 
 public machine is_core_memory_external(
@@ -402,7 +406,25 @@ public machine is_core_memory_external(
         ExternalCall::AlphaReadByte -> false,
         ExternalCall::AlphaWriteByte -> false,
         ExternalCall::NumericFloat { .. } -> false,
-        ExternalCall::FloatBuiltin { .. } -> false
+        ExternalCall::FloatBuiltin { .. } -> false,
+        ExternalCall::PlacedAccess { .. } -> false
+    }
+}
+
+public machine is_placed_access_external(
+    external: ExternalCall
+) -> bool8 {
+    transition external {
+        ExternalCall::PlacedAccess { .. } -> true,
+        ExternalCall::None -> false,
+        ExternalCall::Import { .. } -> false,
+        ExternalCall::AlphaReadByte -> false,
+        ExternalCall::AlphaWriteByte -> false,
+        ExternalCall::NumericFloat { .. } -> false,
+        ExternalCall::FloatBuiltin { .. } -> false,
+        ExternalCall::CoreResident { .. } -> false,
+        ExternalCall::CoreResidentPinnedFieldMut { .. } -> false,
+        ExternalCall::CoreEach { .. } -> false
     }
 }
 
@@ -442,6 +464,13 @@ public machine same_external(
         ExternalCall::CoreEach { operation } ->
             match right {
                 ExternalCall::CoreEach { operation as other } -> operation == other,
+                _ -> false
+            },
+        ExternalCall::PlacedAccess { kind, observable, width_bytes, byte_offset, carrier, schema, view_field } ->
+            match right {
+                ExternalCall::PlacedAccess { kind as other_kind, observable as other_observable, width_bytes as other_width_bytes, byte_offset as other_byte_offset, carrier as other_carrier, schema as other_schema, view_field as other_view_field } ->
+                    kind == other_kind && observable == other_observable && width_bytes == other_width_bytes && byte_offset == other_byte_offset
+                        && carrier == other_carrier && schema == other_schema && view_field == other_view_field,
                 _ -> false
             }
     };
@@ -2558,6 +2587,112 @@ public machine read_with_records_and_exits_reusing_with_scratch(
     flow_parents: @mutable [u64],
     body: @mutable ScalarBodyResult
 ) {
+    let empty_plans: [|calling|::AccessViewPlanRow; 0] = [];
+    let empty_placed: [CallSite; 0] = [];
+    read_with_records_exits_and_access_plans_reusing_with_scratch(
+        invariant,
+        entry_rows,
+        bytes,
+        qualifications,
+        identities,
+        start,
+        machine_id,
+        declaration_start,
+        declaration_end,
+        parameter_types,
+        parameters,
+        operations,
+        sites,
+        @empty_plans[..],
+        @empty_placed[..],
+        exit_edges,
+        arguments,
+        argument_start,
+        table,
+        block_rows,
+        block_parameters,
+        block_literals,
+        record_rows,
+        rt_rows,
+        rr_rows,
+        domain_rows,
+        selection_rows,
+        route_rows,
+        heads,
+        native_admission,
+        records,
+        contract,
+        bindings,
+        arrays,
+        locals,
+        definitions,
+        tail_edges,
+        tail_callees,
+        runtime_ids,
+        block_transfers,
+        flow_offsets,
+        flow_targets,
+        flow_order,
+        flow_stack,
+        flow_marks,
+        flow_cursors,
+        flow_reached,
+        flow_parents,
+        body
+    )
+}
+
+public machine read_with_records_exits_and_access_plans_reusing_with_scratch(
+    invariant: |proof_crash|::InvariantSpan,
+    entry_rows: @mutable [|conditions|::Comparison],
+    bytes: @[u8],
+    qualifications: @|prelude|::QualificationRows,
+    identities: @[|names|::IdentitySlot],
+    start: u64,
+    machine_id: u64,
+    declaration_start: u64,
+    declaration_end: u64,
+    parameter_types: @mutable [u32],
+    parameters: @mutable [ScalarValue],
+    operations: @mutable [ScalarOperation],
+    sites: @[CallSite],
+    access_plans: @[|calling|::AccessViewPlanRow],
+    placed_sites: @[CallSite],
+    exit_edges: @[u64],
+    arguments: @mutable [u64],
+    argument_start: u64,
+    table: @mutable ScalarBlocks,
+    block_rows: @mutable [ScalarBlock],
+    block_parameters: @mutable [ScalarValue],
+    block_literals: @mutable [u8],
+    record_rows: @mutable [|inputs|::Input],
+    rt_rows: @mutable [RuntimeIndex],
+    rr_rows: @mutable [|inputs|::RecordResult],
+    domain_rows: @mutable [|obligations|::Obligation],
+    selection_rows: @mutable [|callbacks|::Selection],
+    route_rows: @mutable [|crash_routes|::RoutePredicates],
+    heads: @mutable [u64],
+    native_admission: bool8,
+    records: @[|record_types|::StructuralRow],
+    contract: ContractSpans,
+    bindings: @mutable |policies|::Bindings,
+    arrays: @mutable |array_reads|::StorageDefinitions,
+    locals: @mutable |local_records|::Locals,
+    definitions: @mutable |value_checks|::BlockDefinitions,
+    tail_edges: @mutable [u64],
+    tail_callees: @mutable [u64],
+    runtime_ids: @mutable [u64],
+    block_transfers: @mutable [|inputs|::BlockInputs],
+    flow_offsets: @mutable [u64],
+    flow_targets: @mutable [u64],
+    flow_order: @mutable [u64],
+    flow_stack: @mutable [u64],
+    flow_marks: @mutable [u8],
+    flow_cursors: @mutable [u64],
+    flow_reached: @mutable [bool8],
+    flow_parents: @mutable [u64],
+    body: @mutable ScalarBodyResult
+) {
     // A failed walk can only remove a copy bit or a case exclusion.
     // Each block therefore needs at most one revision per possible bit.
     let revisions: u64 = locals.arrivals.length *| |sets|::CAPACITY *| (1u64 +| locals.cases.length);
@@ -2577,6 +2712,8 @@ public machine read_with_records_and_exits_reusing_with_scratch(
         parameters,
         operations,
         sites,
+        access_plans,
+        placed_sites,
         exit_edges,
         arguments,
         argument_start,
@@ -2630,6 +2767,8 @@ machine read_with_arrival_facts(
     parameters: @mutable [ScalarValue],
     operations: @mutable [ScalarOperation],
     sites: @[CallSite],
+    access_plans: @[|calling|::AccessViewPlanRow],
+    placed_sites: @[CallSite],
     exit_edges: @[u64],
     arguments: @mutable [u64],
     argument_start: u64,
@@ -2721,6 +2860,8 @@ machine read_with_arrival_facts(
                 parameters,
                 operations,
                 sites,
+                access_plans,
+                placed_sites,
                 exit_edges,
                 arguments,
                 table,
@@ -2802,6 +2943,8 @@ machine read_with_arrival_facts(
                 parameters,
                 operations,
                 sites,
+                access_plans,
+                placed_sites,
                 exit_edges,
                 arguments,
                 argument_start,
@@ -2854,6 +2997,8 @@ machine read_body_blocks_core_with_flow(
     parameters: @mutable [ScalarValue],
     operations: @mutable [ScalarOperation],
     sites: @[CallSite],
+    access_plans: @[|calling|::AccessViewPlanRow],
+    placed_sites: @[CallSite],
     exit_edges: @[u64],
     arguments: @mutable [u64],
     table: @mutable ScalarBlocks,
@@ -2892,7 +3037,7 @@ machine read_body_blocks_core_with_flow(
     body: @mutable ScalarBodyResult
 ) {
     match {
-        !|block_rows|::read_blocks(qualifications, records, locals, bytes, cursor_position, operations, sites, arguments, table, block_rows, block_parameters, block_literals, record_rows, rt_rows, rr_rows, domain_rows, route_rows, block_transfers, body) -> {},
+        !|block_rows|::read_blocks_with_access_plans(qualifications, records, locals, bytes, cursor_position, operations, sites, access_plans, placed_sites, arguments, table, block_rows, block_parameters, block_literals, record_rows, rt_rows, rr_rows, domain_rows, route_rows, block_transfers, body) -> {},
         !|formations|::matches_external_exit_edges(@block_rows[..], body, exit_edges, 0) -> {},
         locals.established +| match locals.result_place != 0 { true -> 1u64, false -> 0u64 } != locals.count -> {},
         !|sets|::empty(locals.roots) -> {},

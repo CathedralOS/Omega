@@ -19,6 +19,7 @@ use {psi_artifact_wire}/codecs/scalars/scalar_module_declarations.omg as scope;
 use {psi_artifact_wire}/verification/operation_evidence.omg as evidence;
 use {psi_artifact_codec}/inspection/retained_layouts.omg as retained;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
+use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg as calling;
 use {psi_artifact_wire}/codecs/machines/packed_selectors.omg as packed_sel;
 use {native_machine_forms}/opcodes.omg as machine_forms;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg;
@@ -522,7 +523,8 @@ machine external_call_target_id(
         |scalar_body|::ExternalCall::NumericFloat { .. } -> 0u64,
         |scalar_body|::ExternalCall::CoreResident { .. } -> 0u64,
         |scalar_body|::ExternalCall::CoreResidentPinnedFieldMut { .. } -> 0u64,
-        |scalar_body|::ExternalCall::CoreEach { .. } -> 0u64
+        |scalar_body|::ExternalCall::CoreEach { .. } -> 0u64,
+        |scalar_body|::ExternalCall::PlacedAccess { .. } -> 0u64
     }
 }
 
@@ -607,7 +609,16 @@ machine supports_call(
             operation.callee == 0 && operation.obligation == 0 && operation.result.id == 0 && resident_op <= |scalar_body|::CORE_RESIDENT_OP_MAX,
         |scalar_body|::ExternalCall::CoreResidentPinnedFieldMut { .. } -> false,
         |scalar_body|::ExternalCall::CoreEach { operation as each_op } ->
-            operation.callee == 0 && operation.obligation == 0 && operation.result.id == 0 && each_op <= |scalar_body|::CORE_EACH_OP_MAX
+            operation.callee == 0 && operation.obligation == 0 && operation.result.id == 0 && each_op <= |scalar_body|::CORE_EACH_OP_MAX,
+        |scalar_body|::ExternalCall::PlacedAccess { kind, observable as _, width_bytes, byte_offset as _, carrier as _, schema as _, view_field as _ } -> {
+            let width_ok: bool8 = width_bytes == 1u8 || width_bytes == 2u8 || width_bytes == 4u8 || width_bytes == 8u8;
+            let write_ok: bool8 = kind == |calling|::ACCESSOR_KIND_WRITE && operation.call_kind == |scalar_body|::CALL_UNIT && operation.argument_count == 1u64
+                && operation.result.id == 0u64 && operation.argument_start < arguments.length;
+            let read_ok: bool8 = kind == |calling|::ACCESSOR_KIND_READ && operation.call_kind == |scalar_body|::CALL_SCALAR && operation.argument_count == 0u64
+                && operation.result.id != 0u64 && map_scalar_type(operation.result.scalar_type) != |abstract_ir|::SCALAR_TYPE_UNIT;
+            operation.callee == 0 && operation.obligation == 0 && operation.record_arguments.count == 1 && rec_result.count == 0 && width_ok && (write_ok
+                || read_ok)
+        }
     };
     outcome
 }
@@ -1289,6 +1300,24 @@ machine lower_one_scalar_op(
                         operation,
                         rec_result,
                         in_entry_chain,
+                        destination_cursor,
+                        admitted_operations
+                    );
+                    ScalarOpEmitOutcome { ok: step.ok, error_code: 0u32, next_dest: step.next_dest }
+                },
+                |scalar_body|::is_placed_access_external(operation.external) -> {
+                    let step: |record_fields|::FieldStep = |record_fields|::lower_placed_access_call(
+                        types,
+                        records,
+                        record_rows,
+                        arguments,
+                        locals,
+                        zext,
+                        fields_buffer,
+                        homes_buffer,
+                        arrays_buffer,
+                        operation,
+                        mapped_result_type,
                         destination_cursor,
                         admitted_operations
                     );

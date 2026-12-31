@@ -2304,7 +2304,8 @@ machine rewrite_block_instructions_loop(
                     match memory_status != |selected_ir|::REWRITE_OK {
                         true -> memory_status,
                         false -> {
-                            match constants.rules.stored_loads && selected_instructions[cursor].opcode == |selected_ir|::SEL_OP_LOAD_MEM && |values|::forward_load(
+                            match constants.rules.stored_loads && selected_instructions[cursor].opcode == |selected_ir|::SEL_OP_LOAD_MEM && !selected_instructions[cursor].memory_observable
+                                    && |values|::forward_load(
                                     @constants.block_values,
                                     bv_accesses,
                                     bv_defined,

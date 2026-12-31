@@ -247,7 +247,7 @@ machine scan_block_ops_and_classify(
                     mark_escaped_value(escaped, right_id);
                     mark_escaped_value(escaped, third_id);
                     let allowed_field_base_use: bool8 = (operation_kind == |abstract_ir|::ADMIT_OP_LOAD_FIELD || operation_kind == |abstract_ir|::ADMIT_OP_STORE_FIELD)
-                        && obligation == 0u64 && operations[operation_index].storage_access_bytes > 0u8;
+                        && obligation == 0u64 && operations[operation_index].storage_access_bytes > 0u8 && !operations[operation_index].storage_observable;
                     match allowed_field_base_use {
                         true -> {},
                         false -> {
@@ -720,7 +720,7 @@ machine is_dead_frame_operation(
     let left_id: u64 = operation.left_value_id;
     let result_id: u64 = operation.result_value_id;
     let outcome: bool8 = match {
-        operation.obligation != 0u64 -> false,
+        operation.obligation != 0u64 || operation.storage_observable -> false,
         operation_kind == |abstract_ir|::ADMIT_OP_STORE_FIELD ->
             left_id != 0u64 && left_id < FRAME_SROA_VREG_LIMIT && non_escaping_root[left_id] && !has_any_load[left_id],
         operation_kind == |abstract_ir|::ADMIT_OP_FRAME_ADDRESS ->

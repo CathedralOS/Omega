@@ -31,6 +31,7 @@ use codecs/machines/scalar/storage/scalar_initializers.omg as initializers;
 use codecs/machines/scalar/rows/scalar_block_rows.omg as block_rows;
 use codecs/machines/scalar/calls/scalar_requirements.omg as conditions;
 use codecs/machines/scalar/rows/scalar_extended_ops.omg as extended_ops;
+use codecs/sections/calling/access_and_calling_catalog.omg as calling;
 
 machine is_core_resident_borrow_slice(
     external: |scalar|::ExternalCall,
@@ -47,7 +48,8 @@ machine is_core_resident_borrow_slice(
         |scalar|::ExternalCall::NumericFloat { .. } -> false,
         |scalar|::ExternalCall::FloatBuiltin { .. } -> false,
         |scalar|::ExternalCall::CoreResidentPinnedFieldMut { .. } -> false,
-        |scalar|::ExternalCall::CoreEach { .. } -> false
+        |scalar|::ExternalCall::CoreEach { .. } -> false,
+        |scalar|::ExternalCall::PlacedAccess { .. } -> false
     }
 }
 
@@ -254,9 +256,9 @@ machine storage_operation(
     kind: u8,
     call_kind: u8
 ) -> bool8 {
-    kind == |storage_ops|::OP_ESTABLISH_REFERENCE || kind == |structural|::OP_ESTABLISH_ELEMENT_VIEW || kind == |structural|::OP_ESTABLISH_MUTABLE_ELEMENT_VIEW
-        || kind == |structural|::OP_BYTE_SEQUENCE_SUBSLICE || kind == |structural|::OP_ELEMENT_VIEW_SUBSLICE || |scalar|::is_borrow_at_operation(kind)
-        || |call_operands|::returns_record(call_kind) || constructs_local(kind) || kind == |structural|::OP_ESTABLISH_STRUCTURAL_LOCAL
+    kind == |storage_ops|::OP_ESTABLISH_REFERENCE || kind == |scalar|::OP_ESTABLISH_ACCESS_REFERENCE || kind == |structural|::OP_ESTABLISH_ELEMENT_VIEW
+        || kind == |structural|::OP_ESTABLISH_MUTABLE_ELEMENT_VIEW || kind == |structural|::OP_BYTE_SEQUENCE_SUBSLICE || kind == |structural|::OP_ELEMENT_VIEW_SUBSLICE
+        || |scalar|::is_borrow_at_operation(kind) || |call_operands|::returns_record(call_kind) || constructs_local(kind) || kind == |structural|::OP_ESTABLISH_STRUCTURAL_LOCAL
 }
 
 public machine read_operations(
@@ -281,6 +283,71 @@ public machine read_operations(
 ) -> bool8
     requires op_index <= count
 {
+    let empty_plans: [|calling|::AccessViewPlanRow; 0] = [];
+    let empty_placed: [|scalar|::CallSite; 0] = [];
+    read_operations_with_access_plans(
+        qualifications,
+        locals,
+        bytes,
+        cursor_position,
+        rows,
+        sites,
+        @empty_plans[..],
+        @empty_placed[..],
+        block_id,
+        body,
+        table,
+        block_literals,
+        record_rows,
+        rt_rows,
+        rr_rows,
+        domain_rows,
+        route_rows,
+        arguments,
+        count,
+        op_index
+    )
+}
+
+machine find_placed_site(
+    placed_sites: @[|scalar|::CallSite],
+    boundary_id: u64,
+    entry_index: u64
+) -> u64
+    requires entry_index <= placed_sites.length
+    terminates by placed_sites.length - entry_index
+{
+    transition {
+        entry_index == placed_sites.length || boundary_id == 0u64 -> placed_sites.length,
+        placed_sites[entry_index].boundary == boundary_id -> entry_index,
+        _ -> find_placed_site(placed_sites, boundary_id, entry_index + 1u64)
+    }
+}
+
+public machine read_operations_with_access_plans(
+    qualifications: @|prelude|::QualificationRows,
+    locals: @mutable |local_records|::Locals,
+    bytes: @[u8],
+    cursor_position: @mutable |cursor|::Cursor,
+    rows: @mutable [|scalar|::ScalarOperation],
+    sites: @[|scalar|::CallSite],
+    access_plans: @[|calling|::AccessViewPlanRow],
+    placed_sites: @[|scalar|::CallSite],
+    block_id: u64,
+    body: @mutable |scalar|::ScalarBodyResult,
+    table: @mutable |scalar|::ScalarBlocks,
+    block_literals: @mutable [u8],
+    record_rows: @mutable [|inputs|::Input],
+    rt_rows: @mutable [|scalar|::RuntimeIndex],
+    rr_rows: @mutable [|inputs|::RecordResult],
+    domain_rows: @mutable [|obligations|::Obligation],
+    route_rows: @mutable [|crash_routes|::RoutePredicates],
+    arguments: @mutable [u64],
+    count: u64,
+    op_index: u64
+) -> bool8
+    requires op_index <= count
+{
     mutable produced: |result_wire|::DecodeOperationResult;
     read_operations_loop(
         qualifications,
@@ -289,6 +356,8 @@ public machine read_operations(
         cursor_position,
         rows,
         sites,
+        access_plans,
+        placed_sites,
         block_id,
         body,
         table,
@@ -312,6 +381,8 @@ machine read_operations_loop(
     cursor_position: @mutable |cursor|::Cursor,
     rows: @mutable [|scalar|::ScalarOperation],
     sites: @[|scalar|::CallSite],
+    access_plans: @[|calling|::AccessViewPlanRow],
+    placed_sites: @[|scalar|::CallSite],
     block_id: u64,
     body: @mutable |scalar|::ScalarBodyResult,
     table: @mutable |scalar|::ScalarBlocks,
@@ -364,6 +435,37 @@ machine read_operations_loop(
                     // Format 332 wire tags map to internal row kinds at this
                     // boundary; retired legacy tags fail closed immediately.
                     let boundary: bool8 = kind.ok && kind.value == |structural|::OP_BOUNDARY_CALL;
+                    let peeked_boundary: u64 = match boundary {
+                        true -> {
+                            mutable peek: |cursor|::Cursor = |cursor|::Cursor { offset: cursor_position.offset };
+                            let id_read: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, @mutable peek);
+                            match id_read.ok {
+                                true -> id_read.value,
+                                false -> 0u64
+                            }
+                        },
+                        false -> 0u64
+                    };
+                    let placed_slot: u64 = match boundary {
+                        true -> find_placed_site(placed_sites, peeked_boundary, 0u64),
+                        false -> placed_sites.length
+                    };
+                    let is_placed_boundary: bool8 = placed_slot < placed_sites.length;
+                    let effective_site: |scalar|::CallSite = match is_placed_boundary {
+                        true ->
+                            |scalar|::CallSite {
+                                block: block_id,
+                                location: |formation|::CallSiteRecord {
+                                    tag: |formation|::TAG_CALL_SITE_OPERATION,
+                                    id: prefix.value.operation_id
+                                },
+                                boundary: placed_sites[placed_slot].boundary,
+                                external: placed_sites[placed_slot].external,
+                                boundary_crash_mask: placed_sites[placed_slot].boundary_crash_mask,
+                                ..
+                            },
+                        false -> site
+                    };
                     let invalid_kind: u8 = 0u8;
                     mutable call_kind: u8 = 0u8;
                     mutable projected: bool8 = false;
@@ -441,6 +543,7 @@ machine read_operations_loop(
                         || operation.kind == |storage_ops|::OP_ELEMENT_VIEW_READ;
                     locals.borrowed_write = |local_records|::BorrowedWrite { .. };
                     let call: bool8 = |scalar|::direct_call(operation.kind);
+                    let site_call: bool8 = call && !is_placed_boundary;
                     let polymorphic_register: bool8 = |scalar|::is_register_access(operation.kind);
                     let polymorphic_atomic: bool8 = |scalar|::is_atomic_access(operation.kind);
                     match {
@@ -449,7 +552,7 @@ machine read_operations_loop(
                         (result.scalar_type.tag == |places|::SCALAR_CALLABLE) != (operation.kind == |scalar|::SELECT_MACHINE) -> false,
                         !kind.ok || (operation.kind != |scalar|::CALL_MACHINE && !polymorphic_register && !polymorphic_atomic && unit != unit_operation(operation.kind, operation.call_kind)) || (!polymorphic_atomic && storage != storage_operation(operation.kind, operation.call_kind)) || (!unit && !storage && result.id == 0) ->
                             false,
-                        (call && (site.block != block_id || next_site >= sites.length || boundary != (site.boundary != 0))) || (site.location.tag == |formation|::TAG_CALL_SITE_OPERATION && site.location.id == operation.id) != call || !(match operation.kind == |structural|::OP_ESTABLISH_BYTE_SEQUENCE_LITERAL { true -> |byte_views|::read_byte_sequence_literal(bytes, cursor_position, @mutable operation, locals, block_literals, @mutable table.literal_count), false -> read_operands(bytes, cursor_position, @mutable table.routes, route_rows, @mutable table.runtime_indices, rt_rows, @mutable table.record_results, rr_rows, @mutable operation, site, @mutable table.records, record_rows, arguments, locals, produced, @mutable body.layout, block_id == body.entry_block) }) || !|row_fields|::byte_is(bytes, cursor_position, 0) ->
+                        (site_call && (site.block != block_id || next_site >= sites.length || boundary != (site.boundary != 0))) || (site.location.tag == |formation|::TAG_CALL_SITE_OPERATION && site.location.id == operation.id) != site_call || !(match operation.kind == |structural|::OP_ESTABLISH_BYTE_SEQUENCE_LITERAL { true -> |byte_views|::read_byte_sequence_literal(bytes, cursor_position, @mutable operation, locals, block_literals, @mutable table.literal_count), false -> read_operands_with_access_plans(bytes, cursor_position, @mutable table.routes, route_rows, @mutable table.runtime_indices, rt_rows, @mutable table.record_results, rr_rows, @mutable operation, effective_site, @mutable table.records, record_rows, arguments, locals, produced, @mutable body.layout, block_id == body.entry_block, access_plans) }) || !|row_fields|::byte_is(bytes, cursor_position, 0) ->
                             false,
                         storage && !|local_records|::valid_additional_input_qualifications(bytes, produced) -> false,
                         storage && !|field_layout|::view_result_matches(bytes, qualifications, locals, @mutable body.layout, produced) -> false,
@@ -460,7 +563,7 @@ machine read_operations_loop(
                         !call && !policy_integer_op && operation.kind != |structural|::OP_SCALAR_STRUCTURAL_FIELD && operation.result.scalar_type.qualifications != 0 ->
                             false,
                         !|obligations|::retain(locals, @mutable table.domains, domain_rows, @mutable operation) -> false,
-                        !admit_operation_ref(kind.value, body, table, @rt_rows[..], @domain_rows[..], @route_rows[..], @operation, @rows[..op_index], arguments.length, boundary) ->
+                        !admit_operation_ref(kind.value, body, table, @rt_rows[..], @domain_rows[..], @route_rows[..], @operation, @rows[..op_index], arguments.length, boundary, !is_placed_boundary) ->
                             false,
                         call && !|block_rows|::index_operands(@rows[..op_index], 0, body, arguments, record_rows, operation.record_arguments.first as u64, operation.record_arguments.count as u64) ->
                             false,
@@ -475,6 +578,8 @@ machine read_operations_loop(
                                 cursor_position,
                                 rows,
                                 sites,
+                                access_plans,
+                                placed_sites,
                                 block_id,
                                 body,
                                 table,
@@ -511,7 +616,7 @@ public machine admit_operation(
     capacity: u64,
     boundary: bool8
 ) -> bool8 {
-    admit_operation_ref(operation.kind, body, table, rt_rows, domain_rows, route_rows, @operation, prior, capacity, boundary)
+    admit_operation_ref(operation.kind, body, table, rt_rows, domain_rows, route_rows, @operation, prior, capacity, boundary, true)
 }
 
 machine admit_operation_ref(
@@ -524,7 +629,8 @@ machine admit_operation_ref(
     operation: @|scalar|::ScalarOperation,
     prior: @[|scalar|::ScalarOperation],
     capacity: u64,
-    boundary: bool8
+    boundary: bool8,
+    consume_site: bool8
 ) -> bool8 {
     let outcome: bool8 = match {
         operation.argument_start > capacity || operation.argument_count > capacity - operation.argument_start -> false,
@@ -555,7 +661,8 @@ machine admit_operation_ref(
             // Forming a view or reference creates one loan. Count the
             // formation even when the native operation just copies a
             // descriptor. Copying an existing descriptor creates no loan.
-            match operation.kind == |storage_ops|::OP_ESTABLISH_REFERENCE || wire_kind == |structural|::OP_ESTABLISH_ELEMENT_VIEW || wire_kind == |structural|::OP_ESTABLISH_MUTABLE_ELEMENT_VIEW {
+            match operation.kind == |storage_ops|::OP_ESTABLISH_REFERENCE || operation.kind == |scalar|::OP_ESTABLISH_ACCESS_REFERENCE || wire_kind == |structural|::OP_ESTABLISH_ELEMENT_VIEW
+                    || wire_kind == |structural|::OP_ESTABLISH_MUTABLE_ELEMENT_VIEW {
                 true -> {
                     body.reference_obligation_count = body.reference_obligation_count +| 1;
                 },
@@ -567,7 +674,12 @@ machine admit_operation_ref(
                     match operation.kind != |scalar|::CALL_MACHINE {
                         true -> {
                             body.has_direct_call = body.has_direct_call || !boundary;
-                            body.site_count = body.site_count +| 1;
+                            match consume_site {
+                                true -> {
+                                    body.site_count = body.site_count +| 1;
+                                },
+                                false -> {}
+                            };
                         },
                         false -> {}
                     };
@@ -604,6 +716,49 @@ public machine read_operands(
     layout: @mutable |scalar|::FieldLayout,
     entry: bool8
 ) -> bool8 {
+    let empty_plans: [|calling|::AccessViewPlanRow; 0] = [];
+    read_operands_with_access_plans(
+        bytes,
+        cursor_position,
+        routes,
+        route_rows,
+        runtime_indices,
+        rt_rows,
+        record_results,
+        rr_rows,
+        operation,
+        site,
+        records,
+        record_rows,
+        arguments,
+        locals,
+        produced,
+        layout,
+        entry,
+        @empty_plans[..]
+    )
+}
+
+public machine read_operands_with_access_plans(
+    bytes: @[u8],
+    cursor_position: @mutable |cursor|::Cursor,
+    routes: @mutable |crash_routes|::RoutePool,
+    route_rows: @mutable [|crash_routes|::RoutePredicates],
+    runtime_indices: @mutable |scalar|::RuntimeIndexPool,
+    rt_rows: @mutable [|scalar|::RuntimeIndex],
+    record_results: @mutable |scalar|::RecordResultPool,
+    rr_rows: @mutable [|inputs|::RecordResult],
+    operation: @mutable |scalar|::ScalarOperation,
+    site: |scalar|::CallSite,
+    records: @mutable |inputs|::Table,
+    record_rows: @mutable [|inputs|::Input],
+    arguments: @mutable [u64],
+    locals: @mutable |local_records|::Locals,
+    produced: @|result_wire|::DecodeOperationResult,
+    layout: @mutable |scalar|::FieldLayout,
+    entry: bool8,
+    access_plans: @[|calling|::AccessViewPlanRow]
+) -> bool8 {
     locals.retire = |sets|::PlaceSet { .. };
     let outcome: bool8 = match locals.vacant == 0 && locals.discard == 0 && ((operation.kind >= |scalar|::INTEGER_CONSTANT && operation.kind <= |scalar|::INTEGER_WIDEN)
             || operation.kind == |structural|::OP_IEEE_FLOAT_CONSTANT || operation.kind == |structural|::OP_IEEE_FLOAT_COMPARE || operation.kind == |structural|::OP_TRAPPING_INTEGER
@@ -628,7 +783,8 @@ public machine read_operands(
                 locals,
                 produced,
                 layout,
-                entry
+                entry,
+                access_plans
             )
     };
     outcome
@@ -754,7 +910,8 @@ machine read_non_leaf_operands(
     locals: @mutable |local_records|::Locals,
     produced: @|result_wire|::DecodeOperationResult,
     layout: @mutable |scalar|::FieldLayout,
-    entry: bool8
+    entry: bool8,
+    access_plans: @[|calling|::AccessViewPlanRow]
 ) -> bool8 {
     // A primitive initializer reads an SSA scalar and establishes a new
     // home. Establishment checks freshness and the exact producer, so it
@@ -1115,6 +1272,19 @@ machine read_non_leaf_operands(
                 entry,
                 records,
                 record_rows
+            ),
+        operation.kind == |scalar|::OP_ESTABLISH_ACCESS_REFERENCE ->
+            !|local_records|::has_open_views(locals) && |byte_views|::establish_access_reference(
+                bytes,
+                cursor_position,
+                operation,
+                locals,
+                produced,
+                layout,
+                entry,
+                records,
+                record_rows,
+                access_plans
             ),
         (locals.open_reference != 0 || |local_records|::has_open_views(locals)) && ((storage_operation(operation.kind, operation.call_kind) && !|call_operands|::returns_record(operation.call_kind) && !fresh_scalar && !(locals.open_reference == 0 && constructs_local(operation.kind))) || (unit_operation(operation.kind, operation.call_kind) && operation.call_kind != |scalar|::CALL_UNIT)) ->
             false,

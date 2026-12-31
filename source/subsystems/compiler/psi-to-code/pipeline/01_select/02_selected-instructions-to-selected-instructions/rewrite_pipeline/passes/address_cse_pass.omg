@@ -998,7 +998,7 @@ machine encode_one_inst(
                 ..
             }
         },
-        opc == |selected_ir|::SEL_OP_LOAD_MEM -> {
+        opc == |selected_ir|::SEL_OP_LOAD_MEM && !inst.memory_observable -> {
             let load_kind: u8 = load_kind_for_width(inst.memory_width_bytes);
             let mem_ok: bool8 = load_kind != |regs|::INST_OTHER && pure_ok && (reg_class == |selected_ir|::SEL_REG_CLASS_GPR64 || reg_class == |selected_ir|::SEL_REG_CLASS_GPR32);
             |regs|::InstRec {
@@ -1018,7 +1018,7 @@ machine encode_one_inst(
                 ..
             }
         },
-        opc == |selected_ir|::SEL_OP_STORE_MEM -> {
+        opc == |selected_ir|::SEL_OP_STORE_MEM && !inst.memory_observable -> {
             let width: u8 = inst.memory_width_bytes;
             let width_ok: bool8 = width == 1u8 || width == 2u8 || width == 4u8 || width == 8u8;
             let mem_ok: bool8 = width_ok && pure_ok && (reg_class == |selected_ir|::SEL_REG_CLASS_GPR64 || reg_class == |selected_ir|::SEL_REG_CLASS_GPR32);
@@ -1039,7 +1039,7 @@ machine encode_one_inst(
                 ..
             }
         },
-        _ -> encode_fallback_inst(inst, blk_rel, is_call_like_opcode(opc), extra_defs)
+        _ -> encode_fallback_inst(inst, blk_rel, is_call_like_opcode(opc) || inst.memory_observable, extra_defs)
     };
     outcome
 }

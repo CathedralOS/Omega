@@ -16,6 +16,9 @@ use {psi_wire_storage_operations}/storage_operations.omg as storage_ops;
 use codecs/machines/scalar/tests/scalar_test_support.omg as support;
 use codecs/machines/scalar/calls/scalar_call_operands.omg as call_operands;
 use codecs/machines/scalar/calls/normal_returns.omg;
+use codecs/machines/scalar/rows/scalar_crash_routes.omg as crash_routes;
+use codecs/machines/scalar/rows/scalar_operation_rows.omg as op_rows;
+use codecs/sections/calling/access_and_calling_catalog.omg as calling;
 
 public trait ScalarLoansTests {
     machine run()
@@ -1610,4 +1613,257 @@ public machine test_write_only_local_establish_and_sum_leaf_twins()
     leaf_arg.access = |tags|::ACCESS_WRITE_ONLY_BORROW;
     sum_locals.slots[0].requirements.end = 1u64;
     |support|::require_true(!|call_operands|::pass_argument(@mutable sum_locals, @leaf_arg, @mutable leaf_input));
+}
+
+public machine test_access_reference_and_placed_access_operand_admission()
+    satisfies ScalarLoansTests::run
+    crashes? Trap
+{
+    let u8_type: |body|::ScalarType = |body|::unsigned_type(8u16);
+    mutable locals: |homes|::Locals;
+    locals.count = 3u64;
+    locals.total = 3u64;
+    locals.established = 2u64;
+    locals.slots[0] = |homes|::Place {
+        storage: 10u64,
+        first: 0u64,
+        count: 1u64,
+        primitive: true,
+        live: true,
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        access: |tags|::ACCESS_MUTABLE_BORROW,
+        ..
+    };
+    locals.slots[1] = |homes|::Place {
+        storage: 20u64,
+        referent: 21u64,
+        first: 1u64,
+        count: 1u64,
+        origin: 1u64,
+        record_loan: true,
+        live: true,
+        multiplicity: |tags|::MULTIPLICITY_AFFINE,
+        access: |tags|::ACCESS_MUTABLE_BORROW,
+        ..
+    };
+    locals.slots[2] = |homes|::Place {
+        producer: 10u64,
+        storage: 30u64,
+        referent: 31u64,
+        access_view: true,
+        multiplicity: |tags|::MULTIPLICITY_AFFINE,
+        access: |tags|::ACCESS_MUTABLE_BORROW,
+        ..
+    };
+    locals.open_reference = 2u64;
+    locals.scalars[0] = |places|::ScalarTypeWire {
+        tag: |places|::SCALAR_INTEGER,
+        sub_tag: |places|::INT_WIRE_UNSIGNED,
+        width_bits: 8u16,
+        ..
+    };
+    locals.scalars[1] = locals.scalars[0];
+
+    mutable decode_store: |support|::OperandDecodeStore;
+    decode_store.layout.place_count = 3u64;
+    decode_store.layout.field_count = 2u64;
+    decode_store.layout.first[0] = 0u16;
+    decode_store.layout.fields[0] = u8_type;
+    decode_store.layout.first[1] = 1u16;
+    decode_store.layout.fields[1] = u8_type;
+
+    mutable plans: [|calling|::AccessViewPlanRow; 1];
+    plans[0] = |calling|::AccessViewPlanRow {
+        carrier: 31u64,
+        schema: 21u64,
+        placement: |calling|::CellPlacement { size: 1u64, alignment: 1u64, .. },
+        ..
+    };
+
+    // Wire for OP_ESTABLISH_ACCESS_REFERENCE (120) via [SEG_REFERENT]:
+    //   source.place=2 (0..8), source.access=MUTABLE(8), path_len=1 (9..13), seg=SEG_REFERENT (13), has_resident=0 (14).
+    mutable access_wire: [u8; 15];
+    access_wire[0] = 2u8;
+    access_wire[8] = |tags|::ACCESS_MUTABLE_BORROW;
+    access_wire[9] = 1u8;
+    access_wire[13] = |places|::SEG_REFERENT;
+    access_wire[14] = 0u8;
+
+    let produced: |results|::DecodeOperationResult = |support|::decoded_result(3u64, 30u64, |tags|::MULTIPLICITY_AFFINE);
+    let empty_site: |body|::CallSite = |body|::CallSite { .. };
+    mutable cursor_position: |cursor|::Cursor;
+    mutable route_rows: [|crash_routes|::RoutePredicates; 4];
+
+    // Negative twin 1: mismatched AccessViewPlan cell footprint (size 2 vs 1-byte ByteCell) fails closed.
+    plans[0].placement.size = 2u64;
+    mutable bad_size_op: |body|::ScalarOperation = |support|::kind_operation(10u64, |body|::OP_ESTABLISH_ACCESS_REFERENCE);
+    |support|::require_true(!|op_rows|::read_operands_with_access_plans(
+        @access_wire[..],
+        @mutable cursor_position,
+        @mutable decode_store.routes,
+        @mutable route_rows[..],
+        @mutable decode_store.runtime_indices,
+        @mutable decode_store.runtime_rows[..],
+        @mutable decode_store.record_results,
+        @mutable decode_store.record_result_rows[..],
+        @mutable bad_size_op,
+        empty_site,
+        @mutable decode_store.records,
+        @mutable decode_store.record_rows[..],
+        @mutable decode_store.arguments[..],
+        @mutable locals,
+        @produced,
+        @mutable decode_store.layout,
+        true,
+        @plans[..]
+    ));
+    plans[0].placement.size = 1u64;
+    locals.slots[2].live = false;
+    locals.slots[2].multiplicity = |tags|::MULTIPLICITY_AFFINE;
+    locals.established = 2u64;
+    locals.roots = |sets|::PlaceSet { .. };
+
+    // Negative twin 2: resident flag (has_resident=1) fails closed.
+    access_wire[14] = 1u8;
+    cursor_position.offset = 0u64;
+    mutable bad_res_op: |body|::ScalarOperation = |support|::kind_operation(10u64, |body|::OP_ESTABLISH_ACCESS_REFERENCE);
+    |support|::require_true(!|op_rows|::read_operands_with_access_plans(
+        @access_wire[..],
+        @mutable cursor_position,
+        @mutable decode_store.routes,
+        @mutable route_rows[..],
+        @mutable decode_store.runtime_indices,
+        @mutable decode_store.runtime_rows[..],
+        @mutable decode_store.record_results,
+        @mutable decode_store.record_result_rows[..],
+        @mutable bad_res_op,
+        empty_site,
+        @mutable decode_store.records,
+        @mutable decode_store.record_rows[..],
+        @mutable decode_store.arguments[..],
+        @mutable locals,
+        @produced,
+        @mutable decode_store.layout,
+        true,
+        @plans[..]
+    ));
+    access_wire[14] = 0u8;
+    locals.slots[2].live = false;
+    locals.slots[2].multiplicity = |tags|::MULTIPLICITY_AFFINE;
+    locals.established = 2u64;
+    locals.roots = |sets|::PlaceSet { .. };
+
+    // Positive twin: valid OP_ESTABLISH_ACCESS_REFERENCE establishes access_view place 3.
+    cursor_position.offset = 0u64;
+    mutable ok_access_op: |body|::ScalarOperation = |support|::kind_operation(10u64, |body|::OP_ESTABLISH_ACCESS_REFERENCE);
+    |support|::require_true(|op_rows|::read_operands_with_access_plans(
+        @access_wire[..],
+        @mutable cursor_position,
+        @mutable decode_store.routes,
+        @mutable route_rows[..],
+        @mutable decode_store.runtime_indices,
+        @mutable decode_store.runtime_rows[..],
+        @mutable decode_store.record_results,
+        @mutable decode_store.record_result_rows[..],
+        @mutable ok_access_op,
+        empty_site,
+        @mutable decode_store.records,
+        @mutable decode_store.record_rows[..],
+        @mutable decode_store.arguments[..],
+        @mutable locals,
+        @produced,
+        @mutable decode_store.layout,
+        true,
+        @plans[..]
+    ));
+    |support|::require_true(cursor_position.offset == access_wire.length && locals.open_reference == 3u64 && locals.slots[2].origin == 1u64);
+
+    // Negative twin 3: raw OP_PRIMITIVE_SCALAR_READ through access_view reference is refused fail-closed.
+    mutable raw_read_wire: [u8; 13];
+    raw_read_wire[0] = 3u8;
+    raw_read_wire[8] = 1u8;
+    raw_read_wire[12] = |places|::SEG_REFERENT;
+    cursor_position.offset = 0u64;
+    mutable bad_raw_read: |body|::ScalarOperation = |support|::kind_operation(11u64, |structural|::OP_PRIMITIVE_SCALAR_READ);
+    bad_raw_read.projected = true;
+    bad_raw_read.result = |body|::ScalarValue { id: 5u64, scalar_type: u8_type };
+    |support|::require_true(!|support|::read_operands_at(
+        @raw_read_wire[..],
+        @mutable cursor_position,
+        @mutable decode_store,
+        @mutable bad_raw_read,
+        empty_site,
+        @mutable locals,
+        @produced,
+        true
+    ));
+
+    // Positive + negative twins for ExternalCall::PlacedAccess write operand decoding:
+    //   rec_count=1 (0..4), place=3 (4..12), access=MUTABLE (12), path_len=2 (13..17),
+    //   seg0=SEG_REFERENT (17), seg1=SEG_FIELD(0u32) (18..23).
+    mutable write_arg_wire: [u8; 23];
+    write_arg_wire[0] = 1u8;
+    write_arg_wire[4] = 3u8;
+    write_arg_wire[12] = |tags|::ACCESS_MUTABLE_BORROW;
+    write_arg_wire[13] = 2u8;
+    write_arg_wire[17] = |places|::SEG_REFERENT;
+    write_arg_wire[18] = |places|::SEG_FIELD;
+    write_arg_wire[19] = 0u8;
+
+    mutable write_op: |body|::ScalarOperation = |support|::kind_operation(12u64, |body|::DIRECT_CALL);
+    write_op.call_kind = |body|::CALL_UNIT;
+    write_op.argument_count = 1u64;
+    write_op.external = |body|::ExternalCall::PlacedAccess {
+        kind: |calling|::ACCESSOR_KIND_WRITE,
+        observable: true,
+        width_bytes: 1u8,
+        byte_offset: 0u32,
+        carrier: 31u64,
+        schema: 21u64,
+        view_field: 0u32
+    };
+
+    // Negative twin 4: wrong view_field index (1 instead of 0) fails closed.
+    write_arg_wire[19] = 1u8;
+    cursor_position.offset = 0u64;
+    |support|::require_true(!|call_operands|::record_arguments(
+        @write_arg_wire[..],
+        @mutable cursor_position,
+        @mutable write_op,
+        @mutable decode_store.records,
+        @mutable decode_store.record_rows[..],
+        @mutable locals,
+        true
+    ));
+    write_arg_wire[19] = 0u8;
+
+    // Negative twin 5: shared borrow on PlacedAccess write fails closed.
+    write_arg_wire[12] = |tags|::ACCESS_SHARED_BORROW;
+    cursor_position.offset = 0u64;
+    |support|::require_true(!|call_operands|::record_arguments(
+        @write_arg_wire[..],
+        @mutable cursor_position,
+        @mutable write_op,
+        @mutable decode_store.records,
+        @mutable decode_store.record_rows[..],
+        @mutable locals,
+        true
+    ));
+    write_arg_wire[12] = |tags|::ACCESS_MUTABLE_BORROW;
+
+    // Positive twin: exact PlacedAccess write operand decodes cleanly.
+    cursor_position.offset = 0u64;
+    decode_store.records.count = 0u64;
+    write_op.record_arguments = |inputs|::Span { .. };
+    |support|::require_true(|call_operands|::record_arguments(
+        @write_arg_wire[..],
+        @mutable cursor_position,
+        @mutable write_op,
+        @mutable decode_store.records,
+        @mutable decode_store.record_rows[..],
+        @mutable locals,
+        true
+    ));
+    |support|::require_true(cursor_position.offset == write_arg_wire.length && write_op.record_arguments.count == 1u16 && decode_store.record_rows[0].place == 3u64
+        && decode_store.record_rows[0].reference);
 }

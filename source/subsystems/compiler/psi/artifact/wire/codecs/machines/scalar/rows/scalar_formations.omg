@@ -122,7 +122,7 @@ machine read_formations_core(
             false,
         !mark_modalities(sites, @ids[..sites.length], operations, @mutable modalities[..sites.length], 0) -> false,
         !formations_slices(bytes, cursor_position, @ids[..operations], @modalities[..operations], runtime_ids, runtime_count, total, 0, 0) -> false,
-        $runtime_count > total - operations || (!native_admission && $runtime_count != 0) || total - operations - $runtime_count > tail_edges.length || total - operations - $runtime_count > tail_callees.length ->
+        $runtime_count > total - operations || total - operations - $runtime_count > tail_edges.length || total - operations - $runtime_count > tail_callees.length ->
             false,
         _ ->
             edges(
@@ -756,8 +756,9 @@ public machine matches_runtime_sites(
 {
     let outcome: bool8 = match {
         index >= operations.length -> matched == ids.length,
-        !native_admission && operations[index].kind == |scalar|::SELECT_MACHINE -> false,
-        operations[index].kind != |scalar|::CALL_MACHINE -> matches_runtime_sites(operations, ids, index + 1, matched, native_admission),
+        !native_admission && (operations[index].kind == |scalar|::SELECT_MACHINE || operations[index].kind == |scalar|::CALL_MACHINE) -> false,
+        operations[index].kind != |scalar|::CALL_MACHINE && !(operations[index].kind == |scalar|::DIRECT_CALL && operations[index].external in |scalar|::ExternalCall::PlacedAccess) ->
+            matches_runtime_sites(operations, ids, index + 1, matched, native_admission),
         matched >= ids.length || |foundation|::bsearch_u64(ids, operations[index].id, 0, ids.length) >= ids.length -> false,
         _ -> matches_runtime_sites(operations, ids, index + 1, matched + 1, native_admission)
     };

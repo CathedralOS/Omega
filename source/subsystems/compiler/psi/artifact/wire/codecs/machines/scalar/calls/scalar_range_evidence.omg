@@ -1908,9 +1908,9 @@ public machine midpoint_comparison(
     ))
 }
 
-// Reduce inequalities involving an exact unit increment or an unsigned
-// midpoint to a sufficient order on their inputs. Both calls and block
-// transfers must still establish the returned premise on their own path.
+// Reduce inequalities involving an exact unit increment, exact unit decrement,
+// or unsigned midpoint to a sufficient order on their inputs. Both calls and
+// block transfers must still establish the returned premise on their own path.
 public machine order_premise(
     prior: @[|scalar|::ScalarOperation],
     goal: |conditions|::Comparison
@@ -1929,6 +1929,7 @@ public machine order_premise(
                 true -> plus_one_source(prior, goal.ty, left_id),
                 false -> 0
             };
+            let decremented: u64 = minus_one_source(prior, goal.ty, left_id);
             let lower: u64 = match base != 0 {
                 true -> base,
                 false -> left_id
@@ -1959,6 +1960,13 @@ public machine order_premise(
                         right: goal.right,
                         ty: goal.ty,
                         relation: |proposition|::LESS
+                    },
+                decremented != 0 ->
+                    |conditions|::Comparison {
+                        left: |conditions|::Term::Value { id: decremented },
+                        right: goal.right,
+                        ty: goal.ty,
+                        relation: |proposition|::LESS_OR_EQUAL
                     },
                 _ -> invalid
             }
@@ -2050,6 +2058,37 @@ machine plus_one_source(
                         left_producer_index < add_index && operations[left_producer_index].kind == |scalar|::INTEGER_CONSTANT && |scalar|::same_type(operations[left_producer_index].result.scalar_type, type_handle) && operations[left_producer_index].constant == 1u64 ->
                             operation.right,
                         _ -> 0u64
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine minus_one_source(
+    operations: @[|scalar|::ScalarOperation],
+    type_handle: |scalar|::ScalarType,
+    id: u64
+) -> u64 {
+    let sub_index: u64 = |crash_guards|::producer(operations, operations.length, id);
+    let outcome: u64 = match sub_index >= operations.length {
+        true -> 0u64,
+        false -> {
+            let operation: |scalar|::ScalarOperation = operations[sub_index];
+            match operation.obligation == 0 || operation.kind != |structural|::OP_EXACT_INTEGER_SUBTRACT || !|scalar|::same_type(
+                    operation.result.scalar_type,
+                    type_handle
+                ) {
+                true -> 0u64,
+                false -> {
+                    let right_producer_index: u64 = |crash_guards|::producer(operations, sub_index, operation.right);
+                    match right_producer_index < sub_index && operations[right_producer_index].kind == |scalar|::INTEGER_CONSTANT && |scalar|::same_type(
+                            operations[right_producer_index].result.scalar_type,
+                            type_handle
+                        ) && operations[right_producer_index].constant == 1u64 {
+                        true -> operation.left,
+                        false -> 0u64
                     }
                 }
             }

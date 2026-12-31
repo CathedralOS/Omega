@@ -67,7 +67,8 @@ public machine preserves_field(
                         |scalar|::ExternalCall::AlphaWriteByte -> false,
                         |scalar|::ExternalCall::CoreResident { .. } -> false,
                         |scalar|::ExternalCall::CoreResidentPinnedFieldMut { .. } -> false,
-                        |scalar|::ExternalCall::CoreEach { .. } -> false
+                        |scalar|::ExternalCall::CoreEach { .. } -> false,
+                        |scalar|::ExternalCall::PlacedAccess { .. } -> false
                     },
                 _ -> !|inputs|::may_replace_at(records, record_rows, operation.record_arguments, place, field +| 1)
             }

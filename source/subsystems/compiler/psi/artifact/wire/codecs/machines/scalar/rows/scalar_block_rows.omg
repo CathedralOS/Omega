@@ -27,6 +27,7 @@ use codecs/machines/scalar/calls/scalar_signatures.omg as signatures;
 use codecs/machines/scalar/admission/scalar_crash_guards.omg as crash_guards;
 use codecs/sections/structure/machine_body/leaf_primitives.omg as machine_body_leaf;
 use codecs/sections/structure/machine_body/body_fields.omg as machine_body_fields;
+use codecs/sections/calling/access_and_calling_catalog.omg as calling;
 
 // Validate and skip erased scalar and erased proof argument lists on a call or
 // successor edge. Erased arguments carry zero runtime slots, so they allocate
@@ -532,6 +533,56 @@ public machine read_blocks(
     transfers_out: @mutable [|inputs|::BlockInputs],
     body: @mutable |scalar|::ScalarBodyResult
 ) -> bool8 {
+    let empty_plans: [|calling|::AccessViewPlanRow; 0] = [];
+    let empty_placed: [|scalar|::CallSite; 0] = [];
+    read_blocks_with_access_plans(
+        qualifications,
+        structural_records,
+        locals,
+        bytes,
+        cursor_position,
+        ops,
+        sites,
+        @empty_plans[..],
+        @empty_placed[..],
+        arguments,
+        table,
+        block_rows,
+        block_params,
+        block_literals,
+        record_rows,
+        rt_rows,
+        rr_rows,
+        domain_rows,
+        route_rows,
+        transfers_out,
+        body
+    )
+}
+
+public machine read_blocks_with_access_plans(
+    qualifications: @|prelude|::QualificationRows,
+    structural_records: @[|record_types|::StructuralRow],
+    locals: @mutable |local_records|::Locals,
+    bytes: @[u8],
+    cursor_position: @mutable |cursor|::Cursor,
+    ops: @mutable [|scalar|::ScalarOperation],
+    sites: @[|scalar|::CallSite],
+    access_plans: @[|calling|::AccessViewPlanRow],
+    placed_sites: @[|scalar|::CallSite],
+    arguments: @mutable [u64],
+    table: @mutable |scalar|::ScalarBlocks,
+    block_rows: @mutable [|scalar|::ScalarBlock],
+    block_params: @mutable [|scalar|::ScalarValue],
+    block_literals: @mutable [u8],
+    record_rows: @mutable [|inputs|::Input],
+    rt_rows: @mutable [|scalar|::RuntimeIndex],
+    rr_rows: @mutable [|inputs|::RecordResult],
+    domain_rows: @mutable [|obligations|::Obligation],
+    route_rows: @mutable [|crash_routes|::RoutePredicates],
+    transfers_out: @mutable [|inputs|::BlockInputs],
+    body: @mutable |scalar|::ScalarBodyResult
+) -> bool8 {
     let entry: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, cursor_position);
     let count: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, cursor_position);
     body.entry_block = entry.value;
@@ -549,6 +600,8 @@ public machine read_blocks(
                 cursor_position,
                 ops,
                 sites,
+                access_plans,
+                placed_sites,
                 arguments,
                 table,
                 block_rows,
@@ -574,6 +627,8 @@ public machine read_blocks(
         cursor_position: @mutable |cursor|::Cursor,
         ops: @mutable [|scalar|::ScalarOperation],
         sites: @[|scalar|::CallSite],
+        access_plans: @[|calling|::AccessViewPlanRow],
+        placed_sites: @[|scalar|::CallSite],
         arguments: @mutable [u64],
         table: @mutable |scalar|::ScalarBlocks,
         block_rows: @mutable [|scalar|::ScalarBlock],
@@ -618,13 +673,15 @@ public machine read_blocks(
                         match count.ok && end >= start && end <= ops.length {
                             false -> false,
                             true -> {
-                                let ok: bool8 = |operation_rows|::read_operations(
+                                let ok: bool8 = |operation_rows|::read_operations_with_access_plans(
                                     qualifications,
                                     locals,
                                     bytes,
                                     cursor_position,
                                     ops,
                                     sites,
+                                    access_plans,
+                                    placed_sites,
                                     row.id,
                                     body,
                                     table,
@@ -711,6 +768,8 @@ public machine read_blocks(
         cursor_position: @mutable |cursor|::Cursor,
         ops: @mutable [|scalar|::ScalarOperation],
         sites: @[|scalar|::CallSite],
+        access_plans: @[|calling|::AccessViewPlanRow],
+        placed_sites: @[|scalar|::CallSite],
         arguments: @mutable [u64],
         table: @mutable |scalar|::ScalarBlocks,
         block_rows: @mutable [|scalar|::ScalarBlock],
@@ -738,6 +797,8 @@ public machine read_blocks(
                         cursor_position,
                         ops,
                         sites,
+                        access_plans,
+                        placed_sites,
                         arguments,
                         table,
                         block_rows,
@@ -761,6 +822,8 @@ public machine read_blocks(
                             cursor_position,
                             ops,
                             sites,
+                            access_plans,
+                            placed_sites,
                             arguments,
                             table,
                             block_rows,
