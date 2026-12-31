@@ -3218,6 +3218,111 @@ data BitLowerCounts [copy] {
     node_count: u64;
 }
 
+machine flatten_prop_conjunctions_for_bits(
+    arena: @|sa|::SymbolicPropArena,
+    roots: @[u32],
+    out_atoms: @mutable |dynamic_buffer|::DynamicBuffer<u32>
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match |dynamic_buffer|::allocate::<u32>(roots.length) {
+        |dynamic_buffer|::CreateOutcome::Failed -> false,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as stk_init } -> {
+            mutable stk: |dynamic_buffer|::DynamicBuffer<u32> = move stk_init;
+            let seeded: bool8 = push_rev(roots, roots.length, @mutable stk);
+            let budget: u64 = (|sa|::symbolic_arena_prop_len(arena) *| 2u64) +| (roots.length *| 2u64) +| 32u64;
+            let ok: bool8 = seeded && walk(arena, @mutable stk, out_atoms, budget);
+            |dynamic_buffer|::release::<u32>(move stk);
+            ok
+        }
+    };
+    outcome
+
+    machine push_rev(
+        src: @[u32],
+        remaining: u64,
+        dst: @mutable |dynamic_buffer|::DynamicBuffer<u32>
+    ) -> bool8
+        requires remaining <= src.length
+        reaches |virtual_memory|::OsPageMemory
+        terminates by remaining
+    {
+        let r: bool8 = match remaining == 0u64 {
+            true -> true,
+            false ->
+                match |dynamic_buffer|::push_in_place::<u32>(dst, src[remaining - 1u64]) {
+                    false -> false,
+                    true -> push_rev(src, remaining - 1u64, dst)
+                }
+        };
+        r
+    }
+
+    machine push_members_rev(
+        arena: @|sa|::SymbolicPropArena,
+        node: |sa|::PropositionNode,
+        remaining: u32,
+        dst: @mutable |dynamic_buffer|::DynamicBuffer<u32>
+    ) -> bool8
+        requires remaining <= node.b
+        reaches |virtual_memory|::OsPageMemory
+        terminates by remaining
+    {
+        let r: bool8 = match remaining == 0u32 {
+            true -> true,
+            false -> {
+                let m: |sa|::U32HandleLookup = |sa|::symbolic_arena_member_at(arena, node, remaining - 1u32);
+                let ok: bool8 = match m.found {
+                    true -> |dynamic_buffer|::push_in_place::<u32>(dst, m.handle),
+                    false -> false
+                };
+                match !ok {
+                    true -> false,
+                    false -> push_members_rev(arena, node, remaining - 1u32, dst)
+                }
+            }
+        };
+        r
+    }
+
+    machine walk(
+        arena: @|sa|::SymbolicPropArena,
+        stk: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        out_atoms: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        budget: u64
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+        terminates by budget
+    {
+        let r: bool8 = match stk.length == 0u64 {
+            true -> true,
+            false ->
+                match budget == 0u64 {
+                    true -> false,
+                    false -> {
+                        let top_idx: u64 = stk.length - 1u64;
+                        let pid: u32 = |dynamic_buffer|::as_slice::<u32>(@$stk)[top_idx];
+                        |dynamic_buffer|::truncate::<u32>(stk, top_idx);
+                        let pl: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, pid);
+                        let step_ok: bool8 = match !pl.found {
+                            true -> true,
+                            false ->
+                                match pl.node.kind == |sa|::PROP_NODE_CONJUNCTION {
+                                    true -> push_members_rev(arena, pl.node, pl.node.b, stk),
+                                    false -> |dynamic_buffer|::push_in_place::<u32>(out_atoms, pid)
+                                }
+                        };
+                        match !step_ok {
+                            true -> false,
+                            false -> walk(arena, stk, out_atoms, budget - 1u64)
+                        }
+                    }
+                }
+        };
+        r
+    }
+}
+
 machine try_known_bits_kernel_escalation(
     arena: @|sa|::SymbolicPropArena,
     goal_prop_id: u32,
@@ -3228,103 +3333,225 @@ machine try_known_bits_kernel_escalation(
     reaches |virtual_memory|::OsPageMemory
 {
     let goal_l: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, goal_prop_id);
-    let outcome: bool8 = match goal_l.found && goal_l.node.kind == |sa|::PROP_NODE_EQUAL {
-        false -> false,
-        true -> {
-            let total_premises: u64 = assumptions.length +| axioms.length;
-            let node_cap: u64 = (total_premises *| 8u64) +| 64u64;
-            let val_cap: u64 = (total_premises *| 4u64) +| 32u64;
-            let sized: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<|ce_adapt|::BitLowerFrame>(@mutable scratch.frames, node_cap) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(
-                @mutable scratch.value_ids,
-                val_cap
-            ) && |dynamic_buffer|::ensure_len_zeroed_in_place::<|ce_kb|::KnownBits128>(@mutable scratch.values, val_cap) && |dynamic_buffer|::ensure_len_zeroed_in_place::<|ce_kb|::BitTermNode128>(
-                @mutable scratch.nodes,
-                node_cap
-            ) && |dynamic_buffer|::ensure_len_zeroed_in_place::<|ce_kb|::KnownBits128>(@mutable scratch.node_bits, node_cap);
-            |dynamic_buffer|::clear::<|ce_kb|::BitEquality>(@mutable scratch.eqs);
-            match sized {
-                false -> false,
-                true -> {
-                    let g_left: |ce_adapt|::BitTermExtractResult = |ce_adapt|::symbolic_lower_bit_term_128(
-                        arena,
-                        goal_l.node.a,
-                        |dynamic_buffer|::as_mut_slice::<|ce_adapt|::BitLowerFrame>(@mutable scratch.frames),
-                        |dynamic_buffer|::as_mut_slice::<u32>(@mutable scratch.value_ids),
-                        |dynamic_buffer|::as_mut_slice::<|ce_kb|::KnownBits128>(@mutable scratch.values),
-                        0u64,
-                        |dynamic_buffer|::as_mut_slice::<|ce_kb|::BitTermNode128>(@mutable scratch.nodes),
-                        0u64
-                    );
-                    let g_right: |ce_adapt|::BitTermExtractResult = match g_left.ok && g_left.next_value_count <= scratch.value_ids.length && g_left.next_value_count <= scratch.values.length
-                            && g_left.next_node_count <= scratch.nodes.length {
-                        false -> g_left,
-                        true ->
-                            |ce_adapt|::symbolic_lower_bit_term_128(
-                                arena,
-                                goal_l.node.b,
-                                |dynamic_buffer|::as_mut_slice::<|ce_adapt|::BitLowerFrame>(@mutable scratch.frames),
-                                |dynamic_buffer|::as_mut_slice::<u32>(@mutable scratch.value_ids),
-                                |dynamic_buffer|::as_mut_slice::<|ce_kb|::KnownBits128>(@mutable scratch.values),
-                                g_left.next_value_count,
-                                |dynamic_buffer|::as_mut_slice::<|ce_kb|::BitTermNode128>(@mutable scratch.nodes),
-                                g_left.next_node_count
-                            )
-                    };
-                    match g_left.ok && g_right.ok {
-                        false -> false,
-                        true -> {
-                            let after_a: BitLowerCounts = lower_bit_premises_loop(
-                                arena,
-                                assumptions,
-                                0u64,
-                                scratch,
-                                g_right.next_value_count,
-                                g_right.next_node_count
-                            );
-                            let after_x: BitLowerCounts = lower_bit_premises_loop(arena, axioms, 0u64, scratch, after_a.value_count, after_a.node_count);
-                            let node_count: u64 = after_x.node_count;
-                            let eq_count: u64 = scratch.eqs.length;
-                            match node_count <= scratch.nodes.length && node_count <= scratch.node_bits.length && g_left.root_node < node_count
-                                    && g_right.root_node < node_count {
-                                false -> false,
-                                true -> {
-                                    let consistent: bool8 = |ce_kb|::kb128_propagate_equalities(
-                                        eq_count,
-                                        node_count,
-                                        |dynamic_buffer|::as_slice::<|ce_kb|::BitEquality>(@scratch.eqs),
-                                        |dynamic_buffer|::as_slice::<|ce_kb|::BitTermNode128>(@scratch.nodes),
-                                        |dynamic_buffer|::as_mut_slice::<|ce_kb|::KnownBits128>(@mutable scratch.values),
-                                        |dynamic_buffer|::as_mut_slice::<|ce_kb|::KnownBits128>(@mutable scratch.node_bits)
-                                    );
-                                    match !consistent {
-                                        true -> true,
+    let eligible: bool8 = goal_l.found && (goal_l.node.kind == |sa|::PROP_NODE_EQUAL || goal_l.node.kind == |sa|::PROP_NODE_CONJUNCTION);
+    let outcome: bool8 = match !eligible {
+        true -> false,
+        false ->
+            match |dynamic_buffer|::allocate::<u32>(8u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> false,
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as ga_init } ->
+                    match |dynamic_buffer|::allocate::<u32>(assumptions.length +| axioms.length +| 8u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<u32>(move ga_init);
+                            false
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as pa_init } ->
+                            match |dynamic_buffer|::allocate::<|ce_kb|::BitEquality>(8u64) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release::<u32>(move pa_init);
+                                    |dynamic_buffer|::release::<u32>(move ga_init);
+                                    false
+                                },
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as ge_init } -> {
+                                    mutable goal_atoms: |dynamic_buffer|::DynamicBuffer<u32> = move ga_init;
+                                    mutable prem_atoms: |dynamic_buffer|::DynamicBuffer<u32> = move pa_init;
+                                    mutable goal_eqs: |dynamic_buffer|::DynamicBuffer<|ce_kb|::BitEquality> = move ge_init;
+                                    let g_root: [u32; 1] = [goal_prop_id];
+                                    let flat_ok: bool8 = flatten_prop_conjunctions_for_bits(arena, @g_root[..], @mutable goal_atoms) && flatten_prop_conjunctions_for_bits(
+                                        arena,
+                                        assumptions,
+                                        @mutable prem_atoms
+                                    ) && flatten_prop_conjunctions_for_bits(arena, axioms, @mutable prem_atoms);
+                                    let g_slice: @[u32] = |dynamic_buffer|::as_slice::<u32>(@goal_atoms);
+                                    let p_slice: @[u32] = |dynamic_buffer|::as_slice::<u32>(@prem_atoms);
+                                    let proved: bool8 = match !flat_ok || g_slice.length == 0u64 {
+                                        true -> false,
                                         false -> {
-                                            |ce_kb|::kb128_eval_all_nodes(
-                                                0u64,
-                                                node_count,
-                                                |dynamic_buffer|::as_slice::<|ce_kb|::BitTermNode128>(@scratch.nodes),
-                                                |dynamic_buffer|::as_slice::<|ce_kb|::KnownBits128>(@scratch.values),
-                                                |dynamic_buffer|::as_mut_slice::<|ce_kb|::KnownBits128>(@mutable scratch.node_bits)
-                                            );
-                                            let bits_slice: @[|ce_kb|::KnownBits128] = |dynamic_buffer|::as_slice::<|ce_kb|::KnownBits128>(@scratch.node_bits);
-                                            let lb: |ce_kb|::KnownBits128 = bits_slice[g_left.root_node];
-                                            let rb: |ce_kb|::KnownBits128 = bits_slice[g_right.root_node];
-                                            let full_lo: u64 = |ce_kb|::all_bits_128_lo(lb.width);
-                                            let full_hi: u64 = |ce_kb|::all_bits_128_hi(lb.width);
-                                            lb.width > 0u32 && lb.width == rb.width && (lb.mask_lo & full_lo) == full_lo && (lb.mask_hi & full_hi) == full_hi
-                                                && (rb.mask_lo & full_lo) == full_lo && (rb.mask_hi & full_hi) == full_hi && (lb.value_lo & full_lo) == (rb.value_lo & full_lo)
-                                                && (lb.value_hi & full_hi) == (rb.value_hi & full_hi)
+                                            let total_props: u64 = g_slice.length +| p_slice.length;
+                                            let node_cap: u64 = (total_props *| 12u64) +| 64u64;
+                                            let val_cap: u64 = (total_props *| 6u64) +| 32u64;
+                                            let sized: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<|ce_adapt|::BitLowerFrame>(
+                                                @mutable scratch.frames,
+                                                node_cap
+                                            ) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable scratch.value_ids, val_cap) && |dynamic_buffer|::ensure_len_zeroed_in_place::<|ce_kb|::KnownBits128>(
+                                                @mutable scratch.values,
+                                                val_cap
+                                            ) && |dynamic_buffer|::ensure_len_zeroed_in_place::<|ce_kb|::BitTermNode128>(@mutable scratch.nodes, node_cap)
+                                                && |dynamic_buffer|::ensure_len_zeroed_in_place::<|ce_kb|::KnownBits128>(@mutable scratch.node_bits, node_cap);
+                                            |dynamic_buffer|::clear::<|ce_kb|::BitEquality>(@mutable scratch.eqs);
+                                            match !sized {
+                                                true -> false,
+                                                false -> {
+                                                    let g_counts: BitLowerCounts = lower_goal_eqs_loop(
+                                                        arena,
+                                                        g_slice,
+                                                        0u64,
+                                                        scratch,
+                                                        @mutable goal_eqs,
+                                                        0u64,
+                                                        0u64
+                                                    );
+                                                    let g_eqs_ro: @[|ce_kb|::BitEquality] = |dynamic_buffer|::as_slice::<|ce_kb|::BitEquality>(@goal_eqs);
+                                                    match g_eqs_ro.length != g_slice.length {
+                                                        true -> false,
+                                                        false -> {
+                                                            let after_p: BitLowerCounts = lower_bit_premises_loop(
+                                                                arena,
+                                                                p_slice,
+                                                                0u64,
+                                                                scratch,
+                                                                g_counts.value_count,
+                                                                g_counts.node_count
+                                                            );
+                                                            let node_count: u64 = after_p.node_count;
+                                                            let eq_count: u64 = scratch.eqs.length;
+                                                            match node_count <= scratch.nodes.length && node_count <= scratch.node_bits.length {
+                                                                false -> false,
+                                                                true -> {
+                                                                    let consistent: bool8 = |ce_kb|::kb128_propagate_equalities(
+                                                                        eq_count,
+                                                                        node_count,
+                                                                        |dynamic_buffer|::as_slice::<|ce_kb|::BitEquality>(@scratch.eqs),
+                                                                        |dynamic_buffer|::as_slice::<|ce_kb|::BitTermNode128>(@scratch.nodes),
+                                                                        |dynamic_buffer|::as_mut_slice::<|ce_kb|::KnownBits128>(@mutable scratch.values),
+                                                                        |dynamic_buffer|::as_mut_slice::<|ce_kb|::KnownBits128>(@mutable scratch.node_bits)
+                                                                    );
+                                                                    match !consistent {
+                                                                        true -> true,
+                                                                        false -> {
+                                                                            |ce_kb|::kb128_eval_all_nodes(
+                                                                                0u64,
+                                                                                node_count,
+                                                                                |dynamic_buffer|::as_slice::<|ce_kb|::BitTermNode128>(@scratch.nodes),
+                                                                                |dynamic_buffer|::as_slice::<|ce_kb|::KnownBits128>(@scratch.values),
+                                                                                |dynamic_buffer|::as_mut_slice::<|ce_kb|::KnownBits128>(@mutable scratch.node_bits)
+                                                                            );
+                                                                            let bits_slice: @[|ce_kb|::KnownBits128] = |dynamic_buffer|::as_slice::<|ce_kb|::KnownBits128>(@scratch.node_bits);
+                                                                            check_all_goal_eqs(bits_slice, node_count, g_eqs_ro, 0u64)
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
                                         }
-                                    }
+                                    };
+                                    |dynamic_buffer|::release::<|ce_kb|::BitEquality>(move goal_eqs);
+                                    |dynamic_buffer|::release::<u32>(move prem_atoms);
+                                    |dynamic_buffer|::release::<u32>(move goal_atoms);
+                                    proved
+                                }
+                            }
+                    }
+            }
+    };
+    outcome
+
+    machine lower_goal_eqs_loop(
+        p_arena: @|sa|::SymbolicPropArena,
+        goals: @[u32],
+        entry_index: u64,
+        bit_scratch: @mutable BitEscalationScratch,
+        out_goal_eqs: @mutable |dynamic_buffer|::DynamicBuffer<|ce_kb|::BitEquality>,
+        value_count: u64,
+        node_count: u64
+    ) -> BitLowerCounts
+        requires entry_index <= goals.length
+        reaches |virtual_memory|::OsPageMemory
+        terminates by goals.length - entry_index
+    {
+        let res: BitLowerCounts = match entry_index < goals.length {
+            false -> BitLowerCounts { value_count: value_count, node_count: node_count },
+            true -> {
+                let prop_l: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(p_arena, goals[entry_index]);
+                match prop_l.found && prop_l.node.kind == |sa|::PROP_NODE_EQUAL && value_count <= bit_scratch.value_ids.length && value_count <= bit_scratch.values.length
+                        && node_count <= bit_scratch.nodes.length {
+                    false -> BitLowerCounts { value_count: value_count, node_count: node_count },
+                    true -> {
+                        let lr: |ce_adapt|::BitTermExtractResult = |ce_adapt|::symbolic_lower_bit_term_128(
+                            p_arena,
+                            prop_l.node.a,
+                            |dynamic_buffer|::as_mut_slice::<|ce_adapt|::BitLowerFrame>(@mutable bit_scratch.frames),
+                            |dynamic_buffer|::as_mut_slice::<u32>(@mutable bit_scratch.value_ids),
+                            |dynamic_buffer|::as_mut_slice::<|ce_kb|::KnownBits128>(@mutable bit_scratch.values),
+                            value_count,
+                            |dynamic_buffer|::as_mut_slice::<|ce_kb|::BitTermNode128>(@mutable bit_scratch.nodes),
+                            node_count
+                        );
+                        match !lr.ok || lr.next_value_count > bit_scratch.value_ids.length || lr.next_value_count > bit_scratch.values.length
+                                || lr.next_node_count > bit_scratch.nodes.length {
+                            true -> BitLowerCounts { value_count: value_count, node_count: node_count },
+                            false -> {
+                                let rr: |ce_adapt|::BitTermExtractResult = |ce_adapt|::symbolic_lower_bit_term_128(
+                                    p_arena,
+                                    prop_l.node.b,
+                                    |dynamic_buffer|::as_mut_slice::<|ce_adapt|::BitLowerFrame>(@mutable bit_scratch.frames),
+                                    |dynamic_buffer|::as_mut_slice::<u32>(@mutable bit_scratch.value_ids),
+                                    |dynamic_buffer|::as_mut_slice::<|ce_kb|::KnownBits128>(@mutable bit_scratch.values),
+                                    lr.next_value_count,
+                                    |dynamic_buffer|::as_mut_slice::<|ce_kb|::BitTermNode128>(@mutable bit_scratch.nodes),
+                                    lr.next_node_count
+                                );
+                                match rr.ok && |dynamic_buffer|::push_in_place::<|ce_kb|::BitEquality>(
+                                        out_goal_eqs,
+                                        |ce_kb|::BitEquality { left_node: lr.root_node, right_node: rr.root_node }
+                                    ) {
+                                    true ->
+                                        lower_goal_eqs_loop(
+                                            p_arena,
+                                            goals,
+                                            entry_index + 1u64,
+                                            bit_scratch,
+                                            out_goal_eqs,
+                                            rr.next_value_count,
+                                            rr.next_node_count
+                                        ),
+                                    false -> BitLowerCounts { value_count: value_count, node_count: node_count }
                                 }
                             }
                         }
                     }
                 }
             }
-        }
-    };
-    outcome
+        };
+        res
+    }
+
+    machine check_all_goal_eqs(
+        bits_slice: @[|ce_kb|::KnownBits128],
+        node_count: u64,
+        goal_eqs: @[|ce_kb|::BitEquality],
+        entry_index: u64
+    ) -> bool8
+        requires node_count <= bits_slice.length && entry_index <= goal_eqs.length
+        reaches none
+        terminates by goal_eqs.length - entry_index
+    {
+        let r: bool8 = match entry_index == goal_eqs.length {
+            true -> true,
+            false -> {
+                let ge: |ce_kb|::BitEquality = goal_eqs[entry_index];
+                let ok: bool8 = match ge.left_node < node_count && ge.right_node < node_count {
+                    false -> false,
+                    true -> {
+                        let lb: |ce_kb|::KnownBits128 = bits_slice[ge.left_node];
+                        let rb: |ce_kb|::KnownBits128 = bits_slice[ge.right_node];
+                        let full_lo: u64 = |ce_kb|::all_bits_128_lo(lb.width);
+                        let full_hi: u64 = |ce_kb|::all_bits_128_hi(lb.width);
+                        lb.width > 0u32 && lb.width == rb.width && (lb.mask_lo & full_lo) == full_lo && (lb.mask_hi & full_hi) == full_hi && (rb.mask_lo & full_lo) == full_lo
+                            && (rb.mask_hi & full_hi) == full_hi && (lb.value_lo & full_lo) == (rb.value_lo & full_lo) && (lb.value_hi & full_hi) == (rb.value_hi & full_hi)
+                    }
+                };
+                match !ok {
+                    true -> false,
+                    false -> check_all_goal_eqs(bits_slice, node_count, goal_eqs, entry_index + 1u64)
+                }
+            }
+        };
+        r
+    }
 
     machine lower_bit_premises_loop(
         p_arena: @|sa|::SymbolicPropArena,
@@ -3356,9 +3583,10 @@ machine try_known_bits_kernel_escalation(
                             |dynamic_buffer|::as_mut_slice::<|ce_kb|::BitTermNode128>(@mutable bit_scratch.nodes),
                             node_count
                         );
-                        match lr.ok {
-                            false -> BitLowerCounts { value_count: value_count, node_count: node_count },
-                            true -> {
+                        match !lr.ok || lr.next_value_count > bit_scratch.value_ids.length || lr.next_value_count > bit_scratch.values.length
+                                || lr.next_node_count > bit_scratch.nodes.length {
+                            true -> BitLowerCounts { value_count: value_count, node_count: node_count },
+                            false -> {
                                 let rr: |ce_adapt|::BitTermExtractResult = |ce_adapt|::symbolic_lower_bit_term_128(
                                     p_arena,
                                     prop_l.node.b,
