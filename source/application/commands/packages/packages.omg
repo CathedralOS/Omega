@@ -1894,7 +1894,7 @@ public machine run_package_command(
     build_dir_mapping_count: u64,
     build_input_count: u64
 )
-    reaches |process|::StandardOutput + |process|::StandardError + |process_exit|::ProcessExit + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
+    reaches |process|::StandardOutput + |process|::StandardError + |process_exit|::ProcessExit + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap
@@ -2057,7 +2057,7 @@ machine complete_transaction(
     profiles: @[u8],
     arguments: @|capture|::BuildArguments
 )
-    reaches |process|::StandardOutput + |process|::StandardError + |process_exit|::ProcessExit + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
+    reaches |process|::StandardOutput + |process|::StandardError + |process_exit|::ProcessExit + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap
@@ -2076,11 +2076,39 @@ machine complete_transaction(
             };
             finish_package_command_status(|command_policies|::PackageCommandStatusKind::Published);
         },
-        |publication|::Outcome::ReviewRequired { target_count, resolved_targets, accepted_count } -> {
+        |publication|::Outcome::ReviewRequired { target_count, resolved_targets, accepted_count, has_build_review, has_source_diff } -> {
             write_accepted_unread_banner(accepted_count);
             let footer: @[u8] = |tx_driver|::review_blocked_footer();
             match footer.length > 1u64 {
                 true -> |console|::Console::write_line(@footer[1u64..footer.length]),
+                false -> {}
+            };
+            match has_build_review {
+                true -> {
+                    mutable build_rev_path: [u8; 512];
+                    let fmt_build: |tx_driver|::PathWriteOutcome = |tx_driver|::format_review_build_display_path(path, @mutable build_rev_path[..]);
+                    match fmt_build.ok && fmt_build.written > 0u64 && fmt_build.written <= build_rev_path.length {
+                        true -> {
+                            |console|::Console::write("review: ");
+                            |console|::Console::write_line(@build_rev_path[0u64..fmt_build.written]);
+                        },
+                        false -> {}
+                    };
+                },
+                false -> {}
+            };
+            match has_source_diff {
+                true -> {
+                    mutable diff_path: [u8; 512];
+                    let fmt_diff: |tx_driver|::PathWriteOutcome = |tx_driver|::format_source_diff_display_path(path, @mutable diff_path[..]);
+                    match fmt_diff.ok && fmt_diff.written > 0u64 && fmt_diff.written <= diff_path.length {
+                        true -> {
+                            |console|::Console::write("review: ");
+                            |console|::Console::write_line(@diff_path[0u64..fmt_diff.written]);
+                        },
+                        false -> {}
+                    };
+                },
                 false -> {}
             };
             let bounded_count: u64 = match target_count <= 32u64 {

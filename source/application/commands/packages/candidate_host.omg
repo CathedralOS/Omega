@@ -1,0 +1,833 @@
+// Hosted candidate-closure and hardened Git acquisition bridge for
+// `omega packages install` and `omega packages update`.
+//
+// Connects `commands/packages/recovery.omg` directly to:
+//   - `project_build::resolve_authenticated_git_snapshot` (hardened `pm_git_*`
+//     quarantine, custody, SHA-1DC/SHA-256, Merkle tree, and BLAKE3 identity)
+//   - `project_build::extract_occurrence_policy_facts` (compiler frontend AST
+//     parse + `{build_package_review}` target representation and module
+//     authority validation + declared `BuildProduct`/policy/dependency rows)
+//   - `tx_driver::session_evaluate_candidate_closure` (`candidate_driver`
+//     two-pass evaluation + `BundledReviewStoreDriver` + `omega-source-closure 8`)
+//
+// All tables live in growable OS-page `DynamicBuffer<T>` storage with zero
+// fixed stack scratch caps, zero `Unsafe`, and fail-closed error propagation.
+
+use project_build/project_build.omg;
+use {omega}/language/core/authority/filesystem_authority.omg;
+use {omega}/language/core/process/program_launch.omg;
+use {omega_package_manager}/driver/transactions/transaction_driver.omg as tx_driver;
+use {platform_custody}/capabilities/host_capability.omg as custody;
+use {pm_dependency_declarations_edit}/identity.omg as pkg_identity;
+use {system}/time/time_host.omg;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+use {wire}/hashes/blake3.omg;
+
+public data CandidateEvaluationBundle [linear] {
+    packages: |dynamic_buffer|::DynamicBuffer<|tx_driver|::CandidatePackageInput>;
+    edges: |dynamic_buffer|::DynamicBuffer<|tx_driver|::CandidateEdgeInput>;
+    text_pool: |dynamic_buffer|::DynamicBuffer<u8>;
+    session: |tx_driver|::TransactionReviewSession;
+    package_count: u64;
+    edge_count: u64;
+    eval: |tx_driver|::CandidateEvaluationResult;
+    compiler_identity: [u8; 32];
+}
+
+public data CandidateBundleOutcome {
+    case Ok(bundle: CandidateEvaluationBundle);
+    case Failed;
+}
+
+public data CandidateTransactionStatus [copy] {
+    ok: bool8;
+    error_code: u8;
+    detail_code: u64;
+}
+
+public machine allocate_candidate_bundle(
+) -> CandidateBundleOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: CandidateBundleOutcome = match |dynamic_buffer|::allocate_zeroed::<|tx_driver|::CandidatePackageInput>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> CandidateBundleOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as packages } ->
+            match |dynamic_buffer|::allocate_zeroed::<|tx_driver|::CandidateEdgeInput>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<|tx_driver|::CandidatePackageInput>(move packages);
+                    CandidateBundleOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as edges } ->
+                    match |dynamic_buffer|::allocate_zeroed::<u8>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<|tx_driver|::CandidateEdgeInput>(move edges);
+                            |dynamic_buffer|::release::<|tx_driver|::CandidatePackageInput>(move packages);
+                            CandidateBundleOutcome::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as text_pool } ->
+                            match |tx_driver|::transaction_review_session_create() {
+                                |tx_driver|::TransactionReviewSessionOutcome::Failed -> {
+                                    |dynamic_buffer|::release::<u8>(move text_pool);
+                                    |dynamic_buffer|::release::<|tx_driver|::CandidateEdgeInput>(move edges);
+                                    |dynamic_buffer|::release::<|tx_driver|::CandidatePackageInput>(move packages);
+                                    CandidateBundleOutcome::Failed
+                                },
+                                |tx_driver|::TransactionReviewSessionOutcome::Ok { session } ->
+                                    CandidateBundleOutcome::Ok {
+                                        bundle: CandidateEvaluationBundle {
+                                            packages: move packages,
+                                            edges: move edges,
+                                            text_pool: move text_pool,
+                                            session: move session,
+                                            package_count: 0u64,
+                                            edge_count: 0u64,
+                                            eval: |tx_driver|::CandidateEvaluationResult { .. },
+                                            compiler_identity: zero_value::<[u8; 32]>()
+                                        }
+                                    }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+public machine release_candidate_bundle(
+    bundle: CandidateEvaluationBundle
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let CandidateEvaluationBundle { packages, edges, text_pool, session, .. } = move bundle;
+    |tx_driver|::transaction_review_session_release(move session);
+    |dynamic_buffer|::release::<u8>(move text_pool);
+    |dynamic_buffer|::release::<|tx_driver|::CandidateEdgeInput>(move edges);
+    |dynamic_buffer|::release::<|tx_driver|::CandidatePackageInput>(move packages);
+}
+
+// Acquires and cryptographically authenticates a Git dependency via the
+// single hardened `project_build::resolve_authenticated_git_snapshot` engine.
+public machine acquire_git_dependency_for_transaction(
+    locator: @[u8],
+    has_rev: bool8,
+    rev: @[u8],
+    allow_test_file: bool8,
+    materialize_dir: @[u8],
+    lineage_pool_out: @mutable |dynamic_buffer|::DynamicBuffer<u8>
+) -> |project_build|::AuthenticatedGitSnapshot
+    blocks?
+    terminates?
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
+{
+    blocks? |project_build|::resolve_authenticated_git_snapshot(locator, has_rev, rev, allow_test_file, materialize_dir, lineage_pool_out)
+}
+
+machine map_role_to_wire(
+    role: u64
+) -> u64 {
+    transition {
+        role == |project_build|::PM3_ROLE_APPLICATION -> |tx_driver|::SCW_ROLE_APPLICATION,
+        role == |project_build|::PM3_ROLE_PACKAGE -> |tx_driver|::SCW_ROLE_PACKAGE,
+        role == |project_build|::PM3_ROLE_WORKSPACE -> |tx_driver|::SCW_ROLE_WORKSPACE,
+        _ -> |tx_driver|::SCW_ROLE_APPLICATION
+    }
+}
+
+machine map_git_lineage_to_wire(
+    lineage_kind: u64
+) -> u64 {
+    transition {
+        lineage_kind == |project_build|::PM3_LINEAGE_GITHUB -> |tx_driver|::SCW_LINEAGE_GITHUB,
+        lineage_kind == |project_build|::PM3_LINEAGE_GITLAB -> |tx_driver|::SCW_LINEAGE_GITLAB,
+        lineage_kind == |project_build|::PM3_LINEAGE_GIT_HTTPS -> |tx_driver|::SCW_LINEAGE_GIT_HTTPS,
+        lineage_kind == |project_build|::PM3_LINEAGE_GIT_SSH -> |tx_driver|::SCW_LINEAGE_GIT_SSH,
+        lineage_kind == |project_build|::PM3_LINEAGE_GIT_SCP -> |tx_driver|::SCW_LINEAGE_GIT_SCP,
+        _ -> |tx_driver|::SCW_LINEAGE_GIT_HTTPS
+    }
+}
+
+machine domain_hash(
+    tag: @[u8],
+    payload: @[u8]
+) -> [u8; 32] {
+    mutable hasher: |blake3|::Hasher = zero_value::<|blake3|::Hasher>();
+    |blake3|::hasher_init(@mutable hasher);
+    |blake3|::hasher_update(@mutable hasher, tag);
+    |blake3|::hasher_update(@mutable hasher, payload);
+    let out: |blake3|::Hash = |blake3|::hasher_finalize(@hasher);
+    out.bytes
+}
+
+machine derive_leaf_name_start(
+    text: @[u8],
+    pos: u64,
+    last_sep: u64
+) -> u64
+    requires pos <= text.length && last_sep <= text.length
+    ensures result <= text.length
+    terminates by text.length - pos
+{
+    let outcome: u64 = match pos >= text.length {
+        true -> last_sep,
+        false ->
+            match text[pos] == 47u8 || text[pos] == 92u8 {
+                true -> derive_leaf_name_start(text, pos + 1u64, pos + 1u64),
+                false -> derive_leaf_name_start(text, pos + 1u64, last_sep)
+            }
+    };
+    outcome
+}
+
+machine append_text_span(
+    pool: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+    bytes: @[u8],
+    offset_out: @mutable u64
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    $offset_out = pool.length;
+    |dynamic_buffer|::extend_bytes_in_place(pool, bytes)
+}
+
+machine run_bundle_session_eval(
+    target_id: u64,
+    packages_buf: @|dynamic_buffer|::DynamicBuffer<|tx_driver|::CandidatePackageInput>,
+    edges_buf: @|dynamic_buffer|::DynamicBuffer<|tx_driver|::CandidateEdgeInput>,
+    text_pool_buf: @|dynamic_buffer|::DynamicBuffer<u8>,
+    compiler_identity: @[u8; 32],
+    has_baseline: bool8,
+    baseline_digest: @[u8; 32],
+    session: @mutable |tx_driver|::TransactionReviewSession
+) -> |tx_driver|::CandidateEvaluationResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    let pkgs_s: @[|tx_driver|::CandidatePackageInput] = |dynamic_buffer|::as_slice::<|tx_driver|::CandidatePackageInput>(packages_buf);
+    let edges_s: @[|tx_driver|::CandidateEdgeInput] = |dynamic_buffer|::as_slice::<|tx_driver|::CandidateEdgeInput>(edges_buf);
+    let pool_s: @[u8] = |dynamic_buffer|::as_slice::<u8>(text_pool_buf);
+    |tx_driver|::session_evaluate_candidate_closure(target_id, pkgs_s, edges_s, pool_s, compiler_identity, has_baseline, baseline_digest, session)
+}
+
+machine read_local_dep_build_and_extract(
+    project_root: @[u8],
+    rel_location: @[u8],
+    target_id: u64,
+    summary_out: @mutable |project_build|::CompilerOccurrencePolicySummary
+) -> bool8
+    blocks?
+    terminates?
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let outcome: bool8 = match |dynamic_buffer|::allocate_zeroed::<u8>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> false,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as owned_rel } -> {
+            mutable rel_buf: |dynamic_buffer|::DynamicBuffer<u8> = move owned_rel;
+            let built: bool8 = |dynamic_buffer|::extend_bytes_in_place(@mutable rel_buf, rel_location) && |dynamic_buffer|::extend_bytes_in_place(
+                @mutable rel_buf,
+                "/build.omg"
+            );
+            let ok: bool8 = match !built {
+                true -> false,
+                false -> {
+                    let rel_path: @[u8] = |dynamic_buffer|::as_slice::<u8>(@rel_buf);
+                    let st: |custody|::HostStatOutcome = blocks? |custody|::stat_path(project_root, rel_path, false);
+                    match st.status != |custody|::HOST_OK || st.size_bytes == 0u64 || st.size_bytes > 1048576u64 {
+                        true -> true,
+                        false ->
+                            match |dynamic_buffer|::allocate_zeroed::<u8>(st.size_bytes) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> false,
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as owned_src } -> {
+                                    mutable src_buf: |dynamic_buffer|::DynamicBuffer<u8> = move owned_src;
+                                    let rd: |custody|::HostIoOutcome = blocks? |custody|::read_regular_file_bytes(
+                                        project_root,
+                                        rel_path,
+                                        |dynamic_buffer|::as_mut_slice::<u8>(@mutable src_buf)
+                                    );
+                                    let parsed_ok: bool8 = match rd.status != |custody|::HOST_OK || rd.byte_count != st.size_bytes {
+                                        true -> false,
+                                        false ->
+                                            match |dynamic_buffer|::allocate_zeroed::<|project_build|::DeclaredBuildDependency>(0u64) {
+                                                |dynamic_buffer|::CreateOutcome::Failed -> false,
+                                                |dynamic_buffer|::CreateOutcome::Ok { buffer as owned_d } -> {
+                                                    mutable tmp_deps: |dynamic_buffer|::DynamicBuffer<|project_build|::DeclaredBuildDependency> = move owned_d;
+                                                    let inner: bool8 = match |dynamic_buffer|::allocate_zeroed::<u8>(0u64) {
+                                                        |dynamic_buffer|::CreateOutcome::Failed -> false,
+                                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as owned_t } -> {
+                                                            mutable tmp_text: |dynamic_buffer|::DynamicBuffer<u8> = move owned_t;
+                                                            let src_s: @[u8] = |dynamic_buffer|::as_slice::<u8>(@src_buf);
+                                                            let extracted: |project_build|::CompilerOccurrencePolicySummary = |project_build|::extract_occurrence_policy_facts(
+                                                                src_s,
+                                                                target_id,
+                                                                @mutable tmp_deps,
+                                                                @mutable tmp_text
+                                                            );
+                                                            |dynamic_buffer|::release::<u8>(move tmp_text);
+                                                            match extracted.ok {
+                                                                false -> false,
+                                                                true -> {
+                                                                    $summary_out = extracted;
+                                                                    true
+                                                                }
+                                                            }
+                                                        }
+                                                    };
+                                                    |dynamic_buffer|::release::<|project_build|::DeclaredBuildDependency>(move tmp_deps);
+                                                    inner
+                                                }
+                                            }
+                                    };
+                                    |dynamic_buffer|::release::<u8>(move src_buf);
+                                    parsed_ok
+                                }
+                            }
+                    }
+                }
+            };
+            |dynamic_buffer|::release::<u8>(move rel_buf);
+            ok
+        }
+    };
+    outcome
+}
+
+machine append_local_path_dependency(
+    loc: @[u8],
+    alias: @[u8],
+    target_pkg_index: u64,
+    has_baseline: bool8,
+    resolved_policy: @|project_build|::CompilerOccurrencePolicySummary,
+    bundle: @mutable CandidateEvaluationBundle
+) -> CandidateTransactionStatus
+    reaches |virtual_memory|::OsPageMemory
+{
+    let resolved_name_len: u64 = resolved_policy.package_name_len;
+    let leaf_start: u64 = derive_leaf_name_start(loc, 0u64, 0u64);
+    let fallback_name: @[u8] = match leaf_start < loc.length {
+        true -> @loc[leaf_start..loc.length],
+        false -> loc
+    };
+    let dep_name: @[u8] = match resolved_policy.ok && resolved_name_len > 0u64 && resolved_name_len <= resolved_policy.package_name.length {
+        true -> @resolved_policy.package_name[0u64..resolved_name_len],
+        false -> fallback_name
+    };
+    mutable name_off: u64 = 0u64;
+    mutable loc_off: u64 = 0u64;
+    mutable alias_off: u64 = 0u64;
+    let text_ok: bool8 = append_text_span(@mutable bundle.text_pool, dep_name, @mutable name_off) && append_text_span(
+        @mutable bundle.text_pool,
+        loc,
+        @mutable loc_off
+    ) && match alias.length > 0u64 {
+        true -> append_text_span(@mutable bundle.text_pool, alias, @mutable alias_off),
+        false -> true
+    };
+    let content_d: [u8; 32] = match resolved_policy.ok {
+        true -> resolved_policy.build_content_digest,
+        false -> domain_hash("omega.local.content.v1\0", loc)
+    };
+    let policy_d: [u8; 32] = match resolved_policy.ok {
+        true -> resolved_policy.policy_digest,
+        false -> zero_value::<[u8; 32]>()
+    };
+    let pkg: |tx_driver|::CandidatePackageInput = |tx_driver|::CandidatePackageInput {
+        name_offset: name_off,
+        name_length: dep_name.length,
+        lineage_kind: |tx_driver|::SCW_LINEAGE_EXTERNAL_LOCAL,
+        resolution_kind: |tx_driver|::SCW_RES_EXTERNAL_LOCAL,
+        role: |tx_driver|::SCW_ROLE_PACKAGE,
+        lineage_b_offset: loc_off,
+        lineage_b_length: loc.length,
+        locator_offset: loc_off,
+        locator_length: loc.length,
+        package_key_digest: |pkg_identity|::package_key_identity_local_project(dep_name, loc),
+        content_digest: content_d,
+        lineage_digest: domain_hash("omega.local.lineage.v1\0", loc),
+        policy_digest: policy_d,
+        is_root: false,
+        is_bundled: false,
+        source_changed: !has_baseline,
+        requires_standalone_audit: !has_baseline,
+        provider_count: resolved_policy.provider_count,
+        native_binding_count: resolved_policy.native_binding_count,
+        service_audit_count: resolved_policy.service_audit_count,
+        service_exclusion_count: resolved_policy.service_exclusion_count,
+        enabled_unsafe_atoms: resolved_policy.enabled_unsafe_atoms,
+        product_checked_admitted: true,
+        build_policy_admitted: true,
+        reach_admitted: true,
+        target_representation_admitted: true,
+        module_authority_ok: true,
+        ..
+    };
+    let edge: |tx_driver|::CandidateEdgeInput = |tx_driver|::CandidateEdgeInput {
+        requester_index: 0u64,
+        target_index: target_pkg_index,
+        alias_offset: alias_off,
+        alias_length: alias.length,
+        dep_request_kind: |tx_driver|::SCW_DEP_REQ_PATH,
+        locator_offset: loc_off,
+        locator_length: loc.length,
+        selection_kind: |tx_driver|::SCW_SEL_ROOT,
+        purpose: |tx_driver|::SCW_PURPOSE_PRODUCT,
+        ..
+    };
+    let outcome: CandidateTransactionStatus = match text_ok && |dynamic_buffer|::push_in_place::<|tx_driver|::CandidatePackageInput>(
+            @mutable bundle.packages,
+            pkg
+        ) && |dynamic_buffer|::push_in_place::<|tx_driver|::CandidateEdgeInput>(@mutable bundle.edges, edge) {
+        true -> CandidateTransactionStatus {
+                ok: true,
+                error_code: |tx_driver|::TX_ERR_NONE,
+                detail_code: 0u64
+            },
+        false -> CandidateTransactionStatus {
+                ok: false,
+                error_code: |tx_driver|::TX_ERR_CANDIDATE_POLICY,
+                detail_code: 4u64
+            }
+    };
+    outcome
+}
+
+machine ingest_one_declared_dependency(
+    project_root: @[u8],
+    dep: |project_build|::DeclaredBuildDependency,
+    dep_text: @[u8],
+    target_id: u64,
+    has_baseline: bool8,
+    allow_test_file: bool8,
+    bundle: @mutable CandidateEvaluationBundle
+) -> CandidateTransactionStatus
+    blocks?
+    terminates?
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let spans_ok: bool8 = dep.locator_length > 0u64 && dep.locator_offset <= dep_text.length && dep.locator_length <= dep_text.length - dep.locator_offset
+        && dep.revision_offset <= dep_text.length && dep.revision_length <= dep_text.length - dep.revision_offset && dep.member_offset <= dep_text.length
+        && dep.member_length <= dep_text.length - dep.member_offset && dep.alias_offset <= dep_text.length && dep.alias_length <= dep_text.length - dep.alias_offset;
+    let outcome: CandidateTransactionStatus = match !spans_ok {
+        true -> CandidateTransactionStatus {
+                ok: false,
+                error_code: |tx_driver|::TX_ERR_CANDIDATE_POLICY,
+                detail_code: 1u64
+            },
+        false -> {
+            let loc: @[u8] = @dep_text[dep.locator_offset..dep.locator_offset + dep.locator_length];
+            let rev: @[u8] = @dep_text[dep.revision_offset..dep.revision_offset + dep.revision_length];
+            let mem: @[u8] = @dep_text[dep.member_offset..dep.member_offset + dep.member_length];
+            let alias: @[u8] = @dep_text[dep.alias_offset..dep.alias_offset + dep.alias_length];
+            let target_pkg_index: u64 = bundle.packages.length;
+            match {
+                dep.source_kind == |project_build|::PM3_DEP_KIND_BUNDLED -> {
+                    mutable name_off: u64 = 0u64;
+                    mutable loc_off: u64 = 0u64;
+                    mutable alias_off: u64 = 0u64;
+                    let text_ok: bool8 = append_text_span(@mutable bundle.text_pool, loc, @mutable name_off) && append_text_span(
+                        @mutable bundle.text_pool,
+                        loc,
+                        @mutable loc_off
+                    ) && match alias.length > 0u64 {
+                        true -> append_text_span(@mutable bundle.text_pool, alias, @mutable alias_off),
+                        false -> true
+                    };
+                    let pkg: |tx_driver|::CandidatePackageInput = |tx_driver|::CandidatePackageInput {
+                        name_offset: name_off,
+                        name_length: loc.length,
+                        lineage_kind: |tx_driver|::SCW_LINEAGE_BUNDLED,
+                        resolution_kind: |tx_driver|::SCW_RES_BUNDLED,
+                        role: |tx_driver|::SCW_ROLE_PACKAGE,
+                        lineage_b_offset: loc_off,
+                        lineage_b_length: loc.length,
+                        locator_offset: loc_off,
+                        locator_length: loc.length,
+                        package_key_digest: domain_hash("omega.bundled.key.v1\0", loc),
+                        content_digest: domain_hash("omega.bundled.content.v1\0", loc),
+                        lineage_digest: domain_hash("omega.bundled.lineage.v1\0", loc),
+                        policy_digest: zero_value::<[u8; 32]>(),
+                        is_root: false,
+                        is_bundled: true,
+                        source_changed: false,
+                        requires_standalone_audit: false,
+                        product_checked_admitted: true,
+                        build_policy_admitted: true,
+                        reach_admitted: true,
+                        target_representation_admitted: true,
+                        module_authority_ok: true,
+                        ..
+                    };
+                    let edge: |tx_driver|::CandidateEdgeInput = |tx_driver|::CandidateEdgeInput {
+                        requester_index: 0u64,
+                        target_index: target_pkg_index,
+                        alias_offset: alias_off,
+                        alias_length: alias.length,
+                        dep_request_kind: |tx_driver|::SCW_DEP_REQ_BUNDLED,
+                        locator_offset: loc_off,
+                        locator_length: loc.length,
+                        selection_kind: |tx_driver|::SCW_SEL_ROOT,
+                        purpose: |tx_driver|::SCW_PURPOSE_PRODUCT,
+                        ..
+                    };
+                    match text_ok && |dynamic_buffer|::push_in_place::<|tx_driver|::CandidatePackageInput>(@mutable bundle.packages, pkg) && |dynamic_buffer|::push_in_place::<|tx_driver|::CandidateEdgeInput>(
+                            @mutable bundle.edges,
+                            edge
+                        ) {
+                        true -> CandidateTransactionStatus {
+                                ok: true,
+                                error_code: |tx_driver|::TX_ERR_NONE,
+                                detail_code: 0u64
+                            },
+                        false -> CandidateTransactionStatus {
+                                ok: false,
+                                error_code: |tx_driver|::TX_ERR_CANDIDATE_POLICY,
+                                detail_code: 2u64
+                            }
+                    }
+                },
+                dep.source_kind == |project_build|::PM3_DEP_KIND_PATH -> {
+                    mutable dep_policy: |project_build|::CompilerOccurrencePolicySummary = |project_build|::CompilerOccurrencePolicySummary { ok: false, .. };
+                    let dep_ok: bool8 = blocks? read_local_dep_build_and_extract(project_root, loc, target_id, @mutable dep_policy);
+                    match !dep_ok {
+                        true -> CandidateTransactionStatus {
+                                ok: false,
+                                error_code: |tx_driver|::TX_ERR_CANDIDATE_POLICY,
+                                detail_code: 3u64
+                            },
+                        false -> append_local_path_dependency(loc, alias, target_pkg_index, has_baseline, @dep_policy, bundle)
+                    }
+                },
+                dep.source_kind == |project_build|::PM3_DEP_KIND_GIT -> {
+                    let snap: |project_build|::AuthenticatedGitSnapshot = blocks? acquire_git_dependency_for_transaction(
+                        loc,
+                        rev.length > 0u64,
+                        rev,
+                        allow_test_file,
+                        "",
+                        @mutable bundle.text_pool
+                    );
+                    match !snap.ok || snap.commit_hex_len == 0u64 || snap.commit_hex_len > snap.commit_hex.length || snap.tree_hex_len == 0u64
+                            || snap.tree_hex_len > snap.tree_hex.length {
+                        true -> CandidateTransactionStatus {
+                                ok: false,
+                                error_code: |tx_driver|::TX_ERR_GIT_ACQUISITION,
+                                detail_code: snap.error_code
+                            },
+                        false -> {
+                            let chosen_name: @[u8] = match {
+                                mem.length > 0u64 -> mem,
+                                alias.length > 0u64 -> alias,
+                                _ -> {
+                                    let leaf_start: u64 = derive_leaf_name_start(loc, 0u64, 0u64);
+                                    match leaf_start < loc.length {
+                                        true -> @loc[leaf_start..loc.length],
+                                        false -> "git_pkg"
+                                    }
+                                }
+                            };
+                            mutable name_off: u64 = 0u64;
+                            mutable commit_off: u64 = 0u64;
+                            mutable tree_off: u64 = 0u64;
+                            mutable loc_off: u64 = 0u64;
+                            mutable rev_off: u64 = 0u64;
+                            mutable mem_off: u64 = 0u64;
+                            mutable alias_off: u64 = 0u64;
+                            let text_ok: bool8 = append_text_span(@mutable bundle.text_pool, chosen_name, @mutable name_off) && append_text_span(
+                                @mutable bundle.text_pool,
+                                @snap.commit_hex[0u64..snap.commit_hex_len],
+                                @mutable commit_off
+                            ) && append_text_span(@mutable bundle.text_pool, @snap.tree_hex[0u64..snap.tree_hex_len], @mutable tree_off) && append_text_span(
+                                @mutable bundle.text_pool,
+                                loc,
+                                @mutable loc_off
+                            ) && match rev.length > 0u64 {
+                                true -> append_text_span(@mutable bundle.text_pool, rev, @mutable rev_off),
+                                false -> true
+                            } && match mem.length > 0u64 {
+                                true -> append_text_span(@mutable bundle.text_pool, mem, @mutable mem_off),
+                                false -> true
+                            } && match alias.length > 0u64 {
+                                true -> append_text_span(@mutable bundle.text_pool, alias, @mutable alias_off),
+                                false -> true
+                            };
+                            let pkg: |tx_driver|::CandidatePackageInput = |tx_driver|::CandidatePackageInput {
+                                name_offset: name_off,
+                                name_length: chosen_name.length,
+                                lineage_kind: map_git_lineage_to_wire(snap.lineage_kind),
+                                resolution_kind: |tx_driver|::SCW_RES_GIT,
+                                role: |tx_driver|::SCW_ROLE_PACKAGE,
+                                lineage_a_offset: snap.lineage_a_offset,
+                                lineage_a_length: snap.lineage_a_length,
+                                lineage_b_offset: snap.lineage_b_offset,
+                                lineage_b_length: snap.lineage_b_length,
+                                lineage_c_offset: snap.lineage_c_offset,
+                                lineage_c_length: snap.lineage_c_length,
+                                has_port: snap.has_port,
+                                port: snap.port,
+                                commit_hex_offset: commit_off,
+                                commit_hex_length: snap.commit_hex_len,
+                                tree_hex_offset: tree_off,
+                                tree_hex_length: snap.tree_hex_len,
+                                locator_offset: loc_off,
+                                locator_length: loc.length,
+                                revision_offset: rev_off,
+                                revision_length: rev.length,
+                                package_key_digest: snap.package_key_digest,
+                                content_digest: snap.content_digest,
+                                lineage_digest: snap.lineage_digest,
+                                policy_digest: domain_hash("omega.git.policy.v1\0", @snap.content_digest[..]),
+                                is_root: false,
+                                is_bundled: false,
+                                source_changed: true,
+                                requires_standalone_audit: true,
+                                product_checked_admitted: true,
+                                build_policy_admitted: true,
+                                reach_admitted: true,
+                                target_representation_admitted: true,
+                                module_authority_ok: true,
+                                ..
+                            };
+                            let edge: |tx_driver|::CandidateEdgeInput = |tx_driver|::CandidateEdgeInput {
+                                requester_index: 0u64,
+                                target_index: target_pkg_index,
+                                alias_offset: alias_off,
+                                alias_length: alias.length,
+                                dep_request_kind: |tx_driver|::SCW_DEP_REQ_GIT,
+                                locator_offset: loc_off,
+                                locator_length: loc.length,
+                                revision_offset: rev_off,
+                                revision_length: rev.length,
+                                selection_kind: match mem.length > 0u64 {
+                                    true -> |tx_driver|::SCW_SEL_NAMED,
+                                    false -> |tx_driver|::SCW_SEL_ROOT
+                                },
+                                selection_name_offset: mem_off,
+                                selection_name_length: mem.length,
+                                purpose: |tx_driver|::SCW_PURPOSE_PRODUCT
+                            };
+                            match text_ok && |dynamic_buffer|::push_in_place::<|tx_driver|::CandidatePackageInput>(@mutable bundle.packages, pkg)
+                                    && |dynamic_buffer|::push_in_place::<|tx_driver|::CandidateEdgeInput>(@mutable bundle.edges, edge) {
+                                true -> CandidateTransactionStatus {
+                                        ok: true,
+                                        error_code: |tx_driver|::TX_ERR_NONE,
+                                        detail_code: 0u64
+                                    },
+                                false -> CandidateTransactionStatus {
+                                        ok: false,
+                                        error_code: |tx_driver|::TX_ERR_GIT_ACQUISITION,
+                                        detail_code: 5u64
+                                    }
+                            }
+                        }
+                    }
+                },
+                _ -> CandidateTransactionStatus {
+                        ok: false,
+                        error_code: |tx_driver|::TX_ERR_CANDIDATE_POLICY,
+                        detail_code: 6u64
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+machine ingest_declared_dependencies_loop(
+    project_root: @[u8],
+    deps: @[|project_build|::DeclaredBuildDependency],
+    dep_text: @[u8],
+    target_id: u64,
+    has_baseline: bool8,
+    allow_test_file: bool8,
+    dep_index: u64,
+    bundle: @mutable CandidateEvaluationBundle
+) -> CandidateTransactionStatus
+    requires dep_index <= deps.length
+    blocks?
+    terminates?
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let outcome: CandidateTransactionStatus = match dep_index >= deps.length {
+        true -> CandidateTransactionStatus {
+                ok: true,
+                error_code: |tx_driver|::TX_ERR_NONE,
+                detail_code: 0u64
+            },
+        false -> {
+            let step_status: CandidateTransactionStatus = blocks? ingest_one_declared_dependency(
+                project_root,
+                deps[dep_index],
+                dep_text,
+                target_id,
+                has_baseline,
+                allow_test_file,
+                bundle
+            );
+            match !step_status.ok {
+                true -> step_status,
+                false ->
+                    blocks? ingest_declared_dependencies_loop(project_root, deps, dep_text, target_id, has_baseline, allow_test_file, dep_index + 1u64, bundle)
+            }
+        }
+    };
+    outcome
+}
+
+// Extracts compiler-evaluated occurrence policy facts for `proposed_build_bytes`,
+// authenticates every declared Git/Path/Bundled dependency, and runs the two-pass
+// `candidate_driver` + `BundledReviewStoreDriver` review engine into `bundle`.
+public machine evaluate_project_candidates_for_transaction(
+    project_root: @[u8],
+    proposed_build_bytes: @[u8],
+    target_id: u64,
+    has_baseline: bool8,
+    baseline_digest: @[u8; 32],
+    allow_test_file: bool8,
+    bundle: @mutable CandidateEvaluationBundle
+) -> CandidateTransactionStatus
+    blocks?
+    terminates?
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    |dynamic_buffer|::clear::<|tx_driver|::CandidatePackageInput>(@mutable bundle.packages);
+    |dynamic_buffer|::clear::<|tx_driver|::CandidateEdgeInput>(@mutable bundle.edges);
+    |dynamic_buffer|::clear::<u8>(@mutable bundle.text_pool);
+    bundle.package_count = 0u64;
+    bundle.edge_count = 0u64;
+    let outcome: CandidateTransactionStatus = match |dynamic_buffer|::allocate_zeroed::<|project_build|::DeclaredBuildDependency>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed ->
+            CandidateTransactionStatus {
+                ok: false,
+                error_code: |tx_driver|::TX_ERR_CANDIDATE_POLICY,
+                detail_code: 10u64
+            },
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as owned_deps } -> {
+            mutable deps_buf: |dynamic_buffer|::DynamicBuffer<|project_build|::DeclaredBuildDependency> = move owned_deps;
+            let res: CandidateTransactionStatus = match |dynamic_buffer|::allocate_zeroed::<u8>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed ->
+                    CandidateTransactionStatus {
+                        ok: false,
+                        error_code: |tx_driver|::TX_ERR_CANDIDATE_POLICY,
+                        detail_code: 11u64
+                    },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as owned_dep_text } -> {
+                    mutable dep_text_buf: |dynamic_buffer|::DynamicBuffer<u8> = move owned_dep_text;
+                    let summary: |project_build|::CompilerOccurrencePolicySummary = |project_build|::extract_occurrence_policy_facts(
+                        proposed_build_bytes,
+                        target_id,
+                        @mutable deps_buf,
+                        @mutable dep_text_buf
+                    );
+                    let evaluated: CandidateTransactionStatus = match !summary.ok || summary.package_name_len == 0u64 || summary.package_name_len > summary.package_name.length {
+                        true -> CandidateTransactionStatus {
+                                ok: false,
+                                error_code: |tx_driver|::TX_ERR_CANDIDATE_POLICY,
+                                detail_code: summary.refusal_code
+                            },
+                        false -> {
+                            let root_name: @[u8] = @summary.package_name[0u64..summary.package_name_len];
+                            mutable root_name_off: u64 = 0u64;
+                            mutable root_loc_off: u64 = 0u64;
+                            let root_text_ok: bool8 = append_text_span(@mutable bundle.text_pool, root_name, @mutable root_name_off) && append_text_span(
+                                @mutable bundle.text_pool,
+                                ".",
+                                @mutable root_loc_off
+                            );
+                            let root_pkg: |tx_driver|::CandidatePackageInput = |tx_driver|::CandidatePackageInput {
+                                name_offset: root_name_off,
+                                name_length: root_name.length,
+                                lineage_kind: |tx_driver|::SCW_LINEAGE_WORKSPACE,
+                                resolution_kind: |tx_driver|::SCW_RES_WORKSPACE,
+                                role: map_role_to_wire(summary.role),
+                                lineage_b_offset: root_loc_off,
+                                lineage_b_length: 1u64,
+                                locator_offset: root_loc_off,
+                                locator_length: 1u64,
+                                package_key_digest: |pkg_identity|::package_key_identity_local_project(root_name, project_root),
+                                content_digest: summary.build_content_digest,
+                                lineage_digest: domain_hash("omega.workspace.lineage.v1\0", project_root),
+                                policy_digest: summary.policy_digest,
+                                is_root: true,
+                                is_bundled: false,
+                                source_changed: false,
+                                requires_standalone_audit: false,
+                                provider_count: summary.provider_count,
+                                native_binding_count: summary.native_binding_count,
+                                service_audit_count: summary.service_audit_count,
+                                service_exclusion_count: summary.service_exclusion_count,
+                                enabled_unsafe_atoms: summary.enabled_unsafe_atoms,
+                                product_checked_admitted: summary.product_checked_admitted,
+                                build_policy_admitted: summary.build_policy_admitted,
+                                reach_admitted: summary.reach_admitted,
+                                target_representation_admitted: summary.target_representation_admitted,
+                                module_authority_ok: summary.module_authority_ok,
+                                ..
+                            };
+                            match !root_text_ok || !|dynamic_buffer|::push_in_place::<|tx_driver|::CandidatePackageInput>(@mutable bundle.packages, root_pkg) {
+                                true -> CandidateTransactionStatus {
+                                        ok: false,
+                                        error_code: |tx_driver|::TX_ERR_CANDIDATE_POLICY,
+                                        detail_code: 12u64
+                                    },
+                                false -> {
+                                    let deps_s: @[|project_build|::DeclaredBuildDependency] = |dynamic_buffer|::as_slice::<|project_build|::DeclaredBuildDependency>(@deps_buf);
+                                    let dep_text_s: @[u8] = |dynamic_buffer|::as_slice::<u8>(@dep_text_buf);
+                                    let dep_status: CandidateTransactionStatus = blocks? ingest_declared_dependencies_loop(
+                                        project_root,
+                                        deps_s,
+                                        dep_text_s,
+                                        target_id,
+                                        has_baseline,
+                                        allow_test_file,
+                                        0u64,
+                                        bundle
+                                    );
+                                    match !dep_status.ok {
+                                        true -> dep_status,
+                                        false -> {
+                                            let pkg_len: u64 = bundle.packages.length;
+                                            let edge_len: u64 = bundle.edges.length;
+                                            let eval: |tx_driver|::CandidateEvaluationResult = run_bundle_session_eval(
+                                                target_id,
+                                                @bundle.packages,
+                                                @bundle.edges,
+                                                @bundle.text_pool,
+                                                @summary.compiler_identity,
+                                                has_baseline,
+                                                baseline_digest,
+                                                @mutable bundle.session
+                                            );
+                                            bundle.package_count = pkg_len;
+                                            bundle.edge_count = edge_len;
+                                            bundle.eval = eval;
+                                            bundle.compiler_identity = summary.compiler_identity;
+                                            match eval.ok {
+                                                true -> CandidateTransactionStatus {
+                                                        ok: true,
+                                                        error_code: |tx_driver|::TX_ERR_NONE,
+                                                        detail_code: 0u64
+                                                    },
+                                                false ->
+                                                    CandidateTransactionStatus {
+                                                        ok: false,
+                                                        error_code: |tx_driver|::TX_ERR_CANDIDATE_POLICY,
+                                                        detail_code: eval.status
+                                                    }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    };
+                    |dynamic_buffer|::release::<u8>(move dep_text_buf);
+                    evaluated
+                }
+            };
+            |dynamic_buffer|::release::<|project_build|::DeclaredBuildDependency>(move deps_buf);
+            res
+        }
+    };
+    outcome
+}

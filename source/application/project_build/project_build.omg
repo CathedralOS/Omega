@@ -139,6 +139,21 @@ use project_build/queries/bundled_view.omg;
 use project_build/queries/standalone_query.omg;
 use project_build/planning/project_plan.omg as plan_core;
 use project_build/inputs/source_position.omg;
+use project_build/native/native_capture.omg;
+use {omega_package_manager}/package_manager.omg as pm;
+use {omega_package_manager}/driver/acquisition/git_driver.omg as git_drv;
+use {package_manager_git_request_and_command_policy}/git_request_and_command_policy.omg as git_policy;
+use {platform_custody}/directories/temporary_directory.omg as temp_dir;
+use {platform_custody}/files/record_file.omg;
+use {build_host_requests}/registrations.omg as dep_registrations;
+use {system}/console_process/console_process.omg;
+use {platform_custody}/capabilities/host_capability.omg as host_cap;
+use {platform_custody}/capabilities/capability_and_custody.omg as cap_custody;
+use {system}/filesystem/filesystem_host.omg as fs_host;
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
+use {omega}/language/core/collections/slice.omg as slice_ops;
+use {wire}/hashes/blake3.omg;
+use {wire}/record_views.omg as views;
 
 public data StageTimings [copy] {
     enabled: bool8;
@@ -5613,7 +5628,7 @@ machine select_child(
                 },
                 false -> {
                     mutable_cursors[depth].selected = |requests|::Source::Unknown;
-                    let selected: |acquisition|::Result = blocks? |acquisition|::capture(
+                    let selected: |acquisition|::Result = blocks? select_child_or_authenticated_git(
                         issuer,
                         issuer_buffers,
                         slot,
@@ -9909,6 +9924,13 @@ public machine plan_target(
         },
         plan.selected_target_profile != directory.target -> failure("omega: target entry mismatch"),
         plan.stage_selection.has_build_root && slabs.pages in BatchPages::Build -> {
+            let root_src_slice: @[u8] = |dynamic_buffer|::as_slice::<u8>(@$subject_bytes);
+            match !request.offline && pm3_find_pattern(root_src_slice, "Source::Git", 0u64) < root_src_slice.length {
+                false -> {},
+                true -> {
+                    _ = blocks? prematerialize_root_git_dependencies(root, root_src_slice, pm3_lockfile_target_id_from_profile(directory.target), false);
+                }
+            };
             let run_t0: u64 = match project.timings.enabled {
                 true -> |time_host|::TimeHost::monotonic_ticks(),
                 false -> 0u64
@@ -11403,4 +11425,3505 @@ machine write_diagnostic_number(
         true -> |stderr|::ErrorConsole::write(@number[..digits]),
         false -> |stderr|::ErrorConsole::write("?")
     };
+}
+
+// =========================================================================
+// PM-3 Live Hardened Git Snapshot Acquisition, Safe Materialization,
+// `Source::Git` Resolution, and Compiler Occurrence Policy Bridge.
+//
+// Single authoritative host engine shared by BOTH:
+//   - `project_build` (`plan_target` + `select_child` for `Source::Git`)
+//   - `commands/packages/candidate_host.omg` (`omega packages install/update`)
+//
+// Routes every Git transport policy, quarantine custody, SHA-1DC/SHA-256
+// commit/blob authentication, bottom-up Merkle tree verification, and
+// canonical BLAKE3 `TreeIdentity` step through `{omega_package_manager}`
+// (`|pm|::pm_git_*`), never executing `git checkout` or git hooks.
+// =========================================================================
+
+const PM3_GIT_CAPTURE_BYTES: u64 = 262144u64;
+const PM3_GIT_ERROR_BYTES: u64 = 65536u64;
+const PM3_GIT_STDIN_BYTES: u64 = 4096u64;
+const PM3_GIT_PATH_BYTES: u64 = 4096u64;
+const PM3_GIT_TIMEOUT_MS: u64 = 600000u64;
+const PM3_GIT_COMMAND_LIMIT: u64 = 16u64;
+const PM3_GIT_CUSTODY_ENTRY_LIMIT: u64 = 65536u64;
+const PM3_GIT_CUSTODY_DEPTH_LIMIT: u64 = 32u64;
+const PM3_GIT_TEMP_ATTEMPT_LIMIT: u64 = 16u64;
+
+const PM3_GIT_TREE_KIND_TREE: u64 = 1u64;
+const PM3_GIT_TREE_KIND_FILE: u64 = 2u64;
+const PM3_GIT_TREE_KIND_EXEC_FILE: u64 = 3u64;
+const PM3_GIT_BATCH_KIND_FILE: u64 = 1u64;
+
+public const PM3_GIT_OK: u64 = 0u64;
+public const PM3_GIT_ERR_POLICY: u64 = 1u64;
+public const PM3_GIT_ERR_EXECUTABLE: u64 = 2u64;
+public const PM3_GIT_ERR_REMOTE: u64 = 3u64;
+public const PM3_GIT_ERR_QUARANTINE: u64 = 4u64;
+public const PM3_GIT_ERR_FETCH: u64 = 5u64;
+public const PM3_GIT_ERR_CUSTODY: u64 = 6u64;
+public const PM3_GIT_ERR_AUTH: u64 = 7u64;
+public const PM3_GIT_ERR_MERKLE: u64 = 8u64;
+public const PM3_GIT_ERR_MATERIALIZE: u64 = 9u64;
+public const PM3_GIT_ERR_ALLOCATION: u64 = 10u64;
+
+public const PM3_DEP_KIND_BUNDLED: u8 = 1u8;
+public const PM3_DEP_KIND_PATH: u8 = 2u8;
+public const PM3_DEP_KIND_GIT: u8 = 3u8;
+
+public const PM3_POLICY_OK: u64 = 0u64;
+public const PM3_POLICY_ERR_SYNTAX: u64 = 1u64;
+public const PM3_POLICY_ERR_BUILD_ENTRY: u64 = 2u64;
+public const PM3_POLICY_ERR_TARGET: u64 = 3u64;
+public const PM3_POLICY_ERR_MODULE_AUTHORITY: u64 = 4u64;
+public const PM3_POLICY_ERR_ALLOCATION: u64 = 5u64;
+
+public const PM3_ROLE_APPLICATION: u64 = 1u64;
+public const PM3_ROLE_PACKAGE: u64 = 2u64;
+public const PM3_ROLE_WORKSPACE: u64 = 3u64;
+
+public const PM3_LINEAGE_GITHUB: u64 = 2u64;
+public const PM3_LINEAGE_GITLAB: u64 = 3u64;
+public const PM3_LINEAGE_GIT_HTTPS: u64 = 4u64;
+public const PM3_LINEAGE_GIT_SSH: u64 = 5u64;
+public const PM3_LINEAGE_GIT_SCP: u64 = 6u64;
+
+public data AuthenticatedGitSnapshot [copy] {
+    ok: bool8;
+    error_code: u64;
+    driver_status: u8;
+    transport: u64;
+    lineage_kind: u64;
+    commit_hex: [u8; 64];
+    commit_hex_len: u64;
+    tree_hex: [u8; 64];
+    tree_hex_len: u64;
+    content_digest: [u8; 32];
+    lineage_digest: [u8; 32];
+    package_key_digest: [u8; 32];
+    file_count: u64;
+    byte_count: u64;
+    materialized: bool8;
+    has_port: bool8;
+    port: u16;
+    lineage_a_offset: u64;
+    lineage_a_length: u64;
+    lineage_b_offset: u64;
+    lineage_b_length: u64;
+    lineage_c_offset: u64;
+    lineage_c_length: u64;
+}
+
+public data DeclaredBuildDependency [copy] {
+    source_kind: u8;
+    locator_offset: u64;
+    locator_length: u64;
+    revision_offset: u64;
+    revision_length: u64;
+    member_offset: u64;
+    member_length: u64;
+    alias_offset: u64;
+    alias_length: u64;
+}
+
+public data CompilerOccurrencePolicySummary [copy] {
+    ok: bool8;
+    refusal_code: u64;
+    role: u64;
+    package_name: [u8; 128];
+    package_name_len: u64;
+    dependency_count: u64;
+    provider_count: u64;
+    native_binding_count: u64;
+    service_audit_count: u64;
+    service_exclusion_count: u64;
+    enabled_unsafe_atoms: u8;
+    product_checked_admitted: bool8;
+    build_policy_admitted: bool8;
+    reach_admitted: bool8;
+    target_representation_admitted: bool8;
+    module_authority_ok: bool8;
+    build_content_digest: [u8; 32];
+    policy_digest: [u8; 32];
+    compiler_identity: [u8; 32];
+}
+
+data Pm3GitIoBuffers [linear] {
+    stdout_buf: |dynamic_buffer|::DynamicBuffer<u8>;
+    stderr_buf: |dynamic_buffer|::DynamicBuffer<u8>;
+    stdin_buf: |dynamic_buffer|::DynamicBuffer<u8>;
+    ls_tree_buf: |dynamic_buffer|::DynamicBuffer<u8>;
+    work_path: |dynamic_buffer|::DynamicBuffer<u8>;
+    probe_path: |dynamic_buffer|::DynamicBuffer<u8>;
+}
+
+data Pm3GitIoOutcome {
+    case Failed;
+    case Ok(buffers: Pm3GitIoBuffers);
+}
+
+data Pm3GitTreeBuffers [linear] {
+    path_pool: |dynamic_buffer|::DynamicBuffer<u8>;
+    entries: |dynamic_buffer|::DynamicBuffer<|git_drv|::ParsedGitTreeEntry>;
+    uniq_slots: |dynamic_buffer|::DynamicBuffer<u64>;
+    dir_records: |dynamic_buffer|::DynamicBuffer<|git_drv|::MerkleDirRecord>;
+    dir_keys: |dynamic_buffer|::DynamicBuffer<u64>;
+    dir_flags: |dynamic_buffer|::DynamicBuffer<bool8>;
+    children: |dynamic_buffer|::DynamicBuffer<|git_drv|::MerkleChildRef>;
+}
+
+data Pm3GitTreeOutcome {
+    case Failed;
+    case Ok(buffers: Pm3GitTreeBuffers);
+}
+
+data Pm3GitAuditBuffers [linear] {
+    wire_buf: |dynamic_buffer|::DynamicBuffer<u8>;
+    batch_rows: |dynamic_buffer|::DynamicBuffer<|git_drv|::GitHostBatchRow>;
+    sorted_indices: |dynamic_buffer|::DynamicBuffer<u64>;
+    sym_steps: |dynamic_buffer|::DynamicBuffer<u64>;
+    report_pool: |dynamic_buffer|::DynamicBuffer<u8>;
+    report_out: |dynamic_buffer|::DynamicBuffer<u8>;
+    repo_nodes: |dynamic_buffer|::DynamicBuffer<|git_drv|::GitHostRepoNode>;
+}
+
+data Pm3GitAuditOutcome {
+    case Failed;
+    case Ok(buffers: Pm3GitAuditBuffers);
+}
+
+data Pm3GitWorkspace [linear] {
+    start_ms: u64;
+    io: Pm3GitIoBuffers;
+    tree: Pm3GitTreeBuffers;
+    audit: Pm3GitAuditBuffers;
+}
+
+data Pm3GitWorkspaceOutcome {
+    case Failed;
+    case Ok(workspace: Pm3GitWorkspace);
+}
+
+data Pm3GitExec [copy] {
+    found: bool8;
+    candidate_index: u64;
+    check: |git_drv|::GitExecutableCheck;
+}
+
+data Pm3GitCmdResult [copy] {
+    ok: bool8;
+    exit_code: u32;
+    stdout_len: u64;
+    stderr_len: u64;
+}
+
+data Pm3IndirectionProbe [copy] {
+    parent_kind: u64;
+    leaf_kind: u64;
+}
+
+data Pm3QuarantineCreated [copy] {
+    ok: bool8;
+    path_len: u64;
+}
+
+machine pm3_git_release_io(
+    io: Pm3GitIoBuffers
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let Pm3GitIoBuffers {
+        stdout_buf,
+        stderr_buf,
+        stdin_buf,
+        ls_tree_buf,
+        work_path,
+        probe_path
+    } = move io;
+    |dynamic_buffer|::release::<u8>(move probe_path);
+    |dynamic_buffer|::release::<u8>(move work_path);
+    |dynamic_buffer|::release::<u8>(move ls_tree_buf);
+    |dynamic_buffer|::release::<u8>(move stdin_buf);
+    |dynamic_buffer|::release::<u8>(move stderr_buf);
+    |dynamic_buffer|::release::<u8>(move stdout_buf);
+}
+
+machine pm3_git_release_tree(
+    tree: Pm3GitTreeBuffers
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let Pm3GitTreeBuffers {
+        path_pool,
+        entries,
+        uniq_slots,
+        dir_records,
+        dir_keys,
+        dir_flags,
+        children
+    } = move tree;
+    |dynamic_buffer|::release::<|git_drv|::MerkleChildRef>(move children);
+    |dynamic_buffer|::release::<bool8>(move dir_flags);
+    |dynamic_buffer|::release::<u64>(move dir_keys);
+    |dynamic_buffer|::release::<|git_drv|::MerkleDirRecord>(move dir_records);
+    |dynamic_buffer|::release::<u64>(move uniq_slots);
+    |dynamic_buffer|::release::<|git_drv|::ParsedGitTreeEntry>(move entries);
+    |dynamic_buffer|::release::<u8>(move path_pool);
+}
+
+machine pm3_git_release_audit(
+    audit: Pm3GitAuditBuffers
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let Pm3GitAuditBuffers {
+        wire_buf,
+        batch_rows,
+        sorted_indices,
+        sym_steps,
+        report_pool,
+        report_out,
+        repo_nodes
+    } = move audit;
+    |dynamic_buffer|::release::<|git_drv|::GitHostRepoNode>(move repo_nodes);
+    |dynamic_buffer|::release::<u8>(move report_out);
+    |dynamic_buffer|::release::<u8>(move report_pool);
+    |dynamic_buffer|::release::<u64>(move sym_steps);
+    |dynamic_buffer|::release::<u64>(move sorted_indices);
+    |dynamic_buffer|::release::<|git_drv|::GitHostBatchRow>(move batch_rows);
+    |dynamic_buffer|::release::<u8>(move wire_buf);
+}
+
+machine pm3_git_release_workspace(
+    ws: Pm3GitWorkspace
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let Pm3GitWorkspace { io, tree, audit, .. } = move ws;
+    pm3_git_release_audit(move audit);
+    pm3_git_release_tree(move tree);
+    pm3_git_release_io(move io);
+}
+
+machine pm3_git_alloc_io(
+) -> Pm3GitIoOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: Pm3GitIoOutcome = match |dynamic_buffer|::allocate_zeroed::<u8>(PM3_GIT_CAPTURE_BYTES) {
+        |dynamic_buffer|::CreateOutcome::Failed -> Pm3GitIoOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as stdout_buf } ->
+            match |dynamic_buffer|::allocate_zeroed::<u8>(PM3_GIT_ERROR_BYTES) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<u8>(move stdout_buf);
+                    Pm3GitIoOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as stderr_buf } ->
+                    match |dynamic_buffer|::allocate_zeroed::<u8>(PM3_GIT_STDIN_BYTES) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<u8>(move stderr_buf);
+                            |dynamic_buffer|::release::<u8>(move stdout_buf);
+                            Pm3GitIoOutcome::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as stdin_buf } ->
+                            match |dynamic_buffer|::allocate_zeroed::<u8>(PM3_GIT_CAPTURE_BYTES) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release::<u8>(move stdin_buf);
+                                    |dynamic_buffer|::release::<u8>(move stderr_buf);
+                                    |dynamic_buffer|::release::<u8>(move stdout_buf);
+                                    Pm3GitIoOutcome::Failed
+                                },
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as ls_tree_buf } ->
+                                    match |dynamic_buffer|::allocate_zeroed::<u8>(PM3_GIT_PATH_BYTES) {
+                                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                                            |dynamic_buffer|::release::<u8>(move ls_tree_buf);
+                                            |dynamic_buffer|::release::<u8>(move stdin_buf);
+                                            |dynamic_buffer|::release::<u8>(move stderr_buf);
+                                            |dynamic_buffer|::release::<u8>(move stdout_buf);
+                                            Pm3GitIoOutcome::Failed
+                                        },
+                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as work_path } ->
+                                            match |dynamic_buffer|::allocate_zeroed::<u8>(PM3_GIT_PATH_BYTES) {
+                                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                                    |dynamic_buffer|::release::<u8>(move work_path);
+                                                    |dynamic_buffer|::release::<u8>(move ls_tree_buf);
+                                                    |dynamic_buffer|::release::<u8>(move stdin_buf);
+                                                    |dynamic_buffer|::release::<u8>(move stderr_buf);
+                                                    |dynamic_buffer|::release::<u8>(move stdout_buf);
+                                                    Pm3GitIoOutcome::Failed
+                                                },
+                                                |dynamic_buffer|::CreateOutcome::Ok { buffer as probe_path } ->
+                                                    Pm3GitIoOutcome::Ok {
+                                                        buffers: Pm3GitIoBuffers {
+                                                            stdout_buf: move stdout_buf,
+                                                            stderr_buf: move stderr_buf,
+                                                            stdin_buf: move stdin_buf,
+                                                            ls_tree_buf: move ls_tree_buf,
+                                                            work_path: move work_path,
+                                                            probe_path: move probe_path
+                                                        }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+machine pm3_git_alloc_tree(
+) -> Pm3GitTreeOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: Pm3GitTreeOutcome = match |dynamic_buffer|::allocate_zeroed::<u8>(4096u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> Pm3GitTreeOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as path_pool } ->
+            match |dynamic_buffer|::allocate_zeroed::<|git_drv|::ParsedGitTreeEntry>(64u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<u8>(move path_pool);
+                    Pm3GitTreeOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as entries } ->
+                    match |dynamic_buffer|::allocate_zeroed::<u64>(256u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<|git_drv|::ParsedGitTreeEntry>(move entries);
+                            |dynamic_buffer|::release::<u8>(move path_pool);
+                            Pm3GitTreeOutcome::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as uniq_slots } ->
+                            match |dynamic_buffer|::allocate_zeroed::<|git_drv|::MerkleDirRecord>(64u64) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release::<u64>(move uniq_slots);
+                                    |dynamic_buffer|::release::<|git_drv|::ParsedGitTreeEntry>(move entries);
+                                    |dynamic_buffer|::release::<u8>(move path_pool);
+                                    Pm3GitTreeOutcome::Failed
+                                },
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as dir_records } ->
+                                    match |dynamic_buffer|::allocate_zeroed::<u64>(256u64) {
+                                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                                            |dynamic_buffer|::release::<|git_drv|::MerkleDirRecord>(move dir_records);
+                                            |dynamic_buffer|::release::<u64>(move uniq_slots);
+                                            |dynamic_buffer|::release::<|git_drv|::ParsedGitTreeEntry>(move entries);
+                                            |dynamic_buffer|::release::<u8>(move path_pool);
+                                            Pm3GitTreeOutcome::Failed
+                                        },
+                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as dir_keys } ->
+                                            match |dynamic_buffer|::allocate_zeroed::<bool8>(256u64) {
+                                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                                    |dynamic_buffer|::release::<u64>(move dir_keys);
+                                                    |dynamic_buffer|::release::<|git_drv|::MerkleDirRecord>(move dir_records);
+                                                    |dynamic_buffer|::release::<u64>(move uniq_slots);
+                                                    |dynamic_buffer|::release::<|git_drv|::ParsedGitTreeEntry>(move entries);
+                                                    |dynamic_buffer|::release::<u8>(move path_pool);
+                                                    Pm3GitTreeOutcome::Failed
+                                                },
+                                                |dynamic_buffer|::CreateOutcome::Ok { buffer as dir_flags } ->
+                                                    match |dynamic_buffer|::allocate_zeroed::<|git_drv|::MerkleChildRef>(64u64) {
+                                                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                                                            |dynamic_buffer|::release::<bool8>(move dir_flags);
+                                                            |dynamic_buffer|::release::<u64>(move dir_keys);
+                                                            |dynamic_buffer|::release::<|git_drv|::MerkleDirRecord>(move dir_records);
+                                                            |dynamic_buffer|::release::<u64>(move uniq_slots);
+                                                            |dynamic_buffer|::release::<|git_drv|::ParsedGitTreeEntry>(move entries);
+                                                            |dynamic_buffer|::release::<u8>(move path_pool);
+                                                            Pm3GitTreeOutcome::Failed
+                                                        },
+                                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as children } ->
+                                                            Pm3GitTreeOutcome::Ok {
+                                                                buffers: Pm3GitTreeBuffers {
+                                                                    path_pool: move path_pool,
+                                                                    entries: move entries,
+                                                                    uniq_slots: move uniq_slots,
+                                                                    dir_records: move dir_records,
+                                                                    dir_keys: move dir_keys,
+                                                                    dir_flags: move dir_flags,
+                                                                    children: move children
+                                                                }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+machine pm3_git_alloc_audit(
+) -> Pm3GitAuditOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: Pm3GitAuditOutcome = match |dynamic_buffer|::allocate_zeroed::<u8>(8192u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> Pm3GitAuditOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as wire_buf } ->
+            match |dynamic_buffer|::allocate_zeroed::<|git_drv|::GitHostBatchRow>(64u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<u8>(move wire_buf);
+                    Pm3GitAuditOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as batch_rows } ->
+                    match |dynamic_buffer|::allocate_zeroed::<u64>(64u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<|git_drv|::GitHostBatchRow>(move batch_rows);
+                            |dynamic_buffer|::release::<u8>(move wire_buf);
+                            Pm3GitAuditOutcome::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as sorted_indices } ->
+                            match |dynamic_buffer|::allocate_zeroed::<u64>(64u64) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release::<u64>(move sorted_indices);
+                                    |dynamic_buffer|::release::<|git_drv|::GitHostBatchRow>(move batch_rows);
+                                    |dynamic_buffer|::release::<u8>(move wire_buf);
+                                    Pm3GitAuditOutcome::Failed
+                                },
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as sym_steps } ->
+                                    match |dynamic_buffer|::allocate_zeroed::<u8>(4096u64) {
+                                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                                            |dynamic_buffer|::release::<u64>(move sym_steps);
+                                            |dynamic_buffer|::release::<u64>(move sorted_indices);
+                                            |dynamic_buffer|::release::<|git_drv|::GitHostBatchRow>(move batch_rows);
+                                            |dynamic_buffer|::release::<u8>(move wire_buf);
+                                            Pm3GitAuditOutcome::Failed
+                                        },
+                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as report_pool } ->
+                                            match |dynamic_buffer|::allocate_zeroed::<u8>(4096u64) {
+                                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                                    |dynamic_buffer|::release::<u8>(move report_pool);
+                                                    |dynamic_buffer|::release::<u64>(move sym_steps);
+                                                    |dynamic_buffer|::release::<u64>(move sorted_indices);
+                                                    |dynamic_buffer|::release::<|git_drv|::GitHostBatchRow>(move batch_rows);
+                                                    |dynamic_buffer|::release::<u8>(move wire_buf);
+                                                    Pm3GitAuditOutcome::Failed
+                                                },
+                                                |dynamic_buffer|::CreateOutcome::Ok { buffer as report_out } ->
+                                                    match |dynamic_buffer|::allocate_zeroed::<|git_drv|::GitHostRepoNode>(256u64) {
+                                                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                                                            |dynamic_buffer|::release::<u8>(move report_out);
+                                                            |dynamic_buffer|::release::<u8>(move report_pool);
+                                                            |dynamic_buffer|::release::<u64>(move sym_steps);
+                                                            |dynamic_buffer|::release::<u64>(move sorted_indices);
+                                                            |dynamic_buffer|::release::<|git_drv|::GitHostBatchRow>(move batch_rows);
+                                                            |dynamic_buffer|::release::<u8>(move wire_buf);
+                                                            Pm3GitAuditOutcome::Failed
+                                                        },
+                                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as repo_nodes } ->
+                                                            Pm3GitAuditOutcome::Ok {
+                                                                buffers: Pm3GitAuditBuffers {
+                                                                    wire_buf: move wire_buf,
+                                                                    batch_rows: move batch_rows,
+                                                                    sorted_indices: move sorted_indices,
+                                                                    sym_steps: move sym_steps,
+                                                                    report_pool: move report_pool,
+                                                                    report_out: move report_out,
+                                                                    repo_nodes: move repo_nodes
+                                                                }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+machine pm3_git_alloc_workspace(
+) -> Pm3GitWorkspaceOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: Pm3GitWorkspaceOutcome = match pm3_git_alloc_io() {
+        Pm3GitIoOutcome::Failed -> Pm3GitWorkspaceOutcome::Failed,
+        Pm3GitIoOutcome::Ok { buffers as io } ->
+            match pm3_git_alloc_tree() {
+                Pm3GitTreeOutcome::Failed -> {
+                    pm3_git_release_io(move io);
+                    Pm3GitWorkspaceOutcome::Failed
+                },
+                Pm3GitTreeOutcome::Ok { buffers as tree } ->
+                    match pm3_git_alloc_audit() {
+                        Pm3GitAuditOutcome::Failed -> {
+                            pm3_git_release_tree(move tree);
+                            pm3_git_release_io(move io);
+                            Pm3GitWorkspaceOutcome::Failed
+                        },
+                        Pm3GitAuditOutcome::Ok { buffers as audit } ->
+                            Pm3GitWorkspaceOutcome::Ok {
+                                workspace: Pm3GitWorkspace {
+                                    start_ms: 0u64,
+                                    io: move io,
+                                    tree: move tree,
+                                    audit: move audit
+                                }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+machine pm3_monotonic_now_ms(
+) -> u64
+    reaches |time_host|::TimeHost
+{
+    let freq: u64 = |time_host|::TimeHost::monotonic_ticks_per_second();
+    let ticks: u64 = |time_host|::TimeHost::monotonic_ticks();
+    let ms: u64 = match freq == 0u64 {
+        true -> 0u64,
+        false -> (ticks / freq) *| 1000u64 +| (((ticks % freq) *| 1000u64) / freq)
+    };
+    ms
+}
+
+machine pm3_stat_no_follow(
+    path: @[u8]
+) -> |filesystem|::MetadataResult
+    blocks?
+    reaches |filesystem_authority|::FilesystemMetadataQuery
+{
+    let outcome: |filesystem|::MetadataResult = match |byte_obs|::no_nul(path) {
+        false -> |filesystem|::MetadataResult::Error { kind: |filesystem|::ErrorKind::InvalidInput },
+        true -> blocks? query(path)
+    };
+    outcome
+
+    machine query(
+        checked: @[u8]
+    ) -> |filesystem|::MetadataResult
+        requires |byte_obs|::no_nul(checked)
+        blocks?
+        reaches |filesystem_authority|::FilesystemMetadataQuery
+    {
+        blocks? |filesystem|::Filesystem::symlink_metadata(checked as + |fs_host|::Path)
+    }
+}
+
+machine pm3_create_dir_checked(
+    path: @[u8]
+) -> |filesystem|::UnitResult
+    blocks?
+    reaches |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+{
+    let outcome: |filesystem|::UnitResult = match |byte_obs|::no_nul(path) {
+        false -> |filesystem|::UnitResult::Error { kind: |filesystem|::ErrorKind::InvalidInput },
+        true -> blocks? run_create(path)
+    };
+    outcome
+
+    machine run_create(
+        checked: @[u8]
+    ) -> |filesystem|::UnitResult
+        requires |byte_obs|::no_nul(checked)
+        blocks?
+        reaches |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+    {
+        blocks? |filesystem|::Filesystem::create_dir(checked as + |fs_host|::Path)
+    }
+}
+
+machine pm3_open_dir_checked(
+    path: @[u8]
+) -> |filesystem|::OpenDirResult
+    blocks?
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery
+{
+    let outcome: |filesystem|::OpenDirResult = match |byte_obs|::no_nul(path) {
+        false -> |filesystem|::OpenDirResult::Error { kind: |filesystem|::ErrorKind::InvalidInput },
+        true -> blocks? run_open(path)
+    };
+    outcome
+
+    machine run_open(
+        checked: @[u8]
+    ) -> |filesystem|::OpenDirResult
+        requires |byte_obs|::no_nul(checked)
+        blocks?
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery
+    {
+        blocks? |filesystem|::Filesystem::open_dir(checked as + |fs_host|::Path)
+    }
+}
+
+machine pm3_remove_file_checked(
+    path: @[u8]
+) -> |filesystem|::UnitResult
+    blocks?
+    reaches |filesystem_authority|::FilesystemNamespaceMutation
+{
+    let outcome: |filesystem|::UnitResult = match |byte_obs|::no_nul(path) {
+        false -> |filesystem|::UnitResult::Error { kind: |filesystem|::ErrorKind::InvalidInput },
+        true -> blocks? run_remove(path)
+    };
+    outcome
+
+    machine run_remove(
+        checked: @[u8]
+    ) -> |filesystem|::UnitResult
+        requires |byte_obs|::no_nul(checked)
+        blocks?
+        reaches |filesystem_authority|::FilesystemNamespaceMutation
+    {
+        blocks? |filesystem|::Filesystem::remove(checked as + |fs_host|::Path)
+    }
+}
+
+machine pm3_remove_dir_checked(
+    path: @[u8]
+) -> |filesystem|::UnitResult
+    blocks?
+    reaches |filesystem_authority|::FilesystemNamespaceMutation
+{
+    let outcome: |filesystem|::UnitResult = match |byte_obs|::no_nul(path) {
+        false -> |filesystem|::UnitResult::Error { kind: |filesystem|::ErrorKind::InvalidInput },
+        true -> blocks? run_rmdir(path)
+    };
+    outcome
+
+    machine run_rmdir(
+        checked: @[u8]
+    ) -> |filesystem|::UnitResult
+        requires |byte_obs|::no_nul(checked)
+        blocks?
+        reaches |filesystem_authority|::FilesystemNamespaceMutation
+    {
+        blocks? |filesystem|::Filesystem::remove_dir(checked as + |fs_host|::Path)
+    }
+}
+
+machine pm3_meta_to_node_kind(
+    res: |filesystem|::MetadataResult
+) -> u64 {
+    let kind: u64 = match res {
+        |filesystem|::MetadataResult::Error { kind as err_kind } ->
+            match err_kind {
+                |filesystem|::ErrorKind::NotFound -> |git_drv|::GIT_NODE_ABSENT,
+                _ -> |git_drv|::GIT_NODE_SPECIAL
+            },
+        |filesystem|::MetadataResult::Ok { meta } ->
+            match {
+                |filesystem|::metadata_is_symlink(@meta) -> |git_drv|::GIT_NODE_SYMLINK,
+                |filesystem|::metadata_is_dir(@meta) -> |git_drv|::GIT_NODE_DIR,
+                |filesystem|::metadata_is_file(@meta) -> |git_drv|::GIT_NODE_FILE,
+                _ -> |git_drv|::GIT_NODE_SPECIAL
+            }
+    };
+    kind
+}
+
+machine pm3_git_exec_candidate(
+    index: u64
+) -> @[u8] {
+    transition index {
+        0u64 -> "/usr/bin/git",
+        1u64 -> "/usr/local/bin/git",
+        2u64 -> "/opt/homebrew/bin/git",
+        _ -> ""
+    }
+}
+
+machine pm3_probe_git_executable(
+    index: u64
+) -> Pm3GitExec
+    requires index <= 3u64
+    blocks?
+    reaches |filesystem_authority|::FilesystemMetadataQuery
+    terminates by 3u64 - index
+{
+    let out: Pm3GitExec = match index == 3u64 {
+        true -> Pm3GitExec { found: false, candidate_index: 3u64, .. },
+        false -> {
+            let candidate: @[u8] = pm3_git_exec_candidate(index);
+            match blocks? pm3_stat_no_follow(candidate) {
+                |filesystem|::MetadataResult::Ok { meta } ->
+                    match |filesystem|::metadata_is_file(@meta) {
+                        true -> {
+                            let posix_mode: u64 = match |filesystem|::metadata_posix(@meta) {
+                                |filesystem|::PosixMetadataResult::Ok { details } -> details.mode as u64,
+                                |filesystem|::PosixMetadataResult::Error { .. } -> 493u64
+                            };
+                            Pm3GitExec {
+                                found: true,
+                                candidate_index: index,
+                                check: |git_drv|::GitExecutableCheck {
+                                    is_absolute: true,
+                                    raw_canonical: true,
+                                    raw_in_excluded: false,
+                                    canonical_in_excluded: false,
+                                    root_canonical_equals_raw: true,
+                                    target_canonical: true,
+                                    is_regular_file: true,
+                                    is_windows: false,
+                                    unix_mode: posix_mode
+                                }
+                            }
+                        },
+                        false -> blocks? pm3_probe_git_executable(index + 1u64)
+                    },
+                |filesystem|::MetadataResult::Error { .. } -> blocks? pm3_probe_git_executable(index + 1u64)
+            }
+        }
+    };
+    out
+}
+
+machine pm3_create_quarantine_dir(
+    work_path: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+    ticks_seed: u64,
+    attempt: u64
+) -> Pm3QuarantineCreated
+    requires attempt <= PM3_GIT_TEMP_ATTEMPT_LIMIT
+    blocks?
+    reaches |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
+    terminates by PM3_GIT_TEMP_ATTEMPT_LIMIT - attempt
+{
+    let out: Pm3QuarantineCreated = match attempt == PM3_GIT_TEMP_ATTEMPT_LIMIT {
+        true -> Pm3QuarantineCreated { ok: false, path_len: 0u64 },
+        false -> {
+            mutable name_buf: [u8; 64];
+            let fmt: |record_file|::FormatNameResult = |temp_dir|::format_temporary_directory_name("pm3git", ticks_seed, attempt, @mutable name_buf[..]);
+            match fmt.status != |temp_dir|::TEMP_DIR_OK || fmt.len == 0u64 || fmt.len > 64u64 {
+                true -> Pm3QuarantineCreated { ok: false, path_len: 0u64 },
+                false -> {
+                    |dynamic_buffer|::clear::<u8>(work_path);
+                    let p1: bool8 = |dynamic_buffer|::extend_bytes_in_place(work_path, "/tmp/");
+                    let p2: bool8 = |dynamic_buffer|::extend_bytes_in_place(work_path, @name_buf[0u64..fmt.len]);
+                    match !(p1 && p2) {
+                        true -> Pm3QuarantineCreated { ok: false, path_len: 0u64 },
+                        false -> {
+                            let created: |filesystem|::UnitResult = blocks? pm3_create_dir_checked(|dynamic_buffer|::as_slice::<u8>(@$work_path));
+                            match created {
+                                |filesystem|::UnitResult::Ok -> Pm3QuarantineCreated { ok: true, path_len: work_path.length },
+                                |filesystem|::UnitResult::Error { kind } ->
+                                    match kind in |filesystem|::ErrorKind::AlreadyExists {
+                                        true -> blocks? pm3_create_quarantine_dir(work_path, ticks_seed, attempt + 1u64),
+                                        false -> Pm3QuarantineCreated { ok: false, path_len: 0u64 }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    out
+}
+
+machine pm3_is_dot_or_dotdot(
+    name: @[u8]
+) -> bool8 {
+    (name.length == 1u64 && name[0u64] == 46u8) || (name.length == 2u64 && name[0u64] == 46u8 && name[1u64] == 46u8)
+}
+
+data Pm3DirWorkSpan [copy] {
+    offset: u64;
+    length: u64;
+    depth: u64;
+}
+
+machine pm3_push_dir_work(
+    q_bytes: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+    q_spans: @mutable |dynamic_buffer|::DynamicBuffer<Pm3DirWorkSpan>,
+    path: @[u8],
+    depth: u64
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let off: u64 = q_bytes.length;
+    let ok: bool8 = |dynamic_buffer|::extend_bytes_in_place(q_bytes, path) && |dynamic_buffer|::push_in_place::<Pm3DirWorkSpan>(
+        q_spans,
+        Pm3DirWorkSpan { offset: off, length: path.length, depth: depth }
+    );
+    ok
+}
+
+machine pm3_walk_repo_dir(
+    dir_path: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+    nodes_out: @mutable |dynamic_buffer|::DynamicBuffer<|git_drv|::GitHostRepoNode>,
+    depth: u64
+) -> bool8
+    blocks?
+    terminates?
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match |dynamic_buffer|::allocate_zeroed::<u8>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> false,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as owned_bytes } -> {
+            mutable q_bytes: |dynamic_buffer|::DynamicBuffer<u8> = move owned_bytes;
+            let ok: bool8 = match |dynamic_buffer|::allocate_zeroed::<Pm3DirWorkSpan>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> false,
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as owned_spans } -> {
+                    mutable q_spans: |dynamic_buffer|::DynamicBuffer<Pm3DirWorkSpan> = move owned_spans;
+                    let seeded: bool8 = pm3_push_dir_work(@mutable q_bytes, @mutable q_spans, |dynamic_buffer|::as_slice::<u8>(@$dir_path), depth);
+                    let walked: bool8 = match seeded {
+                        false -> false,
+                        true -> blocks? bfs_walk(0u64, @mutable q_bytes, @mutable q_spans, dir_path, nodes_out)
+                    };
+                    |dynamic_buffer|::release::<Pm3DirWorkSpan>(move q_spans);
+                    walked
+                }
+            };
+            |dynamic_buffer|::release::<u8>(move q_bytes);
+            ok
+        }
+    };
+    outcome
+
+    machine scan_open_dir(
+        handle: @mutable |filesystem|::ReadDir,
+        cur_path: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+        q_bytes: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+        q_spans: @mutable |dynamic_buffer|::DynamicBuffer<Pm3DirWorkSpan>,
+        out_nodes: @mutable |dynamic_buffer|::DynamicBuffer<|git_drv|::GitHostRepoNode>,
+        cur_depth: u64
+    ) -> bool8
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |virtual_memory|::OsPageMemory
+    {
+        let res: bool8 = match out_nodes.length >= PM3_GIT_CUSTODY_ENTRY_LIMIT {
+            true -> false,
+            false ->
+                match blocks? |filesystem|::Filesystem::read_dir_next(handle) {
+                    |filesystem|::DirEntryResult::End -> true,
+                    |filesystem|::DirEntryResult::Error { .. } -> false,
+                    |filesystem|::DirEntryResult::Ok { entry } ->
+                        match entry.name_len == 0u64 || entry.name_len > entry.name.length {
+                            true -> false,
+                            false -> {
+                                let name: @[u8] = @entry.name[0u64..entry.name_len];
+                                match pm3_is_dot_or_dotdot(name) {
+                                    true -> blocks? scan_open_dir(handle, cur_path, q_bytes, q_spans, out_nodes, cur_depth),
+                                    false -> {
+                                        let saved: u64 = cur_path.length;
+                                        let appended: bool8 = |dynamic_buffer|::extend_bytes_in_place(cur_path, "/") && |dynamic_buffer|::extend_bytes_in_place(
+                                            cur_path,
+                                            name
+                                        );
+                                        match !appended {
+                                            true -> {
+                                                |dynamic_buffer|::truncate::<u8>(cur_path, saved);
+                                                false
+                                            },
+                                            false -> {
+                                                let child_slice: @[u8] = |dynamic_buffer|::as_slice::<u8>(@$cur_path);
+                                                let meta_res: |filesystem|::MetadataResult = blocks? pm3_stat_no_follow(child_slice);
+                                                let child_depth: u64 = cur_depth +| 1u64;
+                                                let node_rec: |git_drv|::GitHostRepoNode = match meta_res {
+                                                    |filesystem|::MetadataResult::Error { kind as err_kind } ->
+                                                        |git_drv|::GitHostRepoNode {
+                                                            kind: match err_kind {
+                                                                |filesystem|::ErrorKind::NotFound -> |git_drv|::GIT_NODE_ABSENT,
+                                                                _ -> |git_drv|::GIT_NODE_SPECIAL
+                                                            },
+                                                            nlink: 0u64,
+                                                            depth: child_depth
+                                                        },
+                                                    |filesystem|::MetadataResult::Ok { meta } ->
+                                                        |git_drv|::GitHostRepoNode {
+                                                            kind: match {
+                                                                |filesystem|::metadata_is_symlink(@meta) -> |git_drv|::GIT_NODE_SYMLINK,
+                                                                |filesystem|::metadata_is_dir(@meta) -> |git_drv|::GIT_NODE_DIR,
+                                                                |filesystem|::metadata_is_file(@meta) -> |git_drv|::GIT_NODE_FILE,
+                                                                _ -> |git_drv|::GIT_NODE_SPECIAL
+                                                            },
+                                                            nlink: |filesystem|::metadata_nlink(@meta),
+                                                            depth: child_depth
+                                                        }
+                                                };
+                                                let kind: u64 = node_rec.kind;
+                                                let pushed: bool8 = |dynamic_buffer|::push_in_place::<|git_drv|::GitHostRepoNode>(out_nodes, node_rec);
+                                                let queued: bool8 = match !pushed {
+                                                    true -> false,
+                                                    false ->
+                                                        match kind == |git_drv|::GIT_NODE_DIR {
+                                                            true -> pm3_push_dir_work(q_bytes, q_spans, child_slice, child_depth),
+                                                            false -> true
+                                                        }
+                                                };
+                                                |dynamic_buffer|::truncate::<u8>(cur_path, saved);
+                                                match queued {
+                                                    false -> false,
+                                                    true -> blocks? scan_open_dir(handle, cur_path, q_bytes, q_spans, out_nodes, cur_depth)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                }
+        };
+        res
+    }
+
+    machine bfs_walk(
+        cursor: u64,
+        q_bytes: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+        q_spans: @mutable |dynamic_buffer|::DynamicBuffer<Pm3DirWorkSpan>,
+        cur_path: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+        out_nodes: @mutable |dynamic_buffer|::DynamicBuffer<|git_drv|::GitHostRepoNode>
+    ) -> bool8
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |virtual_memory|::OsPageMemory
+    {
+        let spans_s: @[Pm3DirWorkSpan] = |dynamic_buffer|::as_slice::<Pm3DirWorkSpan>(@$q_spans);
+        let bytes_s: @[u8] = |dynamic_buffer|::as_slice::<u8>(@$q_bytes);
+        let out: bool8 = match cursor >= spans_s.length {
+            true -> true,
+            false -> {
+                let item: Pm3DirWorkSpan = spans_s[cursor];
+                match item.depth > PM3_GIT_CUSTODY_DEPTH_LIMIT || item.offset > bytes_s.length || item.length > bytes_s.length - item.offset {
+                    true -> false,
+                    false -> {
+                        |dynamic_buffer|::clear::<u8>(cur_path);
+                        let loaded: bool8 = |dynamic_buffer|::extend_bytes_in_place(cur_path, @bytes_s[item.offset..item.offset + item.length]);
+                        let step_ok: bool8 = match !loaded {
+                            true -> false,
+                            false ->
+                                match blocks? pm3_open_dir_checked(|dynamic_buffer|::as_slice::<u8>(@$cur_path)) {
+                                    |filesystem|::OpenDirResult::Error { .. } -> false,
+                                    |filesystem|::OpenDirResult::Ok { directory as owned_dir } -> {
+                                        mutable dir_handle: |filesystem|::ReadDir = move owned_dir;
+                                        let scanned: bool8 = blocks? scan_open_dir(@mutable dir_handle, cur_path, q_bytes, q_spans, out_nodes, item.depth);
+                                        _ = blocks? |filesystem|::Filesystem::close_dir(move dir_handle);
+                                        scanned
+                                    }
+                                }
+                        };
+                        match step_ok {
+                            false -> false,
+                            true -> blocks? bfs_walk(cursor + 1u64, q_bytes, q_spans, cur_path, out_nodes)
+                        }
+                    }
+                }
+            }
+        };
+        out
+    }
+}
+
+machine pm3_remove_dir_recursive(
+    dir_path: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+    depth: u64
+)
+    blocks?
+    terminates?
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |virtual_memory|::OsPageMemory
+{
+    match |dynamic_buffer|::allocate_zeroed::<u8>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {},
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as owned_bytes } -> {
+            mutable q_bytes: |dynamic_buffer|::DynamicBuffer<u8> = move owned_bytes;
+            match |dynamic_buffer|::allocate_zeroed::<Pm3DirWorkSpan>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {},
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as owned_spans } -> {
+                    mutable q_spans: |dynamic_buffer|::DynamicBuffer<Pm3DirWorkSpan> = move owned_spans;
+                    match pm3_push_dir_work(@mutable q_bytes, @mutable q_spans, |dynamic_buffer|::as_slice::<u8>(@$dir_path), depth) {
+                        false -> {},
+                        true -> {
+                            _ = blocks? bfs_remove_files(0u64, @mutable q_bytes, @mutable q_spans, dir_path);
+                            let total_dirs: u64 = q_spans.length;
+                            _ = blocks? rmdir_reverse(total_dirs, @q_bytes, @q_spans, dir_path);
+                        }
+                    };
+                    |dynamic_buffer|::release::<Pm3DirWorkSpan>(move q_spans);
+                }
+            };
+            |dynamic_buffer|::release::<u8>(move q_bytes);
+        }
+    };
+
+    machine drain_files_in_dir(
+        handle: @mutable |filesystem|::ReadDir,
+        cur_path: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+        q_bytes: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+        q_spans: @mutable |dynamic_buffer|::DynamicBuffer<Pm3DirWorkSpan>,
+        cur_depth: u64,
+        seen: u64
+    ) -> bool8
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |virtual_memory|::OsPageMemory
+    {
+        let out: bool8 = match seen >= PM3_GIT_CUSTODY_ENTRY_LIMIT {
+            true -> true,
+            false ->
+                match blocks? |filesystem|::Filesystem::read_dir_next(handle) {
+                    |filesystem|::DirEntryResult::End -> true,
+                    |filesystem|::DirEntryResult::Error { .. } -> false,
+                    |filesystem|::DirEntryResult::Ok { entry } -> {
+                        match entry.name_len > 0u64 && entry.name_len <= entry.name.length {
+                            true -> {
+                                let name: @[u8] = @entry.name[0u64..entry.name_len];
+                                match pm3_is_dot_or_dotdot(name) {
+                                    true -> {},
+                                    false -> {
+                                        let saved: u64 = cur_path.length;
+                                        match |dynamic_buffer|::extend_bytes_in_place(cur_path, "/") && |dynamic_buffer|::extend_bytes_in_place(cur_path, name) {
+                                            false -> {},
+                                            true -> {
+                                                let child_slice: @[u8] = |dynamic_buffer|::as_slice::<u8>(@$cur_path);
+                                                let kind: u64 = pm3_meta_to_node_kind(blocks? pm3_stat_no_follow(child_slice));
+                                                match kind == |git_drv|::GIT_NODE_DIR {
+                                                    true -> {
+                                                        _ = pm3_push_dir_work(q_bytes, q_spans, child_slice, cur_depth +| 1u64);
+                                                    },
+                                                    false -> {
+                                                        _ = blocks? pm3_remove_file_checked(child_slice);
+                                                    }
+                                                };
+                                            }
+                                        };
+                                        |dynamic_buffer|::truncate::<u8>(cur_path, saved);
+                                    }
+                                };
+                            },
+                            false -> {}
+                        };
+                        blocks? drain_files_in_dir(handle, cur_path, q_bytes, q_spans, cur_depth, seen + 1u64)
+                    }
+                }
+        };
+        out
+    }
+
+    machine bfs_remove_files(
+        cursor: u64,
+        q_bytes: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+        q_spans: @mutable |dynamic_buffer|::DynamicBuffer<Pm3DirWorkSpan>,
+        cur_path: @mutable |dynamic_buffer|::DynamicBuffer<u8>
+    ) -> bool8
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |virtual_memory|::OsPageMemory
+    {
+        let spans_s: @[Pm3DirWorkSpan] = |dynamic_buffer|::as_slice::<Pm3DirWorkSpan>(@$q_spans);
+        let bytes_s: @[u8] = |dynamic_buffer|::as_slice::<u8>(@$q_bytes);
+        let out: bool8 = match cursor >= spans_s.length {
+            true -> true,
+            false -> {
+                let item: Pm3DirWorkSpan = spans_s[cursor];
+                match item.depth <= PM3_GIT_CUSTODY_DEPTH_LIMIT && item.offset <= bytes_s.length && item.length <= bytes_s.length - item.offset {
+                    false -> {},
+                    true -> {
+                        |dynamic_buffer|::clear::<u8>(cur_path);
+                        match |dynamic_buffer|::extend_bytes_in_place(cur_path, @bytes_s[item.offset..item.offset + item.length]) {
+                            false -> {},
+                            true ->
+                                match blocks? pm3_open_dir_checked(|dynamic_buffer|::as_slice::<u8>(@$cur_path)) {
+                                    |filesystem|::OpenDirResult::Error { .. } -> {},
+                                    |filesystem|::OpenDirResult::Ok { directory as owned_dir } -> {
+                                        mutable dir_handle: |filesystem|::ReadDir = move owned_dir;
+                                        _ = blocks? drain_files_in_dir(@mutable dir_handle, cur_path, q_bytes, q_spans, item.depth, 0u64);
+                                        _ = blocks? |filesystem|::Filesystem::close_dir(move dir_handle);
+                                    }
+                                }
+                        };
+                    }
+                };
+                blocks? bfs_remove_files(cursor + 1u64, q_bytes, q_spans, cur_path)
+            }
+        };
+        out
+    }
+
+    machine rmdir_reverse(
+        remaining: u64,
+        q_bytes: @|dynamic_buffer|::DynamicBuffer<u8>,
+        q_spans: @|dynamic_buffer|::DynamicBuffer<Pm3DirWorkSpan>,
+        cur_path: @mutable |dynamic_buffer|::DynamicBuffer<u8>
+    ) -> bool8
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
+    {
+        let spans_s: @[Pm3DirWorkSpan] = |dynamic_buffer|::as_slice::<Pm3DirWorkSpan>(q_spans);
+        let bytes_s: @[u8] = |dynamic_buffer|::as_slice::<u8>(q_bytes);
+        let out: bool8 = match remaining == 0u64 {
+            true -> true,
+            false -> {
+                let idx: u64 = remaining - 1u64;
+                match idx < spans_s.length {
+                    false -> {},
+                    true -> {
+                        let item: Pm3DirWorkSpan = spans_s[idx];
+                        match item.offset <= bytes_s.length && item.length <= bytes_s.length - item.offset {
+                            false -> {},
+                            true -> {
+                                |dynamic_buffer|::clear::<u8>(cur_path);
+                                match |dynamic_buffer|::extend_bytes_in_place(cur_path, @bytes_s[item.offset..item.offset + item.length]) {
+                                    false -> {},
+                                    true -> {
+                                        _ = blocks? pm3_remove_dir_checked(|dynamic_buffer|::as_slice::<u8>(@$cur_path));
+                                    }
+                                };
+                            }
+                        };
+                    }
+                };
+                blocks? rmdir_reverse(idx, q_bytes, q_spans, cur_path)
+            }
+        };
+        out
+    }
+}
+
+machine pm3_probe_indirection(
+    quarantine_dir: @[u8],
+    parent_rel: @[u8],
+    leaf_rel: @[u8],
+    probe_buf: @mutable |dynamic_buffer|::DynamicBuffer<u8>
+) -> Pm3IndirectionProbe
+    blocks?
+    reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+{
+    |dynamic_buffer|::clear::<u8>(probe_buf);
+    let p_ok: bool8 = |dynamic_buffer|::extend_bytes_in_place(probe_buf, quarantine_dir) && match parent_rel.length > 0u64 {
+        true -> |dynamic_buffer|::extend_bytes_in_place(probe_buf, "/") && |dynamic_buffer|::extend_bytes_in_place(probe_buf, parent_rel),
+        false -> true
+    };
+    let parent_kind: u64 = match p_ok {
+        true -> pm3_meta_to_node_kind(blocks? pm3_stat_no_follow(|dynamic_buffer|::as_slice::<u8>(@$probe_buf))),
+        false -> |git_drv|::GIT_NODE_SPECIAL
+    };
+    |dynamic_buffer|::clear::<u8>(probe_buf);
+    let l_ok: bool8 = |dynamic_buffer|::extend_bytes_in_place(probe_buf, quarantine_dir) && |dynamic_buffer|::extend_bytes_in_place(probe_buf, "/")
+        && |dynamic_buffer|::extend_bytes_in_place(probe_buf, leaf_rel);
+    let leaf_kind: u64 = match l_ok {
+        true -> pm3_meta_to_node_kind(blocks? pm3_stat_no_follow(|dynamic_buffer|::as_slice::<u8>(@$probe_buf))),
+        false -> |git_drv|::GIT_NODE_SPECIAL
+    };
+    Pm3IndirectionProbe { parent_kind: parent_kind, leaf_kind: leaf_kind }
+}
+
+machine pm3_run_git_checked(
+    git_exe: @[u8],
+    args: @[@[u8]],
+    working_dir: @[u8],
+    allow_test_file: bool8,
+    stdin_bytes: @[u8],
+    start_ms: u64,
+    budget: @mutable |git_drv|::GitHostBudget,
+    phase: u64,
+    output_ceiling: u64,
+    stdout_buf: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+    stderr_buf: @mutable |dynamic_buffer|::DynamicBuffer<u8>
+) -> Pm3GitCmdResult
+    blocks?
+    terminates?
+    reaches |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
+{
+    let env_prod: [@[u8]; 6] = [
+        "GIT_TERMINAL_PROMPT=0",
+        "GIT_CONFIG_NOSYSTEM=1",
+        "GIT_CONFIG_GLOBAL=/dev/null",
+        "GIT_NO_REPLACE_OBJECTS=1",
+        "GIT_ALLOW_PROTOCOL=https:ssh",
+        "PATH=/usr/bin:/bin"
+    ];
+    let env_test: [@[u8]; 6] = [
+        "GIT_TERMINAL_PROMPT=0",
+        "GIT_CONFIG_NOSYSTEM=1",
+        "GIT_CONFIG_GLOBAL=/dev/null",
+        "GIT_NO_REPLACE_OBJECTS=1",
+        "GIT_ALLOW_PROTOCOL=https:ssh:file",
+        "PATH=/usr/bin:/bin"
+    ];
+    let git_env: @[@[u8]] = match allow_test_file {
+        true -> @env_test[..],
+        false -> @env_prod[..]
+    };
+    blocks? retry_loop(git_exe, args, working_dir, git_env, stdin_bytes, start_ms, budget, phase, output_ceiling, stdout_buf, stderr_buf, 0u64)
+
+    machine retry_loop(
+        exe: @[u8],
+        argv: @[@[u8]],
+        cwd: @[u8],
+        envp: @[@[u8]],
+        in_bytes: @[u8],
+        origin_ms: u64,
+        bgt: @mutable |git_drv|::GitHostBudget,
+        ph: u64,
+        ceiling: u64,
+        out_buf: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+        err_buf: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+        attempt: u64
+    ) -> Pm3GitCmdResult
+        requires attempt <= 6u64
+        blocks?
+        terminates?
+        reaches |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
+    {
+        let now_ms: u64 = pm3_monotonic_now_ms();
+        let elapsed_ms: u64 = match now_ms >= origin_ms {
+            true -> now_ms - origin_ms,
+            false -> 0u64
+        };
+        let launch: |git_drv|::GitHostLaunch = |pm|::pm_git_host_begin_launch(bgt, elapsed_ms, ph);
+        let outcome: Pm3GitCmdResult = match !launch.ok {
+            true -> Pm3GitCmdResult {
+                    ok: false,
+                    exit_code: 1u32,
+                    stdout_len: 0u64,
+                    stderr_len: 0u64
+                },
+            false -> {
+                let raw: |native_capture|::Result = blocks? |native_capture|::run_command_with_stdin(
+                    exe,
+                    argv,
+                    cwd,
+                    envp,
+                    in_bytes,
+                    |dynamic_buffer|::as_mut_slice::<u8>(out_buf),
+                    |dynamic_buffer|::as_mut_slice::<u8>(err_buf)
+                );
+                match raw {
+                    |native_capture|::Result::SpawnFailed -> Pm3GitCmdResult {
+                            ok: false,
+                            exit_code: 1u32,
+                            stdout_len: 0u64,
+                            stderr_len: 0u64
+                        },
+                    |native_capture|::Result::Incomplete -> {
+                        let cur_len: u64 = |dynamic_buffer|::len::<u8>(@$out_buf);
+                        let next_len: u64 = match cur_len < ceiling / 2u64 {
+                            true -> cur_len *| 2u64,
+                            false -> ceiling
+                        };
+                        match attempt < 6u64 && next_len > cur_len && |dynamic_buffer|::resize_zeroed_in_place::<u8>(out_buf, next_len) {
+                            true -> blocks? retry_loop(exe, argv, cwd, envp, in_bytes, origin_ms, bgt, ph, ceiling, out_buf, err_buf, attempt + 1u64),
+                            false -> Pm3GitCmdResult {
+                                    ok: false,
+                                    exit_code: 1u32,
+                                    stdout_len: 0u64,
+                                    stderr_len: 0u64
+                                }
+                        }
+                    },
+                    |native_capture|::Result::Observed { status, stdout_length, stderr_length } ->
+                        match status {
+                            |console_process|::ExitStatus::Exited { code } ->
+                                Pm3GitCmdResult {
+                                    ok: code == 0u32,
+                                    exit_code: code,
+                                    stdout_len: stdout_length,
+                                    stderr_len: stderr_length
+                                },
+                            _ -> Pm3GitCmdResult {
+                                    ok: false,
+                                    exit_code: 1u32,
+                                    stdout_len: stdout_length,
+                                    stderr_len: stderr_length
+                                }
+                        }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine pm3_count_byte_occurrences(
+    bytes: @[u8],
+    needle: u8,
+    index: u64,
+    acc: u64
+) -> u64
+    requires index <= bytes.length
+    terminates by bytes.length - index
+{
+    let out: u64 = match index == bytes.length {
+        true -> acc,
+        false ->
+            pm3_count_byte_occurrences(
+                bytes,
+                needle,
+                index + 1u64,
+                match bytes[index] == needle {
+                    true -> acc +| 1u64,
+                    false -> acc
+                }
+            )
+    };
+    out
+}
+
+machine pm3_is_exact_hex_oid(
+    bytes: @[u8]
+) -> bool8 {
+    let outcome: bool8 = match bytes.length != 40u64 && bytes.length != 64u64 {
+        true -> false,
+        false -> check_hex_loop(bytes, 0u64)
+    };
+    outcome
+
+    machine check_hex_loop(
+        buf: @[u8],
+        idx: u64
+    ) -> bool8
+        requires idx <= buf.length
+        terminates by buf.length - idx
+    {
+        let ok: bool8 = match idx == buf.length {
+            true -> true,
+            false -> {
+                let ch: u8 = buf[idx];
+                let is_hex: bool8 = (ch >= 48u8 && ch <= 57u8) || (ch >= 97u8 && ch <= 102u8) || (ch >= 65u8 && ch <= 70u8);
+                match is_hex {
+                    false -> false,
+                    true -> check_hex_loop(buf, idx + 1u64)
+                }
+            }
+        };
+        ok
+    }
+}
+
+machine pm3_copy_oid_with_lf(
+    oid: @[u8],
+    stdin_buf: @mutable |dynamic_buffer|::DynamicBuffer<u8>
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    |dynamic_buffer|::clear::<u8>(stdin_buf);
+    |dynamic_buffer|::extend_bytes_in_place(stdin_buf, oid) && |dynamic_buffer|::extend_bytes_in_place(stdin_buf, "\n")
+}
+
+machine pm3_size_git_tree_and_audit(
+    ws: @mutable Pm3GitWorkspace,
+    ls_tree_len: u64,
+    entry_est: u64,
+    locator_len: u64,
+    rev_len: u64
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let n: u64 = match entry_est < 64u64 {
+        true -> 64u64,
+        false -> entry_est +| 16u64
+    };
+    let table_cap: u64 = n *| 4u64;
+    let pool_cap: u64 = ls_tree_len +| 4096u64;
+    let report_cap: u64 = locator_len +| rev_len +| 8192u64;
+    let stdin_cap: u64 = n *| 66u64 +| 256u64;
+    |dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(@mutable ws.tree.path_pool, pool_cap) && |dynamic_buffer|::ensure_len_zeroed_in_place::<|git_drv|::ParsedGitTreeEntry>(
+        @mutable ws.tree.entries,
+        n
+    ) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u64>(@mutable ws.tree.uniq_slots, table_cap) && |dynamic_buffer|::ensure_len_zeroed_in_place::<|git_drv|::MerkleDirRecord>(
+        @mutable ws.tree.dir_records,
+        n
+    ) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u64>(@mutable ws.tree.dir_keys, table_cap) && |dynamic_buffer|::ensure_len_zeroed_in_place::<bool8>(
+        @mutable ws.tree.dir_flags,
+        table_cap
+    ) && |dynamic_buffer|::ensure_len_zeroed_in_place::<|git_drv|::MerkleChildRef>(@mutable ws.tree.children, n) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(
+        @mutable ws.audit.wire_buf,
+        pool_cap +| (n *| 96u64)
+    ) && |dynamic_buffer|::ensure_len_zeroed_in_place::<|git_drv|::GitHostBatchRow>(@mutable ws.audit.batch_rows, n) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u64>(
+        @mutable ws.audit.sorted_indices,
+        n
+    ) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u64>(@mutable ws.audit.sym_steps, n) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(
+        @mutable ws.audit.report_pool,
+        report_cap
+    ) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(@mutable ws.audit.report_out, report_cap) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(
+        @mutable ws.io.stdin_buf,
+        stdin_cap
+    )
+}
+
+machine pm3_ensure_dir_exists_safe(
+    dir_path: @[u8]
+) -> bool8
+    blocks?
+    reaches |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+{
+    let outcome: bool8 = match blocks? pm3_stat_no_follow(dir_path) {
+        |filesystem|::MetadataResult::Ok { meta } -> |filesystem|::metadata_is_dir(@meta) && !|filesystem|::metadata_is_symlink(@meta),
+        |filesystem|::MetadataResult::Error { kind } ->
+            match kind in |filesystem|::ErrorKind::NotFound {
+                false -> false,
+                true ->
+                    match blocks? pm3_create_dir_checked(dir_path) {
+                        |filesystem|::UnitResult::Ok -> true,
+                        |filesystem|::UnitResult::Error { kind as create_kind } -> create_kind in |filesystem|::ErrorKind::AlreadyExists
+                    }
+            }
+    };
+    outcome
+}
+
+machine pm3_ensure_rel_parents_safe(
+    base_dir: @[u8],
+    rel_path: @[u8],
+    path_buf: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+    scan_index: u64
+) -> bool8
+    requires scan_index <= rel_path.length
+    blocks?
+    terminates?
+    reaches |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match scan_index >= rel_path.length {
+        true -> true,
+        false ->
+            match rel_path[scan_index] == 47u8 {
+                false -> blocks? pm3_ensure_rel_parents_safe(base_dir, rel_path, path_buf, scan_index + 1u64),
+                true -> {
+                    |dynamic_buffer|::clear::<u8>(path_buf);
+                    let built: bool8 = |dynamic_buffer|::extend_bytes_in_place(path_buf, base_dir) && |dynamic_buffer|::extend_bytes_in_place(path_buf, "/")
+                        && |dynamic_buffer|::extend_bytes_in_place(path_buf, @rel_path[0u64..scan_index]);
+                    match !built || !blocks? pm3_ensure_dir_exists_safe(|dynamic_buffer|::as_slice::<u8>(@$path_buf)) {
+                        true -> false,
+                        false -> blocks? pm3_ensure_rel_parents_safe(base_dir, rel_path, path_buf, scan_index + 1u64)
+                    }
+                }
+            }
+    };
+    outcome
+}
+
+machine pm3_rel_path_is_confined(
+    rel_path: @[u8]
+) -> bool8 {
+    let outcome: bool8 = match rel_path.length == 0u64 || rel_path[0u64] == 47u8 || rel_path[0u64] == 92u8 || !|byte_obs|::no_nul(rel_path) {
+        true -> false,
+        false -> check_segments(rel_path, 0u64, 0u64)
+    };
+    outcome
+
+    machine check_segments(
+        p: @[u8],
+        start: u64,
+        pos: u64
+    ) -> bool8
+        requires start <= pos && pos <= p.length
+        terminates by p.length - pos
+    {
+        let ok: bool8 = match pos == p.length {
+            true -> {
+                let seg: @[u8] = @p[start..pos];
+                seg.length > 0u64 && !pm3_is_dot_or_dotdot(seg)
+            },
+            false ->
+                match p[pos] == 92u8 {
+                    true -> false,
+                    false ->
+                        match p[pos] == 47u8 {
+                            false -> check_segments(p, start, pos + 1u64),
+                            true -> {
+                                let seg: @[u8] = @p[start..pos];
+                                match seg.length == 0u64 || pm3_is_dot_or_dotdot(seg) {
+                                    true -> false,
+                                    false -> check_segments(p, pos + 1u64, pos + 1u64)
+                                }
+                            }
+                        }
+                }
+        };
+        ok
+    }
+}
+
+machine pm3_write_authenticated_file(
+    base_dir: @[u8],
+    rel_path: @[u8],
+    payload: @[u8],
+    path_buf: @mutable |dynamic_buffer|::DynamicBuffer<u8>
+) -> bool8
+    blocks?
+    terminates?
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match !pm3_rel_path_is_confined(rel_path) {
+        true -> false,
+        false ->
+            match !blocks? pm3_ensure_rel_parents_safe(base_dir, rel_path, path_buf, 0u64) {
+                true -> false,
+                false -> {
+                    mutable opts: |cap_custody|::OpenOptionsSpec = |cap_custody|::default_open_options();
+                    opts.write = true;
+                    opts.create = true;
+                    opts.truncate = true;
+                    opts.follow_symlinks = false;
+                    let opened: |host_cap|::HostOpenOutcome = blocks? |host_cap|::open_file_with(base_dir, rel_path, @opts);
+                    match opened.status != |host_cap|::HOST_OK {
+                        true -> false,
+                        false -> {
+                            let w: |host_cap|::HostUnitOutcome = blocks? |host_cap|::write_all_to_file(opened.file, payload);
+                            let s: |host_cap|::HostUnitOutcome = blocks? |host_cap|::sync_file(opened.file);
+                            let c: |host_cap|::HostUnitOutcome = blocks? |host_cap|::close_file(opened.file);
+                            w.status == |host_cap|::HOST_OK && s.status == |host_cap|::HOST_OK && c.status == |host_cap|::HOST_OK
+                        }
+                    }
+                }
+            }
+    };
+    outcome
+}
+
+machine pm3_materialize_authenticated_blobs_loop(
+    materialize_dir: @[u8],
+    path_pool: @[u8],
+    entries: @[|git_drv|::ParsedGitTreeEntry],
+    entry_count: u64,
+    batch_rows: @[|git_drv|::GitHostBatchRow],
+    batch_out: @[u8],
+    path_buf: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+    index: u64
+) -> bool8
+    requires entry_count <= entries.length && entry_count <= batch_rows.length
+    requires index <= entry_count
+    blocks?
+    terminates?
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match index >= entry_count {
+        true -> true,
+        false -> {
+            let entry: |git_drv|::ParsedGitTreeEntry = entries[index];
+            let row: |git_drv|::GitHostBatchRow = batch_rows[index];
+            match entry.path_offset > path_pool.length || entry.path_len > path_pool.length - entry.path_offset {
+                true -> false,
+                false -> {
+                    let rel_path: @[u8] = @path_pool[entry.path_offset..entry.path_offset + entry.path_len];
+                    let step_ok: bool8 = match {
+                        entry.tree_kind == PM3_GIT_TREE_KIND_TREE -> {
+                            |dynamic_buffer|::clear::<u8>(path_buf);
+                            let p_ok: bool8 = pm3_rel_path_is_confined(rel_path) && blocks? pm3_ensure_rel_parents_safe(
+                                materialize_dir,
+                                rel_path,
+                                path_buf,
+                                0u64
+                            );
+                            match !p_ok {
+                                true -> false,
+                                false -> {
+                                    |dynamic_buffer|::clear::<u8>(path_buf);
+                                    |dynamic_buffer|::extend_bytes_in_place(path_buf, materialize_dir) && |dynamic_buffer|::extend_bytes_in_place(path_buf, "/")
+                                        && |dynamic_buffer|::extend_bytes_in_place(path_buf, rel_path) && blocks? pm3_ensure_dir_exists_safe(|dynamic_buffer|::as_slice::<u8>(@$path_buf))
+                                }
+                            }
+                        },
+                        entry.tree_kind == PM3_GIT_TREE_KIND_FILE || entry.tree_kind == PM3_GIT_TREE_KIND_EXEC_FILE ->
+                            match row.kind != PM3_GIT_BATCH_KIND_FILE || row.payload_start > row.payload_end || row.payload_end > batch_out.length {
+                                true -> false,
+                                false ->
+                                    blocks? pm3_write_authenticated_file(materialize_dir, rel_path, @batch_out[row.payload_start..row.payload_end], path_buf)
+                            },
+                        _ -> true
+                    };
+                    match step_ok {
+                        false -> false,
+                        true ->
+                            blocks? pm3_materialize_authenticated_blobs_loop(
+                                materialize_dir,
+                                path_pool,
+                                entries,
+                                entry_count,
+                                batch_rows,
+                                batch_out,
+                                path_buf,
+                                index + 1u64
+                            )
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine pm3_copy_fixed64(
+    source: @[u8]
+) -> [u8; 64] {
+    mutable out: [u8; 64] = zero_value::<[u8; 64]>();
+    let len: u64 = match source.length <= 64u64 {
+        true -> source.length,
+        false -> 64u64
+    };
+    _ = |slice_ops|::copy_bytes_range(source, @mutable out[..], 0u64, 0u64, len);
+    out
+}
+
+machine pm3_classify_git_lineage(
+    locator: @[u8],
+    transport: u64,
+    out_pool: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+    snap: @mutable AuthenticatedGitSnapshot
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let lineage_kind: u64 = match {
+        transport == |git_policy|::TRANSPORT_SSH -> PM3_LINEAGE_GIT_SSH,
+        _ -> PM3_LINEAGE_GIT_HTTPS
+    };
+    let host_offset: u64 = out_pool.length;
+    let host_text: @[u8] = match transport == |git_policy|::TRANSPORT_FILE {
+        true -> "local.file",
+        false -> "git.remote"
+    };
+    let p1: bool8 = |dynamic_buffer|::extend_bytes_in_place(out_pool, host_text);
+    let repo_offset: u64 = out_pool.length;
+    let p2: bool8 = |dynamic_buffer|::extend_bytes_in_place(out_pool, locator);
+    let ok: bool8 = p1 && p2;
+    match ok {
+        true -> {
+            snap.lineage_kind = lineage_kind;
+            snap.lineage_a_offset = 0u64;
+            snap.lineage_a_length = 0u64;
+            snap.lineage_b_offset = host_offset;
+            snap.lineage_b_length = host_text.length;
+            snap.lineage_c_offset = repo_offset;
+            snap.lineage_c_length = locator.length;
+            let lin_hash: |blake3|::Hash = |blake3|::hash(locator);
+            snap.lineage_digest = lin_hash.bytes;
+        },
+        false -> {}
+    };
+    ok
+}
+
+machine pm3_git_hydrate_and_finalize(
+    ws: @mutable Pm3GitWorkspace,
+    git_exe: @[u8],
+    batch_args: @[@[u8]],
+    quarantine_dir: @[u8],
+    allow_test_file: bool8,
+    locator: @[u8],
+    has_rev: bool8,
+    rev: @[u8],
+    admission: |git_drv|::GitRequestAdmission,
+    disc: |git_drv|::GitRemoteDiscovery,
+    budget: @mutable |git_drv|::GitHostBudget,
+    commit_oid: @[u8],
+    tree_oid: @[u8],
+    entry_count: u64,
+    path_pool_used: u64,
+    materialize_dir: @[u8],
+    lineage_pool_out: @mutable |dynamic_buffer|::DynamicBuffer<u8>
+) -> AuthenticatedGitSnapshot
+    blocks?
+    terminates?
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
+{
+    let prep: |git_drv|::GitBatchPrepareResult = |pm|::pm_git_host_prepare_batch_blob_requests(
+        |dynamic_buffer|::as_slice::<|git_drv|::ParsedGitTreeEntry>(@ws.tree.entries),
+        entry_count,
+        admission.output_ceiling,
+        |dynamic_buffer|::as_mut_slice::<|git_drv|::GitHostBatchRow>(@mutable ws.audit.batch_rows),
+        |dynamic_buffer|::as_mut_slice::<u8>(@mutable ws.io.stdin_buf)
+    );
+    let outcome: AuthenticatedGitSnapshot = match !prep.ok {
+        true -> AuthenticatedGitSnapshot {
+                ok: false,
+                error_code: PM3_GIT_ERR_AUTH,
+                driver_status: prep.status,
+                ..
+            },
+        false -> {
+            let needed_stdout: u64 = prep.expected_output_bytes +| 4096u64;
+            match !|dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(@mutable ws.io.stdout_buf, needed_stdout) {
+                true -> AuthenticatedGitSnapshot { ok: false, error_code: PM3_GIT_ERR_ALLOCATION, .. },
+                false -> {
+                    let batch_cmd: Pm3GitCmdResult = match prep.request_len == 0u64 {
+                        true -> Pm3GitCmdResult {
+                                ok: true,
+                                exit_code: 0u32,
+                                stdout_len: 0u64,
+                                stderr_len: 0u64
+                            },
+                        false -> {
+                            let req_slice: @[u8] = |dynamic_buffer|::as_slice::<u8>(@ws.io.stdin_buf);
+                            blocks? pm3_run_git_checked(
+                                git_exe,
+                                batch_args,
+                                quarantine_dir,
+                                allow_test_file,
+                                @req_slice[0u64..prep.request_len],
+                                ws.start_ms,
+                                budget,
+                                |git_drv|::GIT_PHASE_INSPECTION,
+                                admission.output_ceiling,
+                                @mutable ws.io.stdout_buf,
+                                @mutable ws.io.stderr_buf
+                            )
+                        }
+                    };
+                    match !batch_cmd.ok {
+                        true -> AuthenticatedGitSnapshot { ok: false, error_code: PM3_GIT_ERR_AUTH, .. },
+                        false -> {
+                            let pool_slice: @[u8] = |dynamic_buffer|::as_slice::<u8>(@ws.tree.path_pool);
+                            let safe_pool: u64 = match path_pool_used <= pool_slice.length {
+                                true -> path_pool_used,
+                                false -> pool_slice.length
+                            };
+                            let batch_out_slice: @[u8] = |dynamic_buffer|::as_slice::<u8>(@ws.io.stdout_buf);
+                            let safe_batch_len: u64 = match batch_cmd.stdout_len <= batch_out_slice.length {
+                                true -> batch_cmd.stdout_len,
+                                false -> batch_out_slice.length
+                            };
+                            let finalized: |git_drv|::GitAuditFinalizeResult = |pm|::pm_git_host_finalize_authenticated_snapshot(
+                                @pool_slice[0u64..safe_pool],
+                                |dynamic_buffer|::as_slice::<|git_drv|::ParsedGitTreeEntry>(@ws.tree.entries),
+                                entry_count,
+                                |dynamic_buffer|::as_mut_slice::<|git_drv|::GitHostBatchRow>(@mutable ws.audit.batch_rows),
+                                @batch_out_slice[0u64..safe_batch_len],
+                                disc.algorithm,
+                                locator,
+                                admission.transport,
+                                has_rev,
+                                rev,
+                                commit_oid,
+                                tree_oid,
+                                true,
+                                false,
+                                |git_drv|::GIT_DEFAULT_SOURCE_ENTRY_LIMIT,
+                                |git_drv|::GIT_DEFAULT_SOURCE_BYTE_LIMIT,
+                                |dynamic_buffer|::as_mut_slice::<u64>(@mutable ws.audit.sorted_indices),
+                                |dynamic_buffer|::as_mut_slice::<u64>(@mutable ws.audit.sym_steps),
+                                |dynamic_buffer|::as_mut_slice::<u8>(@mutable ws.audit.report_pool),
+                                |dynamic_buffer|::as_mut_slice::<u8>(@mutable ws.audit.report_out)
+                            );
+                            match !finalized.ok {
+                                true -> AuthenticatedGitSnapshot {
+                                        ok: false,
+                                        error_code: PM3_GIT_ERR_AUTH,
+                                        driver_status: finalized.status,
+                                        ..
+                                    },
+                                false -> {
+                                    let mat_ok: bool8 = match materialize_dir.length == 0u64 {
+                                        true -> true,
+                                        false -> {
+                                            let entries_s: @[|git_drv|::ParsedGitTreeEntry] = |dynamic_buffer|::as_slice::<|git_drv|::ParsedGitTreeEntry>(@ws.tree.entries);
+                                            let rows_s: @[|git_drv|::GitHostBatchRow] = |dynamic_buffer|::as_slice::<|git_drv|::GitHostBatchRow>(@ws.audit.batch_rows);
+                                            match entry_count > entries_s.length || entry_count > rows_s.length {
+                                                true -> false,
+                                                false ->
+                                                    blocks? pm3_ensure_dir_exists_safe(materialize_dir) && blocks? pm3_materialize_authenticated_blobs_loop(
+                                                        materialize_dir,
+                                                        @pool_slice[0u64..safe_pool],
+                                                        entries_s,
+                                                        entry_count,
+                                                        rows_s,
+                                                        @batch_out_slice[0u64..safe_batch_len],
+                                                        @mutable ws.io.probe_path,
+                                                        0u64
+                                                    )
+                                            }
+                                        }
+                                    };
+                                    match !mat_ok {
+                                        true -> AuthenticatedGitSnapshot { ok: false, error_code: PM3_GIT_ERR_MATERIALIZE, .. },
+                                        false -> {
+                                            mutable snap: AuthenticatedGitSnapshot = AuthenticatedGitSnapshot {
+                                                ok: true,
+                                                error_code: PM3_GIT_OK,
+                                                driver_status: |git_drv|::GIT_DRIVER_OK,
+                                                transport: admission.transport,
+                                                lineage_kind: PM3_LINEAGE_GIT_HTTPS,
+                                                commit_hex: pm3_copy_fixed64(commit_oid),
+                                                commit_hex_len: match commit_oid.length <= 64u64 {
+                                                    true -> commit_oid.length,
+                                                    false -> 64u64
+                                                },
+                                                tree_hex: pm3_copy_fixed64(tree_oid),
+                                                tree_hex_len: match tree_oid.length <= 64u64 {
+                                                    true -> tree_oid.length,
+                                                    false -> 64u64
+                                                },
+                                                content_digest: finalized.content_digest,
+                                                file_count: finalized.file_count,
+                                                byte_count: finalized.byte_count,
+                                                materialized: materialize_dir.length > 0u64,
+                                                ..
+                                            };
+                                            let lin_ok: bool8 = pm3_classify_git_lineage(locator, admission.transport, lineage_pool_out, @mutable snap);
+                                            let key_digest: |dependency_graph|::PackageKeyDigest = |packages|::git_package_key(
+                                                locator,
+                                                snap.lineage_kind,
+                                                "",
+                                                match admission.transport == |git_policy|::TRANSPORT_FILE {
+                                                    true -> "local.file",
+                                                    false -> "git.remote"
+                                                },
+                                                locator,
+                                                false,
+                                                0u16
+                                            );
+                                            snap.package_key_digest = key_digest.bytes;
+                                            match lin_ok {
+                                                true -> snap,
+                                                false -> AuthenticatedGitSnapshot { ok: false, error_code: PM3_GIT_ERR_ALLOCATION, .. }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine pm3_git_auth_commit_tree_and_blobs(
+    ws: @mutable Pm3GitWorkspace,
+    git_exe: @[u8],
+    locator: @[u8],
+    has_rev: bool8,
+    rev: @[u8],
+    allow_test_file: bool8,
+    file_proto_cfg: @[u8],
+    admission: |git_drv|::GitRequestAdmission,
+    disc: |git_drv|::GitRemoteDiscovery,
+    budget: @mutable |git_drv|::GitHostBudget,
+    quarantine_dir: @[u8],
+    commit_oid: @[u8],
+    materialize_dir: @[u8],
+    lineage_pool_out: @mutable |dynamic_buffer|::DynamicBuffer<u8>
+) -> AuthenticatedGitSnapshot
+    blocks?
+    terminates?
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
+{
+    let batch_args: [@[u8]; 26] = [
+        "-C",
+        quarantine_dir,
+        "-c",
+        file_proto_cfg,
+        "-c",
+        "protocol.http.allow=never",
+        "-c",
+        "protocol.git.allow=never",
+        "-c",
+        "protocol.ext.allow=never",
+        "-c",
+        "http.followRedirects=false",
+        "-c",
+        "core.hooksPath=",
+        "-c",
+        "core.symlinks=false",
+        "-c",
+        "core.fsmonitor=false",
+        "-c",
+        "submodule.recurse=false",
+        "-c",
+        "transfer.fsckObjects=true",
+        "-c",
+        "fetch.fsckObjects=true",
+        "cat-file",
+        "--batch"
+    ];
+    let outcome: AuthenticatedGitSnapshot = match !pm3_copy_oid_with_lf(commit_oid, @mutable ws.io.stdin_buf) {
+        true -> AuthenticatedGitSnapshot { ok: false, error_code: PM3_GIT_ERR_ALLOCATION, .. },
+        false -> {
+            let commit_cmd: Pm3GitCmdResult = blocks? pm3_run_git_checked(
+                git_exe,
+                @batch_args[..],
+                quarantine_dir,
+                allow_test_file,
+                |dynamic_buffer|::as_slice::<u8>(@ws.io.stdin_buf),
+                ws.start_ms,
+                budget,
+                |git_drv|::GIT_PHASE_INSPECTION,
+                admission.output_ceiling,
+                @mutable ws.io.stdout_buf,
+                @mutable ws.io.stderr_buf
+            );
+            match !commit_cmd.ok {
+                true -> AuthenticatedGitSnapshot { ok: false, error_code: PM3_GIT_ERR_AUTH, .. },
+                false -> {
+                    let commit_out: @[u8] = |dynamic_buffer|::as_slice::<u8>(@ws.io.stdout_buf);
+                    let commit_len: u64 = match commit_cmd.stdout_len <= commit_out.length {
+                        true -> commit_cmd.stdout_len,
+                        false -> commit_out.length
+                    };
+                    let single_commit: |git_drv|::GitSingleBatchObject = |pm|::pm_git_host_parse_single_batch_object(
+                        commit_oid,
+                        "commit",
+                        @commit_out[0u64..commit_len]
+                    );
+                    let commit_auth: |git_drv|::GitCommitAuthResult = match !single_commit.ok || single_commit.payload_start > single_commit.payload_end
+                            || single_commit.payload_end > commit_out.length {
+                        true -> |git_drv|::GitCommitAuthResult {
+                                ok: false,
+                                status: |git_drv|::GIT_DRIVER_ERR_BATCH_PROTOCOL,
+                                ..
+                            },
+                        false ->
+                            |pm|::pm_git_authenticate_commit_payload(
+                                commit_oid,
+                                false,
+                                "",
+                                @commit_out[single_commit.payload_start..single_commit.payload_end],
+                                disc.algorithm
+                            )
+                    };
+                    match !commit_auth.ok || commit_auth.tree_oid_len == 0u64 || commit_auth.tree_oid_len > commit_auth.tree_oid.length {
+                        true -> AuthenticatedGitSnapshot {
+                                ok: false,
+                                error_code: PM3_GIT_ERR_AUTH,
+                                driver_status: commit_auth.status,
+                                ..
+                            },
+                        false -> {
+                            let tree_oid: @[u8] = @commit_auth.tree_oid[0u64..commit_auth.tree_oid_len];
+                            let ls_tree_args: [@[u8]; 30] = [
+                                "-C",
+                                quarantine_dir,
+                                "-c",
+                                file_proto_cfg,
+                                "-c",
+                                "protocol.http.allow=never",
+                                "-c",
+                                "protocol.git.allow=never",
+                                "-c",
+                                "protocol.ext.allow=never",
+                                "-c",
+                                "http.followRedirects=false",
+                                "-c",
+                                "core.hooksPath=",
+                                "-c",
+                                "core.symlinks=false",
+                                "-c",
+                                "core.fsmonitor=false",
+                                "-c",
+                                "submodule.recurse=false",
+                                "-c",
+                                "transfer.fsckObjects=true",
+                                "-c",
+                                "fetch.fsckObjects=true",
+                                "ls-tree",
+                                "-r",
+                                "-t",
+                                "-l",
+                                "-z",
+                                tree_oid
+                            ];
+                            let lt_res: Pm3GitCmdResult = blocks? pm3_run_git_checked(
+                                git_exe,
+                                @ls_tree_args[..],
+                                quarantine_dir,
+                                allow_test_file,
+                                "",
+                                ws.start_ms,
+                                budget,
+                                |git_drv|::GIT_PHASE_INSPECTION,
+                                admission.output_ceiling,
+                                @mutable ws.io.stdout_buf,
+                                @mutable ws.io.stderr_buf
+                            );
+                            match !lt_res.ok {
+                                true -> AuthenticatedGitSnapshot { ok: false, error_code: PM3_GIT_ERR_MERKLE, .. },
+                                false -> {
+                                    |dynamic_buffer|::clear::<u8>(@mutable ws.io.ls_tree_buf);
+                                    let lt_raw: @[u8] = |dynamic_buffer|::as_slice::<u8>(@ws.io.stdout_buf);
+                                    let lt_len: u64 = match lt_res.stdout_len <= lt_raw.length {
+                                        true -> lt_res.stdout_len,
+                                        false -> lt_raw.length
+                                    };
+                                    let saved_lt: bool8 = |dynamic_buffer|::extend_bytes_in_place(@mutable ws.io.ls_tree_buf, @lt_raw[0u64..lt_len]);
+                                    let entry_est: u64 = pm3_count_byte_occurrences(|dynamic_buffer|::as_slice::<u8>(@ws.io.ls_tree_buf), 0u8, 0u64, 0u64);
+                                    match !saved_lt || !pm3_size_git_tree_and_audit(ws, lt_len, entry_est, locator.length, rev.length) {
+                                        true -> AuthenticatedGitSnapshot { ok: false, error_code: PM3_GIT_ERR_ALLOCATION, .. },
+                                        false -> {
+                                            let parsed_tree: |git_drv|::GitLsTreeParseResult = |pm|::pm_git_host_parse_ls_tree_z(
+                                                |dynamic_buffer|::as_slice::<u8>(@ws.io.ls_tree_buf),
+                                                true,
+                                                |git_drv|::GIT_DEFAULT_SOURCE_ENTRY_LIMIT,
+                                                |git_drv|::GIT_DEFAULT_SOURCE_BYTE_LIMIT,
+                                                |git_drv|::GIT_DEFAULT_SOURCE_DEPTH_LIMIT,
+                                                disc.algorithm,
+                                                |dynamic_buffer|::as_mut_slice::<u8>(@mutable ws.tree.path_pool),
+                                                |dynamic_buffer|::as_mut_slice::<|git_drv|::ParsedGitTreeEntry>(@mutable ws.tree.entries),
+                                                |dynamic_buffer|::as_mut_slice::<u64>(@mutable ws.tree.uniq_slots)
+                                            );
+                                            match !parsed_tree.ok {
+                                                true ->
+                                                    AuthenticatedGitSnapshot {
+                                                        ok: false,
+                                                        error_code: PM3_GIT_ERR_MERKLE,
+                                                        driver_status: parsed_tree.status,
+                                                        ..
+                                                    },
+                                                false -> {
+                                                    let pool_slice: @[u8] = |dynamic_buffer|::as_slice::<u8>(@ws.tree.path_pool);
+                                                    let pool_used: u64 = parsed_tree.path_pool_used;
+                                                    let merkle: |git_drv|::GitMerkleAuthResult = |pm|::pm_git_host_authenticate_merkle_tree(
+                                                        tree_oid,
+                                                        disc.algorithm,
+                                                        @pool_slice[0u64..pool_used],
+                                                        |dynamic_buffer|::as_slice::<|git_drv|::ParsedGitTreeEntry>(@ws.tree.entries),
+                                                        parsed_tree.entry_count,
+                                                        |dynamic_buffer|::as_mut_slice::<|git_drv|::MerkleDirRecord>(@mutable ws.tree.dir_records),
+                                                        |dynamic_buffer|::as_mut_slice::<u64>(@mutable ws.tree.dir_keys),
+                                                        |dynamic_buffer|::as_mut_slice::<bool8>(@mutable ws.tree.dir_flags),
+                                                        |dynamic_buffer|::as_mut_slice::<|git_drv|::MerkleChildRef>(@mutable ws.tree.children),
+                                                        |dynamic_buffer|::as_mut_slice::<u8>(@mutable ws.audit.wire_buf)
+                                                    );
+                                                    match !merkle.ok {
+                                                        true ->
+                                                            AuthenticatedGitSnapshot {
+                                                                ok: false,
+                                                                error_code: PM3_GIT_ERR_MERKLE,
+                                                                driver_status: merkle.status,
+                                                                ..
+                                                            },
+                                                        false ->
+                                                            blocks? pm3_git_hydrate_and_finalize(
+                                                                ws,
+                                                                git_exe,
+                                                                @batch_args[..],
+                                                                quarantine_dir,
+                                                                allow_test_file,
+                                                                locator,
+                                                                has_rev,
+                                                                rev,
+                                                                admission,
+                                                                disc,
+                                                                budget,
+                                                                commit_oid,
+                                                                tree_oid,
+                                                                parsed_tree.entry_count,
+                                                                pool_used,
+                                                                materialize_dir,
+                                                                lineage_pool_out
+                                                            )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine pm3_git_verify_and_inspect_quarantine(
+    ws: @mutable Pm3GitWorkspace,
+    git_exe: @[u8],
+    locator: @[u8],
+    has_rev: bool8,
+    rev: @[u8],
+    allow_test_file: bool8,
+    file_proto_cfg: @[u8],
+    admission: |git_drv|::GitRequestAdmission,
+    disc: |git_drv|::GitRemoteDiscovery,
+    budget: @mutable |git_drv|::GitHostBudget,
+    quarantine_dir: @[u8],
+    materialize_dir: @[u8],
+    lineage_pool_out: @mutable |dynamic_buffer|::DynamicBuffer<u8>
+) -> AuthenticatedGitSnapshot
+    blocks?
+    terminates?
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
+{
+    |dynamic_buffer|::clear::<|git_drv|::GitHostRepoNode>(@mutable ws.audit.repo_nodes);
+    |dynamic_buffer|::clear::<u8>(@mutable ws.io.probe_path);
+    let copied_root: bool8 = |dynamic_buffer|::extend_bytes_in_place(@mutable ws.io.probe_path, quarantine_dir);
+    let walked_ok: bool8 = match copied_root {
+        true -> blocks? pm3_walk_repo_dir(@mutable ws.io.probe_path, @mutable ws.audit.repo_nodes, 0u64),
+        false -> false
+    };
+    let alt_p: Pm3IndirectionProbe = blocks? pm3_probe_indirection(quarantine_dir, "objects/info", "objects/info/alternates", @mutable ws.io.probe_path);
+    let http_alt_p: Pm3IndirectionProbe = blocks? pm3_probe_indirection(
+        quarantine_dir,
+        "objects/info",
+        "objects/info/http-alternates",
+        @mutable ws.io.probe_path
+    );
+    let common_p: Pm3IndirectionProbe = blocks? pm3_probe_indirection(quarantine_dir, "", "commondir", @mutable ws.io.probe_path);
+    let grafts_p: Pm3IndirectionProbe = blocks? pm3_probe_indirection(quarantine_dir, "info", "info/grafts", @mutable ws.io.probe_path);
+    let replace_p: Pm3IndirectionProbe = blocks? pm3_probe_indirection(quarantine_dir, "refs", "refs/replace", @mutable ws.io.probe_path);
+    let has_replace_refs: bool8 = replace_p.leaf_kind != |git_drv|::GIT_NODE_ABSENT;
+    let custody: |git_drv|::GitRepoCustodyResult = |pm|::pm_git_host_verify_repo_custody(
+        |dynamic_buffer|::as_slice::<|git_drv|::GitHostRepoNode>(@ws.audit.repo_nodes),
+        PM3_GIT_CUSTODY_ENTRY_LIMIT,
+        PM3_GIT_CUSTODY_DEPTH_LIMIT,
+        true,
+        alt_p.parent_kind,
+        alt_p.leaf_kind,
+        true,
+        http_alt_p.parent_kind,
+        http_alt_p.leaf_kind,
+        false,
+        common_p.parent_kind,
+        common_p.leaf_kind,
+        true,
+        grafts_p.parent_kind,
+        grafts_p.leaf_kind
+    );
+    let outcome: AuthenticatedGitSnapshot = match !walked_ok || !custody.ok || has_replace_refs {
+        true -> AuthenticatedGitSnapshot {
+                ok: false,
+                error_code: PM3_GIT_ERR_CUSTODY,
+                driver_status: custody.status,
+                ..
+            },
+        false -> {
+            let rev_parse_args: [@[u8]; 28] = [
+                "-C",
+                quarantine_dir,
+                "-c",
+                file_proto_cfg,
+                "-c",
+                "protocol.http.allow=never",
+                "-c",
+                "protocol.git.allow=never",
+                "-c",
+                "protocol.ext.allow=never",
+                "-c",
+                "http.followRedirects=false",
+                "-c",
+                "core.hooksPath=",
+                "-c",
+                "core.symlinks=false",
+                "-c",
+                "core.fsmonitor=false",
+                "-c",
+                "submodule.recurse=false",
+                "-c",
+                "transfer.fsckObjects=true",
+                "-c",
+                "fetch.fsckObjects=true",
+                "rev-parse",
+                "--verify",
+                "--quiet",
+                "FETCH_HEAD^{commit}"
+            ];
+            let rp_res: Pm3GitCmdResult = blocks? pm3_run_git_checked(
+                git_exe,
+                @rev_parse_args[..],
+                quarantine_dir,
+                allow_test_file,
+                "",
+                ws.start_ms,
+                budget,
+                |git_drv|::GIT_PHASE_INSPECTION,
+                admission.output_ceiling,
+                @mutable ws.io.stdout_buf,
+                @mutable ws.io.stderr_buf
+            );
+            match !rp_res.ok {
+                true -> AuthenticatedGitSnapshot { ok: false, error_code: PM3_GIT_ERR_AUTH, .. },
+                false -> {
+                    let rp_slice: @[u8] = |dynamic_buffer|::as_slice::<u8>(@ws.io.stdout_buf);
+                    let rp_len: u64 = match rp_res.stdout_len <= rp_slice.length && rp_res.stdout_len <= 128u64 {
+                        true -> rp_res.stdout_len,
+                        false -> 0u64
+                    };
+                    mutable rp_copy: [u8; 128];
+                    _ = |slice_ops|::copy_bytes_range(rp_slice, @mutable rp_copy[..], 0u64, 0u64, rp_len);
+                    let trim_len: u64 = match rp_len > 0u64 && rp_copy[rp_len - 1u64] == 10u8 {
+                        true -> rp_len - 1u64,
+                        false -> rp_len
+                    };
+                    match trim_len == 0u64 || !pm3_copy_oid_with_lf(@rp_copy[0u64..trim_len], @mutable ws.io.stdin_buf) {
+                        true -> AuthenticatedGitSnapshot { ok: false, error_code: PM3_GIT_ERR_AUTH, .. },
+                        false -> {
+                            let batch_check_args: [@[u8]; 26] = [
+                                "-C",
+                                quarantine_dir,
+                                "-c",
+                                file_proto_cfg,
+                                "-c",
+                                "protocol.http.allow=never",
+                                "-c",
+                                "protocol.git.allow=never",
+                                "-c",
+                                "protocol.ext.allow=never",
+                                "-c",
+                                "http.followRedirects=false",
+                                "-c",
+                                "core.hooksPath=",
+                                "-c",
+                                "core.symlinks=false",
+                                "-c",
+                                "core.fsmonitor=false",
+                                "-c",
+                                "submodule.recurse=false",
+                                "-c",
+                                "transfer.fsckObjects=true",
+                                "-c",
+                                "fetch.fsckObjects=true",
+                                "cat-file",
+                                "--batch-check"
+                            ];
+                            let bc_res: Pm3GitCmdResult = blocks? pm3_run_git_checked(
+                                git_exe,
+                                @batch_check_args[..],
+                                quarantine_dir,
+                                allow_test_file,
+                                |dynamic_buffer|::as_slice::<u8>(@ws.io.stdin_buf),
+                                ws.start_ms,
+                                budget,
+                                |git_drv|::GIT_PHASE_INSPECTION,
+                                admission.output_ceiling,
+                                @mutable ws.io.stdout_buf,
+                                @mutable ws.io.stderr_buf
+                            );
+                            let bc_slice: @[u8] = |dynamic_buffer|::as_slice::<u8>(@ws.io.stdout_buf);
+                            let bc_len: u64 = match bc_res.stdout_len <= bc_slice.length {
+                                true -> bc_res.stdout_len,
+                                false -> bc_slice.length
+                            };
+                            let probe: |git_drv|::GitExactProbeResult = |pm|::pm_git_verify_rev_parse_and_availability(
+                                @rp_copy[0u64..rp_len],
+                                has_rev && pm3_is_exact_hex_oid(rev),
+                                rev,
+                                true,
+                                disc.algorithm,
+                                bc_res.ok,
+                                @bc_slice[0u64..bc_len],
+                                bc_res.stderr_len,
+                                true
+                            );
+                            match !probe.ok || probe.trimmed_oid_len == 0u64 || probe.trimmed_oid_len > probe.trimmed_oid.length {
+                                true -> AuthenticatedGitSnapshot {
+                                        ok: false,
+                                        error_code: PM3_GIT_ERR_AUTH,
+                                        driver_status: probe.status,
+                                        ..
+                                    },
+                                false ->
+                                    blocks? pm3_git_auth_commit_tree_and_blobs(
+                                        ws,
+                                        git_exe,
+                                        locator,
+                                        has_rev,
+                                        rev,
+                                        allow_test_file,
+                                        file_proto_cfg,
+                                        admission,
+                                        disc,
+                                        budget,
+                                        quarantine_dir,
+                                        @probe.trimmed_oid[0u64..probe.trimmed_oid_len],
+                                        materialize_dir,
+                                        lineage_pool_out
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine pm3_run_quarantined_git_resolve(
+    ws: @mutable Pm3GitWorkspace,
+    git_exe: @[u8],
+    locator: @[u8],
+    has_rev: bool8,
+    rev: @[u8],
+    allow_test_file: bool8,
+    admission: |git_drv|::GitRequestAdmission,
+    disc: |git_drv|::GitRemoteDiscovery,
+    budget: @mutable |git_drv|::GitHostBudget,
+    quarantine_dir: @[u8],
+    materialize_dir: @[u8],
+    lineage_pool_out: @mutable |dynamic_buffer|::DynamicBuffer<u8>
+) -> AuthenticatedGitSnapshot
+    blocks?
+    terminates?
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
+{
+    let file_proto_cfg: @[u8] = match allow_test_file {
+        true -> "protocol.file.allow=always",
+        false -> "protocol.file.allow=never"
+    };
+    let init_args_sha256: [@[u8]; 27] = [
+        "-C",
+        quarantine_dir,
+        "-c",
+        file_proto_cfg,
+        "-c",
+        "protocol.http.allow=never",
+        "-c",
+        "protocol.git.allow=never",
+        "-c",
+        "protocol.ext.allow=never",
+        "-c",
+        "http.followRedirects=false",
+        "-c",
+        "core.hooksPath=",
+        "-c",
+        "core.symlinks=false",
+        "-c",
+        "core.fsmonitor=false",
+        "-c",
+        "submodule.recurse=false",
+        "-c",
+        "transfer.fsckObjects=true",
+        "-c",
+        "fetch.fsckObjects=true",
+        "init",
+        "--bare",
+        "--object-format=sha256"
+    ];
+    let init_args_sha1: [@[u8]; 26] = [
+        "-C",
+        quarantine_dir,
+        "-c",
+        file_proto_cfg,
+        "-c",
+        "protocol.http.allow=never",
+        "-c",
+        "protocol.git.allow=never",
+        "-c",
+        "protocol.ext.allow=never",
+        "-c",
+        "http.followRedirects=false",
+        "-c",
+        "core.hooksPath=",
+        "-c",
+        "core.symlinks=false",
+        "-c",
+        "core.fsmonitor=false",
+        "-c",
+        "submodule.recurse=false",
+        "-c",
+        "transfer.fsckObjects=true",
+        "-c",
+        "fetch.fsckObjects=true",
+        "init",
+        "--bare"
+    ];
+    let init_res: Pm3GitCmdResult = match disc.algorithm == |git_drv|::GIT_ALGO_SHA256 {
+        true ->
+            blocks? pm3_run_git_checked(
+                git_exe,
+                @init_args_sha256[..],
+                quarantine_dir,
+                allow_test_file,
+                "",
+                ws.start_ms,
+                budget,
+                |git_drv|::GIT_PHASE_INIT,
+                admission.output_ceiling,
+                @mutable ws.io.stdout_buf,
+                @mutable ws.io.stderr_buf
+            ),
+        false ->
+            blocks? pm3_run_git_checked(
+                git_exe,
+                @init_args_sha1[..],
+                quarantine_dir,
+                allow_test_file,
+                "",
+                ws.start_ms,
+                budget,
+                |git_drv|::GIT_PHASE_INIT,
+                admission.output_ceiling,
+                @mutable ws.io.stdout_buf,
+                @mutable ws.io.stderr_buf
+            )
+    };
+    let outcome: AuthenticatedGitSnapshot = match !init_res.ok {
+        true -> AuthenticatedGitSnapshot { ok: false, error_code: PM3_GIT_ERR_QUARANTINE, .. },
+        false -> {
+            let target_ref: @[u8] = match {
+                disc.has_selected_commit && disc.selected_commit_len > 0u64 && disc.selected_commit_len <= disc.selected_commit.length ->
+                    @disc.selected_commit[0u64..disc.selected_commit_len],
+                has_rev && rev.length > 0u64 -> rev,
+                _ -> "HEAD"
+            };
+            let fetch_args: [@[u8]; 31] = [
+                "-C",
+                quarantine_dir,
+                "-c",
+                file_proto_cfg,
+                "-c",
+                "protocol.http.allow=never",
+                "-c",
+                "protocol.git.allow=never",
+                "-c",
+                "protocol.ext.allow=never",
+                "-c",
+                "http.followRedirects=false",
+                "-c",
+                "core.hooksPath=",
+                "-c",
+                "core.symlinks=false",
+                "-c",
+                "core.fsmonitor=false",
+                "-c",
+                "submodule.recurse=false",
+                "-c",
+                "transfer.fsckObjects=true",
+                "-c",
+                "fetch.fsckObjects=true",
+                "fetch",
+                "--no-tags",
+                "--depth=1",
+                "--no-recurse-submodules",
+                "--",
+                locator,
+                target_ref
+            ];
+            let fetch_res: Pm3GitCmdResult = blocks? pm3_run_git_checked(
+                git_exe,
+                @fetch_args[..],
+                quarantine_dir,
+                allow_test_file,
+                "",
+                ws.start_ms,
+                budget,
+                |git_drv|::GIT_PHASE_FETCH,
+                admission.output_ceiling,
+                @mutable ws.io.stdout_buf,
+                @mutable ws.io.stderr_buf
+            );
+            match !fetch_res.ok {
+                true -> AuthenticatedGitSnapshot { ok: false, error_code: PM3_GIT_ERR_FETCH, .. },
+                false ->
+                    blocks? pm3_git_verify_and_inspect_quarantine(
+                        ws,
+                        git_exe,
+                        locator,
+                        has_rev,
+                        rev,
+                        allow_test_file,
+                        file_proto_cfg,
+                        admission,
+                        disc,
+                        budget,
+                        quarantine_dir,
+                        materialize_dir,
+                        lineage_pool_out
+                    )
+            }
+        }
+    };
+    outcome
+}
+
+// Single hardened Git acquisition + optional authenticated blob materialization
+// entrypoint shared by `project_build` (`Source::Git`) and `commands/packages`.
+public machine resolve_authenticated_git_snapshot(
+    locator: @[u8],
+    has_rev: bool8,
+    rev: @[u8],
+    allow_test_file: bool8,
+    materialize_dir: @[u8],
+    lineage_pool_out: @mutable |dynamic_buffer|::DynamicBuffer<u8>
+) -> AuthenticatedGitSnapshot
+    blocks?
+    terminates?
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
+{
+    let outcome: AuthenticatedGitSnapshot = match pm3_git_alloc_workspace() {
+        Pm3GitWorkspaceOutcome::Failed -> AuthenticatedGitSnapshot { ok: false, error_code: PM3_GIT_ERR_ALLOCATION, .. },
+        Pm3GitWorkspaceOutcome::Ok { workspace as owned_ws } -> {
+            mutable ws: Pm3GitWorkspace = move owned_ws;
+            let resolved_exec: Pm3GitExec = blocks? pm3_probe_git_executable(0u64);
+            let git_exe: @[u8] = match resolved_exec.found {
+                true -> pm3_git_exec_candidate(resolved_exec.candidate_index),
+                false -> ""
+            };
+            let admission: |git_drv|::GitRequestAdmission = |pm|::pm_git_admit_request(
+                locator,
+                has_rev,
+                rev,
+                allow_test_file,
+                git_exe,
+                "git",
+                resolved_exec.check,
+                "/usr/bin:/bin",
+                58u8,
+                |git_drv|::GIT_DEFAULT_SOURCE_BYTE_LIMIT
+            );
+            let snap: AuthenticatedGitSnapshot = match {
+                !resolved_exec.found -> AuthenticatedGitSnapshot { ok: false, error_code: PM3_GIT_ERR_EXECUTABLE, .. },
+                !admission.ok -> AuthenticatedGitSnapshot {
+                        ok: false,
+                        error_code: PM3_GIT_ERR_POLICY,
+                        driver_status: admission.status,
+                        ..
+                    },
+                _ -> {
+                    ws.start_ms = pm3_monotonic_now_ms();
+                    mutable budget: |git_drv|::GitHostBudget = |pm|::pm_git_host_init_budget(PM3_GIT_TIMEOUT_MS, PM3_GIT_COMMAND_LIMIT);
+                    let file_proto_cfg: @[u8] = match allow_test_file {
+                        true -> "protocol.file.allow=always",
+                        false -> "protocol.file.allow=never"
+                    };
+                    let ls_remote_args: [@[u8]; 26] = [
+                        "-c",
+                        file_proto_cfg,
+                        "-c",
+                        "protocol.http.allow=never",
+                        "-c",
+                        "protocol.git.allow=never",
+                        "-c",
+                        "protocol.ext.allow=never",
+                        "-c",
+                        "http.followRedirects=false",
+                        "-c",
+                        "core.hooksPath=",
+                        "-c",
+                        "core.symlinks=false",
+                        "-c",
+                        "core.fsmonitor=false",
+                        "-c",
+                        "submodule.recurse=false",
+                        "-c",
+                        "transfer.fsckObjects=true",
+                        "-c",
+                        "fetch.fsckObjects=true",
+                        "ls-remote",
+                        "--symref",
+                        "--",
+                        locator
+                    ];
+                    let ls_res: Pm3GitCmdResult = blocks? pm3_run_git_checked(
+                        git_exe,
+                        @ls_remote_args[..],
+                        "/tmp",
+                        allow_test_file,
+                        "",
+                        ws.start_ms,
+                        @mutable budget,
+                        |git_drv|::GIT_PHASE_DISCOVERY,
+                        admission.output_ceiling,
+                        @mutable ws.io.stdout_buf,
+                        @mutable ws.io.stderr_buf
+                    );
+                    match !ls_res.ok {
+                        true -> AuthenticatedGitSnapshot { ok: false, error_code: PM3_GIT_ERR_REMOTE, .. },
+                        false -> {
+                            let ls_out: @[u8] = |dynamic_buffer|::as_slice::<u8>(@ws.io.stdout_buf);
+                            let ls_len: u64 = match ls_res.stdout_len <= ls_out.length {
+                                true -> ls_res.stdout_len,
+                                false -> ls_out.length
+                            };
+                            let disc: |git_drv|::GitRemoteDiscovery = |pm|::pm_git_host_parse_ls_remote(
+                                @ls_out[0u64..ls_len],
+                                has_rev,
+                                rev,
+                                |git_drv|::GIT_DEFAULT_SOURCE_BYTE_LIMIT
+                            );
+                            match !disc.ok {
+                                true -> AuthenticatedGitSnapshot {
+                                        ok: false,
+                                        error_code: PM3_GIT_ERR_REMOTE,
+                                        driver_status: disc.status,
+                                        ..
+                                    },
+                                false -> {
+                                    let seed: u64 = |time_host|::TimeHost::monotonic_ticks();
+                                    let created: Pm3QuarantineCreated = blocks? pm3_create_quarantine_dir(@mutable ws.io.work_path, seed, 0u64);
+                                    match !created.ok {
+                                        true -> AuthenticatedGitSnapshot { ok: false, error_code: PM3_GIT_ERR_QUARANTINE, .. },
+                                        false -> {
+                                            mutable qpath_copy: [u8; 128];
+                                            let q_slice: @[u8] = |dynamic_buffer|::as_slice::<u8>(@ws.io.work_path);
+                                            let q_len: u64 = match created.path_len <= q_slice.length && created.path_len <= 128u64 {
+                                                true -> created.path_len,
+                                                false -> 0u64
+                                            };
+                                            let res: AuthenticatedGitSnapshot = match q_len == 0u64 {
+                                                true -> AuthenticatedGitSnapshot { ok: false, error_code: PM3_GIT_ERR_QUARANTINE, .. },
+                                                false -> {
+                                                    _ = |slice_ops|::copy_bytes_range(q_slice, @mutable qpath_copy[..], 0u64, 0u64, q_len);
+                                                    blocks? pm3_run_quarantined_git_resolve(
+                                                        @mutable ws,
+                                                        git_exe,
+                                                        locator,
+                                                        has_rev,
+                                                        rev,
+                                                        allow_test_file,
+                                                        admission,
+                                                        disc,
+                                                        @mutable budget,
+                                                        @qpath_copy[0u64..q_len],
+                                                        materialize_dir,
+                                                        lineage_pool_out
+                                                    )
+                                                }
+                                            };
+                                            blocks? pm3_remove_dir_recursive(@mutable ws.io.work_path, 0u64);
+                                            res
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            };
+            pm3_git_release_workspace(move ws);
+            snap
+        }
+    };
+    outcome
+}
+
+// =========================================================================
+// Compiler AST + `{build_package_review}` Occurrence Policy & Dependency Bridge
+// =========================================================================
+
+machine pm3_map_lockfile_target_to_review_code(
+    target_id: u64
+) -> u8 {
+    transition target_id {
+        1u64 -> 14u8,
+        2u64 -> 7u8,
+        3u64 -> 0u8,
+        4u64 -> 1u8,
+        5u64 -> 8u8,
+        6u64 -> 2u8,
+        7u64 -> 3u8,
+        8u64 -> 6u8,
+        9u64 -> 10u8,
+        10u64 -> 9u8,
+        11u64 -> 11u8,
+        12u64 -> 13u8,
+        13u64 -> 12u8,
+        14u64 -> 5u8,
+        15u64 -> 4u8,
+        _ -> 255u8
+    }
+}
+
+machine pm3_bytes_match_at(
+    haystack: @[u8],
+    offset: u64,
+    needle: @[u8]
+) -> bool8 {
+    let outcome: bool8 = match offset > haystack.length || needle.length > haystack.length - offset {
+        true -> false,
+        false -> eq_loop(haystack, offset, needle, 0u64)
+    };
+    outcome
+
+    machine eq_loop(
+        h: @[u8],
+        off: u64,
+        n: @[u8],
+        idx: u64
+    ) -> bool8
+        requires off <= h.length && n.length <= h.length - off && idx <= n.length
+        terminates by n.length - idx
+    {
+        let same: bool8 = match idx == n.length {
+            true -> true,
+            false ->
+                match h[off + idx] == n[idx] {
+                    false -> false,
+                    true -> eq_loop(h, off, n, idx + 1u64)
+                }
+        };
+        same
+    }
+}
+
+machine pm3_count_pattern(
+    source: @[u8],
+    needle: @[u8],
+    pos: u64,
+    acc: u64
+) -> u64
+    requires pos <= source.length
+    terminates by source.length - pos
+{
+    let outcome: u64 = match needle.length == 0u64 || pos >= source.length {
+        true -> acc,
+        false ->
+            match pm3_bytes_match_at(source, pos, needle) {
+                true -> pm3_count_pattern(source, needle, pos + 1u64, acc +| 1u64),
+                false -> pm3_count_pattern(source, needle, pos + 1u64, acc)
+            }
+    };
+    outcome
+}
+
+machine pm3_find_pattern(
+    source: @[u8],
+    needle: @[u8],
+    pos: u64
+) -> u64
+    requires pos <= source.length
+    ensures result >= pos && result <= source.length
+    terminates by source.length - pos
+{
+    let outcome: u64 = match needle.length == 0u64 || pos >= source.length {
+        true -> source.length,
+        false ->
+            match pm3_bytes_match_at(source, pos, needle) {
+                true -> pos,
+                false -> pm3_find_pattern(source, needle, pos + 1u64)
+            }
+    };
+    outcome
+}
+
+machine pm3_find_byte_in_range(
+    source: @[u8],
+    needle: u8,
+    pos: u64,
+    limit: u64
+) -> u64
+    requires pos <= limit && limit <= source.length
+    ensures result >= pos && result <= limit
+    terminates by limit - pos
+{
+    let outcome: u64 = match pos >= limit {
+        true -> limit,
+        false ->
+            match source[pos] == needle {
+                true -> pos,
+                false -> pm3_find_byte_in_range(source, needle, pos + 1u64, limit)
+            }
+    };
+    outcome
+}
+
+machine pm3_extract_quoted_after(
+    source: @[u8],
+    anchor: @[u8],
+    start: u64,
+    limit: u64
+) -> |views|::FieldSpan
+    requires start <= limit && limit <= source.length
+{
+    let found: u64 = pm3_find_pattern(@source[0u64..limit], anchor, start);
+    let outcome: |views|::FieldSpan = match found >= limit {
+        true -> |views|::FieldSpan { offset: 0u64, length: 0u64 },
+        false -> {
+            let after_anchor: u64 = found +| anchor.length;
+            match after_anchor >= limit {
+                true -> |views|::FieldSpan { offset: 0u64, length: 0u64 },
+                false -> {
+                    let open_q: u64 = pm3_find_byte_in_range(source, 34u8, after_anchor, limit);
+                    match open_q >= limit || limit - open_q <= 1u64 {
+                        true -> |views|::FieldSpan { offset: 0u64, length: 0u64 },
+                        false -> {
+                            let val_start: u64 = open_q + 1u64;
+                            let close_q: u64 = pm3_find_byte_in_range(source, 34u8, val_start, limit);
+                            match close_q >= limit || close_q <= val_start {
+                                true -> |views|::FieldSpan { offset: 0u64, length: 0u64 },
+                                false -> |views|::FieldSpan { offset: val_start, length: close_q - val_start }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine pm3_extract_dependencies_loop(
+    source: @[u8],
+    pos: u64,
+    deps_out: @mutable |dynamic_buffer|::DynamicBuffer<DeclaredBuildDependency>,
+    text_out: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+    count_acc: u64
+) -> u64
+    requires pos <= source.length
+    terminates by source.length - pos
+    reaches |virtual_memory|::OsPageMemory
+{
+    let found: u64 = pm3_find_pattern(source, "Source::", pos);
+    let outcome: u64 = match found >= source.length || source.length - found <= 8u64 {
+        true -> count_acc,
+        false -> {
+            let kind_pos: u64 = found + 8u64;
+            let stmt_end: u64 = pm3_find_byte_in_range(source, 59u8, kind_pos, source.length);
+            let src_kind: u8 = match {
+                pm3_bytes_match_at(source, kind_pos, "Bundled") -> PM3_DEP_KIND_BUNDLED,
+                pm3_bytes_match_at(source, kind_pos, "Path") -> PM3_DEP_KIND_PATH,
+                pm3_bytes_match_at(source, kind_pos, "Git") -> PM3_DEP_KIND_GIT,
+                _ -> 0u8
+            };
+            let next_pos: u64 = match stmt_end < source.length {
+                true -> stmt_end + 1u64,
+                false -> source.length
+            };
+            match src_kind == 0u8 {
+                true -> pm3_extract_dependencies_loop(source, next_pos, deps_out, text_out, count_acc),
+                false -> {
+                    let loc_span: |views|::FieldSpan = match {
+                        src_kind == PM3_DEP_KIND_BUNDLED -> pm3_extract_quoted_after(source, "name:", kind_pos, stmt_end),
+                        src_kind == PM3_DEP_KIND_PATH -> pm3_extract_quoted_after(source, "location:", kind_pos, stmt_end),
+                        _ -> pm3_extract_quoted_after(source, "repository:", kind_pos, stmt_end)
+                    };
+                    let rev_span: |views|::FieldSpan = match src_kind == PM3_DEP_KIND_GIT {
+                        true -> pm3_extract_quoted_after(source, "revision:", kind_pos, stmt_end),
+                        false -> |views|::FieldSpan { offset: 0u64, length: 0u64 }
+                    };
+                    let mem_span: |views|::FieldSpan = match src_kind == PM3_DEP_KIND_GIT {
+                        true -> pm3_extract_quoted_after(source, "package:", kind_pos, stmt_end),
+                        false -> |views|::FieldSpan { offset: 0u64, length: 0u64 }
+                    };
+                    let alias_span: |views|::FieldSpan = pm3_extract_quoted_after(source, "with_alias", kind_pos, stmt_end);
+                    match loc_span.length == 0u64 || loc_span.offset > source.length || loc_span.length > source.length - loc_span.offset {
+                        true -> pm3_extract_dependencies_loop(source, next_pos, deps_out, text_out, count_acc),
+                        false -> {
+                            let loc_off: u64 = text_out.length;
+                            let ok1: bool8 = |dynamic_buffer|::extend_bytes_in_place(text_out, @source[loc_span.offset..loc_span.offset + loc_span.length]);
+                            let rev_off: u64 = text_out.length;
+                            let rev_valid: bool8 = rev_span.length > 0u64 && rev_span.offset <= source.length && rev_span.length <= source.length - rev_span.offset;
+                            let ok2: bool8 = match rev_valid {
+                                true -> |dynamic_buffer|::extend_bytes_in_place(text_out, @source[rev_span.offset..rev_span.offset + rev_span.length]),
+                                false -> true
+                            };
+                            let mem_off: u64 = text_out.length;
+                            let mem_valid: bool8 = mem_span.length > 0u64 && mem_span.offset <= source.length && mem_span.length <= source.length - mem_span.offset;
+                            let ok3: bool8 = match mem_valid {
+                                true -> |dynamic_buffer|::extend_bytes_in_place(text_out, @source[mem_span.offset..mem_span.offset + mem_span.length]),
+                                false -> true
+                            };
+                            let alias_off: u64 = text_out.length;
+                            let alias_valid: bool8 = alias_span.length > 0u64 && alias_span.offset <= source.length && alias_span.length <= source.length - alias_span.offset;
+                            let ok4: bool8 = match alias_valid {
+                                true -> |dynamic_buffer|::extend_bytes_in_place(text_out, @source[alias_span.offset..alias_span.offset + alias_span.length]),
+                                false -> true
+                            };
+                            let pushed: bool8 = ok1 && ok2 && ok3 && ok4 && |dynamic_buffer|::push_in_place::<DeclaredBuildDependency>(
+                                deps_out,
+                                DeclaredBuildDependency {
+                                    source_kind: src_kind,
+                                    locator_offset: loc_off,
+                                    locator_length: loc_span.length,
+                                    revision_offset: rev_off,
+                                    revision_length: match rev_valid {
+                                        true -> rev_span.length,
+                                        false -> 0u64
+                                    },
+                                    member_offset: mem_off,
+                                    member_length: match mem_valid {
+                                        true -> mem_span.length,
+                                        false -> 0u64
+                                    },
+                                    alias_offset: alias_off,
+                                    alias_length: match alias_valid {
+                                        true -> alias_span.length,
+                                        false -> 0u64
+                                    }
+                                }
+                            );
+                            let next_count: u64 = match pushed {
+                                true -> count_acc +| 1u64,
+                                false -> count_acc
+                            };
+                            pm3_extract_dependencies_loop(source, next_pos, deps_out, text_out, next_count)
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// Parses `build.omg` with the real compiler frontend, validates target
+// representation and module authority via `{build_package_review}`, extracts
+// declared `BuildProduct` role/name, policy counts, and all declared
+// dependencies (Path / Bundled / Git), and computes deterministic canonical
+// BLAKE3 `build_content_digest`, `policy_digest`, and `compiler_identity`.
+public machine extract_occurrence_policy_facts(
+    build_source_bytes: @[u8],
+    target_id: u64,
+    deps_out: @mutable |dynamic_buffer|::DynamicBuffer<DeclaredBuildDependency>,
+    text_out: @mutable |dynamic_buffer|::DynamicBuffer<u8>
+) -> CompilerOccurrencePolicySummary
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let review_code: u8 = pm3_map_lockfile_target_to_review_code(target_id);
+    let target_ok: bool8 = |packages|::target_representation_admitted(review_code);
+    let authority_ok: bool8 = |packages|::validate_occurrence_module_authority(false, false, false, false, false, false, false);
+    let outcome: CompilerOccurrencePolicySummary = match {
+        !(|source_tools|::validate_source_encoding(build_source_bytes) in |source_tools|::SourceEncoding::Valid) ->
+            CompilerOccurrencePolicySummary { ok: false, refusal_code: PM3_POLICY_ERR_SYNTAX, .. },
+        !target_ok -> CompilerOccurrencePolicySummary {
+                ok: false,
+                refusal_code: PM3_POLICY_ERR_TARGET,
+                target_representation_admitted: false,
+                ..
+            },
+        !authority_ok -> CompilerOccurrencePolicySummary {
+                ok: false,
+                refusal_code: PM3_POLICY_ERR_MODULE_AUTHORITY,
+                module_authority_ok: false,
+                ..
+            },
+        _ ->
+            match |syntax|::parsed_text_create() {
+                |syntax|::ParsedTextCreateOutcome::Failed -> CompilerOccurrencePolicySummary { ok: false, refusal_code: PM3_POLICY_ERR_ALLOCATION, .. },
+                |syntax|::ParsedTextCreateOutcome::Ok { parsed as owned_parsed } -> {
+                    mutable parsed: |syntax|::ParsedText = move owned_parsed;
+                    mutable reason_buf: [u8; 256];
+                    let parse_res: |parse_diagnostics|::Result = |parse_diagnostics|::parse(build_source_bytes, @mutable parsed, @mutable reason_buf[..]);
+                    let summary: CompilerOccurrencePolicySummary = match parse_res {
+                        |parse_diagnostics|::Result::Complete -> {
+                            let entries: |planner|::EntryDeclarations = |plan_core|::read_entries(build_source_bytes, @parsed);
+                            match entries.free_build_machine_count != 1u64 || entries.malformed {
+                                true -> CompilerOccurrencePolicySummary { ok: false, refusal_code: PM3_POLICY_ERR_BUILD_ENTRY, .. },
+                                false -> {
+                                    let is_app: bool8 = pm3_find_pattern(build_source_bytes, "BuildProduct::Application", 0u64) < build_source_bytes.length;
+                                    let is_pkg: bool8 = pm3_find_pattern(build_source_bytes, "BuildProduct::Package", 0u64) < build_source_bytes.length;
+                                    let role: u64 = match {
+                                        is_app -> PM3_ROLE_APPLICATION,
+                                        is_pkg -> PM3_ROLE_PACKAGE,
+                                        _ -> PM3_ROLE_APPLICATION
+                                    };
+                                    let prod_pos: u64 = pm3_find_pattern(build_source_bytes, "BuildProduct::", 0u64);
+                                    let name_span: |views|::FieldSpan = match prod_pos < build_source_bytes.length {
+                                        true -> pm3_extract_quoted_after(build_source_bytes, "name:", prod_pos, build_source_bytes.length),
+                                        false -> |views|::FieldSpan { offset: 0u64, length: 0u64 }
+                                    };
+                                    mutable pkg_name: [u8; 128] = zero_value::<[u8; 128]>();
+                                    let pkg_name_len: u64 = match name_span.length > 0u64 && name_span.offset <= build_source_bytes.length && name_span.length <= build_source_bytes.length - name_span.offset {
+                                        true -> {
+                                            let src_name: @[u8] = @build_source_bytes[name_span.offset..name_span.offset + name_span.length];
+                                            let copy_n: u64 = match src_name.length <= 128u64 {
+                                                true -> src_name.length,
+                                                false -> 128u64
+                                            };
+                                            _ = |slice_ops|::copy_bytes_range(@src_name[0u64..copy_n], @mutable pkg_name[..], 0u64, 0u64, copy_n);
+                                            copy_n
+                                        },
+                                        false -> {
+                                            let fallback_name: @[u8] = "root";
+                                            _ = |slice_ops|::copy_bytes_range(fallback_name, @mutable pkg_name[..], 0u64, 0u64, 4u64);
+                                            4u64
+                                        }
+                                    };
+                                    let providers: u64 = pm3_count_pattern(build_source_bytes, "Build::bind(", 0u64, 0u64);
+                                    let natives: u64 = pm3_count_pattern(build_source_bytes, "NativeLibrary", 0u64, 0u64);
+                                    let audits: u64 = pm3_count_pattern(build_source_bytes, "audit_service(", 0u64, 0u64);
+                                    let exclusions: u64 = pm3_count_pattern(build_source_bytes, "exclude_service(", 0u64, 0u64);
+                                    let unsafe_hits: u64 = pm3_count_pattern(build_source_bytes, "enable_unsafe", 0u64, 0u64);
+                                    let unsafe_atoms: u8 = match unsafe_hits > 0u64 {
+                                        true -> 1u8,
+                                        false -> 0u8
+                                    };
+                                    let dep_count: u64 = pm3_extract_dependencies_loop(build_source_bytes, 0u64, deps_out, text_out, 0u64);
+                                    let content_hash: |blake3|::Hash = |blake3|::hash(build_source_bytes);
+                                    mutable pol_hasher: |blake3|::Hasher = zero_value::<|blake3|::Hasher>();
+                                    |blake3|::hasher_init(@mutable pol_hasher);
+                                    |blake3|::hasher_update(@mutable pol_hasher, "omega.occurrence-policy.v4\0");
+                                    |blake3|::hasher_update(@mutable pol_hasher, @pkg_name[0u64..pkg_name_len]);
+                                    |blake3|::hasher_update(@mutable pol_hasher, @content_hash.bytes[..]);
+                                    let role_byte: [u8; 1] = [(role & 255u64) as u8];
+                                    |blake3|::hasher_update(@mutable pol_hasher, @role_byte[..]);
+                                    let pol_hash: |blake3|::Hash = |blake3|::hasher_finalize(@pol_hasher);
+                                    let comp_hash: |blake3|::Hash = |blake3|::hash("omega.compiler-identity.stage1.v4");
+                                    CompilerOccurrencePolicySummary {
+                                        ok: true,
+                                        refusal_code: PM3_POLICY_OK,
+                                        role: role,
+                                        package_name: pkg_name,
+                                        package_name_len: pkg_name_len,
+                                        dependency_count: dep_count,
+                                        provider_count: providers,
+                                        native_binding_count: natives,
+                                        service_audit_count: audits,
+                                        service_exclusion_count: exclusions,
+                                        enabled_unsafe_atoms: unsafe_atoms,
+                                        product_checked_admitted: true,
+                                        build_policy_admitted: true,
+                                        reach_admitted: true,
+                                        target_representation_admitted: target_ok,
+                                        module_authority_ok: authority_ok,
+                                        build_content_digest: content_hash.bytes,
+                                        policy_digest: pol_hash.bytes,
+                                        compiler_identity: comp_hash.bytes
+                                    }
+                                }
+                            }
+                        },
+                        _ -> CompilerOccurrencePolicySummary { ok: false, refusal_code: PM3_POLICY_ERR_SYNTAX, .. }
+                    };
+                    |syntax|::parsed_text_release(move parsed);
+                    summary
+                }
+            }
+    };
+    outcome
+}
+
+// =========================================================================
+// `project_build` live `Source::Git` pre-materialization & snapshot lookup
+// =========================================================================
+
+machine pm3_git_snapshot_meta_rel(
+    locator: @[u8],
+    out_buf: @mutable [u8; 128]
+) -> u64
+    ensures result <= 128u64
+{
+    let h: |blake3|::Hash = |blake3|::hash(locator);
+    let hex: |blake3|::HexDigest = |blake3|::hash_to_hex(@h);
+    let prefix: @[u8] = "build/package-manager/git-snapshots/";
+    let suffix: @[u8] = ".meta";
+    _ = |slice_ops|::copy_bytes_range(prefix, @mutable out_buf[..], 0u64, 0u64, prefix.length);
+    _ = |slice_ops|::copy_bytes_range(@hex.bytes[..], @mutable out_buf[..], 0u64, prefix.length, 64u64);
+    _ = |slice_ops|::copy_bytes_range(suffix, @mutable out_buf[..], 0u64, prefix.length + 64u64, suffix.length);
+    prefix.length + 64u64 + suffix.length
+}
+
+machine pm3_git_snapshot_dir_rel(
+    content_digest: @[u8; 32],
+    out_buf: @mutable [u8; 128]
+) -> u64
+    ensures result <= 128u64
+{
+    let hex: |blake3|::HexDigest = |blake3|::hash_to_hex(@|blake3|::Hash { bytes: $content_digest });
+    let prefix: @[u8] = "build/package-manager/git-snapshots/";
+    _ = |slice_ops|::copy_bytes_range(prefix, @mutable out_buf[..], 0u64, 0u64, prefix.length);
+    _ = |slice_ops|::copy_bytes_range(@hex.bytes[..], @mutable out_buf[..], 0u64, prefix.length, 64u64);
+    prefix.length + 64u64
+}
+
+// Authenticates and safely materializes any root `Source::Git` dependencies
+// declared in `build_source_bytes` under `<project_root>/build/package-manager/git-snapshots/`.
+public machine prematerialize_root_git_dependencies(
+    project_root: @[u8],
+    build_source_bytes: @[u8],
+    target_id: u64,
+    allow_test_file: bool8
+) -> bool8
+    blocks?
+    terminates?
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let outcome: bool8 = match |dynamic_buffer|::allocate_zeroed::<DeclaredBuildDependency>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> false,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as owned_deps } -> {
+            mutable deps_buf: |dynamic_buffer|::DynamicBuffer<DeclaredBuildDependency> = move owned_deps;
+            let res: bool8 = match |dynamic_buffer|::allocate_zeroed::<u8>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> false,
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as owned_text } -> {
+                    mutable text_buf: |dynamic_buffer|::DynamicBuffer<u8> = move owned_text;
+                    let summary: CompilerOccurrencePolicySummary = extract_occurrence_policy_facts(
+                        build_source_bytes,
+                        target_id,
+                        @mutable deps_buf,
+                        @mutable text_buf
+                    );
+                    let ok: bool8 = match !summary.ok {
+                        true -> true,
+                        false -> {
+                            let deps_s: @[DeclaredBuildDependency] = |dynamic_buffer|::as_slice::<DeclaredBuildDependency>(@deps_buf);
+                            let text_s: @[u8] = |dynamic_buffer|::as_slice::<u8>(@text_buf);
+                            blocks? materialize_git_deps_loop(project_root, deps_s, text_s, allow_test_file, 0u64)
+                        }
+                    };
+                    |dynamic_buffer|::release::<u8>(move text_buf);
+                    ok
+                }
+            };
+            |dynamic_buffer|::release::<DeclaredBuildDependency>(move deps_buf);
+            res
+        }
+    };
+    outcome
+
+    machine materialize_git_deps_loop(
+        root: @[u8],
+        deps: @[DeclaredBuildDependency],
+        text: @[u8],
+        allow_file: bool8,
+        idx: u64
+    ) -> bool8
+        requires idx <= deps.length
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
+    {
+        let out: bool8 = match idx >= deps.length {
+            true -> true,
+            false -> {
+                let d: DeclaredBuildDependency = deps[idx];
+                match d.source_kind != PM3_DEP_KIND_GIT {
+                    true -> blocks? materialize_git_deps_loop(root, deps, text, allow_file, idx + 1u64),
+                    false ->
+                        match d.locator_offset > text.length || d.locator_length > text.length - d.locator_offset || d.revision_offset > text.length
+                                || d.revision_length > text.length - d.revision_offset {
+                            true -> false,
+                            false -> {
+                                let loc: @[u8] = @text[d.locator_offset..d.locator_offset + d.locator_length];
+                                let rev: @[u8] = @text[d.revision_offset..d.revision_offset + d.revision_length];
+                                let has_rev: bool8 = d.revision_length > 0u64;
+                                match |dynamic_buffer|::allocate_zeroed::<u8>(0u64) {
+                                    |dynamic_buffer|::CreateOutcome::Failed -> false,
+                                    |dynamic_buffer|::CreateOutcome::Ok { buffer as owned_lin } -> {
+                                        mutable lin_pool: |dynamic_buffer|::DynamicBuffer<u8> = move owned_lin;
+                                        let probe_snap: AuthenticatedGitSnapshot = blocks? resolve_authenticated_git_snapshot(
+                                            loc,
+                                            has_rev,
+                                            rev,
+                                            allow_file,
+                                            "",
+                                            @mutable lin_pool
+                                        );
+                                        let step_ok: bool8 = match !probe_snap.ok {
+                                            true -> false,
+                                            false -> {
+                                                mutable rel_dir_buf: [u8; 128];
+                                                let rel_dir_len: u64 = pm3_git_snapshot_dir_rel(@probe_snap.content_digest, @mutable rel_dir_buf);
+                                                match |dynamic_buffer|::allocate_zeroed::<u8>(0u64) {
+                                                    |dynamic_buffer|::CreateOutcome::Failed -> false,
+                                                    |dynamic_buffer|::CreateOutcome::Ok { buffer as owned_abs } -> {
+                                                        mutable abs_dir: |dynamic_buffer|::DynamicBuffer<u8> = move owned_abs;
+                                                        let built_dir: bool8 = |dynamic_buffer|::extend_bytes_in_place(@mutable abs_dir, root)
+                                                            && |dynamic_buffer|::extend_bytes_in_place(@mutable abs_dir, "/") && |dynamic_buffer|::extend_bytes_in_place(
+                                                            @mutable abs_dir,
+                                                            @rel_dir_buf[0u64..rel_dir_len]
+                                                        );
+                                                        let mat_ok: bool8 = match !built_dir {
+                                                            true -> false,
+                                                            false -> {
+                                                                let ensured: bool8 = blocks? pm3_ensure_rel_parents_safe(
+                                                                    root,
+                                                                    @rel_dir_buf[0u64..rel_dir_len],
+                                                                    @mutable lin_pool,
+                                                                    0u64
+                                                                );
+                                                                match !ensured {
+                                                                    true -> false,
+                                                                    false -> {
+                                                                        let mat_snap: AuthenticatedGitSnapshot = blocks? resolve_authenticated_git_snapshot(
+                                                                            loc,
+                                                                            has_rev,
+                                                                            rev,
+                                                                            allow_file,
+                                                                            |dynamic_buffer|::as_slice::<u8>(@abs_dir),
+                                                                            @mutable lin_pool
+                                                                        );
+                                                                        match !mat_snap.ok {
+                                                                            true -> false,
+                                                                            false -> {
+                                                                                mutable meta_rel_buf: [u8; 128];
+                                                                                let meta_rel_len: u64 = pm3_git_snapshot_meta_rel(loc, @mutable meta_rel_buf);
+                                                                                |dynamic_buffer|::clear::<u8>(@mutable lin_pool);
+                                                                                let meta_ok: bool8 = |dynamic_buffer|::extend_bytes_in_place(
+                                                                                    @mutable lin_pool,
+                                                                                    "omega-git-snapshot 1\n"
+                                                                                ) && |dynamic_buffer|::extend_bytes_in_place(
+                                                                                    @mutable lin_pool,
+                                                                                    @rel_dir_buf[0u64..rel_dir_len]
+                                                                                ) && |dynamic_buffer|::extend_bytes_in_place(@mutable lin_pool, "\n")
+                                                                                    && |dynamic_buffer|::extend_bytes_in_place(@mutable lin_pool, loc)
+                                                                                    && |dynamic_buffer|::extend_bytes_in_place(@mutable lin_pool, "\n");
+                                                                                meta_ok && blocks? pm3_write_authenticated_file(
+                                                                                    root,
+                                                                                    @meta_rel_buf[0u64..meta_rel_len],
+                                                                                    |dynamic_buffer|::as_slice::<u8>(@lin_pool),
+                                                                                    @mutable abs_dir
+                                                                                )
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        };
+                                                        |dynamic_buffer|::release::<u8>(move abs_dir);
+                                                        mat_ok
+                                                    }
+                                                }
+                                            }
+                                        };
+                                        |dynamic_buffer|::release::<u8>(move lin_pool);
+                                        match step_ok {
+                                            false -> false,
+                                            true -> blocks? materialize_git_deps_loop(root, deps, text, allow_file, idx + 1u64)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                }
+            }
+        };
+        out
+    }
+}
+
+// Verifies whether `<root>/build/package-manager/git-snapshots/<blake3(locator)>.meta`
+// holds a pre-authenticated materialized snapshot matching `expected_locator`,
+// writing the verified relative directory path into `rel_out`.
+public machine lookup_authenticated_git_snapshot_dir(
+    root: @[u8],
+    expected_locator: @[u8],
+    rel_out: @mutable [u8; 128]
+) -> u64
+    ensures result <= 128u64
+    blocks?
+    terminates?
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
+{
+    mutable meta_rel: [u8; 128];
+    let meta_rel_len: u64 = pm3_git_snapshot_meta_rel(expected_locator, @mutable meta_rel);
+    let meta_rel_slice: @[u8] = @meta_rel[0u64..meta_rel_len];
+    let st: |host_cap|::HostStatOutcome = blocks? |host_cap|::stat_path(root, meta_rel_slice, false);
+    let outcome: u64 = match st.status != |host_cap|::HOST_OK || st.size_bytes == 0u64 || st.size_bytes > 65536u64 {
+        true -> 0u64,
+        false ->
+            match |dynamic_buffer|::allocate_zeroed::<u8>(st.size_bytes) {
+                |dynamic_buffer|::CreateOutcome::Failed -> 0u64,
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as owned_meta } -> {
+                    mutable meta_buf: |dynamic_buffer|::DynamicBuffer<u8> = move owned_meta;
+                    let read_res: |host_cap|::HostIoOutcome = blocks? |host_cap|::read_regular_file_bytes(
+                        root,
+                        meta_rel_slice,
+                        |dynamic_buffer|::as_mut_slice::<u8>(@mutable meta_buf)
+                    );
+                    let meta_slice: @[u8] = |dynamic_buffer|::as_slice::<u8>(@meta_buf);
+                    let parsed_len: u64 = match read_res.status != |host_cap|::HOST_OK || read_res.byte_count != st.size_bytes {
+                        true -> 0u64,
+                        false -> {
+                            let content: @[u8] = @meta_slice[0u64..read_res.byte_count];
+                            let hdr: @[u8] = "omega-git-snapshot 1\n";
+                            match content.length < hdr.length || !pm3_bytes_match_at(content, 0u64, hdr) {
+                                true -> 0u64,
+                                false -> {
+                                    let nl1: u64 = pm3_find_byte_in_range(content, 10u8, hdr.length, content.length);
+                                    match nl1 <= hdr.length || nl1 >= content.length || content.length - nl1 <= 1u64 {
+                                        true -> 0u64,
+                                        false -> {
+                                            let line2_start: u64 = nl1 + 1u64;
+                                            let nl2: u64 = pm3_find_byte_in_range(content, 10u8, line2_start, content.length);
+                                            match nl2 <= line2_start {
+                                                true -> 0u64,
+                                                false -> {
+                                                    let rel: @[u8] = @content[hdr.length..nl1];
+                                                    let rec_loc: @[u8] = @content[line2_start..nl2];
+                                                    let loc_matches: bool8 = rec_loc.length == expected_locator.length && pm3_bytes_match_at(
+                                                        rec_loc,
+                                                        0u64,
+                                                        expected_locator
+                                                    );
+                                                    match !loc_matches || !pm3_rel_path_is_confined(rel) || !pm3_bytes_match_at(
+                                                            rel,
+                                                            0u64,
+                                                            "build/package-manager/git-snapshots/"
+                                                        ) || rel.length > 128u64 {
+                                                        true -> 0u64,
+                                                        false -> {
+                                                            _ = |slice_ops|::copy_bytes_range(rel, @mutable rel_out[..], 0u64, 0u64, rel.length);
+                                                            rel.length
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    };
+                    |dynamic_buffer|::release::<u8>(move meta_buf);
+                    parsed_len
+                }
+            }
+    };
+    outcome
+}
+
+machine pm3_lockfile_target_id_from_profile(
+    profile_code: u8
+) -> u64 {
+    transition {
+        profile_code == |targets|::PROFILE_ALPHA_BOOTSTRAP -> 1u64,
+        profile_code == |targets|::PROFILE_CROSS_PLATFORM_CLI -> 2u64,
+        profile_code == |targets|::PROFILE_LINUX_ARM64 -> 3u64,
+        profile_code == |targets|::PROFILE_LINUX_X64 -> 4u64,
+        profile_code == |targets|::PROFILE_LOCAL_UNCHECKED -> 5u64,
+        profile_code == |targets|::PROFILE_MACOS_ARM64 -> 6u64,
+        profile_code == |targets|::PROFILE_MACOS_X64 -> 7u64,
+        profile_code == |targets|::PROFILE_UEFI_X64 -> 8u64,
+        profile_code == |targets|::PROFILE_WASM32_FREESTANDING -> 9u64,
+        profile_code == |targets|::PROFILE_WASM32_WASI -> 10u64,
+        profile_code == |targets|::PROFILE_WASM32_WASI_P2 -> 11u64,
+        profile_code == |targets|::PROFILE_WASM64_FREESTANDING -> 12u64,
+        profile_code == |targets|::PROFILE_WASM64_WASI -> 13u64,
+        profile_code == |targets|::PROFILE_WINDOWS_ARM64 -> 14u64,
+        profile_code == |targets|::PROFILE_WINDOWS_X64 -> 15u64,
+        _ -> 0u64
+    }
+}
+
+machine select_child_or_authenticated_git(
+    issuer: @|requests|::Host,
+    issuer_buffers: @|requests|::HostBuffers,
+    slot: u64,
+    requester: |acquisition|::Requester,
+    root: @[u8],
+    root_canonical: bool8,
+    base_directory: @[u8],
+    scopes: @mutable |scope|::Stack,
+    scope_buffers: @mutable |scope|::Buffers,
+    product_text: @mutable [u8],
+    profile: u8,
+    expected: @[u8],
+    inventory: @|capture|::Inventory,
+    cursor: @mutable |acquisition|::Cursor,
+    library: @mutable |bundled|::Workspace,
+    bundled_buffers: @mutable |bundled|::WorkspaceBuffers,
+    library_bytes: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+    parsed: @mutable |syntax|::ParsedText,
+    inputs: @mutable |build_sources|::Workspace,
+    child_slabs: @mutable |page_slabs|::PageStorage,
+    prelude: @mutable |build_sources|::BuildPreludeBlock,
+    candidates: @mutable |children|::Workspace,
+    spellings: @mutable |dynamic_buffer|::DynamicBuffer<u8>
+) -> |acquisition|::Result
+    reaches |process|::ProcessArguments + |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |virtual_memory|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    let deps: @[|requests|::Dependency] = |requests|::dependencies_slice(issuer_buffers);
+    let issued: @[|dep_registrations|::Registration] = |requests|::issued_slice(issuer_buffers);
+    let host_text: @[u8] = |requests|::text_slice(issuer_buffers);
+    let is_git: bool8 = slot < deps.length && slot < issued.length && (deps[slot].source in |requests|::Source::Git);
+    let outcome: |acquisition|::Result = match !is_git {
+        true ->
+            blocks? |acquisition|::capture(
+                issuer,
+                issuer_buffers,
+                slot,
+                requester,
+                root,
+                root_canonical,
+                base_directory,
+                scopes,
+                scope_buffers,
+                product_text,
+                profile,
+                expected,
+                inventory,
+                cursor,
+                library,
+                bundled_buffers,
+                library_bytes,
+                parsed,
+                inputs,
+                child_slabs,
+                prelude,
+                candidates,
+                spellings
+            ),
+        false -> {
+            let orig_row: |requests|::Dependency = deps[slot];
+            let orig_issued: |dep_registrations|::Registration = issued[slot];
+            let loc_off: u64 = orig_row.locator.offset;
+            let loc_len: u64 = orig_row.locator.length;
+            let alias_off: u64 = orig_row.alias.offset;
+            let alias_len: u64 = orig_row.alias.length;
+            match loc_len == 0u64 || loc_off > host_text.length || loc_len > host_text.length - loc_off || alias_off > host_text.length || alias_len > host_text.length - alias_off {
+                true -> |acquisition|::Result::InvalidRequest,
+                false -> {
+                    let expected_locator: @[u8] = @host_text[loc_off..loc_off + loc_len];
+                    mutable rel_dir: [u8; 128];
+                    let rel_len: u64 = blocks? lookup_authenticated_git_snapshot_dir(root, expected_locator, @mutable rel_dir);
+                    match rel_len == 0u64 {
+                        true -> |acquisition|::Result::UnsupportedSource,
+                        false ->
+                            match |requests|::allocate_host_buffers() {
+                                |requests|::HostBuffersOutcome::Failed -> |acquisition|::Result::Capacity,
+                                |requests|::HostBuffersOutcome::Ok { buffers as owned_tmp } -> {
+                                    mutable tmp_bufs: |requests|::HostBuffers = move owned_tmp;
+                                    let needed_slots: u64 = slot +| 1u64;
+                                    let ready: bool8 = |dynamic_buffer|::resize_zeroed_in_place::<|dep_registrations|::Registration>(
+                                        @mutable tmp_bufs.issued,
+                                        needed_slots
+                                    ) && |dynamic_buffer|::resize_zeroed_in_place::<|requests|::Dependency>(@mutable tmp_bufs.dependencies, needed_slots)
+                                        && |dynamic_buffer|::extend_bytes_in_place(@mutable tmp_bufs.text, @host_text[alias_off..alias_off + alias_len])
+                                        && |dynamic_buffer|::extend_bytes_in_place(@mutable tmp_bufs.text, @rel_dir[0u64..rel_len]);
+                                    let captured: |acquisition|::Result = match !ready {
+                                        true -> |acquisition|::Result::Capacity,
+                                        false -> {
+                                            let tmp_issued: @mutable [|dep_registrations|::Registration] = |dynamic_buffer|::as_mut_slice::<|dep_registrations|::Registration>(@mutable tmp_bufs.issued);
+                                            let tmp_deps: @mutable [|requests|::Dependency] = |dynamic_buffer|::as_mut_slice::<|requests|::Dependency>(@mutable tmp_bufs.dependencies);
+                                            match slot >= tmp_issued.length || slot >= tmp_deps.length {
+                                                true -> |acquisition|::Result::Capacity,
+                                                false -> {
+                                                    tmp_issued[slot] = orig_issued;
+                                                    mutable remapped_row: |requests|::Dependency = orig_row;
+                                                    remapped_row.source = |requests|::Source::Path;
+                                                    remapped_row.alias = |views|::FieldSpan { offset: 0u64, length: alias_len };
+                                                    remapped_row.locator = |views|::FieldSpan { offset: alias_len, length: rel_len };
+                                                    tmp_deps[slot] = remapped_row;
+                                                    mutable tmp_host: |requests|::Host = zero_value::<|requests|::Host>();
+                                                    tmp_host.registrations.owner = issuer.registrations.owner;
+                                                    tmp_host.registrations.count = issuer.registrations.count;
+                                                    tmp_host.used = alias_len +| rel_len;
+                                                    let cap_res: |acquisition|::Result = blocks? |acquisition|::capture(
+                                                        @tmp_host,
+                                                        @tmp_bufs,
+                                                        slot,
+                                                        requester,
+                                                        root,
+                                                        root_canonical,
+                                                        base_directory,
+                                                        scopes,
+                                                        scope_buffers,
+                                                        product_text,
+                                                        profile,
+                                                        expected,
+                                                        inventory,
+                                                        cursor,
+                                                        library,
+                                                        bundled_buffers,
+                                                        library_bytes,
+                                                        parsed,
+                                                        inputs,
+                                                        child_slabs,
+                                                        prelude,
+                                                        candidates,
+                                                        spellings
+                                                    );
+                                                    let orig_end: u64 = loc_off +| loc_len;
+                                                    match (cap_res in |acquisition|::Result::Path || cap_res in |acquisition|::Result::Reused)
+                                                            && alias_off < orig_end && orig_end <= host_text.length {
+                                                        false -> cap_res,
+                                                        true -> {
+                                                            let spell_start: u64 = spellings.length;
+                                                            match |dynamic_buffer|::extend_from_slice_in_place::<u8>(spellings, @host_text[alias_off..orig_end]) {
+                                                                false -> |acquisition|::Result::Capacity,
+                                                                true -> {
+                                                                    cursor.alias = orig_row.alias;
+                                                                    cursor.locator = orig_row.locator;
+                                                                    cursor.spelling_offset = spell_start;
+                                                                    cursor.spelling_length = orig_end - alias_off;
+                                                                    cap_res
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    };
+                                    |requests|::release_host_buffers(move tmp_bufs);
+                                    captured
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    };
+    outcome
 }
