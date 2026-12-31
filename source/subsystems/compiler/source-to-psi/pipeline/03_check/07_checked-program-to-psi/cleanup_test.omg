@@ -3604,3 +3604,282 @@ machine sum_parameter_join(
     |cleanup|::release(move flow);
     |publisher|::release_arena(move arena);
 }
+
+// Partially moved `[linear]`/`[affine]` homes with disposable unmoved structural
+// siblings (such as `[copy]` fields) on `TERM_BRANCH` must settle via
+// `[DiscardResidual, RetireHome]` on every non-crash outgoing branch edge
+// (both for block-local and inherited homes), while an unmoved `[linear]`
+// sibling still fails closed.
+public machine branch_projected_move_residual_settlement_twins()
+    satisfies CleanupTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |ir|::lowered_program_create() {
+        |ir|::LoweredProgramCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |ir|::LoweredProgramCreateOutcome::Ok { program as created_program } -> {
+            mutable program: |ir|::LoweredProgram = move created_program;
+            check(|dynamic_buffer|::ensure_len_zeroed_in_place::<|ir|::LoweredBlock>(@mutable program.blocks, 4u64));
+            let blocks: @mutable [|ir|::LoweredBlock] = |dynamic_buffer|::as_mut_slice::<|ir|::LoweredBlock>(@mutable program.blocks);
+            match blocks.length >= 4u64 {
+                false -> {
+                    crash Trap;
+                },
+                true -> {
+                    blocks[0] = |ir|::LoweredBlock { terminator_kind: |ir|::TERM_BRANCH, .. };
+                    blocks[1] = |ir|::LoweredBlock { inst_count: 1u32, terminator_kind: |ir|::TERM_RETURN, .. };
+                    blocks[2] = |ir|::LoweredBlock { inst_count: 1u32, terminator_kind: |ir|::TERM_RETURN, .. };
+                    blocks[3] = |ir|::LoweredBlock { inst_count: 0u32, terminator_kind: |ir|::TERM_CRASH, .. };
+                }
+            };
+            program.block_count = 4u32;
+
+            // Positive twin 1: block-local `[linear]` Step { comp: Comp [copy], handle: Handle [affine] }
+            // moves `handle` (field 2) before a normal `TERM_BRANCH` (targets 2 and 3).
+            mutable arena1: |publisher|::CanonicalPublishArena = make_test_arena();
+            mutable input1: |codec|::CanonicalPublishInput = |publisher|::bind_input(@mutable arena1);
+            |publisher|::require_test_input(@input1);
+            input1.structural_type_count = 3u64;
+            input1.structural_types[0] = |codec|::PublishedStructuralTypeSpec {
+                id: 1u64,
+                shape_tag: |types|::TAG_RECORD_PACKED,
+                multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+                ..
+            };
+            input1.structural_types[1] = |codec|::PublishedStructuralTypeSpec {
+                id: 2u64,
+                shape_tag: |types|::TAG_RECORD_PACKED,
+                multiplicity: |tags|::MULTIPLICITY_AFFINE,
+                no_code_affine_cleanup: true,
+                descriptor_cleanup: true,
+                ..
+            };
+            input1.structural_types[2] = |codec|::PublishedStructuralTypeSpec {
+                id: 3u64,
+                shape_tag: |types|::TAG_RECORD_PACKED,
+                multiplicity: |tags|::MULTIPLICITY_LINEAR,
+                first_field: 0u64,
+                field_count: 2u64,
+                ..
+            };
+            input1.structural_field_count = 2u64;
+            input1.structural_fields[0] = child(1u64, 1u64);
+            input1.structural_fields[1] = child(2u64, 2u64);
+            input1.structural_place_count = 2u64;
+            input1.struct_op_result_count = 2u64;
+            input1.struct_op_results[0] = |codec|::PublishedStructOpResult {
+                place_id: 1u64,
+                structural_type: 3u64,
+                multiplicity: |tags|::MULTIPLICITY_LINEAR,
+                ..
+            };
+            input1.struct_op_results[1] = |codec|::PublishedStructOpResult {
+                place_id: 2u64,
+                structural_type: 2u64,
+                multiplicity: |tags|::MULTIPLICITY_AFFINE,
+                ..
+            };
+            input1.path_seg_count = 1u64;
+            input1.path_segs[0] = |codec|::PublishedPathSeg { tag: 1u8, u64_a: 2u64, .. };
+            input1.struct_arg_count = 1u64;
+            input1.struct_args[0] = |codec|::PublishedStructArg {
+                place_id: 1u64,
+                access: |tags|::ACCESS_OWNED,
+                first_seg: 0u32,
+                seg_count: 1u32
+            };
+            input1.struct_op_count = 2u64;
+            input1.struct_ops[0] = |codec|::PublishedStructOp {
+                op_tag: |structural|::OP_ESTABLISH_RECORD,
+                result_kind: |block_wire|::TAG_OP_RESULT_STRUCTURAL,
+                result_idx: 0u32,
+                ..
+            };
+            input1.struct_ops[1] = |codec|::PublishedStructOp {
+                op_tag: |structural|::OP_MOVE_STRUCTURAL_VALUE,
+                first_a: 0u32,
+                count_a: 1u32,
+                result_kind: |block_wire|::TAG_OP_RESULT_STRUCTURAL,
+                result_idx: 1u32,
+                ..
+            };
+            input1.ops[0] = |scalar|::ScalarOperation { kind: |codec|::OP_STRUCTURAL_DISPATCH, constant: 0u64, .. };
+            input1.ops[1] = |scalar|::ScalarOperation { kind: |codec|::OP_STRUCTURAL_DISPATCH, constant: 1u64, .. };
+            input1.op_count = 2u64;
+            mutable flow1: |cleanup|::ParameterFlow = make_flow();
+            check(|cleanup|::reset(@mutable flow1, 4u64, 0u64));
+            let entry1: |cleanup|::BlockRoots = enter_test_block(@mutable flow1, 0u64, 0u64, 0u64);
+            check(|cleanup|::branch_discards(@mutable input1, @program, 0u64, 0u64, 0u64, 0u64, 2u64, 3u64, @entry1, @mutable flow1));
+            check(input1.block_ext_count == 1u64 && input1.block_exts[0].has_cleanup_override);
+            check(input1.block_exts[0].cleanup_count == 2u32 && input1.block_exts[0].cleanup_count_false == 2u32);
+            check(input1.block_exts[0].first_cleanup == 0u32 && input1.block_exts[0].first_cleanup_false == 2u32);
+            check(input1.cleanup_actions[0].tag == 2u8 && input1.cleanup_actions[0].place_id == 1u64 && input1.cleanup_actions[0].structural_type == 1u64);
+            check(input1.cleanup_actions[1].tag == |cleanup|::TAG_CLEANUP_RETIRE_HOME && input1.cleanup_actions[1].place_id == 1u64);
+            check(input1.cleanup_actions[2].tag == 2u8 && input1.cleanup_actions[2].place_id == 1u64 && input1.cleanup_actions[2].structural_type == 1u64);
+            check(input1.cleanup_actions[3].tag == |cleanup|::TAG_CLEANUP_RETIRE_HOME && input1.cleanup_actions[3].place_id == 1u64);
+            // Place 2 (the moved-out Handle) is inherited into both arms, not place 1.
+            let arm_true1: |cleanup|::BlockRoots = enter_test_block(@mutable flow1, 1u64, 0u64, 1u64);
+            check(arm_true1.inherited.count == 1u64);
+            let arm_false1: |cleanup|::BlockRoots = enter_test_block(@mutable flow1, 2u64, 0u64, 1u64);
+            check(arm_false1.inherited.count == 1u64);
+            |cleanup|::release(move flow1);
+            |publisher|::release_arena(move arena1);
+
+            // Positive twin 2: inherited `[linear]` Step partially moved in block 1 before
+            // `TERM_BRANCH` (target 2 normal, target 4 terminal crash) settles ONLY on true edge.
+            mutable arena2: |publisher|::CanonicalPublishArena = make_test_arena();
+            mutable input2: |codec|::CanonicalPublishInput = |publisher|::bind_input(@mutable arena2);
+            |publisher|::require_test_input(@input2);
+            input2.structural_type_count = 3u64;
+            input2.structural_types[0] = |codec|::PublishedStructuralTypeSpec {
+                id: 1u64,
+                shape_tag: |types|::TAG_RECORD_PACKED,
+                multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+                ..
+            };
+            input2.structural_types[1] = |codec|::PublishedStructuralTypeSpec {
+                id: 2u64,
+                shape_tag: |types|::TAG_RECORD_PACKED,
+                multiplicity: |tags|::MULTIPLICITY_AFFINE,
+                no_code_affine_cleanup: true,
+                descriptor_cleanup: true,
+                ..
+            };
+            input2.structural_types[2] = |codec|::PublishedStructuralTypeSpec {
+                id: 3u64,
+                shape_tag: |types|::TAG_RECORD_PACKED,
+                multiplicity: |tags|::MULTIPLICITY_LINEAR,
+                first_field: 0u64,
+                field_count: 2u64,
+                ..
+            };
+            input2.structural_field_count = 2u64;
+            input2.structural_fields[0] = child(1u64, 1u64);
+            input2.structural_fields[1] = child(2u64, 2u64);
+            input2.structural_place_count = 2u64;
+            input2.struct_op_result_count = 1u64;
+            input2.struct_op_results[0] = |codec|::PublishedStructOpResult {
+                place_id: 1u64,
+                structural_type: 3u64,
+                multiplicity: |tags|::MULTIPLICITY_LINEAR,
+                ..
+            };
+            input2.struct_op_count = 1u64;
+            input2.struct_ops[0] = |codec|::PublishedStructOp {
+                op_tag: |structural|::OP_ESTABLISH_RECORD,
+                result_kind: |block_wire|::TAG_OP_RESULT_STRUCTURAL,
+                result_idx: 0u32,
+                ..
+            };
+            input2.ops[0] = |scalar|::ScalarOperation { kind: |codec|::OP_STRUCTURAL_DISPATCH, constant: 0u64, .. };
+            input2.op_count = 1u64;
+            mutable flow2: |cleanup|::ParameterFlow = make_flow();
+            check(|cleanup|::reset(@mutable flow2, 4u64, 0u64));
+            let b0: |cleanup|::BlockRoots = enter_test_block(@mutable flow2, 0u64, 0u64, 0u64);
+            check(|cleanup|::branch_discards(@mutable input2, @program, 0u64, 0u64, 0u64, 0u64, 2u64, 4u64, @b0, @mutable flow2));
+            // In block 1 (target 2), place 1 is inherited; move field 2 out and branch (target 3 normal, target 4 crash).
+            let b1: |cleanup|::BlockRoots = enter_test_block(@mutable flow2, 1u64, 0u64, 0u64);
+            check(b1.inherited.count == 1u64);
+            input2.path_seg_count = 1u64;
+            input2.path_segs[0] = |codec|::PublishedPathSeg { tag: 1u8, u64_a: 2u64, .. };
+            input2.struct_arg_count = 1u64;
+            input2.struct_args[0] = |codec|::PublishedStructArg {
+                place_id: 1u64,
+                access: |tags|::ACCESS_OWNED,
+                first_seg: 0u32,
+                seg_count: 1u32
+            };
+            check(|cleanup|::branch_discards(@mutable input2, @program, 1u64, 1u64, 1u64, 0u64, 3u64, 4u64, @b1, @mutable flow2));
+            check(input2.block_ext_count == 1u64 && input2.block_exts[0].block_slot == 1u32);
+            check(input2.block_exts[0].cleanup_count == 2u32 && input2.block_exts[0].cleanup_count_false == 0u32);
+            check(input2.block_exts[0].first_cleanup == 0u32);
+            check(input2.cleanup_actions[0].tag == 2u8 && input2.cleanup_actions[0].place_id == 1u64 && input2.cleanup_actions[0].structural_type == 1u64);
+            check(input2.cleanup_actions[1].tag == |cleanup|::TAG_CLEANUP_RETIRE_HOME && input2.cleanup_actions[1].place_id == 1u64);
+            |cleanup|::release(move flow2);
+            |publisher|::release_arena(move arena2);
+
+            // Negative twin: block-local `[linear]` Step with an UNMOVED `[linear]` sibling field
+            // (not `[copy]`/`[affine]`) MUST fail closed on `TERM_BRANCH`.
+            mutable arena3: |publisher|::CanonicalPublishArena = make_test_arena();
+            mutable input3: |codec|::CanonicalPublishInput = |publisher|::bind_input(@mutable arena3);
+            |publisher|::require_test_input(@input3);
+            input3.structural_type_count = 3u64;
+            input3.structural_types[0] = |codec|::PublishedStructuralTypeSpec {
+                id: 1u64,
+                shape_tag: |types|::TAG_RECORD_PACKED,
+                multiplicity: |tags|::MULTIPLICITY_LINEAR,
+                ..
+            };
+            input3.structural_types[1] = |codec|::PublishedStructuralTypeSpec {
+                id: 2u64,
+                shape_tag: |types|::TAG_RECORD_PACKED,
+                multiplicity: |tags|::MULTIPLICITY_AFFINE,
+                no_code_affine_cleanup: true,
+                descriptor_cleanup: true,
+                ..
+            };
+            input3.structural_types[2] = |codec|::PublishedStructuralTypeSpec {
+                id: 3u64,
+                shape_tag: |types|::TAG_RECORD_PACKED,
+                multiplicity: |tags|::MULTIPLICITY_LINEAR,
+                first_field: 0u64,
+                field_count: 2u64,
+                ..
+            };
+            input3.structural_field_count = 2u64;
+            input3.structural_fields[0] = child(1u64, 1u64);
+            input3.structural_fields[1] = child(2u64, 2u64);
+            input3.structural_place_count = 2u64;
+            input3.struct_op_result_count = 2u64;
+            input3.struct_op_results[0] = |codec|::PublishedStructOpResult {
+                place_id: 1u64,
+                structural_type: 3u64,
+                multiplicity: |tags|::MULTIPLICITY_LINEAR,
+                ..
+            };
+            input3.struct_op_results[1] = |codec|::PublishedStructOpResult {
+                place_id: 2u64,
+                structural_type: 2u64,
+                multiplicity: |tags|::MULTIPLICITY_AFFINE,
+                ..
+            };
+            input3.path_seg_count = 1u64;
+            input3.path_segs[0] = |codec|::PublishedPathSeg { tag: 1u8, u64_a: 2u64, .. };
+            input3.struct_arg_count = 1u64;
+            input3.struct_args[0] = |codec|::PublishedStructArg {
+                place_id: 1u64,
+                access: |tags|::ACCESS_OWNED,
+                first_seg: 0u32,
+                seg_count: 1u32
+            };
+            input3.struct_op_count = 2u64;
+            input3.struct_ops[0] = |codec|::PublishedStructOp {
+                op_tag: |structural|::OP_ESTABLISH_RECORD,
+                result_kind: |block_wire|::TAG_OP_RESULT_STRUCTURAL,
+                result_idx: 0u32,
+                ..
+            };
+            input3.struct_ops[1] = |codec|::PublishedStructOp {
+                op_tag: |structural|::OP_MOVE_STRUCTURAL_VALUE,
+                first_a: 0u32,
+                count_a: 1u32,
+                result_kind: |block_wire|::TAG_OP_RESULT_STRUCTURAL,
+                result_idx: 1u32,
+                ..
+            };
+            input3.ops[0] = |scalar|::ScalarOperation { kind: |codec|::OP_STRUCTURAL_DISPATCH, constant: 0u64, .. };
+            input3.ops[1] = |scalar|::ScalarOperation { kind: |codec|::OP_STRUCTURAL_DISPATCH, constant: 1u64, .. };
+            input3.op_count = 2u64;
+            mutable flow3: |cleanup|::ParameterFlow = make_flow();
+            check(|cleanup|::reset(@mutable flow3, 4u64, 0u64));
+            let entry3: |cleanup|::BlockRoots = enter_test_block(@mutable flow3, 0u64, 0u64, 0u64);
+            check(!|cleanup|::branch_discards(@mutable input3, @program, 0u64, 0u64, 0u64, 0u64, 2u64, 3u64, @entry3, @mutable flow3));
+            |cleanup|::release(move flow3);
+            |publisher|::release_arena(move arena3);
+
+            |ir|::lowered_program_release(move program);
+        }
+    };
+}
