@@ -1204,6 +1204,33 @@ public machine latest_mutating_call_for_field_from(
     }
 }
 
+// Return the SSA value stored by the latest whole-local `OP_STORE_LOCAL` to
+// `local` along the straight-line effect chain from `history.latest`, provided
+// every later effect preserved `(local, field)`. Returns `0` on joins or any
+// other non-preserving effect (fail-closed).
+public machine latest_local_store_value_for_field(
+    program: @|lowered_program|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    history: @History,
+    local: u32,
+    field: u64
+) -> u32 {
+    let effect: u32 = latest_field_effect(program, facts, history, history.latest, local, field);
+    let slot: u64 = (effect as u64) -| 1u64;
+    let canonical_target: u32 = |bounds|::canonical_local(program, local);
+    let outcome: u32 = match effect != 0u32 && slot < program.insts.length && canonical_target != 0u32 {
+        false -> 0u32,
+        true -> {
+            let write: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, slot);
+            match write.op == |lowered_program|::OP_STORE_LOCAL && |bounds|::canonical_local(program, write.arg_a) == canonical_target {
+                true -> write.arg_b,
+                false -> 0u32
+            }
+        }
+    };
+    outcome
+}
+
 // Stop at the first effect that can change this field. A field consumer
 // may need a call guarantee, while an indexed consumer can also check
 // whether the write touched a different element.

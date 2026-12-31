@@ -26,6 +26,7 @@ use bucket_c_ssa_loans_arith_test.omg as bucket_c_tests;
 use sf6_policy_progress_atomic_test.omg as sf6_tests;
 use selfhost_proof_parity_test.omg as selfhost_parity_tests;
 use tail_refusal_kinds_test.omg as tail_refusal_tests;
+use postcond_and_restoration_twins_test.omg as postcond_restoration_twins_tests;
 
 machine build(
     builder: @mutable BuildPlan
@@ -148,6 +149,7 @@ machine build(
     _ = builder.tests.group::<|sf6_tests|::Sf6PolicyProgressAtomicTests::run>();
     _ = builder.tests.group::<|sf6_tests|::Sf6MeasureRankTests::run>();
     _ = builder.tests.group::<|selfhost_parity_tests|::SelfhostProofParityTests::run>();
+    _ = builder.tests.group::<|postcond_restoration_twins_tests|::PostcondAndRestorationTwinsTests::run>();
     _ = builder.tests.group::<|shard3_tests|::HardwareOpCheckTests::run>();
     _ = builder.tests.group::<|tail_refusal_tests|::TailRefusalKindsTests::run>();
 }
