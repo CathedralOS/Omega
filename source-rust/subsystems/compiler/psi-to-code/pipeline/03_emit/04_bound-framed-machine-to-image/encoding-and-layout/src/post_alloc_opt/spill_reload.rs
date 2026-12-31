@@ -369,6 +369,9 @@ pub(super) fn forward_reloads(
     )
 }
 
+const FWD_IN_QUEUE: u8 = 0x01;
+const FWD_EMPTY_IN_EMPTY_OUT: u8 = 0x02;
+
 fn compute_forward_slot_states(
     fragment: &FunctionFragment,
     architecture: Architecture,
@@ -383,18 +386,31 @@ fn compute_forward_slot_states(
         .blocks
         .resize(block_count, ForwardReloadBlock::EMPTY);
     scratch.blocks[0].in_state = Some(SlotState::EMPTY);
-    scratch.blocks[0].flags = 1;
+    scratch.blocks[0].flags = FWD_IN_QUEUE;
     scratch.queue.clear();
     scratch.queue.push_back(0);
 
     while let Some(block_u32) = scratch.queue.pop_front() {
         let block_index = block_u32 as usize;
-        scratch.blocks[block_index].flags = 0;
+        let prev_flags = scratch.blocks[block_index].flags & !FWD_IN_QUEUE;
+        scratch.blocks[block_index].flags = prev_flags;
         let mut state = scratch.blocks[block_index]
             .in_state
             .unwrap_or(SlotState::EMPTY);
-        for row in &fragment.blocks[block_index].instructions {
-            step_row_analyze(row, &mut state, architecture, escape);
+        if state.occupied == 0 && (prev_flags & FWD_EMPTY_IN_EMPTY_OUT) != 0 {
+            // Previously observed starting from EMPTY with zero rows ever populating `state`.
+        } else {
+            let entry_was_empty = state.occupied == 0;
+            let mut ever_populated = false;
+            for row in &fragment.blocks[block_index].instructions {
+                step_row_analyze(row, &mut state, architecture, escape);
+                if state.occupied != 0 {
+                    ever_populated = true;
+                }
+            }
+            if entry_was_empty && !ever_populated {
+                scratch.blocks[block_index].flags |= FWD_EMPTY_IN_EMPTY_OUT;
+            }
         }
         for &succ_u32 in successors.of(block_index) {
             let succ = succ_u32 as usize;
@@ -405,8 +421,8 @@ fn compute_forward_slot_states(
             };
             if entry.in_state != Some(merged) {
                 entry.in_state = Some(merged);
-                if entry.flags == 0 {
-                    entry.flags = 1;
+                if (entry.flags & FWD_IN_QUEUE) == 0 {
+                    entry.flags |= FWD_IN_QUEUE;
                     scratch.queue.push_back(succ_u32);
                 }
             }
@@ -467,10 +483,14 @@ fn forward_reloads_into(
     // Rewrite pass using converged `in_state`.
     let mut changed = false;
     for (block_index, block) in fragment.blocks.iter_mut().enumerate() {
+        let entry = scratch.blocks[block_index];
+        let mut state = entry.in_state.unwrap_or(SlotState::EMPTY);
+        // If the block was observed from empty entry state with zero rows ever populating
+        // any cached stack-slot register, no row can be forwarded or elided from empty entry.
+        if state.occupied == 0 && (entry.flags & FWD_EMPTY_IN_EMPTY_OUT) != 0 {
+            continue;
+        }
         foreign_sites.populate_from_rows(&block.instructions);
-        let mut state = scratch.blocks[block_index]
-            .in_state
-            .unwrap_or(SlotState::EMPTY);
         for row in &mut block.instructions {
             changed |= step_row_rewrite(
                 row,
@@ -884,9 +904,77 @@ fn clear_covered_slot_bits(bits: &mut [u64], offset: i64, size: u8, tracked: &[S
     }
 }
 
+trait SlotLivenessSink {
+    fn clear_all(&mut self);
+    fn mark_all(&mut self, slot_count: usize);
+    fn set_overlap(&mut self, offset: i64, size: u8, tracked: &[SlotKey]);
+    fn clear_covered(&mut self, offset: i64, size: u8, tracked: &[SlotKey]);
+}
+
+struct LiveBitSink<'a> {
+    live: &'a mut [u64],
+}
+
+impl SlotLivenessSink for LiveBitSink<'_> {
+    #[inline(always)]
+    fn clear_all(&mut self) {
+        self.live.fill(0);
+    }
+    #[inline(always)]
+    fn mark_all(&mut self, slot_count: usize) {
+        mark_all_slot_bits(self.live, slot_count);
+    }
+    #[inline(always)]
+    fn set_overlap(&mut self, offset: i64, size: u8, tracked: &[SlotKey]) {
+        set_overlapping_slot_bits(self.live, offset, size, tracked);
+    }
+    #[inline(always)]
+    fn clear_covered(&mut self, offset: i64, size: u8, tracked: &[SlotKey]) {
+        clear_covered_slot_bits(self.live, offset, size, tracked);
+    }
+}
+
+/// Exact affine block transfer `out -> (out & pass) | gen` composed in reverse instruction order.
+struct AffineSummarySink<'a> {
+    gen_bits: &'a mut [u64],
+    pass_bits: &'a mut [u64],
+}
+
+impl SlotLivenessSink for AffineSummarySink<'_> {
+    #[inline(always)]
+    fn clear_all(&mut self) {
+        self.gen_bits.fill(0);
+        self.pass_bits.fill(0);
+    }
+    #[inline(always)]
+    fn mark_all(&mut self, slot_count: usize) {
+        self.pass_bits.fill(0);
+        mark_all_slot_bits(self.gen_bits, slot_count);
+    }
+    #[inline(always)]
+    fn set_overlap(&mut self, offset: i64, size: u8, tracked: &[SlotKey]) {
+        set_overlapping_slot_bits(self.gen_bits, offset, size, tracked);
+    }
+    #[inline(always)]
+    fn clear_covered(&mut self, offset: i64, size: u8, tracked: &[SlotKey]) {
+        clear_covered_slot_bits(self.gen_bits, offset, size, tracked);
+        clear_covered_slot_bits(self.pass_bits, offset, size, tracked);
+    }
+}
+
+#[inline]
 fn step_backward_slot_liveness(
     row: &FunctionFragmentInstructionSpan,
     live: &mut [u64],
+    tracked: &[SlotKey],
+    architecture: Architecture,
+) {
+    step_backward_slot_liveness_with(row, &mut LiveBitSink { live }, tracked, architecture);
+}
+
+fn step_backward_slot_liveness_with<Sink: SlotLivenessSink>(
+    row: &FunctionFragmentInstructionSpan,
+    sink: &mut Sink,
     tracked: &[SlotKey],
     architecture: Architecture,
 ) {
@@ -906,12 +994,12 @@ fn step_backward_slot_liveness(
         | FunctionFragmentControlProvenance::Crash { .. }
         | FunctionFragmentControlProvenance::PrivilegeExit { .. }
         | FunctionFragmentControlProvenance::HostedExitProcess { .. } => {
-            live.fill(0);
+            sink.clear_all();
             return;
         }
     }
     if row.alternative.family.is_external_effect_barrier() {
-        mark_all_slot_bits(live, tracked.len());
+        sink.mark_all(tracked.len());
         return;
     }
     if row.bytes.is_empty() {
@@ -923,27 +1011,27 @@ fn step_backward_slot_liveness(
                 return;
             }
             if let Some((_, key)) = stack_move(&row.bytes, Architecture::X86_64, StackMove::Load) {
-                set_overlapping_slot_bits(live, i64::from(key.offset), key.size.get(), tracked);
+                sink.set_overlap(i64::from(key.offset), key.size.get(), tracked);
                 return;
             }
             if let Some((_, key)) = stack_move(&row.bytes, Architecture::X86_64, StackMove::Store) {
-                clear_covered_slot_bits(live, i64::from(key.offset), key.size.get(), tracked);
+                sink.clear_covered(i64::from(key.offset), key.size.get(), tracked);
                 return;
             }
             if let Some((source, destination)) = match_x86_64_mov_r64_r64(&row.bytes) {
                 if source == X86_RSP || destination == X86_RSP {
-                    mark_all_slot_bits(live, tracked.len());
+                    sink.mark_all(tracked.len());
                 }
                 return;
             }
             if let Some(destination) = match_x86_64_reg_only_write(&row.bytes) {
                 if destination == X86_RSP {
-                    mark_all_slot_bits(live, tracked.len());
+                    sink.mark_all(tracked.len());
                 }
                 return;
             }
             if let Some((_, key)) = match_x86_64_stack_operand(&row.bytes, 0x8d) {
-                set_overlapping_slot_bits(live, i64::from(key.offset), key.size.get(), tracked);
+                sink.set_overlap(i64::from(key.offset), key.size.get(), tracked);
                 return;
             }
             let decoded = super::x86::decode::decode_liveness(&row.bytes);
@@ -952,18 +1040,18 @@ fn step_backward_slot_liveness(
                     return;
                 }
                 if let Some((offset, size)) = match_x86_64_mov16_stack_store(&row.bytes) {
-                    clear_covered_slot_bits(live, offset, size, tracked);
+                    sink.clear_covered(offset, size, tracked);
                     return;
                 }
                 if let Some((offset, size)) = classify_wide_frame_load(&row.bytes) {
-                    set_overlapping_slot_bits(live, offset, size, tracked);
+                    sink.set_overlap(offset, size, tracked);
                     return;
                 }
                 match classify_wide_frame_move(&row.bytes)
                     .or_else(|| classify_vex_simd_mem(&row.bytes))
                 {
                     Some(VexMemEffect::StoreSp { offset, size }) => {
-                        clear_covered_slot_bits(live, offset, size, tracked);
+                        sink.clear_covered(offset, size, tracked);
                         return;
                     }
                     Some(VexMemEffect::NoneOrLoad | VexMemEffect::StoreOther)
@@ -973,52 +1061,52 @@ fn step_backward_slot_liveness(
                         return;
                     }
                     Some(VexMemEffect::NoneOrLoad | VexMemEffect::StoreOther) | None => {
-                        mark_all_slot_bits(live, tracked.len());
+                        sink.mark_all(tracked.len());
                         return;
                     }
                 }
             }
             if (decoded.writes & (1u128 << X86_RSP)) != 0 {
-                mark_all_slot_bits(live, tracked.len());
+                sink.mark_all(tracked.len());
                 return;
             }
             match decoded.mem {
                 MemAccess::None => {
                     if (decoded.reads & (1u128 << X86_RSP)) != 0 {
-                        mark_all_slot_bits(live, tracked.len());
+                        sink.mark_all(tracked.len());
                     }
                 }
                 MemAccess::Load(MemLoc::BaseOffset {
                     base: X86_RSP,
                     offset,
                     size,
-                }) => set_overlapping_slot_bits(live, offset, size, tracked),
+                }) => sink.set_overlap(offset, size, tracked),
                 MemAccess::Load(MemLoc::Unknown) if (decoded.reads & (1u128 << X86_RSP)) != 0 => {
-                    mark_all_slot_bits(live, tracked.len());
+                    sink.mark_all(tracked.len());
                 }
                 MemAccess::Load(_) => {}
                 MemAccess::Store(MemLoc::BaseOffset {
                     base: X86_RSP,
                     offset,
                     size,
-                }) => clear_covered_slot_bits(live, offset, size, tracked),
+                }) => sink.clear_covered(offset, size, tracked),
                 MemAccess::Store(_) => {}
                 MemAccess::ReadModifyWrite(MemLoc::BaseOffset {
                     base: X86_RSP,
                     offset,
                     size,
-                }) => set_overlapping_slot_bits(live, offset, size, tracked),
+                }) => sink.set_overlap(offset, size, tracked),
                 MemAccess::ReadModifyWrite(MemLoc::Unknown)
                     if (decoded.reads & (1u128 << X86_RSP)) != 0 =>
                 {
-                    mark_all_slot_bits(live, tracked.len());
+                    sink.mark_all(tracked.len());
                 }
                 MemAccess::ReadModifyWrite(_) => {}
             }
         }
         Architecture::Aarch64 => {
             let Some(word) = read_u32_le(&row.bytes) else {
-                mark_all_slot_bits(live, tracked.len());
+                sink.mark_all(tracked.len());
                 return;
             };
             if let Some(mem_op) = match_single_mem_op(word)
@@ -1027,9 +1115,9 @@ fn step_backward_slot_liveness(
                 && mem_op.rt < 31
             {
                 if mem_op.is_load {
-                    set_overlapping_slot_bits(live, mem_op.offset, 8, tracked);
+                    sink.set_overlap(mem_op.offset, 8, tracked);
                 } else {
-                    clear_covered_slot_bits(live, mem_op.offset, 8, tracked);
+                    sink.clear_covered(mem_op.offset, 8, tracked);
                 }
                 return;
             }
@@ -1038,37 +1126,37 @@ fn step_backward_slot_liveness(
             }
             let decoded = decode_aarch64(word);
             if decoded.is_barrier || (decoded.writes & REG_SP) != 0 {
-                mark_all_slot_bits(live, tracked.len());
+                sink.mark_all(tracked.len());
                 return;
             }
             match decoded.mem {
                 MemAccess::None => {
                     if (decoded.reads & REG_SP) != 0 {
-                        mark_all_slot_bits(live, tracked.len());
+                        sink.mark_all(tracked.len());
                     }
                 }
                 MemAccess::Load(MemLoc::BaseOffset {
                     base: AARCH64_SP,
                     offset,
                     size,
-                }) => set_overlapping_slot_bits(live, offset, size, tracked),
+                }) => sink.set_overlap(offset, size, tracked),
                 MemAccess::Load(MemLoc::Unknown) if (decoded.reads & REG_SP) != 0 => {
-                    mark_all_slot_bits(live, tracked.len());
+                    sink.mark_all(tracked.len());
                 }
                 MemAccess::Load(_) => {}
                 MemAccess::Store(MemLoc::BaseOffset {
                     base: AARCH64_SP,
                     offset,
                     size,
-                }) => clear_covered_slot_bits(live, offset, size, tracked),
+                }) => sink.clear_covered(offset, size, tracked),
                 MemAccess::Store(_) => {}
                 MemAccess::ReadModifyWrite(MemLoc::BaseOffset {
                     base: AARCH64_SP,
                     offset,
                     size,
-                }) => set_overlapping_slot_bits(live, offset, size, tracked),
+                }) => sink.set_overlap(offset, size, tracked),
                 MemAccess::ReadModifyWrite(MemLoc::Unknown) if (decoded.reads & REG_SP) != 0 => {
-                    mark_all_slot_bits(live, tracked.len());
+                    sink.mark_all(tracked.len());
                 }
                 MemAccess::ReadModifyWrite(_) => {}
             }
@@ -1076,7 +1164,7 @@ fn step_backward_slot_liveness(
         Architecture::Riscv64
         | Architecture::Alpha
         | Architecture::Wasm32
-        | Architecture::Wasm64 => mark_all_slot_bits(live, tracked.len()),
+        | Architecture::Wasm64 => sink.mark_all(tracked.len()),
     }
 }
 
@@ -1123,6 +1211,11 @@ pub(super) struct DeadStoreScratch {
     live: Vec<u64>,
     live_in: Vec<u64>,
     live_out: Vec<u64>,
+    block_gen: Vec<u64>,
+    block_pass: Vec<u64>,
+    block_has_store: Vec<bool>,
+    pred_offsets: Vec<u32>,
+    pred_sources: Vec<u32>,
     untracked_exit: Vec<bool>,
     in_worklist: Vec<bool>,
     worklist: VecDeque<u32>,
@@ -1135,8 +1228,12 @@ impl DeadStoreScratch {
             + (self.live.capacity()
                 + self.live_in.capacity()
                 + self.live_out.capacity()
+                + self.block_gen.capacity()
+                + self.block_pass.capacity()
                 + self.current.capacity())
                 * size_of::<u64>()
+            + (self.pred_offsets.capacity() + self.pred_sources.capacity()) * size_of::<u32>()
+            + self.block_has_store.capacity()
             + self.untracked_exit.capacity()
             + self.in_worklist.capacity()
             + self.worklist.capacity() * size_of::<u32>()
@@ -1176,9 +1273,13 @@ fn eliminate_dead_stack_stores_into(
         return false;
     }
 
+    let block_count = fragment.blocks.len();
     let tracked = &mut scratch.tracked;
     tracked.clear();
-    for block in &fragment.blocks {
+    let block_has_store = &mut scratch.block_has_store;
+    block_has_store.clear();
+    block_has_store.resize(block_count, false);
+    for (block_index, block) in fragment.blocks.iter().enumerate() {
         foreign_sites.populate_from_rows(&block.instructions);
         for row in &block.instructions {
             if is_rewritable_row(row, foreign_sites)
@@ -1186,6 +1287,7 @@ fn eliminate_dead_stack_stores_into(
                 && key.is_non_escaping(escape)
             {
                 tracked.push(key);
+                block_has_store[block_index] = true;
             }
         }
     }
@@ -1198,7 +1300,6 @@ fn eliminate_dead_stack_stores_into(
     }
     let slot_count = tracked.len();
     let words = slot_count.div_ceil(64);
-    let block_count = fragment.blocks.len();
 
     if block_count == 1 {
         let live = &mut scratch.live;
@@ -1228,27 +1329,55 @@ fn eliminate_dead_stack_stores_into(
         return changed;
     }
 
-    let mut pred_builder = arena::CsrBuilder::new(block_count as u32);
+    // Build flat predecessor CSR into recycled scratch buffers (zero per-function allocs).
+    let pred_offsets = &mut scratch.pred_offsets;
+    pred_offsets.clear();
+    pred_offsets.resize(block_count + 1, 0u32);
+    let mut total_edges = 0usize;
     for source in 0..block_count {
         for &destination in successors.of(source) {
-            pred_builder
-                .count(destination)
-                .expect("dead-store predecessor CSR count fits in u32");
+            pred_offsets[destination as usize] += 1;
+            total_edges += 1;
         }
     }
-    let mut pred_fill = pred_builder
-        .start_fill::<u32>()
-        .expect("dead-store predecessor CSR offsets fit in u32");
-    for source in 0..block_count {
-        for &destination in successors.of(source) {
-            pred_fill
-                .push(destination, source as u32)
-                .expect("dead-store predecessor CSR scatter matches count");
+    let mut running = 0u32;
+    for offset in &mut pred_offsets[..block_count] {
+        running += *offset;
+        *offset = running;
+    }
+    pred_offsets[block_count] = running;
+    let pred_sources = &mut scratch.pred_sources;
+    pred_sources.clear();
+    pred_sources.resize(total_edges, 0u32);
+    for source in (0..block_count).rev() {
+        for &destination in successors.of(source).iter().rev() {
+            let slot = pred_offsets[destination as usize] - 1;
+            pred_offsets[destination as usize] = slot;
+            pred_sources[slot as usize] = source as u32;
         }
     }
-    let preds = pred_fill
-        .finish()
-        .expect("dead-store predecessor CSR fill matches count");
+
+    // Precompute exact per-block affine `(pass, gen)` summaries ONCE per block so the
+    // fixed-point worklist evaluates pure bitvector algebra with zero instruction decoding.
+    let block_gen = &mut scratch.block_gen;
+    block_gen.clear();
+    block_gen.resize(block_count * words, 0);
+    let block_pass = &mut scratch.block_pass;
+    block_pass.clear();
+    block_pass.resize(block_count * words, 0);
+    for (block_index, block) in fragment.blocks.iter().enumerate() {
+        let base = block_index * words;
+        let gen_slice = &mut block_gen[base..base + words];
+        let pass_slice = &mut block_pass[base..base + words];
+        mark_all_slot_bits(pass_slice, slot_count);
+        let mut sink = AffineSummarySink {
+            gen_bits: gen_slice,
+            pass_bits: pass_slice,
+        };
+        for row in block.instructions.iter().rev() {
+            step_backward_slot_liveness_with(row, &mut sink, tracked, architecture);
+        }
+    }
 
     let live_in = &mut scratch.live_in;
     live_in.clear();
@@ -1270,44 +1399,87 @@ fn eliminate_dead_stack_stores_into(
         worklist.push_back(block_index as u32);
     }
 
-    let current = &mut scratch.current;
-    current.clear();
-    current.resize(words, 0);
-    while let Some(block_u32) = worklist.pop_front() {
-        let block_index = block_u32 as usize;
-        in_worklist[block_index] = false;
-        let out_slice = &mut live_out[block_index * words..(block_index + 1) * words];
-        out_slice.fill(0);
-        if untracked_exit[block_index] {
-            mark_all_slot_bits(out_slice, slot_count);
+    if words == 1 {
+        let all_mask = if slot_count == 64 {
+            u64::MAX
         } else {
-            for &succ_u32 in successors.of(block_index) {
-                let succ = succ_u32 as usize;
-                let succ_in = &live_in[succ * words..(succ + 1) * words];
-                for word in 0..words {
-                    out_slice[word] |= succ_in[word];
+            (1u64 << slot_count) - 1
+        };
+        while let Some(block_u32) = worklist.pop_front() {
+            let block_index = block_u32 as usize;
+            in_worklist[block_index] = false;
+            let out_word = if untracked_exit[block_index] {
+                all_mask
+            } else {
+                let mut acc = 0u64;
+                for &succ_u32 in successors.of(block_index) {
+                    acc |= live_in[succ_u32 as usize];
+                }
+                acc
+            };
+            live_out[block_index] = out_word;
+            let new_in = (out_word & block_pass[block_index]) | block_gen[block_index];
+            if live_in[block_index] != new_in {
+                live_in[block_index] = new_in;
+                let p_start = pred_offsets[block_index] as usize;
+                let p_end = pred_offsets[block_index + 1] as usize;
+                for &pred_u32 in &pred_sources[p_start..p_end] {
+                    let pred = pred_u32 as usize;
+                    if !in_worklist[pred] {
+                        in_worklist[pred] = true;
+                        worklist.push_back(pred_u32);
+                    }
                 }
             }
         }
-        current.copy_from_slice(out_slice);
-        for row in fragment.blocks[block_index].instructions.iter().rev() {
-            step_backward_slot_liveness(row, current, tracked, architecture);
-        }
-        let in_slice = &mut live_in[block_index * words..(block_index + 1) * words];
-        if in_slice != current.as_slice() {
-            in_slice.copy_from_slice(current);
-            for &pred_u32 in preds.row(block_u32) {
-                let pred = pred_u32 as usize;
-                if !in_worklist[pred] {
-                    in_worklist[pred] = true;
-                    worklist.push_back(pred_u32);
+    } else {
+        while let Some(block_u32) = worklist.pop_front() {
+            let block_index = block_u32 as usize;
+            in_worklist[block_index] = false;
+            let base = block_index * words;
+            let out_slice = &mut live_out[base..base + words];
+            out_slice.fill(0);
+            if untracked_exit[block_index] {
+                mark_all_slot_bits(out_slice, slot_count);
+            } else {
+                for &succ_u32 in successors.of(block_index) {
+                    let succ_base = (succ_u32 as usize) * words;
+                    let succ_in = &live_in[succ_base..succ_base + words];
+                    for word in 0..words {
+                        out_slice[word] |= succ_in[word];
+                    }
+                }
+            }
+            let mut changed_in = false;
+            for word in 0..words {
+                let new_in = (out_slice[word] & block_pass[base + word]) | block_gen[base + word];
+                if live_in[base + word] != new_in {
+                    live_in[base + word] = new_in;
+                    changed_in = true;
+                }
+            }
+            if changed_in {
+                let p_start = pred_offsets[block_index] as usize;
+                let p_end = pred_offsets[block_index + 1] as usize;
+                for &pred_u32 in &pred_sources[p_start..p_end] {
+                    let pred = pred_u32 as usize;
+                    if !in_worklist[pred] {
+                        in_worklist[pred] = true;
+                        worklist.push_back(pred_u32);
+                    }
                 }
             }
         }
     }
 
+    let current = &mut scratch.current;
+    current.clear();
+    current.resize(words, 0);
     let mut changed = false;
     for (block_index, block) in fragment.blocks.iter_mut().enumerate() {
+        if !block_has_store[block_index] {
+            continue;
+        }
         foreign_sites.populate_from_rows(&block.instructions);
         current.copy_from_slice(&live_out[block_index * words..(block_index + 1) * words]);
         for row in block.instructions.iter_mut().rev() {
@@ -1865,8 +2037,10 @@ fn match_x86_64_reg_only_source(bytes: &[u8]) -> Option<u8> {
 // Single flat CSR adjacency buffer over block indices (`0..fragment.blocks.len()`):
 // `data[0..=block_count]` stores absolute start/end indices into `data`, and
 // `data[block_count + 1..]` stores deduplicated successor block indices.
+#[derive(Default)]
 pub(super) struct SuccessorGraph {
     data: Vec<u32>,
+    id_to_index: Vec<(SelectedBlockId, u32)>,
 }
 
 impl SuccessorGraph {
@@ -1875,6 +2049,11 @@ impl SuccessorGraph {
         let start = self.data[block] as usize;
         let end = self.data[block + 1] as usize;
         &self.data[start..end]
+    }
+
+    pub(super) fn buffer_bytes(&self) -> usize {
+        self.data.capacity() * size_of::<u32>()
+            + self.id_to_index.capacity() * size_of::<(SelectedBlockId, u32)>()
     }
 
     #[cfg(test)]
@@ -1890,27 +2069,43 @@ impl SuccessorGraph {
             }
             data[block + 1] = data.len() as u32;
         }
-        Self { data }
+        Self {
+            data,
+            id_to_index: Vec::new(),
+        }
     }
 }
 
+#[cfg(test)]
 pub(super) fn build_successors(fragment: &FunctionFragment) -> Option<SuccessorGraph> {
+    let mut graph = SuccessorGraph::default();
+    build_successors_into(fragment, &mut graph).then_some(graph)
+}
+
+pub(super) fn build_successors_into(
+    fragment: &FunctionFragment,
+    graph: &mut SuccessorGraph,
+) -> bool {
     let block_count = fragment.blocks.len();
-    let header_len = block_count.checked_add(1)?;
-    let header_len_u32 = u32::try_from(header_len).ok()?;
-    let blocks_sorted = fragment.blocks.is_sorted_by_key(|block| block.block);
-    let id_to_index: Vec<(SelectedBlockId, u32)> = if blocks_sorted {
-        Vec::new()
-    } else {
-        let mut positions: Vec<(SelectedBlockId, u32)> = fragment
-            .blocks
-            .iter()
-            .enumerate()
-            .map(|(block_pos, block)| (block.block, block_pos as u32))
-            .collect();
-        positions.sort_unstable_by_key(|&(id, _)| id);
-        positions
+    let Some(header_len) = block_count.checked_add(1) else {
+        return false;
     };
+    let Ok(header_len_u32) = u32::try_from(header_len) else {
+        return false;
+    };
+    let blocks_sorted = fragment.blocks.is_sorted_by_key(|block| block.block);
+    graph.id_to_index.clear();
+    if !blocks_sorted {
+        graph.id_to_index.extend(
+            fragment
+                .blocks
+                .iter()
+                .enumerate()
+                .map(|(block_pos, block)| (block.block, block_pos as u32)),
+        );
+        graph.id_to_index.sort_unstable_by_key(|&(id, _)| id);
+    }
+    let id_to_index = &graph.id_to_index;
     let index_of = |id: SelectedBlockId| -> Option<u32> {
         if blocks_sorted {
             let direct = id.0 as usize;
@@ -1934,8 +2129,9 @@ pub(super) fn build_successors(fragment: &FunctionFragment) -> Option<SuccessorG
         }
     };
 
-    let mut data: Vec<u32> =
-        Vec::with_capacity(header_len.saturating_add(block_count.saturating_mul(2)));
+    let data = &mut graph.data;
+    data.clear();
+    data.reserve(header_len.saturating_add(block_count.saturating_mul(2)));
     data.resize(header_len, 0);
     data[0] = header_len_u32;
     for (source_index, block) in fragment.blocks.iter().enumerate() {
@@ -1990,10 +2186,12 @@ pub(super) fn build_successors(fragment: &FunctionFragment) -> Option<SuccessorG
                 data.push(next_block);
             }
         }
-        let edge_end = u32::try_from(data.len()).ok()?;
+        let Ok(edge_end) = u32::try_from(data.len()) else {
+            return false;
+        };
         data[source_index + 1] = edge_end;
     }
-    Some(SuccessorGraph { data })
+    true
 }
 
 fn is_rewritable_row(
@@ -2503,7 +2701,11 @@ fn match_x86_64_mov16_stack_store(bytes: &[u8]) -> Option<(i64, u8)> {
 }
 
 /// Exact dword/qword MOV or LEA with no index and an unextended RSP base.
+#[inline]
 fn match_x86_64_stack_operand(bytes: &[u8], opcode: u8) -> Option<(u8, SlotKey)> {
+    if bytes.len() < 3 {
+        return None;
+    }
     let (rex, body) = match bytes {
         [prefix @ (0x40 | 0x44 | 0x48 | 0x4c), rest @ ..] => (*prefix, rest),
         _ => (0, bytes),

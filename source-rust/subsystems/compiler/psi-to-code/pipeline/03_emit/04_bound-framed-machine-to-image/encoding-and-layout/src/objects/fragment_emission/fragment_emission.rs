@@ -430,23 +430,63 @@ fn collect_selected_direct_callees(
     callees
 }
 
+/// Emit a framed `FunctionFragment`, moving `bytes` and `branch` out of `resolved`
+/// when the caller no longer needs `resolved` (normal streaming builds with `!retain_readback`).
+pub(crate) fn emit_function_from_selected_taking(
+    selected: &selected_instructions::SelectedFunction,
+    resolved: &mut ResolvedSelectedFunctionLayout,
+    blocks: Vec<FunctionFragmentBlockSpan>,
+    writer: FrameWriter<'_>,
+) -> Result<(FunctionFragment, machine_code::FunctionAppliedFrameProtocol), FunctionTextLayoutError>
+{
+    emit_function_from_selected_impl(selected, Some(resolved), None, blocks, writer)
+}
+
 pub(crate) fn emit_function_from_selected(
     selected: &selected_instructions::SelectedFunction,
     resolved: &ResolvedSelectedFunctionLayout,
+    blocks: Vec<FunctionFragmentBlockSpan>,
+    writer: FrameWriter<'_>,
+) -> Result<(FunctionFragment, machine_code::FunctionAppliedFrameProtocol), FunctionTextLayoutError>
+{
+    emit_function_from_selected_impl(selected, None, Some(resolved), blocks, writer)
+}
+
+fn emit_function_from_selected_impl(
+    selected: &selected_instructions::SelectedFunction,
+    mut taking: Option<&mut ResolvedSelectedFunctionLayout>,
+    borrowed: Option<&ResolvedSelectedFunctionLayout>,
     mut blocks: Vec<FunctionFragmentBlockSpan>,
     mut writer: FrameWriter<'_>,
 ) -> Result<(FunctionFragment, machine_code::FunctionAppliedFrameProtocol), FunctionTextLayoutError>
 {
+    let (block_count, resolved_byte_count) = match (&taking, borrowed) {
+        (Some(resolved), _) => (resolved.blocks.len(), resolved.byte_count),
+        (None, Some(resolved)) => (resolved.blocks.len(), resolved.byte_count),
+        (None, None) => unreachable!("either taking or borrowed layout must be supplied"),
+    };
     let mut cursor = encoding_admission::fragment_origins::FunctionOriginCursor::new(selected);
-    blocks.truncate(resolved.blocks.len());
-    blocks.reserve(resolved.blocks.len() - blocks.len());
+    blocks.truncate(block_count);
+    blocks.reserve(block_count - blocks.len());
     let mut block_position_index: Option<Vec<(selected_instructions::SelectedBlockId, usize)>> =
         None;
-    for (block_index, resolved_block) in resolved.blocks.iter().enumerate() {
+    for block_index in 0..block_count {
+        let (resolved_block_id, resolved_block_offset, resolved_block_byte_count, row_count) =
+            match (&taking, borrowed) {
+                (Some(resolved), _) => {
+                    let rb = &resolved.blocks[block_index];
+                    (rb.block, rb.offset, rb.byte_count, rb.instructions.len())
+                }
+                (None, Some(resolved)) => {
+                    let rb = &resolved.blocks[block_index];
+                    (rb.block, rb.offset, rb.byte_count, rb.instructions.len())
+                }
+                (None, None) => unreachable!(),
+            };
         let selected_block = if let Some(candidate) = selected
             .blocks
             .get(block_index)
-            .filter(|block| block.id == resolved_block.block)
+            .filter(|block| block.id == resolved_block_id)
         {
             candidate
         } else {
@@ -460,17 +500,17 @@ pub(crate) fn emit_function_from_selected(
                 entries.sort_unstable_by_key(|&(id, _)| id);
                 entries
             });
-            let position = index.partition_point(|&(id, _)| id < resolved_block.block);
+            let position = index.partition_point(|&(id, _)| id < resolved_block_id);
             match index.get(position) {
-                Some(&(id, row_index)) if id == resolved_block.block => &selected.blocks[row_index],
+                Some(&(id, row_index)) if id == resolved_block_id => &selected.blocks[row_index],
                 _ => {
                     return Err(
-                        ResolvedFragmentEmissionError::MissingBlock(resolved_block.block).into(),
+                        ResolvedFragmentEmissionError::MissingBlock(resolved_block_id).into(),
                     );
                 }
             }
         };
-        if writer.source_offset != resolved_block.offset {
+        if writer.source_offset != resolved_block_offset {
             return Err(ResolvedFragmentEmissionError::RootMismatch.into());
         }
         let block_start = writer.bytes.len() as u64;
@@ -478,23 +518,28 @@ pub(crate) fn emit_function_from_selected(
         let terminal_id = terminal.id;
         if blocks.len() == block_index {
             blocks.push(FunctionFragmentBlockSpan {
-                block: resolved_block.block,
+                block: resolved_block_id,
                 offset: block_start,
                 byte_count: 0,
                 instructions: Vec::new(),
             });
         }
         let output = &mut blocks[block_index];
-        output.block = resolved_block.block;
+        output.block = resolved_block_id;
         output.offset = block_start;
         let instructions = &mut output.instructions;
         instructions.clear();
-        instructions.reserve(resolved_block.instructions.len());
+        instructions.reserve(row_count);
         let mut sel_iter = selected_block
             .instructions
             .iter()
             .chain(std::iter::once(terminal));
-        for (index, row) in resolved_block.instructions.iter().enumerate() {
+        for index in 0..row_count {
+            let row: &ResolvedSelectedFormRow = match (&taking, borrowed) {
+                (Some(resolved), _) => &resolved.blocks[block_index].instructions[index],
+                (None, Some(resolved)) => &resolved.blocks[block_index].instructions[index],
+                (None, None) => unreachable!(),
+            };
             let instruction =
                 sel_iter
                     .next()
@@ -511,11 +556,11 @@ pub(crate) fn emit_function_from_selected(
             }
             let control = cursor.control_for(selected, selected_block, terminal_id, instruction)?;
             let offset = writer.write(
-                resolved_block.block,
+                resolved_block_id,
                 row.instruction,
                 &control,
                 &row.bytes,
-                index + 1 == resolved_block.instructions.len(),
+                index + 1 == row_count,
             )?;
             let has_any_fixup = row.internal_machine_fixup.is_some()
                 || row.normalized_foreign_call_fixup.is_some()
@@ -689,12 +734,26 @@ pub(crate) fn emit_function_from_selected(
                         image_address_fixup,
                     )
                 };
+            let row_instruction = row.instruction;
+            let row_alternative = row.alternative;
+            let (row_bytes, row_branch) = if let Some(resolved_mut) = taking.as_deref_mut() {
+                let row_mut = &mut resolved_mut.blocks[block_index].instructions[index];
+                (
+                    std::mem::replace(&mut row_mut.bytes, machine_code::InstructionBytes::empty()),
+                    row_mut.branch.take(),
+                )
+            } else if let Some(resolved_ref) = borrowed {
+                let row_ref = &resolved_ref.blocks[block_index].instructions[index];
+                (row_ref.bytes.clone(), row_ref.branch.clone())
+            } else {
+                unreachable!()
+            };
             instructions.push(FunctionFragmentInstructionSpan {
-                instruction: row.instruction,
-                alternative: row.alternative,
+                instruction: row_instruction,
+                alternative: row_alternative,
                 offset,
-                bytes: row.bytes.clone(),
-                branch: row.branch.clone(),
+                bytes: row_bytes,
+                branch: row_branch,
                 internal_machine_fixup,
                 normalized_foreign_call_fixup,
                 image_address_fixup,
@@ -703,14 +762,14 @@ pub(crate) fn emit_function_from_selected(
             });
         }
         if sel_iter.next().is_some()
-            || writer.source_offset.checked_sub(resolved_block.offset)
-                != Some(resolved_block.byte_count)
+            || writer.source_offset.checked_sub(resolved_block_offset)
+                != Some(resolved_block_byte_count)
         {
             return Err(ResolvedFragmentEmissionError::RootMismatch.into());
         }
         output.byte_count = writer.bytes.len() as u64 - block_start;
     }
-    if writer.source_offset != resolved.byte_count {
+    if writer.source_offset != resolved_byte_count {
         return Err(ResolvedFragmentEmissionError::RootMismatch.into());
     }
     Ok((

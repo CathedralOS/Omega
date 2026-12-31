@@ -97,6 +97,16 @@ pub(crate) struct FunctionBranchWeights {
     pub(crate) is_cold: Vec<bool>, // Indexed by block position; entry block (0) is never cold.
     pub(crate) in_loop: Vec<bool>, // Indexed by block position; true for natural loop headers and bodies.
     edge_weights: EdgeWeightTable, // `Static` avoids per-edge allocation when no empirical profile is active.
+    // Recycled per-worker analysis scratch buffers (0 allocs in steady state).
+    block_index: Vec<(SelectedBlockId, u32)>,
+    succ_offsets: Vec<u32>,
+    succ_targets: Vec<u32>,
+    pred_offsets: Vec<u32>,
+    pred_targets: Vec<u32>,
+    dfs_state: Vec<u8>,
+    back_edges: Vec<(u32, u32)>,
+    dfs_stack: Vec<(u32, u32)>,
+    loop_worklist: Vec<u32>,
 }
 
 impl FunctionBranchWeights {
@@ -105,7 +115,18 @@ impl FunctionBranchWeights {
             EdgeWeightTable::Empty | EdgeWeightTable::Static => 0,
             EdgeWeightTable::Empirical(rows) => rows.capacity() * size_of::<((u32, u32), u64)>(),
         };
-        edges + self.is_cold.capacity() + self.in_loop.capacity()
+        edges
+            + self.is_cold.capacity()
+            + self.in_loop.capacity()
+            + self.block_index.capacity() * size_of::<(SelectedBlockId, u32)>()
+            + (self.succ_offsets.capacity()
+                + self.succ_targets.capacity()
+                + self.pred_offsets.capacity()
+                + self.pred_targets.capacity()
+                + self.loop_worklist.capacity())
+                * size_of::<u32>()
+            + self.dfs_state.capacity()
+            + (self.back_edges.capacity() + self.dfs_stack.capacity()) * size_of::<(u32, u32)>()
     }
 }
 
@@ -213,18 +234,18 @@ impl FunctionBranchWeights {
             return;
         }
         let blocks_sorted = fragment.blocks.is_sorted_by_key(|block| block.block);
-        let block_index: Vec<(SelectedBlockId, u32)> = if blocks_sorted {
-            Vec::new()
-        } else {
-            let mut positions: Vec<(SelectedBlockId, u32)> = fragment
-                .blocks
-                .iter()
-                .enumerate()
-                .map(|(block_pos, block)| (block.block, block_pos as u32))
-                .collect();
-            positions.sort_unstable_by_key(|(id, _)| *id);
-            positions
-        };
+        self.block_index.clear();
+        if !blocks_sorted {
+            self.block_index.extend(
+                fragment
+                    .blocks
+                    .iter()
+                    .enumerate()
+                    .map(|(block_pos, block)| (block.block, block_pos as u32)),
+            );
+            self.block_index.sort_unstable_by_key(|(id, _)| *id);
+        }
+        let block_index = &self.block_index;
         let index_of = |id: SelectedBlockId| -> Option<u32> {
             if blocks_sorted {
                 let direct = id.0 as usize;
@@ -248,9 +269,13 @@ impl FunctionBranchWeights {
             }
         };
 
-        let mut succ_offsets: Vec<u32> = Vec::with_capacity(count + 1);
+        let succ_offsets = &mut self.succ_offsets;
+        succ_offsets.clear();
+        succ_offsets.reserve(count + 1);
         succ_offsets.push(0);
-        let mut succ_targets: Vec<u32> = Vec::with_capacity(count.saturating_mul(2));
+        let succ_targets = &mut self.succ_targets;
+        succ_targets.clear();
+        succ_targets.reserve(count.saturating_mul(2));
         let mut any_directly_cold = false;
 
         for (source, block) in fragment.blocks.iter().enumerate() {
@@ -301,16 +326,24 @@ impl FunctionBranchWeights {
         // explicit cold controls, then consider optional loop arms below.
         let is_cold = &mut self.is_cold;
         let in_loop = &mut self.in_loop;
-        let mut pred_csr: Option<(Vec<u32>, Vec<u32>)> = None;
+        let pred_offsets = &mut self.pred_offsets;
+        let pred_targets = &mut self.pred_targets;
+        let mut pred_csr_built = false;
 
         // O(B + E) Kahn-style backward cold propagation: a non-entry block whose every
         // successor is cold becomes cold as soon as its remaining warm-successor count hits 0.
         if any_directly_cold {
-            let (pred_offsets, pred_targets) = pred_csr
-                .get_or_insert_with(|| build_predecessor_csr(count, &succ_offsets, &succ_targets));
+            build_predecessor_csr_into(
+                count,
+                succ_offsets,
+                succ_targets,
+                pred_offsets,
+                pred_targets,
+            );
+            pred_csr_built = true;
             propagate_cold_blocks_worklist(
                 count,
-                &succ_offsets,
+                succ_offsets,
                 pred_offsets,
                 pred_targets,
                 is_cold,
@@ -318,10 +351,14 @@ impl FunctionBranchWeights {
         }
 
         // Loop back-edge & natural loop-body detection via DFS from entry (block 0).
-        let mut state = vec![0u8; count]; // 0 = unvisited, 1 = on stack, 2 = done
-        let mut back_edges: Vec<(u32, u32)> = Vec::new();
+        let state = &mut self.dfs_state;
+        state.clear();
+        state.resize(count, 0u8); // 0 = unvisited, 1 = on stack, 2 = done
+        let back_edges = &mut self.back_edges;
+        back_edges.clear();
         {
-            let mut stack: Vec<(u32, u32)> = Vec::with_capacity(count.min(64));
+            let stack = &mut self.dfs_stack;
+            stack.clear();
             stack.push((0, succ_offsets[0]));
             state[0] = 1;
             while let Some((src_block, edge_cursor)) = stack.pop() {
@@ -350,17 +387,25 @@ impl FunctionBranchWeights {
         }
 
         // Blocks unreachable from entry must not compete for hot joins.
-        for (cold, visit) in is_cold.iter_mut().zip(state) {
+        for (cold, &visit) in is_cold.iter_mut().zip(state.iter()) {
             *cold |= visit == 0;
         }
 
         if !back_edges.is_empty() {
             // Reuse flat CSR predecessors if already built for cold propagation, or build lazily.
-            let (pred_offsets, pred_targets) = pred_csr
-                .get_or_insert_with(|| build_predecessor_csr(count, &succ_offsets, &succ_targets));
+            if !pred_csr_built {
+                build_predecessor_csr_into(
+                    count,
+                    succ_offsets,
+                    succ_targets,
+                    pred_offsets,
+                    pred_targets,
+                );
+            }
 
-            let mut loop_worklist: Vec<u32> = Vec::new();
-            for &(tail, header) in &back_edges {
+            let loop_worklist = &mut self.loop_worklist;
+            loop_worklist.clear();
+            for &(tail, header) in back_edges.iter() {
                 in_loop[header as usize] = true;
                 if !in_loop[tail as usize] {
                     in_loop[tail as usize] = true;
@@ -381,8 +426,8 @@ impl FunctionBranchWeights {
             if profile.is_empty() {
                 mark_loop_side_paths(
                     fragment,
-                    &succ_offsets,
-                    &succ_targets,
+                    succ_offsets,
+                    succ_targets,
                     pred_offsets,
                     in_loop,
                     is_cold,
@@ -524,12 +569,33 @@ fn mark_loop_side_paths(
     }
 }
 
+#[cfg(test)]
 fn build_predecessor_csr(
     count: usize,
     succ_offsets: &[u32],
     succ_targets: &[u32],
 ) -> (Vec<u32>, Vec<u32>) {
-    let mut pred_offsets = vec![0u32; count + 1];
+    let mut pred_offsets = Vec::new();
+    let mut pred_targets = Vec::new();
+    build_predecessor_csr_into(
+        count,
+        succ_offsets,
+        succ_targets,
+        &mut pred_offsets,
+        &mut pred_targets,
+    );
+    (pred_offsets, pred_targets)
+}
+
+fn build_predecessor_csr_into(
+    count: usize,
+    succ_offsets: &[u32],
+    succ_targets: &[u32],
+    pred_offsets: &mut Vec<u32>,
+    pred_targets: &mut Vec<u32>,
+) {
+    pred_offsets.clear();
+    pred_offsets.resize(count + 1, 0u32);
     for &dst_block in succ_targets {
         pred_offsets[dst_block as usize] += 1;
     }
@@ -539,7 +605,8 @@ fn build_predecessor_csr(
         *offset = total;
     }
     pred_offsets[count] = total;
-    let mut pred_targets = vec![0u32; succ_targets.len()];
+    pred_targets.clear();
+    pred_targets.resize(succ_targets.len(), 0u32);
     // Reverse in-place scatter restores `pred_offsets[0..=count]` to exact CSR
     // row starts while preserving ascending source order with zero cursor allocation.
     for source_block in (0..count).rev() {
@@ -551,7 +618,6 @@ fn build_predecessor_csr(
             pred_targets[slot as usize] = source_block as u32;
         }
     }
-    (pred_offsets, pred_targets)
 }
 
 fn propagate_cold_blocks_worklist(

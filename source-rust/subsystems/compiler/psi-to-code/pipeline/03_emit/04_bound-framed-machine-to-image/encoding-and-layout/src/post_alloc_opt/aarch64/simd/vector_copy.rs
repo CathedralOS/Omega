@@ -230,6 +230,17 @@ pub(in crate::post_alloc_opt) fn fold(
     if block_count == 0 {
         return false;
     }
+    let has_vector_byte_loop = fragment.blocks.iter().any(|block| {
+        block.instructions.iter().any(|row| {
+            matches!(
+                row.alternative.family,
+                MachineAlternativeFamily::VectorCopyBytes | MachineAlternativeFamily::ZeroBytes
+            )
+        })
+    });
+    if !has_vector_byte_loop {
+        return false;
+    }
     let mut changed = false;
     // Fast path for single-block functions: zero dataflow table allocations.
     if block_count == 1 || block_count > 512 {

@@ -58,17 +58,27 @@ struct BlockOrderScratch {
     flip_candidates: Vec<(u32, u32, u32, bool, u64, u64)>,
     jump_candidates: Vec<(u32, u32, u64)>,
     block_ids: Vec<SelectedBlockId>,
+    warm_heads: Vec<u32>,
+    cold_heads: Vec<u32>,
+    incoming_offsets: Vec<u32>,
+    incoming_edges: Vec<(u32, u64)>,
 }
 
 impl BlockOrderScratch {
     fn buffer_bytes(&self) -> usize {
         self.block_index.capacity() * size_of::<(SelectedBlockId, u32)>()
-            + (self.following.capacity() + self.preceding.capacity()) * size_of::<u32>()
+            + (self.following.capacity()
+                + self.preceding.capacity()
+                + self.warm_heads.capacity()
+                + self.cold_heads.capacity()
+                + self.incoming_offsets.capacity())
+                * size_of::<u32>()
             + self.conditionals.capacity() * size_of::<(u32, u32, u32)>()
             + self.jumps.capacity() * size_of::<(u32, u32)>()
             + self.visited.capacity()
             + self.flip_candidates.capacity() * size_of::<(u32, u32, u32, bool, u64, u64)>()
             + self.jump_candidates.capacity() * size_of::<(u32, u32, u64)>()
+            + self.incoming_edges.capacity() * size_of::<(u32, u64)>()
             + self.block_ids.capacity() * size_of::<SelectedBlockId>()
     }
 }
@@ -347,8 +357,10 @@ fn compute_block_order_into(
 
     // Phase 3: Order chains — entry chain strictly first, then hot/warm traces greedily
     // by edge affinity from already-placed blocks, then cold chains strictly at the tail.
-    let mut warm_heads: Vec<u32> = Vec::new();
-    let mut cold_heads: Vec<u32> = Vec::new();
+    let warm_heads = &mut scratch.warm_heads;
+    warm_heads.clear();
+    let cold_heads = &mut scratch.cold_heads;
+    cold_heads.clear();
     for (root, &pred) in preceding.iter().enumerate().take(count).skip(1) {
         if pred == NONE_BLOCK {
             if weights.is_cold[root] {
@@ -381,7 +393,9 @@ fn compute_block_order_into(
         emit_chain(warm_heads[0], &mut plan.order, placed);
     } else if warm_heads.len() > 1 {
         // Build flat CSR incoming-edge table lazily with zero-scratch in-place scatter.
-        let mut incoming_offsets = vec![0u32; count + 1];
+        let incoming_offsets = &mut scratch.incoming_offsets;
+        incoming_offsets.clear();
+        incoming_offsets.resize(count + 1, 0u32);
         for &(_source, destination) in jumps.iter() {
             let Some(next) = incoming_offsets[destination as usize].checked_add(1) else {
                 set_identity(plan);
@@ -412,7 +426,9 @@ fn compute_block_order_into(
         }
         incoming_offsets[count] = total_incoming_u32;
         let total_incoming = total_incoming_u32 as usize;
-        let mut incoming_edges = vec![(0u32, 0u64); total_incoming];
+        let incoming_edges = &mut scratch.incoming_edges;
+        incoming_edges.clear();
+        incoming_edges.resize(total_incoming, (0u32, 0u64));
         for &(source, taken, fall) in conditionals.iter().rev() {
             let fall_slot = incoming_offsets[fall as usize] - 1;
             incoming_offsets[fall as usize] = fall_slot;
@@ -474,7 +490,7 @@ fn compute_block_order_into(
     }
 
     // Sink all cold chains strictly to the tail of the function in deterministic order.
-    for head in cold_heads {
+    for &head in cold_heads.iter() {
         emit_chain(head, &mut plan.order, placed);
     }
 
@@ -547,13 +563,13 @@ fn reorder_fragment_into<'controls>(
             return false;
         };
         let flipped_pred = invert_predicate(cond.predicate);
-        let Some(inverted) = invert_control_alternatives(architecture, orig_forms, flipped_pred)
-        else {
-            return false;
-        };
-        let mut flipped_alt = row.alternative;
-        flipped_alt.family = family_for_predicate(flipped_pred);
-        inverted.matching(flipped_alt, row.bytes.len()).is_some()
+        branch_flip::can_invert_matching_control_alternative(
+            architecture,
+            orig_forms,
+            flipped_pred,
+            row.alternative,
+            row.bytes.len(),
+        )
     };
 
     compute_block_order_into(
@@ -769,6 +785,11 @@ fn rebuild_reordered_fragment(
         let block_start = new_bytes.len() as u64;
         for row in &mut block.instructions {
             if !old_epilogues.is_empty()
+                && matches!(
+                    row.control,
+                    machine_code::FunctionFragmentControlProvenance::Return { .. }
+                        | machine_code::FunctionFragmentControlProvenance::TailCall { .. }
+                )
                 && let Ok(position) = old_epilogues
                     .binary_search_by_key(&(block.block, row.instruction), |&(key, _)| key)
                 && let Some(mut epilogue) = old_epilogues[position].1.take()

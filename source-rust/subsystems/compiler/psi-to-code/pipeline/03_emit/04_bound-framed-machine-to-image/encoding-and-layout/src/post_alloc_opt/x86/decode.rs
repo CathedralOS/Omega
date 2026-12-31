@@ -18,109 +18,131 @@ const fn x86_gpr(register: u8) -> RegMask {
 
 /// Track register effects even for spans that must remain scheduling barriers.
 pub(in crate::post_alloc_opt) fn decode_liveness(bytes: &[u8]) -> DecodedInsn {
-    // The selector can emit a destructive ALU operation and the copy
-    // that initializes its destination as a single span. Compose the
-    // effects only for two exactly decoded register instructions.
-    if let [0x48..=0x4f, 0x89 | 0x8b, 0xc0..=0xff, suffix @ ..] = bytes
-        && !suffix.is_empty()
-    {
-        let copy = decode_x86_64(&bytes[..3]);
-        let operation = decode_x86_64(suffix);
-        if !operation.is_barrier && operation.mem == MemAccess::None {
+    let Some(&first) = bytes.first() else {
+        return DecodedInsn::BARRIER;
+    };
+    if (0x40..=0x4f).contains(&first) {
+        if let Some(&second) = bytes.get(1) {
+            if matches!(second, 0x89 | 0x8b) && bytes.len() > 3 && first >= 0x48 && bytes[2] >= 0xc0
+            {
+                // The selector can emit a destructive ALU operation and the copy
+                // that initializes its destination as a single span. Compose the
+                // effects only for two exactly decoded register instructions.
+                let copy = decode_x86_64(&bytes[..3]);
+                let operation = decode_x86_64(&bytes[3..]);
+                if !operation.is_barrier && operation.mem == MemAccess::None {
+                    return DecodedInsn::pure(
+                        copy.reads | (operation.reads & !copy.writes),
+                        copy.writes | operation.writes,
+                        copy.latency + operation.latency,
+                    );
+                }
+            } else if second == 0xf7 && matches!(first, 0x48 | 0x49) {
+                if let &[rex, 0xf7, m] = bytes {
+                    // MUL/IMUL consume RAX and r/m64, define RDX:RAX, and kill incoming flags.
+                    if matches!(m & 0xf8, 0xe0 | 0xe8) {
+                        let right_operand = (m & 7) | ((rex & 1) << 3);
+                        return DecodedInsn::pure(
+                            x86_gpr(0) | x86_gpr(right_operand),
+                            x86_gpr(0) | x86_gpr(2) | REG_FLAGS,
+                            4,
+                        );
+                    }
+                    // `not r64` (`REX.W 0xf7 /2`) preserves flags; `neg r64` (`REX.W 0xf7 /3`) writes flags.
+                    if (m >> 6) == 3 {
+                        let register = (m & 7) | ((rex & 1) << 3);
+                        let extension = (m >> 3) & 7;
+                        if matches!(extension, 2 | 3) {
+                            let flags = if extension == 3 { REG_FLAGS } else { 0 };
+                            return DecodedInsn::pure(
+                                x86_gpr(register),
+                                x86_gpr(register) | flags,
+                                1,
+                            );
+                        }
+                    }
+                } else if bytes.len() == 6
+                    && let Some((source, destination)) = neg_add_span(bytes)
+                {
+                    // `neg r64; add r64, r64` emitted as `WrappingSubtractI64` variant 2.
+                    return DecodedInsn::pure(
+                        x86_gpr(source) | x86_gpr(destination),
+                        x86_gpr(destination) | REG_FLAGS,
+                        2,
+                    );
+                }
+            } else if second == 0x0f {
+                if let Some(destination) = materialize_boolean_span(bytes) {
+                    return DecodedInsn::pure(REG_FLAGS, x86_gpr(destination), 2);
+                }
+                if let Some((source, destination)) = nonzero_bit_scan(bytes) {
+                    return DecodedInsn::pure(x86_gpr(source), x86_gpr(destination) | REG_FLAGS, 3);
+                }
+                if let Some((source, destination)) = baseline_bit_scan(bytes) {
+                    return DecodedInsn::pure(x86_gpr(source), x86_gpr(destination) | REG_FLAGS, 5);
+                }
+            }
+        }
+    } else if first == 0x0f {
+        // `setcc r8; movzbl r8, r32` emitted as a single `MaterializeBoolean*` span.
+        if let Some(destination) = materialize_boolean_span(bytes) {
+            return DecodedInsn::pure(REG_FLAGS, x86_gpr(destination), 2);
+        }
+        // Non-zero `bsf` / `bsr; xor imm8` bit-scan spans.
+        if let Some((source, destination)) = nonzero_bit_scan(bytes) {
+            return DecodedInsn::pure(x86_gpr(source), x86_gpr(destination) | REG_FLAGS, 3);
+        }
+        // Baseline bit-scan sequence.
+        if let Some((source, destination)) = baseline_bit_scan(bytes) {
+            return DecodedInsn::pure(x86_gpr(source), x86_gpr(destination) | REG_FLAGS, 5);
+        }
+    } else if first == 0xc4 {
+        if let &[0xc4, map, 0xfb, 0xf0, operands, _] = bytes
+            && map & 0x5f == 0x43
+            && operands >> 6 == 3
+        {
+            let source = (operands & 7) | ((!map >> 2) & 8);
+            let destination = ((operands >> 3) & 7) | ((!map >> 4) & 8);
+            return DecodedInsn::pure(x86_gpr(source), x86_gpr(destination), 1);
+        }
+        if let Some(shift) = bmi2_register_shift(bytes) {
             return DecodedInsn::pure(
-                copy.reads | (operation.reads & !copy.writes),
-                copy.writes | operation.writes,
-                copy.latency + operation.latency,
+                x86_gpr(shift.value) | x86_gpr(shift.count),
+                x86_gpr(shift.destination),
+                1,
             );
         }
-    }
-    // MUL/IMUL consume RAX and r/m64, define RDX:RAX, and kill incoming
-    // flags.
-    if let &[rex @ (0x48 | 0x49), 0xf7, m] = bytes
-        && matches!(m & 0xf8, 0xe0 | 0xe8)
-    {
-        let right_operand = (m & 7) | ((rex & 1) << 3);
-        return DecodedInsn::pure(
-            x86_gpr(0) | x86_gpr(right_operand),
-            x86_gpr(0) | x86_gpr(2) | REG_FLAGS,
-            4,
-        );
-    }
-    // `not r64` (`REX.W 0xf7 /2`) preserves flags; `neg r64` (`REX.W 0xf7 /3`) writes flags.
-    if let &[rex @ (0x48 | 0x49), 0xf7, m] = bytes
-        && (m >> 6) == 3
-    {
-        let register = (m & 7) | ((rex & 1) << 3);
-        let extension = (m >> 3) & 7;
-        if matches!(extension, 2 | 3) {
-            let flags = if extension == 3 { REG_FLAGS } else { 0 };
-            return DecodedInsn::pure(x86_gpr(register), x86_gpr(register) | flags, 1);
+        // BMI1 `andn` (`0xf2`) and BMI2 `bzhi` (`0xf5`): VEX.NDS.LZ.0F38.W0/W1 reg-reg.
+        if let &[0xc4, map, control, 0xf2 | 0xf5, operands] = bytes
+            && map & 0x1f == 2
+            && (control & 0x07) == 0
+            && (operands >> 6) == 3
+        {
+            let source_vvvv = (!control >> 3) & 15;
+            let source_rm = (operands & 7) | ((!map >> 2) & 8);
+            let destination = ((operands >> 3) & 7) | ((!map >> 4) & 8);
+            return DecodedInsn::pure(
+                x86_gpr(source_vvvv) | x86_gpr(source_rm),
+                x86_gpr(destination) | REG_FLAGS,
+                1,
+            );
         }
-    }
-    // `neg r64; add r64, r64` emitted as `WrappingSubtractI64` variant 2.
-    if let Some((source, destination)) = neg_add_span(bytes) {
-        return DecodedInsn::pure(
-            x86_gpr(source) | x86_gpr(destination),
-            x86_gpr(destination) | REG_FLAGS,
-            2,
-        );
-    }
-    // `setcc r8; movzbl r8, r32` emitted as a single `MaterializeBoolean*` span.
-    if let Some(destination) = materialize_boolean_span(bytes) {
-        return DecodedInsn::pure(REG_FLAGS, x86_gpr(destination), 2);
-    }
-    // Non-zero `bsf` / `bsr; xor imm8` bit-scan spans.
-    if let Some((source, destination)) = nonzero_bit_scan(bytes) {
-        return DecodedInsn::pure(x86_gpr(source), x86_gpr(destination) | REG_FLAGS, 3);
-    }
-    // Baseline bit-scan sequence: `[REX]? 0x0f (0xbc|0xbd) modrm 0x75 skip [REX]? 0xb8+r imm32 ([REX]? 0x83 0xf0+r imm8)?`.
-    if let Some((source, destination)) = baseline_bit_scan(bytes) {
-        return DecodedInsn::pure(x86_gpr(source), x86_gpr(destination) | REG_FLAGS, 5);
-    }
-    if let &[0xc4, map, 0xfb, 0xf0, operands, _] = bytes
-        && map & 0x5f == 0x43
-        && operands >> 6 == 3
-    {
-        let source = (operands & 7) | ((!map >> 2) & 8);
-        let destination = ((operands >> 3) & 7) | ((!map >> 4) & 8);
-        return DecodedInsn::pure(x86_gpr(source), x86_gpr(destination), 1);
-    }
-    if let Some(shift) = bmi2_register_shift(bytes) {
-        return DecodedInsn::pure(
-            x86_gpr(shift.value) | x86_gpr(shift.count),
-            x86_gpr(shift.destination),
-            1,
-        );
-    }
-    // BMI1 `andn` (`0xf2`) and BMI2 `bzhi` (`0xf5`): VEX.NDS.LZ.0F38.W0/W1 reg-reg.
-    if let &[0xc4, map, control, 0xf2 | 0xf5, operands] = bytes
-        && map & 0x1f == 2
-        && (control & 0x07) == 0
-        && (operands >> 6) == 3
-    {
-        let source_vvvv = (!control >> 3) & 15;
-        let source_rm = (operands & 7) | ((!map >> 2) & 8);
-        let destination = ((operands >> 3) & 7) | ((!map >> 4) & 8);
-        return DecodedInsn::pure(
-            x86_gpr(source_vvvv) | x86_gpr(source_rm),
-            x86_gpr(destination) | REG_FLAGS,
-            1,
-        );
-    }
-    // BMI1 `blsr dst, src`: VEX.NDD.LZ.0F38.W1 F3 /1 (reads src, writes dst + flags).
-    if let &[0xc4, map, control, 0xf3, operands] = bytes
-        && map & 0x1f == 2
-        && (control & 0x87) == 0x80
-        && (operands >> 6) == 3
-        && ((operands >> 3) & 7) == 1
-    {
-        let source = (operands & 7) | ((!map >> 2) & 8);
-        let destination = (!control >> 3) & 15;
-        return DecodedInsn::pure(x86_gpr(source), x86_gpr(destination) | REG_FLAGS, 1);
-    }
-    // BMI1 `tzcnt` (`0xbc`) / ABM `lzcnt` (`0xbd`): F3 [REX]? 0F (BC|BD) /r (reads src, writes dst + flags).
-    if let Some((source, destination)) = bmi1_bit_count(bytes) {
-        return DecodedInsn::pure(x86_gpr(source), x86_gpr(destination) | REG_FLAGS, 3);
+        // BMI1 `blsr dst, src`: VEX.NDD.LZ.0F38.W1 F3 /1 (reads src, writes dst + flags).
+        if let &[0xc4, map, control, 0xf3, operands] = bytes
+            && map & 0x1f == 2
+            && (control & 0x87) == 0x80
+            && (operands >> 6) == 3
+            && ((operands >> 3) & 7) == 1
+        {
+            let source = (operands & 7) | ((!map >> 2) & 8);
+            let destination = (!control >> 3) & 15;
+            return DecodedInsn::pure(x86_gpr(source), x86_gpr(destination) | REG_FLAGS, 1);
+        }
+    } else if first == 0xf3 {
+        // BMI1 `tzcnt` (`0xbc`) / ABM `lzcnt` (`0xbd`): F3 [REX]? 0F (BC|BD) /r.
+        if let Some((source, destination)) = bmi1_bit_count(bytes) {
+            return DecodedInsn::pure(x86_gpr(source), x86_gpr(destination) | REG_FLAGS, 3);
+        }
     }
     decode_x86_64(bytes)
 }

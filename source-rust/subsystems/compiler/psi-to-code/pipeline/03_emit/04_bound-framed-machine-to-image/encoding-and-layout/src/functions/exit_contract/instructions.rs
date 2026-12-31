@@ -32,7 +32,11 @@ pub(super) fn frame_permissions(
 /// Classify the dense register domain once per frame and keep checks in
 /// operand order so failures name the first offending write.
 pub(super) struct PreservationWritePolicy<'frame> {
-    effects: [WriteEffect; 128],
+    saved_low: u128,
+    missing_save_low: u128,
+    denied_link_low: u128,
+    stack_low: u128,
+    restricted_low: u128,
     callee_saved: &'frame UnitSet,
     link_units: &'frame UnitSet,
     stack_units: &'frame UnitSet,
@@ -49,6 +53,7 @@ struct WriteEffect {
 }
 
 impl<'frame> PreservationWritePolicy<'frame> {
+    #[inline]
     pub(super) fn new(
         callee_saved: &'frame UnitSet,
         link_units: &'frame UnitSet,
@@ -56,24 +61,27 @@ impl<'frame> PreservationWritePolicy<'frame> {
         allowed_callee_saved: &'frame UnitSet,
         allow_link_write: bool,
     ) -> Self {
-        let mut policy = Self {
-            effects: [WriteEffect::default(); 128],
+        let saved_low = callee_saved.low;
+        let missing_save_low = saved_low & !allowed_callee_saved.low;
+        let denied_link_low = if allow_link_write { 0 } else { link_units.low };
+        let stack_low = stack_units.low;
+        let restricted_low = saved_low | denied_link_low | stack_low;
+        Self {
+            saved_low,
+            missing_save_low,
+            denied_link_low,
+            stack_low,
+            restricted_low,
             callee_saved,
             link_units,
             stack_units,
             allowed_callee_saved,
             allow_link_write,
-        };
-        let mut restricted = callee_saved.low | link_units.low | stack_units.low;
-        while restricted != 0 {
-            let index = restricted.trailing_zeros();
-            restricted &= restricted - 1;
-            policy.effects[index as usize] = policy.classify(RegisterUnitId(index as u16));
         }
-        policy
     }
 
-    fn classify(&self, unit: RegisterUnitId) -> WriteEffect {
+    #[cold]
+    fn classify_high(&self, unit: RegisterUnitId) -> WriteEffect {
         let saved = self.callee_saved.contains(&unit);
         WriteEffect {
             saved,
@@ -95,25 +103,43 @@ impl<'frame> PreservationWritePolicy<'frame> {
         let mut touches_stack = false;
         let mut check = |writes: &[RegisterUnitId]| {
             for &unit in writes {
-                let effect = self
-                    .effects
-                    .get(usize::from(unit.0))
-                    .copied()
-                    .unwrap_or_else(|| self.classify(unit));
-                touches_stack |= effect.stack;
-                if effect.missing_save {
-                    return Err(WholeFunctionExitContractError::CalleeSavedWrite {
-                        instruction,
-                        unit,
-                    });
-                }
-                if effect.saved {
-                    modified_callee_saved.insert(unit);
-                }
-                if effect.denied_link {
-                    return Err(WholeFunctionExitContractError::LinkRegisterWrite(
-                        instruction,
-                    ));
+                if unit.0 < 128 {
+                    let bit = 1u128 << unit.0;
+                    if (self.restricted_low & bit) == 0 {
+                        continue;
+                    }
+                    touches_stack |= (self.stack_low & bit) != 0;
+                    if (self.missing_save_low & bit) != 0 {
+                        return Err(WholeFunctionExitContractError::CalleeSavedWrite {
+                            instruction,
+                            unit,
+                        });
+                    }
+                    if (self.saved_low & bit) != 0 {
+                        modified_callee_saved.low |= bit;
+                    }
+                    if (self.denied_link_low & bit) != 0 {
+                        return Err(WholeFunctionExitContractError::LinkRegisterWrite(
+                            instruction,
+                        ));
+                    }
+                } else {
+                    let effect = self.classify_high(unit);
+                    touches_stack |= effect.stack;
+                    if effect.missing_save {
+                        return Err(WholeFunctionExitContractError::CalleeSavedWrite {
+                            instruction,
+                            unit,
+                        });
+                    }
+                    if effect.saved {
+                        modified_callee_saved.insert(unit);
+                    }
+                    if effect.denied_link {
+                        return Err(WholeFunctionExitContractError::LinkRegisterWrite(
+                            instruction,
+                        ));
+                    }
                 }
             }
             Ok(())

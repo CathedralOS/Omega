@@ -236,8 +236,8 @@ mod branch_patching;
 mod validate;
 mod writer;
 
-pub(crate) use branch_patching::patch_branches;
 use branch_patching::required_widening;
+pub(crate) use branch_patching::{BranchPatchScratch, patch_branches, patch_branches_with_scratch};
 use validate::advance;
 #[cfg(test)]
 pub(crate) use validate::unique_protocol;

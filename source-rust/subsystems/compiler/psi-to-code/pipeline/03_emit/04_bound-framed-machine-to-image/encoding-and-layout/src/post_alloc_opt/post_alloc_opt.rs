@@ -93,6 +93,8 @@ struct LivenessBlock {
 #[derive(Default)]
 struct LivenessScratch {
     blocks: Vec<LivenessBlock>,
+    id_to_index: Vec<(SelectedBlockId, u32)>,
+    succ_targets: Vec<u32>,
     has_row_transfers: bool,
 }
 
@@ -233,6 +235,7 @@ impl EmitScratch {
 #[derive(Default)]
 pub(crate) struct PostAllocScratch {
     pub(crate) emit: EmitScratch,
+    successors: spill_reload::SuccessorGraph,
     foreign_sites: ForeignSiteSet,
     forward_reload: spill_reload::ForwardReloadScratch,
     dead_store: spill_reload::DeadStoreScratch,
@@ -248,10 +251,13 @@ impl PostAllocScratch {
     pub(crate) fn retained_bytes(&self) -> usize {
         size_of::<Self>()
             + self.emit.retained_bytes()
+            + self.successors.buffer_bytes()
             + self.foreign_sites.sites.capacity() * size_of::<ForeignSiteKey>()
             + self.forward_reload.buffer_bytes()
             + self.dead_store.buffer_bytes()
             + self.liveness.blocks.capacity() * size_of::<LivenessBlock>()
+            + self.liveness.id_to_index.capacity() * size_of::<(SelectedBlockId, u32)>()
+            + self.liveness.succ_targets.capacity() * size_of::<u32>()
             + self.row_transfers.capacity() * size_of::<(u32, u32)>()
             + self.live_after_row.capacity() * size_of::<u32>()
             + self.aarch64_words.capacity() * size_of::<Option<u32>>()
@@ -420,9 +426,54 @@ fn optimize_fragment_into(
         return Ok(false);
     }
 
-    let Some(mut successors) = spill_reload::build_successors(fragment) else {
+    if !spill_reload::build_successors_into(fragment, &mut scratch.successors) {
         return Ok(false);
-    };
+    }
+    let mut has_foreign_calls = false;
+    let mut has_aarch64_vector_byte_loop = false;
+    let mut has_aarch64_simd_word = false;
+    if architecture == Architecture::Aarch64 {
+        for block in &fragment.blocks {
+            for row in &block.instructions {
+                if matches!(
+                    row.control,
+                    FunctionFragmentControlProvenance::NormalizedForeignCall { .. }
+                ) {
+                    has_foreign_calls = true;
+                }
+                if matches!(
+                    row.alternative.family,
+                    selected_instructions::MachineAlternativeFamily::VectorCopyBytes
+                        | selected_instructions::MachineAlternativeFamily::ZeroBytes
+                ) {
+                    has_aarch64_vector_byte_loop = true;
+                }
+                if !has_aarch64_simd_word && row.bytes.len() >= 4 {
+                    for &chunk in row.bytes.as_chunks::<4>().0 {
+                        // Every ARMv8-A AdvSIMD/FP data-processing and load/store instruction
+                        // has bits [27:26] == 0b11 (`0x0c00_0000`), while GPR ALU, branches, and
+                        // scalar GPR load/store instructions all have bit 26 == 0.
+                        if (u32::from_le_bytes(chunk) & 0x0c00_0000) == 0x0c00_0000 {
+                            has_aarch64_simd_word = true;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+    } else {
+        has_foreign_calls = fragment.blocks.iter().any(|block| {
+            block.instructions.iter().any(|row| {
+                matches!(
+                    row.control,
+                    FunctionFragmentControlProvenance::NormalizedForeignCall { .. }
+                )
+            })
+        });
+    }
+    scratch
+        .foreign_sites
+        .set_function_has_foreign_calls(has_foreign_calls);
     let preserve_unwritten_volatiles = placement
         .as_ref()
         .is_some_and(|context| context.preserve_unwritten_volatiles);
@@ -453,7 +504,7 @@ fn optimize_fragment_into(
     let mut changed = scratch.forward_reload.forward_reloads(
         fragment,
         architecture,
-        &successors,
+        &scratch.successors,
         &escape,
         &mut scratch.foreign_sites,
     );
@@ -461,7 +512,7 @@ fn optimize_fragment_into(
         && !escape.is_empty()
         && spill_reload::dedup_write_once_stack_slots(
             fragment,
-            &successors,
+            &scratch.successors,
             &escape,
             &mut scratch.forward_reload,
             &mut scratch.foreign_sites,
@@ -471,7 +522,7 @@ fn optimize_fragment_into(
         changed |= scratch.forward_reload.forward_reloads(
             fragment,
             architecture,
-            &successors,
+            &scratch.successors,
             &escape,
             &mut scratch.foreign_sites,
         );
@@ -480,22 +531,30 @@ fn optimize_fragment_into(
         changed |= scratch.dead_store.eliminate_dead_stack_stores(
             fragment,
             architecture,
-            &successors,
+            &scratch.successors,
             &escape,
             &mut scratch.foreign_sites,
         );
     }
     if architecture == Architecture::Aarch64 {
         let contracts = placement.as_ref().and_then(|context| context.contracts);
-        changed |= aarch64::vector_copy::fold(fragment, &successors);
-        changed |= aarch64::neon::fold_shift_add(fragment, &successors, contracts);
-        changed |= aarch64::neon::fold_vec_rotates_and_lane_ext(fragment, &successors, contracts);
+        if has_aarch64_vector_byte_loop {
+            changed |= aarch64::vector_copy::fold(fragment, &scratch.successors);
+        }
+        if has_aarch64_simd_word {
+            changed |= aarch64::neon::fold_shift_add(fragment, &scratch.successors, contracts);
+            changed |= aarch64::neon::fold_vec_rotates_and_lane_ext(
+                fragment,
+                &scratch.successors,
+                contracts,
+            );
+        }
     } else if architecture == Architecture::X86_64 {
         let contracts = placement.as_ref().and_then(|context| context.contracts);
         let entry_avx_proven = frame_layout.is_some_and(|frame| frame.use_vex_xmm_saves);
         changed |= x86::vex_promote::promote_legacy_sse_to_vex(
             fragment,
-            &successors,
+            &scratch.successors,
             contracts,
             entry_avx_proven,
         );
@@ -526,7 +585,7 @@ fn optimize_fragment_into(
         && scratch.liveness.blocks.len() == fragment.blocks.len()
         && spill_reload::has_any_cycle(
             fragment.blocks.len(),
-            &successors,
+            &scratch.successors,
             &mut scratch.forward_reload,
         )
     {
@@ -536,7 +595,12 @@ fn optimize_fragment_into(
             .iter()
             .map(|block| block.live_in)
             .collect();
-        if spill_reload::promote_loop_invariant_reloads(fragment, &successors, &live_in, &escape) {
+        if spill_reload::promote_loop_invariant_reloads(
+            fragment,
+            &scratch.successors,
+            &live_in,
+            &escape,
+        ) {
             changed = true;
             let contracts = placement.as_ref().and_then(|context| context.contracts);
             compute_x86_64_live_in_out_into(
@@ -622,7 +686,7 @@ fn optimize_fragment_into(
         changed |= scratch.forward_reload.forward_reloads(
             fragment,
             architecture,
-            &successors,
+            &scratch.successors,
             &escape,
             &mut scratch.foreign_sites,
         );
@@ -631,7 +695,7 @@ fn optimize_fragment_into(
         changed |= scratch.dead_store.eliminate_dead_stack_stores(
             fragment,
             architecture,
-            &successors,
+            &scratch.successors,
             &escape,
             &mut scratch.foreign_sites,
         );
@@ -639,28 +703,35 @@ fn optimize_fragment_into(
     changed |= elide_fallthrough_jumps(fragment);
     if architecture == Architecture::Aarch64 {
         let contracts = placement.as_ref().and_then(|context| context.contracts);
-        let vectors = aarch64::neon::return_scratch(fragment, contracts);
         if let (Some(c), Some(ctx)) = (contracts, placement.as_mut()) {
-            changed |= aarch64::pairwise::fold(fragment, c);
-            changed |=
-                aarch64::borrow::promote(fragment, &successors, c, ctx.controls, writable_gprs)
-                    .is_some();
+            if has_aarch64_simd_word {
+                changed |= aarch64::pairwise::fold(fragment, c);
+            }
+            changed |= aarch64::borrow::promote(
+                fragment,
+                &scratch.successors,
+                c,
+                ctx.controls,
+                writable_gprs,
+            )
+            .is_some();
         }
-        changed |= aarch64::ramp::fold(
-            fragment,
-            &successors,
-            contracts,
-            vectors,
-            frame_layout,
-            writable_gprs,
-            writable_vectors,
-        );
+        if has_aarch64_simd_word {
+            let vectors = aarch64::neon::return_scratch(fragment, contracts);
+            changed |= aarch64::ramp::fold(
+                fragment,
+                &scratch.successors,
+                contracts,
+                vectors,
+                frame_layout,
+                writable_gprs,
+                writable_vectors,
+            );
+        }
 
-        if aarch64::control::fold_tests(fragment, &successors) {
+        if aarch64::control::fold_tests(fragment, &scratch.successors) {
             changed = true;
-            if let Some(rebuilt) = spill_reload::build_successors(fragment) {
-                successors = rebuilt;
-            } else {
+            if !spill_reload::build_successors_into(fragment, &mut scratch.successors) {
                 if let Some(context) = placement.as_mut()
                     && let Some(contracts) = context.contracts
                 {
@@ -690,15 +761,19 @@ fn optimize_fragment_into(
                 && abi.assembly_hardware_entry.is_none()
                 && abi.assembly_register_versions.is_empty()
             {
-                let scratch = aarch64::arguments::return_scratch(&abi.call_plan);
+                let scratch_regs = aarch64::arguments::return_scratch(&abi.call_plan);
                 changed |= aarch64::bounds::prune_redundant_bounds(
                     fragment,
-                    &successors,
+                    &scratch.successors,
                     context.controls,
-                    scratch,
+                    scratch_regs,
                 );
             }
-            changed |= aarch64::control::rotate_loop_tests(fragment, context.controls, &successors);
+            changed |= aarch64::control::rotate_loop_tests(
+                fragment,
+                context.controls,
+                &scratch.successors,
+            );
             if let Some(contracts) = context.contracts {
                 changed |= aarch64::arguments::shorten_tail_copies(fragment, contracts);
             }
@@ -972,18 +1047,18 @@ fn compute_aarch64_live_in_out_into(
         return;
     }
     let blocks_sorted = fragment.blocks.is_sorted_by_key(|block| block.block);
-    let id_to_index: Vec<(SelectedBlockId, u32)> = if blocks_sorted {
-        Vec::new()
-    } else {
-        let mut entries: Vec<(SelectedBlockId, u32)> = fragment
-            .blocks
-            .iter()
-            .enumerate()
-            .map(|(idx, block)| (block.block, idx as u32))
-            .collect();
-        entries.sort_unstable_by_key(|&(id, _)| id);
-        entries
-    };
+    scratch.id_to_index.clear();
+    if !blocks_sorted {
+        scratch.id_to_index.extend(
+            fragment
+                .blocks
+                .iter()
+                .enumerate()
+                .map(|(idx, block)| (block.block, idx as u32)),
+        );
+        scratch.id_to_index.sort_unstable_by_key(|&(id, _)| id);
+    }
+    let id_to_index = &scratch.id_to_index;
     let index_of = |id: SelectedBlockId| -> Option<u32> {
         if blocks_sorted {
             let direct = id.0 as usize;
@@ -1008,7 +1083,8 @@ fn compute_aarch64_live_in_out_into(
     };
 
     scratch.blocks.resize(block_count, LivenessBlock::default());
-    let mut succ_targets: Vec<u32> = Vec::new();
+    let succ_targets = &mut scratch.succ_targets;
+    succ_targets.clear();
     let mut succ_stamp: u32 = 0;
     let mut transfers_ok = true;
     for (source, block) in fragment.blocks.iter().enumerate() {
@@ -1135,7 +1211,7 @@ fn compute_aarch64_live_in_out_into(
     }
     scratch.has_row_transfers = transfers_ok;
 
-    solve_liveness_worklist_into(&succ_targets, &mut scratch.blocks);
+    solve_liveness_worklist_into(succ_targets, &mut scratch.blocks);
 }
 
 /// Backward dataflow analysis computing conservative live-out bitmasks (`u32`)
@@ -1229,18 +1305,18 @@ fn compute_x86_64_live_in_out_into(
         return;
     }
     let blocks_sorted = fragment.blocks.is_sorted_by_key(|block| block.block);
-    let id_to_index: Vec<(SelectedBlockId, u32)> = if blocks_sorted {
-        Vec::new()
-    } else {
-        let mut entries: Vec<(SelectedBlockId, u32)> = fragment
-            .blocks
-            .iter()
-            .enumerate()
-            .map(|(idx, block)| (block.block, idx as u32))
-            .collect();
-        entries.sort_unstable_by_key(|&(id, _)| id);
-        entries
-    };
+    scratch.id_to_index.clear();
+    if !blocks_sorted {
+        scratch.id_to_index.extend(
+            fragment
+                .blocks
+                .iter()
+                .enumerate()
+                .map(|(idx, block)| (block.block, idx as u32)),
+        );
+        scratch.id_to_index.sort_unstable_by_key(|&(id, _)| id);
+    }
+    let id_to_index = &scratch.id_to_index;
     let index_of = |id: SelectedBlockId| -> Option<u32> {
         if blocks_sorted {
             let direct = id.0 as usize;
@@ -1268,7 +1344,8 @@ fn compute_x86_64_live_in_out_into(
     // per-block affine `(pass, gen)` summaries decode each instruction once
     // instead of once per fixpoint iteration or again inside `optimize_block`.
     scratch.blocks.resize(block_count, LivenessBlock::default());
-    let mut succ_targets: Vec<u32> = Vec::new();
+    let succ_targets = &mut scratch.succ_targets;
+    succ_targets.clear();
     let mut succ_stamp: u32 = 0;
     let mut transfers_ok = true;
     for (source, block) in fragment.blocks.iter().enumerate() {
@@ -1400,7 +1477,7 @@ fn compute_x86_64_live_in_out_into(
     }
     scratch.has_row_transfers = transfers_ok;
 
-    solve_liveness_worklist_into(&succ_targets, &mut scratch.blocks);
+    solve_liveness_worklist_into(succ_targets, &mut scratch.blocks);
 }
 
 #[cfg(test)]
@@ -1843,10 +1920,21 @@ enum ForeignSiteKey {
 pub(super) struct ForeignSiteSet {
     sites: Vec<ForeignSiteKey>, // Sorted, deduplicated for binary search.
     present_flags: u8,
+    function_has_no_foreign_calls: bool,
 }
 
 impl ForeignSiteSet {
+    #[inline]
+    pub(super) fn set_function_has_foreign_calls(&mut self, has_foreign_calls: bool) {
+        self.sites.clear();
+        self.present_flags = 0;
+        self.function_has_no_foreign_calls = !has_foreign_calls;
+    }
+
     pub(super) fn populate_from_rows(&mut self, rows: &[FunctionFragmentInstructionSpan]) {
+        if self.function_has_no_foreign_calls {
+            return;
+        }
         self.sites.clear();
         self.present_flags = 0;
         for row in rows {
@@ -2102,21 +2190,28 @@ fn optimize_region(
     if architecture == Architecture::Aarch64 {
         aarch64_words.clear();
         aarch64_row_counts.clear();
+        let mut hints = aarch64::arithmetic::Aarch64RegionHints::EMPTY;
         for row in region.iter() {
             let (chunks, tail) = row.bytes.as_chunks::<4>();
             debug_assert!(tail.is_empty());
             aarch64_row_counts.push(chunks.len() as u32);
             for &bytes in chunks {
-                aarch64_words.push(Some(u32::from_le_bytes(bytes)));
+                let word = u32::from_le_bytes(bytes);
+                hints.observe_word(word);
+                aarch64_words.push(Some(word));
             }
         }
-        let folded = aarch64::arithmetic::fold_register_operations_with_liveness(
+        let folded = aarch64::arithmetic::fold_register_operations_with_hints(
             aarch64_words,
             live_gpr_at_end,
+            hints,
         );
-        let q_forwarded = aarch64::arithmetic::fold_q_copy_loads(aarch64_words, escape);
-        let paired = optimize_aarch64_region(aarch64_words);
-        let post_s2l = paired && aarch64::arithmetic::fold_store_to_load(aarch64_words);
+        let q_forwarded =
+            hints.has_simd_mem && aarch64::arithmetic::fold_q_copy_loads(aarch64_words, escape);
+        let paired = hints.mem_op_count > 0 && optimize_aarch64_region(aarch64_words);
+        let post_s2l = paired
+            && hints.mem_op_count >= 2
+            && aarch64::arithmetic::fold_store_to_load(aarch64_words);
         if folded || q_forwarded || paired || post_s2l {
             changed = true;
             let mut cursor = 0usize;

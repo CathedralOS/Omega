@@ -5661,12 +5661,16 @@ impl WorkerBatchState {
                 if operation.id != machine_instruction.instruction {
                     return Err(Error::InstructionRosterMismatch);
                 }
-                let address = frame_address::resolve_and_validate(
-                    machine_function,
-                    geometry,
-                    &machine_instruction,
-                    &self.slot_table,
-                )?;
+                let address = if machine_instruction.address().is_some() {
+                    frame_address::resolve_and_validate(
+                        machine_function,
+                        geometry,
+                        &machine_instruction,
+                        &self.slot_table,
+                    )?
+                } else {
+                    None
+                };
                 if use_x86_64_simd_batch
                     && self.try_bin_x86_64_row(
                         &function.payloads,
