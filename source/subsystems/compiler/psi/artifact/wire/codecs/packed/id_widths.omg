@@ -1,0 +1,112 @@
+// Two bits per ID family in a machine body. Widths are canonical even
+// when a family is absent: its code is zero (one byte).
+use varint.omg;
+
+public const BLOCK: u64 = 0;
+public const EDGE: u64 = 2;
+public const VALUE: u64 = 4;
+public const OPERATION: u64 = 6;
+public const CONTRACT: u64 = 8;
+public const CROSSING: u64 = 10;
+public const PLACE: u64 = 12;
+public const STRUCTURAL_TYPE: u64 = 14;
+public const QUALIFICATION: u64 = 16;
+
+public data Directory [copy] {
+    codes: u64;
+    observed: u64;
+}
+
+machine code(
+    value: u64
+) -> u64 {
+    transition {
+        value <= 255 -> 0,
+        value <= 65535 -> 1,
+        value <= 4294967295 -> 2,
+        _ -> 3
+    }
+}
+
+public machine include(
+    codes: u64,
+    shift: u64,
+    value: u64
+) -> u64 {
+    let old: u64 = (codes >>(shift & 63u64)) & 3u64;
+    let new_code: u64 = code(value);
+    transition old >= new_code {
+        true -> codes,
+        false -> codes ^ ((old ^ new_code) <<% shift)
+    }
+}
+
+machine width(
+    codes: u64,
+    shift: u64
+) -> u64 {
+    1u64 <<% ((codes >>(shift & 63u64)) & 3u64)
+}
+
+public machine put(
+    output: @mutable [u8],
+    position: u64,
+    codes: u64,
+    shift: u64,
+    value: u64
+) -> u64 {
+    let fits: bool8 = include(codes, shift, value) == codes;
+    let length: u64 = width(codes, shift);
+    transition fits {
+        true -> emit(output, position, value, length),
+        false -> 0
+    }
+}
+
+public machine emit(
+    output: @mutable [u8],
+    position: u64,
+    value: u64,
+    remaining: u64
+) -> u64
+    terminates by remaining
+{
+    match remaining != 0 && position < output.length {
+        true -> {
+            output[position] = (value & 255u64) as u8;
+        },
+        false -> {}
+    };
+    transition {
+        remaining == 0 -> position,
+        position >= output.length -> 0,
+        _ -> emit(output, position + 1, value >> 8u64, remaining - 1)
+    }
+}
+
+public machine get(
+    input: @[u8],
+    position: u64,
+    directory: @mutable Directory,
+    shift: u64
+) -> |varint|::Number {
+    let result_number: |varint|::Number = collect(input, position, 0, 1, width(directory.codes, shift));
+    directory.observed = include(directory.observed, shift, result_number.value);
+    result_number
+}
+
+public machine collect(
+    input: @[u8],
+    position: u64,
+    value: u64,
+    weight: u64,
+    remaining: u64
+) -> |varint|::Number
+    terminates by remaining
+{
+    transition {
+        remaining == 0 -> |varint|::Number { ok: true, value: value, next: position },
+        position >= input.length -> |varint|::Number { .. },
+        _ -> collect(input, position + 1, value | ((input[position] as u64) *% weight), weight <<% 8u64, remaining - 1)
+    }
+}

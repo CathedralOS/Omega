@@ -313,10 +313,11 @@ impl ProjectionWindow {
         &mut self,
         writer: &mut Writer,
         result: &StructuralOperationResult,
+        widths: crate::block_wire::id_widths::Widths,
     ) -> Result<(), CodecError> {
-        use crate::packed::put;
-        put(writer, result.place.get());
-        put(writer, result.structural_type.get());
+        use crate::block_wire::id_widths::Family;
+        widths.put(writer, Family::Place, result.place.get());
+        widths.put(writer, Family::StructuralType, result.structural_type.get());
         let mut flags = match result.multiplicity {
             terminal_psi::StructuralMultiplicity::Unrestricted => 1,
             terminal_psi::StructuralMultiplicity::Affine => 2,
@@ -365,13 +366,17 @@ impl ProjectionWindow {
     pub(crate) fn read(
         &mut self,
         reader: &mut Reader<'_>,
+        widths: crate::block_wire::id_widths::Widths,
+        observed: &mut crate::block_wire::id_widths::Widths,
     ) -> Result<StructuralOperationResult, CodecError> {
-        use crate::packed::get;
+        use crate::block_wire::id_widths::Family;
         use semantic_vocabulary::{PlaceId, StructuralTypeId};
         use terminal_psi::StructuralMultiplicity;
-        let place = PlaceId::new(get(reader)?).ok_or(CodecError::ZeroIdentity("place"))?;
-        let structural_type = StructuralTypeId::new(get(reader)?)
-            .ok_or(CodecError::ZeroIdentity("structural type"))?;
+        let place = PlaceId::new(widths.read(reader, observed, Family::Place)?)
+            .ok_or(CodecError::ZeroIdentity("place"))?;
+        let structural_type =
+            StructuralTypeId::new(widths.read(reader, observed, Family::StructuralType)?)
+                .ok_or(CodecError::ZeroIdentity("structural type"))?;
         let flags = reader.u8()?;
         let multiplicity = match flags & 3 {
             1 => StructuralMultiplicity::Unrestricted,

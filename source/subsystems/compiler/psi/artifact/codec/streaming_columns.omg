@@ -4,6 +4,7 @@
 use {psi_packed_tables}/packed.omg;
 use {psi_packed_tables}/page.omg;
 use {psi_packed_tables}/varint.omg;
+use {psi_packed_tables}/id_widths.omg as ids;
 use {psi_artifact_wire}/codecs/sections/structure/branch_columns.omg as branches;
 use {psi_artifact_wire}/codecs/sections/structure/structural_columns.omg as results;
 use {psi_artifact_wire}/codecs/sections/structure/machine_columns.omg as rows;
@@ -181,7 +182,7 @@ machine append_fragments(
                 |rows|::Fragment::Machine { .. } -> false,
                 |rows|::Fragment::Header { identity, count, lists } -> {
                     mutable prefix_bytes: [u8; 16];
-                    let length: u64 = |rows|::block_prefix(identity, count, @lists, @mutable prefix_bytes[..]);
+                    let length: u64 = |rows|::block_prefix(cursor.codes, identity, count, @lists, @mutable prefix_bytes[..]);
                     length != 0 && length <= prefix_bytes.length && append_bytes(
                         @mutable state.blocks,
                         @mutable state.compressor,
@@ -220,7 +221,7 @@ machine append_fragments(
                 },
                 |rows|::Fragment::Successor { row, start, end } -> {
                     mutable bytes: [u8; 32];
-                    let length: u64 = |branches|::encode(@row, @mutable bytes[..]);
+                    let length: u64 = |branches|::encode(cursor.codes, @row, @mutable bytes[..]);
                     length != 0 && length <= bytes.length && append_bytes(@mutable state.blocks, @mutable state.compressor, output, @bytes[..length], 0)
                         && (row.arguments.end == 0 || append_span(
                         @mutable state.blocks,
@@ -256,9 +257,19 @@ machine append_fragments(
                 |rows|::Fragment::Block { start, end } -> append_span(@mutable state.blocks, @mutable state.compressor, output, input, start, end),
                 |rows|::Fragment::Operation { header, structural, start, end } -> {
                     mutable encoded: [u8; |rows|::PREFIX_BYTES];
-                    let length: u64 = |rows|::operation_prefix(header, @structural, @mutable encoded[..]);
+                    let length: u64 = |rows|::operation_prefix(cursor.codes, header, @structural, @mutable encoded[..]);
+                    mutable qualification: [u8; 8];
+                    let size: u64 = |ids|::put(@mutable qualification[..], 0, cursor.codes, |ids|::QUALIFICATION, header.qualification);
                     length != 0 && length <= encoded.length && append_bytes(@mutable state.operations, @mutable state.compressor, output, @encoded[..length], 0)
-                        && (header.result_tag != 2u8 || append_lists(state, output, input, @structural)) && append_span(
+                        && (header.result_tag != 1u8 || (size > 0 && size <= qualification.length && append_span(
+                        @mutable state.operations,
+                        @mutable state.compressor,
+                        output,
+                        input,
+                        header.type_start,
+                        header.type_end
+                    ) && append_bytes(@mutable state.operations, @mutable state.compressor, output, @qualification[..size], 0))) && (header.result_tag != 2u8
+                        || append_lists(state, output, input, @structural)) && append_span(
                         @mutable state.operations,
                         @mutable state.compressor,
                         output,
@@ -414,9 +425,14 @@ public machine append_children(
 ) -> u64 {
     mutable cursor: |rows|::Cursor = |rows|::Cursor { previous_machine: state.previous, .. };
     let outcome: u64 = match |rows|::next(body, @mutable cursor) {
-        |rows|::Fragment::Machine { start, end } ->
+        |rows|::Fragment::Machine { start, end } -> {
+            cursor.codes = |rows|::body_codes(body, cursor);
+            mutable directory: [u8; 3];
+            let length: u64 = |ids|::emit(@mutable directory[..], 0, cursor.codes, 3);
             match {
                 state.failed || state.previous >= state.expected || start != 0 || end > body.length || cursor.blocks == 0 -> 0,
+                cursor.codes >= |rows|::INVALID_CODES || length != 3 -> 0,
+                !append_bytes(@mutable state.blocks, @mutable state.compressor, pages, @directory[..], 0) -> 0,
                 !append_fragments(state, body, @mutable cursor, pages, body.length) -> 0,
                 _ -> {
                     state.previous = cursor.previous_machine;
@@ -426,7 +442,8 @@ public machine append_children(
                         false -> 0
                     }
                 }
-            },
+            }
+        },
         _ -> 0
     };
     state.failed = outcome == 0;

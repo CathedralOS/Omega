@@ -45,28 +45,29 @@ macro_rules! split_record {
         pub(crate) fn $write(
             tables: &mut crate::columns::Tables<Writer>,
             value: &$model,
-            projections: &mut crate::structural_result_wire::ProjectionWindow,
         ) -> Result<(), CodecError> {
             let $model { $($before,)* $children, $($after,)* } = value;
             let writer = &mut tables[crate::columns::$table];
             $(<$first as Field<_>>::write(writer, $before)?;)*
             writer.len(stringify!($children), $children.len())?;
             $(<$last as Field<_>>::write(writer, $after)?;)*
+            let mut projections = crate::block_wire::id_widths::Widths::for_blocks($children).start(&mut tables[crate::columns::$next]);
             for child in $children {
-                $write_child(tables, child, projections)?;
+                $write_child(tables, child, &mut projections)?;
             }
             Ok(())
         }
 
         pub(crate) fn $read(
             tables: &mut crate::columns::Tables<Reader<'_>>,
-            projections: &mut crate::structural_result_wire::ProjectionWindow,
         ) -> Result<$model, CodecError> {
             let reader = &mut tables[crate::columns::$table];
             $(let $before = <$first as Field<_>>::read(reader)?;)*
             let count = reader.count()? as usize;
             $(let $after = <$last as Field<_>>::read(reader)?;)*
-            let $children = crate::columns::rows(tables, crate::columns::$next, count, |tables| $read_child(tables, projections))?.into();
+            let mut projections = crate::block_wire::id_widths::BodyColumns::open(&mut tables[crate::columns::$next])?;
+            let $children = crate::columns::rows(tables, crate::columns::$next, count, |tables| $read_child(tables, &mut projections))?.into();
+            projections.finish()?;
             Ok($model { $($before,)* $children, $($after,)* })
         }
     };

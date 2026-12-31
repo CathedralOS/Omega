@@ -21,6 +21,8 @@
 
 pub(crate) mod assembly_exit;
 mod body_slab;
+pub(crate) mod id_widths;
+use id_widths::{BodyColumns, Family};
 mod branch_columns;
 #[cfg(test)]
 use terminal_psi as psi;
@@ -550,13 +552,13 @@ use terminal_psi::machines::body_slab::{OperationHeader, ResultFields};
 fn write_operation_row(
     tables: &mut Tables<Writer>,
     operation: &Operation,
-    projections: &mut crate::structural_result_wire::ProjectionWindow,
+    columns: &mut BodyColumns,
 ) -> Result<(), CodecError> {
     write_operation_fields(
         &mut tables[OPERATIONS],
         operation.into(),
         &operation.kind,
-        projections,
+        columns,
     )
 }
 
@@ -564,7 +566,7 @@ fn write_operation_fields(
     writer: &mut Writer,
     header: OperationHeader<'_>,
     kind: &OperationKind,
-    projections: &mut crate::structural_result_wire::ProjectionWindow,
+    columns: &mut BodyColumns,
 ) -> Result<(), CodecError> {
     let OperationHeader {
         id,
@@ -573,7 +575,7 @@ fn write_operation_fields(
         result,
         suspension_crossing,
     } = header;
-    put(writer, id.get());
+    columns.widths.put(writer, Family::Operation, id.get());
     let tag = match &result {
         ResultFields::Unit => 0,
         ResultFields::Scalar(_) => 1,
@@ -587,34 +589,48 @@ fn write_operation_fields(
         put(writer, u64::from(binding));
     }
     if let Some(contract) = required_contract {
-        put(writer, contract.get());
+        columns.widths.put(writer, Family::Contract, contract.get());
     }
     if let Some(crossing) = suspension_crossing {
-        put(writer, crossing.get());
+        columns.widths.put(writer, Family::Crossing, crossing.get());
     }
     match result {
         ResultFields::Unit => Ok(()),
-        ResultFields::Scalar(value) => ValueDeclarationField::write(writer, &value),
-        ResultFields::Structural(value) => projections.write(writer, &value),
+        ResultFields::Scalar(value) => {
+            columns.widths.put(writer, Family::Value, value.id.get());
+            crate::scalar_wire::encode_scalar_type(writer, value.scalar_type)?;
+            columns
+                .widths
+                .put(writer, Family::Qualification, value.qualifications.get());
+            Ok(())
+        }
+        ResultFields::Structural(value) => {
+            columns.projections.write(writer, &value, columns.widths)
+        }
     }?;
     OperationKindField::write(writer, kind)
 }
 
 fn read_operation_row(
     tables: &mut Tables<Reader<'_>>,
-    projections: &mut crate::structural_result_wire::ProjectionWindow,
+    columns: &mut BodyColumns,
 ) -> Result<Operation, CodecError> {
-    let (header, kind) = read_operation_fields(&mut tables[OPERATIONS], projections)?;
+    let (header, kind) = read_operation_fields(&mut tables[OPERATIONS], columns)?;
     Ok(header.into_operation(kind))
 }
 
 fn read_operation_fields(
     reader: &mut Reader<'_>,
-    projections: &mut crate::structural_result_wire::ProjectionWindow,
+    columns: &mut BodyColumns,
 ) -> Result<(OperationHeader<'static>, OperationKind), CodecError> {
     use semantic_vocabulary::{ContractId, OperationId, SuspensionCrossingId};
 
-    let id = OperationId::new(get(reader)?).ok_or(CodecError::ZeroIdentity("operation"))?;
+    let id = OperationId::new(columns.widths.read(
+        reader,
+        &mut columns.observed,
+        Family::Operation,
+    )?)
+    .ok_or(CodecError::ZeroIdentity("operation"))?;
     let flags = reader.u8()?;
     if flags >= 32 || flags & 3 == 3 {
         return Err(CodecError::InvalidTag("OperationFlags", flags));
@@ -625,22 +641,50 @@ fn read_operation_fields(
         None
     };
     let required_contract = if flags & 8 != 0 {
-        Some(ContractId::new(get(reader)?).ok_or(CodecError::ZeroIdentity("required contract"))?)
+        Some(
+            ContractId::new(columns.widths.read(
+                reader,
+                &mut columns.observed,
+                Family::Contract,
+            )?)
+            .ok_or(CodecError::ZeroIdentity("required contract"))?,
+        )
     } else {
         None
     };
     let suspension_crossing = if flags & 16 != 0 {
         Some(
-            SuspensionCrossingId::new(get(reader)?)
-                .ok_or(CodecError::ZeroIdentity("suspension crossing"))?,
+            SuspensionCrossingId::new(columns.widths.read(
+                reader,
+                &mut columns.observed,
+                Family::Crossing,
+            )?)
+            .ok_or(CodecError::ZeroIdentity("suspension crossing"))?,
         )
     } else {
         None
     };
     let result = match flags & 3 {
         0 => ResultFields::Unit,
-        1 => ResultFields::Scalar(ValueDeclarationField::read(reader)?),
-        2 => ResultFields::Structural(std::borrow::Cow::Owned(projections.read(reader)?)),
+        1 => ResultFields::Scalar(terminal_psi::ValueDeclaration {
+            id: semantic_vocabulary::ValueId::new(columns.widths.read(
+                reader,
+                &mut columns.observed,
+                Family::Value,
+            )?)
+            .ok_or(CodecError::ZeroIdentity("value"))?,
+            scalar_type: crate::scalar_wire::decode_scalar_type(reader)?,
+            qualifications: semantic_vocabulary::ScalarQualificationSetId::new(
+                columns
+                    .widths
+                    .read(reader, &mut columns.observed, Family::Qualification)?,
+            ),
+        }),
+        2 => ResultFields::Structural(std::borrow::Cow::Owned(columns.projections.read(
+            reader,
+            columns.widths,
+            &mut columns.observed,
+        )?)),
         tag => return Err(CodecError::InvalidTag("OperationResult", tag)),
     };
     Ok((

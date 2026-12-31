@@ -33,11 +33,11 @@ their declared order. Recursive terms are encoded as flat tables whose entries
 refer only to earlier entries, so nesting depth is unbounded: only the encoded
 size and count limits stated for each section bound a term.
 
-### Flat tables in format 337
+### Flat tables in format 338
 
 Repeated structural rows and proof terms occupy most of a large artifact.
-Format 337 stores six independent tables after the magic and little-endian
-`u16` format and vocabulary markers. It adds `ScalarType` tag `6`
+Format 338 stores six independent tables after the magic and little-endian
+`u16` format and vocabulary markers. It retains `ScalarType` tag `6`
 (`UnsizedBoolean`) so bare `bool` retains its unsized computational identity
 distinct from every explicitly sized `bool<N>` through publication, alongside
 format 336's omission of absent block parameter lists and format 334's portable
@@ -45,7 +45,7 @@ format 336's omission of absent block parameter lists and format 334's portable
 carries the same content place version as scalar fields. Its selectors are
 separate terms, each with its own observations.
 It shares repeated byte sequences within each page, including repeated parts
-of otherwise distinct records. Marker 336 and older payloads must be
+of otherwise distinct records. Marker 337 and older payloads must be
 regenerated. Rust and Omega both use the flat layout and the same scalar tags.
 
 1. Identities start with a `u32` count including the required empty string
@@ -59,25 +59,50 @@ regenerated. Rust and Omega both use the flat layout and the same scalar tags.
    fields to declarations and proofs. Read each table in that list's order.
 4. Machines start with a `u32` count. Each machine carries a `u32` block count
    where its nested list used to be.
-5. Blocks follow machine order. A block begins with its nonzero ID and
-   `(operation_count << 4) | mask`, both shortest unsigned varints. The count
+5. Blocks follow machine order. Each machine starts with its three-byte
+   [ID width directory](#body-id-widths). Each block then begins with a
+   nonzero block ID and the shortest unsigned varint
+   `(operation_count << 4) | mask`. The count
    must fit `u32`. Bits 0 through 3 mark nonempty parameter, erased scalar,
    erased proof and structural parameter lists, respectively. Write only
    marked lists, in that order, each with its usual nonzero count. Then
    write the terminator and optional assembly exit. Only the following
    two terminator payloads differ from the interleaved digest:
    - Jump (14): one successor.
-   - Conditional (15): nonzero condition ID (shortest unsigned varint),
+   - Conditional (15): nonzero condition value ID,
      then the true and false successors in order.
 
    Each such successor begins with its nonzero edge and target block IDs
-   (shortest unsigned varints), then a byte with bits 0 through 4 marking
+   in the machine’s selected widths, then a byte with bits 0 through 4 marking
    runtime arguments, erased scalar arguments, erased proof arguments,
    structural arguments and cleanup actions. Bits 5 through 7 must be zero.
    Write only indicated lists in order, each with its usual nonzero count.
    The optional assembly exit follows the complete terminator only once.
 6. Operations follow block order. Neither child table repeats its parent
    keys or counts. Every table must be consumed exactly.
+
+#### Body ID widths
+
+The first three bytes in each machine's block span form a little-endian
+directory, even for a body without blocks. Starting at bit zero, consecutive
+two-bit entries encode block, successor edge, value, operation, required
+contract, suspension crossing, result place, result structural type and
+scalar qualification-set IDs. Bits 18–23 must be zero. Codes 0, 1, 2 and 3
+select unsigned little-endian integers of 1, 2, 4 and 8 bytes respectively.
+Choose the smallest width that fits every occurrence in that family in the
+following fields; use code zero for an absent family. Readers reject a wider
+choice, truncated values and nonzero reserved bits.
+
+- Block prefix and jump/conditional prefixes (including both successor
+  targets and the condition value).
+- Operation prefix and structural result prefix.
+- Scalar operation result: value ID, unchanged scalar type, qualification-set
+  ID (which may be zero).
+
+Widths reset per machine, independent of wave, page or worker boundaries.
+The directory does not alter nested operation payloads, ordinary lists,
+other terminators, machine contracts, declarations, proofs or the interleaved
+identity digest. These fields retain their individually specified formats.
 
 The Rust reader exposes these six ranges through [EncodedPsiTables](src/codecs/module_wire/module_wire.rs).
 It borrows inline bytes and the encoded pages from the input slice. Reading
@@ -1324,17 +1349,18 @@ assembly exit constraint.
 
 An operation row contains the following fields in order.
 
-1. Nonzero operation id as an unsigned varint.
+1. Nonzero operation ID in the machine’s selected width.
 2. One flags byte. Bits 0–1 select unit (0), scalar (1) or structural (2).
    Bits 2, 3 and 4 indicate a binding, required contract and suspension
    crossing respectively. Result 3 and nonzero bits 5–7 reject.
-3. Present fields in flag order as unsigned varints. Binding is a `u32`
-   and can be zero. Contract and crossing ids are nonzero `u64` values.
+3. Present fields in flag order. Binding is a shortest unsigned varint
+   (`u32`, including zero). Contract and crossing IDs use their respective
+   widths and must be nonzero.
 4. The result payload selected by the low two bits.
 5. Operation tag (`u8`) and the fields listed below for that tag.
 
 A structural operation result in the operations table starts with nonzero
-place and structural type IDs (unsigned varints), then one descriptor byte.
+place and structural type IDs in their respective widths, then one descriptor byte.
 Bits 0–1 encode multiplicity (1 unrestricted, 2 affine, 3 linear; reject 0).
 Bits 2–6 indicate nonempty lists in order: qualifications, projected
 qualifications, additional input qualifications, establishments, claims.
@@ -1895,7 +1921,7 @@ contributes range clauses to the operation's index obligation.
 
 Module bytes start with `PSITERM\0`, the `u16` format and vocabulary
 markers (see [Section identities](#section-identities)), then
-[six packed tables](#flat-tables-in-format-337). The declarations table
+[six packed tables](#flat-tables-in-format-338). The declarations table
 begins with a Boolean presence flag and, when present, the entry callable.
 The entry callable uses its ordinary machine-or-boundary tag and identifier
 encoding. An absent default entry requires empty root-service reach; it does
@@ -2053,7 +2079,7 @@ Older markers are rejected before their payload is read.
 | 58 | per-value packages | counted schemas, counted openings, counted operation sites (`DECLARATIONS`) |
 | 59 | assembly linear disposals | counted `(machine_id, parameter_id)` rows (`PROOFS`) |
 
-Format 337 partitions these tables across the six-table flat header (`IDENTITIES`, `DECLARATIONS`, `PROOFS`, plus `MACHINES`, `BLOCKS`, and `OPERATIONS` for machines). Legacy dynamic dispatch was retired at marker 319 and has no wire table.
+Format 338 partitions these tables across the six-table flat header (`IDENTITIES`, `DECLARATIONS`, `PROOFS`, plus `MACHINES`, `BLOCKS`, and `OPERATIONS` for machines). Legacy dynamic dispatch was retired at marker 319 and has no wire table.
 
 A schema holds its public record storage ID and a counted list of abstract
 storage type IDs in hidden-parameter order. Schemas are sorted by record ID.
@@ -2652,7 +2678,7 @@ record whose geometry remains target dependent uses structural shape tag `13`,
 a nonzero layout-application `u32`, and its counted structural fields. It has
 no packed or host-selected geometry in the portable artifact.
 
-A record's or sum's invariant must survive its chosen physical layout. In Format 337,
+A record's or sum's invariant must survive its chosen physical layout. In Format 338,
 structural shape tags `1` (packed record), `3` (sum), `10` (authored record), `13` (target
 layout record), `14` (access view), `15` (accessor), and `22` (pending sum) unconditionally
 carry their counted `requires` clauses as canonical propositions in authored order immediately
@@ -3981,7 +4007,7 @@ domain digest includes the `u64` byte length followed by the bytes being hashed.
 
 ### Modular proof ledger
 
-Format 337 permits one optional trailing Section 6 after the last declared
+Format 338 permits one optional trailing Section 6 after the last declared
 section of a marker 4 artifact. The six packed semantic tables, program
 fingerprint, manifest and execution authority are unchanged. By default
 `--emit-psi` includes the ledger. With `--omit-proof-certificates`, the file
@@ -4187,7 +4213,7 @@ outside this codec.
 <!-- envelope-markers -->
 | Envelope | Magic | `u16` marker | Vocabulary field |
 | --- | --- | --- | --- |
-| semantic module | `PSITERM\0` | 337 | yes |
+| semantic module | `PSITERM\0` | 338 | yes |
 | canonical artifact | `PSIART\0\0` | 4 | no |
 | operation evidence | `PSIOEVD\0` | 3 | yes |
 | debug map | `PSIDBG\0\0` | 1 | yes |
