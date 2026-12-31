@@ -309,7 +309,64 @@ pub(super) fn collect_integer_constants(
     sort_if_needed(&mut constants);
     constants.dedup();
     collect_closed_direct_call_constants(terminal_module, lowered_machines, &mut constants);
+    propagate_widened_integer_constants(legalized_plan, lowered_machines, &mut constants);
     constants
+}
+
+/// Propagates already-proved unambiguous integer constants through value-preserving
+/// `IntegerWiden` instructions within each lowered Stage 04 slab so immediate folding
+/// after widening (for example `(3303u16 as u32)`) remains auditable in Stage 06.
+fn propagate_widened_integer_constants(
+    legalized_plan: &LegalizedOperationPlan,
+    lowered_machines: &[MachineId],
+    constants: &mut Vec<(MachineId, ValueId, i128)>,
+) {
+    use semantic_vocabulary::ClosedScalarType;
+    let mut widen_edges: Vec<(MachineId, ValueId, ValueId)> = Vec::new();
+    for slab in &legalized_plan.scalar_slabs {
+        let function = slab.header();
+        if lowered_machines.binary_search(&function.machine).is_err() {
+            continue;
+        }
+        for instruction in slab.instructions() {
+            if let LegalizedScalarInstructionKind::IntegerWiden {
+                operand,
+                source_type,
+            } = *instruction.kind()
+                && let Some(definition) = instruction.result
+                && let ClosedScalarType::Integer(target) = definition.scalar_type
+                && operand != definition.value
+                && source_type.bits() < target.bits()
+                && target.bits() <= 64
+                && source_type.as_checking().can_widen_to(target.as_checking())
+            {
+                widen_edges.push((function.machine, operand, definition.value));
+            }
+        }
+    }
+    if widen_edges.is_empty() {
+        return;
+    }
+    loop {
+        let mut derived = Vec::new();
+        for &(machine, operand, widened) in &widen_edges {
+            if let Some(value) = lookup_integer_constant(constants, machine, operand)
+                && lookup_integer_constant(constants, machine, widened) != Some(value)
+            {
+                derived.push((machine, widened, value));
+            }
+        }
+        if derived.is_empty() {
+            break;
+        }
+        let before = constants.len();
+        constants.extend(derived);
+        sort_if_needed(constants);
+        constants.dedup();
+        if constants.len() == before {
+            break;
+        }
+    }
 }
 
 /// Independently derives constant scalar parameters for closed private machines

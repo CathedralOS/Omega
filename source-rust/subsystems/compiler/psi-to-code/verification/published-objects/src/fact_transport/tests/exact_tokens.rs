@@ -633,3 +633,408 @@ fn audit_selected_word_accepts_duplicate_inlined_definitions_with_same_type_and_
     assert_eq!(err_report.silent_substitution_count(), 1);
     assert!(err_report.denominators_conserved());
 }
+
+#[test]
+fn inlined_exact_instruction_uses_enclosing_source_machine_namespace() {
+    use legalized_operations::LegalizedOperationPlan;
+    use register_model::RegisterOperandAccess;
+    use selected_instructions::{
+        SelectedBlock, SelectedBlockId, SelectedBlockOrigin, SelectedFunction,
+        SelectedFunctionContracts, SelectedInstruction, SelectedInstructionId,
+        SelectedInstructionKind, SelectedInstructionPlan, SelectedInstructionProvenance,
+        SelectedOperand, SelectedProgramContracts, SelectedTerminator, VirtualRegister,
+        VirtualRegisterId, VirtualRegisterOrigin,
+    };
+    use semantic_vocabulary::{BlockId, EdgeId, IntegerSign, IntegerType, ScalarType};
+    use terminal_psi::TerminalModule;
+
+    let placeholder = selected_instructions::test_support::placeholder_plan(1);
+    let target = placeholder.target;
+    let env = register_environment::baseline_target_register_environment(target).unwrap();
+    let keys = env.selected_keys();
+    let gpr = env.constraint(keys.add_i64).unwrap().operands[0].class;
+
+    let callee = MachineId::new(1).unwrap();
+    let caller = MachineId::new(2).unwrap();
+    let obligation = ObligationId::new(2).unwrap();
+    let accepted_fact = AcceptedObligationFactIdentity::from_bytes([0x7A; 32]);
+    let u32_type = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 32).unwrap());
+
+    let callee_left = ValueId::new(15).unwrap();
+    let callee_right = ValueId::new(16).unwrap();
+    let caller_left = ValueId::new(30).unwrap();
+    let caller_const = ValueId::new(31).unwrap();
+    let caller_result = ValueId::new(32).unwrap();
+
+    let upstream_tokens = [
+        ExactOperationTokenRecord {
+            machine: callee,
+            operator: ExactArithmeticKind::Multiply,
+            obligation,
+            accepted_fact,
+            left_value: Some(callee_left),
+            right_value: Some(callee_right),
+        },
+        ExactOperationTokenRecord {
+            machine: caller,
+            operator: ExactArithmeticKind::Multiply,
+            obligation,
+            accepted_fact,
+            left_value: Some(caller_left),
+            right_value: Some(caller_const),
+        },
+    ];
+    let constants = [(caller, caller_const, 3303i128)];
+
+    let build_plan = |immediate: i32| {
+        let mut payloads = selected_instructions::SelectedPayloads::default();
+        let fact_handle = payloads.exact_facts.push(accepted_fact);
+        let mut inlined_provenance = SelectedInstructionProvenance::default();
+        inlined_provenance.set_inlined_machine(callee);
+        let v_arg = VirtualRegisterId(0);
+        let v_res = VirtualRegisterId(1);
+        let make_operand = |operand, virtual_register, access| SelectedOperand {
+            operand,
+            virtual_register,
+            access,
+            class: gpr,
+            fixed_view: None,
+            tied_to: None,
+            early_clobber: false,
+        };
+        let make_vreg = |id, origin| VirtualRegister {
+            id,
+            scalar_type: u32_type,
+            class: gpr,
+            origin,
+            definition_site: None,
+            entry_fixed_view: None,
+        };
+        let caller_fn = SelectedFunction {
+            contracts: std::sync::Arc::new(SelectedFunctionContracts {
+                payloads,
+                machine: caller,
+                attachment: None,
+                provenance: crate::fact_transport::TerminalPsiProvenance::default(),
+                structural: None,
+                local_storage_slots: Vec::new(),
+                outgoing_arguments: Vec::new(),
+                calls: Vec::new(),
+                normalized_foreign_calls: Vec::new(),
+                memory_accesses: Vec::new(),
+                boundary_settlements: Vec::new(),
+                structural_block_parameters: Vec::new(),
+                virtual_registers: vec![
+                    make_vreg(
+                        v_arg,
+                        VirtualRegisterOrigin::EntryParameter {
+                            parameter_index: 0,
+                            source_value: caller_left,
+                        },
+                    ),
+                    make_vreg(
+                        v_res,
+                        VirtualRegisterOrigin::InstructionResult {
+                            instruction: SelectedInstructionId(1),
+                            source_value: caller_result,
+                        },
+                    ),
+                ],
+            }),
+            entry_block: SelectedBlockId(0),
+            blocks: vec![SelectedBlock {
+                id: SelectedBlockId(0),
+                origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+                instructions: vec![SelectedInstruction {
+                    id: SelectedInstructionId(1),
+                    kind: SelectedInstructionKind::ExactMultiplyI64Immediate {
+                        immediate,
+                        obligation,
+                        accepted_fact: fact_handle,
+                    },
+                    constraint: keys.add_i64,
+                    operands: vec![
+                        make_operand(0, v_arg, RegisterOperandAccess::Use),
+                        make_operand(1, v_res, RegisterOperandAccess::Def),
+                    ]
+                    .into(),
+                    implicit_uses: Default::default(),
+                    implicit_defs: Default::default(),
+                    clobbers: Default::default(),
+                    provenance: inlined_provenance,
+                }],
+                terminator: SelectedTerminator::Return {
+                    instruction: SelectedInstruction {
+                        id: SelectedInstructionId(2),
+                        kind: SelectedInstructionKind::ReturnUnit,
+                        constraint: keys.return_unit,
+                        operands: vec![make_operand(0, v_res, RegisterOperandAccess::Use)].into(),
+                        implicit_uses: Default::default(),
+                        implicit_defs: Default::default(),
+                        clobbers: Default::default(),
+                        provenance: SelectedInstructionProvenance::default(),
+                    },
+                    psi_return_edge: EdgeId::new(1).unwrap(),
+                },
+            }]
+            .into(),
+        };
+        let selected_plan = SelectedInstructionPlan {
+            contracts: std::sync::Arc::new(SelectedProgramContracts::default()),
+            psi: placeholder.psi,
+            work_schedule: placeholder.work_schedule,
+            target,
+            entry: caller,
+            functions: vec![caller_fn].into(),
+        };
+        let legalized_plan = LegalizedOperationPlan {
+            psi: placeholder.psi,
+            work_schedule: placeholder.work_schedule,
+            optimization_unit: optimization_core::OptimizationUnitIdentity::from_bytes([0u8; 32]),
+            target,
+            profile: None,
+            entry: caller,
+            invariant_scalar_parameters: Default::default(),
+            installation_operations: Vec::new(),
+            scalar_slabs: Vec::new(),
+            function_abis: std::sync::Arc::from([]),
+            borrowed_storage_layouts: Default::default(),
+            publication: Default::default(),
+            execution: None,
+            proved_value_ranges: ProvedValueRanges::empty(),
+            place_facts: Default::default(),
+            inlined_origins: Default::default(),
+        };
+        (
+            TerminalModule::for_entry(caller),
+            legalized_plan,
+            selected_plan,
+        )
+    };
+
+    // Positive twin: inlined ExactMultiplyI64Immediate(caller_left, 3303) inside `caller`
+    // must match `caller`'s Stage 04 token and constant even though `inlined_machine` is `callee`
+    // and `callee` also has a standalone upstream token with different ValueIds.
+    let (module, legalized, selected) = build_plan(3303);
+    let mut collect_report = FactTransportAuditReport::default();
+    let collected = collect_selected_exact_tokens(
+        &module,
+        &legalized,
+        &selected,
+        &OperandDefinitions::default(),
+        &constants,
+        &mut collect_report,
+    );
+    assert!(collect_report.violations.is_empty());
+    assert_eq!(collected.len(), 1);
+    assert_eq!(collected[0].record.machine, caller);
+
+    let report_with_both = reconcile_selected_exact_tokens(
+        &upstream_tokens,
+        &[],
+        &constants,
+        collected.clone(),
+        false,
+    );
+    assert!(
+        report_with_both.is_clean(false),
+        "unexpected violations: {report_with_both:?}"
+    );
+    assert!(report_with_both.denominators_conserved());
+    assert_eq!(report_with_both.exact_tokens_retained, 1);
+
+    let report =
+        reconcile_selected_exact_tokens(&upstream_tokens[1..], &[], &constants, collected, true);
+    assert!(report.is_clean(true), "unexpected violations: {report:?}");
+    assert!(report.denominators_conserved());
+    assert_eq!(report.exact_tokens_retained, 1);
+
+    // Negative twin: forging the immediate to 3304 must still be rejected as SilentSubstitution.
+    let (forged_module, forged_legalized, forged_selected) = build_plan(3304);
+    let mut forged_collect_report = FactTransportAuditReport::default();
+    let forged_collected = collect_selected_exact_tokens(
+        &forged_module,
+        &forged_legalized,
+        &forged_selected,
+        &OperandDefinitions::default(),
+        &constants,
+        &mut forged_collect_report,
+    );
+    let forged_report =
+        reconcile_selected_exact_tokens(&upstream_tokens, &[], &constants, forged_collected, false);
+    assert!(!forged_report.is_clean(false));
+    assert!(forged_report.denominators_conserved());
+    assert_eq!(forged_report.silent_substitution_count(), 1);
+}
+
+#[test]
+fn widened_integer_constant_propagates_only_for_value_preserving_widenings() {
+    use crate::fact_transport::legalized_tokens::lookup_integer_constant;
+    use calling_conventions::{CallSignature, CallingPolicy, ValueShape};
+    use legalized_operations::{
+        LegalizedOperationPlan, LegalizedScalarInstruction, LegalizedScalarInstructionKind,
+        LegalizedScalarReturn, LegalizedScalarReturnValue, LegalizedScalarTerminator,
+        LegalizedValueDefinition,
+    };
+    use operation_evidence::provenance::{EffectLink, ValueDefinitionSite};
+    use semantic_vocabulary::{
+        BlockId, ClosedIntegerType, ClosedScalarType, EdgeId, IntegerSign, IntegerValue,
+    };
+    use terminal_psi::TerminalModule;
+
+    let placeholder = selected_instructions::test_support::placeholder_plan(1);
+    let machine = MachineId::new(1).unwrap();
+    let block_id = BlockId::new(1).unwrap();
+    let effect = EffectLink {
+        input: 0,
+        output: 0,
+    };
+    let u16_ty = ClosedIntegerType::new(IntegerSign::Unsigned, 16).unwrap();
+    let i16_ty = ClosedIntegerType::new(IntegerSign::Signed, 16).unwrap();
+    let u32_ty = ClosedIntegerType::new(IntegerSign::Unsigned, 32).unwrap();
+    let u64_ty = ClosedIntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+
+    let v_const_u16 = ValueId::new(1).unwrap();
+    let v_wide_u32 = ValueId::new(2).unwrap();
+    let v_wide_u64 = ValueId::new(3).unwrap();
+    let v_const_i16 = ValueId::new(4).unwrap();
+    let v_invalid_u32 = ValueId::new(5).unwrap();
+
+    let def = |value, int_ty, node| LegalizedValueDefinition {
+        value,
+        scalar_type: ClosedScalarType::Integer(int_ty),
+        definition_site: ValueDefinitionSite::Node {
+            block: block_id,
+            node,
+        },
+    };
+    let instructions = vec![
+        LegalizedScalarInstruction {
+            operation: OperationId::new(1).unwrap(),
+            result: Some(def(v_const_u16, u16_ty, 1)),
+            kind: LegalizedScalarInstructionKind::Constant(IntegerValue::Unsigned(3303)),
+            effect,
+            ownership: Vec::new().into(),
+            work: Vec::new().into(),
+        },
+        LegalizedScalarInstruction {
+            operation: OperationId::new(2).unwrap(),
+            result: Some(def(v_wide_u32, u32_ty, 2)),
+            kind: LegalizedScalarInstructionKind::IntegerWiden {
+                operand: v_const_u16,
+                source_type: u16_ty,
+            },
+            effect,
+            ownership: Vec::new().into(),
+            work: Vec::new().into(),
+        },
+        LegalizedScalarInstruction {
+            operation: OperationId::new(3).unwrap(),
+            result: Some(def(v_wide_u64, u64_ty, 3)),
+            kind: LegalizedScalarInstructionKind::IntegerWiden {
+                operand: v_wide_u32,
+                source_type: u32_ty,
+            },
+            effect,
+            ownership: Vec::new().into(),
+            work: Vec::new().into(),
+        },
+        LegalizedScalarInstruction {
+            operation: OperationId::new(4).unwrap(),
+            result: Some(def(v_const_i16, i16_ty, 4)),
+            kind: LegalizedScalarInstructionKind::Constant(IntegerValue::Signed(-1)),
+            effect,
+            ownership: Vec::new().into(),
+            work: Vec::new().into(),
+        },
+        // Non-value-preserving signed-to-unsigned widening must not propagate.
+        LegalizedScalarInstruction {
+            operation: OperationId::new(5).unwrap(),
+            result: Some(def(v_invalid_u32, u32_ty, 5)),
+            kind: LegalizedScalarInstructionKind::IntegerWiden {
+                operand: v_const_i16,
+                source_type: i16_ty,
+            },
+            effect,
+            ownership: Vec::new().into(),
+            work: Vec::new().into(),
+        },
+    ];
+    let call_plan = calling_conventions::evaluate_call_plan(
+        CallingPolicy::SystemVAMD64,
+        &CallSignature {
+            parameters: Vec::new(),
+            result: Some(ValueShape::integer(8, 8)),
+        },
+    )
+    .unwrap();
+    let fixture = crate::fact_transport::fixtures::FunctionFixture {
+        machine,
+        attachment: None,
+        provenance: crate::fact_transport::TerminalPsiProvenance::default(),
+        call_plan,
+        entry_block: block_id,
+        parameters: Vec::new(),
+        blocks: vec![crate::fact_transport::fixtures::BlockFixture {
+            id: block_id,
+            parameters: Vec::new(),
+            structural_parameters: Default::default(),
+            instructions,
+            terminator: LegalizedScalarTerminator::Return(LegalizedScalarReturn {
+                edge: EdgeId::new(1).unwrap(),
+                effect,
+                value: LegalizedScalarReturnValue::Value {
+                    value: v_wide_u64,
+                    scalar_type: ClosedScalarType::Integer(u64_ty),
+                },
+                ownership: Vec::new().into(),
+                work: Vec::new().into(),
+            }),
+        }],
+        structural: None,
+    };
+    let legalized_plan = LegalizedOperationPlan {
+        psi: placeholder.psi,
+        work_schedule: placeholder.work_schedule,
+        optimization_unit: optimization_core::OptimizationUnitIdentity::from_bytes([0u8; 32]),
+        target: placeholder.target,
+        profile: None,
+        entry: machine,
+        invariant_scalar_parameters: Default::default(),
+        installation_operations: Vec::new(),
+        scalar_slabs: vec![crate::fact_transport::fixture_slab(fixture)],
+        function_abis: std::sync::Arc::from([]),
+        borrowed_storage_layouts: Default::default(),
+        publication: Default::default(),
+        execution: None,
+        proved_value_ranges: ProvedValueRanges::empty(),
+        place_facts: Default::default(),
+        inlined_origins: Default::default(),
+    };
+    let module = TerminalModule::for_entry(machine);
+    let constants = collect_integer_constants(&module, &legalized_plan, &[machine]);
+
+    // Positive twins: chained value-preserving u16 -> u32 -> u64 widenings carry 3303.
+    assert_eq!(
+        lookup_integer_constant(&constants, machine, v_const_u16),
+        Some(3303)
+    );
+    assert_eq!(
+        lookup_integer_constant(&constants, machine, v_wide_u32),
+        Some(3303)
+    );
+    assert_eq!(
+        lookup_integer_constant(&constants, machine, v_wide_u64),
+        Some(3303)
+    );
+
+    // Negative twin: signed i16 -> unsigned u32 does not satisfy `can_widen_to` and fails closed.
+    assert_eq!(
+        lookup_integer_constant(&constants, machine, v_const_i16),
+        Some(-1)
+    );
+    assert_eq!(
+        lookup_integer_constant(&constants, machine, v_invalid_u32),
+        None
+    );
+}
