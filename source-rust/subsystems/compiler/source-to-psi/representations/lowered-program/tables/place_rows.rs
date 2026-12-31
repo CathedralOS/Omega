@@ -492,6 +492,246 @@ impl<Node: Copy, Child: Copy> SlabBuilder<Node, Child> {
 }
 
 impl PlaceRows {
+    pub(super) fn encode_cold(&self, writer: &mut super::cold_codec::ColdWriter) {
+        fn write_compact_slab<Node: Copy + Into<u32>, Child: Copy + Into<u32>>(
+            writer: &mut super::cold_codec::ColdWriter,
+            nodes: &[[Node; 3]],
+            labels: &[Segment],
+            children: &[[Child; 1]],
+        ) {
+            writer.write_u8(0);
+            writer.write_u32(u32::try_from(nodes.len()).expect("place nodes fit in u32"));
+            writer.write_u32(u32::try_from(labels.len()).expect("place labels fit in u32"));
+            writer.write_u32(u32::try_from(children.len()).expect("place children fit in u32"));
+            for &segment in labels {
+                writer.write_segment(segment);
+            }
+            for (slot, &[parent, label, first_child]) in nodes.iter().enumerate() {
+                let next_child = nodes
+                    .get(slot + 1)
+                    .map_or(children.len() as u32, |&[_, _, next]| next.into());
+                let child_count = next_child - first_child.into();
+                writer.write_u32(parent.into());
+                writer.write_u32(label.into());
+                writer.write_u32(child_count);
+            }
+            for &[child] in children {
+                writer.write_u32(child.into());
+            }
+        }
+
+        match &self.0 {
+            PlaceRowsRepr::Empty => {
+                writer.write_u8(0);
+                writer.write_u32(0);
+                writer.write_u32(0);
+                writer.write_u32(0);
+            }
+            PlaceRowsRepr::Narrow { slab, entry } => {
+                write_compact_slab(
+                    writer,
+                    slab.nodes(*entry),
+                    slab.labels(*entry),
+                    slab.children(*entry),
+                );
+            }
+            PlaceRowsRepr::Wide { slab, entry } => {
+                write_compact_slab(
+                    writer,
+                    slab.nodes(*entry),
+                    slab.labels(*entry),
+                    slab.children(*entry),
+                );
+            }
+            PlaceRowsRepr::WideNodes { slab, entry } => {
+                write_compact_slab(
+                    writer,
+                    slab.nodes(*entry),
+                    slab.labels(*entry),
+                    slab.children(*entry),
+                );
+            }
+            PlaceRowsRepr::WideChildren { slab, entry } => {
+                write_compact_slab(
+                    writer,
+                    slab.nodes(*entry),
+                    slab.labels(*entry),
+                    slab.children(*entry),
+                );
+            }
+            PlaceRowsRepr::Open(table) => {
+                if let Some(columns) = compact_open_columns(table) {
+                    match columns {
+                        CompactColumns::Narrow {
+                            nodes,
+                            labels,
+                            children,
+                        } => write_compact_slab(writer, &nodes, &labels, &children),
+                        CompactColumns::Wide {
+                            nodes,
+                            labels,
+                            children,
+                        } => write_compact_slab(writer, &nodes, &labels, &children),
+                        CompactColumns::WideNodes {
+                            nodes,
+                            labels,
+                            children,
+                        } => write_compact_slab(writer, &nodes, &labels, &children),
+                        CompactColumns::WideChildren {
+                            nodes,
+                            labels,
+                            children,
+                        } => write_compact_slab(writer, &nodes, &labels, &children),
+                    }
+                } else {
+                    writer.write_u8(1);
+                    writer
+                        .write_u32(u32::try_from(table.len()).expect("open place rows fit in u32"));
+                    for row in table.values() {
+                        match row.origin {
+                            PlaceOrigin::Root(root) => {
+                                writer.write_u8(0);
+                                writer.write_u64(root.get());
+                            }
+                            PlaceOrigin::Projection { parent, segment } => {
+                                writer.write_u8(1);
+                                writer.write_u64(parent.get());
+                                writer.write_segment(segment);
+                            }
+                        }
+                        let child_slice = row.children.as_slice();
+                        writer.write_u32(
+                            u32::try_from(child_slice.len()).expect("place children fit in u32"),
+                        );
+                        for &child in child_slice {
+                            writer.write_u64(child.get());
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    pub(super) fn decode_cold(
+        reader: &mut super::cold_codec::ColdReader<'_>,
+    ) -> Result<Self, super::cold_codec::ColdCodecError> {
+        use super::cold_codec::ColdCodecError;
+        match reader.read_u8()? {
+            0 => {
+                let node_count = reader.read_count()?;
+                let label_count = reader.read_count()?;
+                let child_count = reader.read_count()?;
+                if node_count == 0 {
+                    if label_count != 0 || child_count != 0 {
+                        return Err(ColdCodecError::CorruptPlaceGraph);
+                    }
+                    return Ok(Self::default());
+                }
+                let mut labels = Vec::with_capacity(label_count.min(1024));
+                for _ in 0..label_count {
+                    labels.push(reader.read_segment()?);
+                }
+                let mut nodes = Vec::with_capacity(node_count.min(1024));
+                let mut running_child_offset = 0u32;
+                let node_count_u32 =
+                    u32::try_from(node_count).map_err(|_| ColdCodecError::SizeLimitExceeded)?;
+                let label_count_u32 =
+                    u32::try_from(label_count).map_err(|_| ColdCodecError::SizeLimitExceeded)?;
+                let child_count_u32 =
+                    u32::try_from(child_count).map_err(|_| ColdCodecError::SizeLimitExceeded)?;
+                for _ in 0..node_count {
+                    let parent = reader.read_u32()?;
+                    let label = reader.read_u32()?;
+                    let node_children = reader.read_u32()?;
+                    if parent == 0 {
+                        if label == 0 {
+                            return Err(ColdCodecError::InvalidIdentity);
+                        }
+                    } else if parent > node_count_u32 || label >= label_count_u32 {
+                        return Err(ColdCodecError::CorruptPlaceGraph);
+                    }
+                    let next_offset = running_child_offset
+                        .checked_add(node_children)
+                        .ok_or(ColdCodecError::CorruptPlaceGraph)?;
+                    if next_offset > child_count_u32 {
+                        return Err(ColdCodecError::CorruptPlaceGraph);
+                    }
+                    nodes.push([parent, label, running_child_offset]);
+                    running_child_offset = next_offset;
+                }
+                if running_child_offset != child_count_u32 {
+                    return Err(ColdCodecError::CorruptPlaceGraph);
+                }
+                let mut children = Vec::with_capacity(child_count.min(1024));
+                for _ in 0..child_count {
+                    let child = reader.read_u32()?;
+                    if child == 0 || child > node_count_u32 {
+                        return Err(ColdCodecError::CorruptPlaceGraph);
+                    }
+                    children.push([child]);
+                }
+                let repr = match (Indices::new(nodes), Indices::new(children)) {
+                    (Indices::Narrow(nodes), Indices::Narrow(children)) => PlaceRowsRepr::Narrow {
+                        slab: CompactPlaceSlab::single(nodes, labels, children)
+                            .ok_or(ColdCodecError::SizeLimitExceeded)?,
+                        entry: 0,
+                    },
+                    (Indices::Wide(nodes), Indices::Wide(children)) => PlaceRowsRepr::Wide {
+                        slab: CompactPlaceSlab::single(nodes, labels, children)
+                            .ok_or(ColdCodecError::SizeLimitExceeded)?,
+                        entry: 0,
+                    },
+                    (Indices::Wide(nodes), Indices::Narrow(children)) => PlaceRowsRepr::WideNodes {
+                        slab: CompactPlaceSlab::single(nodes, labels, children)
+                            .ok_or(ColdCodecError::SizeLimitExceeded)?,
+                        entry: 0,
+                    },
+                    (Indices::Narrow(nodes), Indices::Wide(children)) => {
+                        PlaceRowsRepr::WideChildren {
+                            slab: CompactPlaceSlab::single(nodes, labels, children)
+                                .ok_or(ColdCodecError::SizeLimitExceeded)?,
+                            entry: 0,
+                        }
+                    }
+                };
+                Ok(Self(repr))
+            }
+            1 => {
+                let row_count = reader.read_count()?;
+                if row_count == 0 {
+                    return Ok(Self::default());
+                }
+                let mut table = IdTable::default();
+                for _ in 0..row_count {
+                    let origin = match reader.read_u8()? {
+                        0 => PlaceOrigin::Root(reader.read_id::<PlaceId>()?),
+                        1 => {
+                            let parent = reader.read_id::<ExactPlaceId>()?;
+                            let segment = reader.read_segment()?;
+                            PlaceOrigin::Projection { parent, segment }
+                        }
+                        _ => return Err(ColdCodecError::InvalidTag),
+                    };
+                    let child_count = reader.read_count()?;
+                    let children = match child_count {
+                        0 => Children::Empty,
+                        1 => Children::One(reader.read_id::<ExactPlaceId>()?),
+                        _ => {
+                            let mut list = Vec::with_capacity(child_count.min(1024));
+                            for _ in 0..child_count {
+                                list.push(reader.read_id::<ExactPlaceId>()?);
+                            }
+                            Children::Many(Arc::new(list))
+                        }
+                    };
+                    table.push(PlaceRow { origin, children });
+                }
+                Ok(Self(PlaceRowsRepr::Open(Arc::new(table))))
+            }
+            _ => Err(ColdCodecError::InvalidTag),
+        }
+    }
+
     #[inline]
     pub fn is_packed(&self) -> bool {
         match &self.0 {

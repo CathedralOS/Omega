@@ -171,6 +171,378 @@ impl HashedPremises {
     }
 }
 
+/// Interned handle into [`PassOneContextPool`] / [`FrozenPassOneContextPool`].
+///
+/// The high bit of `values_len_and_flag` encodes whether the value-type slice
+/// lives in `sparse_values` (1) or `dense_values` (0, dense `ValueId(1..=N)`).
+/// Every equality check compares exact canonical slices; `hash` only narrows
+/// bucket probes and never authorizes a match on its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct PassOneContextHandle {
+    values_start: u32,
+    values_len_and_flag: u32,
+    places_start: u32,
+    places_len: u32,
+    hash: u64,
+}
+
+const CONTEXT_SPARSE_FLAG: u32 = 1u32 << 31;
+const CONTEXT_LEN_MASK: u32 = !CONTEXT_SPARSE_FLAG;
+
+impl PassOneContextHandle {
+    #[inline]
+    fn is_sparse(self) -> bool {
+        (self.values_len_and_flag & CONTEXT_SPARSE_FLAG) != 0
+    }
+
+    #[inline]
+    fn values_len(self) -> usize {
+        (self.values_len_and_flag & CONTEXT_LEN_MASK) as usize
+    }
+
+    #[inline]
+    fn places_len(self) -> usize {
+        self.places_len as usize
+    }
+}
+
+/// Canonical Pass 1 proposition context captured on a worker thread before
+/// being interned into [`PassOneContextPool`] on the coordinator.
+pub(super) enum CapturedPassOneValues {
+    Dense(Box<[semantic_vocabulary::ScalarType]>),
+    Sparse(Box<[(ValueId, semantic_vocabulary::ScalarType)]>),
+}
+
+pub(super) struct CapturedPassOneContext {
+    values: CapturedPassOneValues,
+    places: Box<[(PlaceId, semantic_vocabulary::StructuralPlaceKind)]>,
+    hash: u64,
+}
+
+impl CapturedPassOneContext {
+    pub(super) fn from_machine(lowered: &TerminalMachine, tables: &MachineTables) -> Self {
+        use std::hash::{BuildHasher, Hash, Hasher};
+
+        let mut dense_ok = true;
+        let mut expected_raw = 1u64;
+        let mut value_count = 0usize;
+        for (value_id, row) in tables.values.iter() {
+            if row.rigid.is_some() {
+                continue;
+            }
+            if value_id.get() != expected_raw {
+                dense_ok = false;
+            }
+            expected_raw += 1;
+            value_count += 1;
+        }
+        let values = if dense_ok {
+            let mut dense = Vec::with_capacity(value_count);
+            for (_, row) in tables.values.iter() {
+                if row.rigid.is_none() {
+                    dense.push(row.scalar_type);
+                }
+            }
+            CapturedPassOneValues::Dense(dense.into_boxed_slice())
+        } else {
+            let mut sparse = Vec::with_capacity(value_count);
+            for (value_id, row) in tables.values.iter() {
+                if row.rigid.is_none() {
+                    sparse.push((value_id, row.scalar_type));
+                }
+            }
+            CapturedPassOneValues::Sparse(sparse.into_boxed_slice())
+        };
+
+        let mut places: Vec<(PlaceId, semantic_vocabulary::StructuralPlaceKind)> = lowered
+            .structural_places
+            .iter()
+            .map(|place| (place.id, place.kind))
+            .collect();
+        if !places.windows(2).all(|pair| pair[0].0 < pair[1].0) {
+            places.sort_by_key(|&(place_id, _)| place_id);
+            places.dedup_by_key(|(place_id, _)| *place_id);
+        }
+        let places = places.into_boxed_slice();
+
+        let mut hasher = arena::BuildIndexHasher.build_hasher();
+        match &values {
+            CapturedPassOneValues::Dense(slice) => {
+                0u8.hash(&mut hasher);
+                slice.len().hash(&mut hasher);
+                for scalar in slice.iter() {
+                    scalar.hash(&mut hasher);
+                }
+            }
+            CapturedPassOneValues::Sparse(slice) => {
+                1u8.hash(&mut hasher);
+                slice.len().hash(&mut hasher);
+                for entry in slice.iter() {
+                    entry.hash(&mut hasher);
+                }
+            }
+        }
+        places.len().hash(&mut hasher);
+        for entry in places.iter() {
+            entry.hash(&mut hasher);
+        }
+        let hash = hasher.finish();
+        Self {
+            values,
+            places,
+            hash,
+        }
+    }
+}
+
+/// Borrowed view of an interned Pass 1 proposition context compared by exact
+/// canonical slice equality against Pass 2's live `(tables.values, lowered.structural_places)`.
+#[derive(Clone, Copy)]
+pub(super) enum PassOneContextValuesView<'pool> {
+    Dense(&'pool [semantic_vocabulary::ScalarType]),
+    Sparse(&'pool [(ValueId, semantic_vocabulary::ScalarType)]),
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct PassOneContextView<'pool> {
+    values: PassOneContextValuesView<'pool>,
+    places: &'pool [(PlaceId, semantic_vocabulary::StructuralPlaceKind)],
+}
+
+impl PassOneContextView<'_> {
+    /// Returns `true` iff `lowered` and `tables` define the exact same
+    /// canonical `(ValueId -> ScalarType)` and `(PlaceId -> StructuralPlaceKind)`
+    /// bindings as the captured Pass 1 context. Never uses hash-only equality.
+    pub(super) fn matches_live(&self, lowered: &TerminalMachine, tables: &MachineTables) -> bool {
+        match self.values {
+            PassOneContextValuesView::Dense(expected_scalars) => {
+                let mut expected_raw = 1u64;
+                let mut matched_count = 0usize;
+                for (value_id, row) in tables.values.iter() {
+                    if row.rigid.is_some() {
+                        continue;
+                    }
+                    let Some(&expected_scalar) = expected_scalars.get(matched_count) else {
+                        return false;
+                    };
+                    if value_id.get() != expected_raw || row.scalar_type != expected_scalar {
+                        return false;
+                    }
+                    expected_raw += 1;
+                    matched_count += 1;
+                }
+                if matched_count != expected_scalars.len() {
+                    return false;
+                }
+            }
+            PassOneContextValuesView::Sparse(expected_entries) => {
+                let mut matched_count = 0usize;
+                for (value_id, row) in tables.values.iter() {
+                    if row.rigid.is_some() {
+                        continue;
+                    }
+                    let Some(&(expected_id, expected_scalar)) = expected_entries.get(matched_count)
+                    else {
+                        return false;
+                    };
+                    if value_id != expected_id || row.scalar_type != expected_scalar {
+                        return false;
+                    }
+                    matched_count += 1;
+                }
+                if matched_count != expected_entries.len() {
+                    return false;
+                }
+            }
+        }
+
+        // Fast zero-alloc path when `lowered.structural_places` is already
+        // strictly sorted by `PlaceId` (true for every canonical Stage 05 output).
+        let live_places = lowered.structural_places.as_slice();
+        if live_places.windows(2).all(|pair| pair[0].id < pair[1].id) {
+            if live_places.len() != self.places.len() {
+                return false;
+            }
+            return live_places.iter().zip(self.places.iter()).all(
+                |(live, &(expected_place, expected_kind))| {
+                    live.id == expected_place && live.kind == expected_kind
+                },
+            );
+        }
+
+        let mut normalized: Vec<(PlaceId, semantic_vocabulary::StructuralPlaceKind)> = live_places
+            .iter()
+            .map(|place| (place.id, place.kind))
+            .collect();
+        normalized.sort_by_key(|&(place_id, _)| place_id);
+        normalized.dedup_by_key(|(place_id, _)| *place_id);
+        normalized.as_slice() == self.places
+    }
+}
+
+/// Flat interning pool deduplicating Pass 1 proposition contexts across all
+/// machines by `u64` hash + exact canonical slice comparison.
+#[derive(Default)]
+pub(crate) struct PassOneContextPool {
+    dense_values: Vec<semantic_vocabulary::ScalarType>,
+    sparse_values: Vec<(ValueId, semantic_vocabulary::ScalarType)>,
+    places: Vec<(PlaceId, semantic_vocabulary::StructuralPlaceKind)>,
+    entries: Vec<PassOneContextHandle>,
+    buckets: Vec<u32>,
+}
+
+impl PassOneContextPool {
+    fn insert_bucket(buckets: &mut [u32], hash: u64, raw_entry_index: u32) {
+        let mask = buckets.len() - 1;
+        let mut bucket_slot = (hash as usize) & mask;
+        while buckets[bucket_slot] != 0 {
+            bucket_slot = (bucket_slot + 1) & mask;
+        }
+        buckets[bucket_slot] = raw_entry_index;
+    }
+
+    fn ensure_bucket_capacity(&mut self, next_len: usize) {
+        if self.buckets.len() * 7 >= next_len * 10 {
+            return;
+        }
+        let capacity = (next_len * 2).next_power_of_two().max(16);
+        let mut buckets = vec![0u32; capacity];
+        for (entry_index, handle) in self.entries.iter().enumerate() {
+            Self::insert_bucket(&mut buckets, handle.hash, entry_index as u32 + 1);
+        }
+        self.buckets = buckets;
+    }
+
+    fn matches_handle(
+        &self,
+        handle: PassOneContextHandle,
+        captured: &CapturedPassOneContext,
+    ) -> bool {
+        if handle.hash != captured.hash || handle.places_len() != captured.places.len() {
+            return false;
+        }
+        let places_start = handle.places_start as usize;
+        if &self.places[places_start..places_start + handle.places_len()]
+            != captured.places.as_ref()
+        {
+            return false;
+        }
+        let values_start = handle.values_start as usize;
+        let values_len = handle.values_len();
+        match &captured.values {
+            CapturedPassOneValues::Dense(slice) => {
+                !handle.is_sparse()
+                    && values_len == slice.len()
+                    && &self.dense_values[values_start..values_start + values_len] == slice.as_ref()
+            }
+            CapturedPassOneValues::Sparse(slice) => {
+                handle.is_sparse()
+                    && values_len == slice.len()
+                    && &self.sparse_values[values_start..values_start + values_len]
+                        == slice.as_ref()
+            }
+        }
+    }
+
+    pub(super) fn intern(
+        &mut self,
+        captured: &CapturedPassOneContext,
+    ) -> Option<PassOneContextHandle> {
+        if let Some(mask) = self.buckets.len().checked_sub(1) {
+            let mut bucket_slot = (captured.hash as usize) & mask;
+            loop {
+                let raw = self.buckets[bucket_slot];
+                if raw == 0 {
+                    break;
+                }
+                let existing = self.entries[raw as usize - 1];
+                if self.matches_handle(existing, captured) {
+                    return Some(existing);
+                }
+                bucket_slot = (bucket_slot + 1) & mask;
+            }
+        }
+
+        let (values_start, values_len_and_flag) = match &captured.values {
+            CapturedPassOneValues::Dense(slice) => {
+                let start = u32::try_from(self.dense_values.len()).ok()?;
+                let len = u32::try_from(slice.len()).ok()?;
+                if (len & CONTEXT_SPARSE_FLAG) != 0 {
+                    return None;
+                }
+                self.dense_values.extend_from_slice(slice);
+                (start, len)
+            }
+            CapturedPassOneValues::Sparse(slice) => {
+                let start = u32::try_from(self.sparse_values.len()).ok()?;
+                let len = u32::try_from(slice.len()).ok()?;
+                if (len & CONTEXT_SPARSE_FLAG) != 0 {
+                    return None;
+                }
+                self.sparse_values.extend_from_slice(slice);
+                (start, len | CONTEXT_SPARSE_FLAG)
+            }
+        };
+        let places_start = u32::try_from(self.places.len()).ok()?;
+        let places_len = u32::try_from(captured.places.len()).ok()?;
+        self.places.extend_from_slice(&captured.places);
+
+        let handle = PassOneContextHandle {
+            values_start,
+            values_len_and_flag,
+            places_start,
+            places_len,
+            hash: captured.hash,
+        };
+        let raw_entry_index = u32::try_from(self.entries.len() + 1).ok()?;
+        self.entries.push(handle);
+        let previous_capacity = self.buckets.len();
+        self.ensure_bucket_capacity(self.entries.len());
+        if self.buckets.len() == previous_capacity {
+            Self::insert_bucket(&mut self.buckets, handle.hash, raw_entry_index);
+        }
+        Some(handle)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn unique_entries(&self) -> usize {
+        self.entries.len()
+    }
+
+    fn into_frozen(self) -> FrozenPassOneContextPool {
+        FrozenPassOneContextPool {
+            dense_values: self.dense_values.into_boxed_slice(),
+            sparse_values: self.sparse_values.into_boxed_slice(),
+            places: self.places.into_boxed_slice(),
+        }
+    }
+}
+
+/// Read-only flat pool shared across all Pass 2 worker threads via `Arc`,
+/// dropping the interner's probe buckets once Pass 1 finishes.
+#[derive(Default)]
+pub(crate) struct FrozenPassOneContextPool {
+    dense_values: Box<[semantic_vocabulary::ScalarType]>,
+    sparse_values: Box<[(ValueId, semantic_vocabulary::ScalarType)]>,
+    places: Box<[(PlaceId, semantic_vocabulary::StructuralPlaceKind)]>,
+}
+
+impl FrozenPassOneContextPool {
+    pub(super) fn view(&self, handle: PassOneContextHandle) -> Option<PassOneContextView<'_>> {
+        let places_start = handle.places_start as usize;
+        let places_end = places_start.checked_add(handle.places_len())?;
+        let places = self.places.get(places_start..places_end)?;
+        let values_start = handle.values_start as usize;
+        let values_end = values_start.checked_add(handle.values_len())?;
+        let values = if handle.is_sparse() {
+            PassOneContextValuesView::Sparse(self.sparse_values.get(values_start..values_end)?)
+        } else {
+            PassOneContextValuesView::Dense(self.dense_values.get(values_start..values_end)?)
+        };
+        Some(PassOneContextView { values, places })
+    }
+}
+
 /// Accepted Pass 1 per-machine snapshot surviving until the optimizer reports changes.
 #[derive(Default)]
 pub(crate) struct PassOneSnapshotSlot {
@@ -179,12 +551,16 @@ pub(crate) struct PassOneSnapshotSlot {
     /// Per-machine Pass 1 seals compressed inline on the worker thread so Pass
     /// 1 never retains ~250 MiB of unpacked `ProofNode` trees across optimization.
     pub(crate) seals: Option<PassOneMachineSeals>,
-    pub(crate) pass_one_context: Option<std::sync::Arc<semantic_vocabulary::PropositionContext>>,
+    pub(crate) pass_one_context: Option<PassOneContextHandle>,
+    /// Compressed cold `MachineTables` columns extracted at Pass-1 wave
+    /// completion and restored in Pass 2 only for rechecked machines.
+    pub(crate) cold_tables: Option<terminal_check_tables::ColdMachineTablesBlob>,
 }
 
 /// Captured in dense machine order, before optimization runs.
 pub(crate) struct PassOneSnapshots {
     pub(crate) slots: Vec<PassOneSnapshotSlot>,
+    pub(crate) context_pool: PassOneContextPool,
 }
 
 #[cfg(test)]
@@ -281,7 +657,8 @@ pub(crate) struct PassOneMachineEntry {
 pub(crate) struct PassOneReusePending {
     pub(crate) entry: Option<PassOneMachineEntry>,
     pub(crate) pass_one_seals: Option<PassOneMachineSeals>,
-    pub(crate) pass_one_context: Option<std::sync::Arc<semantic_vocabulary::PropositionContext>>,
+    pub(crate) pass_one_context: Option<PassOneContextHandle>,
+    pub(crate) cold_tables: Option<terminal_check_tables::ColdMachineTablesBlob>,
 }
 
 pub(crate) struct PassOneReuseSlot {
@@ -299,6 +676,7 @@ pub(crate) struct PassOneMachineReuse {
     /// Kept as `&[bool]` because `terminal_semantics` validation hooks take a slice.
     pub(crate) changed_cfg_or_non_scalar: std::sync::Arc<[bool]>,
     pub(crate) slots: std::sync::Arc<[PassOneReuseSlot]>,
+    pub(crate) context_pool: std::sync::Arc<FrozenPassOneContextPool>,
 }
 
 impl PassOneMachineReuse {
@@ -318,6 +696,15 @@ impl PassOneMachineReuse {
             && self.slots.get(slot).is_some_and(|row| {
                 !row.changed && row.pending.lock().is_ok_and(|guard| guard.entry.is_some())
             })
+    }
+
+    pub(crate) fn take_cold_tables(
+        &self,
+        slot: usize,
+    ) -> Option<terminal_check_tables::ColdMachineTablesBlob> {
+        let reuse_slot = self.slots.get(slot)?;
+        let mut pending = reuse_slot.pending.lock().ok()?;
+        pending.cold_tables.take()
     }
 
     /// Borrowed-header reference ends proven in Pass 1 when neither this machine's
@@ -383,75 +770,101 @@ impl PassOneMachineReuse {
             }
         }
         let first_slot = discharge.machines.first_raw().saturating_sub(1);
+        let verified_counts = discharge.verified_obligation_counts;
         let discharge_rows = discharge.machines.into_values();
-        let build_slot = |(slot, captured, maybe_discharge, slot_seals, slot_facts): (
-            usize,
-            PassOneSnapshotSlot,
-            Option<MachineDischarge>,
-            &[ObligationEvidenceSeal],
-            Option<checked_program::CheckedSemanticFacts>,
-        )| {
-            let machine_unchanged = changed_machines.get(slot).copied() == Some(false);
-            let (entry, keep_pass_one_seals, keep_pass_one_context) = if machine_unchanged
-                && let Some(snapshot) = captured.machine
-                && let Some(mut taken) = maybe_discharge
-            {
-                // Pass 2 never materializes source warnings; release any deferred handle.
-                taken.branch_warnings = branch_warnings::Deferred::default();
-                let all_ok = taken.verdicts.values().all(Result::is_ok)
-                    && taken.uses.iter().all(|used| used.verdict.is_ok())
-                    && taken.windows.iter().all(|window| window.verdict.is_ok())
-                    && taken.conflicts.is_empty();
-                if all_ok {
-                    let reused_entry = PassOneMachineEntry {
-                        discharge: if taken.verdicts.len() == snapshot.obligations_len
-                            && taken
-                                .verdicts
-                                .values()
-                                .all(|verdict| matches!(verdict, Ok(Discharged::Verified)))
-                            && taken.uses.is_empty()
-                            && taken.windows.is_empty()
-                            && taken.counterexamples.is_empty()
-                            && taken.reused_seals.is_empty()
-                        {
-                            None
-                        } else {
-                            Some(taken)
-                        },
-                        snapshot,
-                        seals: captured
-                            .seals
-                            .unwrap_or_else(|| PassOneMachineSeals::compress(slot, slot_seals)),
-                        facts: slot_facts,
+        let frozen_context_pool = std::sync::Arc::new(snapshots.context_pool.into_frozen());
+        let build_slot =
+            |(slot, captured, maybe_discharge, verified_count, slot_seals, slot_facts): (
+                usize,
+                PassOneSnapshotSlot,
+                Option<MachineDischarge>,
+                Option<u32>,
+                &[ObligationEvidenceSeal],
+                Option<checked_program::CheckedSemanticFacts>,
+            )| {
+                let machine_unchanged = changed_machines.get(slot).copied() == Some(false);
+                let cold_tables = captured.cold_tables;
+                let (entry, keep_pass_one_seals, keep_pass_one_context) = if machine_unchanged
+                    && let Some(snapshot) = captured.machine
+                    && let Some(mut taken) = maybe_discharge
+                {
+                    // Pass 2 never materializes source warnings; release any deferred handle.
+                    taken.branch_warnings = branch_warnings::Deferred::default();
+                    let verdicts_ok = if verified_count.is_some() {
+                        taken.verdicts.is_empty()
+                    } else {
+                        taken.verdicts.values().all(Result::is_ok)
                     };
-                    (Some(reused_entry), None, None)
+                    let all_ok = verdicts_ok
+                        && taken.uses.iter().all(|used| used.verdict.is_ok())
+                        && taken.windows.iter().all(|window| window.verdict.is_ok())
+                        && taken.conflicts.is_empty();
+                    if all_ok {
+                        let all_verified_exact = match verified_count {
+                            Some(count) => {
+                                usize::try_from(count).ok() == Some(snapshot.obligations_len)
+                                    && taken.verdicts.is_empty()
+                            }
+                            None => {
+                                taken.verdicts.len() == snapshot.obligations_len
+                                    && taken
+                                        .verdicts
+                                        .values()
+                                        .all(|verdict| matches!(verdict, Ok(Discharged::Verified)))
+                            }
+                        };
+                        let reused_entry = PassOneMachineEntry {
+                            discharge: if all_verified_exact
+                                && taken.uses.is_empty()
+                                && taken.windows.is_empty()
+                                && taken.counterexamples.is_empty()
+                                && taken.reused_seals.is_empty()
+                            {
+                                None
+                            } else {
+                                Some(taken)
+                            },
+                            snapshot,
+                            seals: captured
+                                .seals
+                                .unwrap_or_else(|| PassOneMachineSeals::compress(slot, slot_seals)),
+                            facts: slot_facts,
+                        };
+                        (Some(reused_entry), None, None)
+                    } else {
+                        let pass_one_seals = captured.seals.or_else(|| {
+                            (!slot_seals.is_empty())
+                                .then(|| PassOneMachineSeals::compress(slot, slot_seals))
+                        });
+                        (None, pass_one_seals, captured.pass_one_context)
+                    }
                 } else {
                     let pass_one_seals = captured.seals.or_else(|| {
                         (!slot_seals.is_empty())
                             .then(|| PassOneMachineSeals::compress(slot, slot_seals))
                     });
                     (None, pass_one_seals, captured.pass_one_context)
+                };
+                PassOneReuseSlot {
+                    changed: !machine_unchanged,
+                    borrowed_header_ends: if machine_unchanged {
+                        captured.borrowed_header_ends
+                    } else {
+                        None
+                    },
+                    pending: std::sync::Mutex::new(PassOneReusePending {
+                        entry,
+                        pass_one_seals: keep_pass_one_seals,
+                        pass_one_context: keep_pass_one_context,
+                        cold_tables,
+                    }),
                 }
-            } else {
-                let pass_one_seals = captured.seals.or_else(|| {
-                    (!slot_seals.is_empty())
-                        .then(|| PassOneMachineSeals::compress(slot, slot_seals))
-                });
-                (None, pass_one_seals, captured.pass_one_context)
             };
-            PassOneReuseSlot {
-                changed: !machine_unchanged,
-                borrowed_header_ends: if machine_unchanged {
-                    captured.borrowed_header_ends
-                } else {
-                    None
-                },
-                pending: std::sync::Mutex::new(PassOneReusePending {
-                    entry,
-                    pass_one_seals: keep_pass_one_seals,
-                    pass_one_context: keep_pass_one_context,
-                }),
-            }
+        let verified_count_for = |slot: usize| -> Option<u32> {
+            verified_counts
+                .get(slot)
+                .copied()
+                .filter(|&count| count != Discharge::UNCOLLAPSED_VERDICTS)
         };
         let parallel = worker_budget::current_workers() > 1 && count >= 64;
         let slots: Vec<PassOneReuseSlot> = if parallel
@@ -467,7 +880,14 @@ impl PassOneMachineReuse {
                 .zip_eq(discharge_rows.into_par_iter())
                 .enumerate()
                 .map(|(slot, (captured, discharge))| {
-                    build_slot((slot, captured, Some(discharge), &[], None))
+                    build_slot((
+                        slot,
+                        captured,
+                        Some(discharge),
+                        verified_count_for(slot),
+                        &[],
+                        None,
+                    ))
                 })
                 .collect()
         } else {
@@ -478,10 +898,11 @@ impl PassOneMachineReuse {
                 .into_iter()
                 .enumerate()
                 .map(|(slot, captured)| {
-                    let maybe_discharge = if slot as u64 >= first_slot {
-                        rows.next()
+                    let (maybe_discharge, verified_count) = if slot as u64 >= first_slot {
+                        let discharge_slot = usize::try_from(slot as u64 - first_slot).ok();
+                        (rows.next(), discharge_slot.and_then(verified_count_for))
                     } else {
-                        None
+                        (None, None)
                     };
                     let length = remaining
                         .iter()
@@ -490,7 +911,14 @@ impl PassOneMachineReuse {
                     let (slot_seals, rest) = remaining.split_at(length);
                     remaining = rest;
                     let slot_facts = facts_iter.as_mut().and_then(Iterator::next);
-                    (slot, captured, maybe_discharge, slot_seals, slot_facts)
+                    (
+                        slot,
+                        captured,
+                        maybe_discharge,
+                        verified_count,
+                        slot_seals,
+                        slot_facts,
+                    )
                 });
             if parallel {
                 use worker_budget::prelude::*;
@@ -507,6 +935,7 @@ impl PassOneMachineReuse {
             edited_bodies: None,
             changed_cfg_or_non_scalar: std::sync::Arc::from(changed_cfg_or_non_scalar),
             slots: std::sync::Arc::from(slots),
+            context_pool: frozen_context_pool,
         }
     }
 }
@@ -526,6 +955,7 @@ impl PassOneDischargeReuse<'_> {
                 slots: (0..machine_count)
                     .map(|_| PassOneSnapshotSlot::default())
                     .collect(),
+                context_pool: PassOneContextPool::default(),
             }),
             Self::None | Self::Reuse(_) => None,
         }
@@ -603,14 +1033,17 @@ fn release_accepted_machine_tables(
     retention: DischargeRetention,
     has_branches: bool,
     preserve_lowered_tables: bool,
-) {
+    compress_cold_tables: bool,
+) -> Option<terminal_check_tables::ColdMachineTablesBlob> {
     if let DischargeRetention::ReleaseProofEvidence { advisories, .. } = retention
         && (!has_branches || advisories != crate::AdvisoryRequest::Deferred)
     {
         tables.knowledge = Default::default();
         tables.propositions = Default::default();
         if preserve_lowered_tables {
-            return;
+            return compress_cold_tables
+                .then(|| tables.extract_cold_tables())
+                .flatten();
         }
         tables.places = Default::default();
         tables.roots = Default::default();
@@ -637,6 +1070,7 @@ fn release_accepted_machine_tables(
         tables.crash_summaries = Default::default();
         tables.forwarded_suppliers = Vec::new();
     }
+    None
 }
 
 /// Proof evidence the kernel accepted for one check.
@@ -862,6 +1296,9 @@ pub struct Discharge {
     #[cfg(test)]
     pub(crate) in_process_certificates: usize,
     pub machines: IdTable<MachineId, MachineDischarge>, // One discharge result per machine in the module.
+    /// Compact all-`Verified` obligation counts per dense machine slot
+    /// (`u32::MAX` means verdicts are stored verbatim in `machines[slot].verdicts`).
+    pub(crate) verified_obligation_counts: Box<[u32]>,
     pub(crate) seals: Vec<ObligationEvidenceSeal>, // Eagerly sealed operation/collection proofs when ReleaseProofEvidence::seal_operations is set.
     pub(crate) semantic_facts: Option<checked_program::CheckedSemanticFacts>, // Populated when boundary fact accounting is enabled.
 }
@@ -888,6 +1325,28 @@ impl DischargeRetention {
 }
 
 impl Discharge {
+    pub(crate) const UNCOLLAPSED_VERDICTS: u32 = u32::MAX;
+
+    #[inline]
+    pub(crate) fn verified_obligation_count(&self, slot: usize) -> Option<u32> {
+        self.verified_obligation_counts
+            .get(slot)
+            .copied()
+            .filter(|&count| count != Self::UNCOLLAPSED_VERDICTS)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn all_machines_verdicts_ok(&self) -> bool {
+        self.machines
+            .as_slice()
+            .iter()
+            .enumerate()
+            .all(|(slot, machine)| {
+                self.verified_obligation_count(slot).is_some()
+                    || machine.verdicts.values().all(Result::is_ok)
+            })
+    }
+
     /// Frees proof verdicts, storage/window checks, conflicts, and
     /// counterexamples after acceptance and seal extraction. Keeps only
     /// deferred branch-warning inputs for `AcceptedAdvisories`.
@@ -904,6 +1363,7 @@ impl Discharge {
 
     pub(crate) fn release_accepted_proofs(&mut self) {
         self.seals = Vec::new();
+        self.verified_obligation_counts = Box::default();
         for (_, machine) in self.machines.iter_mut() {
             machine.verdicts = IdTable::default();
             machine.uses = Vec::new();
@@ -1931,6 +2391,45 @@ fn discharge_waves_for_workers<Row>(
         .chain(tail.chunks(DISCHARGE_WAVE_MACHINES))
 }
 
+/// Progressive heavy-wave schedule for large modules (`total_machines > 16_384`):
+/// splits the heaviest machines into `64 -> 128 -> 256 -> 512...` waves so
+/// simultaneous `wave_reference_ends`, `DescriptorRowFamily`, and `ValidatedGraph`
+/// footprints never spike by multi-gigabyte batches during Wave 0 while still
+/// keeping all peer workers saturated on the heaviest bodies.
+fn large_module_discharge_waves<Row>(ranked: &[Row]) -> Vec<&[Row]> {
+    const PROGRESSIVE_PREFIX_WIDTHS: [usize; 3] = [64, 128, 256];
+    let mut waves = Vec::new();
+    let mut remaining = ranked;
+    for width in PROGRESSIVE_PREFIX_WIDTHS {
+        if remaining.is_empty() {
+            return waves;
+        }
+        let (head, tail) = remaining.split_at(remaining.len().min(width));
+        waves.push(head);
+        remaining = tail;
+    }
+    waves.extend(remaining.chunks(DISCHARGE_WAVE_MACHINES));
+    waves
+}
+
+#[test]
+fn large_module_discharge_waves_partition_in_rank_order() {
+    for count in [0, 1, 63, 64, 65, 192, 448, 449, 960, 1500] {
+        let ranked: Vec<usize> = (0..count).collect();
+        let waves = large_module_discharge_waves(&ranked);
+        let flattened: Vec<usize> = waves.iter().flat_map(|wave| wave.iter().copied()).collect();
+        assert_eq!(flattened, ranked);
+        if count >= 448 {
+            assert_eq!(waves[0].len(), 64);
+            assert_eq!(waves[1].len(), 128);
+            assert_eq!(waves[2].len(), 256);
+            for tail_wave in &waves[3..] {
+                assert!(tail_wave.len() <= DISCHARGE_WAVE_MACHINES);
+            }
+        }
+    }
+}
+
 #[test]
 fn discharge_waves_keep_rank_order_across_group_boundaries() {
     for workers in [1, 4, 8, 12, 16, 32] {
@@ -2085,7 +2584,8 @@ pub(crate) fn finish_discharge_with_reuse(
         snapshot: PassOneMachineSnapshot,
         borrowed_header_ends: Option<std::sync::Arc<[(EdgeId, PlaceId)]>>,
         seals: Option<PassOneMachineSeals>,
-        pass_one_context: Option<std::sync::Arc<semantic_vocabulary::PropositionContext>>,
+        pass_one_context: Option<CapturedPassOneContext>,
+        cold_tables: Option<terminal_check_tables::ColdMachineTablesBlob>,
     }
     enum StreamedMachineOutcome {
         ReferenceError(terminal_semantics::reference_ends::Error),
@@ -2098,6 +2598,7 @@ pub(crate) fn finish_discharge_with_reuse(
         },
         Checked {
             machine: MachineDischarge,
+            verified_obligation_count: Option<u32>,
             seals: Box<[ObligationEvidenceSeal]>,
             facts: Option<checked_program::CheckedSemanticFacts>,
             capture: Option<CapturedPassOneMachine>,
@@ -2111,23 +2612,184 @@ pub(crate) fn finish_discharge_with_reuse(
             in_process_reused: bool,
         },
     }
+    struct DirectWaveAccumulator {
+        machines: Vec<Option<MachineDischarge>>,
+        verified_counts: Vec<u32>,
+        seals_by_slot: Vec<Box<[ObligationEvidenceSeal]>>,
+        total_seals: usize,
+        affine_deciding: Option<(usize, crate::verdict::affine::AffineStreamFailure)>,
+        unsupported_affine: Vec<(usize, MachineId, Refusal)>,
+        discharge_failure: Option<(usize, Refusal)>,
+        unavailable: Vec<(usize, Vec<crate::verdict::UnestablishedUse>)>,
+        facts: Vec<(usize, checked_program::CheckedSemanticFacts)>,
+        prelude_affine: Vec<(
+            usize,
+            MachineId,
+            std::sync::Arc<[(EdgeId, PlaceId)]>,
+            minted::ReceivedClaims,
+        )>,
+        total_in_process_certificates: usize,
+        total_in_process_reused: usize,
+    }
+    impl DirectWaveAccumulator {
+        fn new(total_machines: usize) -> Self {
+            Self {
+                machines: (0..total_machines).map(|_| None).collect(),
+                verified_counts: Vec::new(),
+                seals_by_slot: Vec::new(),
+                total_seals: 0,
+                affine_deciding: None,
+                unsupported_affine: Vec::new(),
+                discharge_failure: None,
+                unavailable: Vec::new(),
+                facts: Vec::new(),
+                prelude_affine: Vec::new(),
+                total_in_process_certificates: 0,
+                total_in_process_reused: 0,
+            }
+        }
+
+        fn deposit(
+            &mut self,
+            slot_index: usize,
+            outcome: StreamedMachineOutcome,
+            captured: &mut Option<PassOneSnapshots>,
+        ) {
+            match outcome {
+                StreamedMachineOutcome::ReferenceError(_) => {
+                    unreachable!("reference error resolved in wave")
+                }
+                StreamedMachineOutcome::Skipped => {}
+                StreamedMachineOutcome::AffineRefusal(machine_id, refused) => match refused {
+                    crate::verdict::affine::AffineRefusal::Unsupported(refused) => {
+                        self.unsupported_affine
+                            .push((slot_index, machine_id, refused));
+                    }
+                    crate::verdict::affine::AffineRefusal::Refused(refused) => {
+                        let mut replaces_best = true;
+                        if let Some((best, _)) = &self.affine_deciding {
+                            replaces_best = slot_index < *best;
+                        }
+                        if replaces_best {
+                            self.affine_deciding = Some((
+                                slot_index,
+                                crate::verdict::affine::AffineStreamFailure::Refused(refused),
+                            ));
+                        }
+                    }
+                    crate::verdict::affine::AffineRefusal::Decided(verdict) => {
+                        let mut replaces_best = true;
+                        if let Some((best, _)) = &self.affine_deciding {
+                            replaces_best = slot_index < *best;
+                        }
+                        if replaces_best {
+                            self.affine_deciding = Some((
+                                slot_index,
+                                crate::verdict::affine::AffineStreamFailure::Decided(verdict),
+                            ));
+                        }
+                    }
+                },
+                StreamedMachineOutcome::AffineOnly(unavailable) => {
+                    if !unavailable.is_empty() {
+                        self.unavailable.push((slot_index, unavailable));
+                    }
+                }
+                StreamedMachineOutcome::DischargeRefusal {
+                    refused,
+                    unavailable,
+                } => {
+                    if !unavailable.is_empty() {
+                        self.unavailable.push((slot_index, unavailable));
+                    }
+                    let mut replaces_best = true;
+                    if let Some((best, _)) = &self.discharge_failure {
+                        replaces_best = slot_index < *best;
+                    }
+                    if replaces_best {
+                        self.discharge_failure = Some((slot_index, refused));
+                    }
+                }
+                StreamedMachineOutcome::Checked {
+                    machine,
+                    verified_obligation_count,
+                    seals: outcome_seals,
+                    facts: machine_facts,
+                    capture: machine_capture,
+                    unavailable,
+                    prelude_affine,
+                    in_process_certificates,
+                    in_process_reused,
+                } => {
+                    self.total_in_process_certificates = self
+                        .total_in_process_certificates
+                        .saturating_add(in_process_certificates);
+                    self.total_in_process_reused += usize::from(in_process_reused);
+                    if !unavailable.is_empty() {
+                        self.unavailable.push((slot_index, unavailable));
+                    }
+                    if let Some((machine_id, ends, claims)) = prelude_affine {
+                        self.prelude_affine
+                            .push((slot_index, machine_id, ends, claims));
+                    }
+                    if let Some(mut captured_machine) = machine_capture
+                        && let Some(snapshots) = captured.as_mut()
+                    {
+                        if let Some(seals) = captured_machine.seals.as_mut() {
+                            seals.rehome_on_coordinator();
+                        }
+                        if let Some(cold_tables) = captured_machine.cold_tables.as_mut() {
+                            cold_tables.rehome_on_coordinator();
+                        }
+                        if let Some(ends_arc) = captured_machine.borrowed_header_ends.as_mut()
+                            && !ends_arc.is_empty()
+                        {
+                            *ends_arc = std::sync::Arc::from(&**ends_arc);
+                        }
+                        let context_handle = captured_machine
+                            .pass_one_context
+                            .as_ref()
+                            .and_then(|ctx| snapshots.context_pool.intern(ctx));
+                        let slot = captured_machine.slot;
+                        snapshots.slots[slot].machine = Some(captured_machine.snapshot);
+                        snapshots.slots[slot].borrowed_header_ends =
+                            captured_machine.borrowed_header_ends;
+                        snapshots.slots[slot].seals = captured_machine.seals;
+                        snapshots.slots[slot].pass_one_context = context_handle;
+                        snapshots.slots[slot].cold_tables = captured_machine.cold_tables;
+                    }
+                    if !outcome_seals.is_empty() {
+                        if self.seals_by_slot.is_empty() {
+                            self.seals_by_slot =
+                                (0..self.machines.len()).map(|_| Box::default()).collect();
+                        }
+                        self.total_seals += outcome_seals.len();
+                        self.seals_by_slot[slot_index] = outcome_seals;
+                    }
+                    if let Some(extracted) = machine_facts {
+                        self.facts.push((slot_index, extracted));
+                    }
+                    if let Some(count) = verified_obligation_count {
+                        if self.verified_counts.is_empty() {
+                            self.verified_counts =
+                                vec![Discharge::UNCOLLAPSED_VERDICTS; self.machines.len()];
+                        }
+                        self.verified_counts[slot_index] = count;
+                    }
+                    self.machines[slot_index] = Some(machine);
+                }
+            }
+        }
+    }
     let first_affine_deciding = std::sync::atomic::AtomicU64::new(u64::MAX);
     let first_discharge_failure = std::sync::atomic::AtomicU64::new(u64::MAX);
-    let mut affine_unestablished: Vec<crate::verdict::UnestablishedUse> = Vec::new();
-    let mut earliest_affine_deciding: Option<crate::verdict::affine::AffineStreamFailure> = None;
-    let mut unsupported_affine: Vec<(MachineId, Refusal)> = Vec::new();
-    let mut earliest_discharge_failure: Option<Refusal> = None;
     let capture_prelude = streamed_affine
         .as_ref()
         .is_some_and(|ctx| ctx.capture_prelude_affine);
-    let mut prelude_borrow_ends: Vec<(MachineId, std::sync::Arc<[(EdgeId, PlaceId)]>)> = Vec::new();
-    let mut prelude_claims: Vec<(MachineId, minted::ReceivedClaims)> = Vec::new();
-    let mut machines: IdTable<MachineId, MachineDischarge> = IdTable::default();
     let workers = worker_budget::current_workers();
     let mut table_slots: Vec<Option<(MachineId, &mut MachineTables)>> =
         checking.machines.iter_mut().map(Some).collect();
-    let mut outcome_slots: Vec<Option<StreamedMachineOutcome>> =
-        (0..total_machines).map(|_| None).collect();
+    let mut direct_wave = DirectWaveAccumulator::new(total_machines);
     // Partition pure-reuse candidates away from active work before ranking so
     // untouched Pass-2 machines (and prelude hits) settle in one flat parallel
     // pass without wave barriers, descriptor eviction, or scratch setup. Any
@@ -2143,7 +2805,7 @@ pub(crate) fn finish_discharge_with_reuse(
         usize,
     )> = Vec::new();
     for (slot_index, entry) in table_slots.iter_mut().enumerate() {
-        let (id, machine_tables) = entry.as_ref().expect("populated slot");
+        let (id, _) = entry.as_ref().expect("populated slot");
         let slot = usize::try_from(id.get() - 1).unwrap_or(usize::MAX);
         let reuse_candidate = prelude_plan.is_some_and(|plan| plan.hit_for_slot(slot).is_some())
             || reuse_ref.is_some_and(|reuse| {
@@ -2157,11 +2819,22 @@ pub(crate) fn finish_discharge_with_reuse(
             let (id, tables) = entry.take().expect("populated slot");
             pure_reuse_entries.push((slot_index, id, tables, None));
         } else {
+            let (id, tables) = entry.as_mut().expect("populated slot");
+            if let Some(blob) = reuse_ref.and_then(|reuse| reuse.take_cold_tables(slot)) {
+                tables.restore_cold_tables(&blob).map_err(|_| {
+                    crate::verdict::affine::AffineStreamFailure::Refused(refusal(
+                        RefusalReason::ForeignIdentity,
+                        *id,
+                        Construct::Machine,
+                        "pass 1 compressed cold machine tables failed decoding",
+                    ))
+                })?;
+            }
             let formed = structures
                 .as_ref()
                 .and_then(|rows| rows.get(*id))
                 .and_then(std::sync::OnceLock::get);
-            let weight = machine_batch::machine_weight(machine_tables, formed);
+            let weight = machine_batch::machine_weight(tables, formed);
             active_work.push(((weight, *id), slot_index));
         }
     }
@@ -2200,15 +2873,17 @@ pub(crate) fn finish_discharge_with_reuse(
                     machine_proofs.mark_pass_reused();
                 }
                 let (reused_discharge, reused_seals) = entry.discharge_and_seals();
-                release_accepted_machine_tables(
+                let _ = release_accepted_machine_tables(
                     tables,
                     retention,
                     !inputs.branches.is_empty(),
                     preserve_lowered_tables,
+                    false,
                 );
                 *settled = Some((
                     StreamedMachineOutcome::Checked {
                         machine: reused_discharge,
+                        verified_obligation_count: None,
                         seals: reused_seals.into_boxed_slice(),
                         facts: None,
                         capture: None,
@@ -2250,6 +2925,7 @@ pub(crate) fn finish_discharge_with_reuse(
                     && entry.snapshot.beyond.is_empty()
                     && entry.snapshot.call_witnesses.is_empty();
                 if analyses_match && let Some(reused) = pending_guard.entry.take() {
+                    let _ = pending_guard.cold_tables.take();
                     drop(pending_guard);
                     let Some(decoded) = reused.seals.into_seals(machine_slot) else {
                         *settled = Some((
@@ -2272,26 +2948,50 @@ pub(crate) fn finish_discharge_with_reuse(
                     {
                         machine_proofs.mark_pass_reused();
                     }
-                    release_accepted_machine_tables(
+                    let _ = release_accepted_machine_tables(
                         tables,
                         retention,
                         !inputs.branches.is_empty(),
                         preserve_lowered_tables,
+                        false,
                     );
-                    let discharge = reused.discharge.unwrap_or_else(|| MachineDischarge {
-                        verdicts: tables.obligations.map(|_, _| Ok(Discharged::Verified)),
-                        uses: Vec::new(),
-                        windows: Vec::new(),
-                        #[cfg(any(test, feature = "test-support"))]
-                        weakened_joins: Vec::new(),
-                        conflicts: Vec::new(),
-                        counterexamples: Vec::new(),
-                        branch_warnings: branch_warnings::Deferred::default(),
-                        reused_seals: Vec::new(),
-                    });
+                    let collapse_verdicts = !capture_prelude
+                        && matches!(retention, DischargeRetention::ReleaseProofEvidence { .. });
+                    let (discharge, verified_obligation_count) = match reused.discharge {
+                        Some(discharge) => (discharge, None),
+                        None => {
+                            let compact_count = if collapse_verdicts {
+                                u32::try_from(tables.obligations.len())
+                                    .ok()
+                                    .filter(|&count| count != Discharge::UNCOLLAPSED_VERDICTS)
+                            } else {
+                                None
+                            };
+                            let verdicts = if compact_count.is_some() {
+                                IdTable::default()
+                            } else {
+                                tables.obligations.map(|_, _| Ok(Discharged::Verified))
+                            };
+                            (
+                                MachineDischarge {
+                                    verdicts,
+                                    uses: Vec::new(),
+                                    windows: Vec::new(),
+                                    #[cfg(any(test, feature = "test-support"))]
+                                    weakened_joins: Vec::new(),
+                                    conflicts: Vec::new(),
+                                    counterexamples: Vec::new(),
+                                    branch_warnings: branch_warnings::Deferred::default(),
+                                    reused_seals: Vec::new(),
+                                },
+                                compact_count,
+                            )
+                        }
+                    };
                     *settled = Some((
                         StreamedMachineOutcome::Checked {
                             machine: discharge,
+                            verified_obligation_count,
                             seals: decoded.into_boxed_slice(),
                             facts: reused.facts,
                             capture: None,
@@ -2333,8 +3033,20 @@ pub(crate) fn finish_discharge_with_reuse(
                         ))
                     })?;
                 }
-                outcome_slots[slot_index] = Some(outcome);
+                direct_wave.deposit(slot_index, outcome, &mut captured);
             } else {
+                let machine_slot = usize::try_from(machine_id.get() - 1).unwrap_or(usize::MAX);
+                if let Some(blob) = reuse_ref.and_then(|reuse| reuse.take_cold_tables(machine_slot))
+                {
+                    tables.restore_cold_tables(&blob).map_err(|_| {
+                        crate::verdict::affine::AffineStreamFailure::Refused(refusal(
+                            RefusalReason::ForeignIdentity,
+                            machine_id,
+                            Construct::Machine,
+                            "pass 1 compressed cold machine tables failed decoding",
+                        ))
+                    })?;
+                }
                 let formed = structures
                     .as_ref()
                     .and_then(|rows| rows.get(machine_id))
@@ -2402,8 +3114,21 @@ pub(crate) fn finish_discharge_with_reuse(
                 })
         };
         let active_total = active_work.len();
+        if total_machines > 16_384 {
+            wave_analyses.evict_descriptor_rows();
+        }
+        let wave_chunks: Vec<
+            &[(
+                (std::cmp::Reverse<(usize, usize, usize, usize)>, MachineId),
+                usize,
+            )],
+        > = if total_machines > 16_384 {
+            large_module_discharge_waves(&active_work)
+        } else {
+            discharge_waves_for_workers(&active_work, workers).collect()
+        };
         let mut processed = 0;
-        for wave_chunk in discharge_waves_for_workers(&active_work, workers) {
+        for (wave_index, wave_chunk) in wave_chunks.into_iter().enumerate() {
             let wave_entries: Vec<_> = wave_chunk
                 .iter()
                 .map(|&(_, slot)| table_slots[slot].take().expect("each slot taken once"))
@@ -2506,14 +3231,16 @@ pub(crate) fn finish_discharge_with_reuse(
                     }
                     drop(owned_formed);
                     let (reused_discharge, reused_seals) = entry.discharge_and_seals();
-                    release_accepted_machine_tables(
+                    let _ = release_accepted_machine_tables(
                         tables,
                         retention,
                         !inputs.branches.is_empty(),
                         preserve_lowered_tables,
+                        false,
                     );
                     return Ok(StreamedMachineOutcome::Checked {
                         machine: reused_discharge,
+                        verified_obligation_count: None,
                         seals: reused_seals.into_boxed_slice(),
                         facts: None,
                         capture: None,
@@ -2577,25 +3304,49 @@ pub(crate) fn finish_discharge_with_reuse(
                         }
                         pass_hits.fetch_add(1, Ordering::Relaxed);
                         drop(owned_formed);
-                        release_accepted_machine_tables(
+                        let _ = release_accepted_machine_tables(
                             tables,
                             retention,
                             !inputs.branches.is_empty(),
                             preserve_lowered_tables,
+                            false,
                         );
-                        let discharge = reused.discharge.unwrap_or_else(|| MachineDischarge {
-                            verdicts: tables.obligations.map(|_, _| Ok(Discharged::Verified)),
-                            uses: Vec::new(),
-                            windows: Vec::new(),
-                            #[cfg(any(test, feature = "test-support"))]
-                            weakened_joins: Vec::new(),
-                            conflicts: Vec::new(),
-                            counterexamples: Vec::new(),
-                            branch_warnings: branch_warnings::Deferred::default(),
-                            reused_seals: Vec::new(),
-                        });
+                        let collapse_verdicts = !capture_prelude
+                            && matches!(retention, DischargeRetention::ReleaseProofEvidence { .. });
+                        let (discharge, verified_obligation_count) = match reused.discharge {
+                            Some(discharge) => (discharge, None),
+                            None => {
+                                let compact_count = if collapse_verdicts {
+                                    u32::try_from(tables.obligations.len())
+                                        .ok()
+                                        .filter(|&count| count != Discharge::UNCOLLAPSED_VERDICTS)
+                                } else {
+                                    None
+                                };
+                                let verdicts = if compact_count.is_some() {
+                                    IdTable::default()
+                                } else {
+                                    tables.obligations.map(|_, _| Ok(Discharged::Verified))
+                                };
+                                (
+                                    MachineDischarge {
+                                        verdicts,
+                                        uses: Vec::new(),
+                                        windows: Vec::new(),
+                                        #[cfg(any(test, feature = "test-support"))]
+                                        weakened_joins: Vec::new(),
+                                        conflicts: Vec::new(),
+                                        counterexamples: Vec::new(),
+                                        branch_warnings: branch_warnings::Deferred::default(),
+                                        reused_seals: Vec::new(),
+                                    },
+                                    compact_count,
+                                )
+                            }
+                        };
                         return Ok(StreamedMachineOutcome::Checked {
                             machine: discharge,
+                            verified_obligation_count,
                             seals: decoded.into_boxed_slice(),
                             facts: reused.facts,
                             capture: None,
@@ -2743,6 +3494,7 @@ pub(crate) fn finish_discharge_with_reuse(
                             branch_warnings: branch_warnings::Deferred::default(),
                             reused_seals: Vec::new(),
                         },
+                        verified_obligation_count: None,
                         seals: Vec::new().into_boxed_slice(),
                         facts: None,
                         capture: None,
@@ -2799,13 +3551,15 @@ pub(crate) fn finish_discharge_with_reuse(
                 } else {
                     (minted::MachineClaims::Module, None)
                 };
-                let (pass_one_context, pass_one_seals) = reuse_ref
+                let (pass_one_context_handle, pass_one_seals) = reuse_ref
                     .and_then(|reuse| reuse.slots.get(machine_slot))
                     .and_then(|slot| {
                         let mut pending = slot.pending.lock().ok()?;
                         Some((pending.pass_one_context.take(), pending.pass_one_seals.take()))
                     })
                     .unwrap_or((None, None));
+                let pass_one_context = pass_one_context_handle
+                    .and_then(|handle| reuse_ref?.context_pool.view(handle));
                 let (effective_proofs, local_in_process_proofs) = if reuse_ref.is_some()
                     && !batch_proofs
                         .is_some_and(|machine_proofs| machine_proofs.has_prior_from_pass_one())
@@ -2857,12 +3611,11 @@ pub(crate) fn finish_discharge_with_reuse(
                     machine_borrow_ends,
                     retention,
                     allow_nested_parallel,
-                    pass_one_context.as_deref(),
+                    pass_one_context,
                     capture_snapshots,
                     activity,
                     &mut guard,
                 );
-                drop(pass_one_context);
                 drop(reference_history);
                 let prelude_affine = if capture_prelude && local_affine_unavailable.is_empty() {
                     local_affine
@@ -2888,6 +3641,8 @@ pub(crate) fn finish_discharge_with_reuse(
                 guard.set_subphase("seals", tables.knowledge.len());
                 let mut machine_seals = Vec::new();
                 let mut machine_facts = None;
+                let mut verified_obligation_count = None;
+                let mut extracted_cold_tables = None;
                 if let DischargeRetention::ReleaseProofEvidence {
                     seal_operations,
                     advisories,
@@ -2932,6 +3687,17 @@ pub(crate) fn finish_discharge_with_reuse(
                     if all_ok {
                         result.uses = Vec::new();
                         result.windows = Vec::new();
+                        if !capture_prelude
+                            && result
+                                .verdicts
+                                .values()
+                                .all(|verdict| matches!(verdict, Ok(Discharged::Verified)))
+                            && let Ok(count) = u32::try_from(result.verdicts.len())
+                            && count != Discharge::UNCOLLAPSED_VERDICTS
+                        {
+                            result.verdicts = IdTable::default();
+                            verified_obligation_count = Some(count);
+                        }
                         if advisories == crate::AdvisoryRequest::Eager
                             && !inputs.branches.is_empty()
                             && !result.branch_warnings.is_materialized()
@@ -2944,11 +3710,14 @@ pub(crate) fn finish_discharge_with_reuse(
                                 &mut advisory_activity,
                             );
                         }
-                        release_accepted_machine_tables(
+                        let compress_cold =
+                            preserve_lowered_tables && captured_snapshot.is_some() && !capture_prelude;
+                        extracted_cold_tables = release_accepted_machine_tables(
                             tables,
                             retention,
                             !inputs.branches.is_empty(),
                             preserve_lowered_tables,
+                            compress_cold,
                         );
                     }
                 }
@@ -2985,6 +3754,7 @@ pub(crate) fn finish_discharge_with_reuse(
                                 borrowed_header_ends: ends,
                                 seals: Some(compressed),
                                 pass_one_context: captured_context,
+                                cold_tables: extracted_cold_tables,
                             }),
                             Vec::new(),
                         )
@@ -2996,6 +3766,7 @@ pub(crate) fn finish_discharge_with_reuse(
                                 borrowed_header_ends: ends,
                                 seals: None,
                                 pass_one_context: captured_context,
+                                cold_tables: None,
                             }),
                             machine_seals,
                         )
@@ -3005,6 +3776,7 @@ pub(crate) fn finish_discharge_with_reuse(
                 };
                 Ok(StreamedMachineOutcome::Checked {
                     machine: result,
+                    verified_obligation_count,
                     seals: out_seals.into_boxed_slice(),
                     facts: machine_facts,
                     capture: machine_capture,
@@ -3014,27 +3786,13 @@ pub(crate) fn finish_discharge_with_reuse(
                     in_process_reused,
                 })
             },
-            |rank, mut outcome| {
+            |rank, outcome| {
                 if let StreamedMachineOutcome::ReferenceError(error) = outcome {
                     wave_error.get_or_insert(error);
                     return;
                 }
-                if let StreamedMachineOutcome::Checked {
-                    capture: Some(captured_machine),
-                    ..
-                } = &mut outcome
-                {
-                    if let Some(seals) = captured_machine.seals.as_mut() {
-                        seals.rehome_on_coordinator();
-                    }
-                    if let Some(ends_arc) = captured_machine.borrowed_header_ends.as_mut()
-                        && !ends_arc.is_empty()
-                    {
-                        *ends_arc = std::sync::Arc::from(&**ends_arc);
-                    }
-                }
                 let (_, slot_index) = wave_chunk[rank];
-                outcome_slots[slot_index] = Some(outcome);
+                direct_wave.deposit(slot_index, outcome, &mut captured);
             },
         )
         .map_err(crate::verdict::affine::AffineStreamFailure::Refused)?;
@@ -3058,6 +3816,14 @@ pub(crate) fn finish_discharge_with_reuse(
             if processed < active_total {
                 wave_analyses.evict_descriptor_rows();
                 borrowed_storage_summaries.evict_validated_graphs();
+                if total_machines > 16_384 {
+                    if wave_index <= 2 {
+                        lane_scratches.clear();
+                    }
+                    if wave_index <= 2 || wave_index % 8 == 0 {
+                        worker_budget::purge_phase_memory();
+                    }
+                }
             }
         }
         drop(lane_scratches);
@@ -3065,113 +3831,39 @@ pub(crate) fn finish_discharge_with_reuse(
     }
     drop(table_slots);
     drop(structures);
+    if total_machines > 16_384 {
+        wave_analyses.evict_descriptor_rows();
+    }
     let reusable_analyses = Some(wave_analyses.into_reusable());
     if total_machines > 16_384 {
         worker_budget::purge_phase_memory();
     }
-    let total_seals: usize = outcome_slots
-        .iter()
-        .flatten()
-        .map(|outcome| match outcome {
-            StreamedMachineOutcome::Checked { seals, .. } => seals.len(),
-            StreamedMachineOutcome::ReferenceError(_)
-            | StreamedMachineOutcome::Skipped
-            | StreamedMachineOutcome::AffineRefusal(_, _)
-            | StreamedMachineOutcome::AffineOnly(_)
-            | StreamedMachineOutcome::DischargeRefusal { .. } => 0,
-        })
-        .sum();
-    seals.reserve(total_seals);
-    let mut total_in_process_certificates = 0usize;
-    let mut total_in_process_reused = 0usize;
-    for outcome in outcome_slots.into_iter().flatten() {
-        if earliest_affine_deciding.is_some() {
-            break;
-        }
-        match outcome {
-            StreamedMachineOutcome::ReferenceError(_) => {
-                unreachable!("reference error resolved in wave")
-            }
-            StreamedMachineOutcome::Skipped => {}
-            StreamedMachineOutcome::AffineRefusal(machine_id, refused) => match refused {
-                crate::verdict::affine::AffineRefusal::Unsupported(refused) => {
-                    unsupported_affine.push((machine_id, refused));
-                }
-                crate::verdict::affine::AffineRefusal::Refused(refused) => {
-                    earliest_affine_deciding = Some(
-                        crate::verdict::affine::AffineStreamFailure::Refused(refused),
-                    );
-                }
-                crate::verdict::affine::AffineRefusal::Decided(verdict) => {
-                    earliest_affine_deciding = Some(
-                        crate::verdict::affine::AffineStreamFailure::Decided(verdict),
-                    );
-                }
-            },
-            StreamedMachineOutcome::AffineOnly(mut unavailable) => {
-                affine_unestablished.append(&mut unavailable);
-            }
-            StreamedMachineOutcome::DischargeRefusal {
-                refused,
-                mut unavailable,
-            } => {
-                affine_unestablished.append(&mut unavailable);
-                if earliest_discharge_failure.is_none() {
-                    earliest_discharge_failure = Some(refused);
-                }
-            }
-            StreamedMachineOutcome::Checked {
-                machine,
-                seals: outcome_seals,
-                facts: machine_facts,
-                capture: machine_capture,
-                mut unavailable,
-                prelude_affine,
-                in_process_certificates,
-                in_process_reused,
-            } => {
-                total_in_process_certificates =
-                    total_in_process_certificates.saturating_add(in_process_certificates);
-                total_in_process_reused += usize::from(in_process_reused);
-                affine_unestablished.append(&mut unavailable);
-                if let Some((machine_id, ends, claims)) = prelude_affine {
-                    if !ends.is_empty() {
-                        prelude_borrow_ends.push((machine_id, ends));
-                    }
-                    prelude_claims.push((machine_id, claims));
-                }
-                if earliest_discharge_failure.is_none() {
-                    seals.extend(outcome_seals.into_vec());
-                    if let (Some(collected), Some(mut extracted)) =
-                        (&mut collected_facts, machine_facts)
-                    {
-                        collected.facts.append(&mut extracted.facts);
-                        collected.unresolved.append(&mut extracted.unresolved);
-                    }
-                    if let (Some(captured_machine), Some(snapshots)) =
-                        (machine_capture, &mut captured)
-                    {
-                        let slot = captured_machine.slot;
-                        snapshots.slots[slot].machine = Some(captured_machine.snapshot);
-                        snapshots.slots[slot].borrowed_header_ends =
-                            captured_machine.borrowed_header_ends;
-                        snapshots.slots[slot].seals = captured_machine.seals;
-                        snapshots.slots[slot].pass_one_context = captured_machine.pass_one_context;
-                    }
-                    machines.push(machine);
-                }
-            }
-        }
-    }
-    if let Some(failure) = earliest_affine_deciding {
+    if let Some((_, failure)) = direct_wave.affine_deciding {
         return Err(failure);
     }
-    if !unsupported_affine.is_empty() {
+    if !direct_wave.unsupported_affine.is_empty() {
+        direct_wave
+            .unsupported_affine
+            .sort_unstable_by_key(|(slot, _, _)| *slot);
+        let unsupported_affine = direct_wave
+            .unsupported_affine
+            .into_iter()
+            .map(|(_, machine_id, refused)| (machine_id, refused))
+            .collect();
         return Err(crate::verdict::affine::AffineStreamFailure::Unsupported(
             unsupported_affine,
         ));
     }
-    if let Some(refused) = earliest_discharge_failure {
+    let mut affine_unestablished: Vec<crate::verdict::UnestablishedUse> = Vec::new();
+    if !direct_wave.unavailable.is_empty() {
+        direct_wave
+            .unavailable
+            .sort_unstable_by_key(|(slot, _)| *slot);
+        for (_, mut rows) in direct_wave.unavailable {
+            affine_unestablished.append(&mut rows);
+        }
+    }
+    if let Some((_, refused)) = direct_wave.discharge_failure {
         return Ok(StreamedDischargeOutcome {
             affine_unestablished,
             discharge: Err(refused),
@@ -3179,9 +3871,31 @@ pub(crate) fn finish_discharge_with_reuse(
             reusable_analyses: None,
         });
     }
-    if let Some(collected) = &mut collected_facts {
+    if let Some(collected) = &mut collected_facts
+        && !direct_wave.facts.is_empty()
+    {
+        direct_wave.facts.sort_unstable_by_key(|(slot, _)| *slot);
+        for (_, mut extracted) in direct_wave.facts {
+            collected.facts.append(&mut extracted.facts);
+            collected.unresolved.append(&mut extracted.unresolved);
+        }
         collected.sort_by_machine();
     }
+    if direct_wave.total_seals > 0 {
+        seals.reserve(direct_wave.total_seals);
+        for slot_seals in direct_wave.seals_by_slot {
+            if !slot_seals.is_empty() {
+                seals.extend(slot_seals.into_vec());
+            }
+        }
+    }
+    let mut machines: IdTable<MachineId, MachineDischarge> = IdTable::default();
+    for machine in direct_wave.machines.into_iter().flatten() {
+        machines.push(machine);
+    }
+    let verified_obligation_counts = direct_wave.verified_counts.into_boxed_slice();
+    let total_in_process_certificates = direct_wave.total_in_process_certificates;
+    let total_in_process_reused = direct_wave.total_in_process_reused;
     let pass = if reuse_ref.is_some() { 2 } else { 1 };
     if discharge_start.is_some()
         && let Some(batch) = &batch
@@ -3209,6 +3923,17 @@ pub(crate) fn finish_discharge_with_reuse(
         **out = captured;
     }
     let prelude_affine = if capture_prelude && affine_unestablished.is_empty() {
+        direct_wave
+            .prelude_affine
+            .sort_unstable_by_key(|(slot, _, _, _)| *slot);
+        let mut prelude_borrow_ends = Vec::new();
+        let mut prelude_claims = Vec::with_capacity(direct_wave.prelude_affine.len());
+        for (_, machine_id, ends, claims) in direct_wave.prelude_affine {
+            if !ends.is_empty() {
+                prelude_borrow_ends.push((machine_id, ends));
+            }
+            prelude_claims.push((machine_id, claims));
+        }
         Some(VerifiedAffine {
             borrow_ends: std::sync::Arc::from(prelude_borrow_ends),
             claims: prelude_claims,
@@ -3222,6 +3947,7 @@ pub(crate) fn finish_discharge_with_reuse(
             #[cfg(test)]
             in_process_certificates: total_in_process_certificates,
             machines,
+            verified_obligation_counts,
             seals,
             semantic_facts: collected_facts,
         }),
@@ -3376,4 +4102,108 @@ pub(crate) fn terminal_machine(
                 "machine is not at its position in the module",
             )
         })
+}
+
+#[cfg(test)]
+mod sf1e_context_pool_tests {
+    use super::*;
+    use semantic_vocabulary::{BooleanWidth, ScalarType, StructuralPlaceKind};
+    use terminal_check_tables::values::{RigidType, ValueOrigin, ValueRow};
+
+    fn test_machine_with_values(
+        scalars: &[ScalarType],
+        rigid_slot: Option<usize>,
+        places: &[(u64, StructuralPlaceKind)],
+    ) -> (TerminalMachine, MachineTables) {
+        let mut lowered = crate::test_pipeline::lower_entry_with_core("machine entry() {}")
+            .module
+            .machines
+            .into_iter()
+            .next()
+            .expect("entry machine");
+        lowered.structural_places = places
+            .iter()
+            .map(
+                |&(place_raw, kind)| terminal_psi::StructuralPlaceDeclaration {
+                    id: PlaceId::new(place_raw).unwrap(),
+                    kind,
+                },
+            )
+            .collect();
+        let mut tables = MachineTables::default();
+        for (index, &scalar_type) in scalars.iter().enumerate() {
+            tables.values.push(ValueRow {
+                scalar_type,
+                origin: ValueOrigin::MachineParameter {
+                    position: index as u32,
+                },
+                rigid: (rigid_slot == Some(index)).then_some(RigidType(0)),
+            });
+        }
+        (lowered, tables)
+    }
+
+    #[test]
+    fn context_pool_deduplicates_identical_contexts_and_rejects_mismatches() {
+        let byte_bool = ScalarType::BooleanBits(BooleanWidth::BYTE);
+        let wide_bool = ScalarType::BooleanBits(BooleanWidth::new(16).unwrap());
+        let param_zero = StructuralPlaceKind::Parameter { position: 0 };
+        let result_kind = StructuralPlaceKind::Result;
+        let (machine_a, tables_a) = test_machine_with_values(
+            &[byte_bool, byte_bool],
+            None,
+            &[(1, param_zero), (2, result_kind)],
+        );
+        let (machine_b, tables_b) = test_machine_with_values(
+            &[byte_bool, byte_bool],
+            None,
+            &[(2, result_kind), (1, param_zero)],
+        );
+        let (machine_diff_scalar, tables_diff_scalar) = test_machine_with_values(
+            &[byte_bool, wide_bool],
+            None,
+            &[(1, param_zero), (2, result_kind)],
+        );
+        let (machine_diff_place, tables_diff_place) = test_machine_with_values(
+            &[byte_bool, byte_bool],
+            None,
+            &[(1, param_zero), (3, result_kind)],
+        );
+        let (machine_sparse, tables_sparse) = test_machine_with_values(
+            &[byte_bool, byte_bool, byte_bool],
+            Some(1),
+            &[(1, param_zero)],
+        );
+
+        let mut pool = PassOneContextPool::default();
+        let handle_a = pool
+            .intern(&CapturedPassOneContext::from_machine(&machine_a, &tables_a))
+            .expect("dense context interns");
+        let handle_b = pool
+            .intern(&CapturedPassOneContext::from_machine(&machine_b, &tables_b))
+            .expect("normalized identical context deduplicates");
+        assert_eq!(handle_a, handle_b);
+        assert_eq!(pool.unique_entries(), 1);
+
+        let handle_sparse = pool
+            .intern(&CapturedPassOneContext::from_machine(
+                &machine_sparse,
+                &tables_sparse,
+            ))
+            .expect("sparse rigid context interns");
+        assert_ne!(handle_a, handle_sparse);
+        assert_eq!(pool.unique_entries(), 2);
+
+        let frozen = pool.into_frozen();
+        let view_a = frozen.view(handle_a).expect("dense view");
+        assert!(view_a.matches_live(&machine_a, &tables_a));
+        assert!(view_a.matches_live(&machine_b, &tables_b));
+        assert!(!view_a.matches_live(&machine_diff_scalar, &tables_diff_scalar));
+        assert!(!view_a.matches_live(&machine_diff_place, &tables_diff_place));
+        assert!(!view_a.matches_live(&machine_sparse, &tables_sparse));
+
+        let view_sparse = frozen.view(handle_sparse).expect("sparse view");
+        assert!(view_sparse.matches_live(&machine_sparse, &tables_sparse));
+        assert!(!view_sparse.matches_live(&machine_a, &tables_a));
+    }
 }

@@ -242,8 +242,111 @@ pub(crate) fn rejudge_optimized_closure(
     let applications = &mut optimized.module.scalars.scalar_applications;
     applications.conditions = std::mem::take(&mut reuse.scalar_conditions);
     applications.proof_scope = std::mem::take(&mut reuse.proof_scope);
+    let has_undeclared_unconditional_route = |machine: &terminal_psi::TerminalMachine| -> bool {
+        !machine.blocks.is_empty()
+            && machine.contract.declared_crash_routes.is_none()
+            && !machine.contract.declared_must_crash
+            && machine.contract.crash_routes.iter().any(|bucket| {
+                bucket
+                    .alternatives
+                    .contains(&terminal_psi::CrashRouteGuard::Truth)
+            })
+    };
+    let decompress_selected_cold_tables =
+        |tables: &mut arena::IdTable<
+            semantic_vocabulary::MachineId,
+            terminal_check_tables::MachineTables,
+        >,
+         slots: &mut [crate::discharge::PassOneSnapshotSlot],
+         selected: &[bool]|
+         -> Result<
+            (),
+            (
+                semantic_vocabulary::MachineId,
+                terminal_check_tables::ColdCodecError,
+            ),
+        > {
+            if tables.len() != slots.len() || slots.len() != selected.len() {
+                return Err((
+                    semantic_vocabulary::MachineId::new(1).expect("1 is nonzero"),
+                    terminal_check_tables::ColdCodecError::LengthMismatch,
+                ));
+            }
+            let work_count = slots
+                .iter()
+                .zip(selected.iter())
+                .filter(|(slot, needed)| **needed && slot.cold_tables.is_some())
+                .count();
+            if work_count == 0 {
+                return Ok(());
+            }
+            let parallel = worker_budget::current_workers() > 1 && work_count >= 64;
+            if parallel {
+                use worker_budget::prelude::*;
+                let first_raw = tables.first_raw();
+                let first_err = tables
+                    .values_mut()
+                    .par_iter_mut()
+                    .zip_eq(slots.par_iter_mut())
+                    .zip_eq(selected.par_iter())
+                    .enumerate()
+                    .find_map_first(|(slot_index, ((machine_tables, snapshot_slot), &needed))| {
+                        if !needed {
+                            return None;
+                        }
+                        let blob = snapshot_slot.cold_tables.take()?;
+                        machine_tables
+                            .restore_cold_tables(&blob)
+                            .err()
+                            .map(|error| {
+                                let machine_id = semantic_vocabulary::MachineId::new(
+                                    first_raw + slot_index as u64,
+                                )
+                                .expect("dense machine id");
+                                (machine_id, error)
+                            })
+                    });
+                if let Some(error) = first_err {
+                    return Err(error);
+                }
+                return Ok(());
+            }
+            for ((machine_id, machine_tables), (snapshot_slot, &needed)) in
+                tables.iter_mut().zip(slots.iter_mut().zip(selected.iter()))
+            {
+                if !needed {
+                    continue;
+                }
+                if let Some(blob) = snapshot_slot.cold_tables.take()
+                    && let Err(error) = machine_tables.restore_cold_tables(&blob)
+                {
+                    return Err((machine_id, error));
+                }
+            }
+            Ok(())
+        };
     let machine_reuse = if policy.automatic_discharge == crate::AutomaticDischargeMode::FloorOnly {
         // Conformance checks must decide every obligation at the floor.
+        if let Some(mut snapshots) = reuse.snapshots.take() {
+            let restore_all = vec![true; snapshots.slots.len()];
+            if let Err((machine_id, _)) = decompress_selected_cold_tables(
+                &mut optimized.tables.machines,
+                &mut snapshots.slots,
+                &restore_all,
+            ) {
+                return (
+                    CompilationJudgment::non_witness(vec![Err(CompilationRefusal::Elaboration(
+                        crate::refusal(
+                            RefusalReason::ForeignIdentity,
+                            machine_id,
+                            terminal_check_tables::Construct::Machine,
+                            "pass 1 compressed cold machine tables failed decoding",
+                        ),
+                    ))]),
+                    None,
+                );
+            }
+        }
         None
     } else {
         let Some(mut snapshots) = reuse.snapshots.take().filter(|captured| {
@@ -314,8 +417,13 @@ pub(crate) fn rejudge_optimized_closure(
             &structural_changes,
         );
         let prove = pass_two_proof_recheck_targets(&optimized.tables, &changes, &affected);
-        for ((slot, needs_proof), needs_plan) in
-            snapshots.slots.iter_mut().zip(prove).zip(&affected)
+        let mut needs_cold_decompress = vec![false; snapshots.slots.len()];
+        for (slot_index, ((slot, needs_proof), needs_plan)) in snapshots
+            .slots
+            .iter_mut()
+            .zip(prove)
+            .zip(&affected)
+            .enumerate()
         {
             if *needs_plan {
                 slot.borrowed_header_ends = None;
@@ -323,6 +431,33 @@ pub(crate) fn rejudge_optimized_closure(
             if needs_proof {
                 slot.machine = None;
             }
+            let lowered_machine = &optimized.module.machines[slot_index];
+            if changes[slot_index] != Recheck::None
+                || *needs_plan
+                || needs_proof
+                || slot.machine.is_none()
+                || lowered_machine.hardware_entry().is_some()
+                || has_undeclared_unconditional_route(lowered_machine)
+            {
+                needs_cold_decompress[slot_index] = true;
+            }
+        }
+        if let Err((machine_id, _)) = decompress_selected_cold_tables(
+            &mut optimized.tables.machines,
+            &mut snapshots.slots,
+            &needs_cold_decompress,
+        ) {
+            return (
+                CompilationJudgment::non_witness(vec![Err(CompilationRefusal::Elaboration(
+                    crate::refusal(
+                        RefusalReason::ForeignIdentity,
+                        machine_id,
+                        terminal_check_tables::Construct::Machine,
+                        "pass 1 compressed cold machine tables failed decoding",
+                    ),
+                ))]),
+                None,
+            );
         }
         if crate::reports::slow_check::timed() {
             let proofs = snapshots
@@ -625,12 +760,22 @@ pub(crate) fn judge_compilation_judgment(
                 &examined_witnesses,
             );
             let carried = carried(&closure, &forms, &witnesses, &prepared.specializations);
+            let pass_one_advisories =
+                if retain_reuse && options.advisories == crate::AdvisoryRequest::Deferred {
+                    // Optimized publication always materializes Pass 1 advisories
+                    // immediately after acceptance; eager worker materialization
+                    // runs against warm KnowledgeIndex scratch and lets Pass 1
+                    // compress 100% of cold MachineTables columns per wave.
+                    crate::AdvisoryRequest::Eager
+                } else {
+                    options.advisories
+                };
             let retention = if options.retain_all {
                 crate::discharge::DischargeRetention::RetainAll
             } else {
                 crate::discharge::DischargeRetention::ReleaseProofEvidence {
                     seal_operations: closure.generic_binders.is_empty(),
-                    advisories: options.advisories,
+                    advisories: pass_one_advisories,
                     fact_accounting: options.fact_accounting,
                 }
             };
@@ -662,7 +807,13 @@ pub(crate) fn judge_compilation_judgment(
                 Ok(mut examined) => {
                     let pending_prelude = examined.pending_prelude.take();
                     if retain_reuse {
-                        root_reusable_analyses = examined.reusable_analyses.take();
+                        let mut analyses = examined.reusable_analyses.take();
+                        if let Some(reusable) = analyses.as_mut()
+                            && examined.elaboration.module.machines.len() > 16_384
+                        {
+                            reusable.evict_descriptor_rows();
+                        }
+                        root_reusable_analyses = analyses;
                         provider_intents = examined
                             .elaboration
                             .provider_candidate_intents
@@ -1118,13 +1269,7 @@ mod tests {
             crate::ProofWorkPolicy::default(),
             crate::PassOneDischargeReuse::Reuse(&positive_reuse),
         );
-        assert!(
-            pass_two_valid
-                .discharged
-                .machines
-                .values()
-                .all(|machine| machine.verdicts.values().all(Result::is_ok))
-        );
+        assert!(pass_two_valid.discharged.all_machines_verdicts_ok());
         assert!(
             pass_two_valid.discharged.in_process_certificates >= 1,
             "expected exact OperationSafety seal reuse, got {} hits",
@@ -1312,13 +1457,7 @@ mod tests {
             floor_policy,
             crate::PassOneDischargeReuse::Reuse(&populated_reuse),
         );
-        assert!(
-            floor_checked
-                .discharged
-                .machines
-                .values()
-                .all(|machine| machine.verdicts.values().all(Result::is_ok))
-        );
+        assert!(floor_checked.discharged.all_machines_verdicts_ok());
         assert_eq!(floor_checked.discharged.in_process_certificates, 0);
         assert!(
             populated_reuse.slots.iter().any(|slot| {
@@ -1616,6 +1755,96 @@ mod tests {
                 .values()
                 .any(|machine| machine.verdicts.values().any(Result::is_err)),
             "mismatched Pass 1 snapshot must fail closed into active discharge and reject invalid contract"
+        );
+    }
+
+    #[test]
+    fn pass_one_compresses_structural_cold_tables_and_pass_two_restores_selectively() {
+        let source = "\
+            data Pair [copy] { first: u64; second: u64; }\n\
+            machine untouched(pair: Pair) -> u64 { pair.first }\n\
+            machine edited(pair: Pair) -> u64 { pair.first +% pair.second }\n\
+            machine entry(input: u64) -> u64 {\n\
+                let pair: Pair = Pair { first: input, second: 1u64 };\n\
+                untouched(pair) +% edited(pair)\n\
+            }";
+        let compilation = terminal_check_tables::compilation::TerminalCompilation::Prepared(
+            terminal_check_tables::compilation::PreparedCompilation {
+                root_purpose: terminal_check_tables::RootPurpose::Execution,
+                synchronization_providers: Vec::new(),
+                arrivals: Vec::new(),
+                mathematics: terminal_check_tables::mathematics::MathematicalSignature::default(),
+                forms: Vec::new(),
+                witnesses: Vec::new(),
+                selection_witnesses: Vec::new(),
+                specializations: arena::IdTable::default(),
+                closure: Ok(crate::test_pipeline::lower_entry_with_core(source)),
+                further: Vec::new(),
+            },
+        );
+        let policy = crate::ProofWorkPolicy::default();
+        let accounting = crate::FactAccountingMode::Disabled;
+        let outcome = judge_compilation_judgment(
+            compilation,
+            CompilationJudgmentRequest {
+                policy,
+                options: CompilationJudgmentOptions::production(
+                    crate::AdvisoryRequest::Deferred,
+                    accounting,
+                ),
+                retain_reuse: true,
+                proof_session: None,
+                verified_prelude: None,
+                retained_analyses: None,
+            },
+        );
+        let mut accepted = match outcome.judgment.verdicts.into_iter().next().unwrap() {
+            Ok(RouteVerdict::Accepted(accepted)) => {
+                std::sync::Arc::try_unwrap(accepted).expect("sole owner of test closure")
+            }
+            other => panic!("expected accepted closure, got {other:?}"),
+        };
+        let reuse = outcome.reuse.expect("Pass 1 reuse captured");
+        let snapshots = reuse.snapshots.as_ref().expect("Pass 1 snapshots captured");
+        let compressed_slots: Vec<usize> = snapshots
+            .slots
+            .iter()
+            .enumerate()
+            .filter_map(|(slot, entry)| entry.cold_tables.is_some().then_some(slot))
+            .collect();
+        assert!(
+            compressed_slots.len() >= 2,
+            "expected structural machines to extract cold MachineTables blobs, got {}",
+            compressed_slots.len()
+        );
+        for &slot in &compressed_slots {
+            let tables = &accepted.elaboration.tables.machines.as_slice()[slot];
+            assert!(
+                tables.places.is_empty() && tables.roots.is_empty(),
+                "compressed Pass 1 machine slot {slot} must clear places and roots"
+            );
+        }
+        reuse.restore_lowered_inputs(&mut accepted.elaboration.tables.machines);
+
+        // Recheck only the first compressed slot while leaving all others untouched.
+        let mut rechecks = vec![Recheck::None; snapshots.slots.len()];
+        rechecks[compressed_slots[0]] = Recheck::Body;
+        let (rejudged, _) = rejudge_optimized_closure(
+            accepted,
+            &mut [],
+            reuse,
+            OptimizationChanges::from_rechecks(rechecks),
+            policy,
+            accounting,
+            None,
+        );
+        assert!(
+            matches!(
+                rejudged.verdicts.first(),
+                Some(Ok(RouteVerdict::Accepted(_)))
+            ),
+            "Pass 2 selective cold-table restore must accept: {:?}",
+            rejudged.verdicts.first()
         );
     }
 }
