@@ -848,7 +848,7 @@ machine find_invocation_result_place_for_op(
     }
 }
 
-machine resolve_return_place_id(
+public machine resolve_return_place_id(
     program: @|lp_ir|::LoweredProgram,
     wave_span: |sym_tables|::MachineWaveSpan,
     ret_val_id: u32
@@ -858,6 +858,7 @@ machine resolve_return_place_id(
     let values: @[|lp_val|::ValueRow] = |dynamic_buffer|::as_slice::<|lp_val|::ValueRow>(@program.wave_tables.values);
     let places: @[|lp_bind|::PlaceNode] = |dynamic_buffer|::as_slice::<|lp_bind|::PlaceNode>(@program.wave_tables.places.nodes);
     let insts: @[|lp_ir|::LoweredInst] = |dynamic_buffer|::as_slice::<|lp_ir|::LoweredInst>(@program.insts);
+    let blocks: @[|lp_ir|::LoweredBlock] = |dynamic_buffer|::as_slice::<|lp_ir|::LoweredBlock>(@program.blocks);
     let outcome: u64 = match ret_val_id == 0u32 || ((ret_val_id - 1u32) as u64) >= values.length {
         true -> 0u64,
         false -> {
@@ -895,11 +896,49 @@ machine resolve_return_place_id(
                         _ -> find_root_place_id_in_table(places, program.locals.length +| op_id, p_s, p_end)
                     }
                 },
+                vrow.origin.kind == |lp_val|::ORIGIN_BLOCK_PARAMETER && vrow.origin.primary_id > 0u64 && (vrow.origin.primary_id - 1u64) < blocks.length -> {
+                    let blk: |lp_ir|::LoweredBlock = blocks[vrow.origin.primary_id - 1u64];
+                    let b_start: u64 = blk.inst_start as u64;
+                    let b_count: u64 = blk.inst_count as u64;
+                    let bp_op_id: u64 = match b_start <= insts.length && b_count <= insts.length - b_start {
+                        true -> find_block_param_op_id(insts, b_start, b_count, vrow.origin.secondary_id, 0u64),
+                        false -> 0u64
+                    };
+                    match bp_op_id != 0u64 {
+                        true -> find_root_place_id_in_table(places, program.locals.length +| bp_op_id, p_s, p_end),
+                        false -> 0u64
+                    }
+                },
                 _ -> 0u64
             }
         }
     };
     outcome
+
+    machine find_block_param_op_id(
+        insts: @[|lp_ir|::LoweredInst],
+        b_start: u64,
+        b_count: u64,
+        param_index: u64,
+        offset: u64
+    ) -> u64
+        requires b_start <= insts.length && b_count <= insts.length - b_start && offset <= b_count
+        reaches none
+        terminates by b_count - offset
+    {
+        let found: u64 = match offset == b_count {
+            true -> 0u64,
+            false -> {
+                let slot: u64 = b_start + offset;
+                let inst: |lp_ir|::LoweredInst = insts[slot];
+                match inst.op == |lp_ir|::OP_BLOCK_PARAM && (inst.arg_a as u64) == param_index {
+                    true -> slot +| 1u64,
+                    false -> find_block_param_op_id(insts, b_start, b_count, param_index, offset + 1u64)
+                }
+            }
+        };
+        found
+    }
 }
 
 machine bind_return_edge_result(
