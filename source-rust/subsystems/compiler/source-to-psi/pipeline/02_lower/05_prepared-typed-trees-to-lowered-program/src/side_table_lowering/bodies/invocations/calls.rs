@@ -229,6 +229,9 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         if let Some(theorem_expr) = self.try_lower_theorem_param_call(call, source)? {
             return Ok(theorem_expr);
         }
+        if let Some(induct_expr) = self.try_lower_quotient_induct_call(call)? {
+            return Ok(induct_expr);
+        }
         if let Some(quotient_expr) = self.try_lower_quotient_lift_call(call, result_type, source)? {
             return Ok(quotient_expr);
         }

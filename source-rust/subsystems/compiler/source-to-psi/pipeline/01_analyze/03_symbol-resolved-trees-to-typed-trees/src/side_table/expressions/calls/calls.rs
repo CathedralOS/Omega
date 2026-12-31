@@ -589,6 +589,7 @@ impl<'input> SideTableTyper<'input> {
             "Quotient::set_proof" => Some("set_proof"),
             "Quotient::eliminate" => Some("eliminate"),
             "Quotient::beta" => Some("beta"),
+            "Quotient::induct" => Some("induct"),
             _ if call.callee.is_valid() => {
                 if let ExpressionNode::Name { members, .. } =
                     self.ast.expressions.expression(call.callee)
@@ -605,6 +606,7 @@ impl<'input> SideTableTyper<'input> {
                                     | "set_proof"
                                     | "eliminate"
                                     | "beta"
+                                    | "induct"
                             )
                             .then_some(member_str)
                         }
@@ -622,6 +624,7 @@ impl<'input> SideTableTyper<'input> {
                                             | "set_proof"
                                             | "eliminate"
                                             | "beta"
+                                            | "induct"
                                     )
                                 })
                         }
@@ -635,7 +638,14 @@ impl<'input> SideTableTyper<'input> {
                 && call.receiver.is_valid()
                 && matches!(
                     target_spelling,
-                    "lift" | "define" | "sound" | "effective" | "set_proof" | "eliminate" | "beta"
+                    "lift"
+                        | "define"
+                        | "sound"
+                        | "effective"
+                        | "set_proof"
+                        | "eliminate"
+                        | "beta"
+                        | "induct"
                 )
                 && matches!(
                     self.ast.expressions.expression(call.receiver),
@@ -672,6 +682,61 @@ impl<'input> SideTableTyper<'input> {
                 self.type_expression(argument, None);
             }
             return Some(expected.unwrap_or(TypeId::UNIT));
+        }
+        if matches!(quotient_member, Some("induct")) {
+            if self.in_mathematical_definition {
+                self.record_diagnostic(
+                    TypeRefusalKind::UnsupportedMathematics,
+                    span,
+                    None,
+                    None,
+                    "`Quotient::induct` is a resultless proof-machine citation; use `Quotient::eliminate` in mathematical definitions"
+                        .to_owned(),
+                );
+                return None;
+            }
+            let static_arguments: &[syntax_trees::expression::StaticMachineArgument] =
+                if !call.machine_arguments.is_empty() {
+                    &call.machine_arguments
+                } else if call.callee.is_valid()
+                    && let ExpressionNode::Name {
+                        application: Some(application),
+                        ..
+                    } = self.ast.expressions.expression(call.callee)
+                {
+                    &application.arguments
+                } else {
+                    &[]
+                };
+            if static_arguments.len() != 1 {
+                self.record_diagnostic(
+                    TypeRefusalKind::UnsupportedMathematics,
+                    span,
+                    None,
+                    None,
+                    "`Quotient::induct` requires exactly one theorem argument".to_owned(),
+                );
+                return None;
+            }
+            if self
+                .resolved
+                .static_argument_symbol(self.dense_index, &static_arguments[0])
+                .is_none()
+            {
+                self.record_diagnostic(
+                    TypeRefusalKind::UnsupportedMathematics,
+                    span,
+                    None,
+                    None,
+                    "`Quotient::induct` theorem argument must resolve to a declared theorem"
+                        .to_owned(),
+                );
+                return None;
+            }
+            for &argument in argument_handles {
+                self.type_expression(argument, None);
+            }
+            return Some(TypeId::UNIT);
         }
         let quotient_call = matches!(quotient_member, Some("lift" | "define"));
         if quotient_call {

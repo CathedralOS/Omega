@@ -1242,6 +1242,22 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             .join(".")
     }
 
+    pub(super) fn try_lower_quotient_induct_call(
+        &mut self,
+        call: &syntax_trees::expression::TableCallExpression,
+    ) -> Checked<Option<Expression>> {
+        if !super::super::structural_laws::quotient_induct::is_quotient_induct_call(
+            &self.context,
+            call,
+        ) {
+            return Ok(None);
+        }
+        Err(Unserved::Call(
+            "Quotient::induct requires a pure, resultless proof machine with an ensures contract",
+        )
+        .at_machine(self.machine_id))
+    }
+
     pub(super) fn try_lower_quotient_lift_call(
         &mut self,
         call: &syntax_trees::expression::TableCallExpression,

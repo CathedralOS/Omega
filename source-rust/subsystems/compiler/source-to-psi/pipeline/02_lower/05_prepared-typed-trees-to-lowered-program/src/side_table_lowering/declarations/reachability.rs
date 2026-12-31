@@ -1188,6 +1188,14 @@ fn collect_refs_in_expr(
     ) {
         return;
     }
+    if let Some(call) = context
+        .syntax
+        .expressions
+        .call_if_present(expression_handle)
+        && super::super::structural_laws::quotient_induct::is_quotient_induct_call(context, call)
+    {
+        return;
+    }
     let mut call_target_for_callee_suppress = None;
     if let Some(slot) = context.dense_index.expression_slot(expression_handle)
         && let Some(default) = context.typed.trait_default_call(slot)

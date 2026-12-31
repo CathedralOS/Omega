@@ -1001,6 +1001,7 @@ impl SideTableSymbolIndex {
             "set_proof",
             "eliminate",
             "beta",
+            "induct",
         ] {
             let member_name = index.names.intern(member);
             index.insert_symbol(

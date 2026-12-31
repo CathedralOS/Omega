@@ -179,6 +179,13 @@ impl Definitions {
         self.3
     }
 
+    pub(crate) fn retains_in_whnf(&self, declaration: u32) -> bool {
+        !matches!(
+            self.get(declaration),
+            Definition::Abbreviation | Definition::KernelEncoding
+        )
+    }
+
     pub(super) fn data_shape(&self, data: u32) -> Option<&PlainData> {
         self.1
             .binary_search_by_key(&data, |&(entry, _)| entry)

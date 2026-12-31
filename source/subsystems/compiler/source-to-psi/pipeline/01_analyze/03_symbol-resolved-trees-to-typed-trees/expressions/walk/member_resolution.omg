@@ -549,6 +549,7 @@ machine builtin_function_call_return_type_expected(
             };
             let is_quotient_intrinsic: bool8 = parent_is_quotient && (|resolved_syntax_side_table|::name_equals(@resolved.names, name_id, "lift")
                 || |resolved_syntax_side_table|::name_equals(@resolved.names, name_id, "define"));
+            let is_quotient_induct_intrinsic: bool8 = parent_is_quotient && |resolved_syntax_side_table|::name_equals(@resolved.names, name_id, "induct");
             let is_quotient_evidence_intrinsic: bool8 = parent_is_quotient && (|resolved_syntax_side_table|::name_equals(@resolved.names, name_id, "sound")
                 || |resolved_syntax_side_table|::name_equals(@resolved.names, name_id, "effective") || |resolved_syntax_side_table|::name_equals(
                 @resolved.names,
@@ -560,6 +561,7 @@ machine builtin_function_call_return_type_expected(
                 "beta"
             ));
             match {
+                is_quotient_induct_intrinsic -> |typed_syntax_side_table|::TYPE_UNIT,
                 is_quotient_evidence_intrinsic ->
                     match expected_type != |typed_syntax_side_table|::TYPE_NONE {
                         true -> expected_type,

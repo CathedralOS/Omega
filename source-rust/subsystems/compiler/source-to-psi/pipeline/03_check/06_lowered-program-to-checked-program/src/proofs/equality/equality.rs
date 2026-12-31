@@ -289,10 +289,15 @@ pub(crate) fn abstracted(
 
 /// Whether `needle` is a proper subterm of `term`.
 fn occurs(arena: &TermArena, needle: TermHandle, term: TermHandle) -> bool {
-    arena
-        .get(term)
-        .children()
-        .any(|child| arena.structurally_equal(child, needle) || occurs(arena, needle, child))
+    occurs_at(arena, needle, term, 0)
+}
+
+fn occurs_at(arena: &TermArena, needle: TermHandle, term: TermHandle, depth: u32) -> bool {
+    arena.get(term).bound_children().any(|(child, bound)| {
+        let child_depth = depth + bound;
+        arena.structurally_equal_shifted(needle, child, child_depth)
+            || occurs_at(arena, needle, child, child_depth)
+    })
 }
 
 /// How many term nodes the term has.

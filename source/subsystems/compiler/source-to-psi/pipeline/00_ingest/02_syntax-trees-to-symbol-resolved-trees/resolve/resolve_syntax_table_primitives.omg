@@ -1249,6 +1249,17 @@ public machine init_side_table(
                     0,
                     0
                 );
+                let induct_name: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "induct");
+                _ = insert_symbol_raw(
+                    resolved,
+                    |resolved_syntax_side_table|::KIND_BUILTIN_FUNCTION,
+                    owner,
+                    induct_name,
+                    true,
+                    |resolved_syntax_side_table|::NO_ROOT_DECLARATION,
+                    0,
+                    0
+                );
             },
             false -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0, 0, owner, 0)
         };
