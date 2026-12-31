@@ -657,3 +657,206 @@ public machine test_float_and_minmax_fail_closed(
     };
     |wasm_test_support|::require_true(!|scalar_float_and_minmax|::classify_float_stack_op(bufs.ops[0]).matched);
 }
+
+public machine test_wave4_first_class_v128_ssa_packed_simd_emit_and_twins(
+    bufs: @mutable FloatMinMaxBufs
+)
+    satisfies WasmFloatAndMinMaxTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let program: |abstract_operation_program|::AbstractOperationProgram = reset_program(
+        bufs,
+        0u32,
+        |abstract_operation_program|::SCALAR_TYPE_UNIT,
+        |abstract_operation_program|::SCALAR_TYPE_UNIT,
+        |abstract_operation_program|::SCALAR_TYPE_U64,
+        10u32,
+        9u32
+    );
+    bufs.ab_functions[0].signature.result_kind = 1u8;
+    // op 0: v1 = FRAME_ADDRESS(32B)
+    bufs.ab_operations[0] = |abstract_operation_program|::AbstractOperationEntry {
+        psi_machine: 1u64,
+        psi_operation: 10u64,
+        result_value_id: 1u64,
+        local_storage_bytes: 32u32,
+        operation_kind: |abstract_operation_program|::ADMIT_OP_FRAME_ADDRESS,
+        result_scalar_type: |abstract_operation_program|::SCALAR_TYPE_U64,
+        register_class: |abstract_operation_program|::REG_CLASS_GPR64,
+        ..
+    };
+    // op 1: v2 = LOAD_FIELD(v1, off=0, 16B, VEC128) -> v128.load
+    bufs.ab_operations[1] = |abstract_operation_program|::AbstractOperationEntry {
+        psi_machine: 1u64,
+        psi_operation: 11u64,
+        result_value_id: 2u64,
+        left_value_id: 1u64,
+        storage_byte_offset: 0u32,
+        storage_access_bytes: 16u8,
+        storage_window_root_kind: 3u8,
+        operation_kind: |abstract_operation_program|::ADMIT_OP_LOAD_FIELD,
+        result_scalar_type: |abstract_operation_program|::SCALAR_TYPE_UNIT,
+        register_class: |abstract_operation_program|::REG_CLASS_VEC128,
+        ..
+    };
+    // op 2: v3 = LOAD_FIELD(v1, off=16, 16B, VEC128) -> v128.load
+    bufs.ab_operations[2] = |abstract_operation_program|::AbstractOperationEntry {
+        psi_machine: 1u64,
+        psi_operation: 12u64,
+        result_value_id: 3u64,
+        left_value_id: 1u64,
+        storage_byte_offset: 16u32,
+        storage_access_bytes: 16u8,
+        storage_window_root_kind: 3u8,
+        operation_kind: |abstract_operation_program|::ADMIT_OP_LOAD_FIELD,
+        result_scalar_type: |abstract_operation_program|::SCALAR_TYPE_UNIT,
+        register_class: |abstract_operation_program|::REG_CLASS_VEC128,
+        ..
+    };
+    // op 3: v4 = AddI32x4(v2, v3) (wire selector 8)
+    bufs.ab_operations[3] = |abstract_operation_program|::AbstractOperationEntry {
+        psi_machine: 1u64,
+        psi_operation: 13u64,
+        result_value_id: 4u64,
+        left_value_id: 2u64,
+        right_value_id: 3u64,
+        auxiliary_kind: 8u8,
+        operation_kind: |abstract_operation_program|::ADMIT_OP_PACKED_INTEGER_BINARY,
+        result_scalar_type: |abstract_operation_program|::SCALAR_TYPE_UNIT,
+        register_class: |abstract_operation_program|::REG_CLASS_VEC128,
+        ..
+    };
+    // op 4: v5 = ShiftLeftI32x4(v4, imm=2) (wire selector 20)
+    bufs.ab_operations[4] = |abstract_operation_program|::AbstractOperationEntry {
+        psi_machine: 1u64,
+        psi_operation: 14u64,
+        result_value_id: 5u64,
+        left_value_id: 4u64,
+        immediate_magnitude: 2u64,
+        auxiliary_kind: 20u8,
+        operation_kind: |abstract_operation_program|::ADMIT_OP_PACKED_INTEGER_UNARY,
+        result_scalar_type: |abstract_operation_program|::SCALAR_TYPE_UNIT,
+        register_class: |abstract_operation_program|::REG_CLASS_VEC128,
+        ..
+    };
+    // op 5: v6 = AddF32x4(v4, v5) (wire selector 0)
+    bufs.ab_operations[5] = |abstract_operation_program|::AbstractOperationEntry {
+        psi_machine: 1u64,
+        psi_operation: 15u64,
+        result_value_id: 6u64,
+        left_value_id: 4u64,
+        right_value_id: 5u64,
+        auxiliary_kind: 0u8,
+        operation_kind: |abstract_operation_program|::ADMIT_OP_PACKED_FLOAT_BINARY,
+        result_scalar_type: |abstract_operation_program|::SCALAR_TYPE_UNIT,
+        register_class: |abstract_operation_program|::REG_CLASS_VEC128,
+        ..
+    };
+    // op 6: v7 = FmaF32x4(v4, v5, v6) (wire selector 0)
+    bufs.ab_operations[6] = |abstract_operation_program|::AbstractOperationEntry {
+        psi_machine: 1u64,
+        psi_operation: 16u64,
+        result_value_id: 7u64,
+        left_value_id: 4u64,
+        right_value_id: 5u64,
+        third_value_id: 6u64,
+        auxiliary_kind: 0u8,
+        operation_kind: |abstract_operation_program|::ADMIT_OP_PACKED_FLOAT_TERNARY,
+        result_scalar_type: |abstract_operation_program|::SCALAR_TYPE_UNIT,
+        register_class: |abstract_operation_program|::REG_CLASS_VEC128,
+        ..
+    };
+    // op 7: v8 = COPY_VALUE(v7, VEC128)
+    bufs.ab_operations[7] = |abstract_operation_program|::AbstractOperationEntry {
+        psi_machine: 1u64,
+        psi_operation: 17u64,
+        result_value_id: 8u64,
+        left_value_id: 7u64,
+        operation_kind: |abstract_operation_program|::ADMIT_OP_COPY_VALUE,
+        result_scalar_type: |abstract_operation_program|::SCALAR_TYPE_UNIT,
+        register_class: |abstract_operation_program|::REG_CLASS_VEC128,
+        ..
+    };
+    // op 8: STORE_FIELD(v1, off=0, 16B, v8) -> v128.store
+    bufs.ab_operations[8] = |abstract_operation_program|::AbstractOperationEntry {
+        psi_machine: 1u64,
+        psi_operation: 18u64,
+        left_value_id: 1u64,
+        right_value_id: 8u64,
+        storage_byte_offset: 0u32,
+        storage_access_bytes: 16u8,
+        storage_window_root_kind: 3u8,
+        operation_kind: |abstract_operation_program|::ADMIT_OP_STORE_FIELD,
+        result_scalar_type: |abstract_operation_program|::SCALAR_TYPE_UNIT,
+        register_class: |abstract_operation_program|::REG_CLASS_GPR64,
+        ..
+    };
+    // op 9: v9 = CONST_INT(0)
+    bufs.ab_operations[9] = |abstract_operation_program|::AbstractOperationEntry {
+        psi_machine: 1u64,
+        psi_operation: 19u64,
+        result_value_id: 9u64,
+        immediate_magnitude: 0u64,
+        has_immediate: true,
+        operation_kind: |abstract_operation_program|::ADMIT_OP_CONST_INT,
+        result_scalar_type: |abstract_operation_program|::SCALAR_TYPE_U64,
+        register_class: |abstract_operation_program|::REG_CLASS_GPR64,
+        ..
+    };
+
+    mutable workspace: |emit|::WasmWorkspace;
+    let compiled: |emit|::CompiledWasmModule = |emit|::emit_program(
+        |emit|::CoreEntry::Process { memory64: false },
+        "_start",
+        @program,
+        @bufs.ab_functions[..1],
+        @bufs.ab_blocks[..1],
+        @bufs.ab_terminators[..1],
+        @bufs.ab_operations[..10],
+        @bufs.ab_bindings[..0],
+        @bufs.ab_arguments[..0],
+        @bufs.ab_types[..],
+        @mutable workspace,
+        @mutable bufs.module_bytes[..]
+    );
+    |wasm_test_support|::require_true(compiled.status == |emit|::WASM_COMPILE_OK && compiled.wasm_byte_length > 0u64);
+    |wasm_test_support|::require_true(|emit|::validate_core_wasm_binary(@bufs.module_bytes[..], compiled.wasm_byte_length).status == |validator_binary|::VALIDATE_OK);
+
+    // Negative twin 1: wide 256-bit selector (AddF32x8 = 4) fails closed with UNSUPPORTED_OPERATION.
+    bufs.ab_operations[5].auxiliary_kind = 4u8;
+    let wide_refused: |emit|::CompiledWasmModule = |emit|::emit_program(
+        |emit|::CoreEntry::Process { memory64: false },
+        "_start",
+        @program,
+        @bufs.ab_functions[..1],
+        @bufs.ab_blocks[..1],
+        @bufs.ab_terminators[..1],
+        @bufs.ab_operations[..10],
+        @bufs.ab_bindings[..0],
+        @bufs.ab_arguments[..0],
+        @bufs.ab_types[..],
+        @mutable workspace,
+        @mutable bufs.module_bytes[..]
+    );
+    |wasm_test_support|::require_true(wide_refused.status == |emit|::WASM_COMPILE_ERR_UNSUPPORTED_OPERATION);
+
+    // Negative twin 2: non-v128 operand (v1 is u64) passed to packed op fails closed.
+    bufs.ab_operations[5].auxiliary_kind = 0u8;
+    bufs.ab_operations[5].left_value_id = 1u64;
+    let bad_type_refused: |emit|::CompiledWasmModule = |emit|::emit_program(
+        |emit|::CoreEntry::Process { memory64: false },
+        "_start",
+        @program,
+        @bufs.ab_functions[..1],
+        @bufs.ab_blocks[..1],
+        @bufs.ab_terminators[..1],
+        @bufs.ab_operations[..10],
+        @bufs.ab_bindings[..0],
+        @bufs.ab_arguments[..0],
+        @bufs.ab_types[..],
+        @mutable workspace,
+        @mutable bufs.module_bytes[..]
+    );
+    |wasm_test_support|::require_true(bad_type_refused.status == |emit|::WASM_COMPILE_ERR_UNSUPPORTED_OPERATION);
+}

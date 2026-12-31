@@ -1915,6 +1915,16 @@ public machine test_admits_packed_simd_cpu_supports_and_atomics_with_negative_tw
     };
     |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_OK && bufs.abstract_program.admitted);
 
+    // 2b. Positive twin (Wasm): CpuSupports and packed SIMD ops admit cleanly on Wasm.
+    bufs.input_program.operation_count = 7u64;
+    bufs.ad_blks[0u64] = |test_support|::return_scalar_block(1u64, 1u64, 0u32, 7u32, 1u32);
+    bufs.input_program.target_arch = |abstract_ir|::TARGET_ARCH_WASM;
+    bufs.input_program.entry = |abstract_ir|::EntryInput::Declared {
+        custody: |test_support|::default_entry_custody(),
+        policy: |test_support|::default_calling_policy(|abstract_ir|::TARGET_ARCH_WASM)
+    };
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_OK && bufs.abstract_program.admitted);
+
     // 3. Negative twin: Alpha must reject packed/atomic/CpuSupports.
     bufs.input_program.target_arch = |abstract_ir|::TARGET_ARCH_ALPHA;
     bufs.input_program.entry = |abstract_ir|::EntryInput::Declared {
@@ -1923,7 +1933,9 @@ public machine test_admits_packed_simd_cpu_supports_and_atomics_with_negative_tw
     };
     |test_support|::require_ok(admit_program(bufs) != |abstract_ir|::ADMIT_OK && !bufs.abstract_program.admitted);
 
-    // Restore x86-64 for per-op fail-closed negative twins.
+    // Restore full 13-op batch on x86-64 for per-op fail-closed negative twins.
+    bufs.input_program.operation_count = 13u64;
+    bufs.ad_blks[0u64] = |test_support|::return_scalar_block(1u64, 1u64, 0u32, 13u32, 12u32);
     bufs.input_program.target_arch = |abstract_ir|::TARGET_ARCH_X86_64;
     bufs.input_program.entry = |abstract_ir|::EntryInput::Declared {
         custody: |test_support|::default_entry_custody(),
