@@ -7,6 +7,7 @@ use lowering/scalar/arithmetic.omg as arith_expose;
 use lowering/scalar/peephole.omg;
 use lowering/scalar/reductions.omg;
 use lowering/scalar/rotate.omg;
+use lowering/packed_v128_ssa.omg as packed_v128;
 use simd/simd_v128.omg as simd;
 use scalar_float_and_minmax.omg as float_and_minmax;
 use lowering/atomics_and_memory64.omg as atomics;
@@ -979,6 +980,36 @@ machine bind_function_locals(
         outcome
     }
 
+    machine bind_vec128(
+        id: u64,
+        plan: @mutable FunctionBindingsPlan,
+        locals_pool: @mutable [u8],
+        bindings: @mutable [LocalBinding]
+    ) -> bool8
+        requires locals_pool.length <= WASM_INDEX_LIMIT && bindings.length >= 1u64 && bindings.length <= WASM_INDEX_LIMIT
+    {
+        let slot: u64 = plan.binding_count;
+        let cursor: u64 = plan.next_locals_cursor;
+        let outcome: bool8 = match {
+            id == 0u64 || id >= bindings.length -> false,
+            bindings[id].value_id != 0u64 -> bindings[id].val_type == |module_codec|::VALTYPE_V128,
+            slot >= WASM_INDEX_LIMIT || cursor >= locals_pool.length -> false,
+            _ -> {
+                bindings[id] = LocalBinding {
+                    value_id: id,
+                    local_index: slot as u32,
+                    val_type: |module_codec|::VALTYPE_V128,
+                    scalar: |abstract_operation_program|::SCALAR_TYPE_UNIT
+                };
+                plan.binding_count = slot + 1u64;
+                locals_pool[cursor] = |module_codec|::VALTYPE_V128;
+                plan.next_locals_cursor = cursor + 1u64;
+                true
+            }
+        };
+        outcome
+    }
+
     machine parameters(
         types: @[u8],
         plan: @mutable FunctionBindingsPlan,
@@ -1066,7 +1097,9 @@ machine bind_function_locals(
     {
         let outcome: bool8 = match {
             index == operations.length -> true,
-            operations[index].result_value_id != 0 && !bind(operations[index].result_value_id, operations[index].result_scalar_type, false, plan, locals_pool, bindings) ->
+            operations[index].result_value_id != 0 && operations[index].register_class == |abstract_operation_program|::REG_CLASS_VEC128 && !bind_vec128(operations[index].result_value_id, plan, locals_pool, bindings) ->
+                false,
+            operations[index].result_value_id != 0 && operations[index].register_class != |abstract_operation_program|::REG_CLASS_VEC128 && !bind(operations[index].result_value_id, operations[index].result_scalar_type, false, plan, locals_pool, bindings) ->
                 false,
             _ -> results(operations, plan, locals_pool, bindings, index + 1)
         };
@@ -1372,7 +1405,7 @@ machine lower_scalar_operation_to_wasm(
             let wide: bool8 = destination.val_type == |atomics|::VALTYPE_I64;
             match {
                 destination.value_id == 0 || source.value_id == 0 -> ops_pool.length + 2,
-                |float_and_minmax|::is_float_val_type(destination.val_type) || |float_and_minmax|::is_float_val_type(source.val_type) ->
+                |float_and_minmax|::is_float_val_type(destination.val_type) || |float_and_minmax|::is_float_val_type(source.val_type) || destination.val_type == |module_codec|::VALTYPE_V128 || source.val_type == |module_codec|::VALTYPE_V128 ->
                     match source.val_type == destination.val_type {
                         false -> ops_pool.length + 3,
                         true -> {
@@ -1550,9 +1583,53 @@ machine lower_scalar_operation_to_wasm(
                 has_loop_cursor,
                 loop_cursor_local
             ),
+        |abstract_operation_program|::is_packed_simd_op(kind) -> emit_packed_simd_v128_op(ops_pool, operations_cursor, @operation, binding_count, bindings),
         _ -> ops_pool.length + 3u64
     };
     outcome
+
+    machine emit_packed_simd_v128_op(
+        operations: @mutable [|atomics|::WasmOp],
+        cursor: u64,
+        op: @|abstract_operation_program|::AbstractOperationEntry,
+        value_binding_count: u64,
+        value_bindings: @[LocalBinding]
+    ) -> u64
+        requires operations.length <= WASM_INDEX_LIMIT && value_binding_count <= WASM_INDEX_LIMIT && cursor <= operations.length
+        ensures operations.length <= WASM_INDEX_LIMIT && result <= operations.length + 3u64
+    {
+        let destination: LocalBinding = lookup_value_binding(value_bindings, value_binding_count, op.result_value_id);
+        let left: LocalBinding = lookup_value_binding(value_bindings, value_binding_count, op.left_value_id);
+        let right: LocalBinding = lookup_value_binding(value_bindings, value_binding_count, op.right_value_id);
+        let third: LocalBinding = lookup_value_binding(value_bindings, value_binding_count, op.third_value_id);
+        let is_unary: bool8 = op.operation_kind == |abstract_operation_program|::ADMIT_OP_PACKED_INTEGER_UNARY || op.operation_kind == |abstract_operation_program|::ADMIT_OP_PACKED_FLOAT_UNARY;
+        let is_binary: bool8 = op.operation_kind == |abstract_operation_program|::ADMIT_OP_PACKED_INTEGER_BINARY || op.operation_kind == |abstract_operation_program|::ADMIT_OP_PACKED_FLOAT_BINARY;
+        let is_ternary: bool8 = op.operation_kind == |abstract_operation_program|::ADMIT_OP_PACKED_INTEGER_TERNARY || op.operation_kind == |abstract_operation_program|::ADMIT_OP_PACKED_FLOAT_TERNARY;
+        let arity_ok: bool8 = match {
+            is_unary -> op.right_value_id == 0u64 && op.third_value_id == 0u64,
+            is_binary -> right.value_id != 0u64 && right.val_type == |module_codec|::VALTYPE_V128 && op.third_value_id == 0u64,
+            is_ternary ->
+                right.value_id != 0u64 && right.val_type == |module_codec|::VALTYPE_V128 && third.value_id != 0u64 && third.val_type == |module_codec|::VALTYPE_V128,
+            _ -> false
+        };
+        let outcome: u64 = match {
+            destination.value_id == 0u64 || left.value_id == 0u64 -> operations.length + 2u64,
+            destination.val_type != |module_codec|::VALTYPE_V128 || left.val_type != |module_codec|::VALTYPE_V128 || !arity_ok -> operations.length + 3u64,
+            _ ->
+                |packed_v128|::emit_packed_v128_op(
+                    op.operation_kind,
+                    op.auxiliary_kind,
+                    op.immediate_magnitude,
+                    destination.local_index,
+                    left.local_index,
+                    right.local_index,
+                    third.local_index,
+                    operations,
+                    cursor
+                )
+        };
+        outcome
+    }
 
     machine emit_checked_addr_operand(
         operations: @mutable [|atomics|::WasmOp],
@@ -1628,13 +1705,18 @@ machine lower_scalar_operation_to_wasm(
                 let destination: LocalBinding = lookup_value_binding(value_bindings, value_binding_count, op.result_value_id);
                 let base: LocalBinding = lookup_value_binding(value_bindings, value_binding_count, op.left_value_id);
                 let load_kind: u8 = select_load_opcode(op.storage_access_bytes, destination.val_type);
+                let is_v128_load: bool8 = op.storage_access_bytes == 16u8 && destination.val_type == |module_codec|::VALTYPE_V128;
                 match {
                     op.right_value_id != 0u64 -> operations.length + 3u64,
                     destination.value_id == 0u64 || base.value_id == 0u64 -> operations.length + 2u64,
-                    !|float_and_minmax|::is_int_val_type(base.val_type) || load_kind == 255u8 -> operations.length + 3u64,
+                    !|float_and_minmax|::is_int_val_type(base.val_type) || (!is_v128_load && load_kind == 255u8) -> operations.length + 3u64,
                     _ -> {
                         let address: u64 = emit_checked_addr_operand(operations, cursor, base, layout.is_memory64);
-                        let loaded: u64 = push_wasm_op(operations, address, |atomics|::wasm_op_mem(load_kind, 0u32, op.storage_byte_offset as u64));
+                        let load_op: |atomics|::WasmOp = match is_v128_load {
+                            true -> |atomics|::wasm_op_simd_mem(|simd|::SUBOP_V128_LOAD, 0u32, op.storage_byte_offset as u64),
+                            false -> |atomics|::wasm_op_mem(load_kind, 0u32, op.storage_byte_offset as u64)
+                        };
+                        let loaded: u64 = push_wasm_op(operations, address, load_op);
                         match |float_and_minmax|::is_int_val_type(destination.val_type) {
                             true -> store_integer_result(operations, loaded, destination),
                             false -> push_wasm_op(operations, loaded, |atomics|::wasm_op_u32(|atomics|::OP_LOCAL_SET, destination.local_index))
@@ -1663,14 +1745,19 @@ machine lower_scalar_operation_to_wasm(
                 let base: LocalBinding = lookup_value_binding(value_bindings, value_binding_count, op.left_value_id);
                 let value: LocalBinding = lookup_value_binding(value_bindings, value_binding_count, op.right_value_id);
                 let store_kind: u8 = select_store_opcode(op.storage_access_bytes, value.val_type);
+                let is_v128_store: bool8 = op.storage_access_bytes == 16u8 && value.val_type == |module_codec|::VALTYPE_V128;
                 match {
                     op.result_value_id != 0u64 || op.result_scalar_type != |abstract_operation_program|::SCALAR_TYPE_UNIT -> operations.length + 3u64,
                     base.value_id == 0u64 || value.value_id == 0u64 -> operations.length + 2u64,
-                    !|float_and_minmax|::is_int_val_type(base.val_type) || store_kind == 255u8 -> operations.length + 3u64,
+                    !|float_and_minmax|::is_int_val_type(base.val_type) || (!is_v128_store && store_kind == 255u8) -> operations.length + 3u64,
                     _ -> {
                         let address: u64 = emit_checked_addr_operand(operations, cursor, base, layout.is_memory64);
                         let pushed: u64 = push_wasm_op(operations, address, |atomics|::wasm_op_u32(|atomics|::OP_LOCAL_GET, value.local_index));
-                        push_wasm_op(operations, pushed, |atomics|::wasm_op_mem(store_kind, 0u32, op.storage_byte_offset as u64))
+                        let store_op: |atomics|::WasmOp = match is_v128_store {
+                            true -> |atomics|::wasm_op_simd_mem(|simd|::SUBOP_V128_STORE, 0u32, op.storage_byte_offset as u64),
+                            false -> |atomics|::wasm_op_mem(store_kind, 0u32, op.storage_byte_offset as u64)
+                        };
+                        push_wasm_op(operations, pushed, store_op)
                     }
                 }
             }
@@ -3248,9 +3335,9 @@ public machine validate_function_wasm_ops(
             false -> {
                 let sub: u32 = operation.subopcode;
                 let memory_ok: bool8 = operation.has_memarg && operation.imm_len == 0u8;
+                let plain_ok: bool8 = !operation.has_memarg && operation.imm_len == 0u8;
                 let v128: u8 = |module_codec|::VALTYPE_V128;
-                let simple_v128_binop: bool8 = sub == |simd|::SUBOP_I64X2_ADD || sub == |simd|::SUBOP_V128_AND || sub == |simd|::SUBOP_V128_ANDNOT
-                    || sub == |simd|::SUBOP_V128_OR || sub == |simd|::SUBOP_V128_XOR;
+                let simd_effect: u8 = |packed_v128|::classify_simd_subop_stack_effect(sub);
                 let ls_align: u32 = match {
                     sub == |simd|::SUBOP_V128_LOAD || sub == |simd|::SUBOP_V128_STORE -> 4u32,
                     sub == |simd|::SUBOP_V128_LOAD32_SPLAT || sub == |simd|::SUBOP_V128_LOAD32_ZERO -> 2u32,
@@ -3277,8 +3364,23 @@ public machine validate_function_wasm_ops(
                                 ),
                             false -> mismatch(stack)
                         },
-                    simple_v128_binop && !operation.has_memarg && operation.imm_len == 0u8 ->
+                    simd_effect == |packed_v128|::SIMD_EFFECT_V128_UNARY && plain_ok ->
+                        check_unary_op(stack, v128, v128, function_types, value_type_pool, locals_pool, operations_pool, stack_values, ctrl_frames),
+                    simd_effect == |packed_v128|::SIMD_EFFECT_V128_BINARY && plain_ok ->
                         check_binary_op(stack, v128, v128, function_types, value_type_pool, locals_pool, operations_pool, stack_values, ctrl_frames),
+                    simd_effect == |packed_v128|::SIMD_EFFECT_V128_TERNARY && plain_ok -> {
+                        let after_third: |validator|::StackCheckerState = |validator|::stack_pop_expect(@stack_values[..], @ctrl_frames[..], stack, v128);
+                        check_binary_op(after_third, v128, v128, function_types, value_type_pool, locals_pool, operations_pool, stack_values, ctrl_frames)
+                    },
+                    simd_effect == |packed_v128|::SIMD_EFFECT_V128_SHIFT && plain_ok -> {
+                        let after_count: |validator|::StackCheckerState = |validator|::stack_pop_expect(
+                            @stack_values[..],
+                            @ctrl_frames[..],
+                            stack,
+                            |atomics|::VALTYPE_I32
+                        );
+                        check_unary_op(after_count, v128, v128, function_types, value_type_pool, locals_pool, operations_pool, stack_values, ctrl_frames)
+                    },
                     sub == |simd|::SUBOP_I64X2_EXTRACT_LANE && !operation.has_memarg && operation.imm_len == 1u8 && operation.imm0 < 2u8 ->
                         check_unary_op(
                             stack,

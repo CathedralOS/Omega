@@ -1,0 +1,651 @@
+// Pure stack-to-stack WebAssembly Fixed-Width SIMD (`0xFD`, `v128`) SSA lowering
+// and stack-effect classification for 128-bit packed integer and float operations.
+//
+// Every emitter in this module operates strictly on `v128` locals (`local.get` /
+// `0xFD` subop / `local.set`) with zero linear-memory loads or stores and zero
+// scratch allocations. Unsupported or wider (256/512-bit) selectors fail closed
+// with the `ops_pool.length + 3u64` sentinel matching `emit.omg`.
+
+use lowering/atomics_and_memory64.omg as atomics;
+use simd/simd_v128.omg as simd;
+use {native_abstract_operations}/abstract_operation_program.omg as abstract_ir;
+
+// Stack-effect categories for `0xFD` SIMD subopcodes consumed by `emit.omg`'s stack checker.
+public const SIMD_EFFECT_UNSUPPORTED: u8 = 0u8;
+public const SIMD_EFFECT_V128_UNARY: u8 = 1u8;
+public const SIMD_EFFECT_V128_BINARY: u8 = 2u8;
+public const SIMD_EFFECT_V128_TERNARY: u8 = 3u8;
+public const SIMD_EFFECT_V128_SHIFT: u8 = 4u8;
+public const SIMD_EFFECT_V128_LOAD: u8 = 5u8;
+public const SIMD_EFFECT_V128_STORE: u8 = 6u8;
+public const SIMD_EFFECT_V128_EXTRACT_I64: u8 = 7u8;
+
+// Matches `emit.omg::WASM_INDEX_LIMIT` so `+1u64..+3u64` cursor sentinels never overflow.
+public const WASM_OPS_INDEX_LIMIT: u64 = 4294967290u64;
+
+// Sentinel returned by subopcode lookup helpers when a selector is unsupported.
+const SUBOP_UNSUPPORTED: u32 = 0xFFFFFFFFu32;
+
+// Additional Wasm `0xFD` Fixed-Width SIMD subopcodes beyond `simd/simd_v128.omg`.
+const SUBOP_I8X16_EQ: u32 = 0x23u32;
+const SUBOP_I8X16_GT_S: u32 = 0x27u32;
+
+const SUBOP_I16X8_EQ: u32 = 0x2Du32;
+const SUBOP_I16X8_GT_S: u32 = 0x31u32;
+const SUBOP_I16X8_GT_U: u32 = 0x32u32;
+const SUBOP_I16X8_GE_U: u32 = 0x36u32;
+
+const SUBOP_I32X4_EQ: u32 = 0x37u32;
+const SUBOP_I32X4_GT_S: u32 = 0x3Bu32;
+
+const SUBOP_F32X4_EQ: u32 = 0x41u32;
+const SUBOP_F32X4_LT: u32 = 0x43u32;
+const SUBOP_F32X4_LE: u32 = 0x45u32;
+
+const SUBOP_F64X2_EQ: u32 = 0x47u32;
+const SUBOP_F64X2_LT: u32 = 0x49u32;
+const SUBOP_F64X2_LE: u32 = 0x4Bu32;
+const SUBOP_F64X2_GE: u32 = 0x4Cu32;
+
+const SUBOP_I8X16_ABS: u32 = 0x60u32;
+const SUBOP_I8X16_NEG: u32 = 0x61u32;
+const SUBOP_I8X16_POPCNT: u32 = 0x62u32;
+const SUBOP_I8X16_NARROW_I16X8_U: u32 = 0x66u32;
+const SUBOP_I8X16_SHL: u32 = 0x6Bu32;
+const SUBOP_I8X16_SHR_S: u32 = 0x6Cu32;
+const SUBOP_I8X16_SHR_U: u32 = 0x6Du32;
+const SUBOP_I8X16_ADD_SAT_S: u32 = 0x6Fu32;
+const SUBOP_I8X16_ADD_SAT_U: u32 = 0x70u32;
+const SUBOP_I8X16_SUB: u32 = 0x71u32;
+const SUBOP_I8X16_SUB_SAT_S: u32 = 0x72u32;
+const SUBOP_I8X16_SUB_SAT_U: u32 = 0x73u32;
+const SUBOP_I8X16_MIN_S: u32 = 0x76u32;
+const SUBOP_I8X16_MIN_U: u32 = 0x77u32;
+const SUBOP_I8X16_MAX_S: u32 = 0x78u32;
+const SUBOP_I8X16_MAX_U: u32 = 0x79u32;
+const SUBOP_I8X16_AVGR_U: u32 = 0x7Bu32;
+
+const SUBOP_I16X8_ABS: u32 = 0x80u32;
+const SUBOP_I16X8_NEG: u32 = 0x81u32;
+const SUBOP_I16X8_Q15MULR_SAT_S: u32 = 0x82u32;
+const SUBOP_I16X8_NARROW_I32X4_S: u32 = 0x85u32;
+const SUBOP_I16X8_SHL: u32 = 0x8Bu32;
+const SUBOP_I16X8_SHR_S: u32 = 0x8Cu32;
+const SUBOP_I16X8_SHR_U: u32 = 0x8Du32;
+const SUBOP_I16X8_ADD_SAT_S: u32 = 0x8Fu32;
+const SUBOP_I16X8_ADD_SAT_U: u32 = 0x90u32;
+const SUBOP_I16X8_SUB: u32 = 0x91u32;
+const SUBOP_I16X8_SUB_SAT_S: u32 = 0x92u32;
+const SUBOP_I16X8_SUB_SAT_U: u32 = 0x93u32;
+const SUBOP_I16X8_MUL: u32 = 0x95u32;
+const SUBOP_I16X8_MIN_S: u32 = 0x96u32;
+const SUBOP_I16X8_MIN_U: u32 = 0x97u32;
+const SUBOP_I16X8_MAX_S: u32 = 0x98u32;
+const SUBOP_I16X8_MAX_U: u32 = 0x99u32;
+const SUBOP_I16X8_AVGR_U: u32 = 0x9Bu32;
+
+const SUBOP_I32X4_ABS: u32 = 0xA0u32;
+const SUBOP_I32X4_NEG: u32 = 0xA1u32;
+const SUBOP_I32X4_EXTEND_LOW_I16X8_S: u32 = 0xA7u32;
+const SUBOP_I32X4_EXTEND_HIGH_I16X8_S: u32 = 0xA8u32;
+const SUBOP_I32X4_SHL: u32 = 0xABu32;
+const SUBOP_I32X4_SHR_S: u32 = 0xACu32;
+const SUBOP_I32X4_SHR_U: u32 = 0xADu32;
+const SUBOP_I32X4_SUB: u32 = 0xB1u32;
+const SUBOP_I32X4_MUL: u32 = 0xB5u32;
+const SUBOP_I32X4_MIN_S: u32 = 0xB6u32;
+const SUBOP_I32X4_MIN_U: u32 = 0xB7u32;
+const SUBOP_I32X4_MAX_S: u32 = 0xB8u32;
+const SUBOP_I32X4_MAX_U: u32 = 0xB9u32;
+const SUBOP_I32X4_DOT_I16X8_S: u32 = 0xBAu32;
+
+const SUBOP_I64X2_ABS: u32 = 0xC0u32;
+const SUBOP_I64X2_NEG: u32 = 0xC1u32;
+const SUBOP_I64X2_SHL: u32 = 0xCBu32;
+const SUBOP_I64X2_SHR_S: u32 = 0xCCu32;
+const SUBOP_I64X2_SHR_U: u32 = 0xCDu32;
+const SUBOP_I64X2_SUB: u32 = 0xD1u32;
+const SUBOP_I64X2_MUL: u32 = 0xD5u32;
+const SUBOP_I64X2_EQ: u32 = 0xD6u32;
+const SUBOP_I64X2_GT_S: u32 = 0xDAu32;
+const SUBOP_I64X2_GE_S: u32 = 0xDBu32;
+
+const SUBOP_F32X4_ABS: u32 = 0xE0u32;
+const SUBOP_F32X4_NEG: u32 = 0xE1u32;
+const SUBOP_F32X4_SQRT: u32 = 0xE3u32;
+const SUBOP_F32X4_SUB: u32 = 0xE5u32;
+const SUBOP_F32X4_MUL: u32 = 0xE6u32;
+const SUBOP_F32X4_DIV: u32 = 0xE7u32;
+const SUBOP_F32X4_MIN: u32 = 0xE8u32;
+const SUBOP_F32X4_MAX: u32 = 0xE9u32;
+
+const SUBOP_F64X2_ABS: u32 = 0xECu32;
+const SUBOP_F64X2_NEG: u32 = 0xEDu32;
+const SUBOP_F64X2_SQRT: u32 = 0xEFu32;
+const SUBOP_F64X2_SUB: u32 = 0xF1u32;
+const SUBOP_F64X2_MUL: u32 = 0xF2u32;
+const SUBOP_F64X2_DIV: u32 = 0xF3u32;
+const SUBOP_F64X2_MIN: u32 = 0xF4u32;
+const SUBOP_F64X2_MAX: u32 = 0xF5u32;
+
+const SUBOP_I32X4_TRUNC_SAT_F32X4_S: u32 = 0xF8u32;
+const SUBOP_F32X4_CONVERT_I32X4_S: u32 = 0xFAu32;
+
+/// Classifies a Wasm `0xFD` Fixed-Width SIMD subopcode into its stack-effect
+/// category for `emit.omg::check_simd_prefixed_op`. Fails closed with
+/// `SIMD_EFFECT_UNSUPPORTED` on any unrecognized subopcode.
+public machine classify_simd_subop_stack_effect(
+    subopcode: u32
+) -> u8 {
+    let outcome: u8 = match {
+        subopcode == |simd|::SUBOP_V128_LOAD || subopcode == |simd|::SUBOP_V128_LOAD32_SPLAT || subopcode == |simd|::SUBOP_V128_LOAD64_SPLAT || subopcode == |simd|::SUBOP_V128_LOAD32_ZERO || subopcode == |simd|::SUBOP_V128_LOAD64_ZERO ->
+            SIMD_EFFECT_V128_LOAD,
+        subopcode == |simd|::SUBOP_V128_STORE -> SIMD_EFFECT_V128_STORE,
+        subopcode == |simd|::SUBOP_I64X2_EXTRACT_LANE -> SIMD_EFFECT_V128_EXTRACT_I64,
+        subopcode == |simd|::SUBOP_V128_BITSELECT -> SIMD_EFFECT_V128_TERNARY,
+        subopcode == SUBOP_I8X16_SHL || subopcode == SUBOP_I8X16_SHR_S || subopcode == SUBOP_I8X16_SHR_U || subopcode == SUBOP_I16X8_SHL || subopcode == SUBOP_I16X8_SHR_S || subopcode == SUBOP_I16X8_SHR_U || subopcode == SUBOP_I32X4_SHL || subopcode == SUBOP_I32X4_SHR_S || subopcode == SUBOP_I32X4_SHR_U || subopcode == SUBOP_I64X2_SHL || subopcode == SUBOP_I64X2_SHR_S || subopcode == SUBOP_I64X2_SHR_U ->
+            SIMD_EFFECT_V128_SHIFT,
+        subopcode == |simd|::SUBOP_V128_NOT || subopcode == SUBOP_I8X16_ABS || subopcode == SUBOP_I8X16_NEG || subopcode == SUBOP_I8X16_POPCNT || subopcode == SUBOP_I16X8_ABS || subopcode == SUBOP_I16X8_NEG || subopcode == SUBOP_I32X4_ABS || subopcode == SUBOP_I32X4_NEG || subopcode == SUBOP_I32X4_EXTEND_LOW_I16X8_S || subopcode == SUBOP_I32X4_EXTEND_HIGH_I16X8_S || subopcode == SUBOP_I64X2_ABS || subopcode == SUBOP_I64X2_NEG || subopcode == SUBOP_F32X4_ABS || subopcode == SUBOP_F32X4_NEG || subopcode == SUBOP_F32X4_SQRT || subopcode == SUBOP_F64X2_ABS || subopcode == SUBOP_F64X2_NEG || subopcode == SUBOP_F64X2_SQRT || subopcode == SUBOP_I32X4_TRUNC_SAT_F32X4_S || subopcode == SUBOP_F32X4_CONVERT_I32X4_S ->
+            SIMD_EFFECT_V128_UNARY,
+        subopcode == |simd|::SUBOP_I8X16_SWIZZLE || (subopcode >= SUBOP_I8X16_EQ && subopcode <= SUBOP_F64X2_GE) || subopcode == |simd|::SUBOP_V128_AND || subopcode == |simd|::SUBOP_V128_ANDNOT || subopcode == |simd|::SUBOP_V128_OR || subopcode == |simd|::SUBOP_V128_XOR || subopcode == SUBOP_I8X16_NARROW_I16X8_U || subopcode == |simd|::SUBOP_I8X16_ADD || subopcode == SUBOP_I8X16_ADD_SAT_S || subopcode == SUBOP_I8X16_ADD_SAT_U || subopcode == SUBOP_I8X16_SUB || subopcode == SUBOP_I8X16_SUB_SAT_S || subopcode == SUBOP_I8X16_SUB_SAT_U || subopcode == SUBOP_I8X16_MIN_S || subopcode == SUBOP_I8X16_MIN_U || subopcode == SUBOP_I8X16_MAX_S || subopcode == SUBOP_I8X16_MAX_U || subopcode == SUBOP_I8X16_AVGR_U || subopcode == SUBOP_I16X8_Q15MULR_SAT_S || subopcode == SUBOP_I16X8_NARROW_I32X4_S || subopcode == |simd|::SUBOP_I16X8_ADD || subopcode == SUBOP_I16X8_ADD_SAT_S || subopcode == SUBOP_I16X8_ADD_SAT_U || subopcode == SUBOP_I16X8_SUB || subopcode == SUBOP_I16X8_SUB_SAT_S || subopcode == SUBOP_I16X8_SUB_SAT_U || subopcode == SUBOP_I16X8_MUL || subopcode == SUBOP_I16X8_MIN_S || subopcode == SUBOP_I16X8_MIN_U || subopcode == SUBOP_I16X8_MAX_S || subopcode == SUBOP_I16X8_MAX_U || subopcode == SUBOP_I16X8_AVGR_U || subopcode == |simd|::SUBOP_I32X4_ADD || subopcode == SUBOP_I32X4_SUB || subopcode == SUBOP_I32X4_MUL || subopcode == SUBOP_I32X4_MIN_S || subopcode == SUBOP_I32X4_MIN_U || subopcode == SUBOP_I32X4_MAX_S || subopcode == SUBOP_I32X4_MAX_U || subopcode == SUBOP_I32X4_DOT_I16X8_S || subopcode == |simd|::SUBOP_I64X2_ADD || subopcode == SUBOP_I64X2_SUB || subopcode == SUBOP_I64X2_MUL || (subopcode >= SUBOP_I64X2_EQ && subopcode <= SUBOP_I64X2_GE_S) || subopcode == |simd|::SUBOP_F32X4_ADD || subopcode == SUBOP_F32X4_SUB || subopcode == SUBOP_F32X4_MUL || subopcode == SUBOP_F32X4_DIV || subopcode == SUBOP_F32X4_MIN || subopcode == SUBOP_F32X4_MAX || subopcode == |simd|::SUBOP_F64X2_ADD || subopcode == SUBOP_F64X2_SUB || subopcode == SUBOP_F64X2_MUL || subopcode == SUBOP_F64X2_DIV || subopcode == SUBOP_F64X2_MIN || subopcode == SUBOP_F64X2_MAX ->
+            SIMD_EFFECT_V128_BINARY,
+        _ -> SIMD_EFFECT_UNSUPPORTED
+    };
+    outcome
+}
+
+machine emit_v128_copy(
+    dst_local: u32,
+    src_local: u32,
+    ops_pool: @mutable [|atomics|::WasmOp],
+    cursor: u64
+) -> u64
+    requires ops_pool.length <= WASM_OPS_INDEX_LIMIT && cursor <= ops_pool.length
+    ensures ops_pool.length <= WASM_OPS_INDEX_LIMIT && result <= ops_pool.length + 3u64
+{
+    let outcome: u64 = match ops_pool.length - cursor < 2u64 {
+        true -> ops_pool.length + 1u64,
+        false -> {
+            ops_pool[cursor] = |atomics|::wasm_op_u32(|atomics|::OP_LOCAL_GET, src_local);
+            ops_pool[cursor + 1u64] = |atomics|::wasm_op_u32(|atomics|::OP_LOCAL_SET, dst_local);
+            cursor + 2u64
+        }
+    };
+    outcome
+}
+
+machine emit_v128_unary(
+    subopcode: u32,
+    dst_local: u32,
+    src_local: u32,
+    ops_pool: @mutable [|atomics|::WasmOp],
+    cursor: u64
+) -> u64
+    requires ops_pool.length <= WASM_OPS_INDEX_LIMIT && cursor <= ops_pool.length
+    ensures ops_pool.length <= WASM_OPS_INDEX_LIMIT && result <= ops_pool.length + 3u64
+{
+    let outcome: u64 = match ops_pool.length - cursor < 3u64 {
+        true -> ops_pool.length + 1u64,
+        false -> {
+            ops_pool[cursor] = |atomics|::wasm_op_u32(|atomics|::OP_LOCAL_GET, src_local);
+            ops_pool[cursor + 1u64] = |atomics|::wasm_op_simd_simple(subopcode);
+            ops_pool[cursor + 2u64] = |atomics|::wasm_op_u32(|atomics|::OP_LOCAL_SET, dst_local);
+            cursor + 3u64
+        }
+    };
+    outcome
+}
+
+machine emit_v128_binary(
+    subopcode: u32,
+    dst_local: u32,
+    first_local: u32,
+    second_local: u32,
+    ops_pool: @mutable [|atomics|::WasmOp],
+    cursor: u64
+) -> u64
+    requires ops_pool.length <= WASM_OPS_INDEX_LIMIT && cursor <= ops_pool.length
+    ensures ops_pool.length <= WASM_OPS_INDEX_LIMIT && result <= ops_pool.length + 3u64
+{
+    let outcome: u64 = match ops_pool.length - cursor < 4u64 {
+        true -> ops_pool.length + 1u64,
+        false -> {
+            ops_pool[cursor] = |atomics|::wasm_op_u32(|atomics|::OP_LOCAL_GET, first_local);
+            ops_pool[cursor + 1u64] = |atomics|::wasm_op_u32(|atomics|::OP_LOCAL_GET, second_local);
+            ops_pool[cursor + 2u64] = |atomics|::wasm_op_simd_simple(subopcode);
+            ops_pool[cursor + 3u64] = |atomics|::wasm_op_u32(|atomics|::OP_LOCAL_SET, dst_local);
+            cursor + 4u64
+        }
+    };
+    outcome
+}
+
+machine emit_v128_shift(
+    subopcode: u32,
+    shift_amount: u32,
+    dst_local: u32,
+    src_local: u32,
+    ops_pool: @mutable [|atomics|::WasmOp],
+    cursor: u64
+) -> u64
+    requires ops_pool.length <= WASM_OPS_INDEX_LIMIT && cursor <= ops_pool.length
+    ensures ops_pool.length <= WASM_OPS_INDEX_LIMIT && result <= ops_pool.length + 3u64
+{
+    let outcome: u64 = match ops_pool.length - cursor < 4u64 {
+        true -> ops_pool.length + 1u64,
+        false -> {
+            ops_pool[cursor] = |atomics|::wasm_op_u32(|atomics|::OP_LOCAL_GET, src_local);
+            ops_pool[cursor + 1u64] = |atomics|::wasm_op_u32(|atomics|::OP_I32_CONST, shift_amount);
+            ops_pool[cursor + 2u64] = |atomics|::wasm_op_simd_simple(subopcode);
+            ops_pool[cursor + 3u64] = |atomics|::wasm_op_u32(|atomics|::OP_LOCAL_SET, dst_local);
+            cursor + 4u64
+        }
+    };
+    outcome
+}
+
+machine emit_v128_fma(
+    mul_subopcode: u32,
+    add_subopcode: u32,
+    dst_local: u32,
+    left_local: u32,
+    right_local: u32,
+    third_local: u32,
+    ops_pool: @mutable [|atomics|::WasmOp],
+    cursor: u64
+) -> u64
+    requires ops_pool.length <= WASM_OPS_INDEX_LIMIT && cursor <= ops_pool.length
+    ensures ops_pool.length <= WASM_OPS_INDEX_LIMIT && result <= ops_pool.length + 3u64
+{
+    let outcome: u64 = match ops_pool.length - cursor < 6u64 {
+        true -> ops_pool.length + 1u64,
+        false -> {
+            ops_pool[cursor] = |atomics|::wasm_op_u32(|atomics|::OP_LOCAL_GET, left_local);
+            ops_pool[cursor + 1u64] = |atomics|::wasm_op_u32(|atomics|::OP_LOCAL_GET, right_local);
+            ops_pool[cursor + 2u64] = |atomics|::wasm_op_simd_simple(mul_subopcode);
+            ops_pool[cursor + 3u64] = |atomics|::wasm_op_u32(|atomics|::OP_LOCAL_GET, third_local);
+            ops_pool[cursor + 4u64] = |atomics|::wasm_op_simd_simple(add_subopcode);
+            ops_pool[cursor + 5u64] = |atomics|::wasm_op_u32(|atomics|::OP_LOCAL_SET, dst_local);
+            cursor + 6u64
+        }
+    };
+    outcome
+}
+
+// Emits IEEE minNum/maxNum semantics (selecting the non-NaN lane) matching
+// `source-rust/subsystems/compiler/psi-to-code/targets/wasm/src/simd/float_ops.rs`
+// (`:WasmMinNum`) using pure stack-to-stack `v128` local reads.
+machine emit_v128_float_minmax(
+    minmax_subopcode: u32,
+    eq_subopcode: u32,
+    dst_local: u32,
+    left_local: u32,
+    right_local: u32,
+    ops_pool: @mutable [|atomics|::WasmOp],
+    cursor: u64
+) -> u64
+    requires ops_pool.length <= WASM_OPS_INDEX_LIMIT && cursor <= ops_pool.length
+    ensures ops_pool.length <= WASM_OPS_INDEX_LIMIT && result <= ops_pool.length + 3u64
+{
+    let outcome: u64 = match ops_pool.length - cursor < 14u64 {
+        true -> ops_pool.length + 1u64,
+        false -> {
+            ops_pool[cursor] = |atomics|::wasm_op_u32(|atomics|::OP_LOCAL_GET, left_local);
+            ops_pool[cursor + 1u64] = |atomics|::wasm_op_u32(|atomics|::OP_LOCAL_GET, right_local);
+            ops_pool[cursor + 2u64] = |atomics|::wasm_op_simd_simple(minmax_subopcode);
+            ops_pool[cursor + 3u64] = |atomics|::wasm_op_u32(|atomics|::OP_LOCAL_GET, left_local);
+            ops_pool[cursor + 4u64] = |atomics|::wasm_op_u32(|atomics|::OP_LOCAL_GET, right_local);
+            ops_pool[cursor + 5u64] = |atomics|::wasm_op_u32(|atomics|::OP_LOCAL_GET, right_local);
+            ops_pool[cursor + 6u64] = |atomics|::wasm_op_simd_simple(eq_subopcode);
+            ops_pool[cursor + 7u64] = |atomics|::wasm_op_simd_simple(|simd|::SUBOP_V128_BITSELECT);
+            ops_pool[cursor + 8u64] = |atomics|::wasm_op_u32(|atomics|::OP_LOCAL_GET, right_local);
+            ops_pool[cursor + 9u64] = |atomics|::wasm_op_u32(|atomics|::OP_LOCAL_GET, left_local);
+            ops_pool[cursor + 10u64] = |atomics|::wasm_op_u32(|atomics|::OP_LOCAL_GET, left_local);
+            ops_pool[cursor + 11u64] = |atomics|::wasm_op_simd_simple(eq_subopcode);
+            ops_pool[cursor + 12u64] = |atomics|::wasm_op_simd_simple(|simd|::SUBOP_V128_BITSELECT);
+            ops_pool[cursor + 13u64] = |atomics|::wasm_op_u32(|atomics|::OP_LOCAL_SET, dst_local);
+            cursor + 14u64
+        }
+    };
+    outcome
+}
+
+machine emit_v128_bitselect(
+    dst_local: u32,
+    mask_local: u32,
+    when_true_local: u32,
+    when_false_local: u32,
+    ops_pool: @mutable [|atomics|::WasmOp],
+    cursor: u64
+) -> u64
+    requires ops_pool.length <= WASM_OPS_INDEX_LIMIT && cursor <= ops_pool.length
+    ensures ops_pool.length <= WASM_OPS_INDEX_LIMIT && result <= ops_pool.length + 3u64
+{
+    let outcome: u64 = match ops_pool.length - cursor < 5u64 {
+        true -> ops_pool.length + 1u64,
+        false -> {
+            // Wasm `v128.bitselect(v1, v2, c)` selects `(v1 & c) | (v2 & !c)`.
+            ops_pool[cursor] = |atomics|::wasm_op_u32(|atomics|::OP_LOCAL_GET, when_true_local);
+            ops_pool[cursor + 1u64] = |atomics|::wasm_op_u32(|atomics|::OP_LOCAL_GET, when_false_local);
+            ops_pool[cursor + 2u64] = |atomics|::wasm_op_u32(|atomics|::OP_LOCAL_GET, mask_local);
+            ops_pool[cursor + 3u64] = |atomics|::wasm_op_simd_simple(|simd|::SUBOP_V128_BITSELECT);
+            ops_pool[cursor + 4u64] = |atomics|::wasm_op_u32(|atomics|::OP_LOCAL_SET, dst_local);
+            cursor + 5u64
+        }
+    };
+    outcome
+}
+
+// Wire selector numbers verified against
+// `source-rust/subsystems/compiler/psi/artifact/wire/src/codecs/wire_fields.rs::PackedFloatBinary`.
+machine emit_packed_float_binary(
+    selector: u8,
+    dst_local: u32,
+    left_local: u32,
+    right_local: u32,
+    ops_pool: @mutable [|atomics|::WasmOp],
+    cursor: u64
+) -> u64
+    requires ops_pool.length <= WASM_OPS_INDEX_LIMIT && cursor <= ops_pool.length
+    ensures ops_pool.length <= WASM_OPS_INDEX_LIMIT && result <= ops_pool.length + 3u64
+{
+    let outcome: u64 = match selector {
+        0u8 -> emit_v128_binary(|simd|::SUBOP_F32X4_ADD, dst_local, left_local, right_local, ops_pool, cursor),
+        1u8 -> emit_v128_binary(SUBOP_F32X4_SUB, dst_local, left_local, right_local, ops_pool, cursor),
+        2u8 -> emit_v128_binary(SUBOP_F32X4_MUL, dst_local, left_local, right_local, ops_pool, cursor),
+        8u8 -> emit_v128_binary(SUBOP_F32X4_DIV, dst_local, left_local, right_local, ops_pool, cursor),
+        9u8 -> emit_v128_binary(|simd|::SUBOP_F64X2_ADD, dst_local, left_local, right_local, ops_pool, cursor),
+        10u8 -> emit_v128_binary(SUBOP_F64X2_SUB, dst_local, left_local, right_local, ops_pool, cursor),
+        11u8 -> emit_v128_binary(SUBOP_F64X2_MUL, dst_local, left_local, right_local, ops_pool, cursor),
+        12u8 -> emit_v128_binary(SUBOP_F64X2_DIV, dst_local, left_local, right_local, ops_pool, cursor),
+        13u8 -> emit_v128_binary(SUBOP_F32X4_EQ, dst_local, left_local, right_local, ops_pool, cursor),
+        14u8 -> emit_v128_binary(SUBOP_F32X4_LT, dst_local, left_local, right_local, ops_pool, cursor),
+        15u8 -> emit_v128_binary(SUBOP_F32X4_LE, dst_local, left_local, right_local, ops_pool, cursor),
+        16u8 -> emit_v128_binary(SUBOP_F64X2_EQ, dst_local, left_local, right_local, ops_pool, cursor),
+        17u8 -> emit_v128_binary(SUBOP_F64X2_LT, dst_local, left_local, right_local, ops_pool, cursor),
+        18u8 -> emit_v128_binary(SUBOP_F64X2_LE, dst_local, left_local, right_local, ops_pool, cursor),
+        19u8 -> emit_v128_float_minmax(SUBOP_F32X4_MIN, SUBOP_F32X4_EQ, dst_local, left_local, right_local, ops_pool, cursor),
+        20u8 -> emit_v128_float_minmax(SUBOP_F32X4_MAX, SUBOP_F32X4_EQ, dst_local, left_local, right_local, ops_pool, cursor),
+        21u8 -> emit_v128_float_minmax(SUBOP_F64X2_MIN, SUBOP_F64X2_EQ, dst_local, left_local, right_local, ops_pool, cursor),
+        22u8 -> emit_v128_float_minmax(SUBOP_F64X2_MAX, SUBOP_F64X2_EQ, dst_local, left_local, right_local, ops_pool, cursor),
+        _ -> ops_pool.length + 3u64
+    };
+    outcome
+}
+
+// Wire selector numbers verified against
+// `source-rust/subsystems/compiler/psi/artifact/wire/src/codecs/wire_fields.rs::PackedFloatUnary`.
+machine emit_packed_float_unary(
+    selector: u8,
+    dst_local: u32,
+    left_local: u32,
+    ops_pool: @mutable [|atomics|::WasmOp],
+    cursor: u64
+) -> u64
+    requires ops_pool.length <= WASM_OPS_INDEX_LIMIT && cursor <= ops_pool.length
+    ensures ops_pool.length <= WASM_OPS_INDEX_LIMIT && result <= ops_pool.length + 3u64
+{
+    let subopcode: u32 = match selector {
+        2u8 -> SUBOP_F32X4_SQRT,
+        3u8 -> SUBOP_F64X2_SQRT,
+        4u8 -> SUBOP_F32X4_CONVERT_I32X4_S,
+        5u8 -> SUBOP_I32X4_TRUNC_SAT_F32X4_S,
+        6u8 -> SUBOP_F32X4_NEG,
+        8u8 -> SUBOP_F32X4_ABS,
+        9u8 -> SUBOP_F64X2_ABS,
+        10u8 -> SUBOP_F64X2_NEG,
+        _ -> SUBOP_UNSUPPORTED
+    };
+    let outcome: u64 = match subopcode == SUBOP_UNSUPPORTED {
+        true -> ops_pool.length + 3u64,
+        false -> emit_v128_unary(subopcode, dst_local, left_local, ops_pool, cursor)
+    };
+    outcome
+}
+
+// Wire selector numbers verified against
+// `source-rust/subsystems/compiler/psi/artifact/wire/src/codecs/wire_fields.rs::PackedFloatTernary`.
+machine emit_packed_float_ternary(
+    selector: u8,
+    dst_local: u32,
+    left_local: u32,
+    right_local: u32,
+    third_local: u32,
+    ops_pool: @mutable [|atomics|::WasmOp],
+    cursor: u64
+) -> u64
+    requires ops_pool.length <= WASM_OPS_INDEX_LIMIT && cursor <= ops_pool.length
+    ensures ops_pool.length <= WASM_OPS_INDEX_LIMIT && result <= ops_pool.length + 3u64
+{
+    let outcome: u64 = match selector {
+        0u8 -> emit_v128_fma(SUBOP_F32X4_MUL, |simd|::SUBOP_F32X4_ADD, dst_local, left_local, right_local, third_local, ops_pool, cursor),
+        5u8 -> emit_v128_fma(SUBOP_F64X2_MUL, |simd|::SUBOP_F64X2_ADD, dst_local, left_local, right_local, third_local, ops_pool, cursor),
+        6u8 -> emit_v128_bitselect(dst_local, left_local, right_local, third_local, ops_pool, cursor),
+        _ -> ops_pool.length + 3u64
+    };
+    outcome
+}
+
+// Wire selector numbers verified against
+// `source-rust/subsystems/compiler/psi/artifact/wire/src/codecs/wire_fields.rs::PackedIntegerBinary`.
+machine packed_integer_binary_subop(
+    selector: u8
+) -> u32 {
+    let outcome: u32 = match selector {
+        0u8 -> |simd|::SUBOP_I16X8_ADD,
+        1u8 -> SUBOP_I16X8_SUB,
+        3u8 -> |simd|::SUBOP_I8X16_ADD,
+        4u8 -> SUBOP_I16X8_MIN_S,
+        5u8 -> SUBOP_I16X8_GT_S,
+        6u8 -> |simd|::SUBOP_V128_AND,
+        8u8 -> |simd|::SUBOP_I32X4_ADD,
+        10u8 -> |simd|::SUBOP_V128_XOR,
+        13u8 -> SUBOP_I16X8_MUL,
+        14u8 -> |simd|::SUBOP_I8X16_SWIZZLE,
+        15u8 -> |simd|::SUBOP_V128_OR,
+        16u8 -> |simd|::SUBOP_I32X4_ADD,
+        17u8 -> SUBOP_I32X4_MUL,
+        18u8 -> SUBOP_I32X4_SUB,
+        19u8 -> SUBOP_I16X8_NARROW_I32X4_S,
+        21u8 -> SUBOP_I8X16_NARROW_I16X8_U,
+        22u8 -> SUBOP_I8X16_EQ,
+        23u8 -> SUBOP_I8X16_GT_S,
+        24u8 -> |simd|::SUBOP_V128_AND,
+        25u8 -> |simd|::SUBOP_V128_AND,
+        27u8 -> |simd|::SUBOP_V128_XOR,
+        28u8 -> |simd|::SUBOP_V128_OR,
+        33u8 -> SUBOP_I8X16_SUB,
+        34u8 -> SUBOP_I8X16_MIN_U,
+        35u8 -> SUBOP_I8X16_MAX_U,
+        36u8 -> SUBOP_I32X4_EQ,
+        37u8 -> SUBOP_I32X4_GT_S,
+        39u8 -> SUBOP_I16X8_Q15MULR_SAT_S,
+        40u8 -> |simd|::SUBOP_I64X2_ADD,
+        41u8 -> SUBOP_I64X2_SUB,
+        42u8 -> SUBOP_I16X8_MAX_S,
+        43u8 -> SUBOP_I16X8_EQ,
+        44u8 -> SUBOP_I32X4_SUB,
+        45u8 -> SUBOP_I8X16_ADD_SAT_U,
+        46u8 -> SUBOP_I8X16_SUB_SAT_U,
+        47u8 -> SUBOP_I8X16_ADD_SAT_S,
+        48u8 -> SUBOP_I8X16_SUB_SAT_S,
+        49u8 -> SUBOP_I16X8_ADD_SAT_S,
+        50u8 -> SUBOP_I16X8_SUB_SAT_S,
+        51u8 -> SUBOP_I16X8_ADD_SAT_U,
+        52u8 -> SUBOP_I16X8_SUB_SAT_U,
+        53u8 -> SUBOP_I8X16_MIN_S,
+        54u8 -> SUBOP_I8X16_MAX_S,
+        55u8 -> SUBOP_I16X8_MIN_U,
+        56u8 -> SUBOP_I16X8_MAX_U,
+        57u8 -> SUBOP_I32X4_MIN_S,
+        58u8 -> SUBOP_I32X4_MAX_S,
+        59u8 -> SUBOP_I32X4_MIN_U,
+        60u8 -> SUBOP_I32X4_MAX_U,
+        61u8 -> SUBOP_I8X16_AVGR_U,
+        62u8 -> SUBOP_I16X8_AVGR_U,
+        64u8 -> SUBOP_I32X4_DOT_I16X8_S,
+        65u8 -> SUBOP_I64X2_EQ,
+        66u8 -> SUBOP_I64X2_GT_S,
+        72u8 -> |simd|::SUBOP_V128_AND,
+        74u8 -> |simd|::SUBOP_V128_OR,
+        75u8 -> |simd|::SUBOP_V128_XOR,
+        76u8 -> |simd|::SUBOP_V128_OR,
+        77u8 -> |simd|::SUBOP_V128_XOR,
+        78u8 -> |simd|::SUBOP_V128_AND,
+        80u8 -> |simd|::SUBOP_V128_OR,
+        81u8 -> |simd|::SUBOP_V128_XOR,
+        82u8 -> |simd|::SUBOP_V128_AND,
+        84u8 -> |simd|::SUBOP_V128_OR,
+        85u8 -> |simd|::SUBOP_V128_XOR,
+        116u8 -> SUBOP_I16X8_GE_U,
+        117u8 -> SUBOP_I16X8_GT_U,
+        _ -> SUBOP_UNSUPPORTED
+    };
+    outcome
+}
+
+machine is_packed_integer_andnot_selector(
+    selector: u8
+) -> bool8 {
+    selector == 7u8 || selector == 26u8 || selector == 73u8 || selector == 79u8 || selector == 83u8 || selector == 86u8
+}
+
+machine emit_packed_integer_binary(
+    selector: u8,
+    dst_local: u32,
+    left_local: u32,
+    right_local: u32,
+    ops_pool: @mutable [|atomics|::WasmOp],
+    cursor: u64
+) -> u64
+    requires ops_pool.length <= WASM_OPS_INDEX_LIMIT && cursor <= ops_pool.length
+    ensures ops_pool.length <= WASM_OPS_INDEX_LIMIT && result <= ops_pool.length + 3u64
+{
+    let outcome: u64 = match is_packed_integer_andnot_selector(selector) {
+        // Omega `BitAndNot*` semantics are `!left & right`, whereas Wasm
+        // `v128.andnot(a, b)` computes `a & !b`, so push `right` before `left`.
+        true -> emit_v128_binary(|simd|::SUBOP_V128_ANDNOT, dst_local, right_local, left_local, ops_pool, cursor),
+        false -> {
+            let subopcode: u32 = packed_integer_binary_subop(selector);
+            match subopcode == SUBOP_UNSUPPORTED {
+                true -> ops_pool.length + 3u64,
+                false -> emit_v128_binary(subopcode, dst_local, left_local, right_local, ops_pool, cursor)
+            }
+        }
+    };
+    outcome
+}
+
+// Wire selector numbers verified against
+// `source-rust/subsystems/compiler/psi/artifact/wire/src/codecs/wire_fields.rs::PackedIntegerUnary`.
+machine emit_packed_integer_unary(
+    selector: u8,
+    immediate_magnitude: u64,
+    dst_local: u32,
+    left_local: u32,
+    ops_pool: @mutable [|atomics|::WasmOp],
+    cursor: u64
+) -> u64
+    requires ops_pool.length <= WASM_OPS_INDEX_LIMIT && cursor <= ops_pool.length
+    ensures ops_pool.length <= WASM_OPS_INDEX_LIMIT && result <= ops_pool.length + 3u64
+{
+    let outcome: u64 = match selector {
+        6u8 -> emit_v128_unary(SUBOP_I16X8_ABS, dst_local, left_local, ops_pool, cursor),
+        16u8 -> emit_v128_unary(SUBOP_I32X4_EXTEND_LOW_I16X8_S, dst_local, left_local, ops_pool, cursor),
+        17u8 -> emit_v128_unary(SUBOP_I32X4_EXTEND_HIGH_I16X8_S, dst_local, left_local, ops_pool, cursor),
+        27u8 -> emit_v128_unary(SUBOP_I8X16_ABS, dst_local, left_local, ops_pool, cursor),
+        28u8 -> emit_v128_unary(SUBOP_I32X4_ABS, dst_local, left_local, ops_pool, cursor),
+        0u8 ->
+            match immediate_magnitude < 16u64 {
+                true -> emit_v128_shift(SUBOP_I16X8_SHR_S, immediate_magnitude as u32, dst_local, left_local, ops_pool, cursor),
+                false -> ops_pool.length + 3u64
+            },
+        23u8 ->
+            match immediate_magnitude < 16u64 {
+                true -> emit_v128_shift(SUBOP_I16X8_SHL, immediate_magnitude as u32, dst_local, left_local, ops_pool, cursor),
+                false -> ops_pool.length + 3u64
+            },
+        24u8 ->
+            match immediate_magnitude < 16u64 {
+                true -> emit_v128_shift(SUBOP_I16X8_SHR_U, immediate_magnitude as u32, dst_local, left_local, ops_pool, cursor),
+                false -> ops_pool.length + 3u64
+            },
+        7u8 ->
+            match immediate_magnitude < 32u64 {
+                true -> emit_v128_shift(SUBOP_I32X4_SHR_S, immediate_magnitude as u32, dst_local, left_local, ops_pool, cursor),
+                false -> ops_pool.length + 3u64
+            },
+        20u8 ->
+            match immediate_magnitude < 32u64 {
+                true -> emit_v128_shift(SUBOP_I32X4_SHL, immediate_magnitude as u32, dst_local, left_local, ops_pool, cursor),
+                false -> ops_pool.length + 3u64
+            },
+        21u8 ->
+            match immediate_magnitude < 32u64 {
+                true -> emit_v128_shift(SUBOP_I32X4_SHR_U, immediate_magnitude as u32, dst_local, left_local, ops_pool, cursor),
+                false -> ops_pool.length + 3u64
+            },
+        32u8 ->
+            match immediate_magnitude < 32u64 {
+                true -> emit_v128_shift(SUBOP_I32X4_SHL, immediate_magnitude as u32, dst_local, left_local, ops_pool, cursor),
+                false -> ops_pool.length + 3u64
+            },
+        33u8 ->
+            match immediate_magnitude < 32u64 {
+                true -> emit_v128_shift(SUBOP_I32X4_SHR_U, immediate_magnitude as u32, dst_local, left_local, ops_pool, cursor),
+                false -> ops_pool.length + 3u64
+            },
+        25u8 ->
+            match immediate_magnitude < 64u64 {
+                true -> emit_v128_shift(SUBOP_I64X2_SHL, immediate_magnitude as u32, dst_local, left_local, ops_pool, cursor),
+                false -> ops_pool.length + 3u64
+            },
+        26u8 ->
+            match immediate_magnitude < 64u64 {
+                true -> emit_v128_shift(SUBOP_I64X2_SHR_U, immediate_magnitude as u32, dst_local, left_local, ops_pool, cursor),
+                false -> ops_pool.length + 3u64
+            },
+        62u8 -> emit_v128_copy(dst_local, left_local, ops_pool, cursor),
+        63u8 -> emit_v128_copy(dst_local, left_local, ops_pool, cursor),
+        64u8 -> emit_v128_copy(dst_local, left_local, ops_pool, cursor),
+        65u8 -> emit_v128_copy(dst_local, left_local, ops_pool, cursor),
+        76u8 -> emit_v128_copy(dst_local, left_local, ops_pool, cursor),
+        77u8 -> emit_v128_copy(dst_local, left_local, ops_pool, cursor),
+        _ -> ops_pool.length + 3u64
+    };
+    outcome
+}
+
+/// Emits pure stack-to-stack `v128` `WasmOp` sequences directly into
+/// `ops_pool[cursor..]` for 128-bit packed integer and float SIMD operations.
+///
+/// Return conventions (matching `emit.omg`):
+/// - `<= ops_pool.length`: success, next ops cursor
+/// - `ops_pool.length + 1u64`: capacity exceeded
+/// - `ops_pool.length + 3u64`: unsupported operation or selector (fail closed)
+public machine emit_packed_v128_op(
+    op_kind: u8,
+    selector: u8,
+    immediate_magnitude: u64,
+    dst_local: u32,
+    left_local: u32,
+    right_local: u32,
+    third_local: u32,
+    ops_pool: @mutable [|atomics|::WasmOp],
+    cursor: u64
+) -> u64
+    requires ops_pool.length <= WASM_OPS_INDEX_LIMIT && cursor <= ops_pool.length
+    ensures ops_pool.length <= WASM_OPS_INDEX_LIMIT && result <= ops_pool.length + 3u64
+{
+    let outcome: u64 = match {
+        op_kind == |abstract_ir|::ADMIT_OP_PACKED_FLOAT_BINARY -> emit_packed_float_binary(selector, dst_local, left_local, right_local, ops_pool, cursor),
+        op_kind == |abstract_ir|::ADMIT_OP_PACKED_FLOAT_UNARY -> emit_packed_float_unary(selector, dst_local, left_local, ops_pool, cursor),
+        op_kind == |abstract_ir|::ADMIT_OP_PACKED_FLOAT_TERNARY ->
+            emit_packed_float_ternary(selector, dst_local, left_local, right_local, third_local, ops_pool, cursor),
+        op_kind == |abstract_ir|::ADMIT_OP_PACKED_INTEGER_BINARY -> emit_packed_integer_binary(selector, dst_local, left_local, right_local, ops_pool, cursor),
+        op_kind == |abstract_ir|::ADMIT_OP_PACKED_INTEGER_UNARY ->
+            emit_packed_integer_unary(selector, immediate_magnitude, dst_local, left_local, ops_pool, cursor),
+        _ -> ops_pool.length + 3u64
+    };
+    outcome
+}
