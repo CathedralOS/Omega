@@ -2998,32 +2998,6 @@ machine forms_share_atom(
     left.valid && right.valid && forms_share_atom_step(forms, left, right, 0u64)
 }
 
-machine form_is_unit_single_atom(
-    forms: @|affine|::NormalForms,
-    form: |affine|::Form
-) -> bool8 {
-    form.valid && (form.length == 0u64 || (form.length == 1u64 && |affine|::item(forms, form, 0u64).amount == 1i64))
-}
-
-machine form_is_unit_diff_in_graph(
-    forms: @|affine|::NormalForms,
-    form: |affine|::Form
-) -> bool8 {
-    form.valid && match {
-        form.length == 0u64 -> true,
-        form.length == 1u64 -> {
-            let amt: i64 = |affine|::item(forms, form, 0u64).amount;
-            amt == 1i64 || amt == -1i64
-        },
-        form.length == 2u64 -> {
-            let a0: i64 = |affine|::item(forms, form, 0u64).amount;
-            let a1: i64 = |affine|::item(forms, form, 1u64).amount;
-            (a0 == 1i64 && a1 == -1i64) || (a0 == -1i64 && a1 == 1i64)
-        },
-        _ -> false
-    }
-}
-
 machine affine_premise_bound_proves(
     storage: @|arena|::SymbolicPropArena,
     cache: @mutable OrderScratch,
@@ -3075,9 +3049,7 @@ machine affine_premise_bound_proves(
             false -> {
                 let idx: u64 = remaining - 1u64;
                 let premise: TranslatedOrderFact = |db|::as_slice::<TranslatedOrderFact>(@cache.orders)[idx];
-                let simple_goal_and_graph_edge: bool8 = form_is_unit_single_atom(@cache.forms, lhs_form) && form_is_unit_single_atom(@cache.forms, rhs_form)
-                    && form_is_unit_diff_in_graph(@cache.forms, premise.distance);
-                let premise_relevant: bool8 = !simple_goal_and_graph_edge && premise.distance.valid && (premise.distance.length > 2u64 || forms_share_atom(
+                let premise_relevant: bool8 = premise.distance.valid && (premise.distance.length > 2u64 || forms_share_atom(
                     @cache.forms,
                     premise.distance,
                     lhs_form

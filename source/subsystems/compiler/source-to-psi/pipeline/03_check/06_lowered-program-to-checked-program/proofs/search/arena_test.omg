@@ -3149,3 +3149,95 @@ public machine test_address_exact_cast_and_wide_address_bound_twins()
     |splitting|::release_search_scratch(move scratch);
     |arena|::symbolic_arena_release(move storage);
 }
+
+public machine u64_max_overflow_guard_via_unit_diff_premise_twins()
+    satisfies ArenaTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    mutable storage: |arena|::SymbolicPropArena = new_arena();
+    mutable scratch: |splitting|::SearchScratch = |splitting|::create_search_scratch();
+    let full_opts: |splitting|::SearchOptions = |splitting|::default_options();
+    let cases: [u64; 0] = [];
+    let none: [u32; 0] = [];
+
+    let u64_ty: u32 = |arena|::symbolic_arena_intern_int_type(
+        @mutable storage,
+        |arena|::IntTypeRow {
+            carrier: |terms|::FIXED,
+            sign: |terms|::UNSIGNED,
+            bits: 64u16
+        }
+    );
+    let u64_sc: u32 = |arena|::symbolic_arena_intern_scalar_type(
+        @mutable storage,
+        |arena|::ScalarTypeRow {
+            kind: |terms|::INTEGER,
+            int_carrier: |terms|::FIXED,
+            int_bits: 64u16,
+            ..
+        }
+    );
+    let bool_sc: u32 = |arena|::symbolic_arena_intern_scalar_type(@mutable storage, |arena|::ScalarTypeRow { kind: |terms|::BOOLEAN,.. });
+
+    let v_idx: u32 = |arena|::symbolic_arena_intern_scalar_value(@mutable storage, 10u32, u64_sc);
+    let v_tot: u32 = |arena|::symbolic_arena_intern_scalar_value(@mutable storage, 11u32, u64_sc);
+    let v_val: u32 = |arena|::symbolic_arena_intern_scalar_value(@mutable storage, 12u32, u64_sc);
+    let v_ok: u32 = |arena|::symbolic_arena_intern_scalar_value(@mutable storage, 13u32, bool_sc);
+    let s_one: u32 = |arena|::symbolic_arena_intern_scalar_int(@mutable storage, u64_ty, 1u64, false);
+    let s_true: u32 = |arena|::symbolic_arena_intern_scalar_bool(@mutable storage, true);
+    let s_false: u32 = |arena|::symbolic_arena_intern_scalar_bool(@mutable storage, false);
+    let s_idx_plus_1: u32 = |arena|::symbolic_arena_intern_scalar_binary(@mutable storage, |kinds|::SCALAR_KIND_EXACT_ADD, v_idx, s_one, u64_ty);
+
+    let p_idx_lt_tot: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_LESS_THAN, v_idx, v_tot);
+    let p_tot_le_idx: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_LESS_OR_EQUAL, v_tot, v_idx);
+    let p_val_eq: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_EQUAL, v_val, s_idx_plus_1);
+    let p_val_lt_tot: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_LESS_THAN, v_val, v_tot);
+    let p_tot_le_val: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_LESS_OR_EQUAL, v_tot, v_val);
+    let p_ok_true: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_EQUAL, v_ok, s_true);
+    let p_ok_false: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_EQUAL, v_ok, s_false);
+
+    let m_idx: u32 = |arena|::symbolic_arena_intern_math_embed(@mutable storage, v_idx);
+    let m_two: u32 = |arena|::symbolic_arena_intern_math_literal_inline(@mutable storage, 2u64, false);
+    let m_three: u32 = |arena|::symbolic_arena_intern_math_literal_inline(@mutable storage, 3u64, false);
+    let m_u64_max: u32 = |arena|::symbolic_arena_intern_math_literal_inline(@mutable storage, 18446744073709551615u64, false);
+    let m_idx_plus_2: u32 = |arena|::symbolic_arena_intern_math_binary(@mutable storage, |kinds|::MATH_KIND_ADD, m_idx, m_two);
+    let m_idx_plus_3: u32 = |arena|::symbolic_arena_intern_math_binary(@mutable storage, |kinds|::MATH_KIND_ADD, m_idx, m_three);
+    let g_add2_ok: u32 = |arena|::symbolic_arena_intern_math_relation(@mutable storage, |arena|::PROP_NODE_MATH_LESS_OR_EQUAL, m_idx_plus_2, m_u64_max);
+    let g_add3_ok: u32 = |arena|::symbolic_arena_intern_math_relation(@mutable storage, |arena|::PROP_NODE_MATH_LESS_OR_EQUAL, m_idx_plus_3, m_u64_max);
+
+    // Positive 1: direct `idx < tot /\ val == idx + 1 /\ val < tot |- embed(idx) + 2 <= u64::MAX`.
+    let pre_direct: [u32; 3] = [p_idx_lt_tot, p_val_eq, p_val_lt_tot];
+    expect(|splitting|::symbolic_prove_under(@mutable storage, @mutable scratch, @pre_direct[..], @none[..], g_add2_ok, full_opts, @cases[..]).proved);
+
+    // Positive 2: 3-arm join disjunction (`gamma_invoke::parse_arguments` shape) with `idx < tot /\ ok == true`
+    // refutes arm 1 (`tot <= idx`) and arm 2 (`ok == false`), leaving arm 3 (`val == idx + 1 /\ val < tot`).
+    let arm1_items: [u32; 2] = [p_tot_le_idx, p_ok_true];
+    let arm1: u32 = |arena|::symbolic_arena_intern_conjunction(@mutable storage, @arm1_items[..]);
+    let arm2_items: [u32; 4] = [p_idx_lt_tot, p_val_eq, p_tot_le_val, p_ok_false];
+    let arm2: u32 = |arena|::symbolic_arena_intern_conjunction(@mutable storage, @arm2_items[..]);
+    let arm3_items: [u32; 4] = [p_idx_lt_tot, p_val_eq, p_val_lt_tot, p_ok_true];
+    let arm3: u32 = |arena|::symbolic_arena_intern_conjunction(@mutable storage, @arm3_items[..]);
+    let join_arms: [u32; 3] = [arm1, arm2, arm3];
+    let join_disj: u32 = |arena|::symbolic_arena_intern_disjunction(@mutable storage, @join_arms[..]);
+    let pre_join: [u32; 3] = [join_disj, p_idx_lt_tot, p_ok_true];
+    expect(|splitting|::symbolic_prove_under(@mutable storage, @mutable scratch, @pre_join[..], @none[..], g_add2_ok, full_opts, @cases[..]).proved);
+
+    // Negative twin 1: only `idx < tot` (missing `val < tot`) MUST refuse `embed(idx) + 2 <= u64::MAX`.
+    let pre_weak: [u32; 2] = [p_idx_lt_tot, p_val_eq];
+    expect(!|splitting|::symbolic_prove_under(@mutable storage, @mutable scratch, @pre_weak[..], @none[..], g_add2_ok, full_opts, @cases[..]).proved);
+
+    // Negative twin 2: off-by-one `embed(idx) + 3 <= u64::MAX` under `idx + 1 < tot` MUST refuse.
+    expect(!|splitting|::symbolic_prove_under(@mutable storage, @mutable scratch, @pre_direct[..], @none[..], g_add3_ok, full_opts, @cases[..]).proved);
+
+    // Negative twin 3: buggy arm 2 with `ok == true` when `val >= tot` MUST refuse `embed(idx) + 2 <= u64::MAX`.
+    let bad_arm2_items: [u32; 4] = [p_idx_lt_tot, p_val_eq, p_tot_le_val, p_ok_true];
+    let bad_arm2: u32 = |arena|::symbolic_arena_intern_conjunction(@mutable storage, @bad_arm2_items[..]);
+    let bad_join_arms: [u32; 3] = [arm1, bad_arm2, arm3];
+    let bad_join_disj: u32 = |arena|::symbolic_arena_intern_disjunction(@mutable storage, @bad_join_arms[..]);
+    let pre_bad_join: [u32; 3] = [bad_join_disj, p_idx_lt_tot, p_ok_true];
+    expect(!|splitting|::symbolic_prove_under(@mutable storage, @mutable scratch, @pre_bad_join[..], @none[..], g_add2_ok, full_opts, @cases[..]).proved);
+
+    |splitting|::release_search_scratch(move scratch);
+    |arena|::symbolic_arena_release(move storage);
+}
