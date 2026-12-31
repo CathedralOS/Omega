@@ -12,7 +12,9 @@ registered package bindings under the
 ## Packages available to the initial Build
 
 For `omega build build.omg`, the driver supplies the toolchain's core and Build
-libraries by convention, and the project declares extra packages in its
+libraries by convention and makes the toolchain's
+[compiler interfaces](toolchain.md#compiler-libraries) available by explicit
+import. The project declares extra packages in its
 checked-in Build source. The CLI has no flag to inject a package binding into
 the initial Build, though an embedding host may pass incoming bindings
 directly. A Build can select a

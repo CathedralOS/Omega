@@ -9,7 +9,8 @@ System has no such privilege: it is an ordinary fetchable package that projects
 may replace, split, omit, or retire. Its name, repository, lineage, path,
 filenames, and same-spelled declarations grant no compiler authority.
 Freestanding programs need no system, and the Build protocol works without it.
-Package-aware compilation gives a magic toolchain mount only to core; ordinary
+The toolchain supplies core, the Build protocol and the explicit
+[compiler interfaces](#compiler-libraries) under `{omega}`. Ordinary
 libraries use declared dependency edges and package-local imports.
 
 Ownership comes from the resolved graph, not from running a library's build
@@ -25,6 +26,27 @@ code needs a build dependency, product code needs an ordinary dependency, and
 using both needs both edges. Neither edge grants ambient host services or makes
 host and target type instances interchangeable. See
 [dependency scopes](../build/scoped_execution.md#two-checked-contexts).
+
+## Compiler libraries
+
+The toolchain supplies the following version-matched library interfaces
+offline in both Build and product contexts. An explicit import selects the
+interface from the same verified toolchain as core. Missing or incompatible
+interfaces fail selection. Resolution never fetches Git sources or searches
+the project for replacements.
+
+| Import | Purpose |
+| --- | --- |
+| `{omega}/compiler/chi.omg` | Construct and inspect [Chi](../chi/chi.md) in memory and exchange explicit Chi artifacts. |
+| `{omega}/compiler/psi.omg` | Inspect [Psi](../terminal-psi/product.md) and exchange portable artifacts under the existing admission rules. |
+| `{omega}/compiler/compiler.omg` | Invoke compilation, checking, publication and native emission through the same compiler used by the CLI. |
+
+Pure Chi construction with caller-supplied storage is available under
+`reaches none`. A builder-only consumer has no dependency on the compiler,
+native backends or runtime loader. Importing the compiler grants no ambient
+services, provider selections, installation rights or exemption from Build
+review. The compiler owns admission and verification. A builder, serializer
+or caller cannot mint trusted input by virtue of its distribution.
 
 ## Selecting a bundled package
 
@@ -44,9 +66,10 @@ library bundle. If absent, the driver reports the name and fails; lookup never
 fetches from the network or searches project directories.
 
 Registration gives the immediate product its package binding and reach ceiling;
-the initial Build still starts with core and Build. Switching later to a pinned
-Git source can keep the same import alias and ceiling, with the new source
-going through ordinary dependency review.
+the initial Build starts with core and Build and can explicitly import
+the compiler interfaces. A bundled package such as `system` can later
+switch to a pinned Git source with the same import alias and ceiling.
+The replacement goes through ordinary dependency review.
 
 ## Semantic bindings in a staged Build
 

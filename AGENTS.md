@@ -146,6 +146,8 @@ Format any `source/**/*.omg` files you edit or add with `omega source format <pa
 
 ## The Psi/Omega firewall
 
+- [Chi](wiki/spec/chi/chi.md) separates source preparation from shared lowering within the current `source-to-psi` pipeline. Builders and wire decoders supply untrusted input. Preserve a single obligation producer and lowered-form checker. [Chi implementation](wiki/development/chi.md) requires explicit owner permission and can proceed before self-hosting. The frozen Omega-in-Epsilon subset still applies.
+
 - [source-to-psi](source-rust/subsystems/compiler/source-to-psi/) owns target-neutral source semantics through checked Psi publication; [psi](source-rust/subsystems/compiler/psi/) owns portable IR and encoding; [interpreter](source-rust/subsystems/interpreter/) executes admitted Psi.
 - [psi-to-code](source-rust/subsystems/compiler/psi-to-code/) consumes published Psi and owns target lowering, ABIs, objects, and images; [build](source-rust/subsystems/compiler/build/) runs build planning; [package-manager](source-rust/subsystems/package-manager/) manages packages; [CLI](source-rust/application/) dispatches commands.
 - Follow driver stage ordering in [source driver](source-rust/subsystems/compiler/source-to-psi/driver/driver.rs) and [native driver](source-rust/subsystems/compiler/psi-to-code/driver/driver.rs). ([Source map](source-rust/subsystems/compiler/source-to-psi/README.md) · [Native map](source-rust/subsystems/compiler/psi-to-code/README.md))

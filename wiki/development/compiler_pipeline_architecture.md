@@ -45,7 +45,7 @@ callers and tests move directly to the replacement.
 | Three-tier VM/AST fallback interpreter (`run_compiled_straight_line_loop` + `StraightLineExit::OpFallback` + `CompiledOp::Generic`) | ONE flat compiled bytecode loop dispatching cold custody/atomic/view/wide-int handlers directly |
 | Process-global mutable caches (`OnceLock<Mutex<...>>`, `RwLock` ledgers, TLS feature switches, `RETAINED_*_CACHE`) | Explicit session-owned tables passed linearly through callers; thread-local worker arenas merged once after parallel phases |
 | Re-encoding whole `.psi` artifacts (`self.to_bytes()`) just to re-parse Section 6, or triple `OnceLock` lazy `compact_to_wire()` cycles | Decode `ledger_bytes` directly; explicit `SemanticBody::{Loaded, WireArchive}` |
-| Two-hop lowering ASTs or cloned `syntax` -> `resolved` -> `typed` trees | Frozen `Ast` + disjoint additive `u32` side-tables lowered in one hop (`05_prepared-typed-trees-to-lowered-program`) |
+| Two-hop lowering ASTs or cloned `syntax` -> `resolved` -> `typed` trees | Frozen `Ast` + disjoint additive `u32` side-tables with a borrowed Chi handoff inside Stage 05 |
 | Dead non-pipeline micro-packages (`selected-body`, abandoned unwired Stage 01–05 / interpreter / backend / Stage 06 duplicates) | Live `NN_x-to-y` / `NN_x-to-x` stage packages enforced by `xtask check-boundary`; zero unwired islands |
 | Retired Mark-3 monolith shortcuts (fusing Stages 01–05 into `lower.omg` or backend Stages 01–03 into `emit.omg`, inferring unwritten helper bounds, re-parsing source spans downstream, hard `MAX_*` ceilings, call-site-only generic checking) | Strict linear stage contracts ([AGENTS.md](../../AGENTS.md#conventions-and-workflow)), universal generic checking, growable `DynamicBuffer<T>` / caller-slice storage |
 
@@ -104,6 +104,12 @@ two-level directory layout (`pipeline/<NN_phase>/<NN_x-to-y>/` or
 
 ### 3.1 Frontend Pipeline (`source-to-psi`, Stages `00..07`)
 
+The [Chi contract](../spec/chi/chi.md) divides these responsibilities
+inside Stage 05. `source-to-chi` resolves and extracts authored bodies.
+External admission checks structured input from builders or artifacts.
+Both feed the same `chi-to-psi` lowering, checking and publication.
+The [implementation plan](chi.md) maps that boundary onto both source trees.
+
 ```mermaid
 flowchart TD
     SRC["SourceFiles (FileId -> UTF-8 bytes)"]
@@ -148,9 +154,10 @@ flowchart TD
 
 #### Stage `05` (`02_lower/05_prepared-typed-trees-to-lowered-program`) — Two-Lifetime Streaming Split
 
-Single-hop SSA lowering (`lower_syntax.omg` / compact `OpRow` slab) lowers
-prepared bodies directly into `LoweredProgram` and frees frontend tables,
-splitting lowered state strictly across **two lifetimes**
+The Chi handoff preserves single-pass body lowering and frontend release.
+Use a borrowed view over live tables or reusable body storage. Keep syntax
+and generated-input decoding upstream of common elaboration. Lower into
+`LoweredProgram` with **two lifetimes**
 ([symbolic_tables.omg](../../source/subsystems/compiler/source-to-psi/representations/lowered-program/proofs/symbolic_tables.omg)):
 
 1. **Cross-wave `SymbolicCatalog`** *(survives `clear_wave()`, bounded by program declaration count)*:
