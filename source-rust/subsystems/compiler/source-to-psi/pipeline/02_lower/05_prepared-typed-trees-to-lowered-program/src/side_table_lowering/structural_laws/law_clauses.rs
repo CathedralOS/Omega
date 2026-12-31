@@ -272,22 +272,1086 @@ pub(super) fn expand_math_relation_call(
     Some((resolve_param(body_left)?, resolve_param(body_right)?))
 }
 
-pub(super) fn strip_quotient_cast(
+pub(super) enum RelationArgRef<'a> {
+    TypeRef(TypeReferenceHandle),
+    Static(&'a syntax_trees::expression::StaticMachineArgument),
+}
+
+fn is_level_type_parameter(
+    context: &SideTableContext<'_>,
+    parameter: &syntax_trees::item::TypeParameter,
+) -> bool {
+    match parameter.kind {
+        syntax_trees::item::TypeParameterKind::Const { type_reference }
+        | syntax_trees::item::TypeParameterKind::Value { type_reference }
+            if type_reference.is_valid() =>
+        {
+            context
+                .resolved
+                .type_symbol(context.dense_index, type_reference)
+                .and_then(|sym| context.resolved.intrinsic(sym.raw()))
+                == Some(symbol_resolved_trees::side_table::IntrinsicDeclaration::UniverseLevel)
+        }
+        _ => false,
+    }
+}
+
+pub(super) fn parse_expression_level(
     context: &SideTableContext<'_>,
     expression: ExpressionHandle,
-) -> Option<(u32, ExpressionHandle)> {
+    level_env: &[(symbol_resolved_trees::side_table::SymbolId, Level)],
+) -> Option<Level> {
     let syntax = context.syntax;
-    let ExpressionNode::Cast(cast_handle) = syntax.expressions.expression(expression) else {
+    match syntax.expressions.expression(expression) {
+        ExpressionNode::Integer(literal) => {
+            Some(Level::Constant(u32::try_from(literal.value_u64()?).ok()?))
+        }
+        ExpressionNode::Name {
+            application: None, ..
+        } => {
+            let sym = context
+                .resolved
+                .expression_symbol(context.dense_index, expression)?;
+            level_env
+                .iter()
+                .find(|&&(param_sym, _)| param_sym == sym)
+                .map(|(_, level)| level.clone())
+        }
+        ExpressionNode::Binary(binary) => {
+            if binary.operator != BinaryOperator::Add {
+                return None;
+            }
+            let base = parse_expression_level(context, binary.left, level_env)?;
+            let ExpressionNode::Integer(offset) = syntax.expressions.expression(binary.right)
+            else {
+                return None;
+            };
+            let steps = u32::try_from(offset.value_u64()?).ok()?;
+            let mut level = base;
+            for _ in 0..steps {
+                level = Level::Successor(Box::new(level));
+            }
+            Some(level)
+        }
+        ExpressionNode::Call(call) => {
+            if !call.callee.is_valid()
+                || call.receiver.is_valid()
+                || call.is_runtime_invoke
+                || !call.machine_arguments.is_empty()
+                || !call.lifetime_arguments.is_empty()
+                || !call.evidence_arguments.is_empty()
+                || call
+                    .operational_acknowledgement
+                    .has_waiting_acknowledgement()
+            {
+                return None;
+            }
+            let ExpressionNode::Name {
+                application: None, ..
+            } = syntax.expressions.expression(call.callee)
+            else {
+                return None;
+            };
+            let callee_symbol = context
+                .resolved
+                .expression_symbol(context.dense_index, call.callee)?;
+            if context.resolved.intrinsic(callee_symbol.raw())
+                != Some(symbol_resolved_trees::side_table::IntrinsicDeclaration::ProofMaximumLevel)
+            {
+                return None;
+            }
+            let [left_expr, right_expr] = syntax.expressions.expression_handles(call.arguments)
+            else {
+                return None;
+            };
+            let left = parse_expression_level(context, *left_expr, level_env)?;
+            let right = parse_expression_level(context, *right_expr, level_env)?;
+            Some(Level::Maximum(Box::new(left), Box::new(right)))
+        }
+        _ => None,
+    }
+}
+
+pub(super) fn parse_type_ref_level(
+    context: &SideTableContext<'_>,
+    handle: TypeReferenceHandle,
+    level_env: &[(symbol_resolved_trees::side_table::SymbolId, Level)],
+) -> Option<Level> {
+    if !handle.is_valid() {
+        return None;
+    }
+    match context.syntax.type_references.type_reference(handle) {
+        syntax_trees::types::TypeReferenceNode::ConstExpression(expr) => {
+            parse_expression_level(context, *expr, level_env)
+        }
+        syntax_trees::types::TypeReferenceNode::Named(_) => {
+            let sym = context.resolved.type_symbol(context.dense_index, handle)?;
+            level_env
+                .iter()
+                .find(|&&(param_sym, _)| param_sym == sym)
+                .map(|(_, level)| level.clone())
+        }
+        _ => None,
+    }
+}
+
+pub(super) fn parse_static_arg_level(
+    context: &SideTableContext<'_>,
+    argument: &syntax_trees::expression::StaticMachineArgument,
+    level_env: &[(symbol_resolved_trees::side_table::SymbolId, Level)],
+) -> Option<Level> {
+    if argument.application.is_some() || argument.evidence_projection.is_some() {
+        return None;
+    }
+    if let Some(literal) = &argument.const_literal {
+        return Some(Level::Constant(u32::try_from(literal.value_u64()?).ok()?));
+    }
+    if argument.type_reference.is_valid() {
+        return parse_type_ref_level(context, argument.type_reference, level_env);
+    }
+    let sym = context
+        .resolved
+        .static_argument_symbol(context.dense_index, argument)?;
+    level_env
+        .iter()
+        .find(|&&(param_sym, _)| param_sym == sym)
+        .map(|(_, level)| level.clone())
+}
+
+fn parse_relation_arg_level(
+    context: &SideTableContext<'_>,
+    arg: &RelationArgRef<'_>,
+    level_env: &[(symbol_resolved_trees::side_table::SymbolId, Level)],
+) -> Option<Level> {
+    match arg {
+        RelationArgRef::TypeRef(type_ref) => parse_type_ref_level(context, *type_ref, level_env),
+        RelationArgRef::Static(static_arg) => {
+            parse_static_arg_level(context, static_arg, level_env)
+        }
+    }
+}
+
+pub(super) fn parse_type_sort_level(
+    context: &SideTableContext<'_>,
+    reference: TypeReferenceHandle,
+    level_env: &[(symbol_resolved_trees::side_table::SymbolId, Level)],
+) -> Option<Sort> {
+    let syntax = context.syntax;
+    let symbol = context
+        .resolved
+        .type_symbol(context.dense_index, reference)?;
+    let intrinsic = context.resolved.intrinsic(symbol.raw())?;
+    let level = match syntax.type_references.type_reference(reference) {
+        syntax_trees::types::TypeReferenceNode::Generic {
+            arguments,
+            lifetime_arguments,
+            ..
+        } if lifetime_arguments.is_empty() => {
+            let [argument] = syntax.type_references.type_reference_handles(*arguments) else {
+                return None;
+            };
+            parse_type_ref_level(context, *argument, level_env)?
+        }
+        syntax_trees::types::TypeReferenceNode::StaticSelection(selection) => {
+            let application = selection.application.as_ref()?;
+            if !application.lifetime_arguments.is_empty() || application.member.is_valid() {
+                return None;
+            }
+            let [argument] = application.arguments.as_ref() else {
+                return None;
+            };
+            parse_static_arg_level(context, argument, level_env)?
+        }
+        _ => return None,
+    };
+    match intrinsic {
+        symbol_resolved_trees::side_table::IntrinsicDeclaration::TypeWitness => {
+            Some(Sort::Type(level))
+        }
+        symbol_resolved_trees::side_table::IntrinsicDeclaration::Strict => {
+            Some(Sort::Strict(level))
+        }
+        _ => None,
+    }
+}
+
+fn kernel_context_for_signature(
+    signature: &mut MathematicalSignature,
+    level_arity: u32,
+) -> Option<mathematical_kernel::Context> {
+    let mut budget =
+        mathematical_kernel::Budget::new(mathematical_kernel::DEFAULT_CONVERSION_STEPS);
+    let checked = mathematical_kernel::check_signature(
+        &mut signature.arena,
+        &signature.declarations,
+        &mut budget,
+    )
+    .ok()?;
+    Some(mathematical_kernel::Context::with_level_arity(level_arity).with_signature(checked))
+}
+
+fn verify_binary_relation_term(
+    signature: &mut MathematicalSignature,
+    carrier_ty: TermHandle,
+    relation_term: TermHandle,
+) -> Option<Level> {
+    let kernel_ctx = kernel_context_for_signature(signature, 0)?;
+    let mut budget =
+        mathematical_kernel::Budget::new(mathematical_kernel::DEFAULT_CONVERSION_STEPS);
+    let rel_fn_ty = mathematical_kernel::infer_type(
+        &mut signature.arena,
+        &kernel_ctx,
+        relation_term,
+        &mut budget,
+    )
+    .ok()?;
+    let rel_fn_ty = mathematical_kernel::weak_head_normalize(
+        &mut signature.arena,
+        kernel_ctx.signature(),
+        rel_fn_ty,
+        &mut budget,
+    )
+    .ok()?;
+    let Term::Pi {
+        domain: first_domain,
+        codomain: first_codomain,
+    } = signature.arena.get(rel_fn_ty)
+    else {
         return None;
     };
-    let cast = syntax.expressions.cast(*cast_handle);
-    let symbol = data_symbol(context, cast.target_type)?;
-    context
+    let carrier_sort =
+        mathematical_kernel::infer_sort(&mut signature.arena, &kernel_ctx, carrier_ty, &mut budget)
+            .ok()?;
+    let carrier_sort_term = signature.arena.insert(Term::Sort(carrier_sort));
+    if !mathematical_kernel::convertible(
+        &mut signature.arena,
+        &kernel_ctx,
+        first_domain,
+        carrier_ty,
+        carrier_sort_term,
+        &mut budget,
+    )
+    .ok()?
+    {
+        return None;
+    }
+    let ctx_1 = kernel_ctx.extend(first_domain);
+    let first_codomain = mathematical_kernel::weak_head_normalize(
+        &mut signature.arena,
+        ctx_1.signature(),
+        first_codomain,
+        &mut budget,
+    )
+    .ok()?;
+    let Term::Pi {
+        domain: second_domain,
+        codomain: second_codomain,
+    } = signature.arena.get(first_codomain)
+    else {
+        return None;
+    };
+    let carrier_shifted = shift(&mut signature.arena, carrier_ty, 0, 1);
+    let carrier_sort_shifted = shift(&mut signature.arena, carrier_sort_term, 0, 1);
+    if !mathematical_kernel::convertible(
+        &mut signature.arena,
+        &ctx_1,
+        second_domain,
+        carrier_shifted,
+        carrier_sort_shifted,
+        &mut budget,
+    )
+    .ok()?
+    {
+        return None;
+    }
+    let ctx_2 = ctx_1.extend(second_domain);
+    let second_codomain = mathematical_kernel::weak_head_normalize(
+        &mut signature.arena,
+        ctx_2.signature(),
+        second_codomain,
+        &mut budget,
+    )
+    .ok()?;
+    match signature.arena.get(second_codomain) {
+        Term::Sort(Sort::Type(rel_level)) => Some(rel_level),
+        _ => None,
+    }
+}
+
+fn lower_relation_body_static_arg(
+    context: &SideTableContext<'_>,
+    carrier: &Inductive<'_>,
+    signature: &mut MathematicalSignature,
+    argument: &syntax_trees::expression::StaticMachineArgument,
+    bindings: &[(String, Value)],
+    binder_names: &[&str],
+    level_env: &[(symbol_resolved_trees::side_table::SymbolId, Level)],
+    machine_id: MachineId,
+    visited: &mut Vec<u32>,
+) -> Checked<TermHandle> {
+    let unsupported =
+        || Unserved::Contract("unsupported quotient relation body").at_machine(machine_id);
+    if argument.type_reference.is_valid() {
+        return lower_relation_body_type_ref(
+            context,
+            carrier,
+            signature,
+            argument.type_reference,
+            bindings,
+            binder_names,
+            level_env,
+            machine_id,
+            visited,
+        );
+    }
+    if let Some(application) = &argument.application {
+        if !application.lifetime_arguments.is_empty() || application.member.is_valid() {
+            return Err(unsupported());
+        }
+        let is_box = crate::side_table_lowering::access::library_member(
+            context,
+            &argument.path,
+            &["language", "core", "proof", "foundation"],
+            "Box",
+        );
+        let is_squash = crate::side_table_lowering::access::library_member(
+            context,
+            &argument.path,
+            &["language", "core", "proof", "foundation"],
+            "Squash",
+        );
+        if !is_box && !is_squash {
+            return Err(unsupported());
+        }
+        let [inner_arg] = application.arguments.as_ref() else {
+            return Err(unsupported());
+        };
+        let inner = lower_relation_body_static_arg(
+            context,
+            carrier,
+            signature,
+            inner_arg,
+            bindings,
+            binder_names,
+            level_env,
+            machine_id,
+            visited,
+        )?;
+        return Ok(if is_box {
+            signature.arena.insert(Term::Box { ty: inner })
+        } else {
+            signature.arena.insert(Term::Squash { ty: inner })
+        });
+    }
+    Err(unsupported())
+}
+
+fn lower_relation_body_type_ref(
+    context: &SideTableContext<'_>,
+    carrier: &Inductive<'_>,
+    signature: &mut MathematicalSignature,
+    type_ref: TypeReferenceHandle,
+    bindings: &[(String, Value)],
+    binder_names: &[&str],
+    level_env: &[(symbol_resolved_trees::side_table::SymbolId, Level)],
+    machine_id: MachineId,
+    visited: &mut Vec<u32>,
+) -> Checked<TermHandle> {
+    let syntax = context.syntax;
+    let unsupported =
+        || Unserved::Contract("unsupported quotient relation body").at_machine(machine_id);
+    match syntax.type_references.type_reference(type_ref) {
+        syntax_trees::types::TypeReferenceNode::ConstExpression(inner_expr) => {
+            lower_relation_body_term(
+                context,
+                carrier,
+                signature,
+                *inner_expr,
+                bindings,
+                binder_names,
+                level_env,
+                machine_id,
+                visited,
+            )
+        }
+        syntax_trees::types::TypeReferenceNode::StaticSelection(selection) => {
+            let is_box = crate::side_table_lowering::access::library_member(
+                context,
+                &selection.path,
+                &["language", "core", "proof", "foundation"],
+                "Box",
+            );
+            let is_squash = crate::side_table_lowering::access::library_member(
+                context,
+                &selection.path,
+                &["language", "core", "proof", "foundation"],
+                "Squash",
+            );
+            if !is_box && !is_squash {
+                return Err(unsupported());
+            }
+            let Some(application) = selection.application.as_ref() else {
+                return Err(unsupported());
+            };
+            if !application.lifetime_arguments.is_empty() || application.member.is_valid() {
+                return Err(unsupported());
+            }
+            let [argument] = application.arguments.as_ref() else {
+                return Err(unsupported());
+            };
+            let inner = lower_relation_body_static_arg(
+                context,
+                carrier,
+                signature,
+                argument,
+                bindings,
+                binder_names,
+                level_env,
+                machine_id,
+                visited,
+            )?;
+            Ok(if is_box {
+                signature.arena.insert(Term::Box { ty: inner })
+            } else {
+                signature.arena.insert(Term::Squash { ty: inner })
+            })
+        }
+        syntax_trees::types::TypeReferenceNode::Generic {
+            base_name,
+            arguments,
+            lifetime_arguments,
+        } if lifetime_arguments.is_empty() => {
+            let is_box = crate::side_table_lowering::access::library_member(
+                context,
+                std::slice::from_ref(base_name),
+                &["language", "core", "proof", "foundation"],
+                "Box",
+            );
+            let is_squash = crate::side_table_lowering::access::library_member(
+                context,
+                std::slice::from_ref(base_name),
+                &["language", "core", "proof", "foundation"],
+                "Squash",
+            );
+            if !is_box && !is_squash {
+                return Err(unsupported());
+            }
+            let arg_handles = syntax.type_references.type_reference_handles(*arguments);
+            let [arg_ref] = arg_handles else {
+                return Err(unsupported());
+            };
+            let inner = lower_relation_body_type_ref(
+                context,
+                carrier,
+                signature,
+                *arg_ref,
+                bindings,
+                binder_names,
+                level_env,
+                machine_id,
+                visited,
+            )?;
+            Ok(if is_box {
+                signature.arena.insert(Term::Box { ty: inner })
+            } else {
+                signature.arena.insert(Term::Squash { ty: inner })
+            })
+        }
+        _ => Err(unsupported()),
+    }
+}
+
+fn lower_relation_body_term(
+    context: &SideTableContext<'_>,
+    carrier: &Inductive<'_>,
+    signature: &mut MathematicalSignature,
+    expression: ExpressionHandle,
+    bindings: &[(String, Value)],
+    binder_names: &[&str],
+    level_env: &[(symbol_resolved_trees::side_table::SymbolId, Level)],
+    machine_id: MachineId,
+    visited: &mut Vec<u32>,
+) -> Checked<TermHandle> {
+    let syntax = context.syntax;
+    let count = binder_names.len();
+    let unsupported =
+        || Unserved::Contract("unsupported quotient relation body").at_machine(machine_id);
+    match syntax.expressions.expression(expression) {
+        ExpressionNode::Name {
+            members,
+            application: Some(application),
+        } => {
+            let path = syntax.expressions.identifier_path_members(*members);
+            let is_box = crate::side_table_lowering::access::library_member(
+                context,
+                path,
+                &["language", "core", "proof", "foundation"],
+                "Box",
+            );
+            let is_squash = crate::side_table_lowering::access::library_member(
+                context,
+                path,
+                &["language", "core", "proof", "foundation"],
+                "Squash",
+            );
+            if is_box || is_squash {
+                let [argument] = application.arguments.as_ref() else {
+                    return Err(unsupported());
+                };
+                let inner = lower_relation_body_static_arg(
+                    context,
+                    carrier,
+                    signature,
+                    argument,
+                    bindings,
+                    binder_names,
+                    level_env,
+                    machine_id,
+                    visited,
+                )?;
+                return Ok(if is_box {
+                    signature.arena.insert(Term::Box { ty: inner })
+                } else {
+                    signature.arena.insert(Term::Squash { ty: inner })
+                });
+            }
+            Err(unsupported())
+        }
+        ExpressionNode::Call(inner_call)
+            if crate::side_table_lowering::contracts::is_identity(
+                context, expression, inner_call,
+            ) =>
+        {
+            let [left_arg, right_arg] = syntax.expressions.expression_handles(inner_call.arguments)
+            else {
+                return Err(unsupported());
+            };
+            let eq_decl = carrier_for(context, expression)
+                .and_then(|sym| {
+                    if sym == carrier.symbol {
+                        Some(carrier.data)
+                    } else {
+                        declare_record(context, carrier, signature, sym)
+                    }
+                })
+                .unwrap_or(carrier.data);
+            let mut reader = Reader {
+                context,
+                carrier,
+                signature,
+                binders: binder_names.to_vec(),
+                applications: Vec::new(),
+                declared_functions: Vec::new(),
+                inline_reduce: true,
+            };
+            let left_val = reader.proof_value(*left_arg, bindings, 0);
+            let right_val = reader.proof_value(*right_arg, bindings, 0);
+            let added_apps = !reader.applications.is_empty();
+            drop(reader);
+            if added_apps {
+                return Err(unsupported());
+            }
+            let (Some(Value::Term(left_op)), Some(Value::Term(right_op))) = (left_val, right_val)
+            else {
+                return Err(unsupported());
+            };
+            Ok(carrier.equation_typed(signature, eq_decl, &(left_op, right_op), count))
+        }
+        ExpressionNode::Binary(comp) if comp.operator == BinaryOperator::Equal => {
+            let mut reader = Reader {
+                context,
+                carrier,
+                signature,
+                binders: binder_names.to_vec(),
+                applications: Vec::new(),
+                declared_functions: Vec::new(),
+                inline_reduce: true,
+            };
+            let left_val = reader.proof_value(comp.left, bindings, 0);
+            let right_val = reader.proof_value(comp.right, bindings, 0);
+            let added_apps = !reader.applications.is_empty();
+            drop(reader);
+            if added_apps {
+                return Err(unsupported());
+            }
+            let (Some(Value::Term(left_op)), Some(Value::Term(right_op))) = (left_val, right_val)
+            else {
+                return Err(unsupported());
+            };
+            Ok(carrier.equation(signature, &(left_op, right_op), count))
+        }
+        ExpressionNode::Call(inner_call) => {
+            let target_sym = call_target_machine_symbol(context, expression, inner_call)
+                .ok_or_else(unsupported)?;
+            let call_args = syntax.expressions.expression_handles(inner_call.arguments);
+            if call_args.len() != 2 {
+                return Err(unsupported());
+            }
+            let static_args: &[syntax_trees::expression::StaticMachineArgument] =
+                if !inner_call.machine_arguments.is_empty() {
+                    &inner_call.machine_arguments[..]
+                } else if inner_call.callee.is_valid()
+                    && let ExpressionNode::Name {
+                        application: Some(app),
+                        ..
+                    } = syntax.expressions.expression(inner_call.callee)
+                {
+                    &app.arguments[..]
+                } else {
+                    &[]
+                };
+            let wrapped_args: Vec<RelationArgRef<'_>> =
+                static_args.iter().map(RelationArgRef::Static).collect();
+            let (_, target_rel_term, _) = ensure_math_relation_declaration_with_env(
+                context,
+                carrier,
+                signature,
+                target_sym,
+                &wrapped_args,
+                None,
+                level_env,
+                machine_id,
+                visited,
+            )?;
+            let mut reader = Reader {
+                context,
+                carrier,
+                signature,
+                binders: binder_names.to_vec(),
+                applications: Vec::new(),
+                declared_functions: Vec::new(),
+                inline_reduce: true,
+            };
+            let left_val = reader.proof_value(call_args[0], bindings, 0);
+            let right_val = reader.proof_value(call_args[1], bindings, 0);
+            let added_apps = !reader.applications.is_empty();
+            drop(reader);
+            if added_apps {
+                return Err(unsupported());
+            }
+            let (Some(Value::Term(left_op)), Some(Value::Term(right_op))) = (left_val, right_val)
+            else {
+                return Err(unsupported());
+            };
+            let left_term = carrier.term(signature, &left_op, count);
+            let right_term = carrier.term(signature, &right_op, count);
+            let shifted_rel = shift(&mut signature.arena, target_rel_term, 0, count as u32);
+            Ok(signature
+                .arena
+                .apply_arguments(shifted_rel, &[left_term, right_term]))
+        }
+        _ => Err(unsupported()),
+    }
+}
+
+fn ensure_math_relation_declaration_with_env(
+    context: &SideTableContext<'_>,
+    carrier: &Inductive<'_>,
+    signature: &mut MathematicalSignature,
+    rel_sym: u32,
+    rel_args: &[RelationArgRef<'_>],
+    expected_carrier: Option<u32>,
+    outer_level_env: &[(symbol_resolved_trees::side_table::SymbolId, Level)],
+    machine_id: MachineId,
+    visited: &mut Vec<u32>,
+) -> Checked<(u32, TermHandle, Level)> {
+    let syntax = context.syntax;
+    let invalid_rel = || {
+        Unserved::Contract("unsupported quotient relation or invalid level substitution")
+            .at_machine(machine_id)
+    };
+    if visited.contains(&rel_sym) {
+        return Err(invalid_rel());
+    }
+    let rel_handle = SymbolHandle::from_parts(rel_sym, 1);
+    let math_def =
+        context
+            .resolved
+            .mathematical_definitions
+            .iter()
+            .find_map(|&(symbol, handle)| {
+                (symbol.raw() == rel_sym).then(|| syntax.root_mathematical_definition(handle))
+            });
+
+    let resolve_rel_carrier_decl = |signature: &mut MathematicalSignature| -> Checked<u32> {
+        let decl = if let Some(def) = math_def {
+            let param_handles = syntax.items.mathematical_parameters(def.parameters);
+            if param_handles.len() != 2 {
+                return Err(invalid_rel());
+            }
+            let p0 = syntax.items.mathematical_parameter(param_handles[0]);
+            let p1 = syntax.items.mathematical_parameter(param_handles[1]);
+            let (
+                syntax_trees::item::MathematicalTypeNode::Ordinary(r0),
+                syntax_trees::item::MathematicalTypeNode::Ordinary(r1),
+            ) = (
+                syntax.items.mathematical_type(p0.ty),
+                syntax.items.mathematical_type(p1.ty),
+            )
+            else {
+                return Err(invalid_rel());
+            };
+            let d0 = type_decl_for_ref(context, carrier, signature, *r0).ok_or_else(invalid_rel)?;
+            let d1 = type_decl_for_ref(context, carrier, signature, *r1).ok_or_else(invalid_rel)?;
+            if d0 != d1 {
+                return Err(invalid_rel());
+            }
+            d0
+        } else {
+            expected_carrier.unwrap_or(carrier.data)
+        };
+        if let Some(expected) = expected_carrier
+            && decl != expected
+        {
+            return Err(invalid_rel());
+        }
+        Ok(decl)
+    };
+
+    if let Some(existing_idx) = signature.entries.iter().position(|entry| {
+        matches!(
+            entry.kind,
+            SignatureEntryKind::Function { machine, .. }
+                | SignatureEntryKind::Assumption { declaration: machine }
+                if machine == rel_handle
+        )
+    }) {
+        let rel_carrier_decl = resolve_rel_carrier_decl(signature)?;
+        let carrier_ty = signature.arena.insert(Term::Constant {
+            declaration: rel_carrier_decl,
+            levels: Vec::new(),
+        });
+        let decl_idx = existing_idx as u32;
+        let level_arity = signature.declarations[existing_idx].level_arity as usize;
+        let mut levels = Vec::with_capacity(rel_args.len());
+        if let Some(def) = math_def {
+            let type_params = syntax.items.type_parameters(def.type_parameters);
+            if type_params.len() != rel_args.len() {
+                return Err(invalid_rel());
+            }
+            for (tp, arg) in type_params.iter().zip(rel_args.iter()) {
+                if !is_level_type_parameter(context, tp) {
+                    return Err(invalid_rel());
+                }
+                let level = parse_relation_arg_level(context, arg, outer_level_env)
+                    .ok_or_else(invalid_rel)?;
+                levels.push(level);
+            }
+        } else if !rel_args.is_empty() {
+            return Err(invalid_rel());
+        }
+        if levels.len() != level_arity {
+            return Err(invalid_rel());
+        }
+        let rel_term = signature.arena.insert(Term::Constant {
+            declaration: decl_idx,
+            levels,
+        });
+        let rel_level = if outer_level_env.is_empty() {
+            verify_binary_relation_term(signature, carrier_ty, rel_term).ok_or_else(invalid_rel)?
+        } else {
+            Level::Constant(0)
+        };
+        return Ok((decl_idx, rel_term, rel_level));
+    }
+
+    let math_def = math_def.ok_or_else(invalid_rel)?;
+    let rel_carrier_decl = resolve_rel_carrier_decl(signature)?;
+    let carrier_ty = signature.arena.insert(Term::Constant {
+        declaration: rel_carrier_decl,
+        levels: Vec::new(),
+    });
+    let type_params = syntax.items.type_parameters(math_def.type_parameters);
+    if type_params.len() != rel_args.len() {
+        return Err(invalid_rel());
+    }
+    let mut def_level_env = Vec::with_capacity(type_params.len());
+    let mut instantiated_levels = Vec::with_capacity(type_params.len());
+    for (param_index, (tp, arg)) in type_params.iter().zip(rel_args.iter()).enumerate() {
+        if !is_level_type_parameter(context, tp) {
+            return Err(invalid_rel());
+        }
+        let tp_sym = context
+            .resolved
+            .parameter_symbol(tp.name.source_span())
+            .ok_or_else(invalid_rel)?;
+        def_level_env.push((tp_sym, Level::Parameter(param_index as u32)));
+        let inst_level =
+            parse_relation_arg_level(context, arg, outer_level_env).ok_or_else(invalid_rel)?;
+        instantiated_levels.push(inst_level);
+    }
+
+    let param_handles = syntax.items.mathematical_parameters(math_def.parameters);
+    if param_handles.len() != 2 {
+        return Err(invalid_rel());
+    }
+    let p0_param = syntax.items.mathematical_parameter(param_handles[0]);
+    let p1_param = syntax.items.mathematical_parameter(param_handles[1]);
+    let p0 = p0_param.name.as_str(syntax).to_owned();
+    let p1 = p1_param.name.as_str(syntax).to_owned();
+
+    let syntax_trees::item::MathematicalTypeNode::Ordinary(result_ref) =
+        syntax.items.mathematical_type(math_def.result)
+    else {
+        return Err(invalid_rel());
+    };
+    let Sort::Type(declared_rel_level) =
+        parse_type_sort_level(context, *result_ref, &def_level_env).ok_or_else(invalid_rel)?
+    else {
+        return Err(invalid_rel());
+    };
+
+    visited.push(rel_sym);
+    let body_result: Checked<TermHandle> = (|| {
+        let mut rel_bindings = vec![
+            (p0.clone(), Value::Term(Operand::Formal(0))),
+            (p1.clone(), Value::Term(Operand::Formal(1))),
+        ];
+        let mut binder_names = vec![p0.as_str(), p1.as_str()];
+        match math_def.body {
+            syntax_trees::item::MathematicalDefinitionBody::Definition(body_expr) => {
+                lower_relation_body_term(
+                    context,
+                    carrier,
+                    signature,
+                    body_expr,
+                    &rel_bindings,
+                    &binder_names,
+                    &def_level_env,
+                    machine_id,
+                    visited,
+                )
+            }
+            syntax_trees::item::MathematicalDefinitionBody::DependentArrow { binders, body } => {
+                let arrow_params = syntax.items.mathematical_parameters(binders);
+                let mut arrow_domains = Vec::with_capacity(arrow_params.len());
+                for &arrow_param_h in arrow_params {
+                    let arrow_param = syntax.items.mathematical_parameter(arrow_param_h);
+                    let syntax_trees::item::MathematicalTypeNode::Ordinary(domain_ref) =
+                        syntax.items.mathematical_type(arrow_param.ty)
+                    else {
+                        return Err(invalid_rel());
+                    };
+                    let domain_term = if let Some(sort) =
+                        parse_type_sort_level(context, *domain_ref, &def_level_env)
+                    {
+                        signature.arena.insert(Term::Sort(sort))
+                    } else if let Some(ty_decl) =
+                        type_decl_for_ref(context, carrier, signature, *domain_ref)
+                    {
+                        signature.arena.insert(Term::Constant {
+                            declaration: ty_decl,
+                            levels: Vec::new(),
+                        })
+                    } else {
+                        return Err(invalid_rel());
+                    };
+                    let slot = binder_names.len();
+                    let pname = arrow_param.name.as_str(syntax);
+                    binder_names.push(pname);
+                    rel_bindings.push((pname.to_owned(), Value::Term(Operand::Formal(slot))));
+                    arrow_domains.push(domain_term);
+                }
+                let mut term = lower_relation_body_term(
+                    context,
+                    carrier,
+                    signature,
+                    body,
+                    &rel_bindings,
+                    &binder_names,
+                    &def_level_env,
+                    machine_id,
+                    visited,
+                )?;
+                for &domain in arrow_domains.iter().rev() {
+                    term = signature.arena.insert(Term::Pi {
+                        domain,
+                        codomain: term,
+                    });
+                }
+                Ok(term)
+            }
+            syntax_trees::item::MathematicalDefinitionBody::Assumption => Err(invalid_rel()),
+        }
+    })();
+    visited.pop();
+    let lowered_body = body_result?;
+
+    let rel_sort = signature
+        .arena
+        .insert(Term::Sort(Sort::Type(declared_rel_level)));
+    let rel_pi_inner = signature.arena.insert(Term::Pi {
+        domain: carrier_ty,
+        codomain: rel_sort,
+    });
+    let rel_ty = signature.arena.insert(Term::Pi {
+        domain: carrier_ty,
+        codomain: rel_pi_inner,
+    });
+    let rel_lam_inner = signature.arena.insert(Term::Lambda {
+        domain: carrier_ty,
+        body: lowered_body,
+    });
+    let rel_body = signature.arena.insert(Term::Lambda {
+        domain: carrier_ty,
+        body: rel_lam_inner,
+    });
+    let level_arity = type_params.len() as u32;
+    {
+        let kernel_ctx =
+            kernel_context_for_signature(signature, level_arity).ok_or_else(invalid_rel)?;
+        let mut budget =
+            mathematical_kernel::Budget::new(mathematical_kernel::DEFAULT_CONVERSION_STEPS);
+        mathematical_kernel::check_type(
+            &mut signature.arena,
+            &kernel_ctx,
+            rel_body,
+            rel_ty,
+            &mut budget,
+        )
+        .map_err(|_| invalid_rel())?;
+    }
+    let relation_decl = signature.declarations.len() as u32;
+    signature.entries.push(SignatureEntry {
+        kind: SignatureEntryKind::Function {
+            machine: rel_handle,
+            cases: None,
+        },
+        name: Box::from(math_def.name.as_str(syntax)),
+    });
+    signature
+        .declarations
+        .push(Declaration::definition(level_arity, rel_ty, rel_body));
+
+    let rel_term = signature.arena.insert(Term::Constant {
+        declaration: relation_decl,
+        levels: instantiated_levels,
+    });
+    let rel_level = if outer_level_env.is_empty() {
+        verify_binary_relation_term(signature, carrier_ty, rel_term).ok_or_else(invalid_rel)?
+    } else {
+        Level::Constant(0)
+    };
+    Ok((relation_decl, rel_term, rel_level))
+}
+
+pub(super) fn ensure_math_relation_declaration(
+    context: &SideTableContext<'_>,
+    carrier: &Inductive<'_>,
+    signature: &mut MathematicalSignature,
+    rel_sym: u32,
+    rel_args: &[RelationArgRef<'_>],
+    expected_carrier: Option<u32>,
+    machine_id: MachineId,
+) -> Checked<(u32, TermHandle, Level)> {
+    ensure_math_relation_declaration_with_env(
+        context,
+        carrier,
+        signature,
+        rel_sym,
+        rel_args,
+        expected_carrier,
+        &[],
+        machine_id,
+        &mut Vec::new(),
+    )
+}
+
+pub(super) fn verify_quotient_conformance_target(
+    context: &SideTableContext<'_>,
+    conformance: &syntax_trees::item::ConformanceItem,
+    carrier_sym: u32,
+    rel_sym: u32,
+    expected_rel_args: &[TypeReferenceHandle],
+    selection_conf_args: &[TypeReferenceHandle],
+) -> bool {
+    let syntax = context.syntax;
+    let trait_args = syntax
+        .type_references
+        .type_reference_handles(conformance.trait_arguments);
+    let [conf_carrier_ref, conf_rel_ref] = trait_args else {
+        return false;
+    };
+    let conf_carrier = data_symbol(context, *conf_carrier_ref).or_else(|| {
+        context
+            .resolved
+            .type_symbol(context.dense_index, *conf_carrier_ref)
+            .map(|sym| sym.raw())
+    });
+    if conf_carrier != Some(carrier_sym) {
+        return false;
+    }
+    let conf_rel = context
         .resolved
-        .quotient_carriers
-        .iter()
-        .any(|row| row.0.raw() == symbol)
-        .then_some((symbol, cast.value))
+        .type_symbol(context.dense_index, *conf_rel_ref)
+        .map(|sym| sym.raw());
+    if conf_rel != Some(rel_sym) {
+        return false;
+    }
+    let compare_level_arg = |actual: &RelationArgRef<'_>, expected: TypeReferenceHandle| -> bool {
+        let actual_level = parse_relation_arg_level(context, actual, &[]);
+        let expected_level = parse_type_ref_level(context, expected, &[]);
+        if let (Some(left_lvl), Some(right_lvl)) = (actual_level, expected_level) {
+            return left_lvl == right_lvl;
+        }
+        match (actual, syntax.type_references.type_reference(expected)) {
+            (
+                RelationArgRef::TypeRef(actual_ref),
+                syntax_trees::types::TypeReferenceNode::Named(required),
+            ) => matches!(
+                syntax.type_references.type_reference(*actual_ref),
+                syntax_trees::types::TypeReferenceNode::Named(actual_name)
+                    if actual_name.as_str(syntax) == required.as_str(syntax)
+            ),
+            (RelationArgRef::TypeRef(actual_ref), _) => context
+                .type_reference_type(*actual_ref)
+                .is_some_and(|actual_ty| Some(actual_ty) == context.type_reference_type(expected)),
+            _ => false,
+        }
+    };
+    if !conformance.type_parameters.is_empty() {
+        if selection_conf_args.len() != expected_rel_args.len() {
+            return false;
+        }
+        for (&actual, &expected) in selection_conf_args.iter().zip(expected_rel_args.iter()) {
+            if !compare_level_arg(&RelationArgRef::TypeRef(actual), expected) {
+                return false;
+            }
+        }
+    } else {
+        if !selection_conf_args.is_empty() {
+            return false;
+        }
+        let conf_rel_args: Vec<RelationArgRef<'_>> =
+            match syntax.type_references.type_reference(*conf_rel_ref) {
+                syntax_trees::types::TypeReferenceNode::Generic {
+                    arguments,
+                    lifetime_arguments,
+                    ..
+                } if lifetime_arguments.is_empty() => syntax
+                    .type_references
+                    .type_reference_handles(*arguments)
+                    .iter()
+                    .copied()
+                    .map(RelationArgRef::TypeRef)
+                    .collect(),
+                syntax_trees::types::TypeReferenceNode::StaticSelection(selection) => selection
+                    .application
+                    .as_ref()
+                    .map(|app| app.arguments.iter().map(RelationArgRef::Static).collect())
+                    .unwrap_or_default(),
+                _ => Vec::new(),
+            };
+        if conf_rel_args.len() != expected_rel_args.len() {
+            return false;
+        }
+        for (actual, &expected) in conf_rel_args.iter().zip(expected_rel_args.iter()) {
+            if !compare_level_arg(actual, expected) {
+                return false;
+            }
+        }
+    }
+    true
 }
 
 pub(super) fn ensure_quotient_declaration(
@@ -295,342 +1359,279 @@ pub(super) fn ensure_quotient_declaration(
     carrier: &Inductive<'_>,
     signature: &mut MathematicalSignature,
     data_sym_raw: u32,
-) -> Option<(u32, QuotientFamily)> {
-    let carrier_ty = signature.arena.insert(Term::Constant {
-        declaration: carrier.data,
-        levels: Vec::new(),
-    });
-    if let Some((decl_idx, relation_decl)) =
-        signature
-            .entries
-            .iter()
-            .enumerate()
-            .find_map(|(entry_index, entry)| {
-                if let SignatureEntryKind::Quotient {
-                    declaration,
-                    carrier: entry_carrier,
-                    relation,
-                    ..
-                } = entry.kind
-                    && entry_carrier == carrier.data
-                    && declaration.arena_index() == data_sym_raw
-                {
-                    Some((entry_index as u32, relation))
-                } else {
-                    None
-                }
-            })
+    machine_id: MachineId,
+) -> Checked<(u32, QuotientFamily)> {
+    let invalid = |reason| Unserved::Contract(reason).at_machine(machine_id);
+    if let Some(decl_idx) = signature
+        .entries
+        .iter()
+        .enumerate()
+        .find_map(|(idx, entry)| {
+            if let SignatureEntryKind::Quotient {
+                declaration,
+                carrier: entry_carrier,
+                ..
+            } = entry.kind
+                && entry_carrier == carrier.data
+                && declaration.arena_index() == data_sym_raw
+            {
+                Some(idx as u32)
+            } else {
+                None
+            }
+        })
     {
-        let scheme = signature.ensure_quotient_scheme()?;
-        let relation_term = signature.arena.insert(Term::Constant {
-            declaration: relation_decl,
-            levels: Vec::new(),
-        });
-        return Some((
-            decl_idx,
-            QuotientFamily {
-                scheme,
-                levels: [Level::Constant(0), Level::Constant(0)],
-                carrier: carrier_ty,
-                relation: relation_term,
-            },
-        ));
+        let family = signature
+            .quotient_family_for(decl_idx)
+            .ok_or_else(|| invalid("missing quotient family for declared quotient"))?;
+        return Ok((decl_idx, family));
     }
 
     let syntax = context.syntax;
-    let Item::Data(data_def) = syntax.items.item(context.item_for_symbol(data_sym_raw)?) else {
-        return None;
+    let Item::Data(data_def) = syntax.items.item(
+        context
+            .item_for_symbol(data_sym_raw)
+            .ok_or_else(|| invalid("unresolved quotient declaration"))?,
+    ) else {
+        return Err(invalid("unresolved quotient declaration"));
     };
     let quotient_name = data_def.name.as_str(syntax);
-    let quotient = data_def.quotient.as_ref()?;
+    let quotient = data_def
+        .quotient
+        .as_ref()
+        .ok_or_else(|| invalid("data declaration is not a quotient"))?;
     let rel_name = syntax
         .items
         .identifier_path_members(quotient.relation)
         .last()
         .map(|ident| ident.as_str(syntax))
         .unwrap_or("equivalent");
+    let rel_sym = context
+        .resolved
+        .quotient_relation(data_sym_raw)
+        .ok_or_else(|| invalid("unresolved quotient relation"))?;
 
-    let (rel_left_op, rel_right_op) =
-        {
-            let mut custom = None;
-            if let Some(relation) = context.resolved.quotient_relation(data_sym_raw)
-                && let Some(math_def) = context.resolved.mathematical_definitions.iter().find_map(
-                    |&(symbol, handle)| {
-                        (symbol == relation).then(|| syntax.root_mathematical_definition(handle))
-                    },
-                )
-                && let syntax_trees::item::MathematicalDefinitionBody::Definition(body_expr) =
-                    math_def.body
-                && let Some((body_left, body_right)) =
-                    match syntax.expressions.expression(body_expr) {
-                        ExpressionNode::Call(inner_call)
-                            if crate::side_table_lowering::contracts::is_identity(
-                                context, body_expr, inner_call,
-                            ) =>
-                        {
-                            let [left_arg, right_arg] =
-                                syntax.expressions.expression_handles(inner_call.arguments)
-                            else {
-                                return None;
-                            };
-                            Some((*left_arg, *right_arg))
-                        }
-                        ExpressionNode::Binary(comp) if comp.operator == BinaryOperator::Equal => {
-                            Some((comp.left, comp.right))
-                        }
-                        _ => None,
-                    }
-            {
-                let param_handles = syntax.items.mathematical_parameters(math_def.parameters);
-                if param_handles.len() == 2 {
-                    let p0 = syntax
-                        .items
-                        .mathematical_parameter(param_handles[0])
-                        .name
-                        .as_str(syntax)
-                        .to_owned();
-                    let p1 = syntax
-                        .items
-                        .mathematical_parameter(param_handles[1])
-                        .name
-                        .as_str(syntax)
-                        .to_owned();
-                    let rel_bindings = vec![
-                        (p0.clone(), Value::Term(Operand::Formal(0))),
-                        (p1.clone(), Value::Term(Operand::Formal(1))),
-                    ];
-                    let mut reader = Reader {
-                        context,
-                        carrier,
-                        signature,
-                        binders: vec![p0.as_str(), p1.as_str()],
-                        applications: Vec::new(),
-                        declared_functions: Vec::new(),
-                        inline_reduce: true,
-                    };
-                    if let (Some(Value::Term(left_op)), Some(Value::Term(right_op))) = (
-                        reader.proof_value(body_left, &rel_bindings, 0),
-                        reader.proof_value(body_right, &rel_bindings, 0),
-                    ) {
-                        drop(reader);
-                        custom = Some((left_op, right_op));
-                    }
-                }
-            }
-            custom.unwrap_or((Operand::Formal(0), Operand::Formal(1)))
-        };
-    let rel_left_term = carrier.term(signature, &rel_left_op, 2);
-    let rel_right_term = carrier.term(signature, &rel_right_op, 2);
-    let type0 = signature
-        .arena
-        .insert(Term::Sort(Sort::Type(Level::Constant(0))));
-    let rel_pi_inner = signature.arena.insert(Term::Pi {
-        domain: carrier_ty,
-        codomain: type0,
-    });
-    let rel_ty = signature.arena.insert(Term::Pi {
-        domain: carrier_ty,
-        codomain: rel_pi_inner,
-    });
-    let id_body = signature.arena.insert(Term::Id {
-        ty: carrier_ty,
-        left: rel_left_term,
-        right: rel_right_term,
-    });
-    let rel_lam_inner = signature.arena.insert(Term::Lambda {
-        domain: carrier_ty,
-        body: id_body,
-    });
-    let rel_body = signature.arena.insert(Term::Lambda {
-        domain: carrier_ty,
-        body: rel_lam_inner,
-    });
-    let relation_decl = signature.declarations.len() as u32;
-    signature.entries.push(SignatureEntry {
-        kind: SignatureEntryKind::Function {
-            machine: SymbolHandle::from_parts(data_sym_raw, 1),
-            cases: None,
-        },
-        name: Box::from(rel_name),
-    });
-    signature
-        .declarations
-        .push(Declaration::definition(0, rel_ty, rel_body));
+    // Declare the quotient scheme BEFORE lowering the equivalence rows so
+    // `scheme.box_prop` is in scope for `proofs_agree` on boxed-squash relations.
+    let scheme = signature
+        .ensure_quotient_scheme()
+        .ok_or_else(|| invalid("quotient scheme allocation failed"))?;
 
-    let find_stmt = |sig: &MathematicalSignature, member_name: &str| -> Option<u32> {
-        sig.entries
-            .iter()
-            .enumerate()
-            .rev()
-            .find_map(|(entry_index, entry)| {
-                (matches!(entry.kind, SignatureEntryKind::Statement { .. })
-                    && (entry.name.as_ref() == member_name
-                        || entry.name.ends_with(&format!("::{member_name}"))))
-                .then_some(entry_index as u32)
-            })
+    let rel_arg_refs = syntax
+        .type_references
+        .type_reference_handles(quotient.relation_arguments);
+    let wrapped_rel_args: Vec<RelationArgRef<'_>> = rel_arg_refs
+        .iter()
+        .copied()
+        .map(RelationArgRef::TypeRef)
+        .collect();
+    let (relation_decl, relation_term, rel_level) = ensure_math_relation_declaration(
+        context,
+        carrier,
+        signature,
+        rel_sym.raw(),
+        &wrapped_rel_args,
+        Some(carrier.data),
+        machine_id,
+    )?;
+
+    let selection = quotient
+        .equivalence
+        .as_ref()
+        .ok_or_else(|| invalid("quotient must select a closed MereEquivalence conformance"))?;
+    let selected = context
+        .resolved
+        .quotient_equivalence(data_sym_raw)
+        .ok_or_else(|| invalid("quotient must select a closed MereEquivalence conformance"))?;
+    let conf_handle = context
+        .item_for_symbol(selected.raw())
+        .ok_or_else(|| invalid("quotient must select a closed MereEquivalence conformance"))?;
+    let Item::Conformance(conformance) = syntax.items.item(conf_handle) else {
+        return Err(invalid(
+            "quotient must select a closed MereEquivalence conformance",
+        ));
     };
-    if quotient.equivalence.is_some() {
-        let selected = context.resolved.quotient_equivalence(data_sym_raw)?;
-        let conf_handle = context.item_for_symbol(selected.raw())?;
-        if let Item::Conformance(conformance) = syntax.items.item(conf_handle) {
-            let conf_name = conformance.alias.as_ref()?.as_str(syntax);
-            let dummy_id = MachineId::new(1).expect("1 is nonzero");
-            fn subst_operand(operand: &Operand, first: usize, second: usize) -> Operand {
-                match operand {
-                    Operand::Formal(0) => Operand::Formal(first),
-                    Operand::Formal(1) => Operand::Formal(second),
-                    Operand::Formal(other) => Operand::Formal(*other),
-                    Operand::CaseField(field_index) => Operand::CaseField(*field_index),
-                    Operand::Constructor(case, args) => Operand::Constructor(
-                        *case,
-                        args.iter()
-                            .map(|argument| subst_operand(argument, first, second))
-                            .collect(),
-                    ),
-                    Operand::Apply(decl, args) => Operand::Apply(
-                        *decl,
-                        args.iter()
-                            .map(|argument| subst_operand(argument, first, second))
-                            .collect(),
-                    ),
-                    Operand::ApplyVar(slot, args) => Operand::ApplyVar(
-                        *slot,
-                        args.iter()
-                            .map(|argument| subst_operand(argument, first, second))
-                            .collect(),
-                    ),
-                    Operand::Record(decl, fields) => Operand::Record(
-                        *decl,
-                        fields
-                            .iter()
-                            .map(|argument| subst_operand(argument, first, second))
-                            .collect(),
-                    ),
-                    Operand::Field(recv, field_index, count) => Operand::Field(
-                        std::sync::Arc::new(subst_operand(recv, first, second)),
-                        *field_index,
-                        *count,
-                    ),
-                }
+    let selection_conf_args = syntax
+        .type_references
+        .type_reference_handles(selection.conformance_arguments);
+    if !verify_quotient_conformance_target(
+        context,
+        conformance,
+        carrier.symbol,
+        rel_sym.raw(),
+        rel_arg_refs,
+        selection_conf_args,
+    ) {
+        return Err(invalid(
+            "quotient equivalence conformance selects a different carrier or relation",
+        ));
+    }
+    let conf_name = conformance
+        .alias
+        .as_ref()
+        .ok_or_else(|| invalid("quotient must select a named MereEquivalence conformance"))?
+        .as_str(syntax);
+
+    let rel_applied =
+        |sig: &mut MathematicalSignature, formals_count: usize, first: usize, second: usize| {
+            let left_var = sig
+                .arena
+                .insert(Term::Variable((formals_count - 1 - first) as u32));
+            let right_var = sig
+                .arena
+                .insert(Term::Variable((formals_count - 1 - second) as u32));
+            let shifted_rel = shift(&mut sig.arena, relation_term, 0, formals_count as u32);
+            sig.arena
+                .apply_arguments(shifted_rel, &[left_var, right_var])
+        };
+
+    let mut propositional_stmt = None;
+    let mut reflexive_stmt = None;
+    let mut symmetric_stmt = None;
+    let mut transitive_stmt = None;
+
+    for (member_index, member) in syntax
+        .items
+        .conformance_members(conformance.members)
+        .iter()
+        .enumerate()
+    {
+        let syntax_trees::item::ConformanceMember::Machine(member_machine) = member else {
+            continue;
+        };
+        let member_name = member_machine.name.as_str(syntax);
+        if !matches!(
+            member_name,
+            "proofs_agree" | "reflexive" | "symmetric" | "transitive"
+        ) {
+            continue;
+        }
+        if member_machine.boundary
+            || member_machine.bodyless
+            || !has_proof_signature(member_machine)
+        {
+            return Err(invalid("quotient equivalence law must be pure and bodyful"));
+        }
+        let member_owner = context
+            .resolved
+            .conformance_member_symbol(selected.raw(), member_index)
+            .ok_or_else(|| invalid("unresolved quotient equivalence conformance member"))?
+            .raw();
+        if find_existing_law_statement(signature, member_owner).is_none() {
+            let mut quotient_fuel_ctx = FuelContext::default();
+            append_law(
+                context,
+                signature,
+                member_machine,
+                member_owner,
+                machine_id,
+                carrier.symbol,
+                &mut quotient_fuel_ctx,
+            )?;
+        }
+        let stmt_idx = find_existing_law_statement(signature, member_owner)
+            .ok_or_else(|| invalid("quotient equivalence law statement missing"))?;
+        let (exp_premises, exp_goal) = match member_name {
+            "reflexive" => {
+                reflexive_stmt = Some(stmt_idx);
+                (Vec::new(), rel_applied(signature, 1, 0, 0))
             }
-            let rel_eq = |sig: &mut MathematicalSignature,
-                          formals_count: usize,
-                          first: usize,
-                          second: usize| {
-                let left = subst_operand(&rel_left_op, first, second);
-                let right = subst_operand(&rel_right_op, first, second);
-                carrier.equation(sig, &(left, right), formals_count)
-            };
-            let conf_symbol = context
-                .resolved
-                .item_symbol(context.dense_index, conf_handle);
-            for (member_index, member) in syntax
-                .items
-                .conformance_members(conformance.members)
-                .iter()
-                .enumerate()
-            {
-                if let syntax_trees::item::ConformanceMember::Machine(member_machine) = member {
-                    let member_name = member_machine.name.as_str(syntax);
-                    if find_stmt(signature, member_name).is_none() {
-                        let member_owner = conf_symbol
-                            .and_then(|sym| {
-                                context
-                                    .resolved
-                                    .conformance_member_symbol(sym.raw(), member_index)
-                            })
-                            .map(|sym| sym.raw())
-                            .unwrap_or_else(|| data_sym_raw.wrapping_add(member_index as u32 + 1));
-                        let mut quotient_fuel_ctx = FuelContext::default();
-                        let _ = append_law(
-                            context,
-                            signature,
-                            member_machine,
-                            member_owner,
-                            dummy_id,
-                            carrier.symbol,
-                            &mut quotient_fuel_ctx,
-                        );
-                    }
-                    if let Some(stmt_idx) = find_stmt(signature, member_name) {
-                        let expected_declared = match member_name {
-                            "reflexive" => Some((Vec::new(), rel_eq(signature, 1, 0, 0))),
-                            "symmetric" => {
-                                Some((vec![rel_eq(signature, 2, 0, 1)], rel_eq(signature, 2, 1, 0)))
-                            }
-                            "transitive" => Some((
-                                vec![rel_eq(signature, 3, 0, 1), rel_eq(signature, 3, 1, 2)],
-                                rel_eq(signature, 3, 0, 2),
-                            )),
-                            "proofs_agree" => {
-                                let prop = rel_eq(signature, 2, 0, 1);
-                                let prop_1 = shift(&mut signature.arena, prop, 0, 1);
-                                let prop_2 = shift(&mut signature.arena, prop, 0, 2);
-                                let p1 = signature.arena.insert(Term::Variable(1));
-                                let p0 = signature.arena.insert(Term::Variable(0));
-                                let eq = signature.arena.insert(Term::Id {
-                                    ty: prop_2,
-                                    left: p1,
-                                    right: p0,
-                                });
-                                let inner = signature.arena.insert(Term::Pi {
-                                    domain: prop_1,
-                                    codomain: eq,
-                                });
-                                let is_mere = signature.arena.insert(Term::Pi {
-                                    domain: prop,
-                                    codomain: inner,
-                                });
-                                Some((Vec::new(), is_mere))
-                            }
-                            _ => None,
-                        };
-                        if let Some(law) = signature
-                            .laws
-                            .iter_mut()
-                            .find(|law| law.statement == stmt_idx)
-                        {
-                            law.machine_name =
-                                format!("{conf_name}::{member_name}").into_boxed_str();
-                            if let Some((exp_premises, exp_goal)) = expected_declared {
-                                law.declared = Some(DeclaredLaw {
-                                    premises: exp_premises,
-                                    goal: exp_goal,
-                                    refusal: format!(
-                                        "the proved equality is not the `{member_name}` law that the quotient `{quotient_name}` needs of `{rel_name}`"
-                                    )
-                                    .into_boxed_str(),
-                                });
-                            }
-                        }
-                    }
-                }
+            "symmetric" => {
+                symmetric_stmt = Some(stmt_idx);
+                (
+                    vec![rel_applied(signature, 2, 0, 1)],
+                    rel_applied(signature, 2, 1, 0),
+                )
             }
+            "transitive" => {
+                transitive_stmt = Some(stmt_idx);
+                (
+                    vec![
+                        rel_applied(signature, 3, 0, 1),
+                        rel_applied(signature, 3, 1, 2),
+                    ],
+                    rel_applied(signature, 3, 0, 2),
+                )
+            }
+            "proofs_agree" => {
+                propositional_stmt = Some(stmt_idx);
+                let prop = rel_applied(signature, 2, 0, 1);
+                let prop_1 = shift(&mut signature.arena, prop, 0, 1);
+                let prop_2 = shift(&mut signature.arena, prop, 0, 2);
+                let p1 = signature.arena.insert(Term::Variable(1));
+                let p0 = signature.arena.insert(Term::Variable(0));
+                let eq = signature.arena.insert(Term::Id {
+                    ty: prop_2,
+                    left: p1,
+                    right: p0,
+                });
+                let inner = signature.arena.insert(Term::Pi {
+                    domain: prop_1,
+                    codomain: eq,
+                });
+                let is_mere = signature.arena.insert(Term::Pi {
+                    domain: prop,
+                    codomain: inner,
+                });
+                (Vec::new(), is_mere)
+            }
+            _ => unreachable!(),
+        };
+        if let Some(law) = signature
+            .laws
+            .iter_mut()
+            .find(|law| law.statement == stmt_idx)
+        {
+            law.machine_name = format!("{conf_name}::{member_name}").into_boxed_str();
+            law.declared = Some(DeclaredLaw {
+                premises: exp_premises,
+                goal: exp_goal,
+                refusal: format!(
+                    "the proved equality is not the `{member_name}` law that the quotient `{quotient_name}` needs of `{rel_name}`"
+                )
+                .into_boxed_str(),
+            });
         }
     }
-    let propositional = find_stmt(signature, "proofs_agree")?;
-    let reflexive = find_stmt(signature, "reflexive")?;
-    let symmetric = find_stmt(signature, "symmetric")?;
-    let transitive = find_stmt(signature, "transitive")?;
 
-    let scheme = signature.ensure_quotient_scheme()?;
-    let relation_term = signature.arena.insert(Term::Constant {
-        declaration: relation_decl,
+    let propositional = propositional_stmt
+        .ok_or_else(|| invalid("quotient must select a closed MereEquivalence conformance"))?;
+    let reflexive = reflexive_stmt
+        .ok_or_else(|| invalid("quotient must select a closed MereEquivalence conformance"))?;
+    let symmetric = symmetric_stmt
+        .ok_or_else(|| invalid("quotient must select a closed MereEquivalence conformance"))?;
+    let transitive = transitive_stmt
+        .ok_or_else(|| invalid("quotient must select a closed MereEquivalence conformance"))?;
+
+    let carrier_ty = signature.arena.insert(Term::Constant {
+        declaration: carrier.data,
         levels: Vec::new(),
     });
+    let carrier_level = Level::Constant(0);
+    let levels = [carrier_level.clone(), rel_level.clone()];
     let family = QuotientFamily {
         scheme,
-        levels: [Level::Constant(0), Level::Constant(0)],
+        levels: levels.clone(),
         carrier: carrier_ty,
         relation: relation_term,
     };
     let quotient_body = family.quotient(&mut signature.arena);
+    let quotient_level = if carrier_level == rel_level {
+        carrier_level
+    } else {
+        Level::Maximum(Box::new(carrier_level), Box::new(rel_level))
+    };
+    let quotient_sort = signature
+        .arena
+        .insert(Term::Sort(Sort::Type(quotient_level)));
     let quotient_decl = signature.declarations.len() as u32;
     signature.entries.push(SignatureEntry {
         kind: SignatureEntryKind::Quotient {
             declaration: SymbolHandle::from_parts(data_sym_raw, 1),
             carrier: carrier.data,
             relation: relation_decl,
+            relation_term,
+            levels,
             laws: [propositional, reflexive, symmetric, transitive],
             type_identity: Box::from(quotient_name),
         },
@@ -638,8 +1639,8 @@ pub(super) fn ensure_quotient_declaration(
     });
     signature
         .declarations
-        .push(Declaration::definition(0, type0, quotient_body));
-    Some((quotient_decl, family))
+        .push(Declaration::definition(0, quotient_sort, quotient_body));
+    Ok((quotient_decl, family))
 }
 pub(super) fn render_expr_text(
     syntax: &syntax_trees::SyntaxTrees,
@@ -752,6 +1753,1026 @@ pub(super) fn expr_mentions_ident(
     }
 }
 
+fn lower_lift_arg_template(
+    context: &SideTableContext<'_>,
+    carrier: &Inductive<'_>,
+    signature: &mut MathematicalSignature,
+    expr: ExpressionHandle,
+    param_names: &[&str],
+    is_quotient_param: &[bool],
+) -> Option<quotient_induct::LiftArgTemplate> {
+    let syntax = context.syntax;
+    match syntax.expressions.expression(expr) {
+        ExpressionNode::Name {
+            members,
+            application: None,
+        } => {
+            if let Some((owner, ordinal)) = context
+                .resolved
+                .expression_symbol(context.dense_index, expr)
+                .and_then(|sym| context.resolved.variant_owner(sym))
+                && owner.raw() == carrier.symbol
+                && carrier.shape.arity(ordinal as usize) == 0
+            {
+                let ctor = carrier
+                    .shape
+                    .constructor_entry(carrier.data, ordinal as usize);
+                return Some(quotient_induct::LiftArgTemplate::Apply {
+                    decl: ctor,
+                    arguments: Vec::new(),
+                });
+            }
+            let [ident] = syntax.expressions.identifier_path_members(*members) else {
+                return None;
+            };
+            let name = ident.as_str(syntax);
+            let pos = param_names.iter().position(|&p| p == name)?;
+            if is_quotient_param[pos] {
+                Some(quotient_induct::LiftArgTemplate::QuotientFormal(pos))
+            } else {
+                Some(quotient_induct::LiftArgTemplate::NonQuotientFormal(pos))
+            }
+        }
+        ExpressionNode::Call(call) => {
+            let callee_sym = call_target_machine_symbol(context, expr, call)?;
+            let item_h = context.item_for_symbol(callee_sym)?;
+            let Item::Machine(callee_machine) = syntax.items.item(item_h) else {
+                return None;
+            };
+            let decl = declare_carrier_function(
+                context,
+                carrier,
+                signature,
+                callee_sym,
+                callee_machine,
+                &mut Vec::new(),
+            )?;
+            let mut arguments = Vec::new();
+            for &arg_h in syntax.expressions.expression_handles(call.arguments) {
+                let lowered = lower_lift_arg_template(
+                    context,
+                    carrier,
+                    signature,
+                    arg_h,
+                    param_names,
+                    is_quotient_param,
+                )?;
+                // An adapted expression cannot unwrap an opaque quotient formal.
+                if lowered.contains_quotient_formal() {
+                    return None;
+                }
+                arguments.push(lowered);
+            }
+            Some(quotient_induct::LiftArgTemplate::Apply { decl, arguments })
+        }
+        ExpressionNode::StructLiteral(lit_h) => {
+            let lit = syntax.expressions.struct_literal(*lit_h);
+            let sym = context
+                .resolved
+                .expression_symbol(context.dense_index, expr)?;
+            let (owner, ordinal) = context.resolved.variant_owner(sym)?;
+            if owner.raw() != carrier.symbol {
+                return None;
+            }
+            let case_idx = ordinal as usize;
+            let fields = syntax.expressions.struct_fields(lit.fields);
+            let expected_fields = carrier.case_fields(case_idx);
+            if fields.len() != expected_fields.len() {
+                return None;
+            }
+            let mut arguments = Vec::with_capacity(expected_fields.len());
+            for &expected_name in expected_fields {
+                let field = fields
+                    .iter()
+                    .find(|f| f.name.as_str(syntax) == expected_name)?;
+                let lowered = lower_lift_arg_template(
+                    context,
+                    carrier,
+                    signature,
+                    field.value,
+                    param_names,
+                    is_quotient_param,
+                )?;
+                if lowered.contains_quotient_formal() {
+                    return None;
+                }
+                arguments.push(lowered);
+            }
+            let ctor = carrier.shape.constructor_entry(carrier.data, case_idx);
+            Some(quotient_induct::LiftArgTemplate::Apply {
+                decl: ctor,
+                arguments,
+            })
+        }
+        _ => None,
+    }
+}
+
+pub(super) fn ensure_lifted_quotient_function_for_carrier(
+    context: &SideTableContext<'_>,
+    carrier: &Inductive<'_>,
+    signature: &mut MathematicalSignature,
+    machine: &Machine,
+    owner: u32,
+    id: MachineId,
+    fuel_ctx: &mut FuelContext,
+) -> Checked<Option<u32>> {
+    let owner_handle = SymbolHandle::from_parts(owner, 1);
+    if let Some(pos) = signature.entries.iter().position(|entry| {
+        matches!(
+            entry.kind,
+            SignatureEntryKind::Function { machine, .. } if machine == owner_handle
+        )
+    }) {
+        return Ok(Some(pos as u32));
+    }
+    let syntax = context.syntax;
+    let invalid = |reason| Unserved::Contract(reason).at_machine(id);
+    let lift_call = quotient_lift_call(context, machine)
+        .ok_or_else(|| invalid("expected Quotient::lift or Quotient::define call"))?;
+    let state = entry(syntax, machine).ok_or_else(|| invalid("invalid quotient lift state"))?;
+    let op_sym = lift_call.operation;
+    let respects_sym = lift_call.respects;
+    let op_machine = context
+        .item_for_symbol(op_sym)
+        .and_then(|handle| syntax.items.item(handle).as_machine())
+        .ok_or_else(|| invalid("unresolved Quotient::lift representative operation"))?;
+    if op_machine.boundary || op_machine.bodyless || !has_proof_signature(op_machine) {
+        return Err(invalid(
+            "Quotient::lift representative operation must be pure and bodyful",
+        ));
+    }
+    let op_state = entry(syntax, op_machine)
+        .ok_or_else(|| invalid("invalid representative operation state"))?;
+    let op_params = syntax.items.state_parameters(op_state.parameters);
+    if op_params.len() != lift_call.arguments.len() {
+        return Err(invalid(
+            "Quotient::lift argument count does not match the representative operation",
+        ));
+    }
+    let op_decl = declare_carrier_function(
+        context,
+        carrier,
+        signature,
+        op_sym,
+        op_machine,
+        &mut Vec::new(),
+    )
+    .ok_or_else(|| invalid("unsupported Quotient::lift representative operation"))?;
+
+    let respects_machine = context
+        .item_for_symbol(respects_sym)
+        .and_then(|handle| syntax.items.item(handle).as_machine())
+        .ok_or_else(|| invalid("unresolved Quotient::lift congruence theorem"))?;
+    if respects_machine.boundary
+        || respects_machine.bodyless
+        || !has_proof_signature(respects_machine)
+    {
+        return Err(invalid(
+            "Quotient::lift congruence theorem must be pure and bodyful",
+        ));
+    }
+
+    // Classify machine parameters into quotient vs plain parameters.
+    let param_handles = syntax.items.state_parameters(state.parameters);
+    let mut param_names: Vec<&str> = Vec::with_capacity(param_handles.len());
+    let mut is_quotient_param: Vec<bool> = Vec::with_capacity(param_handles.len());
+    let mut lift_params: Vec<quotient_induct::LiftParamSpec> =
+        Vec::with_capacity(param_handles.len());
+    let mut resp_formal_slots: Vec<(usize, Option<usize>)> =
+        Vec::with_capacity(param_handles.len());
+    let mut next_resp_slot = 0usize;
+
+    for (formal_index, &param_h) in param_handles.iter().enumerate() {
+        let param = syntax.items.state_parameter(param_h);
+        if param.is_mutable {
+            return Err(invalid("Quotient::lift parameter must be immutable"));
+        }
+        param_names.push(param.name.as_str(syntax));
+        if let Some((q_sym, q_carrier)) = quotient_recursive_carrier(context, param.type_reference)
+        {
+            if q_carrier != carrier.symbol {
+                return Err(invalid(
+                    "Quotient::lift quotient parameter belongs to a different carrier",
+                ));
+            }
+            let (q_decl, q_family) =
+                ensure_quotient_declaration(context, carrier, signature, q_sym, id)?;
+            let reflexive_decl = match signature.entries.get(q_decl as usize).map(|e| &e.kind) {
+                Some(SignatureEntryKind::Quotient {
+                    laws: [_, refl, _, _],
+                    ..
+                }) => *refl,
+                _ => return Err(invalid("missing quotient reflexive law")),
+            };
+            let domain = signature.arena.insert(Term::Constant {
+                declaration: q_decl,
+                levels: Vec::new(),
+            });
+            is_quotient_param.push(true);
+            resp_formal_slots.push((next_resp_slot, Some(next_resp_slot + 1)));
+            next_resp_slot += 2;
+            lift_params.push(quotient_induct::LiftParamSpec {
+                formal_index,
+                quotient: Some(quotient_induct::QuotientInfo {
+                    decl: q_decl,
+                    reflexive_decl,
+                    family: q_family,
+                }),
+                domain,
+            });
+        } else if let Some(ty_decl) =
+            type_decl_for_ref(context, carrier, signature, param.type_reference)
+        {
+            let domain = signature.arena.insert(Term::Constant {
+                declaration: ty_decl,
+                levels: Vec::new(),
+            });
+            is_quotient_param.push(false);
+            resp_formal_slots.push((next_resp_slot, None));
+            next_resp_slot += 1;
+            lift_params.push(quotient_induct::LiftParamSpec {
+                formal_index,
+                quotient: None,
+                domain,
+            });
+        } else {
+            return Err(invalid("unsupported Quotient::lift parameter type"));
+        }
+    }
+    let expected_resp_formals = next_resp_slot;
+    let quotient_formals: Vec<usize> = lift_params
+        .iter()
+        .filter(|spec| spec.quotient.is_some())
+        .map(|spec| spec.formal_index)
+        .collect();
+    if quotient_formals.is_empty() {
+        return Err(invalid(
+            "Quotient::lift requires at least one quotient parameter",
+        ));
+    }
+    let non_quotient_formals: Vec<usize> = lift_params
+        .iter()
+        .filter(|spec| spec.quotient.is_none())
+        .map(|spec| spec.formal_index)
+        .collect();
+
+    // Classify return type (quotient vs plain set).
+    let (ret_ty, ret_level, ret_set_proof, ret_quotient) = if let Some((ret_q_sym, ret_q_carrier)) =
+        quotient_recursive_carrier(context, state.return_type)
+    {
+        if ret_q_carrier != carrier.symbol {
+            return Err(invalid(
+                "Quotient::lift quotient result belongs to a different carrier",
+            ));
+        }
+        let (ret_q_decl, ret_q_family) =
+            ensure_quotient_declaration(context, carrier, signature, ret_q_sym, id)?;
+        let reflexive_decl = match signature.entries.get(ret_q_decl as usize).map(|e| &e.kind) {
+            Some(SignatureEntryKind::Quotient {
+                laws: [_, refl, _, _],
+                ..
+            }) => *refl,
+            _ => return Err(invalid("missing quotient reflexive law")),
+        };
+        let ret_ty = signature.arena.insert(Term::Constant {
+            declaration: ret_q_decl,
+            levels: Vec::new(),
+        });
+        let ret_level = if ret_q_family.levels[0] == ret_q_family.levels[1] {
+            ret_q_family.levels[0].clone()
+        } else {
+            Level::Maximum(
+                Box::new(ret_q_family.levels[0].clone()),
+                Box::new(ret_q_family.levels[1].clone()),
+            )
+        };
+        let ret_set_proof = Some(ret_q_family.law(
+            &mut signature.arena,
+            ret_q_family.scheme.set,
+            Vec::new(),
+            &[],
+        ));
+        let ret_q_info = quotient_induct::QuotientInfo {
+            decl: ret_q_decl,
+            reflexive_decl,
+            family: ret_q_family,
+        };
+        (ret_ty, ret_level, ret_set_proof, Some(ret_q_info))
+    } else if let Some(ret_ty_decl) =
+        type_decl_for_ref(context, carrier, signature, state.return_type)
+    {
+        let ret_ty = signature.arena.insert(Term::Constant {
+            declaration: ret_ty_decl,
+            levels: Vec::new(),
+        });
+        let set_proof = if ret_ty_decl == carrier.data {
+            carrier.shape.is_set(&mut signature.arena, carrier.data)
+        } else {
+            None
+        };
+        (ret_ty, Level::Constant(0), set_proof, None)
+    } else {
+        return Err(invalid("unsupported Quotient::lift return type"));
+    };
+
+    // Map each call argument expression to a `LiftArgTemplate` AND left/right `Operand`s
+    // in `respects_machine`'s formal telescope (`expected_resp_formals`).
+    let mut arg_templates = Vec::with_capacity(lift_call.arguments.len());
+    for &arg_h in &lift_call.arguments {
+        let template = lower_lift_arg_template(
+            context,
+            carrier,
+            signature,
+            arg_h,
+            &param_names,
+            &is_quotient_param,
+        )
+        .ok_or_else(|| invalid("unsupported Quotient::lift argument mapping"))?;
+        arg_templates.push(template);
+    }
+
+    let mut left_bindings = Vec::with_capacity(param_names.len());
+    let mut right_bindings = Vec::with_capacity(param_names.len());
+    for (idx, &pname) in param_names.iter().enumerate() {
+        let (left_slot, right_opt) = resp_formal_slots[idx];
+        left_bindings.push((pname.to_owned(), Value::Term(Operand::Formal(left_slot))));
+        right_bindings.push((
+            pname.to_owned(),
+            Value::Term(Operand::Formal(right_opt.unwrap_or(left_slot))),
+        ));
+    }
+    let resp_binder_names: Vec<&str> = (0..expected_resp_formals).map(|_| "_").collect();
+    let mut op_left_args = Vec::with_capacity(lift_call.arguments.len());
+    let mut op_right_args = Vec::with_capacity(lift_call.arguments.len());
+    for &arg_h in &lift_call.arguments {
+        let mut reader = Reader {
+            context,
+            carrier,
+            signature,
+            binders: resp_binder_names.clone(),
+            applications: Vec::new(),
+            declared_functions: Vec::new(),
+            inline_reduce: true,
+        };
+        let left_val = reader.proof_value(arg_h, &left_bindings, 0);
+        let right_val = reader.proof_value(arg_h, &right_bindings, 0);
+        let added = !reader.applications.is_empty();
+        drop(reader);
+        if added {
+            return Err(invalid("unsupported Quotient::lift argument expression"));
+        }
+        let (Some(Value::Term(left_op)), Some(Value::Term(right_op))) = (left_val, right_val)
+        else {
+            return Err(invalid("unsupported Quotient::lift argument expression"));
+        };
+        op_left_args.push(left_op);
+        op_right_args.push(right_op);
+    }
+
+    if find_existing_law_statement(signature, respects_sym).is_none() {
+        append_law(
+            context,
+            signature,
+            respects_machine,
+            respects_sym,
+            id,
+            carrier.symbol,
+            fuel_ctx,
+        )?;
+    }
+    let respects_stmt = find_existing_law_statement(signature, respects_sym)
+        .ok_or_else(|| invalid("Quotient::lift congruence theorem statement missing"))?;
+
+    // Check formal arity of `respects_machine`.
+    // Form B (machine-formal congruence): `2*k + u` formals matching the lifted
+    // machine's parameters with adapted expressions baked into `respects_machine`.
+    // Form A (universal op-argument congruence): `2*k + p_plain` formals where
+    // each non-quotient argument of `op` is universally quantified and instantiated
+    // with the exact adapted `arg_templates[i]` in the checked wrapper.
+    let resp_formal_count = signature
+        .laws
+        .iter()
+        .find(|law| law.statement == respects_stmt)
+        .map(|law| law.formals.len())
+        .ok_or_else(|| invalid("Quotient::lift congruence theorem law missing"))?;
+
+    let mut op_q_pair_slots: Vec<Option<(usize, usize)>> = vec![None; lift_params.len()];
+    let mut op_arg_slots: Vec<(usize, Option<usize>)> = Vec::with_capacity(arg_templates.len());
+    let mut op_resp_formals = 0usize;
+    for template in &arg_templates {
+        match *template {
+            quotient_induct::LiftArgTemplate::QuotientFormal(qf) => {
+                let pair = if let Some(existing) = op_q_pair_slots[qf] {
+                    existing
+                } else {
+                    let pair = (op_resp_formals, op_resp_formals + 1);
+                    op_resp_formals += 2;
+                    op_q_pair_slots[qf] = Some(pair);
+                    pair
+                };
+                op_arg_slots.push((pair.0, Some(pair.1)));
+            }
+            _ => {
+                let slot = op_resp_formals;
+                op_resp_formals += 1;
+                op_arg_slots.push((slot, None));
+            }
+        }
+    }
+    let all_quotients_used_in_op = quotient_formals
+        .iter()
+        .all(|&qf| op_q_pair_slots[qf].is_some());
+
+    if resp_formal_count != expected_resp_formals
+        && !(all_quotients_used_in_op && resp_formal_count == op_resp_formals)
+    {
+        return Err(invalid(
+            "Quotient::lift congruence theorem formal count does not match the lifted signature",
+        ));
+    }
+
+    let build_goal = |sig: &mut MathematicalSignature,
+                      formal_count: usize,
+                      left_args: &[Operand],
+                      right_args: &[Operand]|
+     -> TermHandle {
+        let op_left_term = carrier.term(
+            sig,
+            &Operand::Apply(op_decl, left_args.to_vec()),
+            formal_count,
+        );
+        let op_right_term = carrier.term(
+            sig,
+            &Operand::Apply(op_decl, right_args.to_vec()),
+            formal_count,
+        );
+        match &ret_quotient {
+            Some(ret_q) => {
+                let shifted_ret_rel = shift(
+                    &mut sig.arena,
+                    ret_q.family.relation,
+                    0,
+                    formal_count as u32,
+                );
+                sig.arena
+                    .apply_arguments(shifted_ret_rel, &[op_left_term, op_right_term])
+            }
+            None => sig.arena.insert(Term::Id {
+                ty: ret_ty,
+                left: op_left_term,
+                right: op_right_term,
+            }),
+        }
+    };
+
+    let goal_matches_law = |sig: &mut MathematicalSignature, candidate_goal: TermHandle| -> bool {
+        let Some(actual_goal) = sig
+            .laws
+            .iter()
+            .find(|law| law.statement == respects_stmt)
+            .map(|law| law.goal)
+        else {
+            return false;
+        };
+        if sig.arena.structurally_equal(actual_goal, candidate_goal) {
+            return true;
+        }
+        let Some(kernel_ctx) = kernel_context_for_signature(sig, 0) else {
+            return false;
+        };
+        let mut under = kernel_ctx;
+        let resp_formals = sig
+            .laws
+            .iter()
+            .find(|law| law.statement == respects_stmt)
+            .map(|law| law.formals.clone())
+            .unwrap_or_default();
+        for formal in resp_formals {
+            under = under.extend(formal);
+        }
+        let mut budget =
+            mathematical_kernel::Budget::new(mathematical_kernel::DEFAULT_CONVERSION_STEPS);
+        mathematical_kernel::infer_sort(&mut sig.arena, &under, candidate_goal, &mut budget)
+            .and_then(|sort| {
+                let univ = sig.arena.insert(Term::Sort(sort));
+                mathematical_kernel::convertible(
+                    &mut sig.arena,
+                    &under,
+                    actual_goal,
+                    candidate_goal,
+                    univ,
+                    &mut budget,
+                )
+            })
+            .unwrap_or(false)
+    };
+
+    let op_left_args_a: Vec<Operand> = op_arg_slots
+        .iter()
+        .map(|&(l, _)| Operand::Formal(l))
+        .collect();
+    let op_right_args_a: Vec<Operand> = op_arg_slots
+        .iter()
+        .map(|&(l, r)| Operand::Formal(r.unwrap_or(l)))
+        .collect();
+
+    let use_op_universal_respects = if resp_formal_count != expected_resp_formals {
+        true
+    } else if all_quotients_used_in_op && resp_formal_count == op_resp_formals {
+        let goal_b = build_goal(
+            signature,
+            expected_resp_formals,
+            &op_left_args,
+            &op_right_args,
+        );
+        if goal_matches_law(signature, goal_b) {
+            false
+        } else {
+            let goal_a = build_goal(
+                signature,
+                op_resp_formals,
+                &op_left_args_a,
+                &op_right_args_a,
+            );
+            goal_matches_law(signature, goal_a)
+        }
+    } else {
+        false
+    };
+
+    let active_resp_formals = if use_op_universal_respects {
+        op_resp_formals
+    } else {
+        expected_resp_formals
+    };
+    let active_left_args = if use_op_universal_respects {
+        &op_left_args_a
+    } else {
+        &op_left_args
+    };
+    let active_right_args = if use_op_universal_respects {
+        &op_right_args_a
+    } else {
+        &op_right_args
+    };
+
+    // Build expected relation premises directly from each quotient formal's stored relation term.
+    let mut expected_rel_premises = Vec::with_capacity(quotient_formals.len());
+    for &qf in &quotient_formals {
+        let (left_slot, right_slot) = if use_op_universal_respects {
+            op_q_pair_slots[qf].ok_or_else(|| invalid("missing quotient formal pair"))?
+        } else {
+            let (l, Some(r)) = resp_formal_slots[qf] else {
+                return Err(invalid("missing quotient formal pair"));
+            };
+            (l, r)
+        };
+        let family = &lift_params[qf]
+            .quotient
+            .as_ref()
+            .expect("quotient formal")
+            .family;
+        let left_var = signature
+            .arena
+            .insert(Term::Variable((active_resp_formals - 1 - left_slot) as u32));
+        let right_var = signature.arena.insert(Term::Variable(
+            (active_resp_formals - 1 - right_slot) as u32,
+        ));
+        let shifted_rel = shift(
+            &mut signature.arena,
+            family.relation,
+            0,
+            active_resp_formals as u32,
+        );
+        expected_rel_premises.push(
+            signature
+                .arena
+                .apply_arguments(shifted_rel, &[left_var, right_var]),
+        );
+    }
+
+    // Collect any `op_machine` `requires` preconditions instantiated at both left and right tuples.
+    let active_binder_names: Vec<&str> = (0..active_resp_formals).map(|_| "_").collect();
+    let mut expected_premises = expected_rel_premises.clone();
+    let mut op_requires_count = 0usize;
+    if let Some(op_facts) = proof_facts(syntax, op_machine, op_state) {
+        let op_param_names: Vec<String> = op_params
+            .iter()
+            .map(|&h| {
+                syntax
+                    .items
+                    .state_parameter(h)
+                    .name
+                    .as_str(syntax)
+                    .to_owned()
+            })
+            .collect();
+        for &(ref kind, expr) in &op_facts {
+            if *kind != CapabilityContractKind::Requires {
+                continue;
+            }
+            op_requires_count += 1;
+            for side_args in [active_left_args, active_right_args] {
+                let side_bindings: Vec<(String, Value)> = op_param_names
+                    .iter()
+                    .zip(side_args.iter())
+                    .map(|(name, op)| (name.clone(), Value::Term(op.clone())))
+                    .collect();
+                if let ExpressionNode::Call(call) = syntax.expressions.expression(expr)
+                    && crate::side_table_lowering::contracts::is_identity(context, expr, call)
+                    && let [left_arg, right_arg] =
+                        syntax.expressions.expression_handles(call.arguments)
+                {
+                    let eq_decl = carrier_for(context, expr)
+                        .and_then(|sym| {
+                            if sym == carrier.symbol {
+                                Some(carrier.data)
+                            } else {
+                                declare_record(context, carrier, signature, sym)
+                            }
+                        })
+                        .unwrap_or(carrier.data);
+                    let mut reader = Reader {
+                        context,
+                        carrier,
+                        signature,
+                        binders: active_binder_names.clone(),
+                        applications: Vec::new(),
+                        declared_functions: Vec::new(),
+                        inline_reduce: true,
+                    };
+                    if let (Some(Value::Term(l_op)), Some(Value::Term(r_op))) = (
+                        reader.proof_value(*left_arg, &side_bindings, 0),
+                        reader.proof_value(*right_arg, &side_bindings, 0),
+                    ) {
+                        drop(reader);
+                        expected_premises.push(carrier.equation_typed(
+                            signature,
+                            eq_decl,
+                            &(l_op, r_op),
+                            active_resp_formals,
+                        ));
+                    } else {
+                        return Err(invalid(
+                            "unsupported representative precondition in Quotient::lift",
+                        ));
+                    }
+                } else if let ExpressionNode::Binary(comp) = syntax.expressions.expression(expr)
+                    && comp.operator == BinaryOperator::Equal
+                {
+                    let mut reader = Reader {
+                        context,
+                        carrier,
+                        signature,
+                        binders: active_binder_names.clone(),
+                        applications: Vec::new(),
+                        declared_functions: Vec::new(),
+                        inline_reduce: true,
+                    };
+                    if let (Some(Value::Term(l_op)), Some(Value::Term(r_op))) = (
+                        reader.proof_value(comp.left, &side_bindings, 0),
+                        reader.proof_value(comp.right, &side_bindings, 0),
+                    ) {
+                        drop(reader);
+                        expected_premises.push(carrier.equation(
+                            signature,
+                            &(l_op, r_op),
+                            active_resp_formals,
+                        ));
+                    } else {
+                        return Err(invalid(
+                            "unsupported representative precondition in Quotient::lift",
+                        ));
+                    }
+                } else {
+                    return Err(invalid(
+                        "unsupported representative precondition in Quotient::lift",
+                    ));
+                }
+            }
+        }
+    }
+
+    // Build expected congruence goal directly from `ret_quotient` (or `Id ret_ty`)
+    // and the exact mapped `active_left_args` / `active_right_args`.
+    let expected_goal = build_goal(
+        signature,
+        active_resp_formals,
+        active_left_args,
+        active_right_args,
+    );
+
+    if let Some(law) = signature
+        .laws
+        .iter_mut()
+        .find(|law| law.statement == respects_stmt)
+    {
+        law.declared = Some(DeclaredLaw {
+            premises: expected_premises,
+            goal: expected_goal,
+            refusal: format!(
+                "the proved equality is not the congruence `{}` needs",
+                machine.name.as_str(syntax)
+            )
+            .into_boxed_str(),
+        });
+    }
+
+    // When `op_machine` has no extra un-bundled preconditions and `ret_ty` has
+    // a checked set proof, emit a hoisted `QUOTIENT_LIFT` definition backed by
+    // `respects_stmt` so point equations check against `op_decl` via `QUOTIENT_LIFT_BETA`.
+    let Some(ret_set_proof) = ret_set_proof else {
+        return Ok(None);
+    };
+    if op_requires_count > 0 {
+        return Ok(None);
+    }
+
+    // Match `respects_stmt`'s premise order against `expected_rel_premises`.
+    let law_premises = signature
+        .laws
+        .iter()
+        .find(|law| law.statement == respects_stmt)
+        .map(|law| law.premises.clone())
+        .unwrap_or_default();
+    if law_premises.len() != expected_rel_premises.len() {
+        return Ok(None);
+    }
+    let mut premise_perm: Vec<usize> = Vec::with_capacity(law_premises.len());
+    let mut used_expected = vec![false; expected_rel_premises.len()];
+    if let Some(kernel_ctx) = kernel_context_for_signature(signature, 0) {
+        let mut under = kernel_ctx;
+        let resp_formals = signature
+            .laws
+            .iter()
+            .find(|law| law.statement == respects_stmt)
+            .map(|law| law.formals.clone())
+            .unwrap_or_default();
+        for formal in resp_formals {
+            under = under.extend(formal);
+        }
+        let mut budget =
+            mathematical_kernel::Budget::new(mathematical_kernel::DEFAULT_CONVERSION_STEPS);
+        for &actual_prem in &law_premises {
+            let mut matched = None;
+            for (exp_idx, &exp_prem) in expected_rel_premises.iter().enumerate() {
+                if used_expected[exp_idx] {
+                    continue;
+                }
+                if signature.arena.structurally_equal(actual_prem, exp_prem) {
+                    matched = Some(exp_idx);
+                    break;
+                }
+                let ok = mathematical_kernel::infer_sort(
+                    &mut signature.arena,
+                    &under,
+                    exp_prem,
+                    &mut budget,
+                )
+                .and_then(|sort| {
+                    let univ = signature.arena.insert(Term::Sort(sort));
+                    mathematical_kernel::convertible(
+                        &mut signature.arena,
+                        &under,
+                        actual_prem,
+                        exp_prem,
+                        univ,
+                        &mut budget,
+                    )
+                })
+                .unwrap_or(false);
+                if ok {
+                    matched = Some(exp_idx);
+                    break;
+                }
+            }
+            let Some(exp_idx) = matched else {
+                // `respects_stmt` does not match the required relation premises;
+                // Stage 06 will refuse `respects_stmt` via its `DeclaredLaw`.
+                return Ok(None);
+            };
+            used_expected[exp_idx] = true;
+            premise_perm.push(exp_idx);
+        }
+    } else {
+        return Ok(None);
+    }
+
+    // Also verify `respects_stmt`'s goal matches `expected_goal` before emitting
+    // the checked wrapper (otherwise Stage 06 refuses `respects_stmt` directly).
+    if !goal_matches_law(signature, expected_goal) {
+        return Ok(None);
+    }
+
+    // Emit checked wrapper `respects_decl` taking
+    // `(a_0, b_0, ..., a_{k-1}, b_{k-1}, w_0, ..., w_{u-1}, r_0, ..., r_{k-1})`
+    // and forwarding to `respects_stmt` in `respects_machine`'s exact formal and premise order.
+    let k = quotient_formals.len();
+    let u = non_quotient_formals.len();
+    let total_val = 2 * k + u;
+    let total_binders = total_val + k;
+    let mut wrapper_domains = Vec::with_capacity(total_binders);
+    for &qf in &quotient_formals {
+        let c_ty = lift_params[qf]
+            .quotient
+            .as_ref()
+            .expect("quotient formal")
+            .family
+            .carrier;
+        wrapper_domains.push(c_ty);
+        wrapper_domains.push(c_ty);
+    }
+    for &nf in &non_quotient_formals {
+        wrapper_domains.push(lift_params[nf].domain);
+    }
+    for (j, &qf) in quotient_formals.iter().enumerate() {
+        let rel = lift_params[qf]
+            .quotient
+            .as_ref()
+            .expect("quotient formal")
+            .family
+            .relation;
+        let depth_now = total_val + j;
+        let a_var = signature
+            .arena
+            .insert(Term::Variable((depth_now - 1 - (2 * j)) as u32));
+        let b_var = signature
+            .arena
+            .insert(Term::Variable((depth_now - 1 - (2 * j + 1)) as u32));
+        let shifted_rel = shift(&mut signature.arena, rel, 0, depth_now as u32);
+        wrapper_domains.push(
+            signature
+                .arena
+                .apply_arguments(shifted_rel, &[a_var, b_var]),
+        );
+    }
+    let left_q_slots: Vec<usize> = (0..k).map(|j| 2 * j).collect();
+    let right_q_slots: Vec<usize> = (0..k).map(|j| 2 * j + 1).collect();
+    let non_q_slots: Vec<usize> = (0..u).map(|nj| 2 * k + nj).collect();
+
+    let mut stmt_args = Vec::with_capacity(active_resp_formals + k);
+    if use_op_universal_respects {
+        let mut emitted_q = vec![false; lift_params.len()];
+        for template in &arg_templates {
+            match *template {
+                quotient_induct::LiftArgTemplate::QuotientFormal(qf) => {
+                    if !emitted_q[qf] {
+                        emitted_q[qf] = true;
+                        let j = quotient_formals
+                            .iter()
+                            .position(|&idx| idx == qf)
+                            .expect("quotient formal");
+                        stmt_args.push(
+                            signature
+                                .arena
+                                .insert(Term::Variable((total_binders - 1 - (2 * j)) as u32)),
+                        );
+                        stmt_args.push(
+                            signature
+                                .arena
+                                .insert(Term::Variable((total_binders - 1 - (2 * j + 1)) as u32)),
+                        );
+                    }
+                }
+                _ => {
+                    stmt_args.push(template.eval_term(
+                        &mut signature.arena,
+                        total_binders,
+                        &quotient_formals,
+                        &non_quotient_formals,
+                        &left_q_slots,
+                        &non_q_slots,
+                    ));
+                }
+            }
+        }
+    } else {
+        for spec in &lift_params {
+            if let Some(j) = quotient_formals
+                .iter()
+                .position(|&qf| qf == spec.formal_index)
+            {
+                stmt_args.push(
+                    signature
+                        .arena
+                        .insert(Term::Variable((total_binders - 1 - (2 * j)) as u32)),
+                );
+                stmt_args.push(
+                    signature
+                        .arena
+                        .insert(Term::Variable((total_binders - 1 - (2 * j + 1)) as u32)),
+                );
+            } else {
+                let nj = non_quotient_formals
+                    .iter()
+                    .position(|&nf| nf == spec.formal_index)
+                    .expect("non-quotient formal");
+                stmt_args.push(
+                    signature
+                        .arena
+                        .insert(Term::Variable((total_binders - 1 - (2 * k + nj)) as u32)),
+                );
+            }
+        }
+    }
+    for &exp_j in &premise_perm {
+        stmt_args.push(signature.arena.insert(Term::Variable(
+            (total_binders - 1 - (total_val + exp_j)) as u32,
+        )));
+    }
+    let respects_const = signature.arena.insert(Term::Constant {
+        declaration: respects_stmt,
+        levels: Vec::new(),
+    });
+    let mut wrapper_body = signature.arena.apply_arguments(respects_const, &stmt_args);
+    let op_const = signature.arena.insert(Term::Constant {
+        declaration: op_decl,
+        levels: Vec::new(),
+    });
+    let mut left_wrapper_args = Vec::with_capacity(arg_templates.len());
+    let mut right_wrapper_args = Vec::with_capacity(arg_templates.len());
+    for template in &arg_templates {
+        left_wrapper_args.push(template.eval_term(
+            &mut signature.arena,
+            total_binders,
+            &quotient_formals,
+            &non_quotient_formals,
+            &left_q_slots,
+            &non_q_slots,
+        ));
+        right_wrapper_args.push(template.eval_term(
+            &mut signature.arena,
+            total_binders,
+            &quotient_formals,
+            &non_quotient_formals,
+            &right_q_slots,
+            &non_q_slots,
+        ));
+    }
+    let w_op_left = signature
+        .arena
+        .apply_arguments(op_const, &left_wrapper_args);
+    let w_op_right = signature
+        .arena
+        .apply_arguments(op_const, &right_wrapper_args);
+    let mut wrapper_ty = match &ret_quotient {
+        Some(ret_q) => {
+            let shifted_ret_rel = shift(
+                &mut signature.arena,
+                ret_q.family.relation,
+                0,
+                total_binders as u32,
+            );
+            signature
+                .arena
+                .apply_arguments(shifted_ret_rel, &[w_op_left, w_op_right])
+        }
+        None => signature.arena.insert(Term::Id {
+            ty: ret_ty,
+            left: w_op_left,
+            right: w_op_right,
+        }),
+    };
+    for &domain in wrapper_domains.iter().rev() {
+        wrapper_body = signature.arena.insert(Term::Lambda {
+            domain,
+            body: wrapper_body,
+        });
+        wrapper_ty = signature.arena.insert(Term::Pi {
+            domain,
+            codomain: wrapper_ty,
+        });
+    }
+    let respects_wrapper_decl = signature.declarations.len() as u32;
+    signature.entries.push(SignatureEntry {
+        kind: SignatureEntryKind::Proof {
+            machine: owner_handle,
+        },
+        name: format!("{}::respects", machine.name.as_str(syntax)).into_boxed_str(),
+    });
+    signature
+        .declarations
+        .push(Declaration::definition(0, wrapper_ty, wrapper_body));
+
+    let lifted_decl = quotient_induct::emit_hoisted_lift_into_signature(
+        signature,
+        owner,
+        machine.name.as_str(syntax),
+        &lift_params,
+        &quotient_formals,
+        &non_quotient_formals,
+        &arg_templates,
+        op_const,
+        respects_wrapper_decl,
+        ret_ty,
+        &ret_level,
+        ret_set_proof,
+        ret_quotient.as_ref(),
+    );
+    Ok(Some(lifted_decl))
+}
+
 pub(super) fn append_law(
     context: &SideTableContext<'_>,
     signature: &mut MathematicalSignature,
@@ -775,236 +2796,12 @@ pub(super) fn append_law(
         return pointwise::append(context, &carrier, signature, machine, owner, state, &facts)
             .ok_or_else(invalid);
     }
-    if let Some((op_sym, respects_sym)) = quotient_lift_call(context, machine)
-        && let Some((quotient_symbol, _)) = quotient_recursive_carrier(context, state.return_type)
+    if quotient_lift_call(context, machine).is_some()
+        && quotient_lift_recursive_carrier(context, machine) == Some(carrier.symbol)
     {
-        ensure_quotient_declaration(context, &carrier, signature, quotient_symbol)
-            .ok_or_else(invalid)?;
-        let op_machine = context
-            .item_for_symbol(op_sym)
-            .and_then(|handle| syntax.items.item(handle).as_machine())
-            .ok_or_else(invalid)?;
-        let op_decl = declare_carrier_function(
-            context,
-            &carrier,
-            signature,
-            op_sym,
-            op_machine,
-            &mut Vec::new(),
-        )
-        .ok_or_else(invalid)?;
-        let respects_machine = context
-            .item_for_symbol(respects_sym)
-            .and_then(|handle| syntax.items.item(handle).as_machine())
-            .ok_or_else(invalid)?;
-        if find_existing_law_statement(signature, respects_sym).is_none() {
-            append_law(
-                context,
-                signature,
-                respects_machine,
-                respects_sym,
-                id,
-                symbol,
-                fuel_ctx,
-            )?;
-        }
-        let respects_stmt =
-            find_existing_law_statement(signature, respects_sym).ok_or_else(invalid)?;
-        // Build expected congruence statement: requires rel(left, right) + op's requires,
-        // ensures rel(op(left), op(right)).
-        let (rel_left_op, rel_right_op) = {
-            let mut custom = None;
-            if let Some(relation) = context.resolved.quotient_relation(quotient_symbol)
-                && let Some(math_def) = context.resolved.mathematical_definitions.iter().find_map(
-                    |&(symbol, handle)| {
-                        (symbol == relation).then(|| syntax.root_mathematical_definition(handle))
-                    },
-                )
-                && let syntax_trees::item::MathematicalDefinitionBody::Definition(body_expr) =
-                    math_def.body
-                && let Some((body_left, body_right)) =
-                    match syntax.expressions.expression(body_expr) {
-                        ExpressionNode::Call(inner_call)
-                            if crate::side_table_lowering::contracts::is_identity(
-                                context, body_expr, inner_call,
-                            ) =>
-                        {
-                            let [left_arg, right_arg] =
-                                syntax.expressions.expression_handles(inner_call.arguments)
-                            else {
-                                return Err(invalid());
-                            };
-                            Some((*left_arg, *right_arg))
-                        }
-                        ExpressionNode::Binary(comp) if comp.operator == BinaryOperator::Equal => {
-                            Some((comp.left, comp.right))
-                        }
-                        _ => None,
-                    }
-            {
-                let param_handles = syntax.items.mathematical_parameters(math_def.parameters);
-                if param_handles.len() == 2 {
-                    let p0 = syntax
-                        .items
-                        .mathematical_parameter(param_handles[0])
-                        .name
-                        .as_str(syntax)
-                        .to_owned();
-                    let p1 = syntax
-                        .items
-                        .mathematical_parameter(param_handles[1])
-                        .name
-                        .as_str(syntax)
-                        .to_owned();
-                    let rel_bindings = vec![
-                        (p0.clone(), Value::Term(Operand::Formal(0))),
-                        (p1.clone(), Value::Term(Operand::Formal(1))),
-                    ];
-                    let mut reader = Reader {
-                        context,
-                        carrier: &carrier,
-                        signature,
-                        binders: vec![p0.as_str(), p1.as_str()],
-                        applications: Vec::new(),
-                        declared_functions: Vec::new(),
-                        inline_reduce: true,
-                    };
-                    if let (Some(Value::Term(left_op)), Some(Value::Term(right_op))) = (
-                        reader.proof_value(body_left, &rel_bindings, 0),
-                        reader.proof_value(body_right, &rel_bindings, 0),
-                    ) {
-                        drop(reader);
-                        custom = Some((left_op, right_op));
-                    }
-                }
-            }
-            custom.unwrap_or((Operand::Formal(0), Operand::Formal(1)))
-        };
-        fn subst_op_operands(operand: &Operand, first: &Operand, second: &Operand) -> Operand {
-            match operand {
-                Operand::Formal(0) => first.clone(),
-                Operand::Formal(1) => second.clone(),
-                Operand::Formal(other) => Operand::Formal(*other),
-                Operand::CaseField(field_index) => Operand::CaseField(*field_index),
-                Operand::Constructor(case, args) => Operand::Constructor(
-                    *case,
-                    args.iter()
-                        .map(|argument| subst_op_operands(argument, first, second))
-                        .collect(),
-                ),
-                Operand::Apply(decl, args) => Operand::Apply(
-                    *decl,
-                    args.iter()
-                        .map(|argument| subst_op_operands(argument, first, second))
-                        .collect(),
-                ),
-                Operand::ApplyVar(slot, args) => Operand::ApplyVar(
-                    *slot,
-                    args.iter()
-                        .map(|argument| subst_op_operands(argument, first, second))
-                        .collect(),
-                ),
-                Operand::Record(decl, fields) => Operand::Record(
-                    *decl,
-                    fields
-                        .iter()
-                        .map(|argument| subst_op_operands(argument, first, second))
-                        .collect(),
-                ),
-                Operand::Field(recv, field_index, count) => Operand::Field(
-                    std::sync::Arc::new(subst_op_operands(recv, first, second)),
-                    *field_index,
-                    *count,
-                ),
-            }
-        }
-        let left_var = Operand::Formal(0);
-        let right_var = Operand::Formal(1);
-        let op_left = Operand::Apply(op_decl, vec![left_var.clone()]);
-        let op_right = Operand::Apply(op_decl, vec![right_var.clone()]);
-        let mut expected_premises = vec![carrier.equation(
-            signature,
-            &(
-                subst_op_operands(&rel_left_op, &left_var, &right_var),
-                subst_op_operands(&rel_right_op, &left_var, &right_var),
-            ),
-            2,
-        )];
-        if let Some(op_state) = entry(syntax, op_machine)
-            && let Some(op_facts) = proof_facts(syntax, op_machine, op_state)
-        {
-            let op_params = syntax.items.state_parameters(op_state.parameters);
-            if let [op_param_h] = op_params {
-                let op_param_name = syntax
-                    .items
-                    .state_parameter(*op_param_h)
-                    .name
-                    .as_str(syntax)
-                    .to_owned();
-                for target_slot in [0usize, 1usize] {
-                    let bnd = vec![(
-                        op_param_name.clone(),
-                        Value::Term(Operand::Formal(target_slot)),
-                    )];
-                    for &(ref kind, expr) in &op_facts {
-                        if *kind != CapabilityContractKind::Requires {
-                            continue;
-                        }
-                        if let ExpressionNode::Call(call) = syntax.expressions.expression(expr)
-                            && crate::side_table_lowering::contracts::is_identity(
-                                context, expr, call,
-                            )
-                            && let [left_arg, right_arg] =
-                                syntax.expressions.expression_handles(call.arguments)
-                        {
-                            let mut reader = Reader {
-                                context,
-                                carrier: &carrier,
-                                signature,
-                                binders: vec!["left", "right"],
-                                applications: Vec::new(),
-                                declared_functions: Vec::new(),
-                                inline_reduce: true,
-                            };
-                            if let (Some(Value::Term(left_term)), Some(Value::Term(ro))) = (
-                                reader.proof_value(*left_arg, &bnd, 0),
-                                reader.proof_value(*right_arg, &bnd, 0),
-                            ) {
-                                drop(reader);
-                                expected_premises.push(carrier.equation(
-                                    signature,
-                                    &(left_term, ro),
-                                    2,
-                                ));
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        let expected_goal = carrier.equation(
-            signature,
-            &(
-                subst_op_operands(&rel_left_op, &op_left, &op_right),
-                subst_op_operands(&rel_right_op, &op_left, &op_right),
-            ),
-            2,
-        );
-        if let Some(law) = signature
-            .laws
-            .iter_mut()
-            .find(|law| law.statement == respects_stmt)
-        {
-            law.declared = Some(DeclaredLaw {
-                premises: expected_premises,
-                goal: expected_goal,
-                refusal: format!(
-                    "the proved equality is not the congruence `{}` needs",
-                    machine.name.as_str(syntax)
-                )
-                .into_boxed_str(),
-            });
-        }
+        ensure_lifted_quotient_function_for_carrier(
+            context, &carrier, signature, machine, owner, id, fuel_ctx,
+        )?;
         return Ok(());
     }
     let inherited_law = if !facts
@@ -1240,43 +3037,27 @@ pub(super) fn append_law(
                 else {
                     return Err(invalid());
                 };
-                if let (Some((left_q, left_inner)), Some((right_q, right_inner))) = (
-                    strip_quotient_cast(context, *left_h),
-                    strip_quotient_cast(context, *right_h),
-                ) && left_q == right_q
-                {
-                    let Some(Value::Term(left)) = reader.proof_value(left_inner, &bindings, 0)
-                    else {
-                        return Err(invalid());
-                    };
-                    let Some(Value::Term(right)) = reader.proof_value(right_inner, &bindings, 0)
-                    else {
-                        return Err(invalid());
-                    };
-                    LawClause::QuotientEquality {
-                        quotient_symbol: left_q,
-                        left,
-                        right,
+                let eq_decl = if let Some(sym) = carrier_for(context, expression) {
+                    if sym == carrier.symbol {
+                        carrier.data
+                    } else if quotient_recursive_carrier_symbol(context, sym)
+                        == Some(carrier.symbol)
+                    {
+                        ensure_quotient_declaration(context, &carrier, reader.signature, sym, id)?.0
+                    } else {
+                        declare_record(context, &carrier, reader.signature, sym)
+                            .unwrap_or(carrier.data)
                     }
                 } else {
-                    let eq_decl = carrier_for(context, expression)
-                        .and_then(|sym| {
-                            if sym == carrier.symbol {
-                                Some(carrier.data)
-                            } else {
-                                declare_record(context, &carrier, reader.signature, sym)
-                            }
-                        })
-                        .unwrap_or(carrier.data);
-                    let Some(Value::Term(left)) = reader.proof_value(*left_h, &bindings, 0) else {
-                        return Err(invalid());
-                    };
-                    let Some(Value::Term(right)) = reader.proof_value(*right_h, &bindings, 0)
-                    else {
-                        return Err(invalid());
-                    };
-                    LawClause::Equality(eq_decl, left, right)
-                }
+                    carrier.data
+                };
+                let Some(Value::Term(left)) = reader.proof_value(*left_h, &bindings, 0) else {
+                    return Err(invalid());
+                };
+                let Some(Value::Term(right)) = reader.proof_value(*right_h, &bindings, 0) else {
+                    return Err(invalid());
+                };
+                LawClause::Equality(eq_decl, left, right)
             }
             ExpressionNode::Call(call)
                 if crate::side_table_lowering::contracts::is_mere_call(
@@ -1286,37 +3067,123 @@ pub(super) fn append_law(
                 let [inner_h] = syntax.expressions.expression_handles(call.arguments) else {
                     return Err(invalid());
                 };
-                let (left, right) = if let Some(pair) =
-                    expand_math_relation_call_operands(&mut reader, *inner_h, &bindings, 0)
-                {
-                    pair
-                } else if let ExpressionNode::Call(inner_call) =
-                    syntax.expressions.expression(*inner_h)
-                    && crate::side_table_lowering::contracts::is_identity(
+                if let ExpressionNode::Call(inner_call) = syntax.expressions.expression(*inner_h) {
+                    if crate::side_table_lowering::contracts::is_identity(
                         context, *inner_h, inner_call,
-                    )
-                    && let [left_arg, right_arg] =
-                        syntax.expressions.expression_handles(inner_call.arguments)
-                {
-                    let Some(Value::Term(left)) = reader.proof_value(*left_arg, &bindings, 0)
-                    else {
+                    ) {
+                        let [left_arg, right_arg] =
+                            syntax.expressions.expression_handles(inner_call.arguments)
+                        else {
+                            return Err(invalid());
+                        };
+                        let Some(Value::Term(left)) = reader.proof_value(*left_arg, &bindings, 0)
+                        else {
+                            return Err(invalid());
+                        };
+                        let Some(Value::Term(right)) = reader.proof_value(*right_arg, &bindings, 0)
+                        else {
+                            return Err(invalid());
+                        };
+                        LawClause::IsMereEquality(left, right)
+                    } else if let Some(rel_sym) =
+                        call_target_machine_symbol(context, *inner_h, inner_call)
+                        && context
+                            .resolved
+                            .mathematical_definitions
+                            .iter()
+                            .any(|(sym, _)| sym.raw() == rel_sym)
+                    {
+                        let static_args: &[syntax_trees::expression::StaticMachineArgument] =
+                            if !inner_call.machine_arguments.is_empty() {
+                                &inner_call.machine_arguments[..]
+                            } else if inner_call.callee.is_valid()
+                                && let ExpressionNode::Name {
+                                    application: Some(app),
+                                    ..
+                                } = syntax.expressions.expression(inner_call.callee)
+                            {
+                                &app.arguments[..]
+                            } else {
+                                &[]
+                            };
+                        let wrapped_args: Vec<RelationArgRef<'_>> =
+                            static_args.iter().map(RelationArgRef::Static).collect();
+                        let (_, relation_term, _) = ensure_math_relation_declaration(
+                            context,
+                            &carrier,
+                            reader.signature,
+                            rel_sym,
+                            &wrapped_args,
+                            None,
+                            id,
+                        )?;
+                        let mut arguments = Vec::new();
+                        for &arg_h in syntax.expressions.expression_handles(inner_call.arguments) {
+                            let Some(Value::Term(op)) = reader.proof_value(arg_h, &bindings, 0)
+                            else {
+                                return Err(invalid());
+                            };
+                            arguments.push(op);
+                        }
+                        // Ensure `scheme.box_prop` precedes this `IsMere(...)` law statement in `signature`.
+                        let _ = reader.signature.ensure_quotient_scheme();
+                        LawClause::IsMereRelationCall {
+                            relation_term,
+                            arguments,
+                        }
+                    } else {
                         return Err(invalid());
-                    };
-                    let Some(Value::Term(right)) = reader.proof_value(*right_arg, &bindings, 0)
-                    else {
-                        return Err(invalid());
-                    };
-                    (left, right)
+                    }
                 } else {
                     return Err(invalid());
-                };
-                LawClause::IsMereEquality(left, right)
+                }
             }
-            ExpressionNode::Call(_) => {
-                let (left, right) =
-                    expand_math_relation_call_operands(&mut reader, expression, &bindings, 0)
-                        .ok_or_else(invalid)?;
-                LawClause::Equality(carrier.data, left, right)
+            ExpressionNode::Call(call) => {
+                let rel_sym =
+                    call_target_machine_symbol(context, expression, call).ok_or_else(invalid)?;
+                if !context
+                    .resolved
+                    .mathematical_definitions
+                    .iter()
+                    .any(|(sym, _)| sym.raw() == rel_sym)
+                {
+                    return Err(invalid());
+                }
+                let static_args: &[syntax_trees::expression::StaticMachineArgument] =
+                    if !call.machine_arguments.is_empty() {
+                        &call.machine_arguments[..]
+                    } else if call.callee.is_valid()
+                        && let ExpressionNode::Name {
+                            application: Some(app),
+                            ..
+                        } = syntax.expressions.expression(call.callee)
+                    {
+                        &app.arguments[..]
+                    } else {
+                        &[]
+                    };
+                let wrapped_args: Vec<RelationArgRef<'_>> =
+                    static_args.iter().map(RelationArgRef::Static).collect();
+                let (_, relation_term, _) = ensure_math_relation_declaration(
+                    context,
+                    &carrier,
+                    reader.signature,
+                    rel_sym,
+                    &wrapped_args,
+                    None,
+                    id,
+                )?;
+                let mut arguments = Vec::new();
+                for &arg_h in syntax.expressions.expression_handles(call.arguments) {
+                    let Some(Value::Term(op)) = reader.proof_value(arg_h, &bindings, 0) else {
+                        return Err(invalid());
+                    };
+                    arguments.push(op);
+                }
+                LawClause::RelationCall {
+                    relation_term,
+                    arguments,
+                }
             }
             ExpressionNode::Binary(comparison) if comparison.operator == BinaryOperator::Equal => {
                 let Some(Value::Term(left)) = reader.proof_value(comparison.left, &bindings, 0)
@@ -1529,26 +3396,43 @@ pub(super) fn append_law(
                         codomain: inner,
                     }))
                 }
-                LawClause::QuotientEquality {
-                    quotient_symbol,
-                    left,
-                    right,
+                LawClause::RelationCall {
+                    relation_term,
+                    arguments,
                 } => {
-                    let (quotient_decl, family) =
-                        ensure_quotient_declaration(context, &carrier, signature, *quotient_symbol)
-                            .ok_or_else(invalid)?;
-                    let left_term = carrier.term(signature, left, count);
-                    let right_term = carrier.term(signature, right, count);
-                    let projected_left = family.project(&mut signature.arena, left_term);
-                    let projected_right = family.project(&mut signature.arena, right_term);
-                    let quotient_ty = signature.arena.insert(Term::Constant {
-                        declaration: quotient_decl,
-                        levels: Vec::new(),
+                    let arg_terms: Vec<TermHandle> = arguments
+                        .iter()
+                        .map(|op| carrier.term(signature, op, count))
+                        .collect();
+                    let shifted_rel = shift(&mut signature.arena, *relation_term, 0, count as u32);
+                    Ok(signature.arena.apply_arguments(shifted_rel, &arg_terms))
+                }
+                LawClause::IsMereRelationCall {
+                    relation_term,
+                    arguments,
+                } => {
+                    let arg_terms: Vec<TermHandle> = arguments
+                        .iter()
+                        .map(|op| carrier.term(signature, op, count))
+                        .collect();
+                    let shifted_rel = shift(&mut signature.arena, *relation_term, 0, count as u32);
+                    let prop = signature.arena.apply_arguments(shifted_rel, &arg_terms);
+                    let prop_1 = shift(&mut signature.arena, prop, 0, 1);
+                    let prop_2 = shift(&mut signature.arena, prop, 0, 2);
+                    let var_1 = signature.arena.insert(Term::Variable(1));
+                    let var_0 = signature.arena.insert(Term::Variable(0));
+                    let eq = signature.arena.insert(Term::Id {
+                        ty: prop_2,
+                        left: var_1,
+                        right: var_0,
                     });
-                    Ok(signature.arena.insert(Term::Id {
-                        ty: quotient_ty,
-                        left: projected_left,
-                        right: projected_right,
+                    let inner = signature.arena.insert(Term::Pi {
+                        domain: prop_1,
+                        codomain: eq,
+                    });
+                    Ok(signature.arena.insert(Term::Pi {
+                        domain: prop,
+                        codomain: inner,
                     }))
                 }
             }

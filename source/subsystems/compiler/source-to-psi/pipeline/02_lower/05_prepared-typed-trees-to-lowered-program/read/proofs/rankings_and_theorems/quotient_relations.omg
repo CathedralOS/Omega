@@ -1,0 +1,512 @@
+// Stage 05 quotient relation preservation, crossed-evidence rejection,
+// level substitution checks, exact symbol-ID equivalence law resolution,
+// and unary/binary/adapted lift congruence + point-equation verification.
+// Mirrors:
+// - `05_prepared-typed-trees-to-lowered-program/src/side_table_lowering/structural_laws/law_clauses.rs`
+// - `05_prepared-typed-trees-to-lowered-program/src/side_table_lowering/structural_laws/quotient_induct.rs`
+// - `05_prepared-typed-trees-to-lowered-program/src/side_table_lowering/structural_laws/quotient_contracts.rs`
+
+public const QUOTIENT_OK: u8 = 0u8;
+public const QUOTIENT_ERR_UNSUPPORTED_RELATION_BODY: u8 = 1u8;
+public const QUOTIENT_ERR_INVALID_LEVEL_SUBST: u8 = 2u8;
+public const QUOTIENT_ERR_CROSSED_EVIDENCE: u8 = 3u8;
+public const QUOTIENT_ERR_MISSING_EQUIVALENCE_LAW: u8 = 4u8;
+
+public const REL_BODY_IDENTITY: u8 = 1u8;
+public const REL_BODY_ALIAS: u8 = 2u8;
+public const REL_BODY_BOX_SQUASH: u8 = 3u8;
+public const REL_BODY_DEPENDENT_ARROW: u8 = 4u8;
+public const REL_BODY_UNSUPPORTED: u8 = 5u8;
+
+public const LIFT_OK: u8 = 0u8;
+public const LIFT_ERR_FORMAL_COUNT: u8 = 1u8;
+public const LIFT_ERR_FINER_OR_MISMATCHED_RELATION: u8 = 2u8;
+public const LIFT_ERR_EXTRA_PREMISE: u8 = 3u8;
+public const LIFT_ERR_WRONG_OPERATION_OR_MAPPING: u8 = 4u8;
+public const LIFT_ERR_RESULT_RELATION_MISMATCH: u8 = 5u8;
+public const LIFT_ERR_POINT_EQUATION_MISMATCH: u8 = 6u8;
+
+public const ARG_KIND_QUOTIENT_FORMAL: u8 = 1u8;
+public const ARG_KIND_PLAIN_FORMAL: u8 = 2u8;
+public const ARG_KIND_ADAPTED_EXPR: u8 = 3u8;
+
+public const PREM_KIND_RELATION: u8 = 1u8;
+public const PREM_KIND_RAW_IDENTITY: u8 = 2u8;
+public const PREM_KIND_CARRIER_INVARIANT: u8 = 3u8;
+public const PREM_KIND_OP_PRECONDITION: u8 = 4u8;
+public const PREM_KIND_EXTRA_UNRELATED: u8 = 5u8;
+
+public const LAW_ROLE_PROOFS_AGREE: u8 = 0u8;
+public const LAW_ROLE_REFLEXIVE: u8 = 1u8;
+public const LAW_ROLE_SYMMETRIC: u8 = 2u8;
+public const LAW_ROLE_TRANSITIVE: u8 = 3u8;
+
+public data QuotientRelationSpec [copy] {
+    quotient_symbol: u32;
+    carrier_symbol: u32;
+    relation_symbol: u32;
+    relation_term_id: u32;
+    carrier_level: u32;
+    relation_level: u32;
+    relation_body_kind: u8;
+    relation_level_arity: u32;
+    supplied_level_count: u32;
+    all_args_are_levels: bool8;
+    relation_is_bare_identity: bool8;
+}
+
+public data QuotientConformanceSpec [copy] {
+    conformance_symbol: u32;
+    carrier_symbol: u32;
+    relation_symbol: u32;
+    level_args_match: bool8;
+    proofs_agree_symbol: u32;
+    reflexive_symbol: u32;
+    symmetric_symbol: u32;
+    transitive_symbol: u32;
+}
+
+public data LawStatementRecord [copy] {
+    conformance_symbol: u32;
+    member_symbol: u32;
+    statement_slot: u32;
+    law_role: u8;
+    contract_valid: bool8;
+}
+
+public data QuotientAdmissionOutcome [copy] {
+    status: u8;
+    quotient_sort_level: u32;
+    relation_term_id: u32;
+    proofs_agree_slot: u32;
+    reflexive_slot: u32;
+    symmetric_slot: u32;
+    transitive_slot: u32;
+}
+
+public data LiftArgBinding [copy] {
+    arg_kind: u8;
+    quotient_slot: u32;
+    left_formal: u32;
+    right_formal: u32;
+    adapted_expr_id: u32;
+}
+
+public data LiftPremiseRecord [copy] {
+    premise_kind: u8;
+    relation_symbol: u32;
+    left_formal: u32;
+    right_formal: u32;
+}
+
+public data LiftOperationSpec [copy] {
+    operation_symbol: u32;
+    quotient_param_count: u32;
+    plain_param_count: u32;
+    plain_op_arg_count: u32;
+    op_requires_count: u32;
+    result_is_quotient: bool8;
+    result_relation_symbol: u32;
+    source_relation_is_bare_identity: bool8;
+}
+
+public data LiftRespectsSpec [copy] {
+    formal_count: u32;
+    conclusion_operation_symbol: u32;
+    conclusion_relation_symbol: u32;
+    conclusion_is_identity: bool8;
+    conclusion_mapping_exact: bool8;
+    uses_universal_op_form: bool8;
+}
+
+public data LiftPointEquationInput [copy] {
+    lifted_operation_symbol: u32;
+    expected_operation_symbol: u32;
+    expected_adapted_expr_id: u32;
+    actual_adapted_expr_id: u32;
+    result_is_quotient: bool8;
+    expected_result_quotient: bool8;
+}
+
+public data LiftAdmissionOutcome [copy] {
+    status: u8;
+    matched_quotient_premises: u32;
+    used_universal_op_form: bool8;
+}
+
+machine relation_body_is_supported(
+    body_kind: u8
+) -> bool8 {
+    let supported: bool8 = match {
+        body_kind == REL_BODY_IDENTITY -> true,
+        body_kind == REL_BODY_ALIAS -> true,
+        body_kind == REL_BODY_BOX_SQUASH -> true,
+        body_kind == REL_BODY_DEPENDENT_ARROW -> true,
+        body_kind == REL_BODY_UNSUPPORTED -> false,
+        _ -> false
+    };
+    supported
+}
+
+machine max_level(
+    first_level: u32,
+    second_level: u32
+) -> u32 {
+    transition first_level >= second_level {
+        true -> first_level,
+        false -> second_level
+    }
+}
+
+data LawSlotLookup [copy] {
+    found: bool8;
+    statement_slot: u32;
+}
+
+// Strict symbol-ID law lookup scoped to the selected conformance owner.
+// Never falls back to member spelling, so two quotients over the same carrier
+// with identically named law members never collide or reuse each other's laws.
+machine find_conformance_law_slot(
+    law_records: @[LawStatementRecord],
+    conformance_symbol: u32,
+    member_symbol: u32,
+    expected_role: u8,
+    record_index: u64
+) -> LawSlotLookup
+    requires record_index <= law_records.length
+    terminates by law_records.length - record_index
+{
+    let outcome: LawSlotLookup = match record_index < law_records.length {
+        false -> LawSlotLookup { found: false, statement_slot: 0u32 },
+        true -> {
+            let row: LawStatementRecord = law_records[record_index];
+            match row.conformance_symbol == conformance_symbol && row.member_symbol == member_symbol && row.law_role == expected_role && row.contract_valid {
+                true -> LawSlotLookup { found: true, statement_slot: row.statement_slot },
+                false -> find_conformance_law_slot(law_records, conformance_symbol, member_symbol, expected_role, record_index + 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+machine quotient_error(
+    error_code: u8
+) -> QuotientAdmissionOutcome {
+    QuotientAdmissionOutcome {
+        status: error_code,
+        quotient_sort_level: 0u32,
+        relation_term_id: 0u32,
+        proofs_agree_slot: 0u32,
+        reflexive_slot: 0u32,
+        symmetric_slot: 0u32,
+        transitive_slot: 0u32
+    }
+}
+
+public machine admit_quotient_relation(
+    spec: QuotientRelationSpec,
+    conformance: QuotientConformanceSpec,
+    law_records: @[LawStatementRecord]
+) -> QuotientAdmissionOutcome {
+    let outcome: QuotientAdmissionOutcome = match !relation_body_is_supported(spec.relation_body_kind) {
+        true -> quotient_error(QUOTIENT_ERR_UNSUPPORTED_RELATION_BODY),
+        false ->
+            match spec.supplied_level_count != spec.relation_level_arity || !spec.all_args_are_levels || !conformance.level_args_match {
+                true -> quotient_error(QUOTIENT_ERR_INVALID_LEVEL_SUBST),
+                false ->
+                    match conformance.carrier_symbol != spec.carrier_symbol || conformance.relation_symbol != spec.relation_symbol {
+                        true -> quotient_error(QUOTIENT_ERR_CROSSED_EVIDENCE),
+                        false -> {
+                            let proofs_agree_hit: LawSlotLookup = find_conformance_law_slot(
+                                law_records,
+                                conformance.conformance_symbol,
+                                conformance.proofs_agree_symbol,
+                                LAW_ROLE_PROOFS_AGREE,
+                                0u64
+                            );
+                            let reflexive_hit: LawSlotLookup = find_conformance_law_slot(
+                                law_records,
+                                conformance.conformance_symbol,
+                                conformance.reflexive_symbol,
+                                LAW_ROLE_REFLEXIVE,
+                                0u64
+                            );
+                            let symmetric_hit: LawSlotLookup = find_conformance_law_slot(
+                                law_records,
+                                conformance.conformance_symbol,
+                                conformance.symmetric_symbol,
+                                LAW_ROLE_SYMMETRIC,
+                                0u64
+                            );
+                            let transitive_hit: LawSlotLookup = find_conformance_law_slot(
+                                law_records,
+                                conformance.conformance_symbol,
+                                conformance.transitive_symbol,
+                                LAW_ROLE_TRANSITIVE,
+                                0u64
+                            );
+                            match proofs_agree_hit.found && reflexive_hit.found && symmetric_hit.found && transitive_hit.found {
+                                false -> quotient_error(QUOTIENT_ERR_MISSING_EQUIVALENCE_LAW),
+                                true ->
+                                    QuotientAdmissionOutcome {
+                                        status: QUOTIENT_OK,
+                                        quotient_sort_level: max_level(spec.carrier_level, spec.relation_level),
+                                        relation_term_id: spec.relation_term_id,
+                                        proofs_agree_slot: proofs_agree_hit.statement_slot,
+                                        reflexive_slot: reflexive_hit.statement_slot,
+                                        symmetric_slot: symmetric_hit.statement_slot,
+                                        transitive_slot: transitive_hit.statement_slot
+                                    }
+                            }
+                        }
+                    }
+            }
+    };
+    outcome
+}
+
+machine contains_symbol(
+    symbols: @[u32],
+    target_symbol: u32,
+    entry_index: u64
+) -> bool8
+    requires entry_index <= symbols.length
+    terminates by symbols.length - entry_index
+{
+    let outcome: bool8 = match entry_index < symbols.length {
+        false -> false,
+        true ->
+            match symbols[entry_index] == target_symbol {
+                true -> true,
+                false -> contains_symbol(symbols, target_symbol, entry_index + 1u64)
+            }
+    };
+    outcome
+}
+
+machine find_matching_quotient_binding(
+    bindings: @[LiftArgBinding],
+    left_formal: u32,
+    right_formal: u32,
+    matched_slots: @[bool8],
+    binding_index: u64
+) -> u64
+    requires binding_index <= bindings.length
+    terminates by bindings.length - binding_index
+{
+    let outcome: u64 = match binding_index < bindings.length {
+        false -> matched_slots.length,
+        true -> {
+            let binding: LiftArgBinding = bindings[binding_index];
+            let slot_index: u64 = binding.quotient_slot as u64;
+            match binding.arg_kind == ARG_KIND_QUOTIENT_FORMAL && slot_index < matched_slots.length && !matched_slots[slot_index] && binding.left_formal == left_formal
+                    && binding.right_formal == right_formal {
+                true -> slot_index,
+                false -> find_matching_quotient_binding(bindings, left_formal, right_formal, matched_slots, binding_index + 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+machine check_lift_premises(
+    op_spec: LiftOperationSpec,
+    bindings: @[LiftArgBinding],
+    premises: @[LiftPremiseRecord],
+    accepted_relations: @[u32],
+    matched_slots: @mutable [bool8],
+    premise_index: u64,
+    matched_count: u32
+) -> LiftAdmissionOutcome
+    requires premise_index <= premises.length
+    terminates by premises.length - premise_index
+{
+    let outcome: LiftAdmissionOutcome = match premise_index < premises.length {
+        false ->
+            match matched_count == op_spec.quotient_param_count {
+                true -> LiftAdmissionOutcome {
+                        status: LIFT_OK,
+                        matched_quotient_premises: matched_count,
+                        used_universal_op_form: false
+                    },
+                false ->
+                    LiftAdmissionOutcome {
+                        status: LIFT_ERR_FINER_OR_MISMATCHED_RELATION,
+                        matched_quotient_premises: matched_count,
+                        used_universal_op_form: false
+                    }
+            },
+        true -> {
+            let premise: LiftPremiseRecord = premises[premise_index];
+            match {
+                premise.premise_kind == PREM_KIND_RELATION -> {
+                    let relation_ok: bool8 = contains_symbol(accepted_relations, premise.relation_symbol, 0u64);
+                    let slot_index: u64 = find_matching_quotient_binding(bindings, premise.left_formal, premise.right_formal, @matched_slots[..], 0u64);
+                    match relation_ok && slot_index < matched_slots.length {
+                        true -> {
+                            matched_slots[slot_index] = true;
+                            check_lift_premises(op_spec, bindings, premises, accepted_relations, matched_slots, premise_index + 1u64, matched_count +| 1u32)
+                        },
+                        false ->
+                            LiftAdmissionOutcome {
+                                status: LIFT_ERR_FINER_OR_MISMATCHED_RELATION,
+                                matched_quotient_premises: matched_count,
+                                used_universal_op_form: false
+                            }
+                    }
+                },
+                premise.premise_kind == PREM_KIND_RAW_IDENTITY ->
+                    match op_spec.source_relation_is_bare_identity {
+                        false ->
+                            LiftAdmissionOutcome {
+                                status: LIFT_ERR_FINER_OR_MISMATCHED_RELATION,
+                                matched_quotient_premises: matched_count,
+                                used_universal_op_form: false
+                            },
+                        true -> {
+                            let slot_index: u64 = find_matching_quotient_binding(bindings, premise.left_formal, premise.right_formal, @matched_slots[..], 0u64);
+                            match slot_index < matched_slots.length {
+                                true -> {
+                                    matched_slots[slot_index] = true;
+                                    check_lift_premises(
+                                        op_spec,
+                                        bindings,
+                                        premises,
+                                        accepted_relations,
+                                        matched_slots,
+                                        premise_index + 1u64,
+                                        matched_count +| 1u32
+                                    )
+                                },
+                                false ->
+                                    LiftAdmissionOutcome {
+                                        status: LIFT_ERR_FINER_OR_MISMATCHED_RELATION,
+                                        matched_quotient_premises: matched_count,
+                                        used_universal_op_form: false
+                                    }
+                            }
+                        }
+                    },
+                premise.premise_kind == PREM_KIND_CARRIER_INVARIANT ->
+                    check_lift_premises(op_spec, bindings, premises, accepted_relations, matched_slots, premise_index + 1u64, matched_count),
+                premise.premise_kind == PREM_KIND_OP_PRECONDITION ->
+                    match op_spec.op_requires_count > 0u32 {
+                        true -> check_lift_premises(op_spec, bindings, premises, accepted_relations, matched_slots, premise_index + 1u64, matched_count),
+                        false ->
+                            LiftAdmissionOutcome {
+                                status: LIFT_ERR_EXTRA_PREMISE,
+                                matched_quotient_premises: matched_count,
+                                used_universal_op_form: false
+                            }
+                    },
+                premise.premise_kind == PREM_KIND_EXTRA_UNRELATED ->
+                    LiftAdmissionOutcome {
+                        status: LIFT_ERR_EXTRA_PREMISE,
+                        matched_quotient_premises: matched_count,
+                        used_universal_op_form: false
+                    },
+                _ -> LiftAdmissionOutcome {
+                        status: LIFT_ERR_EXTRA_PREMISE,
+                        matched_quotient_premises: matched_count,
+                        used_universal_op_form: false
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+machine clear_matched_slots(
+    matched_slots: @mutable [bool8],
+    slot_index: u64
+)
+    requires slot_index <= matched_slots.length
+    terminates by matched_slots.length - slot_index
+{
+    match slot_index < matched_slots.length {
+        false -> {},
+        true -> {
+            matched_slots[slot_index] = false;
+            clear_matched_slots(matched_slots, slot_index + 1u64)
+        }
+    };
+}
+
+public machine admit_quotient_lift_correspondence(
+    op_spec: LiftOperationSpec,
+    respects_spec: LiftRespectsSpec,
+    bindings: @[LiftArgBinding],
+    premises: @[LiftPremiseRecord],
+    accepted_source_relations: @[u32],
+    accepted_result_relations: @[u32],
+    matched_slots: @mutable [bool8]
+) -> LiftAdmissionOutcome
+    requires (op_spec.quotient_param_count as u64) <= matched_slots.length
+{
+    let form_b_formals: u32 = (2u32 *| op_spec.quotient_param_count) +| op_spec.plain_param_count;
+    let form_a_formals: u32 = (2u32 *| op_spec.quotient_param_count) +| op_spec.plain_op_arg_count;
+    let formal_count_ok: bool8 = match respects_spec.uses_universal_op_form {
+        true -> respects_spec.formal_count == form_a_formals,
+        false -> respects_spec.formal_count == form_b_formals
+    };
+    let outcome: LiftAdmissionOutcome = match op_spec.quotient_param_count == 0u32 || !formal_count_ok {
+        true -> LiftAdmissionOutcome {
+                status: LIFT_ERR_FORMAL_COUNT,
+                matched_quotient_premises: 0u32,
+                used_universal_op_form: false
+            },
+        false -> {
+            clear_matched_slots(matched_slots, 0u64);
+            let premise_outcome: LiftAdmissionOutcome = check_lift_premises(op_spec, bindings, premises, accepted_source_relations, matched_slots, 0u64, 0u32);
+            match premise_outcome.status != LIFT_OK {
+                true -> premise_outcome,
+                false ->
+                    match respects_spec.conclusion_operation_symbol != op_spec.operation_symbol || !respects_spec.conclusion_mapping_exact {
+                        true ->
+                            LiftAdmissionOutcome {
+                                status: LIFT_ERR_WRONG_OPERATION_OR_MAPPING,
+                                matched_quotient_premises: premise_outcome.matched_quotient_premises,
+                                used_universal_op_form: false
+                            },
+                        false -> {
+                            let result_ok: bool8 = match op_spec.result_is_quotient {
+                                false -> respects_spec.conclusion_is_identity,
+                                true ->
+                                    !respects_spec.conclusion_is_identity && contains_symbol(
+                                        accepted_result_relations,
+                                        respects_spec.conclusion_relation_symbol,
+                                        0u64
+                                    )
+                            };
+                            match result_ok {
+                                false ->
+                                    LiftAdmissionOutcome {
+                                        status: LIFT_ERR_RESULT_RELATION_MISMATCH,
+                                        matched_quotient_premises: premise_outcome.matched_quotient_premises,
+                                        used_universal_op_form: false
+                                    },
+                                true ->
+                                    LiftAdmissionOutcome {
+                                        status: LIFT_OK,
+                                        matched_quotient_premises: premise_outcome.matched_quotient_premises,
+                                        used_universal_op_form: respects_spec.uses_universal_op_form
+                                    }
+                            }
+                        }
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+public machine verify_quotient_point_equation(
+    input: LiftPointEquationInput
+) -> u8 {
+    let outcome: u8 = match input.lifted_operation_symbol == input.expected_operation_symbol && input.actual_adapted_expr_id == input.expected_adapted_expr_id
+            && input.result_is_quotient == input.expected_result_quotient {
+        true -> LIFT_OK,
+        false -> LIFT_ERR_POINT_EQUATION_MISMATCH
+    };
+    outcome
+}

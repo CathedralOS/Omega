@@ -1260,6 +1260,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
 
     pub(super) fn try_lower_quotient_lift_call(
         &mut self,
+        call_handle: ExpressionHandle,
         call: &syntax_trees::expression::TableCallExpression,
         result_type: Option<ValueType>,
         source: SourceOrigin,
@@ -1326,11 +1327,33 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         }) else {
             return Err(Unserved::Call("Quotient::lift unresolved operation machine").at_machine(self.machine_id));
         };
+        let call_args_slice = self
+            .context
+            .syntax
+            .expressions
+            .expression_handles(call.arguments);
+        let result_quotient = self
+            .context
+            .effective_expression_type(None, call_handle)
+            .and_then(|ty| self.context.typed.type_pool.row(ty))
+            .filter(|row| {
+                matches!(
+                    row.kind,
+                    typed_trees::TypeKind::Data | typed_trees::TypeKind::GenericInstance
+                ) && self
+                    .context
+                    .resolved
+                    .quotient_relation(row.data_first)
+                    .is_some()
+            })
+            .map(|row| row.data_first);
         super::super::structural_laws::quotient_contracts::congruence(
             &self.context,
             self.machine_id,
             operation.raw(),
             theorem.raw(),
+            call_args_slice,
+            result_quotient,
         )?;
         let op_machine_id = op_plan.machine_id;
         let op_sig_info = self

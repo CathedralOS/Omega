@@ -4724,3 +4724,635 @@ public let bad_level_app(x: |quotient|::SetQuotient<0, |qa|::Pair, |qa|::same_ta
         "neg_mismatched_levels must fail closed: {report}"
     );
 }
+
+#[test]
+fn quotient_relation_preservation_aliases_boxed_squash_and_level_substitution() {
+    const BASE_CARRIER: &str = r#"use {omega}/language/core/proof/foundation.omg as proof;
+use {omega}/language/core/proof/relation.omg as relation;
+
+public data Rep {
+    case Zero;
+    case Next(pred: Rep);
+}
+
+public machine sign(value: Rep) -> Rep {
+    transition value {
+        Rep::Zero -> Rep::Zero,
+        Rep::Next { pred as _ } -> Rep::Next { pred: Rep::Zero }
+    }
+}
+
+public let same_sign(a: Rep, b: Rep): |proof|::Type<0> =
+    |proof|::Identity::<Rep>(sign(a), sign(b));
+
+public SameSign satisfies |relation|::MereEquivalence<Rep, same_sign> {
+    machine reflexive(value: Rep)
+        ensures same_sign(value, value)
+    {}
+
+    machine symmetric(a: Rep, b: Rep)
+        requires same_sign(a, b)
+        ensures same_sign(b, a)
+    {}
+
+    machine transitive(a: Rep, b: Rep, c: Rep)
+        requires same_sign(a, b), same_sign(b, c)
+        ensures same_sign(a, c)
+    {}
+
+    machine proofs_agree(a: Rep, b: Rep)
+        ensures |relation|::IsMere(same_sign(a, b))
+    {}
+}
+
+public data SignQ = Rep % same_sign
+    requires same_sign satisfies |relation|::MereEquivalence<Rep, same_sign> as SameSign;
+
+// Transparent alias relation.
+public let same_sign_alias(a: Rep, b: Rep): |proof|::Type<0> = same_sign(a, b);
+
+public SameSignAlias satisfies |relation|::MereEquivalence<Rep, same_sign_alias> {
+    machine reflexive(value: Rep)
+        ensures same_sign_alias(value, value)
+    {}
+
+    machine symmetric(a: Rep, b: Rep)
+        requires same_sign_alias(a, b)
+        ensures same_sign_alias(b, a)
+    {}
+
+    machine transitive(a: Rep, b: Rep, c: Rep)
+        requires same_sign_alias(a, b), same_sign_alias(b, c)
+        ensures same_sign_alias(a, c)
+    {}
+
+    machine proofs_agree(a: Rep, b: Rep)
+        ensures |relation|::IsMere(same_sign_alias(a, b))
+    {}
+}
+
+public data SignAliasQ = Rep % same_sign_alias
+    requires same_sign_alias satisfies |relation|::MereEquivalence<Rep, same_sign_alias> as SameSignAlias;
+
+// Boxed squashed relation (same shape as `Real.converges`).
+public let boxed_same_sign(a: Rep, b: Rep): |proof|::Type<0> =
+    |proof|::Box::<|proof|::Squash::<same_sign(a, b)>>;
+
+public BoxedSameSign satisfies |relation|::MereEquivalence<Rep, boxed_same_sign> {
+    machine reflexive(value: Rep)
+        ensures boxed_same_sign(value, value)
+    {}
+
+    machine symmetric(a: Rep, b: Rep)
+        requires boxed_same_sign(a, b)
+        ensures boxed_same_sign(b, a)
+    {}
+
+    machine transitive(a: Rep, b: Rep, c: Rep)
+        requires boxed_same_sign(a, b), boxed_same_sign(b, c)
+        ensures boxed_same_sign(a, c)
+    {}
+
+    machine proofs_agree(a: Rep, b: Rep)
+        ensures |relation|::IsMere(boxed_same_sign(a, b))
+    {}
+}
+
+public data BoxedSignQ = Rep % boxed_same_sign
+    requires boxed_same_sign satisfies |relation|::MereEquivalence<Rep, boxed_same_sign> as BoxedSameSign;
+
+// Higher-universe level-polymorphic boxed squashed relation instantiated at level 0 -> Type<1>.
+public let sign_math(value: Rep): Rep =
+    match value {
+        Rep::Zero -> Rep::Zero,
+        Rep::Next { pred as _ } -> Rep::Next { pred: Rep::Zero }
+    };
+
+public let higher_sign<u: |proof|::Level>(a: Rep, b: Rep): |proof|::Type<u + 1> =
+    (witness: |proof|::Type<u>) -> |proof|::Identity::<Rep>(sign_math(a), sign_math(b));
+
+public let boxed_higher_sign<u: |proof|::Level>(a: Rep, b: Rep): |proof|::Type<u + 1> =
+    |proof|::Box::<|proof|::Squash::<higher_sign::<u>(a, b)>>;
+
+public BoxedHigherSign satisfies |relation|::MereEquivalence<Rep, boxed_higher_sign<0>> {
+    machine reflexive(value: Rep)
+        ensures boxed_higher_sign::<0>(value, value)
+    {}
+
+    machine symmetric(a: Rep, b: Rep)
+        requires boxed_higher_sign::<0>(a, b)
+        ensures boxed_higher_sign::<0>(b, a)
+    {}
+
+    machine transitive(a: Rep, b: Rep, c: Rep)
+        requires boxed_higher_sign::<0>(a, b), boxed_higher_sign::<0>(b, c)
+        ensures boxed_higher_sign::<0>(a, c)
+    {}
+
+    machine proofs_agree(a: Rep, b: Rep)
+        ensures |relation|::IsMere(boxed_higher_sign::<0>(a, b))
+    {}
+}
+
+public data LevelSignQ = Rep % boxed_higher_sign<0>
+    requires boxed_higher_sign<0> satisfies |relation|::MereEquivalence<Rep, boxed_higher_sign<0>> as BoxedHigherSign;
+"#;
+
+    let positive = format!(
+        r#"{BASE_CARRIER}
+// Two unequal representatives (`Next(Zero)` vs `Next(Next(Zero))`) share one class
+// across direct, transparent-alias, boxed-squashed, and higher-universe quotients.
+public machine one_and_two_same_sign()
+    ensures |proof|::Identity::<SignQ>(Rep::Next {{ pred: Rep::Zero }} as SignQ, Rep::Next {{ pred: Rep::Next {{ pred: Rep::Zero }} }} as SignQ)
+{{}}
+
+public machine one_and_two_same_alias()
+    ensures |proof|::Identity::<SignAliasQ>(Rep::Next {{ pred: Rep::Zero }} as SignAliasQ, Rep::Next {{ pred: Rep::Next {{ pred: Rep::Zero }} }} as SignAliasQ)
+{{}}
+
+public machine one_and_two_same_boxed()
+    ensures |proof|::Identity::<BoxedSignQ>(Rep::Next {{ pred: Rep::Zero }} as BoxedSignQ, Rep::Next {{ pred: Rep::Next {{ pred: Rep::Zero }} }} as BoxedSignQ)
+{{}}
+
+public machine one_and_two_same_level()
+    ensures |proof|::Identity::<LevelSignQ>(Rep::Next {{ pred: Rep::Zero }} as LevelSignQ, Rep::Next {{ pred: Rep::Next {{ pred: Rep::Zero }} }} as LevelSignQ)
+{{}}
+"#
+    );
+
+    for flags in [&["--check"][..], &["--check", "--verify"]] {
+        let (output, report) = invoke(&positive, flags);
+        assert!(output.status.success(), "{flags:?}: {report}");
+    }
+
+    // Negative 1: Distinct classes (`Zero` vs `Next(Zero)`) are refused.
+    let neg_distinct_class = format!(
+        r#"{BASE_CARRIER}
+public machine zero_and_one_not_same_sign()
+    ensures |proof|::Identity::<SignQ>(Rep::Zero as SignQ, Rep::Next {{ pred: Rep::Zero }} as SignQ)
+{{}}
+"#
+    );
+    let (output, report) = invoke(&neg_distinct_class, &["--check", "--verify"]);
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "neg_distinct_class must fail closed: {report}"
+    );
+
+    // Negative 2: Unsupported relation body fails closed instead of falling back to `Identity(a, b)`.
+    let neg_unsupported_body = r#"use {omega}/language/core/proof/foundation.omg as proof;
+use {omega}/language/core/proof/relation.omg as relation;
+
+public data Rep {
+    case Zero;
+    case Next(pred: Rep);
+}
+
+public let empty_rel(a: Rep, b: Rep): |proof|::Type<0> = |proof|::Empty;
+
+public BadRel satisfies |relation|::MereEquivalence<Rep, empty_rel> {
+    machine reflexive(value: Rep)
+        ensures empty_rel(value, value)
+    {}
+
+    machine symmetric(a: Rep, b: Rep)
+        requires empty_rel(a, b)
+        ensures empty_rel(b, a)
+    {}
+
+    machine transitive(a: Rep, b: Rep, c: Rep)
+        requires empty_rel(a, b), empty_rel(b, c)
+        ensures empty_rel(a, c)
+    {}
+
+    machine proofs_agree(a: Rep, b: Rep)
+        ensures |relation|::IsMere(empty_rel(a, b))
+    {}
+}
+
+public data BadQ = Rep % empty_rel
+    requires empty_rel satisfies |relation|::MereEquivalence<Rep, empty_rel> as BadRel;
+
+public machine refl_bad(a: Rep)
+    ensures |proof|::Identity::<BadQ>(a as BadQ, a as BadQ)
+{}
+"#;
+    let (output, report) = invoke(neg_unsupported_body, &["--check", "--verify"]);
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "neg_unsupported_body must fail closed without falling back to Identity: {report}"
+    );
+
+    // Negative 3: Non-level argument in relation level substitution is refused.
+    let neg_non_level_arg = format!(
+        r#"{BASE_CARRIER}
+public data BadNonLevelQ = Rep % boxed_higher_sign<Rep>
+    requires boxed_higher_sign<0> satisfies |relation|::MereEquivalence<Rep, boxed_higher_sign<0>> as BoxedHigherSign;
+
+public machine use_bad_non_level(a: Rep)
+    ensures |proof|::Identity::<BadNonLevelQ>(a as BadNonLevelQ, a as BadNonLevelQ)
+{{}}
+"#
+    );
+    let (output, report) = invoke(&neg_non_level_arg, &["--check", "--verify"]);
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "neg_non_level_arg must fail closed: {report}"
+    );
+
+    // Negative 4: Wrong level arity on quotient relation is refused.
+    let neg_wrong_level_arity = format!(
+        r#"{BASE_CARRIER}
+public data BadArityQ = Rep % boxed_higher_sign<0, 1>
+    requires boxed_higher_sign<0> satisfies |relation|::MereEquivalence<Rep, boxed_higher_sign<0>> as BoxedHigherSign;
+
+public machine use_bad_arity(a: Rep)
+    ensures |proof|::Identity::<BadArityQ>(a as BadArityQ, a as BadArityQ)
+{{}}
+"#
+    );
+    let (output, report) = invoke(&neg_wrong_level_arity, &["--check", "--verify"]);
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "neg_wrong_level_arity must fail closed: {report}"
+    );
+
+    // Negative 5: Mismatched level substitution between quotient (`<1>`) and conformance (`<0>`) is refused.
+    let neg_mismatched_level = format!(
+        r#"{BASE_CARRIER}
+public data MismatchedLevelQ = Rep % boxed_higher_sign<1>
+    requires boxed_higher_sign<0> satisfies |relation|::MereEquivalence<Rep, boxed_higher_sign<0>> as BoxedHigherSign;
+
+public machine use_mismatched_level(a: Rep)
+    ensures |proof|::Identity::<MismatchedLevelQ>(a as MismatchedLevelQ, a as MismatchedLevelQ)
+{{}}
+"#
+    );
+    let (output, report) = invoke(&neg_mismatched_level, &["--check", "--verify"]);
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "neg_mismatched_level must fail closed: {report}"
+    );
+}
+
+#[test]
+fn two_quotients_same_carrier_different_relations_and_crossed_evidence_refusal() {
+    const TWO_QUOTIENTS_BASE: &str = r#"use {omega}/language/core/proof/foundation.omg as proof;
+use {omega}/language/core/proof/relation.omg as relation;
+
+public data Rep {
+    case Zero;
+    case Next(pred: Rep);
+}
+
+public machine sign(value: Rep) -> Rep {
+    transition value {
+        Rep::Zero -> Rep::Zero,
+        Rep::Next { pred as _ } -> Rep::Next { pred: Rep::Zero }
+    }
+}
+
+public machine parity_step(value: Rep) -> Rep {
+    transition value {
+        Rep::Zero -> Rep::Next { pred: Rep::Zero },
+        Rep::Next { pred as _ } -> Rep::Zero
+    }
+}
+
+public machine parity(value: Rep) -> Rep {
+    transition value {
+        Rep::Zero -> Rep::Zero,
+        Rep::Next { pred } -> parity_step(pred)
+    }
+}
+
+public let same_sign(a: Rep, b: Rep): |proof|::Type<0> =
+    |proof|::Identity::<Rep>(sign(a), sign(b));
+
+public let same_parity(a: Rep, b: Rep): |proof|::Type<0> =
+    |proof|::Identity::<Rep>(parity(a), parity(b));
+
+public SameSign satisfies |relation|::MereEquivalence<Rep, same_sign> {
+    machine reflexive(value: Rep)
+        ensures same_sign(value, value)
+    {}
+
+    machine symmetric(a: Rep, b: Rep)
+        requires same_sign(a, b)
+        ensures same_sign(b, a)
+    {}
+
+    machine transitive(a: Rep, b: Rep, c: Rep)
+        requires same_sign(a, b), same_sign(b, c)
+        ensures same_sign(a, c)
+    {}
+
+    machine proofs_agree(a: Rep, b: Rep)
+        ensures |relation|::IsMere(same_sign(a, b))
+    {}
+}
+
+public SameParity satisfies |relation|::MereEquivalence<Rep, same_parity> {
+    machine reflexive(value: Rep)
+        ensures same_parity(value, value)
+    {}
+
+    machine symmetric(a: Rep, b: Rep)
+        requires same_parity(a, b)
+        ensures same_parity(b, a)
+    {}
+
+    machine transitive(a: Rep, b: Rep, c: Rep)
+        requires same_parity(a, b), same_parity(b, c)
+        ensures same_parity(a, c)
+    {}
+
+    machine proofs_agree(a: Rep, b: Rep)
+        ensures |relation|::IsMere(same_parity(a, b))
+    {}
+}
+
+public data SignQ = Rep % same_sign
+    requires same_sign satisfies |relation|::MereEquivalence<Rep, same_sign> as SameSign;
+
+public data ParityQ = Rep % same_parity
+    requires same_parity satisfies |relation|::MereEquivalence<Rep, same_parity> as SameParity;
+"#;
+
+    // Positive: Both quotients over the same carrier `Rep` with same-named law members
+    // (`reflexive`, `symmetric`, `transitive`, `proofs_agree`) keep their own relations.
+    let positive = format!(
+        r#"{TWO_QUOTIENTS_BASE}
+public machine sign_identifies_one_and_two()
+    ensures |proof|::Identity::<SignQ>(Rep::Next {{ pred: Rep::Zero }} as SignQ, Rep::Next {{ pred: Rep::Next {{ pred: Rep::Zero }} }} as SignQ)
+{{}}
+
+public machine parity_identifies_zero_and_two()
+    ensures |proof|::Identity::<ParityQ>(Rep::Zero as ParityQ, Rep::Next {{ pred: Rep::Next {{ pred: Rep::Zero }} }} as ParityQ)
+{{}}
+"#
+    );
+    for flags in [&["--check"][..], &["--check", "--verify"]] {
+        let (output, report) = invoke(&positive, flags);
+        assert!(output.status.success(), "{flags:?}: {report}");
+    }
+
+    // Negative 1: SignQ must NOT identify `Zero` and `Next(Next(Zero))` (which only ParityQ identifies).
+    let neg_sign_wrong_class = format!(
+        r#"{TWO_QUOTIENTS_BASE}
+public machine sign_does_not_identify_zero_and_two()
+    ensures |proof|::Identity::<SignQ>(Rep::Zero as SignQ, Rep::Next {{ pred: Rep::Next {{ pred: Rep::Zero }} }} as SignQ)
+{{}}
+"#
+    );
+    let (output, report) = invoke(&neg_sign_wrong_class, &["--check", "--verify"]);
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "neg_sign_wrong_class must fail: {report}"
+    );
+
+    // Negative 2: ParityQ must NOT identify `Next(Zero)` and `Next(Next(Zero))` (which only SignQ identifies).
+    let neg_parity_wrong_class = format!(
+        r#"{TWO_QUOTIENTS_BASE}
+public machine parity_does_not_identify_one_and_two()
+    ensures |proof|::Identity::<ParityQ>(Rep::Next {{ pred: Rep::Zero }} as ParityQ, Rep::Next {{ pred: Rep::Next {{ pred: Rep::Zero }} }} as ParityQ)
+{{}}
+"#
+    );
+    let (output, report) = invoke(&neg_parity_wrong_class, &["--check", "--verify"]);
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "neg_parity_wrong_class must fail: {report}"
+    );
+
+    // Negative 3: Crossed evidence (selecting `SameSign` for `same_parity` quotient) is refused.
+    let neg_crossed_evidence = positive.replace(
+        "requires same_parity satisfies |relation|::MereEquivalence<Rep, same_parity> as SameParity;",
+        "requires same_parity satisfies |relation|::MereEquivalence<Rep, same_parity> as SameSign;",
+    );
+    let (output, report) = invoke(&neg_crossed_evidence, &["--check", "--verify"]);
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "neg_crossed_evidence must fail: {report}"
+    );
+
+    // Negative 4: Broken `SameParity::symmetric` (same name as `SameSign::symmetric`) is refused,
+    // proving the second quotient never selects `SameSign`'s law by member spelling.
+    let neg_broken_second_law = positive.replace(
+        "    machine symmetric(a: Rep, b: Rep)\n        requires same_parity(a, b)\n        ensures same_parity(b, a)",
+        "    machine symmetric(a: Rep, b: Rep)\n        requires same_parity(a, b)\n        ensures same_parity(a, a)",
+    );
+    let (output, report) = invoke(&neg_broken_second_law, &["--check", "--verify"]);
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "neg_broken_second_law must fail without reusing SameSign::symmetric: {report}"
+    );
+}
+
+#[test]
+fn quotient_lifts_unary_binary_adapted_point_equations_and_refusals() {
+    const LIFTS_BASE: &str = r#"use {omega}/language/core/proof/foundation.omg as proof;
+use {omega}/language/core/proof/relation.omg as relation;
+
+public data Rep {
+    case Zero;
+    case Next(pred: Rep);
+}
+
+public machine sign(value: Rep) -> Rep {
+    transition value {
+        Rep::Zero -> Rep::Zero,
+        Rep::Next { pred as _ } -> Rep::Next { pred: Rep::Zero }
+    }
+}
+
+public machine flip_bit(value: Rep) -> Rep {
+    transition value {
+        Rep::Zero -> Rep::Next { pred: Rep::Zero },
+        Rep::Next { pred as _ } -> Rep::Zero
+    }
+}
+
+public machine flip_rep(value: Rep) -> Rep {
+    let s: Rep = sign(value);
+    flip_bit(s)
+}
+
+public machine join_bits(left: Rep, right: Rep) -> Rep {
+    transition left {
+        Rep::Zero -> right,
+        Rep::Next { pred as _ } -> Rep::Next { pred: Rep::Zero }
+    }
+}
+
+public machine join_rep(left: Rep, right: Rep) -> Rep {
+    let sl: Rep = sign(left);
+    let sr: Rep = sign(right);
+    join_bits(sl, sr)
+}
+
+public machine bump(value: Rep) -> Rep {
+    Rep::Next { pred: value }
+}
+
+public let same_sign(a: Rep, b: Rep): |proof|::Type<0> =
+    |proof|::Identity::<Rep>(sign(a), sign(b));
+
+public SameSign satisfies |relation|::MereEquivalence<Rep, same_sign> {
+    machine reflexive(value: Rep)
+        ensures same_sign(value, value)
+    {}
+
+    machine symmetric(a: Rep, b: Rep)
+        requires same_sign(a, b)
+        ensures same_sign(b, a)
+    {}
+
+    machine transitive(a: Rep, b: Rep, c: Rep)
+        requires same_sign(a, b), same_sign(b, c)
+        ensures same_sign(a, c)
+    {}
+
+    machine proofs_agree(a: Rep, b: Rep)
+        ensures |relation|::IsMere(same_sign(a, b))
+    {}
+}
+
+public data SignQ = Rep % same_sign
+    requires same_sign satisfies |relation|::MereEquivalence<Rep, same_sign> as SameSign;
+
+// Unary class-returning lift.
+public machine flip_respects(a: Rep, b: Rep)
+    requires same_sign(a, b)
+    ensures same_sign(flip_rep(a), flip_rep(b))
+{}
+
+public machine flip_class(q: SignQ) -> SignQ {
+    Quotient::lift::<flip_rep, flip_respects>(q)
+}
+
+// Unary set-returning lift (`Quotient::define`).
+public machine sign_respects(a: Rep, b: Rep)
+    requires same_sign(a, b)
+    ensures |proof|::Identity::<Rep>(sign(a), sign(b))
+{}
+
+public machine observe_sign(q: SignQ) -> Rep {
+    Quotient::define::<sign, sign_respects>(q)
+}
+
+// Binary class-returning lift.
+public machine join_respects(l1: Rep, l2: Rep, r1: Rep, r2: Rep)
+    requires same_sign(l1, l2), same_sign(r1, r2)
+    ensures same_sign(join_rep(l1, r1), join_rep(l2, r2))
+{}
+
+public machine join_class(left: SignQ, right: SignQ) -> SignQ {
+    Quotient::lift::<join_rep, join_respects>(left, right)
+}
+
+// Adapted lift 1: quotient formal + adapted plain carrier expression `bump(extra)`.
+public machine join_adapted_respects(l1: Rep, l2: Rep, extra: Rep)
+    requires same_sign(l1, l2)
+    ensures same_sign(join_rep(l1, extra), join_rep(l2, extra))
+{}
+
+public machine join_with_bumped(left: SignQ, extra: Rep) -> SignQ {
+    Quotient::lift::<join_rep, join_adapted_respects>(left, bump(extra))
+}
+
+// Adapted lift 2: quotient formal + constant constructor argument `Rep::Zero`.
+public machine join_with_zero(left: SignQ) -> SignQ {
+    Quotient::lift::<join_rep, join_adapted_respects>(left, Rep::Zero)
+}
+"#;
+
+    let positive = format!(
+        r#"{LIFTS_BASE}
+public machine flip_point_equation(a: Rep)
+    ensures |proof|::Identity::<SignQ>(flip_class(a as SignQ), flip_rep(a) as SignQ)
+{{}}
+
+public machine observe_point_equation(a: Rep)
+    ensures |proof|::Identity::<Rep>(observe_sign(a as SignQ), sign(a))
+{{}}
+
+public machine join_point_equation(a: Rep, b: Rep)
+    ensures |proof|::Identity::<SignQ>(join_class(a as SignQ, b as SignQ), join_rep(a, b) as SignQ)
+{{}}
+
+public machine adapted_point_equation(a: Rep, extra: Rep)
+    ensures |proof|::Identity::<SignQ>(join_with_bumped(a as SignQ, extra), join_rep(a, bump(extra)) as SignQ)
+{{}}
+
+public machine adapted_const_point_equation(a: Rep)
+    ensures |proof|::Identity::<SignQ>(join_with_zero(a as SignQ), join_rep(a, Rep::Zero) as SignQ)
+{{}}
+"#
+    );
+
+    for flags in [&["--check"][..], &["--check", "--verify"]] {
+        let (output, report) = invoke(&positive, flags);
+        assert!(output.status.success(), "{flags:?}: {report}");
+    }
+
+    // Negative 1: Finer relation (`Identity::<Rep>` instead of `same_sign`) in respects is refused.
+    let neg_finer_relation = positive.replace(
+        "public machine flip_respects(a: Rep, b: Rep)\n    requires same_sign(a, b)",
+        "public machine flip_respects(a: Rep, b: Rep)\n    requires |proof|::Identity::<Rep>(a, b)",
+    );
+    let (output, report) = invoke(&neg_finer_relation, &["--check", "--verify"]);
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "neg_finer_relation must fail closed: {report}"
+    );
+
+    // Negative 2: Extra premise not required by `flip_rep` is refused.
+    let neg_extra_premise = positive.replace(
+        "public machine flip_respects(a: Rep, b: Rep)\n    requires same_sign(a, b)",
+        "public machine flip_respects(a: Rep, b: Rep)\n    requires same_sign(a, b), |proof|::Identity::<Rep>(a, Rep::Zero)",
+    );
+    let (output, report) = invoke(&neg_extra_premise, &["--check", "--verify"]);
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "neg_extra_premise must fail closed: {report}"
+    );
+
+    // Negative 3: Wrong argument mapping in binary respects (`join_rep(l1, l1)` vs `join_rep(l2, l2)`) is refused.
+    let neg_wrong_arg_mapping = positive.replace(
+        "ensures same_sign(join_rep(l1, r1), join_rep(l2, r2))",
+        "ensures same_sign(join_rep(l1, l1), join_rep(l2, l2))",
+    );
+    let (output, report) = invoke(&neg_wrong_arg_mapping, &["--check", "--verify"]);
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "neg_wrong_arg_mapping must fail closed: {report}"
+    );
+
+    // Negative 4: Point equation naming the wrong operation (`sign(a)` instead of `flip_rep(a)`) is refused.
+    let neg_wrong_point_op = format!(
+        r#"{LIFTS_BASE}
+public machine wrong_point_equation(a: Rep)
+    ensures |proof|::Identity::<SignQ>(flip_class(a as SignQ), sign(a) as SignQ)
+{{}}
+"#
+    );
+    let (output, report) = invoke(&neg_wrong_point_op, &["--check", "--verify"]);
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "neg_wrong_point_op must fail closed: {report}"
+    );
+}
