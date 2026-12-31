@@ -17,6 +17,7 @@ use cleanup.omg;
 use production/publication/places/places.omg;
 use production/publication/places/place_updates.omg;
 use production/publication/places/place_uses.omg;
+use production/publication/places/view_writes.omg;
 use {psi_wire_storage_operations}/storage_operations.omg as storage_ops;
 use production/publication/values/value_bindings.omg;
 use production/publication/values/scalar_homes.omg;
@@ -7078,6 +7079,7 @@ public machine test_dynamic_callable_values_and_indirect_calls_twins()
             crash Trap;
         }
     };
+    check(|lowered_program|::rebuild_machine_spec_index(@mutable program));
     check(|dynamic_buffer|::ensure_len_zeroed_in_place::<|lowered_program|::LoweredCrashRoute>(@mutable program.crash_routes, 2u64));
     let crash_mut: @mutable [|lowered_program|::LoweredCrashRoute] = |dynamic_buffer|::as_mut_slice::<|lowered_program|::LoweredCrashRoute>(@mutable program.crash_routes);
     match crash_mut.length >= 1u64 {
@@ -13878,4 +13880,1220 @@ public machine test_s07_tail_contracts_calls_views_and_reachability_twins()
     test_s07_tail_t4d_dynamic_callback_targets_twins();
     test_s07_tail_t13b_entry_reachable_boundary_discharge_twins();
     test_s07_tail_t13c_domain_refined_provider_signatures_twins();
+}
+
+data R8ViewWriteFixture [copy] {
+    copy_slice_storage: u64;
+    affine_slice_storage: u64;
+    lin_slice_storage: u64;
+    byte_view_storage: u64;
+    range_storage: u64;
+    array_storage: u64;
+    status_storage: u64;
+    lin_storage: u64;
+    owner_copy_storage: u64;
+    owner_affine_storage: u64;
+    build_field_id: u64;
+    mid_field_id: u64;
+    bytes_field_id: u64;
+    status_field_id: u64;
+    label_field_id: u64;
+    inner_field_id: u64;
+    mid_label_field_id: u64;
+    affine_build_field_id: u64;
+}
+
+machine seed_r8_inst(
+    program: @mutable |lowered_program|::LoweredProgram,
+    slot: u64,
+    inst: |lowered_program|::LoweredInst
+)
+    crashes? Trap
+{
+    let insts: @mutable [|lowered_program|::LoweredInst] = |dynamic_buffer|::as_mut_slice::<|lowered_program|::LoweredInst>(@mutable program.insts);
+    match slot < insts.length {
+        true -> {
+            insts[slot] = inst;
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+machine check_r8_path_seg(
+    input: @|codec|::CanonicalPublishInput,
+    position: u64,
+    expected_tag: u8,
+    expected_a: u64,
+    expected_b: u64
+)
+    crashes? Trap
+{
+    check(position < input.path_seg_count && position < input.path_segs.length);
+    let seg: |codec|::PublishedPathSeg = input.path_segs[position];
+    check(seg.tag == expected_tag && seg.u64_a == expected_a);
+    match expected_b != 0u64 {
+        true -> check(seg.u64_b == expected_b),
+        false -> {}
+    };
+}
+
+machine check_r8_struct_store(
+    input: @|codec|::CanonicalPublishInput,
+    len_op_index: u64,
+    expected_dest: u64,
+    expected_rhs: u64,
+    expected_seg_count: u32
+) -> u64
+    crashes? Trap
+    ensures result <= 4294967295u64
+{
+    check(len_op_index < 1000000u64 && len_op_index + 1u64 < input.struct_op_count && len_op_index + 1u64 < input.struct_ops.length);
+    let len_op: |codec|::PublishedStructOp = input.struct_ops[len_op_index];
+    let store_op: |codec|::PublishedStructOp = input.struct_ops[len_op_index + 1u64];
+    check(len_op.op_tag == |structural_operation_encode|::OP_ELEMENT_VIEW_LENGTH);
+    check(store_op.op_tag == |storage_ops|::OP_STORE_STRUCTURAL_FIELD && store_op.disposition == |storage_ops|::DISPOSITION_REPLACE_DISCARDABLE);
+    check(store_op.id_a == expected_dest && store_op.count_a == expected_seg_count && store_op.count_b == 1u32);
+    let arg_slot: u64 = store_op.first_b as u64;
+    check(arg_slot < input.struct_arg_count && arg_slot < input.struct_args.length);
+    let arg: |codec|::PublishedStructArg = input.struct_args[arg_slot];
+    check(arg.place_id == expected_rhs && arg.access == |decl_tags|::ACCESS_OWNED);
+    store_op.first_a as u64
+}
+
+machine check_r8_byte_view_store(
+    input: @|codec|::CanonicalPublishInput,
+    len_op_index: u64,
+    expected_dest: u64,
+    expected_field: u64,
+    expected_source: u64,
+    expected_seg_count: u32
+) -> u64
+    crashes? Trap
+    ensures result <= 4294967295u64
+{
+    check(len_op_index < 1000000u64 && len_op_index + 1u64 < input.struct_op_count && len_op_index + 1u64 < input.struct_ops.length);
+    let len_op: |codec|::PublishedStructOp = input.struct_ops[len_op_index];
+    let store_op: |codec|::PublishedStructOp = input.struct_ops[len_op_index + 1u64];
+    check(len_op.op_tag == |structural_operation_encode|::OP_ELEMENT_VIEW_LENGTH);
+    check(store_op.op_tag == |bwire|::OP_BYTE_VIEW_FIELD_STORE_PLAIN && store_op.result_kind == |bwire|::TAG_OP_RESULT_UNIT);
+    check(store_op.id_a == expected_dest && store_op.id_b == expected_field && store_op.id_c == expected_source && store_op.count_a == expected_seg_count);
+    store_op.first_a as u64
+}
+
+machine seed_r8_view_write_fixture(
+    types: @mutable |typed_table|::LoweredTypes,
+    resolved: @mutable |resolved_table|::Publication,
+    program: @mutable |lowered_program|::LoweredProgram,
+    workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
+    arenas: @mutable |arenas_mod|::Stage07TranslationArenas
+) -> R8ViewWriteFixture
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    _ = |resolved_table|::ensure_publication_symbol_capacity(resolved, 32u64);
+    check(|dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(@mutable arenas.block.projections, 32u64));
+    check(|arenas_mod|::ensure_changed_homes(arenas, 16u64));
+    types.pool.count = 44u32;
+    seed_pool_type(types, |typed_table|::TYPE_U8, |typed_table|::TY_KIND_INT, 0u32, 8u32);
+    seed_pool_type(types, |typed_table|::TYPE_U64, |typed_table|::TY_KIND_INT, 0u32, 64u32);
+    types.pool.length_count = 1u32;
+    check(|typed_table|::set_pool_length_at(@mutable types.pool, 0u64, |typed_table|::FixedArrayLength::Literal { value: 4u64 }));
+    seed_pool_type(types, 20u32, |typed_table|::TY_KIND_DATA, 1u32, 0u32);
+    seed_pool_type(types, 21u32, |typed_table|::TY_KIND_DATA, 4u32, 0u32);
+    seed_pool_type(types, 22u32, |typed_table|::TY_KIND_DATA, 7u32, 0u32);
+    seed_pool_type(types, 23u32, |typed_table|::TY_KIND_ARRAY, |typed_table|::TYPE_U8, 1u32);
+    seed_pool_type(types, 24u32, |typed_table|::TY_KIND_SLICE, |typed_table|::TYPE_U8, 0u32);
+    seed_pool_type(types, 25u32, |typed_table|::TY_KIND_REFERENCE, 24u32, |typed_table|::REF_ACCESS_SHARED);
+    seed_pool_type(types, 26u32, |typed_table|::TY_KIND_DATA, 11u32, 0u32);
+    seed_pool_type(types, 27u32, |typed_table|::TY_KIND_SLICE, 26u32, 0u32);
+    seed_pool_type(types, 28u32, |typed_table|::TY_KIND_REFERENCE, 27u32, |typed_table|::REF_ACCESS_MUTABLE);
+    seed_pool_type(types, 29u32, |typed_table|::TY_KIND_DATA, 17u32, 0u32);
+    seed_pool_type(types, 30u32, |typed_table|::TY_KIND_SLICE, 29u32, 0u32);
+    seed_pool_type(types, 31u32, |typed_table|::TY_KIND_REFERENCE, 30u32, |typed_table|::REF_ACCESS_MUTABLE);
+    seed_pool_type(types, 32u32, |typed_table|::TY_KIND_REFERENCE, 27u32, |typed_table|::REF_ACCESS_SHARED);
+    seed_pool_type(types, 33u32, |typed_table|::TY_KIND_DATA, 20u32, 0u32);
+    seed_pool_type(types, 34u32, |typed_table|::TY_KIND_DATA, 22u32, 0u32);
+    seed_pool_type(types, 35u32, |typed_table|::TY_KIND_SLICE, 34u32, 0u32);
+    seed_pool_type(types, 36u32, |typed_table|::TY_KIND_REFERENCE, 35u32, |typed_table|::REF_ACCESS_MUTABLE);
+
+    seed_r8_symbols(types, resolved, program);
+
+    let copy_slice_storage: u64 = match |storage|::declare(resolved, types, program, 27u32, true, @mutable arenas.storage_types, @mutable workspace.input) {
+        |storage|::Declaration::Ready { id } -> id,
+        _ -> 0u64
+    };
+    let affine_slice_storage: u64 = match |storage|::declare(resolved, types, program, 30u32, true, @mutable arenas.storage_types, @mutable workspace.input) {
+        |storage|::Declaration::Ready { id } -> id,
+        _ -> 0u64
+    };
+    let lin_slice_storage: u64 = match |storage|::declare(resolved, types, program, 35u32, true, @mutable arenas.storage_types, @mutable workspace.input) {
+        |storage|::Declaration::Ready { id } -> id,
+        _ -> 0u64
+    };
+    let byte_view_storage: u64 = |views|::declare(@types.pool, 25u32, |storage|::ids_mut_slice(@mutable arenas.storage_types), @mutable workspace.input);
+    let range_storage: u64 = |storage|::id_at(@arenas.storage_types, 19u64);
+    let mid_storage: u64 = |storage|::id_at(@arenas.storage_types, 20u64);
+    let status_storage: u64 = |storage|::id_at(@arenas.storage_types, 21u64);
+    let array_storage: u64 = |storage|::id_at(@arenas.storage_types, 22u64);
+    let owner_copy_storage: u64 = |storage|::id_at(@arenas.storage_types, 25u64);
+    let owner_affine_storage: u64 = |storage|::id_at(@arenas.storage_types, 28u64);
+    let lin_storage: u64 = |storage|::id_at(@arenas.storage_types, 32u64);
+    check(copy_slice_storage != 0u64 && affine_slice_storage != 0u64 && lin_slice_storage != 0u64 && byte_view_storage != 0u64);
+    check(range_storage != 0u64 && mid_storage != 0u64 && status_storage != 0u64 && array_storage != 0u64 && lin_storage != 0u64);
+    check(owner_copy_storage != 0u64 && owner_affine_storage != 0u64);
+    check(owner_copy_storage <= workspace.input.structural_types.length && mid_storage <= workspace.input.structural_types.length && owner_affine_storage <= workspace.input.structural_types.length);
+
+    let oc_first: u64 = workspace.input.structural_types[owner_copy_storage - 1u64].first_field;
+    let mid_first: u64 = workspace.input.structural_types[mid_storage - 1u64].first_field;
+    let aff_first: u64 = workspace.input.structural_types[owner_affine_storage - 1u64].first_field;
+    check(oc_first < 1000000u64 && oc_first + 4u64 < workspace.input.structural_fields.length);
+    check(mid_first < 1000000u64 && mid_first + 1u64 < workspace.input.structural_fields.length);
+    check(aff_first < workspace.input.structural_fields.length);
+    R8ViewWriteFixture {
+        copy_slice_storage: copy_slice_storage,
+        affine_slice_storage: affine_slice_storage,
+        lin_slice_storage: lin_slice_storage,
+        byte_view_storage: byte_view_storage,
+        range_storage: range_storage,
+        array_storage: array_storage,
+        status_storage: status_storage,
+        lin_storage: lin_storage,
+        owner_copy_storage: owner_copy_storage,
+        owner_affine_storage: owner_affine_storage,
+        build_field_id: workspace.input.structural_fields[oc_first].id,
+        mid_field_id: workspace.input.structural_fields[oc_first + 1u64].id,
+        bytes_field_id: workspace.input.structural_fields[oc_first + 2u64].id,
+        status_field_id: workspace.input.structural_fields[oc_first + 3u64].id,
+        label_field_id: workspace.input.structural_fields[oc_first + 4u64].id,
+        inner_field_id: workspace.input.structural_fields[mid_first].id,
+        mid_label_field_id: workspace.input.structural_fields[mid_first + 1u64].id,
+        affine_build_field_id: workspace.input.structural_fields[aff_first].id
+    }
+}
+
+machine seed_r8_symbols(
+    types: @mutable |typed_table|::LoweredTypes,
+    resolved: @mutable |resolved_table|::Publication,
+    program: @mutable |lowered_program|::LoweredProgram
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let copy_m: u8 = |semantics|::MULTIPLICITY_UNRESTRICTED;
+    let aff_m: u8 = |semantics|::MULTIPLICITY_AFFINE;
+    let lin_m: u8 = |semantics|::MULTIPLICITY_LINEAR;
+    resolved.symbol_count = 25u32;
+    seed_record_symbol(resolved, types, 1u32, |resolved_table|::ROOT_SYMBOL, |resolved_table|::KIND_DATA, "Range", copy_m, 0u32);
+    seed_record_symbol(resolved, types, 2u32, 1u32, |resolved_table|::KIND_FIELD, "first", copy_m, 0u32);
+    seed_record_symbol(resolved, types, 3u32, 1u32, |resolved_table|::KIND_FIELD, "end", copy_m, 0u32);
+    seed_record_symbol(resolved, types, 4u32, |resolved_table|::ROOT_SYMBOL, |resolved_table|::KIND_DATA, "Mid", copy_m, 0u32);
+    seed_record_symbol(resolved, types, 5u32, 4u32, |resolved_table|::KIND_FIELD, "inner", copy_m, 0u32);
+    seed_record_symbol(resolved, types, 6u32, 4u32, |resolved_table|::KIND_FIELD, "label", copy_m, 0u32);
+    seed_record_symbol(resolved, types, 7u32, |resolved_table|::ROOT_SYMBOL, |resolved_table|::KIND_DATA, "Status", copy_m, 0u32);
+    seed_record_symbol(resolved, types, 8u32, 7u32, |resolved_table|::KIND_VARIANT, "Idle", copy_m, 0u32);
+    seed_record_symbol(resolved, types, 9u32, 7u32, |resolved_table|::KIND_VARIANT, "Active", copy_m, 0u32);
+    seed_record_symbol(resolved, types, 10u32, 9u32, |resolved_table|::KIND_FIELD, "code", copy_m, 0u32);
+    seed_record_symbol(resolved, types, 11u32, |resolved_table|::ROOT_SYMBOL, |resolved_table|::KIND_DATA, "OwnerCopy", copy_m, 0u32);
+    seed_record_symbol(resolved, types, 12u32, 11u32, |resolved_table|::KIND_FIELD, "build", copy_m, 0u32);
+    seed_record_symbol(resolved, types, 13u32, 11u32, |resolved_table|::KIND_FIELD, "mid", copy_m, 0u32);
+    seed_record_symbol(resolved, types, 14u32, 11u32, |resolved_table|::KIND_FIELD, "bytes", copy_m, 0u32);
+    seed_record_symbol(resolved, types, 15u32, 11u32, |resolved_table|::KIND_FIELD, "status", copy_m, 0u32);
+    seed_record_symbol(resolved, types, 16u32, 11u32, |resolved_table|::KIND_FIELD, "label", copy_m, 0u32);
+    seed_record_symbol(resolved, types, 17u32, |resolved_table|::ROOT_SYMBOL, |resolved_table|::KIND_DATA, "OwnerAffine", aff_m, 0u32);
+    seed_record_symbol(resolved, types, 18u32, 17u32, |resolved_table|::KIND_FIELD, "build", aff_m, 0u32);
+    seed_record_symbol(resolved, types, 19u32, 17u32, |resolved_table|::KIND_FIELD, "count", aff_m, 0u32);
+    seed_record_symbol(resolved, types, 20u32, |resolved_table|::ROOT_SYMBOL, |resolved_table|::KIND_DATA, "LinToken", lin_m, 0u32);
+    seed_record_symbol(resolved, types, 21u32, 20u32, |resolved_table|::KIND_FIELD, "handle", lin_m, 0u32);
+    seed_record_symbol(resolved, types, 22u32, |resolved_table|::ROOT_SYMBOL, |resolved_table|::KIND_DATA, "OwnerLin", lin_m, 0u32);
+    seed_record_symbol(resolved, types, 23u32, 22u32, |resolved_table|::KIND_FIELD, "lin", lin_m, 0u32);
+
+    _ = |typed_table|::set_sym_type(types, 1u64, |typed_table|::TYPE_U64);
+    _ = |typed_table|::set_sym_type(types, 2u64, |typed_table|::TYPE_U64);
+    _ = |typed_table|::set_sym_type(types, 4u64, 20u32);
+    _ = |typed_table|::set_sym_type(types, 5u64, 25u32);
+    _ = |typed_table|::set_variant_owner(types, 7u64, 7u32);
+    _ = |typed_table|::set_variant_arity(types, 7u64, 0u32);
+    _ = |typed_table|::set_variant_owner(types, 8u64, 7u32);
+    _ = |typed_table|::set_variant_arity(types, 8u64, 1u32);
+    _ = |typed_table|::set_sym_type(types, 9u64, |typed_table|::TYPE_U64);
+    _ = |typed_table|::set_sym_type(types, 11u64, 20u32);
+    _ = |typed_table|::set_sym_type(types, 12u64, 21u32);
+    _ = |typed_table|::set_sym_type(types, 13u64, 23u32);
+    _ = |typed_table|::set_sym_type(types, 14u64, 22u32);
+    _ = |typed_table|::set_sym_type(types, 15u64, 25u32);
+    _ = |typed_table|::set_sym_type(types, 17u64, 20u32);
+    _ = |typed_table|::set_sym_type(types, 18u64, |typed_table|::TYPE_U64);
+    _ = |typed_table|::set_sym_type(types, 20u64, |typed_table|::TYPE_U64);
+    _ = |typed_table|::set_sym_type(types, 22u64, 33u32);
+
+    check(|lowered_program|::ensure_fields_len(program, 14u64));
+    let fields: @mutable [|lowered_program|::SourceField] = |lowered_program|::fields_mut_slice(program);
+    seed_field_at(fields, 0u64, |lowered_program|::SourceField { symbol: 2u32, type_id: |typed_table|::TYPE_U64,.. });
+    seed_field_at(fields, 1u64, |lowered_program|::SourceField { symbol: 3u32, type_id: |typed_table|::TYPE_U64,.. });
+    seed_field_at(fields, 2u64, |lowered_program|::SourceField { symbol: 5u32, type_id: 20u32,.. });
+    seed_field_at(fields, 3u64, |lowered_program|::SourceField { symbol: 6u32, type_id: 25u32,.. });
+    seed_field_at(fields, 4u64, |lowered_program|::SourceField { symbol: 10u32, type_id: |typed_table|::TYPE_U64,.. });
+    seed_field_at(fields, 5u64, |lowered_program|::SourceField { symbol: 12u32, type_id: 20u32,.. });
+    seed_field_at(fields, 6u64, |lowered_program|::SourceField { symbol: 13u32, type_id: 21u32,.. });
+    seed_field_at(fields, 7u64, |lowered_program|::SourceField { symbol: 14u32, type_id: 23u32,.. });
+    seed_field_at(fields, 8u64, |lowered_program|::SourceField { symbol: 15u32, type_id: 22u32,.. });
+    seed_field_at(fields, 9u64, |lowered_program|::SourceField { symbol: 16u32, type_id: 25u32,.. });
+    seed_field_at(fields, 10u64, |lowered_program|::SourceField { symbol: 18u32, type_id: 20u32,.. });
+    seed_field_at(fields, 11u64, |lowered_program|::SourceField { symbol: 19u32, type_id: |typed_table|::TYPE_U64,.. });
+    seed_field_at(fields, 12u64, |lowered_program|::SourceField { symbol: 21u32, type_id: |typed_table|::TYPE_U64,.. });
+    seed_field_at(fields, 13u64, |lowered_program|::SourceField { symbol: 23u32, type_id: 33u32,.. });
+    program.field_count = 14u64;
+
+    |lowered_program|::set_record_at(program, 0u64, |lowered_program|::SourceRecord::Fields { first: 0u32, count: 2u32 });
+    |lowered_program|::set_record_at(program, 3u64, |lowered_program|::SourceRecord::Fields { first: 2u32, count: 2u32 });
+    |lowered_program|::set_record_at(program, 10u64, |lowered_program|::SourceRecord::Fields { first: 5u32, count: 5u32 });
+    |lowered_program|::set_record_at(program, 16u64, |lowered_program|::SourceRecord::Fields { first: 10u32, count: 2u32 });
+    |lowered_program|::set_record_at(program, 19u64, |lowered_program|::SourceRecord::Fields { first: 12u32, count: 1u32 });
+    |lowered_program|::set_record_at(program, 21u64, |lowered_program|::SourceRecord::Fields { first: 13u32, count: 1u32 });
+    check(|dynamic_buffer|::ensure_len_zeroed_in_place::<|lowered_program|::SourceCase>(@mutable program.cases, 2u64));
+    let case_slice: @mutable [|lowered_program|::SourceCase] = |dynamic_buffer|::as_mut_slice::<|lowered_program|::SourceCase>(@mutable program.cases);
+    match case_slice.length >= 2u64 {
+        true -> {
+            case_slice[0] = |lowered_program|::SourceCase { symbol: 8u32, first: 4u32, count: 0u32, .. };
+            case_slice[1] = |lowered_program|::SourceCase { symbol: 9u32, first: 4u32, count: 1u32, .. };
+            program.case_count = 2u64;
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+    |lowered_program|::set_record_at(program, 6u64, |lowered_program|::SourceRecord::Cases { first: 0u32, count: 2u32 });
+}
+
+machine seed_r8_index_zero(
+    verdict: @mutable |cverdict|::CheckedProgramVerdict,
+    workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
+    arenas: @mutable |arenas_mod|::Stage07TranslationArenas
+) -> |block_state|::MachineBlockState
+    crashes? Trap
+{
+    check(workspace.input.ops.length >= 1u64);
+    |arenas_mod|::set_val_remap(arenas, 1u64, 11u64);
+    |arenas_mod|::set_val_types(arenas, 1u64, |value_bindings|::pack_builtin_type_id(|typed_table|::TYPE_U64));
+    workspace.input.ops[0] = |scalar_body|::integer_constant(
+        1u64,
+        |scalar_body|::ScalarValue { id: 11u64, scalar_type: |scalar_body|::unsigned_type(64u16) },
+        0u64,
+        0u64
+    );
+    workspace.input.op_count = 1u64;
+    |cverdict|::set_value_range_slot(verdict, 1u64, |cverdict|::Interval { known: true, minimum: 0i128, maximum: 0i128 });
+    |block_state|::MachineBlockState {
+        machine_id: 1u64,
+        first_op: 0u64,
+        next_op_id: 2u64,
+        next_value_id: 12u64,
+        next_obligation_id: 1u64,
+        next_edge_id: 1u64,
+        ..
+    }
+}
+
+machine test_r8_copy_record_and_nested_view_writes()
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable types: |typed_table|::LoweredTypes = make_types();
+    mutable resolved: |resolved_table|::Publication = make_publication();
+    mutable program: |lowered_program|::LoweredProgram = make_program();
+    mutable verdict: |cverdict|::CheckedProgramVerdict = make_verdict();
+    mutable _test_arena: |publisher|::CanonicalPublishArena = make_test_arena();
+    mutable workspace: |publisher|::CanonicalPsiPublishWorkspace = |publisher|::bind_workspace(@mutable _test_arena);
+    |publisher|::require_test_input(@workspace.input);
+    mutable arenas: |arenas_mod|::Stage07TranslationArenas = make_arenas();
+    reset_workspace(@mutable workspace);
+    let fixture: R8ViewWriteFixture = seed_r8_view_write_fixture(@mutable types, @mutable resolved, @mutable program, @mutable workspace, @mutable arenas);
+
+    check(|dynamic_buffer|::ensure_len_zeroed_in_place::<|lowered_program|::LoweredInst>(@mutable program.insts, 8u64));
+    seed_r8_inst(@mutable program, 0u64, |lowered_program|::LoweredInst { op: |lowered_program|::OP_PARAM, type_id: 28u32, arg_a: 1u32,.. });
+    seed_r8_inst(
+        @mutable program,
+        1u64,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_CONST_UINT,
+            type_id: |typed_table|::TYPE_U64,
+            imm_u64: 0u64,
+            ..
+        }
+    );
+    seed_r8_inst(@mutable program, 2u64, |lowered_program|::LoweredInst { op: |lowered_program|::OP_PARAM, type_id: 20u32, arg_a: 2u32,.. });
+    seed_r8_inst(@mutable program, 3u64, |lowered_program|::LoweredInst { op: |lowered_program|::OP_INDEX_READ, type_id: 26u32, arg_a: 1u32, arg_b: 2u32,.. });
+    seed_r8_inst(
+        @mutable program,
+        4u64,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_FIELD_WRITE,
+            type_id: 20u32,
+            arg_a: 4u32,
+            arg_b: 3u32,
+            imm_u64: 0u64,
+            ..
+        }
+    );
+    seed_r8_inst(@mutable program, 5u64, |lowered_program|::LoweredInst { op: |lowered_program|::OP_INDEX_READ, type_id: 26u32, arg_a: 1u32, arg_b: 2u32,.. });
+    seed_r8_inst(@mutable program, 6u64, |lowered_program|::LoweredInst { op: |lowered_program|::OP_FIELD_READ, type_id: 21u32, arg_a: 6u32, arg_b: 1u32,.. });
+    seed_r8_inst(
+        @mutable program,
+        7u64,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_FIELD_WRITE,
+            type_id: 20u32,
+            arg_a: 7u32,
+            arg_b: 3u32,
+            imm_u64: 0u64,
+            ..
+        }
+    );
+    program.inst_count = 8u32;
+
+    let proj_slice: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable arenas.block.projections);
+    check(proj_slice.length >= 8u64 && program.insts.length >= 8u64);
+    |view_writes|::mark_projections(@types, @program, proj_slice, 8u64);
+    check(proj_slice[3] == 1u8 && proj_slice[5] == 1u8 && proj_slice[6] == 1u8);
+    |arenas_mod|::set_value_places(
+        @mutable arenas,
+        0u64,
+        |projection|::Place {
+            id: 1u64,
+            storage: fixture.copy_slice_storage,
+            access: |decl_tags|::ACCESS_MUTABLE_BORROW,
+            ..
+        }
+    );
+    |arenas_mod|::set_value_places(
+        @mutable arenas,
+        2u64,
+        |projection|::Place {
+            id: 3u64,
+            storage: fixture.range_storage,
+            access: |decl_tags|::ACCESS_OWNED,
+            ..
+        }
+    );
+    mutable state: |block_state|::MachineBlockState = seed_r8_index_zero(@mutable verdict, @mutable workspace, @mutable arenas);
+    |cverdict|::set_index_minimum_length(@mutable verdict, 3u64, 2u64);
+    |cverdict|::set_index_minimum_length(@mutable verdict, 5u64, 2u64);
+
+    // Direct `[copy]` record field write.
+    state = |places|::emit_place(@resolved, @types, @verdict, @program, 3u64, 0u64, 0u64, 0u64, state, @mutable workspace, @mutable arenas);
+    check(state.error_code == |publisher|::CANONICAL_PUB_OK && |arenas_mod|::value_places_at(@arenas, 3u64).id == 0u64);
+    state = |places|::emit_place(@resolved, @types, @verdict, @program, 4u64, 0u64, 0u64, 0u64, state, @mutable workspace, @mutable arenas);
+    check(state.error_code == |publisher|::CANONICAL_PUB_OK);
+    let path1: u64 = check_r8_struct_store(@workspace.input, 0u64, 1u64, 3u64, 2u32);
+    check_r8_path_seg(@workspace.input, path1, |decl_tags|::SEG_RUNTIME_INDEX, 11u64, 1u64);
+    check_r8_path_seg(@workspace.input, path1 + 1u64, |decl_tags|::SEG_FIELD, fixture.build_field_id, 0u64);
+
+    // Nested record field write `owners[idx].mid.inner = next`.
+    state = |places|::emit_place(@resolved, @types, @verdict, @program, 5u64, 0u64, 0u64, 0u64, state, @mutable workspace, @mutable arenas);
+    check(state.error_code == |publisher|::CANONICAL_PUB_OK && |arenas_mod|::value_places_at(@arenas, 5u64).id == 0u64);
+    state = |places|::emit_place(@resolved, @types, @verdict, @program, 6u64, 0u64, 0u64, 0u64, state, @mutable workspace, @mutable arenas);
+    check(state.error_code == |publisher|::CANONICAL_PUB_OK && |arenas_mod|::value_places_at(@arenas, 6u64).id == 0u64);
+    state = |places|::emit_place(@resolved, @types, @verdict, @program, 7u64, 0u64, 0u64, 0u64, state, @mutable workspace, @mutable arenas);
+    check(state.error_code == |publisher|::CANONICAL_PUB_OK);
+    let path2: u64 = check_r8_struct_store(@workspace.input, 2u64, 1u64, 3u64, 3u32);
+    check_r8_path_seg(@workspace.input, path2, |decl_tags|::SEG_RUNTIME_INDEX, 11u64, 2u64);
+    check_r8_path_seg(@workspace.input, path2 + 1u64, |decl_tags|::SEG_FIELD, fixture.mid_field_id, 0u64);
+    check_r8_path_seg(@workspace.input, path2 + 2u64, |decl_tags|::SEG_FIELD, fixture.inner_field_id, 0u64);
+
+    |arenas_mod|::release(move arenas);
+    |publisher|::release_arena(move _test_arena);
+    |cverdict|::verdict_release(move verdict);
+    |lowered_program|::lowered_program_release(move program);
+    |resolved_table|::publication_release(move resolved);
+    |typed_table|::lowered_types_release(move types);
+}
+
+machine test_r8_array_and_sum_view_writes()
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable types: |typed_table|::LoweredTypes = make_types();
+    mutable resolved: |resolved_table|::Publication = make_publication();
+    mutable program: |lowered_program|::LoweredProgram = make_program();
+    mutable verdict: |cverdict|::CheckedProgramVerdict = make_verdict();
+    mutable _test_arena: |publisher|::CanonicalPublishArena = make_test_arena();
+    mutable workspace: |publisher|::CanonicalPsiPublishWorkspace = |publisher|::bind_workspace(@mutable _test_arena);
+    |publisher|::require_test_input(@workspace.input);
+    mutable arenas: |arenas_mod|::Stage07TranslationArenas = make_arenas();
+    reset_workspace(@mutable workspace);
+    let fixture: R8ViewWriteFixture = seed_r8_view_write_fixture(@mutable types, @mutable resolved, @mutable program, @mutable workspace, @mutable arenas);
+
+    check(|dynamic_buffer|::ensure_len_zeroed_in_place::<|lowered_program|::LoweredInst>(@mutable program.insts, 8u64));
+    seed_r8_inst(@mutable program, 0u64, |lowered_program|::LoweredInst { op: |lowered_program|::OP_PARAM, type_id: 28u32, arg_a: 1u32,.. });
+    seed_r8_inst(
+        @mutable program,
+        1u64,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_CONST_UINT,
+            type_id: |typed_table|::TYPE_U64,
+            imm_u64: 0u64,
+            ..
+        }
+    );
+    seed_r8_inst(@mutable program, 2u64, |lowered_program|::LoweredInst { op: |lowered_program|::OP_PARAM, type_id: 23u32, arg_a: 2u32,.. });
+    seed_r8_inst(@mutable program, 3u64, |lowered_program|::LoweredInst { op: |lowered_program|::OP_PARAM, type_id: 22u32, arg_a: 3u32,.. });
+    seed_r8_inst(@mutable program, 4u64, |lowered_program|::LoweredInst { op: |lowered_program|::OP_INDEX_READ, type_id: 26u32, arg_a: 1u32, arg_b: 2u32,.. });
+    seed_r8_inst(
+        @mutable program,
+        5u64,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_FIELD_WRITE,
+            type_id: 23u32,
+            arg_a: 5u32,
+            arg_b: 3u32,
+            imm_u64: 2u64,
+            ..
+        }
+    );
+    seed_r8_inst(@mutable program, 6u64, |lowered_program|::LoweredInst { op: |lowered_program|::OP_INDEX_READ, type_id: 26u32, arg_a: 1u32, arg_b: 2u32,.. });
+    seed_r8_inst(
+        @mutable program,
+        7u64,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_FIELD_WRITE,
+            type_id: 22u32,
+            arg_a: 7u32,
+            arg_b: 4u32,
+            imm_u64: 3u64,
+            ..
+        }
+    );
+    program.inst_count = 8u32;
+
+    let proj_slice: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable arenas.block.projections);
+    check(proj_slice.length >= 8u64 && program.insts.length >= 8u64);
+    |view_writes|::mark_projections(@types, @program, proj_slice, 8u64);
+    check(proj_slice[4] == 1u8 && proj_slice[6] == 1u8);
+    |arenas_mod|::set_value_places(
+        @mutable arenas,
+        0u64,
+        |projection|::Place {
+            id: 1u64,
+            storage: fixture.copy_slice_storage,
+            access: |decl_tags|::ACCESS_MUTABLE_BORROW,
+            ..
+        }
+    );
+    |arenas_mod|::set_value_places(
+        @mutable arenas,
+        2u64,
+        |projection|::Place {
+            id: 4u64,
+            storage: fixture.array_storage,
+            access: |decl_tags|::ACCESS_OWNED,
+            ..
+        }
+    );
+    |arenas_mod|::set_value_places(
+        @mutable arenas,
+        3u64,
+        |projection|::Place {
+            id: 5u64,
+            storage: fixture.status_storage,
+            access: |decl_tags|::ACCESS_OWNED,
+            ..
+        }
+    );
+    mutable state: |block_state|::MachineBlockState = seed_r8_index_zero(@mutable verdict, @mutable workspace, @mutable arenas);
+    |cverdict|::set_index_minimum_length(@mutable verdict, 4u64, 2u64);
+    |cverdict|::set_index_minimum_length(@mutable verdict, 6u64, 2u64);
+
+    // Fixed array `[u8; 4]` field write.
+    state = |places|::emit_place(@resolved, @types, @verdict, @program, 4u64, 0u64, 0u64, 0u64, state, @mutable workspace, @mutable arenas);
+    check(state.error_code == |publisher|::CANONICAL_PUB_OK);
+    state = |places|::emit_place(@resolved, @types, @verdict, @program, 5u64, 0u64, 0u64, 0u64, state, @mutable workspace, @mutable arenas);
+    check(state.error_code == |publisher|::CANONICAL_PUB_OK);
+    let path1: u64 = check_r8_struct_store(@workspace.input, 0u64, 1u64, 4u64, 2u32);
+    check_r8_path_seg(@workspace.input, path1, |decl_tags|::SEG_RUNTIME_INDEX, 11u64, 1u64);
+    check_r8_path_seg(@workspace.input, path1 + 1u64, |decl_tags|::SEG_FIELD, fixture.bytes_field_id, 0u64);
+
+    // Sum `Status` field write.
+    state = |places|::emit_place(@resolved, @types, @verdict, @program, 6u64, 0u64, 0u64, 0u64, state, @mutable workspace, @mutable arenas);
+    check(state.error_code == |publisher|::CANONICAL_PUB_OK);
+    state = |places|::emit_place(@resolved, @types, @verdict, @program, 7u64, 0u64, 0u64, 0u64, state, @mutable workspace, @mutable arenas);
+    check(state.error_code == |publisher|::CANONICAL_PUB_OK);
+    let path2: u64 = check_r8_struct_store(@workspace.input, 2u64, 1u64, 5u64, 2u32);
+    check_r8_path_seg(@workspace.input, path2, |decl_tags|::SEG_RUNTIME_INDEX, 11u64, 2u64);
+    check_r8_path_seg(@workspace.input, path2 + 1u64, |decl_tags|::SEG_FIELD, fixture.status_field_id, 0u64);
+
+    |arenas_mod|::release(move arenas);
+    |publisher|::release_arena(move _test_arena);
+    |cverdict|::verdict_release(move verdict);
+    |lowered_program|::lowered_program_release(move program);
+    |resolved_table|::publication_release(move resolved);
+    |typed_table|::lowered_types_release(move types);
+}
+
+machine test_r8_byte_view_direct_and_nested_writes()
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable types: |typed_table|::LoweredTypes = make_types();
+    mutable resolved: |resolved_table|::Publication = make_publication();
+    mutable program: |lowered_program|::LoweredProgram = make_program();
+    mutable verdict: |cverdict|::CheckedProgramVerdict = make_verdict();
+    mutable _test_arena: |publisher|::CanonicalPublishArena = make_test_arena();
+    mutable workspace: |publisher|::CanonicalPsiPublishWorkspace = |publisher|::bind_workspace(@mutable _test_arena);
+    |publisher|::require_test_input(@workspace.input);
+    mutable arenas: |arenas_mod|::Stage07TranslationArenas = make_arenas();
+    reset_workspace(@mutable workspace);
+    let fixture: R8ViewWriteFixture = seed_r8_view_write_fixture(@mutable types, @mutable resolved, @mutable program, @mutable workspace, @mutable arenas);
+
+    check(|dynamic_buffer|::ensure_len_zeroed_in_place::<|lowered_program|::LoweredInst>(@mutable program.insts, 8u64));
+    seed_r8_inst(@mutable program, 0u64, |lowered_program|::LoweredInst { op: |lowered_program|::OP_PARAM, type_id: 28u32, arg_a: 1u32,.. });
+    seed_r8_inst(
+        @mutable program,
+        1u64,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_CONST_UINT,
+            type_id: |typed_table|::TYPE_U64,
+            imm_u64: 0u64,
+            ..
+        }
+    );
+    seed_r8_inst(@mutable program, 2u64, |lowered_program|::LoweredInst { op: |lowered_program|::OP_PARAM, type_id: 25u32, arg_a: 2u32,.. });
+    seed_r8_inst(@mutable program, 3u64, |lowered_program|::LoweredInst { op: |lowered_program|::OP_INDEX_READ, type_id: 26u32, arg_a: 1u32, arg_b: 2u32,.. });
+    seed_r8_inst(
+        @mutable program,
+        4u64,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_FIELD_WRITE,
+            type_id: 25u32,
+            arg_a: 4u32,
+            arg_b: 3u32,
+            imm_u64: 4u64,
+            ..
+        }
+    );
+    seed_r8_inst(@mutable program, 5u64, |lowered_program|::LoweredInst { op: |lowered_program|::OP_INDEX_READ, type_id: 26u32, arg_a: 1u32, arg_b: 2u32,.. });
+    seed_r8_inst(@mutable program, 6u64, |lowered_program|::LoweredInst { op: |lowered_program|::OP_FIELD_READ, type_id: 21u32, arg_a: 6u32, arg_b: 1u32,.. });
+    seed_r8_inst(
+        @mutable program,
+        7u64,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_FIELD_WRITE,
+            type_id: 25u32,
+            arg_a: 7u32,
+            arg_b: 3u32,
+            imm_u64: 1u64,
+            ..
+        }
+    );
+    program.inst_count = 8u32;
+
+    let proj_slice: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable arenas.block.projections);
+    check(proj_slice.length >= 8u64 && program.insts.length >= 8u64);
+    |view_writes|::mark_projections(@types, @program, proj_slice, 8u64);
+    check(proj_slice[3] == 1u8 && proj_slice[5] == 1u8 && proj_slice[6] == 1u8);
+    |arenas_mod|::set_value_places(
+        @mutable arenas,
+        0u64,
+        |projection|::Place {
+            id: 1u64,
+            storage: fixture.copy_slice_storage,
+            access: |decl_tags|::ACCESS_MUTABLE_BORROW,
+            ..
+        }
+    );
+    |arenas_mod|::set_value_places(
+        @mutable arenas,
+        2u64,
+        |projection|::Place {
+            id: 6u64,
+            storage: fixture.byte_view_storage,
+            access: |decl_tags|::ACCESS_SHARED_BORROW,
+            ..
+        }
+    );
+    mutable state: |block_state|::MachineBlockState = seed_r8_index_zero(@mutable verdict, @mutable workspace, @mutable arenas);
+    |cverdict|::set_index_minimum_length(@mutable verdict, 3u64, 2u64);
+    |cverdict|::set_index_minimum_length(@mutable verdict, 5u64, 2u64);
+
+    // Direct stored byte-view field `owners[idx].label = label` -> OP_BYTE_VIEW_FIELD_STORE_PLAIN.
+    state = |places|::emit_place(@resolved, @types, @verdict, @program, 3u64, 0u64, 0u64, 0u64, state, @mutable workspace, @mutable arenas);
+    check(state.error_code == |publisher|::CANONICAL_PUB_OK);
+    state = |places|::emit_place(@resolved, @types, @verdict, @program, 4u64, 0u64, 0u64, 0u64, state, @mutable workspace, @mutable arenas);
+    check(state.error_code == |publisher|::CANONICAL_PUB_OK);
+    let path1: u64 = check_r8_byte_view_store(@workspace.input, 0u64, 1u64, fixture.label_field_id, 6u64, 1u32);
+    check_r8_path_seg(@workspace.input, path1, |decl_tags|::SEG_RUNTIME_INDEX, 11u64, 1u64);
+
+    // Nested stored byte-view field `owners[idx].mid.label = label`.
+    state = |places|::emit_place(@resolved, @types, @verdict, @program, 5u64, 0u64, 0u64, 0u64, state, @mutable workspace, @mutable arenas);
+    check(state.error_code == |publisher|::CANONICAL_PUB_OK);
+    state = |places|::emit_place(@resolved, @types, @verdict, @program, 6u64, 0u64, 0u64, 0u64, state, @mutable workspace, @mutable arenas);
+    check(state.error_code == |publisher|::CANONICAL_PUB_OK);
+    state = |places|::emit_place(@resolved, @types, @verdict, @program, 7u64, 0u64, 0u64, 0u64, state, @mutable workspace, @mutable arenas);
+    check(state.error_code == |publisher|::CANONICAL_PUB_OK);
+    let path2: u64 = check_r8_byte_view_store(@workspace.input, 2u64, 1u64, fixture.mid_label_field_id, 6u64, 2u32);
+    check_r8_path_seg(@workspace.input, path2, |decl_tags|::SEG_RUNTIME_INDEX, 11u64, 2u64);
+    check_r8_path_seg(@workspace.input, path2 + 1u64, |decl_tags|::SEG_FIELD, fixture.mid_field_id, 0u64);
+
+    |arenas_mod|::release(move arenas);
+    |publisher|::release_arena(move _test_arena);
+    |cverdict|::verdict_release(move verdict);
+    |lowered_program|::lowered_program_release(move program);
+    |resolved_table|::publication_release(move resolved);
+    |typed_table|::lowered_types_release(move types);
+}
+
+machine test_r8_affine_element_and_prefix_wire_order()
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable types: |typed_table|::LoweredTypes = make_types();
+    mutable resolved: |resolved_table|::Publication = make_publication();
+    mutable program: |lowered_program|::LoweredProgram = make_program();
+    mutable verdict: |cverdict|::CheckedProgramVerdict = make_verdict();
+    mutable _test_arena: |publisher|::CanonicalPublishArena = make_test_arena();
+    mutable workspace: |publisher|::CanonicalPsiPublishWorkspace = |publisher|::bind_workspace(@mutable _test_arena);
+    |publisher|::require_test_input(@workspace.input);
+    mutable arenas: |arenas_mod|::Stage07TranslationArenas = make_arenas();
+    reset_workspace(@mutable workspace);
+    let fixture: R8ViewWriteFixture = seed_r8_view_write_fixture(@mutable types, @mutable resolved, @mutable program, @mutable workspace, @mutable arenas);
+
+    check(|dynamic_buffer|::ensure_len_zeroed_in_place::<|lowered_program|::LoweredInst>(@mutable program.insts, 10u64));
+    seed_r8_inst(@mutable program, 0u64, |lowered_program|::LoweredInst { op: |lowered_program|::OP_PARAM, type_id: 31u32, arg_a: 1u32,.. });
+    seed_r8_inst(
+        @mutable program,
+        1u64,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_CONST_UINT,
+            type_id: |typed_table|::TYPE_U64,
+            imm_u64: 0u64,
+            ..
+        }
+    );
+    seed_r8_inst(@mutable program, 2u64, |lowered_program|::LoweredInst { op: |lowered_program|::OP_PARAM, type_id: 20u32, arg_a: 2u32,.. });
+    seed_r8_inst(@mutable program, 3u64, |lowered_program|::LoweredInst { op: |lowered_program|::OP_PARAM, type_id: 26u32, arg_a: 3u32,.. });
+    seed_r8_inst(@mutable program, 4u64, |lowered_program|::LoweredInst { op: |lowered_program|::OP_PARAM, type_id: 28u32, arg_a: 4u32,.. });
+    seed_r8_inst(@mutable program, 5u64, |lowered_program|::LoweredInst { op: |lowered_program|::OP_INDEX_READ, type_id: 29u32, arg_a: 1u32, arg_b: 2u32,.. });
+    seed_r8_inst(
+        @mutable program,
+        6u64,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_FIELD_WRITE,
+            type_id: 20u32,
+            arg_a: 6u32,
+            arg_b: 3u32,
+            imm_u64: 0u64,
+            ..
+        }
+    );
+    seed_r8_inst(
+        @mutable program,
+        7u64,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_INDEX_WRITE,
+            type_id: 26u32,
+            arg_a: 5u32,
+            arg_b: 2u32,
+            imm_u64: 4u64,
+            ..
+        }
+    );
+    seed_r8_inst(@mutable program, 8u64, |lowered_program|::LoweredInst { op: |lowered_program|::OP_INDEX_READ, type_id: 26u32, arg_a: 5u32, arg_b: 2u32,.. });
+    seed_r8_inst(
+        @mutable program,
+        9u64,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_FIELD_WRITE,
+            type_id: 20u32,
+            arg_a: 9u32,
+            arg_b: 3u32,
+            imm_u64: 0u64,
+            ..
+        }
+    );
+    program.inst_count = 10u32;
+
+    let proj_slice: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable arenas.block.projections);
+    check(proj_slice.length >= 10u64 && program.insts.length >= 10u64);
+    |view_writes|::mark_projections(@types, @program, proj_slice, 10u64);
+    check(proj_slice[5] == 1u8 && proj_slice[8] == 1u8);
+
+    // Seed two wire-order prefix segments [SEG_FIELD(101), SEG_FIELD(102)] on slot 4.
+    let prefix_first: u64 = workspace.input.path_seg_count;
+    check(prefix_first < 1000000u64 && prefix_first + 2u64 <= workspace.input.path_segs.length);
+    workspace.input.path_segs[prefix_first] = |codec|::PublishedPathSeg { tag: |decl_tags|::SEG_FIELD, u64_a: 101u64, .. };
+    workspace.input.path_segs[prefix_first + 1u64] = |codec|::PublishedPathSeg { tag: |decl_tags|::SEG_FIELD, u64_a: 102u64, .. };
+    workspace.input.path_seg_count = prefix_first + 2u64;
+
+    |arenas_mod|::set_value_places(
+        @mutable arenas,
+        0u64,
+        |projection|::Place {
+            id: 2u64,
+            storage: fixture.affine_slice_storage,
+            access: |decl_tags|::ACCESS_MUTABLE_BORROW,
+            ..
+        }
+    );
+    |arenas_mod|::set_value_places(
+        @mutable arenas,
+        2u64,
+        |projection|::Place {
+            id: 3u64,
+            storage: fixture.range_storage,
+            access: |decl_tags|::ACCESS_OWNED,
+            ..
+        }
+    );
+    |arenas_mod|::set_value_places(
+        @mutable arenas,
+        3u64,
+        |projection|::Place {
+            id: 7u64,
+            storage: fixture.owner_copy_storage,
+            access: |decl_tags|::ACCESS_OWNED,
+            ..
+        }
+    );
+    |arenas_mod|::set_value_places(
+        @mutable arenas,
+        4u64,
+        |projection|::Place {
+            id: 8u64,
+            storage: fixture.copy_slice_storage,
+            access: |decl_tags|::ACCESS_MUTABLE_BORROW,
+            first_seg: prefix_first as u32,
+            seg_count: 2u32,
+            ..
+        }
+    );
+    mutable state: |block_state|::MachineBlockState = seed_r8_index_zero(@mutable verdict, @mutable workspace, @mutable arenas);
+    |cverdict|::set_index_minimum_length(@mutable verdict, 5u64, 2u64);
+    |cverdict|::set_index_minimum_length(@mutable verdict, 7u64, 2u64);
+    |cverdict|::set_index_minimum_length(@mutable verdict, 8u64, 2u64);
+
+    // Default affine element field write.
+    state = |places|::emit_place(@resolved, @types, @verdict, @program, 5u64, 0u64, 0u64, 0u64, state, @mutable workspace, @mutable arenas);
+    check(state.error_code == |publisher|::CANONICAL_PUB_OK && |arenas_mod|::value_places_at(@arenas, 5u64).storage == fixture.owner_affine_storage);
+    state = |places|::emit_place(@resolved, @types, @verdict, @program, 6u64, 0u64, 0u64, 0u64, state, @mutable workspace, @mutable arenas);
+    check(state.error_code == |publisher|::CANONICAL_PUB_OK);
+    let path1: u64 = check_r8_struct_store(@workspace.input, 0u64, 2u64, 3u64, 2u32);
+    check_r8_path_seg(@workspace.input, path1, |decl_tags|::SEG_RUNTIME_INDEX, 11u64, 1u64);
+    check_r8_path_seg(@workspace.input, path1 + 1u64, |decl_tags|::SEG_FIELD, fixture.affine_build_field_id, 0u64);
+
+    // Multi-segment prefix wire order in `emit_record_view_write`.
+    state = |places|::emit_place(@resolved, @types, @verdict, @program, 7u64, 0u64, 0u64, 0u64, state, @mutable workspace, @mutable arenas);
+    check(state.error_code == |publisher|::CANONICAL_PUB_OK);
+    let path2: u64 = check_r8_struct_store(@workspace.input, 2u64, 8u64, 7u64, 3u32);
+    check_r8_path_seg(@workspace.input, path2, |decl_tags|::SEG_FIELD, 101u64, 0u64);
+    check_r8_path_seg(@workspace.input, path2 + 1u64, |decl_tags|::SEG_FIELD, 102u64, 0u64);
+    check_r8_path_seg(@workspace.input, path2 + 2u64, |decl_tags|::SEG_RUNTIME_INDEX, 11u64, 2u64);
+
+    // Multi-segment prefix wire order in `emit_projected_record_view_write`.
+    state = |places|::emit_place(@resolved, @types, @verdict, @program, 8u64, 0u64, 0u64, 0u64, state, @mutable workspace, @mutable arenas);
+    check(state.error_code == |publisher|::CANONICAL_PUB_OK);
+    state = |places|::emit_place(@resolved, @types, @verdict, @program, 9u64, 0u64, 0u64, 0u64, state, @mutable workspace, @mutable arenas);
+    check(state.error_code == |publisher|::CANONICAL_PUB_OK);
+    let path3: u64 = check_r8_struct_store(@workspace.input, 4u64, 8u64, 3u64, 4u32);
+    check_r8_path_seg(@workspace.input, path3, |decl_tags|::SEG_FIELD, 101u64, 0u64);
+    check_r8_path_seg(@workspace.input, path3 + 1u64, |decl_tags|::SEG_FIELD, 102u64, 0u64);
+    check_r8_path_seg(@workspace.input, path3 + 2u64, |decl_tags|::SEG_RUNTIME_INDEX, 11u64, 3u64);
+    check_r8_path_seg(@workspace.input, path3 + 3u64, |decl_tags|::SEG_FIELD, fixture.build_field_id, 0u64);
+
+    |arenas_mod|::release(move arenas);
+    |publisher|::release_arena(move _test_arena);
+    |cverdict|::verdict_release(move verdict);
+    |lowered_program|::lowered_program_release(move program);
+    |resolved_table|::publication_release(move resolved);
+    |typed_table|::lowered_types_release(move types);
+}
+
+machine check_r8_fail_closed_write(
+    resolved: @|resolved_table|::Publication,
+    types: @|typed_table|::LoweredTypes,
+    verdict: @|cverdict|::CheckedProgramVerdict,
+    program: @|lowered_program|::LoweredProgram,
+    idx_slot: u64,
+    write_slot: u64,
+    base_state: |block_state|::MachineBlockState,
+    workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
+    arenas: @mutable |arenas_mod|::Stage07TranslationArenas
+)
+    requires idx_slot <= 2147483647u64 && write_slot <= 2147483647u64
+    crashes? Trap
+{
+    let deferred: |block_state|::MachineBlockState = |places|::emit_place(
+        resolved,
+        types,
+        verdict,
+        program,
+        idx_slot,
+        0u64,
+        0u64,
+        0u64,
+        base_state,
+        workspace,
+        arenas
+    );
+    check(deferred.error_code == |publisher|::CANONICAL_PUB_OK);
+    let refused: |block_state|::MachineBlockState = |places|::emit_place(
+        resolved,
+        types,
+        verdict,
+        program,
+        write_slot,
+        0u64,
+        0u64,
+        0u64,
+        deferred,
+        workspace,
+        arenas
+    );
+    check(refused.error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND && workspace.input.struct_op_count == 0u64 && workspace.input.op_count == 1u64);
+}
+
+machine test_r8_fail_closed_immutable_and_linear_writes()
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable types: |typed_table|::LoweredTypes = make_types();
+    mutable resolved: |resolved_table|::Publication = make_publication();
+    mutable program: |lowered_program|::LoweredProgram = make_program();
+    mutable verdict: |cverdict|::CheckedProgramVerdict = make_verdict();
+    mutable _test_arena: |publisher|::CanonicalPublishArena = make_test_arena();
+    mutable workspace: |publisher|::CanonicalPsiPublishWorkspace = |publisher|::bind_workspace(@mutable _test_arena);
+    |publisher|::require_test_input(@workspace.input);
+    mutable arenas: |arenas_mod|::Stage07TranslationArenas = make_arenas();
+    reset_workspace(@mutable workspace);
+    let fixture: R8ViewWriteFixture = seed_r8_view_write_fixture(@mutable types, @mutable resolved, @mutable program, @mutable workspace, @mutable arenas);
+
+    check(|dynamic_buffer|::ensure_len_zeroed_in_place::<|lowered_program|::LoweredInst>(@mutable program.insts, 15u64));
+    seed_r8_inst(@mutable program, 0u64, |lowered_program|::LoweredInst { op: |lowered_program|::OP_PARAM, type_id: 28u32, arg_a: 1u32,.. });
+    seed_r8_inst(
+        @mutable program,
+        1u64,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_CONST_UINT,
+            type_id: |typed_table|::TYPE_U64,
+            imm_u64: 0u64,
+            ..
+        }
+    );
+    seed_r8_inst(@mutable program, 2u64, |lowered_program|::LoweredInst { op: |lowered_program|::OP_PARAM, type_id: 32u32, arg_a: 2u32,.. });
+    seed_r8_inst(@mutable program, 3u64, |lowered_program|::LoweredInst { op: |lowered_program|::OP_PARAM, type_id: 36u32, arg_a: 3u32,.. });
+    seed_r8_inst(@mutable program, 4u64, |lowered_program|::LoweredInst { op: |lowered_program|::OP_PARAM, type_id: 20u32, arg_a: 4u32,.. });
+    seed_r8_inst(@mutable program, 5u64, |lowered_program|::LoweredInst { op: |lowered_program|::OP_PARAM, type_id: 25u32, arg_a: 5u32,.. });
+    seed_r8_inst(@mutable program, 6u64, |lowered_program|::LoweredInst { op: |lowered_program|::OP_PARAM, type_id: 33u32, arg_a: 6u32,.. });
+    seed_r8_inst(@mutable program, 7u64, |lowered_program|::LoweredInst { op: |lowered_program|::OP_INDEX_READ, type_id: 26u32, arg_a: 3u32, arg_b: 2u32,.. });
+    seed_r8_inst(
+        @mutable program,
+        8u64,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_FIELD_WRITE,
+            type_id: 20u32,
+            arg_a: 8u32,
+            arg_b: 5u32,
+            imm_u64: 0u64,
+            ..
+        }
+    );
+    seed_r8_inst(@mutable program, 9u64, |lowered_program|::LoweredInst { op: |lowered_program|::OP_INDEX_READ, type_id: 26u32, arg_a: 3u32, arg_b: 2u32,.. });
+    seed_r8_inst(
+        @mutable program,
+        10u64,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_FIELD_WRITE,
+            type_id: 25u32,
+            arg_a: 10u32,
+            arg_b: 6u32,
+            imm_u64: 4u64,
+            ..
+        }
+    );
+    seed_r8_inst(@mutable program, 11u64, |lowered_program|::LoweredInst { op: |lowered_program|::OP_INDEX_READ, type_id: 34u32, arg_a: 4u32, arg_b: 2u32,.. });
+    seed_r8_inst(
+        @mutable program,
+        12u64,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_FIELD_WRITE,
+            type_id: 33u32,
+            arg_a: 12u32,
+            arg_b: 7u32,
+            imm_u64: 0u64,
+            ..
+        }
+    );
+    seed_r8_inst(@mutable program, 13u64, |lowered_program|::LoweredInst { op: |lowered_program|::OP_INDEX_READ, type_id: 26u32, arg_a: 1u32, arg_b: 2u32,.. });
+    seed_r8_inst(
+        @mutable program,
+        14u64,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_FIELD_WRITE,
+            type_id: 20u32,
+            arg_a: 14u32,
+            arg_b: 5u32,
+            imm_u64: 0u64,
+            ..
+        }
+    );
+    program.inst_count = 15u32;
+
+    let proj_slice: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable arenas.block.projections);
+    check(proj_slice.length >= 15u64 && program.insts.length >= 15u64);
+    |view_writes|::mark_projections(@types, @program, proj_slice, 15u64);
+    |arenas_mod|::set_value_places(
+        @mutable arenas,
+        0u64,
+        |projection|::Place {
+            id: 1u64,
+            storage: fixture.copy_slice_storage,
+            access: |decl_tags|::ACCESS_MUTABLE_BORROW,
+            ..
+        }
+    );
+    |arenas_mod|::set_value_places(
+        @mutable arenas,
+        2u64,
+        |projection|::Place {
+            id: 2u64,
+            storage: fixture.copy_slice_storage,
+            access: |decl_tags|::ACCESS_SHARED_BORROW,
+            ..
+        }
+    );
+    |arenas_mod|::set_value_places(
+        @mutable arenas,
+        3u64,
+        |projection|::Place {
+            id: 3u64,
+            storage: fixture.lin_slice_storage,
+            access: |decl_tags|::ACCESS_MUTABLE_BORROW,
+            ..
+        }
+    );
+    |arenas_mod|::set_value_places(
+        @mutable arenas,
+        4u64,
+        |projection|::Place {
+            id: 4u64,
+            storage: fixture.range_storage,
+            access: |decl_tags|::ACCESS_OWNED,
+            ..
+        }
+    );
+    |arenas_mod|::set_value_places(
+        @mutable arenas,
+        5u64,
+        |projection|::Place {
+            id: 5u64,
+            storage: fixture.byte_view_storage,
+            access: |decl_tags|::ACCESS_SHARED_BORROW,
+            ..
+        }
+    );
+    |arenas_mod|::set_value_places(@mutable arenas, 6u64, |projection|::Place { id: 6u64, storage: fixture.lin_storage, access: |decl_tags|::ACCESS_OWNED,.. });
+    let base_state: |block_state|::MachineBlockState = seed_r8_index_zero(@mutable verdict, @mutable workspace, @mutable arenas);
+    |cverdict|::set_index_minimum_length(@mutable verdict, 7u64, 2u64);
+    |cverdict|::set_index_minimum_length(@mutable verdict, 9u64, 2u64);
+    |cverdict|::set_index_minimum_length(@mutable verdict, 11u64, 2u64);
+    |cverdict|::set_index_minimum_length(@mutable verdict, 13u64, 2u64);
+
+    // 1. Immutable `@[OwnerCopy]` aggregate write fails closed.
+    check_r8_fail_closed_write(@resolved, @types, @verdict, @program, 7u64, 8u64, base_state, @mutable workspace, @mutable arenas);
+    // 2. Immutable `@[OwnerCopy]` byte-view write fails closed.
+    check_r8_fail_closed_write(@resolved, @types, @verdict, @program, 9u64, 10u64, base_state, @mutable workspace, @mutable arenas);
+    // 3. Non-discardable linear field overwrite without open vacancy fails closed.
+    check_r8_fail_closed_write(@resolved, @types, @verdict, @program, 11u64, 12u64, base_state, @mutable workspace, @mutable arenas);
+    // 4. Non-owned RHS (`ACCESS_SHARED_BORROW`) on mutable aggregate write fails closed.
+    |arenas_mod|::set_value_places(
+        @mutable arenas,
+        4u64,
+        |projection|::Place {
+            id: 4u64,
+            storage: fixture.range_storage,
+            access: |decl_tags|::ACCESS_SHARED_BORROW,
+            ..
+        }
+    );
+    check_r8_fail_closed_write(@resolved, @types, @verdict, @program, 13u64, 14u64, base_state, @mutable workspace, @mutable arenas);
+
+    |arenas_mod|::release(move arenas);
+    |publisher|::release_arena(move _test_arena);
+    |cverdict|::verdict_release(move verdict);
+    |lowered_program|::lowered_program_release(move program);
+    |resolved_table|::publication_release(move resolved);
+    |typed_table|::lowered_types_release(move types);
+}
+
+machine test_r8_fail_closed_bounds_and_other_use_dominance()
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable types: |typed_table|::LoweredTypes = make_types();
+    mutable resolved: |resolved_table|::Publication = make_publication();
+    mutable program: |lowered_program|::LoweredProgram = make_program();
+    mutable verdict: |cverdict|::CheckedProgramVerdict = make_verdict();
+    mutable _test_arena: |publisher|::CanonicalPublishArena = make_test_arena();
+    mutable workspace: |publisher|::CanonicalPsiPublishWorkspace = |publisher|::bind_workspace(@mutable _test_arena);
+    |publisher|::require_test_input(@workspace.input);
+    mutable arenas: |arenas_mod|::Stage07TranslationArenas = make_arenas();
+    reset_workspace(@mutable workspace);
+    let fixture: R8ViewWriteFixture = seed_r8_view_write_fixture(@mutable types, @mutable resolved, @mutable program, @mutable workspace, @mutable arenas);
+
+    check(|dynamic_buffer|::ensure_len_zeroed_in_place::<|lowered_program|::LoweredInst>(@mutable program.insts, 12u64));
+    seed_r8_inst(@mutable program, 0u64, |lowered_program|::LoweredInst { op: |lowered_program|::OP_PARAM, type_id: 28u32, arg_a: 1u32,.. });
+    seed_r8_inst(
+        @mutable program,
+        1u64,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_CONST_UINT,
+            type_id: |typed_table|::TYPE_U64,
+            imm_u64: 0u64,
+            ..
+        }
+    );
+    seed_r8_inst(@mutable program, 2u64, |lowered_program|::LoweredInst { op: |lowered_program|::OP_PARAM, type_id: 31u32, arg_a: 2u32,.. });
+    seed_r8_inst(@mutable program, 3u64, |lowered_program|::LoweredInst { op: |lowered_program|::OP_PARAM, type_id: 20u32, arg_a: 3u32,.. });
+    seed_r8_inst(@mutable program, 4u64, |lowered_program|::LoweredInst { op: |lowered_program|::OP_PARAM, type_id: 25u32, arg_a: 4u32,.. });
+    seed_r8_inst(@mutable program, 5u64, |lowered_program|::LoweredInst { op: |lowered_program|::OP_INDEX_READ, type_id: 26u32, arg_a: 1u32, arg_b: 2u32,.. });
+    seed_r8_inst(
+        @mutable program,
+        6u64,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_FIELD_WRITE,
+            type_id: 20u32,
+            arg_a: 6u32,
+            arg_b: 4u32,
+            imm_u64: 0u64,
+            ..
+        }
+    );
+    seed_r8_inst(@mutable program, 7u64, |lowered_program|::LoweredInst { op: |lowered_program|::OP_INDEX_READ, type_id: 26u32, arg_a: 1u32, arg_b: 2u32,.. });
+    seed_r8_inst(
+        @mutable program,
+        8u64,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_FIELD_WRITE,
+            type_id: 25u32,
+            arg_a: 8u32,
+            arg_b: 5u32,
+            imm_u64: 4u64,
+            ..
+        }
+    );
+    seed_r8_inst(@mutable program, 9u64, |lowered_program|::LoweredInst { op: |lowered_program|::OP_INDEX_READ, type_id: 29u32, arg_a: 3u32, arg_b: 2u32,.. });
+    seed_r8_inst(
+        @mutable program,
+        10u64,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_FIELD_WRITE,
+            type_id: 20u32,
+            arg_a: 10u32,
+            arg_b: 4u32,
+            imm_u64: 0u64,
+            ..
+        }
+    );
+    seed_r8_inst(
+        @mutable program,
+        11u64,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_STORE_LOCAL,
+            type_id: 29u32,
+            arg_a: 1u32,
+            arg_b: 10u32,
+            ..
+        }
+    );
+    program.inst_count = 12u32;
+
+    let proj_slice: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable arenas.block.projections);
+    check(proj_slice.length >= 12u64 && program.insts.length >= 12u64);
+    |view_writes|::mark_projections(@types, @program, proj_slice, 12u64);
+    check(proj_slice[5] == 1u8 && proj_slice[7] == 1u8 && proj_slice[9] == 2u8);
+
+    |arenas_mod|::set_value_places(
+        @mutable arenas,
+        0u64,
+        |projection|::Place {
+            id: 1u64,
+            storage: fixture.copy_slice_storage,
+            access: |decl_tags|::ACCESS_MUTABLE_BORROW,
+            ..
+        }
+    );
+    |arenas_mod|::set_value_places(
+        @mutable arenas,
+        2u64,
+        |projection|::Place {
+            id: 2u64,
+            storage: fixture.affine_slice_storage,
+            access: |decl_tags|::ACCESS_MUTABLE_BORROW,
+            ..
+        }
+    );
+    |arenas_mod|::set_value_places(
+        @mutable arenas,
+        3u64,
+        |projection|::Place {
+            id: 3u64,
+            storage: fixture.range_storage,
+            access: |decl_tags|::ACCESS_OWNED,
+            ..
+        }
+    );
+    |arenas_mod|::set_value_places(
+        @mutable arenas,
+        4u64,
+        |projection|::Place {
+            id: 4u64,
+            storage: fixture.byte_view_storage,
+            access: |decl_tags|::ACCESS_SHARED_BORROW,
+            ..
+        }
+    );
+    let base_state: |block_state|::MachineBlockState = seed_r8_index_zero(@mutable verdict, @mutable workspace, @mutable arenas);
+    |cverdict|::set_index_minimum_length(@mutable verdict, 9u64, 2u64);
+
+    // Unproved bounds on aggregate and byte-view writes fail closed.
+    check_r8_fail_closed_write(@resolved, @types, @verdict, @program, 5u64, 6u64, base_state, @mutable workspace, @mutable arenas);
+    check_r8_fail_closed_write(@resolved, @types, @verdict, @program, 7u64, 8u64, base_state, @mutable workspace, @mutable arenas);
+
+    // `OTHER_USE` dominance prevents deferring an affine element read.
+    let fail_other_use: |block_state|::MachineBlockState = |places|::emit_place(
+        @resolved,
+        @types,
+        @verdict,
+        @program,
+        9u64,
+        0u64,
+        0u64,
+        0u64,
+        base_state,
+        @mutable workspace,
+        @mutable arenas
+    );
+    check(fail_other_use.error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND && workspace.input.struct_op_count == 0u64 && workspace.input.op_count == 1u64);
+
+    |arenas_mod|::release(move arenas);
+    |publisher|::release_arena(move _test_arena);
+    |cverdict|::verdict_release(move verdict);
+    |lowered_program|::lowered_program_release(move program);
+    |resolved_table|::publication_release(move resolved);
+    |typed_table|::lowered_types_release(move types);
+}
+
+// Consolidated Stage 07 R8 runner covering projected non-scalar element-view field writes
+// (positive twins + fail-closed negative controls).
+public machine test_r8_projected_view_field_writes_twins()
+    satisfies ExtendedOpcodeTests::checked_values
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    test_r8_copy_record_and_nested_view_writes();
+    test_r8_array_and_sum_view_writes();
+    test_r8_byte_view_direct_and_nested_writes();
+    test_r8_affine_element_and_prefix_wire_order();
+    test_r8_fail_closed_immutable_and_linear_writes();
+    test_r8_fail_closed_bounds_and_other_use_dominance();
 }

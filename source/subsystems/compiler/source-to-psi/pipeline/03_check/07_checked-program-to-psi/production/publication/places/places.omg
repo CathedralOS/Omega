@@ -110,6 +110,10 @@ machine emit_projection(
                     |view_reads|::emit_element_view(typed, verdict, program, root, state, workspace, arenas, slot, @path),
                 write && !membership && place == 0 && |lowered_ir|::insts_at(program, root).op == |lowered_ir|::OP_INDEX_READ && path.count > 0 && |storage|::scalar_field(typed, instruction.type_id as u32) ->
                     |view_writes|::emit_projected_element_view_write(typed, verdict, program, root, slot, @path, state, workspace, arenas),
+                write && !membership && place == 0 && |lowered_ir|::insts_at(program, root).op == |lowered_ir|::OP_INDEX_READ && path.count > 0 && aggregate ->
+                    |view_writes|::emit_projected_record_view_write(typed, verdict, program, root, slot, @path, state, workspace, arenas),
+                write && !membership && place == 0 && |lowered_ir|::insts_at(program, root).op == |lowered_ir|::OP_INDEX_READ && path.count > 0 && bytes ->
+                    |view_writes|::emit_projected_byte_view_write(typed, verdict, program, root, slot, @path, state, workspace, arenas),
                 !write && !membership && place == 0 && |lowered_ir|::insts_at(program, root).op == |lowered_ir|::OP_INDEX_READ && path.count > 0 && !|arenas_mod|::needs_value_at(arenas, slot) && aggregate ->
                     state,
                 place == 0 || (membership && member == 0) -> invalid,
