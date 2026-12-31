@@ -1,7 +1,7 @@
 // Named implications are transparent definitions. Preserve the written result
 // separately from the body so Stage 06 must check the latter against the former.
 use super::*;
-use mathematical_kernel::{GenericPlainData, GenericPlainField};
+use mathematical_kernel::{GenericPlainData, GenericPlainField, PlainData, PlainField};
 use symbol_resolved_trees::side_table::{IntrinsicDeclaration, SymbolId};
 use syntax_trees::item::{
     MathematicalDefinitionBody, MathematicalParameterHandle, MathematicalTypeHandle,
@@ -43,7 +43,7 @@ fn foundation_wrapper(
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub(super) enum BinderKind<'syntax> {
     Parameter,
     Field {
@@ -58,6 +58,7 @@ pub(super) enum BinderKind<'syntax> {
         field: usize,
         parameters: usize,
         strict: bool,
+        reverted: Vec<usize>,
     },
 }
 
@@ -500,7 +501,7 @@ impl<'syntax> Reader<'_, 'syntax> {
         if self.is_empty_data(symbol) {
             return Some(self.signature.arena.insert(Term::Empty));
         }
-        None
+        self.named_data_type(binders, symbol, &[])
     }
 
     pub(super) fn apply_static_type(
@@ -790,6 +791,7 @@ impl<'syntax> Reader<'_, 'syntax> {
                                     self.is_empty_data(symbol)
                                         .then(|| self.signature.arena.insert(Term::Empty))
                                 })
+                                .or_else(|| self.named_data_type(binders, symbol, &[]))
                                 .ok_or_else(|| {
                                     Unserved::Expression("named implication proof term")
                                         .at_machine(self.entry)

@@ -371,33 +371,43 @@ public let at_first<u: |proof|::Level, v: |proof|::Level, X: |proof|::Type<u>>(
         );
     }
 
-    // Unsupported dependency on a non-final matched parameter is diagnosed at the match.
-    let non_final_dep = r#"
-use {omega}/language/core/proof/foundation.omg as proof;
+    // Dependency on a non-final matched parameter now specializes cleanly and refuses wrong arms.
+    let non_final_dep = |cons_arm: &str| {
+        format!(
+            r#"
+use {{omega}}/language/core/proof/foundation.omg as proof;
 
-public data Items<X> {
+public data Items<X> {{
     case Nil;
     case Cons(head: X, tail: Items<X>);
-}
+}}
 
 let first<u: |proof|::Level, X: |proof|::Type<u>>(z: X, xs: Items<X>): X =
-    match xs {
+    match xs {{
         Items::Nil -> z,
-        Items::Cons { head, tail } -> head
-    };
+        Items::Cons {{ head, tail }} -> head
+    }};
 
 public let at_first_non_final<u: |proof|::Level, v: |proof|::Level, X: |proof|::Type<u>>(
     P: X -> |proof|::Strict<v>, all: (x: X) -> P(x), xs: Items<X>, z: X
 ): P(first::<u, X>(z, xs)) =
-    match xs {
+    match xs {{
         Items::Nil -> all(z),
-        Items::Cons { head, tail } -> all(head)
+        Items::Cons {{ head, tail }} -> {cons_arm}
+    }};
+"#
+        )
     };
-"#;
-    let (output, report) = invoke(non_final_dep, &["--check"]);
+    let pass_non_final = non_final_dep("all(head)");
+    for flags in [&["--check"][..], &["--check", "--verify"]] {
+        let (output, report) = invoke(&pass_non_final, flags);
+        assert!(output.status.success(), "{report}");
+    }
+    let fail_non_final = non_final_dep("all(z)");
+    let (output, report) = invoke(&fail_non_final, &["--check", "--verify"]);
     assert_eq!(output.status.code(), Some(1), "{report}");
     assert!(
-        report.contains("mathematical match result depends on a non-final parameter"),
+        report.contains("mathematical declaration `at_first_non_final` is not well formed"),
         "{report}"
     );
 
@@ -623,4 +633,99 @@ public machine exp_zero() -> |real|::Real {
         let (output, report) = invoke(SOURCE, flags);
         assert!(output.status.success(), "{report}");
     }
+}
+
+#[test]
+fn plain_inductives_and_reverted_dependent_hypotheses_check_and_refuse_mismatches() {
+    const SOURCE_PASS: &str = r#"use {omega}/language/core/proof/foundation.omg as proof;
+
+public data Items<Element> {
+    case Nil;
+    case Cons(head: Element, tail: Items<Element>);
+}
+
+public data Kind {
+    case Good;
+    case Bad;
+}
+
+public let fold<
+    u: |proof|::Level,
+    w: |proof|::Level,
+    Acc: |proof|::Type<u>,
+    Element: |proof|::Type<w>
+>(
+    seed: Acc,
+    step: Element -> Acc -> Acc,
+    xs: Items<Element>
+): Acc =
+    match xs {
+        Items::Nil -> seed,
+        Items::Cons { head, tail } -> step(head, fold::<u, w, Acc, Element>(seed, step, tail))
+    };
+
+public let classify<Carrier: |proof|::Type<0>>(
+    Valid: Carrier -> |proof|::Strict<0>,
+    Goal: Carrier -> |proof|::Strict<0>,
+    base_val: Carrier,
+    attach: Kind -> Carrier -> Carrier,
+    base_goal: Goal(base_val),
+    tail_valid: (head: Kind) -> (rest: Carrier) -> Valid(attach(head, rest)) -> Valid(rest),
+    bad_impossible: (rest: Carrier) -> Valid(attach(Kind::Bad, rest)) -> Goal(attach(Kind::Bad, rest)),
+    good_step: (rest: Carrier) -> Valid(attach(Kind::Good, rest)) -> Goal(rest) -> Goal(attach(Kind::Good, rest)),
+    xs: Items<Kind>,
+    valid: Valid(fold::<0, 0, Carrier, Kind>(base_val, attach, xs))
+): Goal(fold::<0, 0, Carrier, Kind>(base_val, attach, xs)) =
+    match xs {
+        Items::Nil -> base_goal,
+        Items::Cons { head, tail } ->
+            match head {
+                Kind::Good ->
+                    good_step(
+                        fold::<0, 0, Carrier, Kind>(base_val, attach, tail),
+                        valid,
+                        classify::<Carrier>(
+                            Valid,
+                            Goal,
+                            base_val,
+                            attach,
+                            base_goal,
+                            tail_valid,
+                            bad_impossible,
+                            good_step,
+                            tail,
+                            tail_valid(
+                                Kind::Good,
+                                fold::<0, 0, Carrier, Kind>(base_val, attach, tail),
+                                valid
+                            )
+                        )
+                    ),
+                Kind::Bad ->
+                    bad_impossible(
+                        fold::<0, 0, Carrier, Kind>(base_val, attach, tail),
+                        valid
+                    )
+            }
+    };
+"#;
+
+    for flags in [&["--check"][..], &["--check", "--verify"]] {
+        let (output, report) = invoke(SOURCE_PASS, flags);
+        assert!(output.status.success(), "{report}");
+    }
+
+    // Negative twin: pass `Kind::Bad` instead of `Kind::Good` to `tail_valid` in the `Kind::Good` arm.
+    let source_fail = SOURCE_PASS.replacen(
+        "tail_valid(\n                                Kind::Good,",
+        "tail_valid(\n                                Kind::Bad,",
+        1,
+    );
+    let (output, report) = invoke(&source_fail, &["--check", "--verify"]);
+    assert_eq!(output.status.code(), Some(1), "{report}");
+    assert!(
+        report.contains("mathematical declaration `classify` is not well formed")
+            && report.contains("ArgumentTypeMismatch"),
+        "{report}"
+    );
 }
