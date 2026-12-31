@@ -873,3 +873,58 @@ public machine test_indexed_store_goal_trichotomy_split_and_refusal_twins()
             }
     };
 }
+
+public machine test_case_membership_whole_place_and_negation_twins()
+    satisfies SubstitutionTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |sa|::symbolic_arena_create() {
+        |sa|::SymbolicPropArenaCreateOutcome::Failed -> require_true(false),
+        |sa|::SymbolicPropArenaCreateOutcome::Ok { arena as arena_in } ->
+            match |subst|::subst_bindings_create(|subst|::BINDING_MODE_STORAGE) {
+                |subst|::SubstBindingsCreateOutcome::Failed -> {
+                    |sa|::symbolic_arena_release(move arena_in);
+                    require_true(false);
+                },
+                |subst|::SubstBindingsCreateOutcome::Ok { bindings as bindings_in } -> {
+                    mutable arena: |sa|::SymbolicPropArena = move arena_in;
+                    mutable bindings: |subst|::SubstBindings = move bindings_in;
+                    let empty_segs: [|sa|::PathSegmentRow; 0] = [];
+                    let formal_result_place: u64 = 2147483640u64;
+                    let actual_return_place: u64 = 42u64;
+                    let unbound_place: u64 = 99u64;
+                    let case_full_id: u64 = 777u64;
+                    let case_invalid_id: u64 = 778u64;
+
+                    require_true(|subst|::subst_bindings_add_whole_place(@mutable bindings, formal_result_place, actual_return_place));
+
+                    // Positive 1: `result in Full` rewrites `2147483640` -> `actual_return_place` via whole-place binding.
+                    let formal_subj: u32 = |sa|::symbolic_arena_intern_case_subject(@mutable arena, formal_result_place, @empty_segs[..]);
+                    let actual_subj: u32 = |sa|::symbolic_arena_intern_case_subject(@mutable arena, actual_return_place, @empty_segs[..]);
+                    let formal_case_prop: u32 = |sa|::symbolic_arena_intern_case_membership(@mutable arena, formal_subj, case_full_id);
+                    let expected_case_prop: u32 = |sa|::symbolic_arena_intern_case_membership(@mutable arena, actual_subj, case_full_id);
+                    let pos_out: |subst|::SubstPropOutcome = |subst|::substitute_goal(@mutable arena, @bindings, formal_case_prop);
+                    require_true(pos_out.status == |subst|::SUBST_OK && pos_out.prop_id == expected_case_prop);
+
+                    // Positive 2: Negated case membership (`(result in Invalid) -> false`) rewrites premise subject via whole-place binding.
+                    let false_id: u32 = |sa|::symbolic_arena_intern_falsehood(@mutable arena);
+                    let formal_invalid_prop: u32 = |sa|::symbolic_arena_intern_case_membership(@mutable arena, formal_subj, case_invalid_id);
+                    let formal_neg_prop: u32 = |sa|::symbolic_arena_intern_implication(@mutable arena, formal_invalid_prop, false_id);
+                    let expected_invalid_prop: u32 = |sa|::symbolic_arena_intern_case_membership(@mutable arena, actual_subj, case_invalid_id);
+                    let expected_neg_prop: u32 = |sa|::symbolic_arena_intern_implication(@mutable arena, expected_invalid_prop, false_id);
+                    let neg_out: |subst|::SubstPropOutcome = |subst|::substitute_goal(@mutable arena, @bindings, formal_neg_prop);
+                    require_true(neg_out.status == |subst|::SUBST_OK && neg_out.prop_id == expected_neg_prop);
+
+                    // Negative: Unbound formal place in storage mode still fails closed with `SUBST_UNPROVED`.
+                    let unbound_subj: u32 = |sa|::symbolic_arena_intern_case_subject(@mutable arena, unbound_place, @empty_segs[..]);
+                    let unbound_case_prop: u32 = |sa|::symbolic_arena_intern_case_membership(@mutable arena, unbound_subj, case_full_id);
+                    let bad_out: |subst|::SubstPropOutcome = |subst|::substitute_goal(@mutable arena, @bindings, unbound_case_prop);
+                    require_true(bad_out.status == |subst|::SUBST_UNPROVED);
+
+                    |subst|::subst_bindings_release(move bindings);
+                    |sa|::symbolic_arena_release(move arena);
+                }
+            }
+    };
+}

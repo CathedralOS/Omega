@@ -486,7 +486,37 @@ machine populate_identity_subst_bindings(
     let val_start: u64 = wave_span.value_start as u64;
     let val_len: u64 = wave_span.value_len as u64;
     let scalar_len: u64 = arena.scalars.scalar_nodes.length;
+    let subject_len: u64 = arena.cold.subjects.length;
     step(program, lowered_machine, arena, val_start, val_len, 0u64, bindings) && bind_arena_fields_and_extents(arena, 0u64, scalar_len, bindings)
+        && bind_arena_case_subjects(@$arena, 0u64, subject_len, bindings)
+
+    machine bind_arena_case_subjects(
+        arena: @|sa|::SymbolicPropArena,
+        cursor: u64,
+        limit: u64,
+        bindings: @mutable |subst|::SubstBindings
+    ) -> bool8
+        requires cursor <= limit
+        reaches |virtual_memory|::OsPageMemory
+        terminates by limit - cursor
+    {
+        let ok: bool8 = match cursor == limit {
+            true -> true,
+            false -> {
+                let subj_id: u32 = |prep|::u64_to_u32_clamped(cursor +| 1u64);
+                let slk: |sa|::CaseSubjectLookup = |sa|::symbolic_arena_get_case_subject(arena, subj_id);
+                let step_ok: bool8 = match !slk.found || slk.row.root_place == 0u64 || slk.row.root_place == 2147483640u64 {
+                    true -> true,
+                    false -> |subst|::subst_bindings_add_whole_place(bindings, slk.row.root_place, slk.row.root_place)
+                };
+                match !step_ok {
+                    true -> false,
+                    false -> bind_arena_case_subjects(arena, cursor + 1u64, limit, bindings)
+                }
+            }
+        };
+        ok
+    }
 
     machine bind_arena_fields_and_extents(
         arena: @mutable |sa|::SymbolicPropArena,

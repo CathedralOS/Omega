@@ -494,6 +494,13 @@ public machine negate_proposition(
                                                     false -> |sa|::symbolic_arena_intern_float_scalars_cmp(arena, neg_cmp, node.flags, node.a, node.b)
                                                 }
                                             },
+                                            node.kind == |sa|::PROP_NODE_CASE -> {
+                                                let false_id: u32 = |sa|::symbolic_arena_intern_falsehood(arena);
+                                                match false_id == |sa|::SYMBOLIC_NONE {
+                                                    true -> |sa|::SYMBOLIC_NONE,
+                                                    false -> |sa|::symbolic_arena_intern_implication(arena, payload, false_id)
+                                                }
+                                            },
                                             _ -> |sa|::SYMBOLIC_NONE
                                         };
                                         match negated == |sa|::SYMBOLIC_NONE || !|dynamic_buffer|::push_in_place::<u32>(eval_stack, negated) {
