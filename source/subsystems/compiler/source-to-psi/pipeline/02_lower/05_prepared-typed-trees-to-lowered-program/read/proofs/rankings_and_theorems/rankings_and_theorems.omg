@@ -4,8 +4,10 @@
 // - `rankings_and_theorems.omg`: package entry point wiring termination rankings and theorem lowering.
 // - `rankings.omg`: termination ranking expression lowering.
 // - `theorems.omg`: proof theorem lowering.
+// - `quotient_relations.omg`: quotient relation preservation and lift congruence checks.
 // - `rankings_and_theorems_test.omg`: Psi + native verification suite.
 
+use quotient_relations.omg;
 use rankings.omg;
 use theorems.omg;
 
@@ -196,4 +198,42 @@ public machine classify_inductive_machine_lowering(
     input: |theorems|::InductiveLoweringInput
 ) -> u8 {
     |theorems|::classify_inductive_machine_lowering(input)
+}
+
+// quotient_relations.omg
+
+public machine admit_quotient_relation(
+    spec: |quotient_relations|::QuotientRelationSpec,
+    conformance: |quotient_relations|::QuotientConformanceSpec,
+    law_records: @[|quotient_relations|::LawStatementRecord]
+) -> |quotient_relations|::QuotientAdmissionOutcome {
+    |quotient_relations|::admit_quotient_relation(spec, conformance, law_records)
+}
+
+public machine admit_quotient_lift_correspondence(
+    op_spec: |quotient_relations|::LiftOperationSpec,
+    respects_spec: |quotient_relations|::LiftRespectsSpec,
+    bindings: @[|quotient_relations|::LiftArgBinding],
+    premises: @[|quotient_relations|::LiftPremiseRecord],
+    accepted_source_relations: @[u32],
+    accepted_result_relations: @[u32],
+    matched_slots: @mutable [bool8]
+) -> |quotient_relations|::LiftAdmissionOutcome
+    requires (op_spec.quotient_param_count as u64) <= matched_slots.length
+{
+    |quotient_relations|::admit_quotient_lift_correspondence(
+        op_spec,
+        respects_spec,
+        bindings,
+        premises,
+        accepted_source_relations,
+        accepted_result_relations,
+        matched_slots
+    )
+}
+
+public machine verify_quotient_point_equation(
+    input: |quotient_relations|::LiftPointEquationInput
+) -> u8 {
+    |quotient_relations|::verify_quotient_point_equation(input)
 }

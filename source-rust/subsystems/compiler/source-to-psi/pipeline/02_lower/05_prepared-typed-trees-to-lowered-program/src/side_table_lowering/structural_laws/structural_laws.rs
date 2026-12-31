@@ -20,6 +20,7 @@ enum Operand {
     ApplyVar(usize, Vec<Operand>),
     Record(u32, Vec<Operand>),
     Field(std::sync::Arc<Operand>, usize, usize),
+    QuotientProject(u32, std::sync::Arc<Operand>),
 }
 
 struct Inductive<'syntax> {
@@ -108,6 +109,13 @@ impl<'syntax> Inductive<'syntax> {
                 signature
                     .arena
                     .tuple_component(recv, *field_index, *field_count)
+            }
+            Operand::QuotientProject(quotient_decl, representative) => {
+                let rep = self.term_with_extra(signature, representative, count, extra_fields);
+                let family = signature
+                    .quotient_family_for(*quotient_decl)
+                    .expect("declared quotient entry for projection");
+                family.project(&mut signature.arena, rep)
             }
         }
     }
@@ -866,6 +874,7 @@ pub(super) fn law_carrier(context: &SideTableContext<'_>, machine: &Machine) -> 
                     Some(sym)
                 } else {
                     record_carrier(context, sym)
+                        .or_else(|| quotient_recursive_carrier_symbol(context, sym))
                 }
             })
         });
@@ -1027,10 +1036,16 @@ fn stored_quotient_equivalence_carrier(
     all_equivalence_clauses.then_some(first_carrier)
 }
 
+pub(super) struct QuotientLiftCall {
+    pub(super) operation: u32,
+    pub(super) respects: u32,
+    pub(super) arguments: Vec<ExpressionHandle>,
+}
+
 fn quotient_lift_call<'syntax>(
     context: &SideTableContext<'syntax>,
     machine: &Machine,
-) -> Option<(u32, u32)> {
+) -> Option<QuotientLiftCall> {
     let syntax = context.syntax;
     let state = entry(syntax, machine)?;
     let [stmt_h] = syntax.items.statements(state.statements) else {
@@ -1055,11 +1070,32 @@ fn quotient_lift_call<'syntax>(
         _ => return None,
     };
     let call = syntax.expressions.call_if_present(expr_h)?;
-    if context
-        .resolved
-        .intrinsic(call_target_machine_symbol(context, expr_h, call)?)
-        != Some(symbol_resolved_trees::side_table::IntrinsicDeclaration::QuotientLift)
-    {
+    let is_intrinsic_lift = call_target_machine_symbol(context, expr_h, call)
+        .and_then(|sym| context.resolved.intrinsic(sym))
+        == Some(symbol_resolved_trees::side_table::IntrinsicDeclaration::QuotientLift);
+    let target_spelling = call.target.as_str(syntax);
+    let is_named_lift_or_define = matches!(target_spelling, "Quotient::lift" | "Quotient::define")
+        || (call.callee.is_valid()
+            && matches!(
+                syntax.expressions.expression(call.callee),
+                ExpressionNode::Name { members, .. } if {
+                    let idents = syntax.expressions.identifier_path_members(*members);
+                    idents.len() >= 2
+                        && idents[idents.len() - 2].as_str(syntax) == "Quotient"
+                        && matches!(idents[idents.len() - 1].as_str(syntax), "lift" | "define")
+                }
+            ))
+        || (call.target_is_static
+            && call.receiver.is_valid()
+            && matches!(
+                syntax.expressions.expression(call.receiver),
+                ExpressionNode::Name { members, .. } if {
+                    let idents = syntax.expressions.identifier_path_members(*members);
+                    idents.len() == 1 && idents[0].as_str(syntax) == "Quotient"
+                }
+            )
+            && matches!(target_spelling, "lift" | "define"));
+    if !is_intrinsic_lift && !is_named_lift_or_define {
         return None;
     }
     let static_arguments = if !call.machine_arguments.is_empty() {
@@ -1080,7 +1116,25 @@ fn quotient_lift_call<'syntax>(
     let respects = context
         .resolved
         .static_argument_symbol(context.dense_index, static_arguments.get(1)?)?;
-    Some((operation.raw(), respects.raw()))
+    let arguments = syntax
+        .expressions
+        .expression_handles(call.arguments)
+        .to_vec();
+    Some(QuotientLiftCall {
+        operation: operation.raw(),
+        respects: respects.raw(),
+        arguments,
+    })
+}
+
+fn quotient_recursive_carrier_symbol(context: &SideTableContext<'_>, symbol: u32) -> Option<u32> {
+    let item_h = context.item_for_symbol(symbol)?;
+    let Item::Data(data) = context.syntax.items.item(item_h) else {
+        return None;
+    };
+    let quotient = data.quotient.as_ref()?;
+    let carrier_sym = data_symbol(context, quotient.carrier)?;
+    is_recursive(context, carrier_sym).then_some(carrier_sym)
 }
 
 fn quotient_recursive_carrier<'syntax>(
@@ -1088,13 +1142,28 @@ fn quotient_recursive_carrier<'syntax>(
     reference: TypeReferenceHandle,
 ) -> Option<(u32, u32)> {
     let symbol = data_symbol(context, reference)?;
-    let item_h = context.item_for_symbol(symbol)?;
-    let Item::Data(data) = context.syntax.items.item(item_h) else {
-        return None;
-    };
-    let quotient = data.quotient.as_ref()?;
-    let carrier_sym = data_symbol(context, quotient.carrier)?;
-    is_recursive(context, carrier_sym).then_some((symbol, carrier_sym))
+    let carrier_sym = quotient_recursive_carrier_symbol(context, symbol)?;
+    Some((symbol, carrier_sym))
+}
+
+fn quotient_lift_recursive_carrier(
+    context: &SideTableContext<'_>,
+    machine: &Machine,
+) -> Option<u32> {
+    let state = entry(context.syntax, machine)?;
+    if let Some((_, carrier_sym)) = quotient_recursive_carrier(context, state.return_type) {
+        return Some(carrier_sym);
+    }
+    context
+        .syntax
+        .items
+        .state_parameters(state.parameters)
+        .iter()
+        .find_map(|&param_h| {
+            let param = context.syntax.items.state_parameter(param_h);
+            quotient_recursive_carrier(context, param.type_reference)
+                .map(|(_, carrier_sym)| carrier_sym)
+        })
 }
 
 pub(super) fn lower<'syntax>(
@@ -1127,8 +1196,7 @@ pub(super) fn lower<'syntax>(
         && !machine.boundary
         && machine.nested_machines.is_empty()
         && quotient_lift_call(context, machine).is_some()
-        && let Some(state) = entry(context.syntax, machine)
-        && let Some((_, carrier_sym)) = quotient_recursive_carrier(context, state.return_type)
+        && let Some(carrier_sym) = quotient_lift_recursive_carrier(context, machine)
     {
         context
             .structural_laws
@@ -1279,8 +1347,7 @@ pub(super) fn has_mathematical_obligation(
         && !machine.boundary
         && machine.nested_machines.is_empty()
         && quotient_lift_call(context, machine).is_some()
-        && let Some(state) = entry(context.syntax, machine)
-        && quotient_recursive_carrier(context, state.return_type).is_some()
+        && quotient_lift_recursive_carrier(context, machine).is_some()
     {
         return true;
     }
@@ -1316,10 +1383,15 @@ pub(super) fn has_mathematical_obligation(
 enum LawClause {
     Equality(u32, Operand, Operand),
     IsMereEquality(Operand, Operand),
-    QuotientEquality {
-        quotient_symbol: u32,
-        left: Operand,
-        right: Operand,
+    /// Exact call to a declared mathematical relation `relation_term(args...)`.
+    RelationCall {
+        relation_term: TermHandle,
+        arguments: Vec<Operand>,
+    },
+    /// `|relation|::IsMere(relation_term(args...))` for an exact relation term.
+    IsMereRelationCall {
+        relation_term: TermHandle,
+        arguments: Vec<Operand>,
     },
 }
 

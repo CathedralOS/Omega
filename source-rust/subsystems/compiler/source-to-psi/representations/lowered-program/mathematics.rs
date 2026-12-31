@@ -1,6 +1,8 @@
 // Defines `MathematicalSignature`, operand law classification, and proof-script records for one compilation's kernel signature in the `lowered_program` crate.
 
-use mathematical_kernel::{Declaration, PlainData, Term, TermArena, TermHandle};
+use mathematical_kernel::{
+    Declaration, Level, PlainData, QuotientFamily, Term, TermArena, TermHandle,
+};
 use source_text::SourceSpan;
 use symbols::SymbolHandle;
 
@@ -49,6 +51,33 @@ impl MathematicalSignature {
         }
         self.quotients = Some(scheme);
         Some(scheme)
+    }
+
+    /// Reconstructs the exact `QuotientFamily` stored on a
+    /// `SignatureEntryKind::Quotient` entry without re-deriving levels or
+    /// relation terms.
+    pub fn quotient_family_for(&mut self, entry_index: u32) -> Option<QuotientFamily> {
+        let scheme = self.quotients?;
+        let SignatureEntryKind::Quotient {
+            carrier,
+            relation_term,
+            ref levels,
+            ..
+        } = self.entries.get(entry_index as usize)?.kind
+        else {
+            return None;
+        };
+        let levels = levels.clone();
+        let carrier_ty = self.arena.insert(Term::Constant {
+            declaration: carrier,
+            levels: Vec::new(),
+        });
+        Some(QuotientFamily {
+            scheme,
+            levels,
+            carrier: carrier_ty,
+            relation: relation_term,
+        })
     }
 }
 
@@ -389,6 +418,11 @@ pub enum SignatureEntryKind {
         declaration: SymbolHandle,
         carrier: u32,
         relation: u32,
+        /// Exact applied relation term (`R : carrier -> carrier -> Type<levels[1]>`),
+        /// preserving explicit level/type arguments and transparent aliases.
+        relation_term: TermHandle,
+        /// Checked universe levels `[carrier_level, relation_level]`.
+        levels: [Level; 2],
         /// Statement entries for the four selected `MereEquivalence` laws:
         /// `[propositional, reflexive, symmetric, transitive]`.
         laws: [u32; 4],

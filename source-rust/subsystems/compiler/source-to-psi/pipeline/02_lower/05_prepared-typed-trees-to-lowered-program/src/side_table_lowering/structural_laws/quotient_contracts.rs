@@ -242,16 +242,18 @@ pub(in crate::side_table_lowering) fn formation(
         error.source_span = Some(definition.name.source_span());
         error
     };
-    let Some(symbol) = data_symbol(context, quotient.carrier) else {
+    let Some(carrier_symbol) = data_symbol(context, quotient.carrier) else {
         return Err(invalid("unresolved quotient carrier"));
     };
     let Some(Item::Data(carrier)) = context
-        .item_for_symbol(symbol)
+        .item_for_symbol(carrier_symbol)
         .map(|handle| syntax.items.item(handle))
     else {
         return Err(invalid("unresolved quotient carrier"));
     };
-    if skipped_data_symbols.contains(&symbol) || super::is_recursive(context, symbol) {
+    if skipped_data_symbols.contains(&carrier_symbol)
+        || super::is_recursive(context, carrier_symbol)
+    {
         return Ok(());
     }
     if carrier.properties.multiplicity != language_core::Multiplicity::Unrestricted
@@ -282,6 +284,28 @@ pub(in crate::side_table_lowering) fn formation(
     let Item::Conformance(conformance) = syntax.items.item(handle) else {
         return Err(missing());
     };
+    let trait_args = syntax
+        .type_references
+        .type_reference_handles(conformance.trait_arguments);
+    if let [conf_carrier_ref, conf_rel_ref] = trait_args {
+        let conf_carrier = data_symbol(context, *conf_carrier_ref).or_else(|| {
+            context
+                .resolved
+                .type_symbol(context.dense_index, *conf_carrier_ref)
+                .map(|sym| sym.raw())
+        });
+        let conf_rel = context
+            .resolved
+            .type_symbol(context.dense_index, *conf_rel_ref)
+            .map(|sym| sym.raw());
+        if conf_carrier != Some(carrier_symbol) || conf_rel != Some(relation_symbol) {
+            return Err(invalid(
+                "quotient conformance selects a different carrier or relation",
+            ));
+        }
+    } else {
+        return Err(missing());
+    }
     let selected = conformance
         .alias
         .as_ref()
@@ -437,11 +461,57 @@ pub(in crate::side_table_lowering) fn formation(
     Ok(())
 }
 
+fn transparent_relation_symbols(context: &SideTableContext<'_>, root: u32) -> Vec<u32> {
+    let syntax = context.syntax;
+    let mut accepted = Vec::new();
+    let mut queue = vec![root];
+    while let Some(sym) = queue.pop() {
+        if accepted.contains(&sym) {
+            continue;
+        }
+        accepted.push(sym);
+        let Some((_, math_h)) = context
+            .resolved
+            .mathematical_definitions
+            .iter()
+            .find(|(s, _)| s.raw() == sym)
+        else {
+            continue;
+        };
+        let def = syntax.root_mathematical_definition(*math_h);
+        if let syntax_trees::item::MathematicalDefinitionBody::Definition(body_expr) = def.body
+            && let Some(call) = syntax.expressions.call_if_present(body_expr)
+            && !super::super::contracts::is_identity(context, body_expr, call)
+            && let Some(inner_sym) = call_target_machine_symbol(context, body_expr, call)
+        {
+            queue.push(inner_sym);
+        }
+    }
+    accepted
+}
+
+fn expression_quotient_symbol(
+    context: &SideTableContext<'_>,
+    expression: ExpressionHandle,
+) -> Option<u32> {
+    let ty = context.effective_expression_type(None, expression)?;
+    let row = context.typed.type_pool.row(ty)?;
+    if !matches!(row.kind, TypeKind::Data | TypeKind::GenericInstance) {
+        return None;
+    }
+    context
+        .resolved
+        .quotient_relation(row.data_first)
+        .map(|_| row.data_first)
+}
+
 pub(in crate::side_table_lowering) fn congruence(
     context: &SideTableContext<'_>,
     machine: MachineId,
     operation: u32,
     theorem_symbol: u32,
+    call_arguments: &[ExpressionHandle],
+    result_quotient: Option<u32>,
 ) -> Checked<()> {
     let syntax = context.syntax;
     let invalid = || {
@@ -459,17 +529,32 @@ pub(in crate::side_table_lowering) fn congruence(
     if body.boundary || body.bodyless {
         return Err(invalid());
     }
+    let op_has_requires = context
+        .item_for_symbol(operation)
+        .and_then(|handle| syntax.items.item(handle).as_machine())
+        .and_then(|op_machine| {
+            let op_state = entry(syntax, op_machine)?;
+            proof_facts(syntax, op_machine, op_state)
+        })
+        .is_some_and(|facts| {
+            facts
+                .iter()
+                .any(|(kind, _)| *kind == CapabilityContractKind::Requires)
+        });
     let state = entry(syntax, body).ok_or_else(invalid)?;
     let facts = proof_facts(syntax, body, state).ok_or_else(invalid)?;
     let Some(((CapabilityContractKind::Ensures, conclusion), premises)) = facts.split_last() else {
         return Err(invalid());
     };
-    let mut related = vec![None; syntax.items.state_parameters(state.parameters).len()];
+    let mut related: Vec<Option<(usize, u32)>> =
+        vec![None; syntax.items.state_parameters(state.parameters).len()];
     for (kind, expression) in premises {
         if *kind != CapabilityContractKind::Requires {
             return Err(invalid());
         }
         if let ExpressionNode::Call(call) = syntax.expressions.expression(*expression)
+            && !super::super::contracts::is_identity(context, *expression, call)
+            && let Some(rel_sym) = call_target_machine_symbol(context, *expression, call)
             && let [left, right] = syntax.expressions.expression_handles(call.arguments)
             && let (Some(left), Some(right)) = (
                 formal(context, state, *left),
@@ -477,7 +562,15 @@ pub(in crate::side_table_lowering) fn congruence(
             )
             && left != right
         {
-            related[left] = Some(right);
+            if related[left].is_some() {
+                return Err(invalid());
+            }
+            related[left] = Some((right, rel_sym));
+        } else if !op_has_requires {
+            return Err(Unserved::Call(
+                "quotient congruence theorem has an extra premise not required by the representative operation",
+            )
+            .at_machine(machine));
         }
     }
     if related.iter().all(Option::is_none) {
@@ -487,31 +580,97 @@ pub(in crate::side_table_lowering) fn congruence(
             format!("cannot prove ensures contract for exit from {theorem}"),
         ));
     }
-    let (left, right) = match syntax.expressions.expression(*conclusion) {
+    let (left, right, conclusion_rel) = match syntax.expressions.expression(*conclusion) {
         ExpressionNode::Binary(comparison) if comparison.operator == BinaryOperator::Equal => {
-            (comparison.left, comparison.right)
+            (comparison.left, comparison.right, None)
         }
         ExpressionNode::Call(call) => {
             let [left, right] = syntax.expressions.expression_handles(call.arguments) else {
                 return Err(invalid());
             };
-            (*left, *right)
+            let rel_sym = if super::super::contracts::is_identity(context, *conclusion, call) {
+                None
+            } else {
+                call_target_machine_symbol(context, *conclusion, call)
+            };
+            (*left, *right, rel_sym)
         }
         _ => return Err(invalid()),
     };
+    if let Some(ret_q_sym) = result_quotient {
+        let Some(expected_ret_rel) = context.resolved.quotient_relation(ret_q_sym) else {
+            return Err(invalid());
+        };
+        let accepted = transparent_relation_symbols(context, expected_ret_rel.raw());
+        if !conclusion_rel.is_some_and(|sym| accepted.contains(&sym)) {
+            return Err(Unserved::Call(
+                "quotient congruence conclusion does not use the return quotient's selected relation",
+            )
+            .at_machine(machine));
+        }
+    } else if conclusion_rel.is_some() {
+        return Err(invalid());
+    }
     let first = relation_arguments(context, left, operation).ok_or_else(invalid)?;
     let second = relation_arguments(context, right, operation).ok_or_else(invalid)?;
-    let mut position = 0;
-    for (&left, &right) in first.iter().zip(second) {
-        let partner = related.get(position).ok_or_else(invalid)?;
-        if formal(context, state, left) != Some(position)
-            || formal(context, state, right) != Some(partner.unwrap_or(position))
-        {
-            return Err(invalid());
-        }
-        position += 1 + usize::from(partner.is_some());
+    if first.len() != second.len()
+        || (!call_arguments.is_empty() && first.len() != call_arguments.len())
+    {
+        return Err(invalid());
     }
-    if first.len() != second.len() || position != related.len() {
+    let mut position = 0;
+    for (arg_index, (&left, &right)) in first.iter().zip(second).enumerate() {
+        let partner = related.get(position).ok_or_else(invalid)?;
+        let expected_q = call_arguments
+            .get(arg_index)
+            .and_then(|&arg_h| expression_quotient_symbol(context, arg_h));
+        match (expected_q, *partner) {
+            (Some(q_sym), Some((partner_slot, premise_rel))) => {
+                let Some(expected_rel) = context.resolved.quotient_relation(q_sym) else {
+                    return Err(invalid());
+                };
+                let accepted = transparent_relation_symbols(context, expected_rel.raw());
+                if !accepted.contains(&premise_rel) {
+                    return Err(Unserved::Call(
+                        "quotient congruence premise does not use the quotient's selected relation",
+                    )
+                    .at_machine(machine));
+                }
+                if formal(context, state, left) != Some(position)
+                    || formal(context, state, right) != Some(partner_slot)
+                {
+                    return Err(invalid());
+                }
+                position += 2;
+            }
+            (Some(_), None) => {
+                return Err(Unserved::Call(
+                    "quotient congruence is missing a relation premise for a quotient argument",
+                )
+                .at_machine(machine));
+            }
+            (None, Some((partner_slot, _))) => {
+                if !call_arguments.is_empty() {
+                    return Err(invalid());
+                }
+                if formal(context, state, left) != Some(position)
+                    || formal(context, state, right) != Some(partner_slot)
+                {
+                    return Err(invalid());
+                }
+                position += 2;
+            }
+            (None, None) => {
+                if formal(context, state, left) != Some(position)
+                    || formal(context, state, right) != Some(position)
+                {
+                    return Err(invalid());
+                }
+                position += 1;
+            }
+        }
+    }
+    if position != related.len() {
         return Err(invalid());
     }
     Ok(())

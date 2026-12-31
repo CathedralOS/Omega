@@ -355,10 +355,77 @@ fn lift_or_define_call(
 }
 
 #[derive(Clone)]
-struct QuotientInfo {
-    decl: u32,
-    reflexive_decl: u32,
-    family: QuotientFamily,
+pub(super) struct QuotientInfo {
+    pub(super) decl: u32,
+    pub(super) reflexive_decl: u32,
+    pub(super) family: QuotientFamily,
+}
+
+#[derive(Clone)]
+pub(super) enum LiftArgTemplate {
+    QuotientFormal(usize),
+    NonQuotientFormal(usize),
+    Apply {
+        decl: u32,
+        arguments: Vec<LiftArgTemplate>,
+    },
+}
+
+impl LiftArgTemplate {
+    pub(super) fn contains_quotient_formal(&self) -> bool {
+        match self {
+            Self::QuotientFormal(_) => true,
+            Self::NonQuotientFormal(_) => false,
+            Self::Apply { arguments, .. } => arguments.iter().any(Self::contains_quotient_formal),
+        }
+    }
+
+    pub(super) fn eval_term(
+        &self,
+        arena: &mut mathematical_kernel::TermArena,
+        depth: usize,
+        quotient_formals: &[usize],
+        non_quotient_formals: &[usize],
+        q_slots: &[usize],
+        non_q_slots: &[usize],
+    ) -> TermHandle {
+        match self {
+            Self::QuotientFormal(formal_idx) => {
+                let j = quotient_formals
+                    .iter()
+                    .position(|&qf| qf == *formal_idx)
+                    .expect("quotient formal");
+                arena.insert(Term::Variable((depth - 1 - q_slots[j]) as u32))
+            }
+            Self::NonQuotientFormal(formal_idx) => {
+                let nj = non_quotient_formals
+                    .iter()
+                    .position(|&nf| nf == *formal_idx)
+                    .expect("non-quotient formal");
+                arena.insert(Term::Variable((depth - 1 - non_q_slots[nj]) as u32))
+            }
+            Self::Apply { decl, arguments } => {
+                let head = arena.insert(Term::Constant {
+                    declaration: *decl,
+                    levels: Vec::new(),
+                });
+                let args: Vec<TermHandle> = arguments
+                    .iter()
+                    .map(|arg| {
+                        arg.eval_term(
+                            arena,
+                            depth,
+                            quotient_formals,
+                            non_quotient_formals,
+                            q_slots,
+                            non_q_slots,
+                        )
+                    })
+                    .collect();
+                arena.apply_arguments(head, &args)
+            }
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -415,10 +482,10 @@ impl TypeInfo {
     }
 }
 
-struct LiftParamSpec {
-    formal_index: usize,
-    quotient: Option<QuotientInfo>,
-    domain: TermHandle,
+pub(super) struct LiftParamSpec {
+    pub(super) formal_index: usize,
+    pub(super) quotient: Option<QuotientInfo>,
+    pub(super) domain: TermHandle,
 }
 
 struct Lowerer<'a, 'syntax> {
@@ -567,29 +634,18 @@ impl<'a, 'syntax> Lowerer<'a, 'syntax> {
                 }));
             }
             if let SignatureEntryKind::Quotient {
-                carrier,
-                relation,
                 laws: [_, reflexive_decl, _, _],
                 ..
             } = &self.signature.entries[pos].kind
             {
-                let carrier_decl = *carrier;
-                let relation_decl = *relation;
                 let reflexive_decl = *reflexive_decl;
-                let Some(scheme) = self.ensure_quotient_scheme() else {
+                let Some(family) = self.signature.quotient_family_for(decl) else {
                     return Ok(None);
                 };
-                let carrier_ty = self.const_term(carrier_decl);
-                let relation_ty = self.const_term(relation_decl);
                 let info = QuotientInfo {
                     decl,
                     reflexive_decl,
-                    family: QuotientFamily {
-                        scheme,
-                        levels: [Level::Constant(0), Level::Constant(0)],
-                        carrier: carrier_ty,
-                        relation: relation_ty,
-                    },
+                    family,
                 };
                 self.quotients.push((sym, info.clone()));
                 return Ok(Some(TypeInfo::Quotient(info)));
@@ -796,29 +852,18 @@ impl<'a, 'syntax> Lowerer<'a, 'syntax> {
         }
         if let Some(pos) = self.find_declared_entry(quotient_sym)
             && let SignatureEntryKind::Quotient {
-                carrier,
-                relation,
                 laws: [_, reflexive_decl, _, _],
                 ..
             } = &self.signature.entries[pos].kind
         {
-            let carrier_decl = *carrier;
-            let relation_decl = *relation;
             let reflexive_decl = *reflexive_decl;
-            let Some(scheme) = self.ensure_quotient_scheme() else {
+            let Some(family) = self.signature.quotient_family_for(pos as u32) else {
                 return Ok(None);
             };
-            let carrier_ty = self.const_term(carrier_decl);
-            let relation_ty = self.const_term(relation_decl);
             let info = QuotientInfo {
                 decl: pos as u32,
                 reflexive_decl,
-                family: QuotientFamily {
-                    scheme,
-                    levels: [Level::Constant(0), Level::Constant(0)],
-                    carrier: carrier_ty,
-                    relation: relation_ty,
-                },
+                family,
             };
             self.quotients.push((quotient_sym, info.clone()));
             return Ok(Some(info));
@@ -851,8 +896,30 @@ impl<'a, 'syntax> Lowerer<'a, 'syntax> {
             | TypeInfo::Opaque { decl } => *decl,
         };
         let carrier_ty = carrier_info.term(&mut self.signature.arena);
+        let carrier_level = match &carrier_info {
+            TypeInfo::Quotient(info) => {
+                if info.family.levels[0] == info.family.levels[1] {
+                    info.family.levels[0].clone()
+                } else {
+                    Level::Maximum(
+                        Box::new(info.family.levels[0].clone()),
+                        Box::new(info.family.levels[1].clone()),
+                    )
+                }
+            }
+            _ => Level::Constant(0),
+        };
 
-        // Verify the quotient selects a closed, bodyful `MereEquivalence` conformance.
+        // Lower the selected relation `R : carrier_ty -> carrier_ty -> Type<rel_level>`.
+        let Some(rel_sym) = self.context.resolved.quotient_relation(quotient_sym) else {
+            return Ok(None);
+        };
+
+        // Verify the quotient selects a closed, bodyful `MereEquivalence` conformance
+        // targeting THIS exact carrier and relation (rejecting crossed evidence).
+        let Some(selection) = quotient_def.equivalence.as_ref() else {
+            return Err(self.fail("quotient must select a closed MereEquivalence conformance"));
+        };
         let Some(conf_sym) = self.context.resolved.quotient_equivalence(quotient_sym) else {
             return Err(self.fail("quotient must select a closed MereEquivalence conformance"));
         };
@@ -862,6 +929,23 @@ impl<'a, 'syntax> Lowerer<'a, 'syntax> {
         let Item::Conformance(conformance) = syntax.items.item(conf_item) else {
             return Err(self.fail("quotient must select a closed MereEquivalence conformance"));
         };
+        let rel_arg_refs = syntax
+            .type_references
+            .type_reference_handles(quotient_def.relation_arguments);
+        let selection_conf_args = syntax
+            .type_references
+            .type_reference_handles(selection.conformance_arguments);
+        if !verify_quotient_conformance_target(
+            self.context,
+            conformance,
+            carrier_sym,
+            rel_sym.raw(),
+            rel_arg_refs,
+            selection_conf_args,
+        ) {
+            return Err(self
+                .fail("quotient equivalence conformance selects a different carrier or relation"));
+        }
         let conf_name = conformance
             .alias
             .as_ref()
@@ -892,124 +976,189 @@ impl<'a, 'syntax> Lowerer<'a, 'syntax> {
                 .is_some_and(|state| syntax.items.statements(state.statements).is_empty());
         }
 
-        // Lower the selected relation `R : carrier_ty -> carrier_ty -> Type<0>`.
-        let Some(rel_sym) = self.context.resolved.quotient_relation(quotient_sym) else {
-            return Ok(None);
-        };
         let rel_name = syntax
             .items
             .identifier_path_members(quotient_def.relation)
             .last()
             .map(|ident| ident.as_str(syntax))
             .unwrap_or("related");
-        let type0 = self.type0();
-        let rel_pi_inner = self.signature.arena.insert(Term::Pi {
-            domain: carrier_ty,
-            codomain: type0,
-        });
-        let rel_ty = self.signature.arena.insert(Term::Pi {
-            domain: carrier_ty,
-            codomain: rel_pi_inner,
-        });
+        let mut rel_level = Level::Constant(0);
         let mut rel_is_box_squash = false;
         let mut rel_is_transparent_id_on_set = false;
         let rel_handle = SymbolHandle::from_parts(rel_sym.raw(), 1);
-        let existing_rel =
-            self.predicates
-                .iter()
-                .find(|(s, _)| *s == rel_sym.raw())
-                .map(|&(_, decl)| decl)
-                .or_else(|| {
-                    self.signature.entries.iter().position(|entry| {
-                    matches!(
-                        &entry.kind,
-                        SignatureEntryKind::Function { machine, .. } if *machine == rel_handle
-                    )
-                })
-                .map(|pos| pos as u32)
-                });
-        let relation_decl = if let Some(existing) = existing_rel {
-            if let Some(decl) = self.signature.declarations.get(existing as usize)
-                && let Some(outer_body) = decl.body
-                && let Term::Lambda { body: inner, .. } = self.signature.arena.get(outer_body)
-                && let Term::Lambda { body, .. } = self.signature.arena.get(inner)
-            {
-                if matches!(self.signature.arena.get(body), Term::Box { .. }) {
-                    rel_is_box_squash = true;
-                } else if let Term::Id { ty: id_ty, .. } = self.signature.arena.get(body)
-                    && let Term::Constant { declaration, .. } = self.signature.arena.get(id_ty)
-                    && matches!(
-                        self.signature
-                            .entries
-                            .get(declaration as usize)
-                            .map(|e| &e.kind),
-                        Some(SignatureEntryKind::Data { .. } | SignatureEntryKind::Quotient { .. })
-                    )
+        let existing_rel = self
+            .predicates
+            .iter()
+            .find(|(s, _)| *s == rel_sym.raw())
+            .map(|&(_, decl)| decl)
+            .or_else(|| {
+                self.signature
+                    .entries
+                    .iter()
+                    .position(|entry| {
+                        matches!(
+                            &entry.kind,
+                            SignatureEntryKind::Function { machine, .. }
+                                | SignatureEntryKind::Assumption { declaration: machine }
+                                if *machine == rel_handle
+                        )
+                    })
+                    .map(|pos| pos as u32)
+            });
+        let (relation_decl, relation_term) = if let Some(existing) = existing_rel {
+            let mut inst_levels = Vec::new();
+            for &arg_ref in rel_arg_refs {
+                let Some(lvl) = parse_type_ref_level(self.context, arg_ref, &[]) else {
+                    return Err(self.fail("invalid level substitution on quotient relation"));
+                };
+                inst_levels.push(lvl);
+            }
+            let expected_arity =
+                self.signature.declarations[existing as usize].level_arity as usize;
+            if inst_levels.len() != expected_arity {
+                return Err(self.fail("invalid level substitution on quotient relation"));
+            }
+            let rel_term = self.signature.arena.insert(Term::Constant {
+                declaration: existing,
+                levels: inst_levels,
+            });
+            if let Some(decl) = self.signature.declarations.get(existing as usize) {
+                // Infer declared relation universe level from `decl.ty`.
+                if let Term::Pi { codomain: pi1, .. } = self.signature.arena.get(decl.ty)
+                    && let Term::Pi {
+                        codomain: sort_t, ..
+                    } = self.signature.arena.get(pi1)
+                    && let Term::Sort(Sort::Type(lvl)) = self.signature.arena.get(sort_t)
                 {
-                    rel_is_transparent_id_on_set = true;
+                    rel_level = lvl;
+                }
+                if let Some(outer_body) = decl.body
+                    && let Term::Lambda { body: inner, .. } = self.signature.arena.get(outer_body)
+                    && let Term::Lambda { body, .. } = self.signature.arena.get(inner)
+                {
+                    if matches!(self.signature.arena.get(body), Term::Box { .. }) {
+                        rel_is_box_squash = true;
+                    } else if let Term::Id { ty: id_ty, .. } = self.signature.arena.get(body)
+                        && let Term::Constant { declaration, .. } = self.signature.arena.get(id_ty)
+                        && matches!(
+                            self.signature
+                                .entries
+                                .get(declaration as usize)
+                                .map(|e| &e.kind),
+                            Some(
+                                SignatureEntryKind::Data { .. }
+                                    | SignatureEntryKind::Quotient { .. }
+                            )
+                        )
+                    {
+                        rel_is_transparent_id_on_set = true;
+                    }
                 }
             }
-            existing
+            (existing, rel_term)
         } else {
-            let mut body_opt = None;
-            if let Some((_, math_handle)) = self
+            let Some((_, math_handle)) = self
                 .context
                 .resolved
                 .mathematical_definitions
                 .iter()
                 .find(|(sym, _)| *sym == rel_sym)
-            {
-                let math_def = syntax.root_mathematical_definition(*math_handle);
-                if let MathematicalDefinitionBody::Definition(body_expr) = math_def.body {
-                    let param_handles = syntax.items.mathematical_parameters(math_def.parameters);
-                    if param_handles.len() == 2 {
-                        let p0 = syntax
-                            .items
-                            .mathematical_parameter(param_handles[0])
-                            .name
-                            .as_str(syntax);
-                        let p1 = syntax
-                            .items
-                            .mathematical_parameter(param_handles[1])
-                            .name
-                            .as_str(syntax);
-                        let env = [(p0, self.var_term(1)), (p1, self.var_term(0))];
-                        if let Some(lowered_body) = self.lower_proposition(body_expr, &env)? {
-                            if matches!(self.signature.arena.get(lowered_body), Term::Box { .. }) {
-                                rel_is_box_squash = true;
-                            } else if let Term::Id { ty: id_ty, .. } =
-                                self.signature.arena.get(lowered_body)
-                            {
-                                // Check whether the Id carrier is a set (plain data / integer / quotient).
-                                if let Term::Constant { declaration, .. } =
-                                    self.signature.arena.get(id_ty)
-                                    && matches!(
-                                        self.signature
-                                            .entries
-                                            .get(declaration as usize)
-                                            .map(|e| &e.kind),
-                                        Some(
-                                            SignatureEntryKind::Data { .. }
-                                                | SignatureEntryKind::Quotient { .. }
-                                        )
-                                    )
-                                {
-                                    rel_is_transparent_id_on_set = true;
-                                }
-                            }
-                            let inner_lam = self.signature.arena.insert(Term::Lambda {
-                                domain: carrier_ty,
-                                body: lowered_body,
-                            });
-                            let outer_lam = self.signature.arena.insert(Term::Lambda {
-                                domain: carrier_ty,
-                                body: inner_lam,
-                            });
-                            body_opt = Some(outer_lam);
-                        }
-                    }
-                }
+            else {
+                return Err(self.fail("unresolved quotient relation definition"));
+            };
+            let math_def = syntax.root_mathematical_definition(*math_handle);
+            let type_params = syntax.items.type_parameters(math_def.type_parameters);
+            if type_params.len() != rel_arg_refs.len() {
+                return Err(self.fail("invalid level substitution on quotient relation"));
             }
+            let mut def_level_env = Vec::with_capacity(type_params.len());
+            let mut inst_levels = Vec::with_capacity(type_params.len());
+            for (idx, (tp, &arg_ref)) in type_params.iter().zip(rel_arg_refs.iter()).enumerate() {
+                let Some(tp_sym) = self
+                    .context
+                    .resolved
+                    .parameter_symbol(tp.name.source_span())
+                else {
+                    return Err(self.fail("invalid level substitution on quotient relation"));
+                };
+                let Some(inst_lvl) = parse_type_ref_level(self.context, arg_ref, &[]) else {
+                    return Err(self.fail("invalid level substitution on quotient relation"));
+                };
+                def_level_env.push((tp_sym, Level::Parameter(idx as u32)));
+                inst_levels.push(inst_lvl);
+            }
+            if let MathematicalTypeNode::Ordinary(res_ref) =
+                syntax.items.mathematical_type(math_def.result)
+                && let Some(Sort::Type(parsed_lvl)) =
+                    parse_type_sort_level(self.context, *res_ref, &def_level_env)
+            {
+                rel_level = parsed_lvl;
+            }
+            let rel_sort = self
+                .signature
+                .arena
+                .insert(Term::Sort(Sort::Type(rel_level.clone())));
+            let rel_pi_inner = self.signature.arena.insert(Term::Pi {
+                domain: carrier_ty,
+                codomain: rel_sort,
+            });
+            let rel_ty = self.signature.arena.insert(Term::Pi {
+                domain: carrier_ty,
+                codomain: rel_pi_inner,
+            });
+            let body_opt = match math_def.body {
+                MathematicalDefinitionBody::Definition(body_expr) => {
+                    let param_handles = syntax.items.mathematical_parameters(math_def.parameters);
+                    if param_handles.len() != 2 {
+                        return Err(self.fail("quotient relation must take two carrier parameters"));
+                    }
+                    let p0 = syntax
+                        .items
+                        .mathematical_parameter(param_handles[0])
+                        .name
+                        .as_str(syntax);
+                    let p1 = syntax
+                        .items
+                        .mathematical_parameter(param_handles[1])
+                        .name
+                        .as_str(syntax);
+                    let env = [(p0, self.var_term(1)), (p1, self.var_term(0))];
+                    let Some(lowered_body) = self.lower_proposition(body_expr, &env)? else {
+                        return Err(self.fail("unsupported quotient relation body"));
+                    };
+                    if matches!(self.signature.arena.get(lowered_body), Term::Box { .. }) {
+                        rel_is_box_squash = true;
+                    } else if let Term::Id { ty: id_ty, .. } =
+                        self.signature.arena.get(lowered_body)
+                        && let Term::Constant { declaration, .. } = self.signature.arena.get(id_ty)
+                        && matches!(
+                            self.signature
+                                .entries
+                                .get(declaration as usize)
+                                .map(|e| &e.kind),
+                            Some(
+                                SignatureEntryKind::Data { .. }
+                                    | SignatureEntryKind::Quotient { .. }
+                            )
+                        )
+                    {
+                        rel_is_transparent_id_on_set = true;
+                    }
+                    let inner_lam = self.signature.arena.insert(Term::Lambda {
+                        domain: carrier_ty,
+                        body: lowered_body,
+                    });
+                    let outer_lam = self.signature.arena.insert(Term::Lambda {
+                        domain: carrier_ty,
+                        body: inner_lam,
+                    });
+                    Some(outer_lam)
+                }
+                MathematicalDefinitionBody::Assumption => None,
+                MathematicalDefinitionBody::DependentArrow { .. } => {
+                    return Err(self.fail("unsupported quotient relation body"));
+                }
+            };
             let decl = self.signature.declarations.len() as u32;
             self.signature.entries.push(SignatureEntry {
                 kind: SignatureEntryKind::Function {
@@ -1018,20 +1167,26 @@ impl<'a, 'syntax> Lowerer<'a, 'syntax> {
                 },
                 name: Box::from(rel_name),
             });
+            let level_arity = type_params.len() as u32;
             match body_opt {
-                Some(body) => self
-                    .signature
-                    .declarations
-                    .push(Declaration::definition(0, rel_ty, body)),
+                Some(body) => self.signature.declarations.push(Declaration::definition(
+                    level_arity,
+                    rel_ty,
+                    body,
+                )),
                 None => self
                     .signature
                     .declarations
-                    .push(Declaration::assumption(0, rel_ty)),
+                    .push(Declaration::assumption(level_arity, rel_ty)),
             }
             self.predicates.push((rel_sym.raw(), decl));
-            decl
+            let rel_term = self.signature.arena.insert(Term::Constant {
+                declaration: decl,
+                levels: inst_levels,
+            });
+            (decl, rel_term)
         };
-        let relation_ty = self.const_term(relation_decl);
+        let relation_ty = relation_term;
 
         // Emit the 4 selected `MereEquivalence` statements:
         // `[proofs_agree, reflexive, symmetric, transitive]`.
@@ -1092,19 +1247,31 @@ impl<'a, 'syntax> Lowerer<'a, 'syntax> {
             member_is_empty[3] && rel_is_transparent_id_on_set,
         );
 
+        let levels = [carrier_level.clone(), rel_level.clone()];
         let family = QuotientFamily {
             scheme,
-            levels: [Level::Constant(0), Level::Constant(0)],
+            levels: levels.clone(),
             carrier: carrier_ty,
             relation: relation_ty,
         };
         let quotient_body = family.quotient(&mut self.signature.arena);
+        let quotient_level = if carrier_level == rel_level {
+            carrier_level
+        } else {
+            Level::Maximum(Box::new(carrier_level), Box::new(rel_level))
+        };
+        let quotient_sort = self
+            .signature
+            .arena
+            .insert(Term::Sort(Sort::Type(quotient_level)));
         let quotient_decl = self.signature.declarations.len() as u32;
         self.signature.entries.push(SignatureEntry {
             kind: SignatureEntryKind::Quotient {
                 declaration: SymbolHandle::from_parts(quotient_sym, 1),
                 carrier: carrier_decl,
                 relation: relation_decl,
+                relation_term: relation_ty,
+                levels,
                 laws: [prop_stmt, refl_stmt, sym_stmt, trans_stmt],
                 type_identity: Box::from(quotient_name),
             },
@@ -1112,7 +1279,7 @@ impl<'a, 'syntax> Lowerer<'a, 'syntax> {
         });
         self.signature
             .declarations
-            .push(Declaration::definition(0, type0, quotient_body));
+            .push(Declaration::definition(0, quotient_sort, quotient_body));
         let info = QuotientInfo {
             decl: quotient_decl,
             reflexive_decl: refl_stmt,
@@ -1371,6 +1538,25 @@ impl<'a, 'syntax> Lowerer<'a, 'syntax> {
         if quotient_formals.is_empty() {
             return Ok(None);
         }
+        let non_quotient_formals: Vec<usize> = lift_params
+            .iter()
+            .filter(|spec| spec.quotient.is_none())
+            .map(|spec| spec.formal_index)
+            .collect();
+
+        // Validate `resp_machine`'s contract (`requires`/`ensures`, operation
+        // identity, selected quotient relation, no extra non-op/non-carrier
+        // premises, and exact argument mapping) BEFORE admitting `respects_decl`.
+        self.validate_respects_contract(
+            op_sym,
+            op_machine,
+            resp_machine,
+            &lift_params,
+            &quotient_formals,
+            &non_quotient_formals,
+            &arg_to_formal,
+            ret_quotient.as_ref(),
+        )?;
 
         // Lower representative operation `op_sym`.
         let Some(op_decl) = self.ensure_function(op_sym)? else {
@@ -1378,19 +1564,6 @@ impl<'a, 'syntax> Lowerer<'a, 'syntax> {
         };
         let op_const = self.const_term(op_decl);
 
-        // Emit congruence proof entry `respects_decl` (`SignatureEntryKind::Proof`):
-        // takes:
-        //   - for each quotient formal `q_j` (in order): `a_j : A_j`, `b_j : A_j`
-        //   - for each non-quotient formal `p` (in order): `v_p : T_p`
-        //   - for each quotient formal `q_j` (in order): `r_j : R_j a_j b_j`
-        // returns:
-        //   - `R_ret (op lefts) (op rights)` if `Ret` is a quotient
-        //   - `Id Ret (op lefts) (op rights)` otherwise.
-        let non_quotient_formals: Vec<usize> = lift_params
-            .iter()
-            .filter(|spec| spec.quotient.is_none())
-            .map(|spec| spec.formal_index)
-            .collect();
         let k = quotient_formals.len();
         let n_non_q = non_quotient_formals.len();
         let total_value_binders = 2 * k + n_non_q;
@@ -1420,7 +1593,11 @@ impl<'a, 'syntax> Lowerer<'a, 'syntax> {
             let depth_now = total_value_binders + j;
             let a_var = self.var_term(depth_now - 1 - (2 * j));
             let b_var = self.var_term(depth_now - 1 - (2 * j + 1));
-            let rel_ab = self.signature.arena.apply_arguments(rel, &[a_var, b_var]);
+            let shifted_rel = shift(&mut self.signature.arena, rel, 0, depth_now as u32);
+            let rel_ab = self
+                .signature
+                .arena
+                .apply_arguments(shifted_rel, &[a_var, b_var]);
             resp_binders.push(rel_ab);
         }
         let mut op_left_args = Vec::with_capacity(arg_to_formal.len());
@@ -1446,10 +1623,17 @@ impl<'a, 'syntax> Lowerer<'a, 'syntax> {
             .arena
             .apply_arguments(op_const, &op_right_args);
         let mut resp_ty = match &ret_quotient {
-            Some(ret_q) => self
-                .signature
-                .arena
-                .apply_arguments(ret_q.family.relation, &[op_left, op_right]),
+            Some(ret_q) => {
+                let shifted_ret_rel = shift(
+                    &mut self.signature.arena,
+                    ret_q.family.relation,
+                    0,
+                    total_binders as u32,
+                );
+                self.signature
+                    .arena
+                    .apply_arguments(shifted_ret_rel, &[op_left, op_right])
+            }
             None => self.signature.arena.insert(Term::Id {
                 ty: ret_ty,
                 left: op_left,
@@ -1473,720 +1657,1525 @@ impl<'a, 'syntax> Lowerer<'a, 'syntax> {
             .declarations
             .push(Declaration::assumption(0, resp_ty));
 
-        // Emit hoisted $O(k)$ level functions (`SignatureEntryKind::Function`,
-        // transparent to `lift_points`) and per-level respect proofs
-        // (`SignatureEntryKind::Proof`, kernel-checked and opaque to `normal`),
-        // avoiding exponential term duplication for $k \ge 3$ quotient inputs.
-        let level_0_decl = self.emit_hoisted_lift(
+        let ret_level = match &ret_quotient {
+            Some(ret_q) => {
+                if ret_q.family.levels[0] == ret_q.family.levels[1] {
+                    ret_q.family.levels[0].clone()
+                } else {
+                    Level::Maximum(
+                        Box::new(ret_q.family.levels[0].clone()),
+                        Box::new(ret_q.family.levels[1].clone()),
+                    )
+                }
+            }
+            None => Level::Constant(0),
+        };
+        let arg_templates: Vec<LiftArgTemplate> = arg_to_formal
+            .iter()
+            .map(|&formal_idx| {
+                if quotient_formals.contains(&formal_idx) {
+                    LiftArgTemplate::QuotientFormal(formal_idx)
+                } else {
+                    LiftArgTemplate::NonQuotientFormal(formal_idx)
+                }
+            })
+            .collect();
+
+        let decl = emit_hoisted_lift_into_signature(
+            self.signature,
+            sym,
+            machine.name.as_str(syntax),
             &lift_params,
             &quotient_formals,
             &non_quotient_formals,
-            &arg_to_formal,
+            &arg_templates,
             op_const,
             respects_decl,
             ret_ty,
+            &ret_level,
             ret_set_proof,
             ret_quotient.as_ref(),
-            machine.name.as_str(syntax),
         );
-        let m = lift_params.len();
-        let mut level_0_args = Vec::with_capacity(m);
-        for &nf in &non_quotient_formals {
-            level_0_args.push(self.var_term(m - 1 - nf));
-        }
-        for &qf in &quotient_formals {
-            level_0_args.push(self.var_term(m - 1 - qf));
-        }
-        let level_0_const = self.const_term(level_0_decl);
-        let mut full_body = self
-            .signature
-            .arena
-            .apply_arguments(level_0_const, &level_0_args);
-        let mut full_ty = ret_ty;
-        for spec in lift_params.iter().rev() {
-            full_body = self.signature.arena.insert(Term::Lambda {
-                domain: spec.domain,
-                body: full_body,
-            });
-            full_ty = self.signature.arena.insert(Term::Pi {
-                domain: spec.domain,
-                codomain: full_ty,
-            });
-        }
-
-        let decl = self.signature.declarations.len() as u32;
-        self.signature.entries.push(SignatureEntry {
-            kind: SignatureEntryKind::Function {
-                machine: SymbolHandle::from_parts(sym, 1),
-                cases: None,
-            },
-            name: Box::from(machine.name.as_str(syntax)),
-        });
-        self.signature
-            .declarations
-            .push(Declaration::definition(0, full_ty, full_body));
         self.functions.push((sym, decl));
         Ok(Some(decl))
     }
 
-    /// Emits hoisted per-level lift declarations `level_decls[k..=0]` and
-    /// opaque proof declarations `respect_decls[k-1..=0]` bottom-up, returning
-    /// `level_decls[0]`.
     #[allow(clippy::too_many_arguments)]
-    fn emit_hoisted_lift(
-        &mut self,
+    fn validate_respects_contract(
+        &self,
+        op_sym: u32,
+        op_machine: &Machine,
+        resp_machine: &Machine,
         lift_params: &[LiftParamSpec],
         quotient_formals: &[usize],
         non_quotient_formals: &[usize],
         arg_to_formal: &[usize],
-        op_const: TermHandle,
-        respects_decl: u32,
-        ret_ty: TermHandle,
-        ret_set_proof: TermHandle,
         ret_quotient: Option<&QuotientInfo>,
-        base_name: &str,
-    ) -> u32 {
+    ) -> Checked<()> {
+        let syntax = self.context.syntax;
+        let Some(resp_state) = entry(syntax, resp_machine) else {
+            return Err(self.fail("Quotient::lift congruence theorem has invalid state"));
+        };
+        let Some(resp_facts) = proof_facts(syntax, resp_machine, resp_state) else {
+            return Err(self.fail("Quotient::lift congruence theorem has invalid contract"));
+        };
         let k = quotient_formals.len();
         let u = non_quotient_formals.len();
-        let q_infos: Vec<QuotientInfo> = quotient_formals
-            .iter()
-            .map(|&qf| {
-                lift_params[qf]
-                    .quotient
-                    .as_ref()
-                    .expect("quotient formal")
-                    .clone()
-            })
-            .collect();
-        let non_q_domains: Vec<TermHandle> = non_quotient_formals
-            .iter()
-            .map(|&nf| lift_params[nf].domain)
-            .collect();
-        let mut level_decls = vec![0u32; k + 1];
-        let mut respect_decls = vec![0u32; k];
-
-        // 1. Base declaration `level_decls[k](a_0..a_{k-1}, w_0..w_{u-1}) : Ret`.
+        let resp_param_handles = syntax.items.state_parameters(resp_state.parameters);
+        let base_param_count = 2 * k + u;
+        let ret_is_boxed = ret_quotient.is_some_and(|ret_q| {
+            let rel_decl = match self
+                .signature
+                .entries
+                .get(ret_q.decl as usize)
+                .map(|e| &e.kind)
+            {
+                Some(SignatureEntryKind::Quotient { relation, .. }) => Some(*relation),
+                _ => None,
+            };
+            rel_decl
+                .and_then(|d| self.signature.declarations.get(d as usize))
+                .and_then(|d| d.body)
+                .is_some_and(|outer| {
+                    matches!(
+                        self.signature.arena.get(outer),
+                        Term::Lambda { body: inner, .. }
+                            if matches!(
+                                self.signature.arena.get(inner),
+                                Term::Lambda { body, .. }
+                                    if matches!(self.signature.arena.get(body), Term::Box { .. })
+                            )
+                    )
+                })
+        });
+        if resp_param_handles.len() < base_param_count
+            || (resp_param_handles.len() > base_param_count && !ret_is_boxed)
         {
-            let total = k + u;
-            let mut op_args = Vec::with_capacity(arg_to_formal.len());
-            for &formal_idx in arg_to_formal {
+            return Err(self.fail(
+                "Quotient::lift congruence theorem formal count does not match the lifted operation",
+            ));
+        }
+        let resp_param_names: Vec<&str> = resp_param_handles
+            .iter()
+            .map(|&h| syntax.items.state_parameter(h).name.as_str(syntax))
+            .collect();
+
+        let unwrap_box_squash_expr = |mut expr: ExpressionHandle| -> ExpressionHandle {
+            fn unwrap_type_ref(
+                context: &SideTableContext<'_>,
+                type_ref: TypeReferenceHandle,
+            ) -> Option<ExpressionHandle> {
+                let syntax = context.syntax;
+                match syntax.type_references.type_reference(type_ref) {
+                    TypeReferenceNode::ConstExpression(inner) => Some(*inner),
+                    TypeReferenceNode::StaticSelection(sel) => {
+                        let is_wrap = super::super::access::library_member(
+                            context,
+                            &sel.path,
+                            &["language", "core", "proof", "foundation"],
+                            "Box",
+                        ) || super::super::access::library_member(
+                            context,
+                            &sel.path,
+                            &["language", "core", "proof", "foundation"],
+                            "Squash",
+                        );
+                        if !is_wrap {
+                            return None;
+                        }
+                        let [arg] = sel.application.as_ref()?.arguments.as_ref() else {
+                            return None;
+                        };
+                        unwrap_static_arg(context, arg)
+                    }
+                    TypeReferenceNode::Generic {
+                        base_name,
+                        arguments,
+                        lifetime_arguments,
+                    } if lifetime_arguments.is_empty() => {
+                        let is_wrap = super::super::access::library_member(
+                            context,
+                            std::slice::from_ref(base_name),
+                            &["language", "core", "proof", "foundation"],
+                            "Box",
+                        ) || super::super::access::library_member(
+                            context,
+                            std::slice::from_ref(base_name),
+                            &["language", "core", "proof", "foundation"],
+                            "Squash",
+                        );
+                        if !is_wrap {
+                            return None;
+                        }
+                        let [arg_ref] = syntax.type_references.type_reference_handles(*arguments)
+                        else {
+                            return None;
+                        };
+                        unwrap_type_ref(context, *arg_ref)
+                    }
+                    _ => None,
+                }
+            }
+            fn unwrap_static_arg(
+                context: &SideTableContext<'_>,
+                arg: &syntax_trees::expression::StaticMachineArgument,
+            ) -> Option<ExpressionHandle> {
+                if arg.type_reference.is_valid() {
+                    return unwrap_type_ref(context, arg.type_reference);
+                }
+                let app = arg.application.as_ref()?;
+                let is_wrap = super::super::access::library_member(
+                    context,
+                    &arg.path,
+                    &["language", "core", "proof", "foundation"],
+                    "Box",
+                ) || super::super::access::library_member(
+                    context,
+                    &arg.path,
+                    &["language", "core", "proof", "foundation"],
+                    "Squash",
+                );
+                if !is_wrap {
+                    return None;
+                }
+                let [inner_arg] = app.arguments.as_ref() else {
+                    return None;
+                };
+                unwrap_static_arg(context, inner_arg)
+            }
+            for _ in 0..4 {
+                if let ExpressionNode::Name {
+                    members,
+                    application: Some(app),
+                } = syntax.expressions.expression(expr)
+                {
+                    let path = syntax.expressions.identifier_path_members(*members);
+                    let is_wrap = super::super::access::library_member(
+                        self.context,
+                        path,
+                        &["language", "core", "proof", "foundation"],
+                        "Box",
+                    ) || super::super::access::library_member(
+                        self.context,
+                        path,
+                        &["language", "core", "proof", "foundation"],
+                        "Squash",
+                    );
+                    if is_wrap
+                        && let [arg] = app.arguments.as_ref()
+                        && let Some(inner) = unwrap_static_arg(self.context, arg)
+                    {
+                        expr = inner;
+                        continue;
+                    }
+                }
+                break;
+            }
+            expr
+        };
+
+        // Collect declared carrier invariants (`data Carrier requires ...`) so
+        // standing carrier predicates like `Positive` / `Regularity` on `Regular`
+        // are recognized while arbitrary extra premises are rejected.
+        let mut carrier_invariant_syms: Vec<u32> = Vec::new();
+        for &qf in quotient_formals {
+            let q_decl = lift_params[qf]
+                .quotient
+                .as_ref()
+                .expect("quotient formal")
+                .decl;
+            let Some(SignatureEntryKind::Quotient { declaration, .. }) =
+                self.signature.entries.get(q_decl as usize).map(|e| &e.kind)
+            else {
+                continue;
+            };
+            if let Some(carrier_sym) =
+                quotient_carrier_symbol(self.context, declaration.arena_index())
+                && let Some(item_h) = self.context.item_for_symbol(carrier_sym)
+                && let Item::Data(data_def) = syntax.items.item(item_h)
+            {
+                for fact in syntax.items.proof_facts(data_def.requires_facts) {
+                    let ProofFact::Expression(fact_expr) = *fact else {
+                        continue;
+                    };
+                    let fact_expr = unwrap_box_squash_expr(fact_expr);
+                    if let Some(call) = syntax.expressions.call_if_present(fact_expr)
+                        && let Some(sym) = call_target_machine_symbol(self.context, fact_expr, call)
+                        && !carrier_invariant_syms.contains(&sym)
+                    {
+                        carrier_invariant_syms.push(sym);
+                    }
+                }
+            }
+        }
+
+        // Split `resp_facts` into `requires` and exact `ensures`.
+        let mut requires_exprs = Vec::new();
+        let mut ensures_exprs = Vec::new();
+        for (kind, expr) in resp_facts {
+            match kind {
+                CapabilityContractKind::Requires => requires_exprs.push(expr),
+                CapabilityContractKind::Ensures => ensures_exprs.push(expr),
+                _ => {
+                    return Err(self.fail(
+                        "Quotient::lift congruence theorem has unsupported contract clause",
+                    ));
+                }
+            }
+        }
+        let [ensures_expr] = ensures_exprs.as_slice() else {
+            return Err(self.fail(
+                "Quotient::lift congruence theorem must declare exactly one ensures clause",
+            ));
+        };
+
+        // Helper: find all mathematical definition symbols equivalent to a quotient's
+        // selected relation (including transparent aliases and unwrapped Box<Squash<P>>),
+        // plus any unfolded `Identity(lhs, rhs)` body `(p0, p1, lhs, rhs)`.
+        let accepted_relation_forms = |q_info: &QuotientInfo| -> (
+            Vec<u32>,
+            Option<(String, String, ExpressionHandle, ExpressionHandle)>,
+        ) {
+            let mut rel_syms = Vec::new();
+            let mut unwrapped_id_body: Option<(
+                String,
+                String,
+                ExpressionHandle,
+                ExpressionHandle,
+            )> = None;
+            let Some(SignatureEntryKind::Quotient {
+                declaration,
+                relation,
+                ..
+            }) = self
+                .signature
+                .entries
+                .get(q_info.decl as usize)
+                .map(|e| &e.kind)
+            else {
+                return (rel_syms, unwrapped_id_body);
+            };
+            let _ = relation;
+            let mut queue = Vec::new();
+            if let Some(rel_sym) = self
+                .context
+                .resolved
+                .quotient_relation(declaration.arena_index())
+            {
+                queue.push(rel_sym.raw());
+            }
+            while let Some(sym) = queue.pop() {
+                if rel_syms.contains(&sym) {
+                    continue;
+                }
+                rel_syms.push(sym);
+                let Some((_, math_h)) = self
+                    .context
+                    .resolved
+                    .mathematical_definitions
+                    .iter()
+                    .find(|(s, _)| s.raw() == sym)
+                else {
+                    continue;
+                };
+                let def = syntax.root_mathematical_definition(*math_h);
+                if let MathematicalDefinitionBody::Definition(expr) = def.body {
+                    let expr = unwrap_box_squash_expr(expr);
+                    if let Some(call) = syntax.expressions.call_if_present(expr) {
+                        if super::super::contracts::is_identity(self.context, expr, call) {
+                            let params = syntax.items.mathematical_parameters(def.parameters);
+                            if params.len() == 2
+                                && let [l_arg, r_arg] =
+                                    syntax.expressions.expression_handles(call.arguments)
+                            {
+                                let p0 = syntax
+                                    .items
+                                    .mathematical_parameter(params[0])
+                                    .name
+                                    .as_str(syntax)
+                                    .to_owned();
+                                let p1 = syntax
+                                    .items
+                                    .mathematical_parameter(params[1])
+                                    .name
+                                    .as_str(syntax)
+                                    .to_owned();
+                                unwrapped_id_body = Some((p0, p1, *l_arg, *r_arg));
+                            }
+                        } else if let Some(inner_sym) =
+                            call_target_machine_symbol(self.context, expr, call)
+                        {
+                            queue.push(inner_sym);
+                        }
+                    }
+                }
+            }
+            (rel_syms, unwrapped_id_body)
+        };
+
+        fn expr_matches_substituted<F0, F1>(
+            context: &SideTableContext<'_>,
+            template: ExpressionHandle,
+            actual: ExpressionHandle,
+            p0: &str,
+            match_p0: &F0,
+            p1: &str,
+            match_p1: &F1,
+        ) -> bool
+        where
+            F0: Fn(ExpressionHandle) -> bool,
+            F1: Fn(ExpressionHandle) -> bool,
+        {
+            let syntax = context.syntax;
+            if simple_ident(syntax, template) == Some(p0) {
+                return match_p0(actual);
+            }
+            if simple_ident(syntax, template) == Some(p1) {
+                return match_p1(actual);
+            }
+            match (
+                syntax.expressions.expression(template),
+                syntax.expressions.expression(actual),
+            ) {
+                (ExpressionNode::Member(tm), ExpressionNode::Member(am)) => {
+                    let tm = syntax.expressions.member(*tm);
+                    let am = syntax.expressions.member(*am);
+                    tm.member.as_str(syntax) == am.member.as_str(syntax)
+                        && expr_matches_substituted(
+                            context,
+                            tm.receiver,
+                            am.receiver,
+                            p0,
+                            match_p0,
+                            p1,
+                            match_p1,
+                        )
+                }
+                (ExpressionNode::Call(tc), ExpressionNode::Call(ac)) => {
+                    let t_sym = call_target_machine_symbol(context, template, tc);
+                    let a_sym = call_target_machine_symbol(context, actual, ac);
+                    if t_sym.is_none() || t_sym != a_sym {
+                        return false;
+                    }
+                    let t_args = syntax.expressions.expression_handles(tc.arguments);
+                    let a_args = syntax.expressions.expression_handles(ac.arguments);
+                    t_args.len() == a_args.len()
+                        && t_args.iter().zip(a_args.iter()).all(|(&ta, &aa)| {
+                            expr_matches_substituted(context, ta, aa, p0, match_p0, p1, match_p1)
+                        })
+                }
+                (ExpressionNode::Name { .. }, ExpressionNode::Name { .. }) => {
+                    let t_sym = context
+                        .resolved
+                        .expression_symbol(context.dense_index, template);
+                    let a_sym = context
+                        .resolved
+                        .expression_symbol(context.dense_index, actual);
+                    t_sym.is_some() && t_sym == a_sym
+                }
+                (ExpressionNode::Integer(tl), ExpressionNode::Integer(al)) => {
+                    tl.value_u64().is_some() && tl.value_u64() == al.value_u64()
+                }
+                _ => false,
+            }
+        }
+
+        // Check each quotient formal `j` has its required relation premise and
+        // reject any finer relation or unrecognized extra premise.
+        let mut matched_quotient_premises = vec![false; k];
+        let op_has_requires = entry(syntax, op_machine)
+            .and_then(|st| proof_facts(syntax, op_machine, st))
+            .is_some_and(|facts| {
+                facts
+                    .iter()
+                    .any(|(kind, _)| *kind == CapabilityContractKind::Requires)
+            });
+
+        for &req_expr in &requires_exprs {
+            let mut matched = false;
+            for (j, &qf) in quotient_formals.iter().enumerate() {
+                if matched_quotient_premises[j] {
+                    continue;
+                }
+                let q_info = lift_params[qf].quotient.as_ref().expect("quotient formal");
+                let (accepted_rels, id_body) = accepted_relation_forms(q_info);
+                let left_name = resp_param_names[2 * j];
+                let right_name = resp_param_names[2 * j + 1];
+                if let Some(call) = syntax.expressions.call_if_present(req_expr) {
+                    if super::super::contracts::is_identity(self.context, req_expr, call) {
+                        // Only accept Identity if it literally matches the unfolded Identity body
+                        // of the quotient's selected relation with `(p0 -> left_name, p1 -> right_name)`,
+                        // NEVER bare `Identity::<Carrier>(a1, a2)` for a coarser relation.
+                        if let Some((ref p0, ref p1, body_l, body_r)) = id_body
+                            && let [l_arg, r_arg] =
+                                syntax.expressions.expression_handles(call.arguments)
+                            && expr_matches_substituted(
+                                self.context,
+                                body_l,
+                                *l_arg,
+                                p0,
+                                &|e| simple_ident(syntax, e) == Some(left_name),
+                                p1,
+                                &|e| simple_ident(syntax, e) == Some(right_name),
+                            )
+                            && expr_matches_substituted(
+                                self.context,
+                                body_r,
+                                *r_arg,
+                                p0,
+                                &|e| simple_ident(syntax, e) == Some(left_name),
+                                p1,
+                                &|e| simple_ident(syntax, e) == Some(right_name),
+                            )
+                        {
+                            matched_quotient_premises[j] = true;
+                            matched = true;
+                            break;
+                        }
+                    } else if let Some(callee_sym) =
+                        call_target_machine_symbol(self.context, req_expr, call)
+                        && accepted_rels.contains(&callee_sym)
+                        && let [l_arg, r_arg] =
+                            syntax.expressions.expression_handles(call.arguments)
+                        && simple_ident(syntax, *l_arg) == Some(left_name)
+                        && simple_ident(syntax, *r_arg) == Some(right_name)
+                    {
+                        matched_quotient_premises[j] = true;
+                        matched = true;
+                        break;
+                    }
+                }
+            }
+            if matched {
+                continue;
+            }
+            // Allow declared carrier standing invariants (e.g. `Positive`/`Regularity` on `Regular`).
+            if let Some(call) = syntax.expressions.call_if_present(req_expr)
+                && let Some(callee_sym) = call_target_machine_symbol(self.context, req_expr, call)
+                && carrier_invariant_syms.contains(&callee_sym)
+            {
+                continue;
+            }
+            if op_has_requires {
+                continue;
+            }
+            return Err(self.fail(
+                "Quotient::lift congruence theorem has an extra or mismatched relation premise",
+            ));
+        }
+        if matched_quotient_premises.iter().any(|&ok| !ok) {
+            return Err(self.fail(
+                "Quotient::lift congruence theorem does not match the quotient's selected relation",
+            ));
+        }
+
+        // Verify `ensures_expr` calls `op_sym` on both sides with the EXACT mapped
+        // `(left_names, right_names)` from `arg_to_formal` (rejecting wrong operation
+        // or wrong argument mapping).
+        let expected_left_names: Vec<&str> = arg_to_formal
+            .iter()
+            .map(|&formal_idx| {
                 if let Some(j) = quotient_formals.iter().position(|&qf| qf == formal_idx) {
-                    op_args.push(self.var_term(total - 1 - j));
+                    resp_param_names[2 * j]
                 } else {
                     let nj = non_quotient_formals
                         .iter()
                         .position(|&nf| nf == formal_idx)
                         .expect("non-quotient formal");
-                    op_args.push(self.var_term(total - 1 - (k + nj)));
+                    resp_param_names[2 * k + nj]
+                }
+            })
+            .collect();
+        let expected_right_names: Vec<&str> = arg_to_formal
+            .iter()
+            .map(|&formal_idx| {
+                if let Some(j) = quotient_formals.iter().position(|&qf| qf == formal_idx) {
+                    resp_param_names[2 * j + 1]
+                } else {
+                    let nj = non_quotient_formals
+                        .iter()
+                        .position(|&nf| nf == formal_idx)
+                        .expect("non-quotient formal");
+                    resp_param_names[2 * k + nj]
+                }
+            })
+            .collect();
+
+        let matches_op_call = |expr: ExpressionHandle, expected_args: &[&str]| -> bool {
+            let Some(call) = syntax.expressions.call_if_present(expr) else {
+                return false;
+            };
+            if call_target_machine_symbol(self.context, expr, call) != Some(op_sym) {
+                return false;
+            }
+            let args = syntax.expressions.expression_handles(call.arguments);
+            args.len() == expected_args.len()
+                && args
+                    .iter()
+                    .zip(expected_args.iter())
+                    .all(|(&arg_h, &exp)| simple_ident(syntax, arg_h) == Some(exp))
+        };
+
+        let contains_op_calls = |expr: ExpressionHandle| -> bool {
+            // Direct `rel(op(lefts), op(rights))` or `Identity(op(lefts), op(rights))`
+            // or `op(lefts) == op(rights)`.
+            if let ExpressionNode::Binary(bin) = syntax.expressions.expression(expr)
+                && bin.operator == BinaryOperator::Equal
+            {
+                return ret_quotient.is_none()
+                    && matches_op_call(bin.left, &expected_left_names)
+                    && matches_op_call(bin.right, &expected_right_names);
+            }
+            let Some(call) = syntax.expressions.call_if_present(expr) else {
+                return false;
+            };
+            if super::super::contracts::is_identity(self.context, expr, call) {
+                let [l_arg, r_arg] = syntax.expressions.expression_handles(call.arguments) else {
+                    return false;
+                };
+                if ret_quotient.is_none() {
+                    return matches_op_call(*l_arg, &expected_left_names)
+                        && matches_op_call(*r_arg, &expected_right_names);
+                }
+                // For boxed/unwrapped relations:
+                // (a) exact unfolded Identity body of `ret_q`'s selected relation
+                if let Some(ret_q) = ret_quotient {
+                    let (_, id_body) = accepted_relation_forms(ret_q);
+                    if let Some((ref p0, ref p1, body_l, body_r)) = id_body
+                        && expr_matches_substituted(
+                            self.context,
+                            body_l,
+                            *l_arg,
+                            p0,
+                            &|e| matches_op_call(e, &expected_left_names),
+                            p1,
+                            &|e| matches_op_call(e, &expected_right_names),
+                        )
+                        && expr_matches_substituted(
+                            self.context,
+                            body_r,
+                            *r_arg,
+                            p0,
+                            &|e| matches_op_call(e, &expected_left_names),
+                            p1,
+                            &|e| matches_op_call(e, &expected_right_names),
+                        )
+                    {
+                        return true;
+                    }
+                }
+                // (b) pointwise distance `Identity(distance(op(lefts), op(rights), ...), Zero)`
+                if ret_is_boxed && let Some(inner_call) = syntax.expressions.call_if_present(*l_arg)
+                {
+                    let inner_args = syntax.expressions.expression_handles(inner_call.arguments);
+                    if inner_args.len() >= 2
+                        && matches_op_call(inner_args[0], &expected_left_names)
+                        && matches_op_call(inner_args[1], &expected_right_names)
+                    {
+                        return true;
+                    }
+                }
+                return false;
+            }
+            if let Some(ret_q) = ret_quotient {
+                let (accepted_rels, _) = accepted_relation_forms(ret_q);
+                if let Some(callee_sym) = call_target_machine_symbol(self.context, expr, call)
+                    && accepted_rels.contains(&callee_sym)
+                    && let [l_arg, r_arg] = syntax.expressions.expression_handles(call.arguments)
+                {
+                    return matches_op_call(*l_arg, &expected_left_names)
+                        && matches_op_call(*r_arg, &expected_right_names);
                 }
             }
-            let applied = self.signature.arena.apply_arguments(op_const, &op_args);
-            let mut body = match ret_quotient {
-                Some(ret_q) => ret_q.family.project(&mut self.signature.arena, applied),
-                None => applied,
-            };
-            let mut ty = ret_ty;
-            let mut domains = Vec::with_capacity(total);
-            for qi in &q_infos {
-                domains.push(qi.family.carrier);
-            }
-            domains.extend_from_slice(&non_q_domains);
-            for &domain in domains.iter().rev() {
-                body = self.signature.arena.insert(Term::Lambda { domain, body });
-                ty = self.signature.arena.insert(Term::Pi {
-                    domain,
-                    codomain: ty,
-                });
-            }
-            let decl = self.signature.declarations.len() as u32;
-            self.signature.entries.push(SignatureEntry {
-                kind: SignatureEntryKind::Function {
-                    machine: SymbolHandle::from_parts(0, 1),
-                    cases: None,
-                },
-                name: format!("{base_name}::lift_base").into_boxed_str(),
-            });
-            self.signature
-                .declarations
-                .push(Declaration::definition(0, ty, body));
-            level_decls[k] = decl;
+            false
+        };
+
+        if !contains_op_calls(*ensures_expr) {
+            return Err(self.fail(
+                "Quotient::lift congruence theorem conclusion does not match the lifted operation and argument mapping",
+            ));
         }
+        Ok(())
+    }
+}
 
-        // 2. Step `d` from `k - 1` down to `0`: emit opaque `respect_decls[d]`
-        //    and transparent `level_decls[d]`.
-        for d in (0..k).rev() {
-            // (A) `respect_decls[d]`:
-            //     binders: `a_0..a_{d-1}`, `w_0..w_{u-1}`, `x: A_d`, `y: A_d`,
-            //     `r: R_d x y`, `z_{d+1}..z_{k-1}` (total `k + u + 2`).
-            let p_total = k + u + 2;
-            let mut left_rep_slots: Vec<usize> = (0..d).collect();
-            left_rep_slots.push(d + u);
-            let mut right_rep_slots: Vec<usize> = (0..d).collect();
-            right_rep_slots.push(d + u + 1);
-            let non_q_slots: Vec<usize> = (d..d + u).collect();
-            let rel_slot = d + u + 2;
-            let rem_q_slots: Vec<usize> = (d + u + 3..p_total).collect();
+/// Emits hoisted per-level lift declarations `level_decls[k..=0]`, opaque
+/// respect proofs `respect_decls[k-1..=0]`, and the final transparent lifted
+/// function declaration for `owner_sym` in `signature`, returning its entry index.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn emit_hoisted_lift_into_signature(
+    signature: &mut MathematicalSignature,
+    owner_sym: u32,
+    base_name: &str,
+    lift_params: &[LiftParamSpec],
+    quotient_formals: &[usize],
+    non_quotient_formals: &[usize],
+    arg_templates: &[LiftArgTemplate],
+    op_const: TermHandle,
+    respects_decl: u32,
+    ret_ty: TermHandle,
+    ret_level: &Level,
+    ret_set_proof: TermHandle,
+    ret_quotient: Option<&QuotientInfo>,
+) -> u32 {
+    let level_0_decl = emit_hoisted_lift_levels(
+        signature,
+        lift_params,
+        quotient_formals,
+        non_quotient_formals,
+        arg_templates,
+        op_const,
+        respects_decl,
+        ret_ty,
+        ret_level,
+        ret_set_proof,
+        ret_quotient,
+        base_name,
+    );
+    let m = lift_params.len();
+    let mut level_0_args = Vec::with_capacity(m);
+    for &nf in non_quotient_formals {
+        level_0_args.push(signature.arena.insert(Term::Variable((m - 1 - nf) as u32)));
+    }
+    for &qf in quotient_formals {
+        level_0_args.push(signature.arena.insert(Term::Variable((m - 1 - qf) as u32)));
+    }
+    let level_0_const = signature.arena.insert(Term::Constant {
+        declaration: level_0_decl,
+        levels: Vec::new(),
+    });
+    let mut full_body = signature
+        .arena
+        .apply_arguments(level_0_const, &level_0_args);
+    let mut full_ty = ret_ty;
+    for spec in lift_params.iter().rev() {
+        full_body = signature.arena.insert(Term::Lambda {
+            domain: spec.domain,
+            body: full_body,
+        });
+        full_ty = signature.arena.insert(Term::Pi {
+            domain: spec.domain,
+            codomain: full_ty,
+        });
+    }
 
-            let mut resp_body = self.prove_hoisted_respect(
-                &q_infos,
-                &level_decls,
-                &respect_decls,
+    let decl = signature.declarations.len() as u32;
+    signature.entries.push(SignatureEntry {
+        kind: SignatureEntryKind::Function {
+            machine: SymbolHandle::from_parts(owner_sym, 1),
+            cases: None,
+        },
+        name: Box::from(base_name),
+    });
+    signature
+        .declarations
+        .push(Declaration::definition(0, full_ty, full_body));
+    decl
+}
+
+#[allow(clippy::too_many_arguments)]
+fn emit_hoisted_lift_levels(
+    signature: &mut MathematicalSignature,
+    lift_params: &[LiftParamSpec],
+    quotient_formals: &[usize],
+    non_quotient_formals: &[usize],
+    arg_templates: &[LiftArgTemplate],
+    op_const: TermHandle,
+    respects_decl: u32,
+    ret_ty: TermHandle,
+    ret_level: &Level,
+    ret_set_proof: TermHandle,
+    ret_quotient: Option<&QuotientInfo>,
+    base_name: &str,
+) -> u32 {
+    let k = quotient_formals.len();
+    let u = non_quotient_formals.len();
+    let q_infos: Vec<QuotientInfo> = quotient_formals
+        .iter()
+        .map(|&qf| {
+            lift_params[qf]
+                .quotient
+                .as_ref()
+                .expect("quotient formal")
+                .clone()
+        })
+        .collect();
+    let non_q_domains: Vec<TermHandle> = non_quotient_formals
+        .iter()
+        .map(|&nf| lift_params[nf].domain)
+        .collect();
+    let mut level_decls = vec![0u32; k + 1];
+    let mut respect_decls = vec![0u32; k];
+
+    // 1. Base declaration `level_decls[k](a_0..a_{k-1}, w_0..w_{u-1}) : Ret`.
+    {
+        let total = k + u;
+        let q_slots: Vec<usize> = (0..k).collect();
+        let non_q_slots: Vec<usize> = (k..k + u).collect();
+        let mut op_args = Vec::with_capacity(arg_templates.len());
+        for template in arg_templates {
+            op_args.push(template.eval_term(
+                &mut signature.arena,
+                total,
                 quotient_formals,
                 non_quotient_formals,
-                arg_to_formal,
-                op_const,
-                respects_decl,
-                ret_ty,
-                ret_set_proof,
-                ret_quotient,
-                d,
-                d + 1,
-                p_total,
-                &left_rep_slots,
-                &right_rep_slots,
+                &q_slots,
                 &non_q_slots,
-                rel_slot,
-                &rem_q_slots,
-            );
-            let lvl_next_const = self.const_term(level_decls[d + 1]);
-            let lhs = self.apply_level_at(
-                lvl_next_const,
-                p_total,
-                &left_rep_slots,
-                &non_q_slots,
-                &rem_q_slots,
-            );
-            let rhs = self.apply_level_at(
-                lvl_next_const,
-                p_total,
-                &right_rep_slots,
-                &non_q_slots,
-                &rem_q_slots,
-            );
-            let mut resp_ty = self.signature.arena.insert(Term::Id {
-                ty: ret_ty,
-                left: lhs,
-                right: rhs,
-            });
-            let mut resp_domains = Vec::with_capacity(p_total);
-            for qi in &q_infos[..d] {
-                resp_domains.push(qi.family.carrier);
-            }
-            resp_domains.extend_from_slice(&non_q_domains);
-            resp_domains.push(q_infos[d].family.carrier);
-            resp_domains.push(q_infos[d].family.carrier);
-            let x_for_r = self.var_term(1);
-            let y_for_r = self.var_term(0);
-            let rel_xy = self
-                .signature
-                .arena
-                .apply_arguments(q_infos[d].family.relation, &[x_for_r, y_for_r]);
-            resp_domains.push(rel_xy);
-            for qi in &q_infos[d + 1..] {
-                resp_domains.push(self.const_term(qi.decl));
-            }
-            for &domain in resp_domains.iter().rev() {
-                resp_body = self.signature.arena.insert(Term::Lambda {
-                    domain,
-                    body: resp_body,
-                });
-                resp_ty = self.signature.arena.insert(Term::Pi {
-                    domain,
-                    codomain: resp_ty,
-                });
-            }
-            let resp_decl = self.signature.declarations.len() as u32;
-            self.signature.entries.push(SignatureEntry {
-                kind: SignatureEntryKind::Proof {
-                    machine: SymbolHandle::from_parts(0, 1),
-                },
-                name: format!("{base_name}::lift_respect_{d}").into_boxed_str(),
-            });
-            self.signature
-                .declarations
-                .push(Declaration::definition(0, resp_ty, resp_body));
-            respect_decls[d] = resp_decl;
-
-            // (B) `level_decls[d]`:
-            //     binders: `a_0..a_{d-1}`, `w_0..w_{u-1}`, `z_d`, `z_{d+1}..z_{k-1}` (total `k + u`).
-            let l_total = k + u;
-            let cur_reps: Vec<usize> = (0..d).collect();
-            let cur_non_q: Vec<usize> = (d..d + u).collect();
-            let cur_z_slot = d + u;
-            let cur_rem_q: Vec<usize> = (d + u + 1..l_total).collect();
-
-            let (fn_on_rep, resp_fn) = self.build_level_lift_pair(
-                &q_infos[d],
-                level_decls[d + 1],
-                respect_decls[d],
-                l_total,
-                &cur_reps,
-                &cur_non_q,
-                &cur_rem_q,
-            );
-            let z_subject = self.var_term(l_total - 1 - cur_z_slot);
-            let mut lvl_body = q_infos[d].family.law(
-                &mut self.signature.arena,
-                q_infos[d].family.scheme.lift,
-                vec![Level::Constant(0)],
-                &[ret_ty, ret_set_proof, fn_on_rep, resp_fn, z_subject],
-            );
-            let mut lvl_ty = ret_ty;
-            let mut lvl_domains = Vec::with_capacity(l_total);
-            for qi in &q_infos[..d] {
-                lvl_domains.push(qi.family.carrier);
-            }
-            lvl_domains.extend_from_slice(&non_q_domains);
-            for qi in &q_infos[d..] {
-                lvl_domains.push(self.const_term(qi.decl));
-            }
-            for &domain in lvl_domains.iter().rev() {
-                lvl_body = self.signature.arena.insert(Term::Lambda {
-                    domain,
-                    body: lvl_body,
-                });
-                lvl_ty = self.signature.arena.insert(Term::Pi {
-                    domain,
-                    codomain: lvl_ty,
-                });
-            }
-            let lvl_decl = self.signature.declarations.len() as u32;
-            self.signature.entries.push(SignatureEntry {
-                kind: SignatureEntryKind::Function {
-                    machine: SymbolHandle::from_parts(0, 1),
-                    cases: None,
-                },
-                name: format!("{base_name}::lift_level_{d}").into_boxed_str(),
-            });
-            self.signature
-                .declarations
-                .push(Declaration::definition(0, lvl_ty, lvl_body));
-            level_decls[d] = lvl_decl;
+            ));
         }
-        level_decls[0]
+        let applied = signature.arena.apply_arguments(op_const, &op_args);
+        let mut body = match ret_quotient {
+            Some(ret_q) => ret_q.family.project(&mut signature.arena, applied),
+            None => applied,
+        };
+        let mut ty = ret_ty;
+        let mut domains = Vec::with_capacity(total);
+        for qi in &q_infos {
+            domains.push(qi.family.carrier);
+        }
+        domains.extend_from_slice(&non_q_domains);
+        for &domain in domains.iter().rev() {
+            body = signature.arena.insert(Term::Lambda { domain, body });
+            ty = signature.arena.insert(Term::Pi {
+                domain,
+                codomain: ty,
+            });
+        }
+        let decl = signature.declarations.len() as u32;
+        signature.entries.push(SignatureEntry {
+            kind: SignatureEntryKind::Function {
+                machine: SymbolHandle::from_parts(0, 1),
+                cases: None,
+            },
+            name: format!("{base_name}::lift_base").into_boxed_str(),
+        });
+        signature
+            .declarations
+            .push(Declaration::definition(0, ty, body));
+        level_decls[k] = decl;
     }
 
-    fn apply_level_at(
-        &mut self,
-        level_const: TermHandle,
-        depth: usize,
-        rep_slots: &[usize],
-        non_q_slots: &[usize],
-        rem_q_slots: &[usize],
-    ) -> TermHandle {
-        let mut args = Vec::with_capacity(rep_slots.len() + non_q_slots.len() + rem_q_slots.len());
-        for &slot in rep_slots {
-            args.push(self.var_term(depth - 1 - slot));
-        }
-        for &slot in non_q_slots {
-            args.push(self.var_term(depth - 1 - slot));
-        }
-        for &slot in rem_q_slots {
-            args.push(self.var_term(depth - 1 - slot));
-        }
-        self.signature.arena.apply_arguments(level_const, &args)
-    }
+    // 2. Step `d` from `k - 1` down to `0`: emit opaque `respect_decls[d]`
+    //    and transparent `level_decls[d]`.
+    for d in (0..k).rev() {
+        let p_total = k + u + 2;
+        let mut left_rep_slots: Vec<usize> = (0..d).collect();
+        left_rep_slots.push(d + u);
+        let mut right_rep_slots: Vec<usize> = (0..d).collect();
+        right_rep_slots.push(d + u + 1);
+        let non_q_slots: Vec<usize> = (d..d + u).collect();
+        let rel_slot = d + u + 2;
+        let rem_q_slots: Vec<usize> = (d + u + 3..p_total).collect();
 
-    /// Builds `(fn_on_rep, resp_fn)` for `QUOTIENT_LIFT` at level `j` in an
-    /// environment of `depth` binders using O(1) calls to `level_next_decl`
-    /// and `respect_j_decl`.
-    #[allow(clippy::too_many_arguments)]
-    fn build_level_lift_pair(
-        &mut self,
-        q_info: &QuotientInfo,
-        level_next_decl: u32,
-        respect_j_decl: u32,
-        depth: usize,
-        rep_slots: &[usize],
-        non_q_slots: &[usize],
-        rem_tail_slots: &[usize],
-    ) -> (TermHandle, TermHandle) {
-        let next_const = self.const_term(level_next_decl);
-        let resp_const = self.const_term(respect_j_decl);
-
-        // `fn_on_rep = λ(x: A_j). level_next(reps..., x, non_q..., rem_tail...)`
-        let fn_depth = depth + 1;
-        let mut fn_reps = rep_slots.to_vec();
-        fn_reps.push(depth);
-        let fn_body =
-            self.apply_level_at(next_const, fn_depth, &fn_reps, non_q_slots, rem_tail_slots);
-        let fn_on_rep = self.signature.arena.insert(Term::Lambda {
-            domain: q_info.family.carrier,
-            body: fn_body,
-        });
-
-        // `resp_fn = λ(x: A_j) (y: A_j) (r: R_j x y). respect_j(reps..., non_q..., x, y, r, rem_tail...)`
-        let r_depth = depth + 3;
-        let mut r_args =
-            Vec::with_capacity(rep_slots.len() + non_q_slots.len() + 3 + rem_tail_slots.len());
-        for &slot in rep_slots {
-            r_args.push(self.var_term(r_depth - 1 - slot));
-        }
-        for &slot in non_q_slots {
-            r_args.push(self.var_term(r_depth - 1 - slot));
-        }
-        r_args.push(self.var_term(2)); // x
-        r_args.push(self.var_term(1)); // y
-        r_args.push(self.var_term(0)); // r
-        for &slot in rem_tail_slots {
-            r_args.push(self.var_term(r_depth - 1 - slot));
-        }
-        let r_body = self.signature.arena.apply_arguments(resp_const, &r_args);
-        let x_for_r = self.var_term(1);
-        let y_for_r = self.var_term(0);
-        let rel_xy = self
-            .signature
-            .arena
-            .apply_arguments(q_info.family.relation, &[x_for_r, y_for_r]);
-        let r_lam_r = self.signature.arena.insert(Term::Lambda {
-            domain: rel_xy,
-            body: r_body,
-        });
-        let r_lam_y = self.signature.arena.insert(Term::Lambda {
-            domain: q_info.family.carrier,
-            body: r_lam_r,
-        });
-        let resp_fn = self.signature.arena.insert(Term::Lambda {
-            domain: q_info.family.carrier,
-            body: r_lam_y,
-        });
-        (fn_on_rep, resp_fn)
-    }
-
-    /// Recursively proves `Id Ret (level[j](left_reps, non_q, rem_q)) (level[j](right_reps, non_q, rem_q))`
-    /// in O(k - j) size by peeling each remaining `rem_q` argument via
-    /// `QUOTIENT_ELIM` + `QUOTIENT_LIFT_BETA` + `QUOTIENT_PROP_IS_SET` (no funext, no UIP).
-    #[allow(clippy::too_many_arguments)]
-    fn prove_hoisted_respect(
-        &mut self,
-        q_infos: &[QuotientInfo],
-        level_decls: &[u32],
-        respect_decls: &[u32],
-        quotient_formals: &[usize],
-        non_quotient_formals: &[usize],
-        arg_to_formal: &[usize],
-        op_const: TermHandle,
-        respects_decl: u32,
-        ret_ty: TermHandle,
-        ret_set_proof: TermHandle,
-        ret_quotient: Option<&QuotientInfo>,
-        diff_level: usize,
-        peel_level: usize,
-        depth: usize,
-        left_rep_slots: &[usize],
-        right_rep_slots: &[usize],
-        non_q_slots: &[usize],
-        rel_slot: usize,
-        rem_q_slots: &[usize],
-    ) -> TermHandle {
-        let k = q_infos.len();
-        if peel_level == k {
-            // All `k` quotient positions are now representatives; apply `respects_decl`.
-            let mut resp_args = Vec::with_capacity(3 * k + non_q_slots.len());
-            for j in 0..k {
-                resp_args.push(self.var_term(depth - 1 - left_rep_slots[j]));
-                resp_args.push(self.var_term(depth - 1 - right_rep_slots[j]));
-            }
-            for &slot in non_q_slots {
-                resp_args.push(self.var_term(depth - 1 - slot));
-            }
-            for j in 0..k {
-                if j == diff_level {
-                    resp_args.push(self.var_term(depth - 1 - rel_slot));
-                } else {
-                    let refl = self.const_term(q_infos[j].reflexive_decl);
-                    let rep_var = self.var_term(depth - 1 - left_rep_slots[j]);
-                    resp_args.push(self.signature.arena.apply_arguments(refl, &[rep_var]));
-                }
-            }
-            let resp_const = self.const_term(respects_decl);
-            let resp_app = self.signature.arena.apply_arguments(resp_const, &resp_args);
-            return match ret_quotient {
-                Some(ret_q) => {
-                    let mut op_l_args = Vec::with_capacity(arg_to_formal.len());
-                    let mut op_r_args = Vec::with_capacity(arg_to_formal.len());
-                    for &formal_idx in arg_to_formal {
-                        if let Some(j) = quotient_formals.iter().position(|&qf| qf == formal_idx) {
-                            op_l_args.push(self.var_term(depth - 1 - left_rep_slots[j]));
-                            op_r_args.push(self.var_term(depth - 1 - right_rep_slots[j]));
-                        } else {
-                            let nj = non_quotient_formals
-                                .iter()
-                                .position(|&nf| nf == formal_idx)
-                                .expect("non-quotient formal");
-                            let v = self.var_term(depth - 1 - non_q_slots[nj]);
-                            op_l_args.push(v);
-                            op_r_args.push(v);
-                        }
-                    }
-                    let op_l = self.signature.arena.apply_arguments(op_const, &op_l_args);
-                    let op_r = self.signature.arena.apply_arguments(op_const, &op_r_args);
-                    ret_q
-                        .family
-                        .sound(&mut self.signature.arena, op_l, op_r, resp_app)
-                }
-                None => resp_app,
-            };
-        }
-
-        let j = peel_level;
-        let qj = &q_infos[j];
-        let z_slot = rem_q_slots[0];
-        let rem_tail = &rem_q_slots[1..];
-        let lvl_j_const = self.const_term(level_decls[j]);
-        let lvl_next_const = self.const_term(level_decls[j + 1]);
-        let qj_ty = self.const_term(qj.decl);
-
-        // Motive `λ(z: Q_j). Id Ret (level[j](left_reps, non_q, z, rem_tail)) (level[j](right_reps, non_q, z, rem_tail))`.
-        let m_depth = depth + 1;
-        let mut m_rem_q = Vec::with_capacity(rem_q_slots.len());
-        m_rem_q.push(depth); // z at slot `depth`
-        m_rem_q.extend_from_slice(rem_tail);
-        let m_left =
-            self.apply_level_at(lvl_j_const, m_depth, left_rep_slots, non_q_slots, &m_rem_q);
-        let m_right =
-            self.apply_level_at(lvl_j_const, m_depth, right_rep_slots, non_q_slots, &m_rem_q);
-        let motive_body = self.signature.arena.insert(Term::Id {
-            ty: ret_ty,
-            left: m_left,
-            right: m_right,
-        });
-        let motive = self.signature.arena.insert(Term::Lambda {
-            domain: qj_ty,
-            body: motive_body,
-        });
-
-        // Sets: `λ(z: Q_j). scheme.prop_is_set (Id Ret (lvl_l z) (lvl_r z)) (ret_set_proof (lvl_l z) (lvl_r z))`.
-        let is_mere_m = self
-            .signature
-            .arena
-            .apply_arguments(ret_set_proof, &[m_left, m_right]);
-        let sets_body = qj.family.identity_law(
-            &mut self.signature.arena,
-            qj.family.scheme.prop_is_set,
-            Level::Constant(0),
-            &[motive_body, is_mere_m],
-        );
-        let sets = self.signature.arena.insert(Term::Lambda {
-            domain: qj_ty,
-            body: sets_body,
-        });
-
-        // `on_rep = λ(s: A_j). trans (beta_l) (trans inner (sym beta_r))`.
-        let s_depth = depth + 1;
-        let mut next_left_reps = left_rep_slots.to_vec();
-        next_left_reps.push(depth);
-        let mut next_right_reps = right_rep_slots.to_vec();
-        next_right_reps.push(depth);
-        let inner = self.prove_hoisted_respect(
-            q_infos,
-            level_decls,
-            respect_decls,
+        let mut resp_body = prove_hoisted_respect_in_sig(
+            signature,
+            &q_infos,
+            &level_decls,
+            &respect_decls,
             quotient_formals,
             non_quotient_formals,
-            arg_to_formal,
+            arg_templates,
             op_const,
             respects_decl,
             ret_ty,
+            ret_level,
             ret_set_proof,
             ret_quotient,
-            diff_level,
-            j + 1,
-            s_depth,
-            &next_left_reps,
-            &next_right_reps,
-            non_q_slots,
+            d,
+            d + 1,
+            p_total,
+            &left_rep_slots,
+            &right_rep_slots,
+            &non_q_slots,
             rel_slot,
-            rem_tail,
+            &rem_q_slots,
         );
-        let (f_left, r_left) = self.build_level_lift_pair(
-            qj,
-            level_decls[j + 1],
-            respect_decls[j],
-            s_depth,
-            left_rep_slots,
-            non_q_slots,
-            rem_tail,
-        );
-        let (f_right, r_right) = self.build_level_lift_pair(
-            qj,
-            level_decls[j + 1],
-            respect_decls[j],
-            s_depth,
-            right_rep_slots,
-            non_q_slots,
-            rem_tail,
-        );
-        let s_var = self.var_term(0);
-        let proj_s = qj.family.project(&mut self.signature.arena, s_var);
-        let mut lvl_l_proj_args =
-            Vec::with_capacity(left_rep_slots.len() + non_q_slots.len() + rem_q_slots.len());
-        for &slot in left_rep_slots {
-            lvl_l_proj_args.push(self.var_term(s_depth - 1 - slot));
-        }
-        for &slot in non_q_slots {
-            lvl_l_proj_args.push(self.var_term(s_depth - 1 - slot));
-        }
-        lvl_l_proj_args.push(proj_s);
-        for &slot in rem_tail {
-            lvl_l_proj_args.push(self.var_term(s_depth - 1 - slot));
-        }
-        let lvl_l_proj_s = self
-            .signature
-            .arena
-            .apply_arguments(lvl_j_const, &lvl_l_proj_args);
-        let mut lvl_r_proj_args =
-            Vec::with_capacity(right_rep_slots.len() + non_q_slots.len() + rem_q_slots.len());
-        for &slot in right_rep_slots {
-            lvl_r_proj_args.push(self.var_term(s_depth - 1 - slot));
-        }
-        for &slot in non_q_slots {
-            lvl_r_proj_args.push(self.var_term(s_depth - 1 - slot));
-        }
-        lvl_r_proj_args.push(proj_s);
-        for &slot in rem_tail {
-            lvl_r_proj_args.push(self.var_term(s_depth - 1 - slot));
-        }
-        let lvl_r_proj_s = self
-            .signature
-            .arena
-            .apply_arguments(lvl_j_const, &lvl_r_proj_args);
-        let next_l_s = self.apply_level_at(
+        let lvl_next_const = signature.arena.insert(Term::Constant {
+            declaration: level_decls[d + 1],
+            levels: Vec::new(),
+        });
+        let lhs = apply_level_at_in_sig(
+            signature,
             lvl_next_const,
-            s_depth,
-            &next_left_reps,
-            non_q_slots,
-            rem_tail,
+            p_total,
+            &left_rep_slots,
+            &non_q_slots,
+            &rem_q_slots,
         );
-        let next_r_s = self.apply_level_at(
+        let rhs = apply_level_at_in_sig(
+            signature,
             lvl_next_const,
-            s_depth,
-            &next_right_reps,
-            non_q_slots,
-            rem_tail,
+            p_total,
+            &right_rep_slots,
+            &non_q_slots,
+            &rem_q_slots,
         );
-        let beta_l = qj.family.law(
-            &mut self.signature.arena,
-            qj.family.scheme.lift_beta,
-            vec![Level::Constant(0)],
-            &[ret_ty, ret_set_proof, f_left, r_left, s_var],
-        );
-        let beta_r = qj.family.law(
-            &mut self.signature.arena,
-            qj.family.scheme.lift_beta,
-            vec![Level::Constant(0)],
-            &[ret_ty, ret_set_proof, f_right, r_right, s_var],
-        );
-        let sym_r = qj.family.identity_law(
-            &mut self.signature.arena,
-            qj.family.scheme.id_sym,
-            Level::Constant(0),
-            &[ret_ty, lvl_r_proj_s, next_r_s, beta_r],
-        );
-        let mid_to_r = qj.family.identity_law(
-            &mut self.signature.arena,
-            qj.family.scheme.id_trans,
-            Level::Constant(0),
-            &[ret_ty, next_l_s, next_r_s, lvl_r_proj_s, inner, sym_r],
-        );
-        let on_rep_body = qj.family.identity_law(
-            &mut self.signature.arena,
-            qj.family.scheme.id_trans,
-            Level::Constant(0),
-            &[
-                ret_ty,
-                lvl_l_proj_s,
-                next_l_s,
-                lvl_r_proj_s,
-                beta_l,
-                mid_to_r,
-            ],
-        );
-        let on_rep = self.signature.arena.insert(Term::Lambda {
-            domain: qj.family.carrier,
-            body: on_rep_body,
+        let mut resp_ty = signature.arena.insert(Term::Id {
+            ty: ret_ty,
+            left: lhs,
+            right: rhs,
         });
+        let mut resp_domains = Vec::with_capacity(p_total);
+        for qi in &q_infos[..d] {
+            resp_domains.push(qi.family.carrier);
+        }
+        resp_domains.extend_from_slice(&non_q_domains);
+        resp_domains.push(q_infos[d].family.carrier);
+        resp_domains.push(q_infos[d].family.carrier);
+        let x_for_r = signature.arena.insert(Term::Variable(1));
+        let y_for_r = signature.arena.insert(Term::Variable(0));
+        let shifted_rel = shift(
+            &mut signature.arena,
+            q_infos[d].family.relation,
+            0,
+            (d + u + 2) as u32,
+        );
+        let rel_xy = signature
+            .arena
+            .apply_arguments(shifted_rel, &[x_for_r, y_for_r]);
+        resp_domains.push(rel_xy);
+        for qi in &q_infos[d + 1..] {
+            resp_domains.push(signature.arena.insert(Term::Constant {
+                declaration: qi.decl,
+                levels: Vec::new(),
+            }));
+        }
+        for &domain in resp_domains.iter().rev() {
+            resp_body = signature.arena.insert(Term::Lambda {
+                domain,
+                body: resp_body,
+            });
+            resp_ty = signature.arena.insert(Term::Pi {
+                domain,
+                codomain: resp_ty,
+            });
+        }
+        let resp_decl = signature.declarations.len() as u32;
+        signature.entries.push(SignatureEntry {
+            kind: SignatureEntryKind::Proof {
+                machine: SymbolHandle::from_parts(0, 1),
+            },
+            name: format!("{base_name}::lift_respect_{d}").into_boxed_str(),
+        });
+        signature
+            .declarations
+            .push(Declaration::definition(0, resp_ty, resp_body));
+        respect_decls[d] = resp_decl;
 
-        // Coherence: `λ(u: A_j) (v: A_j) (rv: R_j u v). ret_set_proof (lvl_l (proj v)) (lvl_r (proj v)) (transport motive u v rv (on_rep u)) (on_rep v)`.
-        let c_depth = depth + 3;
-        let u_var = self.var_term(2);
-        let v_var = self.var_term(1);
-        let rv_var = self.var_term(0);
-        let proj_v = qj.family.project(&mut self.signature.arena, v_var);
-        let motive_3 = shift(&mut self.signature.arena, motive, 0, 3);
-        let on_rep_3 = shift(&mut self.signature.arena, on_rep, 0, 3);
-        let mut lvl_l_pv_args =
-            Vec::with_capacity(left_rep_slots.len() + non_q_slots.len() + rem_q_slots.len());
-        for &slot in left_rep_slots {
-            lvl_l_pv_args.push(self.var_term(c_depth - 1 - slot));
+        let l_total = k + u;
+        let cur_reps: Vec<usize> = (0..d).collect();
+        let cur_non_q: Vec<usize> = (d..d + u).collect();
+        let cur_z_slot = d + u;
+        let cur_rem_q: Vec<usize> = (d + u + 1..l_total).collect();
+
+        let (fn_on_rep, resp_fn) = build_level_lift_pair_in_sig(
+            signature,
+            &q_infos[d],
+            level_decls[d + 1],
+            respect_decls[d],
+            l_total,
+            &cur_reps,
+            &cur_non_q,
+            &cur_rem_q,
+        );
+        let z_subject = signature
+            .arena
+            .insert(Term::Variable((l_total - 1 - cur_z_slot) as u32));
+        let mut lvl_body = q_infos[d].family.law(
+            &mut signature.arena,
+            q_infos[d].family.scheme.lift,
+            vec![ret_level.clone()],
+            &[ret_ty, ret_set_proof, fn_on_rep, resp_fn, z_subject],
+        );
+        let mut lvl_ty = ret_ty;
+        let mut lvl_domains = Vec::with_capacity(l_total);
+        for qi in &q_infos[..d] {
+            lvl_domains.push(qi.family.carrier);
+        }
+        lvl_domains.extend_from_slice(&non_q_domains);
+        for qi in &q_infos[d..] {
+            lvl_domains.push(signature.arena.insert(Term::Constant {
+                declaration: qi.decl,
+                levels: Vec::new(),
+            }));
+        }
+        for &domain in lvl_domains.iter().rev() {
+            lvl_body = signature.arena.insert(Term::Lambda {
+                domain,
+                body: lvl_body,
+            });
+            lvl_ty = signature.arena.insert(Term::Pi {
+                domain,
+                codomain: lvl_ty,
+            });
+        }
+        let lvl_decl = signature.declarations.len() as u32;
+        signature.entries.push(SignatureEntry {
+            kind: SignatureEntryKind::Function {
+                machine: SymbolHandle::from_parts(0, 1),
+                cases: None,
+            },
+            name: format!("{base_name}::lift_level_{d}").into_boxed_str(),
+        });
+        signature
+            .declarations
+            .push(Declaration::definition(0, lvl_ty, lvl_body));
+        level_decls[d] = lvl_decl;
+    }
+    level_decls[0]
+}
+
+fn apply_level_at_in_sig(
+    signature: &mut MathematicalSignature,
+    level_const: TermHandle,
+    depth: usize,
+    rep_slots: &[usize],
+    non_q_slots: &[usize],
+    rem_q_slots: &[usize],
+) -> TermHandle {
+    let mut args = Vec::with_capacity(rep_slots.len() + non_q_slots.len() + rem_q_slots.len());
+    for &slot in rep_slots {
+        args.push(
+            signature
+                .arena
+                .insert(Term::Variable((depth - 1 - slot) as u32)),
+        );
+    }
+    for &slot in non_q_slots {
+        args.push(
+            signature
+                .arena
+                .insert(Term::Variable((depth - 1 - slot) as u32)),
+        );
+    }
+    for &slot in rem_q_slots {
+        args.push(
+            signature
+                .arena
+                .insert(Term::Variable((depth - 1 - slot) as u32)),
+        );
+    }
+    signature.arena.apply_arguments(level_const, &args)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_level_lift_pair_in_sig(
+    signature: &mut MathematicalSignature,
+    q_info: &QuotientInfo,
+    level_next_decl: u32,
+    respect_j_decl: u32,
+    depth: usize,
+    rep_slots: &[usize],
+    non_q_slots: &[usize],
+    rem_tail_slots: &[usize],
+) -> (TermHandle, TermHandle) {
+    let next_const = signature.arena.insert(Term::Constant {
+        declaration: level_next_decl,
+        levels: Vec::new(),
+    });
+    let resp_const = signature.arena.insert(Term::Constant {
+        declaration: respect_j_decl,
+        levels: Vec::new(),
+    });
+
+    let fn_depth = depth + 1;
+    let mut fn_reps = rep_slots.to_vec();
+    fn_reps.push(depth);
+    let fn_body = apply_level_at_in_sig(
+        signature,
+        next_const,
+        fn_depth,
+        &fn_reps,
+        non_q_slots,
+        rem_tail_slots,
+    );
+    let fn_on_rep = signature.arena.insert(Term::Lambda {
+        domain: q_info.family.carrier,
+        body: fn_body,
+    });
+
+    let r_depth = depth + 3;
+    let mut r_args =
+        Vec::with_capacity(rep_slots.len() + non_q_slots.len() + 3 + rem_tail_slots.len());
+    for &slot in rep_slots {
+        r_args.push(
+            signature
+                .arena
+                .insert(Term::Variable((r_depth - 1 - slot) as u32)),
+        );
+    }
+    for &slot in non_q_slots {
+        r_args.push(
+            signature
+                .arena
+                .insert(Term::Variable((r_depth - 1 - slot) as u32)),
+        );
+    }
+    r_args.push(signature.arena.insert(Term::Variable(2)));
+    r_args.push(signature.arena.insert(Term::Variable(1)));
+    r_args.push(signature.arena.insert(Term::Variable(0)));
+    for &slot in rem_tail_slots {
+        r_args.push(
+            signature
+                .arena
+                .insert(Term::Variable((r_depth - 1 - slot) as u32)),
+        );
+    }
+    let r_body = signature.arena.apply_arguments(resp_const, &r_args);
+    let x_for_r = signature.arena.insert(Term::Variable(1));
+    let y_for_r = signature.arena.insert(Term::Variable(0));
+    let shifted_rel = shift(
+        &mut signature.arena,
+        q_info.family.relation,
+        0,
+        (depth + 2) as u32,
+    );
+    let rel_xy = signature
+        .arena
+        .apply_arguments(shifted_rel, &[x_for_r, y_for_r]);
+    let r_lam_r = signature.arena.insert(Term::Lambda {
+        domain: rel_xy,
+        body: r_body,
+    });
+    let r_lam_y = signature.arena.insert(Term::Lambda {
+        domain: q_info.family.carrier,
+        body: r_lam_r,
+    });
+    let resp_fn = signature.arena.insert(Term::Lambda {
+        domain: q_info.family.carrier,
+        body: r_lam_y,
+    });
+    (fn_on_rep, resp_fn)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn prove_hoisted_respect_in_sig(
+    signature: &mut MathematicalSignature,
+    q_infos: &[QuotientInfo],
+    level_decls: &[u32],
+    respect_decls: &[u32],
+    quotient_formals: &[usize],
+    non_quotient_formals: &[usize],
+    arg_templates: &[LiftArgTemplate],
+    op_const: TermHandle,
+    respects_decl: u32,
+    ret_ty: TermHandle,
+    ret_level: &Level,
+    ret_set_proof: TermHandle,
+    ret_quotient: Option<&QuotientInfo>,
+    diff_level: usize,
+    peel_level: usize,
+    depth: usize,
+    left_rep_slots: &[usize],
+    right_rep_slots: &[usize],
+    non_q_slots: &[usize],
+    rel_slot: usize,
+    rem_q_slots: &[usize],
+) -> TermHandle {
+    let k = q_infos.len();
+    if peel_level == k {
+        let mut resp_args = Vec::with_capacity(3 * k + non_q_slots.len());
+        for j in 0..k {
+            resp_args.push(
+                signature
+                    .arena
+                    .insert(Term::Variable((depth - 1 - left_rep_slots[j]) as u32)),
+            );
+            resp_args.push(
+                signature
+                    .arena
+                    .insert(Term::Variable((depth - 1 - right_rep_slots[j]) as u32)),
+            );
         }
         for &slot in non_q_slots {
-            lvl_l_pv_args.push(self.var_term(c_depth - 1 - slot));
+            resp_args.push(
+                signature
+                    .arena
+                    .insert(Term::Variable((depth - 1 - slot) as u32)),
+            );
         }
-        lvl_l_pv_args.push(proj_v);
-        for &slot in rem_tail {
-            lvl_l_pv_args.push(self.var_term(c_depth - 1 - slot));
+        for j in 0..k {
+            if j == diff_level {
+                resp_args.push(
+                    signature
+                        .arena
+                        .insert(Term::Variable((depth - 1 - rel_slot) as u32)),
+                );
+            } else {
+                let refl = signature.arena.insert(Term::Constant {
+                    declaration: q_infos[j].reflexive_decl,
+                    levels: Vec::new(),
+                });
+                let rep_var = signature
+                    .arena
+                    .insert(Term::Variable((depth - 1 - left_rep_slots[j]) as u32));
+                resp_args.push(signature.arena.apply_arguments(refl, &[rep_var]));
+            }
         }
-        let lvl_l_pv = self
-            .signature
-            .arena
-            .apply_arguments(lvl_j_const, &lvl_l_pv_args);
-        let mut lvl_r_pv_args =
-            Vec::with_capacity(right_rep_slots.len() + non_q_slots.len() + rem_q_slots.len());
-        for &slot in right_rep_slots {
-            lvl_r_pv_args.push(self.var_term(c_depth - 1 - slot));
-        }
-        for &slot in non_q_slots {
-            lvl_r_pv_args.push(self.var_term(c_depth - 1 - slot));
-        }
-        lvl_r_pv_args.push(proj_v);
-        for &slot in rem_tail {
-            lvl_r_pv_args.push(self.var_term(c_depth - 1 - slot));
-        }
-        let lvl_r_pv = self
-            .signature
-            .arena
-            .apply_arguments(lvl_j_const, &lvl_r_pv_args);
-        let d_u = self.signature.arena.apply_arguments(on_rep_3, &[u_var]);
-        let d_v = self.signature.arena.apply_arguments(on_rep_3, &[v_var]);
-        let transported = qj.family.law(
-            &mut self.signature.arena,
-            qj.family.scheme.transport,
-            vec![Level::Constant(0)],
-            &[motive_3, u_var, v_var, rv_var, d_u],
-        );
-        let coh_body = self
-            .signature
-            .arena
-            .apply_arguments(ret_set_proof, &[lvl_l_pv, lvl_r_pv, transported, d_v]);
-        let u_for_r = self.var_term(1);
-        let v_for_r = self.var_term(0);
-        let rel_uv = self
-            .signature
-            .arena
-            .apply_arguments(qj.family.relation, &[u_for_r, v_for_r]);
-        let coh_r = self.signature.arena.insert(Term::Lambda {
-            domain: rel_uv,
-            body: coh_body,
+        let resp_const = signature.arena.insert(Term::Constant {
+            declaration: respects_decl,
+            levels: Vec::new(),
         });
-        let coh_v = self.signature.arena.insert(Term::Lambda {
-            domain: qj.family.carrier,
-            body: coh_r,
-        });
-        let coherence = self.signature.arena.insert(Term::Lambda {
-            domain: qj.family.carrier,
-            body: coh_v,
-        });
-
-        let subject = self.var_term(depth - 1 - z_slot);
-        qj.family.law(
-            &mut self.signature.arena,
-            qj.family.scheme.elim,
-            vec![Level::Constant(0)],
-            &[motive, sets, on_rep, coherence, subject],
-        )
+        let resp_app = signature.arena.apply_arguments(resp_const, &resp_args);
+        return match ret_quotient {
+            Some(ret_q) => {
+                let mut op_l_args = Vec::with_capacity(arg_templates.len());
+                let mut op_r_args = Vec::with_capacity(arg_templates.len());
+                for template in arg_templates {
+                    op_l_args.push(template.eval_term(
+                        &mut signature.arena,
+                        depth,
+                        quotient_formals,
+                        non_quotient_formals,
+                        left_rep_slots,
+                        non_q_slots,
+                    ));
+                    op_r_args.push(template.eval_term(
+                        &mut signature.arena,
+                        depth,
+                        quotient_formals,
+                        non_quotient_formals,
+                        right_rep_slots,
+                        non_q_slots,
+                    ));
+                }
+                let op_l = signature.arena.apply_arguments(op_const, &op_l_args);
+                let op_r = signature.arena.apply_arguments(op_const, &op_r_args);
+                ret_q
+                    .family
+                    .sound(&mut signature.arena, op_l, op_r, resp_app)
+            }
+            None => resp_app,
+        };
     }
 
+    let j = peel_level;
+    let qj = &q_infos[j];
+    let z_slot = rem_q_slots[0];
+    let rem_tail = &rem_q_slots[1..];
+    let lvl_j_const = signature.arena.insert(Term::Constant {
+        declaration: level_decls[j],
+        levels: Vec::new(),
+    });
+    let lvl_next_const = signature.arena.insert(Term::Constant {
+        declaration: level_decls[j + 1],
+        levels: Vec::new(),
+    });
+    let qj_ty = signature.arena.insert(Term::Constant {
+        declaration: qj.decl,
+        levels: Vec::new(),
+    });
+
+    let m_depth = depth + 1;
+    let mut m_rem_q = Vec::with_capacity(rem_q_slots.len());
+    m_rem_q.push(depth);
+    m_rem_q.extend_from_slice(rem_tail);
+    let m_left = apply_level_at_in_sig(
+        signature,
+        lvl_j_const,
+        m_depth,
+        left_rep_slots,
+        non_q_slots,
+        &m_rem_q,
+    );
+    let m_right = apply_level_at_in_sig(
+        signature,
+        lvl_j_const,
+        m_depth,
+        right_rep_slots,
+        non_q_slots,
+        &m_rem_q,
+    );
+    let motive_body = signature.arena.insert(Term::Id {
+        ty: ret_ty,
+        left: m_left,
+        right: m_right,
+    });
+    let motive = signature.arena.insert(Term::Lambda {
+        domain: qj_ty,
+        body: motive_body,
+    });
+
+    let is_mere_m = signature
+        .arena
+        .apply_arguments(ret_set_proof, &[m_left, m_right]);
+    let sets_body = qj.family.identity_law(
+        &mut signature.arena,
+        qj.family.scheme.prop_is_set,
+        ret_level.clone(),
+        &[motive_body, is_mere_m],
+    );
+    let sets = signature.arena.insert(Term::Lambda {
+        domain: qj_ty,
+        body: sets_body,
+    });
+
+    let s_depth = depth + 1;
+    let mut next_left_reps = left_rep_slots.to_vec();
+    next_left_reps.push(depth);
+    let mut next_right_reps = right_rep_slots.to_vec();
+    next_right_reps.push(depth);
+    let inner = prove_hoisted_respect_in_sig(
+        signature,
+        q_infos,
+        level_decls,
+        respect_decls,
+        quotient_formals,
+        non_quotient_formals,
+        arg_templates,
+        op_const,
+        respects_decl,
+        ret_ty,
+        ret_level,
+        ret_set_proof,
+        ret_quotient,
+        diff_level,
+        j + 1,
+        s_depth,
+        &next_left_reps,
+        &next_right_reps,
+        non_q_slots,
+        rel_slot,
+        rem_tail,
+    );
+    let (f_left, r_left) = build_level_lift_pair_in_sig(
+        signature,
+        qj,
+        level_decls[j + 1],
+        respect_decls[j],
+        s_depth,
+        left_rep_slots,
+        non_q_slots,
+        rem_tail,
+    );
+    let (f_right, r_right) = build_level_lift_pair_in_sig(
+        signature,
+        qj,
+        level_decls[j + 1],
+        respect_decls[j],
+        s_depth,
+        right_rep_slots,
+        non_q_slots,
+        rem_tail,
+    );
+    let s_var = signature.arena.insert(Term::Variable(0));
+    let proj_s = qj.family.project(&mut signature.arena, s_var);
+    let mut lvl_l_proj_args =
+        Vec::with_capacity(left_rep_slots.len() + non_q_slots.len() + rem_q_slots.len());
+    for &slot in left_rep_slots {
+        lvl_l_proj_args.push(
+            signature
+                .arena
+                .insert(Term::Variable((s_depth - 1 - slot) as u32)),
+        );
+    }
+    for &slot in non_q_slots {
+        lvl_l_proj_args.push(
+            signature
+                .arena
+                .insert(Term::Variable((s_depth - 1 - slot) as u32)),
+        );
+    }
+    lvl_l_proj_args.push(proj_s);
+    for &slot in rem_tail {
+        lvl_l_proj_args.push(
+            signature
+                .arena
+                .insert(Term::Variable((s_depth - 1 - slot) as u32)),
+        );
+    }
+    let lvl_l_proj_s = signature
+        .arena
+        .apply_arguments(lvl_j_const, &lvl_l_proj_args);
+    let mut lvl_r_proj_args =
+        Vec::with_capacity(right_rep_slots.len() + non_q_slots.len() + rem_q_slots.len());
+    for &slot in right_rep_slots {
+        lvl_r_proj_args.push(
+            signature
+                .arena
+                .insert(Term::Variable((s_depth - 1 - slot) as u32)),
+        );
+    }
+    for &slot in non_q_slots {
+        lvl_r_proj_args.push(
+            signature
+                .arena
+                .insert(Term::Variable((s_depth - 1 - slot) as u32)),
+        );
+    }
+    lvl_r_proj_args.push(proj_s);
+    for &slot in rem_tail {
+        lvl_r_proj_args.push(
+            signature
+                .arena
+                .insert(Term::Variable((s_depth - 1 - slot) as u32)),
+        );
+    }
+    let lvl_r_proj_s = signature
+        .arena
+        .apply_arguments(lvl_j_const, &lvl_r_proj_args);
+    let next_l_s = apply_level_at_in_sig(
+        signature,
+        lvl_next_const,
+        s_depth,
+        &next_left_reps,
+        non_q_slots,
+        rem_tail,
+    );
+    let next_r_s = apply_level_at_in_sig(
+        signature,
+        lvl_next_const,
+        s_depth,
+        &next_right_reps,
+        non_q_slots,
+        rem_tail,
+    );
+    let beta_l = qj.family.law(
+        &mut signature.arena,
+        qj.family.scheme.lift_beta,
+        vec![ret_level.clone()],
+        &[ret_ty, ret_set_proof, f_left, r_left, s_var],
+    );
+    let beta_r = qj.family.law(
+        &mut signature.arena,
+        qj.family.scheme.lift_beta,
+        vec![ret_level.clone()],
+        &[ret_ty, ret_set_proof, f_right, r_right, s_var],
+    );
+    let sym_r = qj.family.identity_law(
+        &mut signature.arena,
+        qj.family.scheme.id_sym,
+        ret_level.clone(),
+        &[ret_ty, lvl_r_proj_s, next_r_s, beta_r],
+    );
+    let mid_to_r = qj.family.identity_law(
+        &mut signature.arena,
+        qj.family.scheme.id_trans,
+        ret_level.clone(),
+        &[ret_ty, next_l_s, next_r_s, lvl_r_proj_s, inner, sym_r],
+    );
+    let on_rep_body = qj.family.identity_law(
+        &mut signature.arena,
+        qj.family.scheme.id_trans,
+        ret_level.clone(),
+        &[
+            ret_ty,
+            lvl_l_proj_s,
+            next_l_s,
+            lvl_r_proj_s,
+            beta_l,
+            mid_to_r,
+        ],
+    );
+    let on_rep = signature.arena.insert(Term::Lambda {
+        domain: qj.family.carrier,
+        body: on_rep_body,
+    });
+
+    let c_depth = depth + 3;
+    let u_var = signature.arena.insert(Term::Variable(2));
+    let v_var = signature.arena.insert(Term::Variable(1));
+    let rv_var = signature.arena.insert(Term::Variable(0));
+    let proj_v = qj.family.project(&mut signature.arena, v_var);
+    let motive_3 = shift(&mut signature.arena, motive, 0, 3);
+    let on_rep_3 = shift(&mut signature.arena, on_rep, 0, 3);
+    let mut lvl_l_pv_args =
+        Vec::with_capacity(left_rep_slots.len() + non_q_slots.len() + rem_q_slots.len());
+    for &slot in left_rep_slots {
+        lvl_l_pv_args.push(
+            signature
+                .arena
+                .insert(Term::Variable((c_depth - 1 - slot) as u32)),
+        );
+    }
+    for &slot in non_q_slots {
+        lvl_l_pv_args.push(
+            signature
+                .arena
+                .insert(Term::Variable((c_depth - 1 - slot) as u32)),
+        );
+    }
+    lvl_l_pv_args.push(proj_v);
+    for &slot in rem_tail {
+        lvl_l_pv_args.push(
+            signature
+                .arena
+                .insert(Term::Variable((c_depth - 1 - slot) as u32)),
+        );
+    }
+    let lvl_l_pv = signature.arena.apply_arguments(lvl_j_const, &lvl_l_pv_args);
+    let mut lvl_r_pv_args =
+        Vec::with_capacity(right_rep_slots.len() + non_q_slots.len() + rem_q_slots.len());
+    for &slot in right_rep_slots {
+        lvl_r_pv_args.push(
+            signature
+                .arena
+                .insert(Term::Variable((c_depth - 1 - slot) as u32)),
+        );
+    }
+    for &slot in non_q_slots {
+        lvl_r_pv_args.push(
+            signature
+                .arena
+                .insert(Term::Variable((c_depth - 1 - slot) as u32)),
+        );
+    }
+    lvl_r_pv_args.push(proj_v);
+    for &slot in rem_tail {
+        lvl_r_pv_args.push(
+            signature
+                .arena
+                .insert(Term::Variable((c_depth - 1 - slot) as u32)),
+        );
+    }
+    let lvl_r_pv = signature.arena.apply_arguments(lvl_j_const, &lvl_r_pv_args);
+    let d_u = signature.arena.apply_arguments(on_rep_3, &[u_var]);
+    let d_v = signature.arena.apply_arguments(on_rep_3, &[v_var]);
+    let transported = qj.family.law(
+        &mut signature.arena,
+        qj.family.scheme.transport,
+        vec![ret_level.clone()],
+        &[motive_3, u_var, v_var, rv_var, d_u],
+    );
+    let coh_body = signature
+        .arena
+        .apply_arguments(ret_set_proof, &[lvl_l_pv, lvl_r_pv, transported, d_v]);
+    let u_for_r = signature.arena.insert(Term::Variable(1));
+    let v_for_r = signature.arena.insert(Term::Variable(0));
+    let shifted_rel = shift(
+        &mut signature.arena,
+        qj.family.relation,
+        0,
+        (depth + 2) as u32,
+    );
+    let rel_uv = signature
+        .arena
+        .apply_arguments(shifted_rel, &[u_for_r, v_for_r]);
+    let coh_r = signature.arena.insert(Term::Lambda {
+        domain: rel_uv,
+        body: coh_body,
+    });
+    let coh_v = signature.arena.insert(Term::Lambda {
+        domain: qj.family.carrier,
+        body: coh_r,
+    });
+    let coherence = signature.arena.insert(Term::Lambda {
+        domain: qj.family.carrier,
+        body: coh_v,
+    });
+
+    let subject = signature
+        .arena
+        .insert(Term::Variable((depth - 1 - z_slot) as u32));
+    qj.family.law(
+        &mut signature.arena,
+        qj.family.scheme.elim,
+        vec![ret_level.clone()],
+        &[motive, sets, on_rep, coherence, subject],
+    )
+}
+
+impl<'a, 'syntax> Lowerer<'a, 'syntax> {
     fn lower_expr(
         &mut self,
         expr: ExpressionHandle,
@@ -2475,6 +3464,130 @@ impl<'a, 'syntax> Lowerer<'a, 'syntax> {
         Ok(Some(decl))
     }
 
+    fn lower_proposition_static_arg(
+        &mut self,
+        arg: &syntax_trees::expression::StaticMachineArgument,
+        env: &[(&str, TermHandle)],
+    ) -> Checked<Option<TermHandle>> {
+        if arg.type_reference.is_valid() {
+            return self.lower_proposition_type_ref(arg.type_reference, env);
+        }
+        if let Some(app) = &arg.application {
+            if !app.lifetime_arguments.is_empty() || app.member.is_valid() {
+                return Ok(None);
+            }
+            let is_squash = super::super::access::library_member(
+                self.context,
+                &arg.path,
+                &["language", "core", "proof", "foundation"],
+                "Squash",
+            );
+            let is_box = super::super::access::library_member(
+                self.context,
+                &arg.path,
+                &["language", "core", "proof", "foundation"],
+                "Box",
+            );
+            if !is_squash && !is_box {
+                return Ok(None);
+            }
+            let [inner_arg] = app.arguments.as_ref() else {
+                return Ok(None);
+            };
+            let Some(inner) = self.lower_proposition_static_arg(inner_arg, env)? else {
+                return Ok(None);
+            };
+            return Ok(Some(if is_box {
+                self.signature.arena.insert(Term::Box { ty: inner })
+            } else {
+                self.signature.arena.insert(Term::Squash { ty: inner })
+            }));
+        }
+        Ok(None)
+    }
+
+    fn lower_proposition_type_ref(
+        &mut self,
+        type_ref: TypeReferenceHandle,
+        env: &[(&str, TermHandle)],
+    ) -> Checked<Option<TermHandle>> {
+        let syntax = self.context.syntax;
+        let node = syntax.type_references.type_reference(type_ref);
+        if let TypeReferenceNode::ConstExpression(inner_expr) = node {
+            return self.lower_proposition(*inner_expr, env);
+        }
+        if let TypeReferenceNode::StaticSelection(selection) = node {
+            let is_squash = super::super::access::library_member(
+                self.context,
+                &selection.path,
+                &["language", "core", "proof", "foundation"],
+                "Squash",
+            );
+            let is_box = super::super::access::library_member(
+                self.context,
+                &selection.path,
+                &["language", "core", "proof", "foundation"],
+                "Box",
+            );
+            if !is_squash && !is_box {
+                return Ok(None);
+            }
+            let Some(app) = selection.application.as_ref() else {
+                return Ok(None);
+            };
+            if !app.lifetime_arguments.is_empty() || app.member.is_valid() {
+                return Ok(None);
+            }
+            let [arg] = app.arguments.as_ref() else {
+                return Ok(None);
+            };
+            let Some(inner) = self.lower_proposition_static_arg(arg, env)? else {
+                return Ok(None);
+            };
+            return Ok(Some(if is_box {
+                self.signature.arena.insert(Term::Box { ty: inner })
+            } else {
+                self.signature.arena.insert(Term::Squash { ty: inner })
+            }));
+        }
+        if let TypeReferenceNode::Generic {
+            base_name,
+            arguments,
+            lifetime_arguments,
+        } = node
+            && lifetime_arguments.is_empty()
+        {
+            let is_squash = super::super::access::library_member(
+                self.context,
+                std::slice::from_ref(base_name),
+                &["language", "core", "proof", "foundation"],
+                "Squash",
+            );
+            let is_box = super::super::access::library_member(
+                self.context,
+                std::slice::from_ref(base_name),
+                &["language", "core", "proof", "foundation"],
+                "Box",
+            );
+            if !is_squash && !is_box {
+                return Ok(None);
+            }
+            let arg_handles = syntax.type_references.type_reference_handles(*arguments);
+            let [arg_ref] = arg_handles else {
+                return Ok(None);
+            };
+            let Some(inner) = self.lower_proposition_type_ref(*arg_ref, env)? else {
+                return Ok(None);
+            };
+            return Ok(Some(if is_box {
+                self.signature.arena.insert(Term::Box { ty: inner })
+            } else {
+                self.signature.arena.insert(Term::Squash { ty: inner })
+            }));
+        }
+        Ok(None)
+    }
+
     fn lower_proposition(
         &mut self,
         expr: ExpressionHandle,
@@ -2496,15 +3609,7 @@ impl<'a, 'syntax> Lowerer<'a, 'syntax> {
                     let [arg] = app.arguments.as_ref() else {
                         return Ok(None);
                     };
-                    if !arg.type_reference.is_valid() {
-                        return Ok(None);
-                    }
-                    let TypeReferenceNode::ConstExpression(inner_expr) =
-                        syntax.type_references.type_reference(arg.type_reference)
-                    else {
-                        return Ok(None);
-                    };
-                    let Some(inner) = self.lower_proposition(*inner_expr, env)? else {
+                    let Some(inner) = self.lower_proposition_static_arg(arg, env)? else {
                         return Ok(None);
                     };
                     return Ok(Some(
@@ -2520,15 +3625,7 @@ impl<'a, 'syntax> Lowerer<'a, 'syntax> {
                     let [arg] = app.arguments.as_ref() else {
                         return Ok(None);
                     };
-                    if !arg.type_reference.is_valid() {
-                        return Ok(None);
-                    }
-                    let TypeReferenceNode::ConstExpression(inner_expr) =
-                        syntax.type_references.type_reference(arg.type_reference)
-                    else {
-                        return Ok(None);
-                    };
-                    let Some(inner) = self.lower_proposition(*inner_expr, env)? else {
+                    let Some(inner) = self.lower_proposition_static_arg(arg, env)? else {
                         return Ok(None);
                     };
                     return Ok(Some(self.signature.arena.insert(Term::Box { ty: inner })));

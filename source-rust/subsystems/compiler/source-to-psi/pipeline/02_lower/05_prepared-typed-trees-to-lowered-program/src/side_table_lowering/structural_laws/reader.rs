@@ -491,6 +491,36 @@ impl Reader<'_, '_, '_> {
                     }
                     return self.apply_definition(symbol, arguments, depth);
                 }
+                // Direct call to a lifted quotient operation (`Quotient::lift` / `Quotient::define`).
+                if let Some(callee_sym) = call_target_machine_symbol(context, expression, call)
+                    && let Some(item_h) = context.item_for_symbol(callee_sym)
+                    && let Item::Machine(callee_machine) = syntax.items.item(item_h)
+                    && quotient_lift_call(context, callee_machine).is_some()
+                    && quotient_lift_recursive_carrier(context, callee_machine)
+                        == Some(self.carrier.symbol)
+                {
+                    let mut operand_args = Vec::new();
+                    for &argument in syntax.expressions.expression_handles(call.arguments) {
+                        let Value::Term(term) = self.proof_value(argument, bindings, depth + 1)?
+                        else {
+                            return None;
+                        };
+                        operand_args.push(term);
+                    }
+                    let dummy_id = MachineId::new(1).expect("1 is nonzero");
+                    let lifted_decl = ensure_lifted_quotient_function_for_carrier(
+                        context,
+                        self.carrier,
+                        self.signature,
+                        callee_machine,
+                        callee_sym,
+                        dummy_id,
+                        &mut FuelContext::default(),
+                    )
+                    .ok()
+                    .flatten()?;
+                    return Some(Value::Term(Operand::Apply(lifted_decl, operand_args)));
+                }
                 // Direct call to an inherited trait operation override (e.g. `add(a, b)` -> `plus(a, b)`).
                 if !call.receiver.is_valid()
                     && call.machine_arguments.is_empty()
@@ -811,6 +841,30 @@ impl Reader<'_, '_, '_> {
                     self.declared_functions.push((op_symbol, declaration));
                 }
                 Some(Value::Term(Operand::Apply(declaration, vec![left, right])))
+            }
+            ExpressionNode::Cast(cast_handle) => {
+                let cast = syntax.expressions.cast(*cast_handle);
+                let (quotient_sym, carrier_sym) =
+                    quotient_recursive_carrier(context, cast.target_type)?;
+                if carrier_sym != self.carrier.symbol {
+                    return None;
+                }
+                let Value::Term(inner) = self.proof_value(cast.value, bindings, depth + 1)? else {
+                    return None;
+                };
+                let dummy_id = MachineId::new(1).expect("1 is nonzero");
+                let (quotient_decl, _) = ensure_quotient_declaration(
+                    context,
+                    self.carrier,
+                    self.signature,
+                    quotient_sym,
+                    dummy_id,
+                )
+                .ok()?;
+                Some(Value::Term(Operand::QuotientProject(
+                    quotient_decl,
+                    std::sync::Arc::new(inner),
+                )))
             }
             _ => None,
         }

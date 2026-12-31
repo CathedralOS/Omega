@@ -232,7 +232,9 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         if let Some(induct_expr) = self.try_lower_quotient_induct_call(call)? {
             return Ok(induct_expr);
         }
-        if let Some(quotient_expr) = self.try_lower_quotient_lift_call(call, result_type, source)? {
+        if let Some(quotient_expr) =
+            self.try_lower_quotient_lift_call(handle, call, result_type, source)?
+        {
             return Ok(quotient_expr);
         }
         if let Some(operation) = self

@@ -1,4 +1,5 @@
 use mathematical_definitions.omg;
+use quotient_relations.omg;
 use rankings.omg;
 use rankings_and_theorems.omg;
 use theorems.omg;
@@ -1353,4 +1354,507 @@ public machine test_mathematical_definition_eligibility_and_dependency_order()
     assert_true(cyclic_outcome.status == |mathematical_definitions|::PLAN_OK);
     assert_true(cyclic_outcome.emitted_count == 2u64 && cyclic_outcome.cyclic_count == 2u64);
     assert_true(ordered[0u64] == 0u32 && ordered[1u64] == 1u32);
+}
+
+public machine test_quotient_relation_preservation_and_lift_correspondence()
+    satisfies Stage05RankingsAndTheoremsTests::run
+    crashes? Trap
+{
+    // Two quotients over the same carrier (symbol 100) with distinct relations
+    // (same_sign=200, same_parity=201), transparent alias (202), boxed-squash (203),
+    // and higher-universe level-polymorphic relation (204, Type<1>) whose conformances
+    // (300..304) share identically named law members distinguished strictly by symbol ID.
+    let laws: [|quotient_relations|::LawStatementRecord; 16] = [
+        // Conformance 300 (`SameSign` over carrier 100, relation 200)
+        |quotient_relations|::LawStatementRecord {
+            conformance_symbol: 300u32,
+            member_symbol: 400u32,
+            statement_slot: 10u32,
+            law_role: |quotient_relations|::LAW_ROLE_PROOFS_AGREE,
+            contract_valid: true
+        },
+        |quotient_relations|::LawStatementRecord {
+            conformance_symbol: 300u32,
+            member_symbol: 401u32,
+            statement_slot: 11u32,
+            law_role: |quotient_relations|::LAW_ROLE_REFLEXIVE,
+            contract_valid: true
+        },
+        |quotient_relations|::LawStatementRecord {
+            conformance_symbol: 300u32,
+            member_symbol: 402u32,
+            statement_slot: 12u32,
+            law_role: |quotient_relations|::LAW_ROLE_SYMMETRIC,
+            contract_valid: true
+        },
+        |quotient_relations|::LawStatementRecord {
+            conformance_symbol: 300u32,
+            member_symbol: 403u32,
+            statement_slot: 13u32,
+            law_role: |quotient_relations|::LAW_ROLE_TRANSITIVE,
+            contract_valid: true
+        },
+        // Conformance 301 (`SameParity` over same carrier 100, relation 201)
+        |quotient_relations|::LawStatementRecord {
+            conformance_symbol: 301u32,
+            member_symbol: 410u32,
+            statement_slot: 20u32,
+            law_role: |quotient_relations|::LAW_ROLE_PROOFS_AGREE,
+            contract_valid: true
+        },
+        |quotient_relations|::LawStatementRecord {
+            conformance_symbol: 301u32,
+            member_symbol: 411u32,
+            statement_slot: 21u32,
+            law_role: |quotient_relations|::LAW_ROLE_REFLEXIVE,
+            contract_valid: true
+        },
+        |quotient_relations|::LawStatementRecord {
+            conformance_symbol: 301u32,
+            member_symbol: 412u32,
+            statement_slot: 22u32,
+            law_role: |quotient_relations|::LAW_ROLE_SYMMETRIC,
+            contract_valid: true
+        },
+        |quotient_relations|::LawStatementRecord {
+            conformance_symbol: 301u32,
+            member_symbol: 413u32,
+            statement_slot: 23u32,
+            law_role: |quotient_relations|::LAW_ROLE_TRANSITIVE,
+            contract_valid: true
+        },
+        // Conformance 303 (`BoxedSameSign` over carrier 100, relation 203)
+        |quotient_relations|::LawStatementRecord {
+            conformance_symbol: 303u32,
+            member_symbol: 420u32,
+            statement_slot: 30u32,
+            law_role: |quotient_relations|::LAW_ROLE_PROOFS_AGREE,
+            contract_valid: true
+        },
+        |quotient_relations|::LawStatementRecord {
+            conformance_symbol: 303u32,
+            member_symbol: 421u32,
+            statement_slot: 31u32,
+            law_role: |quotient_relations|::LAW_ROLE_REFLEXIVE,
+            contract_valid: true
+        },
+        |quotient_relations|::LawStatementRecord {
+            conformance_symbol: 303u32,
+            member_symbol: 422u32,
+            statement_slot: 32u32,
+            law_role: |quotient_relations|::LAW_ROLE_SYMMETRIC,
+            contract_valid: true
+        },
+        |quotient_relations|::LawStatementRecord {
+            conformance_symbol: 303u32,
+            member_symbol: 423u32,
+            statement_slot: 33u32,
+            law_role: |quotient_relations|::LAW_ROLE_TRANSITIVE,
+            contract_valid: true
+        },
+        // Conformance 304 (`BoxedHigherSign<0>` over carrier 100, relation 204, Type<1>)
+        |quotient_relations|::LawStatementRecord {
+            conformance_symbol: 304u32,
+            member_symbol: 430u32,
+            statement_slot: 40u32,
+            law_role: |quotient_relations|::LAW_ROLE_PROOFS_AGREE,
+            contract_valid: true
+        },
+        |quotient_relations|::LawStatementRecord {
+            conformance_symbol: 304u32,
+            member_symbol: 431u32,
+            statement_slot: 41u32,
+            law_role: |quotient_relations|::LAW_ROLE_REFLEXIVE,
+            contract_valid: true
+        },
+        |quotient_relations|::LawStatementRecord {
+            conformance_symbol: 304u32,
+            member_symbol: 432u32,
+            statement_slot: 42u32,
+            law_role: |quotient_relations|::LAW_ROLE_SYMMETRIC,
+            contract_valid: true
+        },
+        |quotient_relations|::LawStatementRecord {
+            conformance_symbol: 304u32,
+            member_symbol: 433u32,
+            statement_slot: 43u32,
+            law_role: |quotient_relations|::LAW_ROLE_TRANSITIVE,
+            contract_valid: true
+        }
+    ];
+
+    // Positive 1: Two quotients over same carrier keep distinct exact law slots and relation terms.
+    let sign_spec: |quotient_relations|::QuotientRelationSpec = |quotient_relations|::QuotientRelationSpec {
+        quotient_symbol: 500u32,
+        carrier_symbol: 100u32,
+        relation_symbol: 200u32,
+        relation_term_id: 900u32,
+        carrier_level: 0u32,
+        relation_level: 0u32,
+        relation_body_kind: |quotient_relations|::REL_BODY_IDENTITY,
+        relation_level_arity: 0u32,
+        supplied_level_count: 0u32,
+        all_args_are_levels: true,
+        relation_is_bare_identity: false
+    };
+    let sign_conf: |quotient_relations|::QuotientConformanceSpec = |quotient_relations|::QuotientConformanceSpec {
+        conformance_symbol: 300u32,
+        carrier_symbol: 100u32,
+        relation_symbol: 200u32,
+        level_args_match: true,
+        proofs_agree_symbol: 400u32,
+        reflexive_symbol: 401u32,
+        symmetric_symbol: 402u32,
+        transitive_symbol: 403u32
+    };
+    let sign_outcome: |quotient_relations|::QuotientAdmissionOutcome = |rankings_and_theorems|::admit_quotient_relation(sign_spec, sign_conf, @laws[..]);
+    assert_true(sign_outcome.status == |quotient_relations|::QUOTIENT_OK && sign_outcome.relation_term_id == 900u32 && sign_outcome.symmetric_slot == 12u32
+        && sign_outcome.quotient_sort_level == 0u32);
+
+    let parity_spec: |quotient_relations|::QuotientRelationSpec = |quotient_relations|::QuotientRelationSpec {
+        quotient_symbol: 501u32,
+        carrier_symbol: 100u32,
+        relation_symbol: 201u32,
+        relation_term_id: 901u32,
+        carrier_level: 0u32,
+        relation_level: 0u32,
+        relation_body_kind: |quotient_relations|::REL_BODY_IDENTITY,
+        relation_level_arity: 0u32,
+        supplied_level_count: 0u32,
+        all_args_are_levels: true,
+        relation_is_bare_identity: false
+    };
+    let parity_conf: |quotient_relations|::QuotientConformanceSpec = |quotient_relations|::QuotientConformanceSpec {
+        conformance_symbol: 301u32,
+        carrier_symbol: 100u32,
+        relation_symbol: 201u32,
+        level_args_match: true,
+        proofs_agree_symbol: 410u32,
+        reflexive_symbol: 411u32,
+        symmetric_symbol: 412u32,
+        transitive_symbol: 413u32
+    };
+    let parity_outcome: |quotient_relations|::QuotientAdmissionOutcome = |rankings_and_theorems|::admit_quotient_relation(parity_spec, parity_conf, @laws[..]);
+    assert_true(parity_outcome.status == |quotient_relations|::QUOTIENT_OK && parity_outcome.relation_term_id == 901u32 && parity_outcome.symmetric_slot == 22u32);
+
+    // Positive 2: Boxed squashed relation (`Real.converges` shape) and higher-universe `Type<1>` relation.
+    let boxed_spec: |quotient_relations|::QuotientRelationSpec = |quotient_relations|::QuotientRelationSpec {
+        quotient_symbol: 503u32,
+        carrier_symbol: 100u32,
+        relation_symbol: 203u32,
+        relation_term_id: 903u32,
+        carrier_level: 0u32,
+        relation_level: 0u32,
+        relation_body_kind: |quotient_relations|::REL_BODY_BOX_SQUASH,
+        relation_level_arity: 0u32,
+        supplied_level_count: 0u32,
+        all_args_are_levels: true,
+        relation_is_bare_identity: false
+    };
+    let boxed_conf: |quotient_relations|::QuotientConformanceSpec = |quotient_relations|::QuotientConformanceSpec {
+        conformance_symbol: 303u32,
+        carrier_symbol: 100u32,
+        relation_symbol: 203u32,
+        level_args_match: true,
+        proofs_agree_symbol: 420u32,
+        reflexive_symbol: 421u32,
+        symmetric_symbol: 422u32,
+        transitive_symbol: 423u32
+    };
+    let boxed_outcome: |quotient_relations|::QuotientAdmissionOutcome = |rankings_and_theorems|::admit_quotient_relation(boxed_spec, boxed_conf, @laws[..]);
+    assert_true(boxed_outcome.status == |quotient_relations|::QUOTIENT_OK && boxed_outcome.proofs_agree_slot == 30u32);
+
+    let higher_spec: |quotient_relations|::QuotientRelationSpec = |quotient_relations|::QuotientRelationSpec {
+        quotient_symbol: 504u32,
+        carrier_symbol: 100u32,
+        relation_symbol: 204u32,
+        relation_term_id: 904u32,
+        carrier_level: 0u32,
+        relation_level: 1u32,
+        relation_body_kind: |quotient_relations|::REL_BODY_DEPENDENT_ARROW,
+        relation_level_arity: 1u32,
+        supplied_level_count: 1u32,
+        all_args_are_levels: true,
+        relation_is_bare_identity: false
+    };
+    let higher_conf: |quotient_relations|::QuotientConformanceSpec = |quotient_relations|::QuotientConformanceSpec {
+        conformance_symbol: 304u32,
+        carrier_symbol: 100u32,
+        relation_symbol: 204u32,
+        level_args_match: true,
+        proofs_agree_symbol: 430u32,
+        reflexive_symbol: 431u32,
+        symmetric_symbol: 432u32,
+        transitive_symbol: 433u32
+    };
+    let higher_outcome: |quotient_relations|::QuotientAdmissionOutcome = |rankings_and_theorems|::admit_quotient_relation(higher_spec, higher_conf, @laws[..]);
+    assert_true(higher_outcome.status == |quotient_relations|::QUOTIENT_OK && higher_outcome.quotient_sort_level == 1u32);
+
+    // Negative twins for quotient admission:
+    // (a) Unsupported relation body fails closed (no fallback to Identity).
+    let unsupported_spec: |quotient_relations|::QuotientRelationSpec = |quotient_relations|::QuotientRelationSpec {
+        quotient_symbol: 505u32,
+        carrier_symbol: 100u32,
+        relation_symbol: 200u32,
+        relation_term_id: 905u32,
+        carrier_level: 0u32,
+        relation_level: 0u32,
+        relation_body_kind: |quotient_relations|::REL_BODY_UNSUPPORTED,
+        relation_level_arity: 0u32,
+        supplied_level_count: 0u32,
+        all_args_are_levels: true,
+        relation_is_bare_identity: false
+    };
+    assert_true(|rankings_and_theorems|::admit_quotient_relation(unsupported_spec, sign_conf, @laws[..]).status == |quotient_relations|::QUOTIENT_ERR_UNSUPPORTED_RELATION_BODY);
+
+    // (b) Crossed evidence (`SameSign` conformance selected for `same_parity` quotient).
+    assert_true(|rankings_and_theorems|::admit_quotient_relation(parity_spec, sign_conf, @laws[..]).status == |quotient_relations|::QUOTIENT_ERR_CROSSED_EVIDENCE);
+
+    // (c) Invalid level substitution (non-level arg, wrong arity, mismatched conformance level).
+    let non_level_spec: |quotient_relations|::QuotientRelationSpec = |quotient_relations|::QuotientRelationSpec {
+        quotient_symbol: 504u32,
+        carrier_symbol: 100u32,
+        relation_symbol: 204u32,
+        relation_term_id: 904u32,
+        carrier_level: 0u32,
+        relation_level: 1u32,
+        relation_body_kind: |quotient_relations|::REL_BODY_DEPENDENT_ARROW,
+        relation_level_arity: 1u32,
+        supplied_level_count: 1u32,
+        all_args_are_levels: false,
+        relation_is_bare_identity: false
+    };
+    assert_true(|rankings_and_theorems|::admit_quotient_relation(non_level_spec, higher_conf, @laws[..]).status == |quotient_relations|::QUOTIENT_ERR_INVALID_LEVEL_SUBST);
+
+    let wrong_arity_spec: |quotient_relations|::QuotientRelationSpec = |quotient_relations|::QuotientRelationSpec {
+        quotient_symbol: 504u32,
+        carrier_symbol: 100u32,
+        relation_symbol: 204u32,
+        relation_term_id: 904u32,
+        carrier_level: 0u32,
+        relation_level: 1u32,
+        relation_body_kind: |quotient_relations|::REL_BODY_DEPENDENT_ARROW,
+        relation_level_arity: 1u32,
+        supplied_level_count: 2u32,
+        all_args_are_levels: true,
+        relation_is_bare_identity: false
+    };
+    assert_true(|rankings_and_theorems|::admit_quotient_relation(wrong_arity_spec, higher_conf, @laws[..]).status == |quotient_relations|::QUOTIENT_ERR_INVALID_LEVEL_SUBST);
+
+    let mismatched_level_conf: |quotient_relations|::QuotientConformanceSpec = |quotient_relations|::QuotientConformanceSpec {
+        conformance_symbol: 304u32,
+        carrier_symbol: 100u32,
+        relation_symbol: 204u32,
+        level_args_match: false,
+        proofs_agree_symbol: 430u32,
+        reflexive_symbol: 431u32,
+        symmetric_symbol: 432u32,
+        transitive_symbol: 433u32
+    };
+    assert_true(|rankings_and_theorems|::admit_quotient_relation(higher_spec, mismatched_level_conf, @laws[..]).status == |quotient_relations|::QUOTIENT_ERR_INVALID_LEVEL_SUBST);
+
+    // (d) Broken second conformance law never falls back to first conformance's same-named law.
+    let broken_parity_laws: [|quotient_relations|::LawStatementRecord; 8] = [
+        laws[0u64],
+        laws[1u64],
+        laws[2u64],
+        laws[3u64],
+        laws[4u64],
+        laws[5u64],
+        |quotient_relations|::LawStatementRecord {
+            conformance_symbol: 301u32,
+            member_symbol: 412u32,
+            statement_slot: 22u32,
+            law_role: |quotient_relations|::LAW_ROLE_SYMMETRIC,
+            contract_valid: false
+        },
+        laws[7u64]
+    ];
+    assert_true(|rankings_and_theorems|::admit_quotient_relation(parity_spec, parity_conf, @broken_parity_laws[..]).status == |quotient_relations|::QUOTIENT_ERR_MISSING_EQUIVALENCE_LAW);
+
+    // Positive 3: Binary and adapted lift congruence + point equation checks.
+    let accepted_sign_rels: [u32; 2] = [200u32, 202u32];
+    mutable matched_slots: [bool8; 4] = [false, false, false, false];
+    let binary_bindings: [|quotient_relations|::LiftArgBinding; 2] = [
+        |quotient_relations|::LiftArgBinding {
+            arg_kind: |quotient_relations|::ARG_KIND_QUOTIENT_FORMAL,
+            quotient_slot: 0u32,
+            left_formal: 0u32,
+            right_formal: 1u32,
+            adapted_expr_id: 0u32
+        },
+        |quotient_relations|::LiftArgBinding {
+            arg_kind: |quotient_relations|::ARG_KIND_QUOTIENT_FORMAL,
+            quotient_slot: 1u32,
+            left_formal: 2u32,
+            right_formal: 3u32,
+            adapted_expr_id: 0u32
+        }
+    ];
+    let binary_premises: [|quotient_relations|::LiftPremiseRecord; 2] = [
+        |quotient_relations|::LiftPremiseRecord {
+            premise_kind: |quotient_relations|::PREM_KIND_RELATION,
+            relation_symbol: 200u32,
+            left_formal: 0u32,
+            right_formal: 1u32
+        },
+        |quotient_relations|::LiftPremiseRecord {
+            premise_kind: |quotient_relations|::PREM_KIND_RELATION,
+            relation_symbol: 202u32,
+            left_formal: 2u32,
+            right_formal: 3u32
+        }
+    ];
+    let binary_op: |quotient_relations|::LiftOperationSpec = |quotient_relations|::LiftOperationSpec {
+        operation_symbol: 700u32,
+        quotient_param_count: 2u32,
+        plain_param_count: 0u32,
+        plain_op_arg_count: 0u32,
+        op_requires_count: 0u32,
+        result_is_quotient: true,
+        result_relation_symbol: 200u32,
+        source_relation_is_bare_identity: false
+    };
+    let binary_resp: |quotient_relations|::LiftRespectsSpec = |quotient_relations|::LiftRespectsSpec {
+        formal_count: 4u32,
+        conclusion_operation_symbol: 700u32,
+        conclusion_relation_symbol: 200u32,
+        conclusion_is_identity: false,
+        conclusion_mapping_exact: true,
+        uses_universal_op_form: false
+    };
+    let binary_out: |quotient_relations|::LiftAdmissionOutcome = |rankings_and_theorems|::admit_quotient_lift_correspondence(
+        binary_op,
+        binary_resp,
+        @binary_bindings[..],
+        @binary_premises[..],
+        @accepted_sign_rels[..],
+        @accepted_sign_rels[..],
+        @mutable matched_slots[..]
+    );
+    assert_true(binary_out.status == |quotient_relations|::LIFT_OK && binary_out.matched_quotient_premises == 2u32);
+
+    // Adapted constant lift (`join_with_zero(left) -> Quotient::lift::<join_rep, join_adapted_respects>(left, Rep::Zero)`): Form A universal op-argument respects.
+    let adapted_bindings: [|quotient_relations|::LiftArgBinding; 2] = [
+        |quotient_relations|::LiftArgBinding {
+            arg_kind: |quotient_relations|::ARG_KIND_QUOTIENT_FORMAL,
+            quotient_slot: 0u32,
+            left_formal: 0u32,
+            right_formal: 1u32,
+            adapted_expr_id: 0u32
+        },
+        |quotient_relations|::LiftArgBinding {
+            arg_kind: |quotient_relations|::ARG_KIND_ADAPTED_EXPR,
+            quotient_slot: 0u32,
+            left_formal: 2u32,
+            right_formal: 2u32,
+            adapted_expr_id: 88u32
+        }
+    ];
+    let adapted_premises: [|quotient_relations|::LiftPremiseRecord; 1] = [|quotient_relations|::LiftPremiseRecord { premise_kind: |quotient_relations|::PREM_KIND_RELATION, relation_symbol: 200u32, left_formal: 0u32, right_formal: 1u32 }];
+    let adapted_op: |quotient_relations|::LiftOperationSpec = |quotient_relations|::LiftOperationSpec {
+        operation_symbol: 700u32,
+        quotient_param_count: 1u32,
+        plain_param_count: 0u32,
+        plain_op_arg_count: 1u32,
+        op_requires_count: 0u32,
+        result_is_quotient: true,
+        result_relation_symbol: 200u32,
+        source_relation_is_bare_identity: false
+    };
+    let adapted_resp: |quotient_relations|::LiftRespectsSpec = |quotient_relations|::LiftRespectsSpec {
+        formal_count: 3u32,
+        conclusion_operation_symbol: 700u32,
+        conclusion_relation_symbol: 200u32,
+        conclusion_is_identity: false,
+        conclusion_mapping_exact: true,
+        uses_universal_op_form: true
+    };
+    let adapted_out: |quotient_relations|::LiftAdmissionOutcome = |rankings_and_theorems|::admit_quotient_lift_correspondence(
+        adapted_op,
+        adapted_resp,
+        @adapted_bindings[..],
+        @adapted_premises[..],
+        @accepted_sign_rels[..],
+        @accepted_sign_rels[..],
+        @mutable matched_slots[..]
+    );
+    assert_true(adapted_out.status == |quotient_relations|::LIFT_OK && adapted_out.used_universal_op_form);
+
+    // Negative twins for lifted operations:
+    // (a) Finer relation (`Identity::<Rep>` instead of `same_sign`).
+    let finer_premises: [|quotient_relations|::LiftPremiseRecord; 1] = [|quotient_relations|::LiftPremiseRecord { premise_kind: |quotient_relations|::PREM_KIND_RAW_IDENTITY, relation_symbol: 0u32, left_formal: 0u32, right_formal: 1u32 }];
+    assert_true(|rankings_and_theorems|::admit_quotient_lift_correspondence(
+        adapted_op,
+        adapted_resp,
+        @adapted_bindings[..],
+        @finer_premises[..],
+        @accepted_sign_rels[..],
+        @accepted_sign_rels[..],
+        @mutable matched_slots[..]
+    ).status == |quotient_relations|::LIFT_ERR_FINER_OR_MISMATCHED_RELATION);
+
+    // (b) Extra unrelated premise not required by `op`.
+    let extra_premises: [|quotient_relations|::LiftPremiseRecord; 2] = [
+        |quotient_relations|::LiftPremiseRecord {
+            premise_kind: |quotient_relations|::PREM_KIND_RELATION,
+            relation_symbol: 200u32,
+            left_formal: 0u32,
+            right_formal: 1u32
+        },
+        |quotient_relations|::LiftPremiseRecord {
+            premise_kind: |quotient_relations|::PREM_KIND_EXTRA_UNRELATED,
+            relation_symbol: 999u32,
+            left_formal: 0u32,
+            right_formal: 0u32
+        }
+    ];
+    assert_true(|rankings_and_theorems|::admit_quotient_lift_correspondence(
+        adapted_op,
+        adapted_resp,
+        @adapted_bindings[..],
+        @extra_premises[..],
+        @accepted_sign_rels[..],
+        @accepted_sign_rels[..],
+        @mutable matched_slots[..]
+    ).status == |quotient_relations|::LIFT_ERR_EXTRA_PREMISE);
+
+    // (c) Wrong argument mapping in respects conclusion.
+    let bad_mapping_resp: |quotient_relations|::LiftRespectsSpec = |quotient_relations|::LiftRespectsSpec {
+        formal_count: 4u32,
+        conclusion_operation_symbol: 700u32,
+        conclusion_relation_symbol: 200u32,
+        conclusion_is_identity: false,
+        conclusion_mapping_exact: false,
+        uses_universal_op_form: false
+    };
+    assert_true(|rankings_and_theorems|::admit_quotient_lift_correspondence(
+        binary_op,
+        bad_mapping_resp,
+        @binary_bindings[..],
+        @binary_premises[..],
+        @accepted_sign_rels[..],
+        @accepted_sign_rels[..],
+        @mutable matched_slots[..]
+    ).status == |quotient_relations|::LIFT_ERR_WRONG_OPERATION_OR_MAPPING);
+
+    // (d) Point equation positive and negative twin (wrong operation symbol).
+    let good_point: |quotient_relations|::LiftPointEquationInput = |quotient_relations|::LiftPointEquationInput {
+        lifted_operation_symbol: 700u32,
+        expected_operation_symbol: 700u32,
+        expected_adapted_expr_id: 88u32,
+        actual_adapted_expr_id: 88u32,
+        result_is_quotient: true,
+        expected_result_quotient: true
+    };
+    let bad_point: |quotient_relations|::LiftPointEquationInput = |quotient_relations|::LiftPointEquationInput {
+        lifted_operation_symbol: 700u32,
+        expected_operation_symbol: 701u32,
+        expected_adapted_expr_id: 88u32,
+        actual_adapted_expr_id: 88u32,
+        result_is_quotient: true,
+        expected_result_quotient: true
+    };
+    assert_true(|rankings_and_theorems|::verify_quotient_point_equation(good_point) == |quotient_relations|::LIFT_OK);
+    assert_true(|rankings_and_theorems|::verify_quotient_point_equation(bad_point) == |quotient_relations|::LIFT_ERR_POINT_EQUATION_MISMATCH);
 }
