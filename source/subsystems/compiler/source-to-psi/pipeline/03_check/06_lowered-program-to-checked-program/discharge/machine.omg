@@ -5072,7 +5072,52 @@ machine discharge_block_obligations_single_path(
                                                         ),
                                                     false -> false
                                                 };
-                                                match !|goals|::discharge_status_is_proved(d_out.status) && !rank_proved {
+                                                let strict_ok: bool8 = |goals|::discharge_status_is_proved(d_out.status) || rank_proved;
+                                                let has_pres_fallback: bool8 = !strict_ok && obl_row.kind == |lp_obl|::OBL_RANK_COMPARISON && obl_row.aux_tag == 1u8
+                                                    && obl_row.primary_id > 0u64 && obl_row.primary_id <= 4294967295u64;
+                                                let pres_goal_id: u32 = match has_pres_fallback {
+                                                    true -> obl_row.primary_id as u32,
+                                                    false -> 0u32
+                                                };
+                                                let pres_out: |goals|::DischargeOutcome = match has_pres_fallback {
+                                                    false -> d_out,
+                                                    true ->
+                                                        |goals|::discharge_goal_symbolic(
+                                                            |goals|::DischargeTarget {
+                                                                mode: |goals|::DISCHARGE_MODE_OBLIGATION,
+                                                                machine_id: machine_id,
+                                                                obligation_id: local_obl_id,
+                                                                evidence_identity: local_obl_id,
+                                                                arrival_block_id: 0u32,
+                                                                point: obl_row.created_at,
+                                                                goal_prop_id: pres_goal_id
+                                                            },
+                                                            @prepared.graph_dom,
+                                                            @program.wave_tables.knowledge,
+                                                            |dynamic_buffer|::as_slice::<|lp_val|::ValueRow>(@program.wave_tables.values),
+                                                            @program.wave_tables.invocations,
+                                                            work_arena,
+                                                            @program.symbolic_catalog,
+                                                            prover_pool,
+                                                            verify_scratch,
+                                                            @prepared.knowledge_index,
+                                                            ledger_batch,
+                                                            discharge_scratch
+                                                        )
+                                                };
+                                                let pres_rank_ok: bool8 = match has_pres_fallback && !|goals|::discharge_status_is_proved(pres_out.status)
+                                                        && !discharge_scratch.floor_only {
+                                                    true ->
+                                                        try_prove_rank_goal_symbolic(
+                                                            @$work_arena,
+                                                            |dynamic_buffer|::as_slice::<u32>(@verify_scratch.hypotheses.assumptions),
+                                                            |dynamic_buffer|::as_slice::<u32>(@verify_scratch.hypotheses.axioms),
+                                                            pres_goal_id
+                                                        ),
+                                                    false -> false
+                                                };
+                                                let pres_ok: bool8 = has_pres_fallback && (|goals|::discharge_status_is_proved(pres_out.status) || pres_rank_ok);
+                                                match !strict_ok && !pres_ok {
                                                     true ->
                                                         build_obligation_failure_stats(
                                                             program,
@@ -5091,16 +5136,31 @@ machine discharge_block_obligations_single_path(
                                                             escalated_proved
                                                         ),
                                                     false -> {
-                                                        let d_kind: u8 = match d_out.status == |goals|::DISCHARGE_STATUS_PROVED_SEAL_REUSE {
-                                                            true -> |sem_facts|::DISCHARGED_KIND_PROOF_EVIDENCE,
-                                                            false -> |sem_facts|::DISCHARGED_KIND_PROOF_EVIDENCE
+                                                        let d_kind: u8 = |sem_facts|::DISCHARGED_KIND_PROOF_EVIDENCE;
+                                                        let recorded_row: |lp_obl|::ObligationRow = match pres_ok {
+                                                            false -> obl_row,
+                                                            true ->
+                                                                |lp_obl|::ObligationRow {
+                                                                    kind: obl_row.kind,
+                                                                    primary_id: obl_row.primary_id,
+                                                                    secondary_id: obl_row.secondary_id,
+                                                                    aux_tag: 3u8,
+                                                                    aux_id: obl_row.aux_id,
+                                                                    created_at: obl_row.created_at
+                                                                }
                                                         };
                                                         let rec2: |sem_facts|::DischargedObligationRecord = |sem_facts|::DischargedObligationRecord {
                                                             obligation_id: local_obl_id,
-                                                            row: obl_row,
+                                                            row: recorded_row,
                                                             discharged_kind: d_kind,
-                                                            goal_prop_id: built.goal_prop_id,
-                                                            proof_root_id: d_out.proof_root_id,
+                                                            goal_prop_id: match pres_ok {
+                                                                true -> pres_goal_id,
+                                                                false -> built.goal_prop_id
+                                                            },
+                                                            proof_root_id: match pres_ok {
+                                                                true -> pres_out.proof_root_id,
+                                                                false -> d_out.proof_root_id
+                                                            },
                                                             has_seal: false,
                                                             seal_fingerprint: |sem_facts|::zero_fingerprint32(),
                                                             proved: true
@@ -7156,6 +7216,34 @@ public machine check_machine_symbolic(
         outcome
     }
 
+    machine callee_has_preserving_only_call(
+        inv_rows: @[|lp_edges|::InvocationRow],
+        discharged: @[|sem_facts|::DischargedObligationRecord],
+        target_callee_id: u32,
+        cursor: u64
+    ) -> bool8
+        requires cursor <= discharged.length
+        reaches none
+        terminates by discharged.length - cursor
+    {
+        let found: bool8 = match cursor == discharged.length {
+            true -> false,
+            false -> {
+                let d: |sem_facts|::DischargedObligationRecord = discharged[cursor];
+                let is_pres_match: bool8 = match d.proved && d.row.kind == |lp_obl|::OBL_RANK_COMPARISON && d.row.aux_tag == 3u8 && d.row.secondary_id > 0u64
+                        && (d.row.secondary_id - 1u64) < inv_rows.length {
+                    true -> (inv_rows[d.row.secondary_id - 1u64].callee.id & 4294967295u64) as u32 == target_callee_id,
+                    false -> false
+                };
+                match is_pres_match {
+                    true -> true,
+                    false -> callee_has_preserving_only_call(inv_rows, discharged, target_callee_id, cursor + 1u64)
+                }
+            }
+        };
+        found
+    }
+
     machine record_discharged_progress_edges(
         program: @|lp_ir|::LoweredProgram,
         machine_slot: u64,
@@ -7189,19 +7277,29 @@ public machine check_machine_symbolic(
                                     true -> true,
                                     false -> {
                                         let callee_slot: u32 = callee_id -| 1u32;
-                                        let comp_id: u32 = (rec.row.primary_id & 4294967295u64) as u32;
+                                        let comp_id: u32 = 0u32;
                                         let site_op: u64 = inv.site_operation as u64;
                                         let wave_local_slot: u64 = match site_op > 0u64 && (site_op - 1u64) >= wave_inst_base {
                                             true -> (site_op - 1u64) - wave_inst_base,
                                             false -> 0u64
                                         };
-                                        let p1: bool8 = |sym_scratch|::symbolic_check_scratch_push_progress(
-                                            symbolic_scratch,
-                                            wave_local_slot,
-                                            |prep|::u64_to_u32_clamped(machine_slot),
-                                            callee_slot,
-                                            comp_id
+                                        let is_strict_edge: bool8 = rec.row.aux_tag != 3u8 && !callee_has_preserving_only_call(
+                                            inv_rows,
+                                            discharged,
+                                            callee_id,
+                                            0u64
                                         );
+                                        let p1: bool8 = match is_strict_edge {
+                                            true ->
+                                                |sym_scratch|::symbolic_check_scratch_push_progress(
+                                                    symbolic_scratch,
+                                                    wave_local_slot,
+                                                    |prep|::u64_to_u32_clamped(machine_slot),
+                                                    callee_slot,
+                                                    comp_id
+                                                ),
+                                            false -> true
+                                        };
                                         let p2: bool8 = match p1 && !may_diverge && site_op > 0u64 && (site_op - 1u64) >= wave_inst_base {
                                             true -> |bridge|::bridge_record_progress_call(verdict, wave_local_slot, machine_id, callee_id, comp_id),
                                             false -> p1

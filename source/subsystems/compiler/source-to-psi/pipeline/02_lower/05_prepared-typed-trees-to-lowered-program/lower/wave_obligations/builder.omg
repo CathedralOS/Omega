@@ -7380,16 +7380,20 @@ machine build_machine_with_scratch(
                 match !is_cycle {
                     true -> true,
                     false -> {
-                        // Sound mutual-recursion progress: edges `caller_slot < callee_slot` form a strict DAG
-                        // (cannot create a cycle on their own), so forward cross-machine edges may preserve rank (`<=`),
-                        // while every self-edge or back-edge (`caller_slot >= callee_slot`) MUST strictly decrease (`<`)!
-                        let allow_preserving: bool8 = caller_slot < callee_slot;
-                        let goal_prop: u32 = match caller_cat_rc > 0u32 && callee_cat_rc > 0u32 {
-                            true -> {
-                                let n_comp: u32 = match caller_cat_rc <= callee_cat_rc {
-                                    true -> caller_cat_rc,
-                                    false -> callee_cat_rc
-                                };
+                        // Sound mutual-recursion progress:
+                        // - Self-recursion (`caller_slot == callee_slot`) MUST strictly decrease (`<`, `aux_tag = 0`).
+                        // - Cross-machine cycles (`caller_slot != callee_slot`) emit BOTH the strict goal (`<`)
+                        //   in `aux_id` and the preserving goal (`<=`) in `primary_id` (`aux_tag = 1`).
+                        //   Stage 06 tries strict first; if only preserving holds, the call passes locally but is
+                        //   NOT recorded as a strict progress edge, so `check_cross_wave_call_cycles` still
+                        //   refuses any cycle lacking at least one strictly decreasing edge!
+                        let use_cat: bool8 = caller_cat_rc > 0u32 && callee_cat_rc > 0u32;
+                        let n_comp: u32 = match caller_cat_rc <= callee_cat_rc {
+                            true -> caller_cat_rc,
+                            false -> callee_cat_rc
+                        };
+                        let strict_prop: u32 = match use_cat {
+                            true ->
                                 build_catalog_lex_rank_goal(
                                     program,
                                     scratch,
@@ -7397,27 +7401,55 @@ machine build_machine_with_scratch(
                                     caller_span.span.rank_start,
                                     callee_span.span.rank_start,
                                     n_comp,
-                                    allow_preserving,
+                                    false,
                                     0u32,
                                     |sa|::SYMBOLIC_NONE,
                                     |sa|::SYMBOLIC_NONE,
                                     |sa|::SYMBOLIC_NONE
-                                )
-                            },
-                            false -> build_meta_rank_goal(program, scratch, caller_slot, callee_slot, allow_preserving, args_start, arg_count)
+                                ),
+                            false -> build_meta_rank_goal(program, scratch, caller_slot, callee_slot, false, args_start, arg_count)
                         };
-                        let final_goal: u32 = match goal_prop != |sa|::SYMBOLIC_NONE {
-                            true -> goal_prop,
+                        let final_strict: u32 = match strict_prop != |sa|::SYMBOLIC_NONE {
+                            true -> strict_prop,
                             false -> |sa|::symbolic_arena_intern_falsehood(@mutable program.wave_tables.body_props)
                         };
+                        let is_cross_cycle: bool8 = caller_slot != callee_slot;
+                        let pres_prop: u32 = match !is_cross_cycle {
+                            true -> |sa|::SYMBOLIC_NONE,
+                            false ->
+                                match use_cat {
+                                    true ->
+                                        build_catalog_lex_rank_goal(
+                                            program,
+                                            scratch,
+                                            caller_slot,
+                                            caller_span.span.rank_start,
+                                            callee_span.span.rank_start,
+                                            n_comp,
+                                            true,
+                                            0u32,
+                                            |sa|::SYMBOLIC_NONE,
+                                            |sa|::SYMBOLIC_NONE,
+                                            |sa|::SYMBOLIC_NONE
+                                        ),
+                                    false -> build_meta_rank_goal(program, scratch, caller_slot, callee_slot, true, args_start, arg_count)
+                                }
+                        };
+                        let has_pres: bool8 = is_cross_cycle && pres_prop != |sa|::SYMBOLIC_NONE;
                         |lp_obl|::obligation_table_push(
                             @mutable program.wave_tables.obligations,
                             |lp_obl|::ObligationRow {
                                 kind: |lp_obl|::OBL_RANK_COMPARISON,
-                                primary_id: 0u64,
+                                primary_id: match has_pres {
+                                    true -> pres_prop as u64,
+                                    false -> 0u64
+                                },
                                 secondary_id: next_inv_id as u64,
-                                aux_tag: 0u8,
-                                aux_id: final_goal as u64,
+                                aux_tag: match has_pres {
+                                    true -> 1u8,
+                                    false -> 0u8
+                                },
+                                aux_id: final_strict as u64,
                                 created_at: created_at
                             }
                         ) != 0u32
@@ -7724,6 +7756,40 @@ machine build_machine_with_scratch(
             res
         }
 
+        machine resolve_meta_rank_extent_for_place(
+            program: @mutable |lowered_program|::LoweredProgram,
+            rank_local: u32,
+            place_id: u32
+        ) -> u32
+            reaches |virtual_memory|::OsPageMemory
+        {
+            let outcome: u32 = match rank_local == 0u32 || place_id == 0u32 || ((rank_local - 1u32) as u64) >= program.locals.length {
+                true -> |sa|::SYMBOLIC_NONE,
+                false -> {
+                    let raw_ty: u32 = |lowered_program|::locals_at(@$program, (rank_local - 1u32) as u64).type_id;
+                    let inner_ty: u32 = peel_ref_type_once(@program.types.pool, raw_ty);
+                    let ty_kind: u8 = |lowered_types|::type_kind(@program.types.pool, inner_ty);
+                    match ty_kind == |lowered_types|::TY_KIND_SLICE || ty_kind == |lowered_types|::TY_KIND_ARRAY {
+                        false -> |sa|::SYMBOLIC_NONE,
+                        true -> {
+                            let u64_ity: u32 = intern_body_int_type_for(@mutable program.wave_tables.body_props, |typed_side|::TYPE_U64);
+                            let empty_segs: [|sa|::PathSegmentRow; 0] = [];
+                            |sa|::symbolic_arena_intern_scalar_field_or_extent(
+                                @mutable program.wave_tables.body_props,
+                                |st|::SCALAR_KIND_VIEW_EXTENT,
+                                0u8,
+                                0u8,
+                                place_id as u64,
+                                u64_ity,
+                                @empty_segs[..]
+                            )
+                        }
+                    }
+                }
+            };
+            outcome
+        }
+
         machine build_meta_rank_goal(
             program: @mutable |lowered_program|::LoweredProgram,
             scratch: @WaveBuilderScratch,
@@ -7747,7 +7813,15 @@ machine build_machine_with_scratch(
                         false -> {
                             let c_rc: |lowered_program|::RankingComponent = |lowered_program|::rank_components_at(@$program, c_rslot);
                             let k_rc: |lowered_program|::RankingComponent = |lowered_program|::rank_components_at(@$program, k_rslot);
-                            let cur_t: u32 = read_u32_map(@scratch.extra.local_val_terms, c_rc.rank_local);
+                            let ext_cur_t: u32 = resolve_meta_rank_extent_for_place(
+                                program,
+                                c_rc.rank_local,
+                                read_u32_map(@scratch.local_place_ids, c_rc.rank_local)
+                            );
+                            let cur_t: u32 = match ext_cur_t != |sa|::SYMBOLIC_NONE {
+                                true -> ext_cur_t,
+                                false -> read_u32_map(@scratch.extra.local_val_terms, c_rc.rank_local)
+                            };
                             let kmach: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(@$program, callee_slot);
                             let p_idx: u64 = find_param_index_for_local(
                                 @$program,
@@ -7757,9 +7831,21 @@ machine build_machine_with_scratch(
                                 0u64,
                                 0u64
                             );
-                            let next_t: u32 = match p_idx < arg_count && (args_start +| p_idx) < program.args.length {
-                                true -> read_u32_map(@scratch.inst_scalar_terms, |lowered_program|::args_at(@$program, args_start +| p_idx)),
+                            let arg_inst_id: u32 = match p_idx < arg_count && (args_start +| p_idx) < program.args.length {
+                                true -> |lowered_program|::args_at(@$program, args_start +| p_idx),
+                                false -> 0u32
+                            };
+                            let ext_next_t: u32 = match arg_inst_id != 0u32 {
+                                true -> resolve_meta_rank_extent_for_place(program, k_rc.rank_local, read_u32_map(@scratch.inst_place_ids, arg_inst_id)),
                                 false -> |sa|::SYMBOLIC_NONE
+                            };
+                            let next_t: u32 = match ext_next_t != |sa|::SYMBOLIC_NONE {
+                                true -> ext_next_t,
+                                false ->
+                                    match arg_inst_id != 0u32 {
+                                        true -> read_u32_map(@scratch.inst_scalar_terms, arg_inst_id),
+                                        false -> |sa|::SYMBOLIC_NONE
+                                    }
                             };
                             match cur_t == |sa|::SYMBOLIC_NONE || next_t == |sa|::SYMBOLIC_NONE {
                                 true -> |sa|::SYMBOLIC_NONE,
