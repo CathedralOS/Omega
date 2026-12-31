@@ -3,7 +3,7 @@
 //! module headers and semantic admission stay with the module codec.
 use super::{
     AssemblyExit, CodecError, Field, List, Optional, Reader, StructuralParameter, Tables,
-    TerminatorField, ValueDeclarationField, Writer, decode_proof_formals, encode_proof_formals,
+    ValueDeclarationField, Writer, decode_proof_formals, encode_proof_formals,
     read_operation_fields, write_operation_fields,
 };
 use crate::columns::{BLOCKS, OPERATIONS};
@@ -61,7 +61,7 @@ fn write_header(
     if !fields.structural_parameters.is_empty() {
         write_list::<_, StructuralParameter>(writer, fields.structural_parameters)?;
     }
-    TerminatorField::write(writer, terminator)?;
+    super::branch_columns::write(writer, terminator)?;
     Optional::<AssemblyExit>::write(writer, &fields.assembly_exit.cloned())
 }
 
@@ -94,7 +94,7 @@ fn read_header(reader: &mut Reader<'_>) -> Result<(terminal_psi::Block, usize), 
     let erased_proof_formals = read_present(reader, header & 4 != 0, decode_proof_formals)?;
     let structural_parameters =
         read_present(reader, header & 8 != 0, List::<StructuralParameter>::read)?;
-    let terminator = TerminatorField::read(reader)?;
+    let terminator = super::branch_columns::read(reader)?;
     let assembly_exit = Optional::<AssemblyExit>::read(reader)?;
     Ok((
         terminal_psi::Block {

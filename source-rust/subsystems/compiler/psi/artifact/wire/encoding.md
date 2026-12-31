@@ -63,7 +63,18 @@ regenerated. Rust and Omega both use the flat layout and the same scalar tags.
    must fit `u32`. Bits 0 through 3 mark nonempty parameter, erased scalar,
    erased proof and structural parameter lists, respectively. Write only
    marked lists, in that order, each with its usual nonzero count. Then
-   write the terminator and optional assembly exit as in the digest.
+   write the terminator and optional assembly exit. Only the following
+   two terminator payloads differ from the interleaved digest:
+   - Jump (14): one successor.
+   - Conditional (15): nonzero condition ID (shortest unsigned varint),
+     then the true and false successors in order.
+
+   Each such successor begins with its nonzero edge and target block IDs
+   (shortest unsigned varints), then a byte with bits 0 through 4 marking
+   runtime arguments, erased scalar arguments, erased proof arguments,
+   structural arguments and cleanup actions. Bits 5 through 7 must be zero.
+   Write only indicated lists in order, each with its usual nonzero count.
+   The optional assembly exit follows the complete terminator only once.
 6. Operations follow block order. Neither child table repeats its parent
    keys or counts. Every table must be consumed exactly.
 
