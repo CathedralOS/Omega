@@ -8,7 +8,9 @@
 // Zero fixed capacity caps, zero stack-sized scratch arrays, zero non-tail
 // recursion, strict fail-closed on invalid/unsupported forms.
 
+use {compiler_foundation}/declaration-identity/builtin.omg;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
+use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
 use {compiler_foundation}/semantic-records/scalars/scalar_terms.omg as st;
 use {lowered_program_names}/proofs/symbolic_arena.omg as sa;
 use {lowered_program_names}/proofs/symbolic_tables.omg as sym_tables;
@@ -16,6 +18,7 @@ use {lowered_program_names}/values/values.omg as lp_val;
 use {prepared_source}/prepared_syntax_side_table.omg as prepared_side;
 use {symbol_table}/resolved_syntax_side_table.omg as resolved_side;
 use {syntax_trees_text}/expressions/values.omg as exprs;
+use {syntax_trees_text}/names/identifiers.omg as idents;
 use {syntax_trees_text}/names/machine_declarations.omg as machine_decl;
 use {syntax_trees_text}/storage/relocation.omg as reloc;
 use {syntax_trees_text}/syntax_trees.omg as trees;
@@ -41,6 +44,7 @@ const PROP_WORK_IMPLIES: u8 = 4u8;
 const PROP_WORK_UNARY_NODE: u8 = 5u8;
 const PROP_WORK_MATCH_JOIN: u8 = 6u8;
 const PROP_WORK_POP_OLD: u8 = 7u8;
+const PROP_WORK_POP_INLINE: u8 = 8u8;
 
 data PropWorkItem [copy] {
     kind: u8;
@@ -535,6 +539,989 @@ public machine lookup_domain_predicate_prop(
     }
 }
 
+data DomainPredRowLookup [copy] {
+    found: bool8;
+    row: |sym_tables|::DomainPredicateRow;
+}
+
+machine peel_domain_carrier_name(
+    resolved: @|resolved_side|::ResolvedSyntaxSideTable,
+    typed: @|typed_side|::TypedSyntaxSideTable,
+    ty: u32,
+    fuel: u64
+) -> u32
+    reaches none
+    terminates by fuel
+{
+    let outcome: u32 = match ty == |typed_side|::TYPE_NONE || fuel == 0u64 {
+        true -> 0u32,
+        false -> {
+            let kind: u8 = |typed_side|::type_kind(@typed.pool, ty);
+            match {
+                kind == |typed_side|::TY_KIND_REFERENCE || kind == |typed_side|::TY_KIND_ATOMIC ->
+                    peel_domain_carrier_name(resolved, typed, |typed_side|::type_data_a(@typed.pool, ty), fuel - 1u64),
+                kind == |typed_side|::TY_KIND_DATA || kind == |typed_side|::TY_KIND_GENERIC_INSTANCE -> {
+                    let sym: u32 = |typed_side|::type_data_a(@typed.pool, ty);
+                    let sslot: u64 = (sym as u64) -| 1u64;
+                    match sym != 0u32 && sslot < resolved.symbol_name.length {
+                        true -> |resolved_side|::symbol_name_get(resolved, sslot),
+                        false -> 0u32
+                    }
+                },
+                _ -> 0u32
+            }
+        }
+    };
+    outcome
+}
+
+machine resolve_value_carrier_name(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_side|::ResolvedSyntaxSideTable,
+    typed: @|typed_side|::TypedSyntaxSideTable,
+    scope: @|sc|::ClauseScope,
+    value_handle: |reloc|::PageHandle
+) -> u32
+    reaches none
+{
+    let slot: u64 = |sc|::valid_expr_slot(tables, value_handle, scope.generation);
+    let outcome: u32 = match slot == 4294967295u64 {
+        true -> 0u32,
+        false -> {
+            let typed_ty: u32 = |sc|::expr_type_at(typed, slot);
+            let ty: u32 = match typed_ty != |typed_side|::TYPE_NONE {
+                true -> typed_ty,
+                false -> {
+                    let node: |exprs|::ExpressionNode = |exprs|::expr_nodes_get(@tables.expressions, slot);
+                    match node {
+                        |exprs|::ExpressionNode::Name { members,.. } -> {
+                            let esym: u32 = |sc|::expr_symbol_at(resolved, slot);
+                            let by_sym: |sc|::ClauseBindingLookup = |sc|::clause_scope_lookup_symbol(scope, esym);
+                            match by_sym.found {
+                                true -> by_sym.row.type_id,
+                                false -> {
+                                    let m_idx: u64 = ((members.start.arena_index as u64) -| 1u64) +| ((members.count -| 1u32) as u64);
+                                    match members.count >= 1u32 && members.start.arena_index > 0u32 && m_idx < tables.expressions.path_members.length {
+                                        false -> |typed_side|::TYPE_NONE,
+                                        true -> {
+                                            let leaf_id: |idents|::Identifier = |exprs|::expr_path_members_get(@tables.expressions, m_idx);
+                                            let nid: u32 = |sc|::lookup_ident_name_id(tables, resolved, leaf_id);
+                                            let by_name: |sc|::ClauseBindingLookup = |sc|::clause_scope_lookup_by_name_id(resolved, scope, nid);
+                                            match {
+                                                by_name.found -> by_name.row.type_id,
+                                                scope.allow_result && |sc|::identifier_matches_text(tables, leaf_id, "result") -> scope.result_type_id,
+                                                |sc|::identifier_matches_text(tables, leaf_id, "self") -> scope.self_type_id,
+                                                _ -> |typed_side|::TYPE_NONE
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        _ -> |typed_side|::TYPE_NONE
+                    }
+                }
+            };
+            peel_domain_carrier_name(resolved, typed, ty, 8u64)
+        }
+    };
+    outcome
+}
+
+data DomainNameScan [copy] {
+    exact_sym: u32;
+    exact_count: u32;
+    any_sym: u32;
+    any_count: u32;
+}
+
+machine scan_resolved_domains_by_path(
+    resolved: @|resolved_side|::ResolvedSyntaxSideTable,
+    domains: @[|resolved_side|::MembershipDomain],
+    leaf_nid: u32,
+    owner_nid: u32,
+    carrier_nid: u32,
+    remaining: u64,
+    acc: DomainNameScan
+) -> DomainNameScan
+    requires remaining <= domains.length
+    reaches none
+    terminates by remaining
+{
+    let outcome: DomainNameScan = match remaining == 0u64 {
+        true -> acc,
+        false -> {
+            let entry: |resolved_side|::MembershipDomain = domains[remaining - 1u64];
+            let did: u32 = entry.symbol;
+            let dslot: u64 = (did as u64) -| 1u64;
+            let leaf_ok: bool8 = did != 0u32 && (entry.leaf_name == leaf_nid || (dslot < resolved.symbol_name.length && |resolved_side|::symbol_name_get(
+                resolved,
+                dslot
+            ) == leaf_nid));
+            let next_acc: DomainNameScan = match !leaf_ok {
+                true -> acc,
+                false ->
+                    match {
+                        owner_nid != 0u32 ->
+                            match entry.owner_name == owner_nid {
+                                true -> DomainNameScan {
+                                        exact_sym: did,
+                                        exact_count: acc.exact_count +| 1u32,
+                                        any_sym: acc.any_sym,
+                                        any_count: acc.any_count
+                                    },
+                                false -> acc
+                            },
+                        carrier_nid != 0u32 && entry.owner_name == carrier_nid ->
+                            DomainNameScan {
+                                exact_sym: did,
+                                exact_count: acc.exact_count +| 1u32,
+                                any_sym: acc.any_sym,
+                                any_count: acc.any_count
+                            },
+                        carrier_nid == 0u32 || entry.owner_name == 0u32 ->
+                            DomainNameScan {
+                                exact_sym: acc.exact_sym,
+                                exact_count: acc.exact_count,
+                                any_sym: did,
+                                any_count: acc.any_count +| 1u32
+                            },
+                        _ -> acc
+                    }
+            };
+            scan_resolved_domains_by_path(resolved, domains, leaf_nid, owner_nid, carrier_nid, remaining - 1u64, next_acc)
+        }
+    };
+    outcome
+}
+
+machine lookup_scope_domain_by_name(
+    resolved: @|resolved_side|::ResolvedSyntaxSideTable,
+    rows: @[|sym_tables|::DomainPredicateRow],
+    name_id: u32,
+    remaining: u64
+) -> u32
+    requires remaining <= rows.length
+    reaches none
+    terminates by remaining
+{
+    let outcome: u32 = match name_id == 0u32 || remaining == 0u64 {
+        true -> |resolved_side|::SYMBOL_NONE,
+        false -> {
+            let did: u32 = rows[remaining - 1u64].domain_id;
+            let dslot: u64 = (did as u64) -| 1u64;
+            match did != 0u32 && dslot < resolved.symbol_name.length && |resolved_side|::symbol_name_get(resolved, dslot) == name_id {
+                true -> did,
+                false -> lookup_scope_domain_by_name(resolved, rows, name_id, remaining - 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+machine resolve_membership_domain_by_path(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_side|::ResolvedSyntaxSideTable,
+    typed: @|typed_side|::TypedSyntaxSideTable,
+    scope: @|sc|::ClauseScope,
+    value_handle: |reloc|::PageHandle,
+    domain_path: |reloc|::PageHandleSpan
+) -> u32
+    reaches none
+{
+    let p_idx: u64 = (domain_path.start.arena_index as u64) -| 1u64;
+    let last_idx: u64 = p_idx +| ((domain_path.count -| 1u32) as u64);
+    let outcome: u32 = match domain_path.start.arena_index > 0u32 && domain_path.count > 0u32 && last_idx < tables.expressions.path_members.length {
+        false -> |resolved_side|::SYMBOL_NONE,
+        true -> {
+            let leaf_nid: u32 = |sc|::lookup_ident_name_id(tables, resolved, |exprs|::expr_path_members_get(@tables.expressions, last_idx));
+            let owner_nid: u32 = match domain_path.count >= 2u32 && last_idx > 0u64 {
+                true -> |sc|::lookup_ident_name_id(tables, resolved, |exprs|::expr_path_members_get(@tables.expressions, last_idx - 1u64)),
+                false -> 0u32
+            };
+            match leaf_nid == 0u32 {
+                true -> |resolved_side|::SYMBOL_NONE,
+                false -> {
+                    let carrier_nid: u32 = resolve_value_carrier_name(tables, resolved, typed, scope, value_handle);
+                    let domains: @[|resolved_side|::MembershipDomain] = |resolved_side|::domains_slice(resolved);
+                    let scan: DomainNameScan = scan_resolved_domains_by_path(
+                        resolved,
+                        domains,
+                        leaf_nid,
+                        owner_nid,
+                        carrier_nid,
+                        domains.length,
+                        DomainNameScan { .. }
+                    );
+                    match {
+                        scan.exact_count == 1u32 -> scan.exact_sym,
+                        scan.exact_count > 1u32 -> |resolved_side|::SYMBOL_NONE,
+                        scan.any_count == 1u32 -> scan.any_sym,
+                        scan.any_count > 1u32 -> |resolved_side|::SYMBOL_NONE,
+                        _ -> {
+                            let dom_rows: @[|sym_tables|::DomainPredicateRow] = |dynamic_buffer|::as_slice::<|sym_tables|::DomainPredicateRow>(@scope.domain_predicates);
+                            lookup_scope_domain_by_name(resolved, dom_rows, leaf_nid, dom_rows.length)
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine lookup_scope_domain_pred(
+    rows: @[|sym_tables|::DomainPredicateRow],
+    target_domain: u32,
+    remaining: u64
+) -> DomainPredRowLookup
+    requires remaining <= rows.length
+    reaches none
+    terminates by remaining
+{
+    transition {
+        target_domain == 0u32 || remaining == 0u64 -> DomainPredRowLookup { found: false, row: |sym_tables|::DomainPredicateRow { .. } },
+        rows[remaining - 1u64].domain_id == target_domain && rows[remaining - 1u64].prop_id != |sa|::SYMBOLIC_NONE ->
+            DomainPredRowLookup { found: true, row: rows[remaining - 1u64] },
+        _ -> lookup_scope_domain_pred(rows, target_domain, remaining - 1u64)
+    }
+}
+
+machine copy_arena_path_segs(
+    arena: @|sa|::SymbolicPropArena,
+    start: u32,
+    len: u32,
+    pos: u32,
+    dst: @mutable |dynamic_buffer|::DynamicBuffer<|sa|::PathSegmentRow>
+) -> bool8
+    requires pos <= len
+    reaches |virtual_memory|::OsPageMemory
+    terminates by len - pos
+{
+    let r: bool8 = match pos == len {
+        true -> true,
+        false -> {
+            let idx: u64 = (start as u64) +| (pos as u64);
+            match idx < arena.scalars.path_segments.length {
+                false -> false,
+                true -> {
+                    let s: |sa|::PathSegmentRow = |dynamic_buffer|::as_slice::<|sa|::PathSegmentRow>(@arena.scalars.path_segments)[idx];
+                    match |dynamic_buffer|::push_in_place::<|sa|::PathSegmentRow>(dst, s) {
+                        false -> false,
+                        true -> copy_arena_path_segs(arena, start, len, pos + 1u32, dst)
+                    }
+                }
+            }
+        }
+    };
+    r
+}
+
+machine copy_slice_path_segs(
+    src: @[|sa|::PathSegmentRow],
+    pos: u64,
+    dst: @mutable |dynamic_buffer|::DynamicBuffer<|sa|::PathSegmentRow>
+) -> bool8
+    requires pos <= src.length
+    reaches |virtual_memory|::OsPageMemory
+    terminates by src.length - pos
+{
+    let r: bool8 = match pos == src.length {
+        true -> true,
+        false ->
+            match |dynamic_buffer|::push_in_place::<|sa|::PathSegmentRow>(dst, src[pos]) {
+                false -> false,
+                true -> copy_slice_path_segs(src, pos + 1u64, dst)
+            }
+    };
+    r
+}
+
+// Iterative single-loop substitution of `binder_place` inside a scalar term tree.
+machine subst_domain_scalar_in_arena(
+    arena: @mutable |sa|::SymbolicPropArena,
+    term_id: u32,
+    binder_place: u32,
+    rep_scalar: u32,
+    rep_root_place: u64,
+    rep_segs: @[|sa|::PathSegmentRow]
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: u32 = match |dynamic_buffer|::allocate::<u64>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> |sa|::SYMBOLIC_NONE,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as work_init } ->
+            match |dynamic_buffer|::allocate::<u32>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<u64>(move work_init);
+                    |sa|::SYMBOLIC_NONE
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as eval_init } -> {
+                    mutable work_stack: |dynamic_buffer|::DynamicBuffer<u64> = move work_init;
+                    mutable eval_stack: |dynamic_buffer|::DynamicBuffer<u32> = move eval_init;
+                    let pushed: bool8 = |dynamic_buffer|::push_in_place::<u64>(@mutable work_stack, term_id as u64);
+                    let fuel: u64 = (arena.scalars.scalar_nodes.length *| 4u64) +| 64u64;
+                    let res: u32 = match pushed {
+                        false -> |sa|::SYMBOLIC_NONE,
+                        true -> run_scalar_subst(arena, binder_place, rep_scalar, rep_root_place, rep_segs, @mutable work_stack, @mutable eval_stack, fuel)
+                    };
+                    |dynamic_buffer|::release::<u32>(move eval_stack);
+                    |dynamic_buffer|::release::<u64>(move work_stack);
+                    res
+                }
+            }
+    };
+    outcome
+
+    machine run_scalar_subst(
+        arena: @mutable |sa|::SymbolicPropArena,
+        binder_place: u32,
+        rep_scalar: u32,
+        rep_root_place: u64,
+        rep_segs: @[|sa|::PathSegmentRow],
+        work_stack: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
+        eval_stack: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        fuel: u64
+    ) -> u32
+        reaches |virtual_memory|::OsPageMemory
+        terminates by fuel
+    {
+        let pending: u64 = work_stack.length;
+        let outcome: u32 = match {
+            pending == 0u64 -> {
+                let vals: @[u32] = |dynamic_buffer|::as_slice::<u32>(@$eval_stack);
+                match vals.length == 1u64 {
+                    true -> vals[0u64],
+                    false -> |sa|::SYMBOLIC_NONE
+                }
+            },
+            fuel == 0u64 -> |sa|::SYMBOLIC_NONE,
+            _ -> {
+                let entry: u64 = |dynamic_buffer|::as_slice::<u64>(@$work_stack)[pending - 1u64];
+                |dynamic_buffer|::truncate::<u64>(work_stack, pending - 1u64);
+                let tag: u64 = entry >> 32u64;
+                let tid: u32 = (entry & 4294967295u64) as u32;
+                let lk: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(@$arena, tid);
+                match !lk.found {
+                    true -> |sa|::SYMBOLIC_NONE,
+                    false -> {
+                        let n: |sa|::ScalarTermNode = lk.node;
+                        match {
+                            tag == 0u64 -> {
+                                let is_unary: bool8 = n.kind == |st|::SCALAR_KIND_BOOLEAN_NOT || n.kind == |st|::SCALAR_KIND_INTEGER_BITWISE_NOT
+                                    || n.kind == |st|::SCALAR_KIND_INTEGER_WIDEN || n.kind == |st|::SCALAR_KIND_INTEGER_EXACT_CAST || n.kind == |st|::SCALAR_KIND_IEEE_FLOAT_BITS;
+                                let is_binary: bool8 = n.kind == |st|::SCALAR_KIND_BOOLEAN_EQUAL || n.kind == |st|::SCALAR_KIND_INTEGER_EQUAL
+                                    || n.kind == |st|::SCALAR_KIND_INTEGER_LESS_THAN || n.kind == |st|::SCALAR_KIND_INTEGER_LESS_OR_EQUAL || n.kind == |st|::SCALAR_KIND_EXACT_ADD
+                                    || n.kind == |st|::SCALAR_KIND_EXACT_SUBTRACT || n.kind == |st|::SCALAR_KIND_EXACT_MULTIPLY || n.kind == |st|::SCALAR_KIND_EXACT_DIVIDE
+                                    || n.kind == |st|::SCALAR_KIND_EXACT_REMAINDER || n.kind == |st|::SCALAR_KIND_WRAPPING_ADD || n.kind == |st|::SCALAR_KIND_WRAPPING_SUBTRACT
+                                    || n.kind == |st|::SCALAR_KIND_WRAPPING_MULTIPLY || n.kind == |st|::SCALAR_KIND_WRAPPING_DIVIDE || n.kind == |st|::SCALAR_KIND_WRAPPING_REMAINDER
+                                    || n.kind == |st|::SCALAR_KIND_SATURATING_ADD || n.kind == |st|::SCALAR_KIND_SATURATING_SUBTRACT || n.kind == |st|::SCALAR_KIND_SATURATING_MULTIPLY
+                                    || n.kind == |st|::SCALAR_KIND_SATURATING_DIVIDE || n.kind == |st|::SCALAR_KIND_SATURATING_REMAINDER || n.kind == |st|::SCALAR_KIND_INTEGER_BITWISE_AND
+                                    || n.kind == |st|::SCALAR_KIND_INTEGER_BITWISE_OR || n.kind == |st|::SCALAR_KIND_INTEGER_BITWISE_XOR || n.kind == |st|::SCALAR_KIND_EXACT_SHIFT_LEFT
+                                    || n.kind == |st|::SCALAR_KIND_EXACT_SHIFT_RIGHT || n.kind == |st|::SCALAR_KIND_WRAPPING_SHIFT_LEFT || n.kind == |st|::SCALAR_KIND_WRAPPING_SHIFT_RIGHT;
+                                match {
+                                    n.kind == |st|::SCALAR_KIND_VALUE -> {
+                                        let out_id: u32 = match n.a == binder_place && rep_scalar != |sa|::SYMBOLIC_NONE {
+                                            true -> rep_scalar,
+                                            false -> tid
+                                        };
+                                        match !|dynamic_buffer|::push_in_place::<u32>(eval_stack, out_id) {
+                                            true -> |sa|::SYMBOLIC_NONE,
+                                            false ->
+                                                run_scalar_subst(arena, binder_place, rep_scalar, rep_root_place, rep_segs, work_stack, eval_stack, fuel - 1u64)
+                                        }
+                                    },
+                                    n.kind == |st|::SCALAR_KIND_BOOLEAN_FIELD || n.kind == |st|::SCALAR_KIND_INTEGER_FIELD || n.kind == |st|::SCALAR_KIND_IEEE_FLOAT_FIELD || n.kind == |st|::SCALAR_KIND_VIEW_EXTENT -> {
+                                        let clk: |sa|::ScalarColdLookup = |sa|::symbolic_arena_get_scalar_cold(@$arena, n.a);
+                                        let rebuilt: u32 = match !clk.found || clk.row.primary_id != (binder_place as u64) || rep_root_place == 0u64 {
+                                            true -> tid,
+                                            false ->
+                                                match |dynamic_buffer|::allocate::<|sa|::PathSegmentRow>(rep_segs.length +| (clk.row.span_len as u64)) {
+                                                    |dynamic_buffer|::CreateOutcome::Failed -> |sa|::SYMBOLIC_NONE,
+                                                    |dynamic_buffer|::CreateOutcome::Ok { buffer as seg_buf_init } -> {
+                                                        mutable seg_buf: |dynamic_buffer|::DynamicBuffer<|sa|::PathSegmentRow> = move seg_buf_init;
+                                                        let ok1: bool8 = copy_slice_path_segs(rep_segs, 0u64, @mutable seg_buf);
+                                                        let ok2: bool8 = ok1 && copy_arena_path_segs(
+                                                            @$arena,
+                                                            clk.row.span_start,
+                                                            clk.row.span_len,
+                                                            0u32,
+                                                            @mutable seg_buf
+                                                        );
+                                                        let rid: u32 = match ok2 {
+                                                            false -> |sa|::SYMBOLIC_NONE,
+                                                            true ->
+                                                                |sa|::symbolic_arena_intern_scalar_field_or_extent(
+                                                                    arena,
+                                                                    n.kind,
+                                                                    clk.row.sub_tag,
+                                                                    clk.row.aux_tag,
+                                                                    rep_root_place,
+                                                                    clk.row.secondary_id,
+                                                                    |dynamic_buffer|::as_slice::<|sa|::PathSegmentRow>(@seg_buf)
+                                                                )
+                                                        };
+                                                        |dynamic_buffer|::release::<|sa|::PathSegmentRow>(move seg_buf);
+                                                        rid
+                                                    }
+                                                }
+                                        };
+                                        match rebuilt == |sa|::SYMBOLIC_NONE || !|dynamic_buffer|::push_in_place::<u32>(eval_stack, rebuilt) {
+                                            true -> |sa|::SYMBOLIC_NONE,
+                                            false ->
+                                                run_scalar_subst(arena, binder_place, rep_scalar, rep_root_place, rep_segs, work_stack, eval_stack, fuel - 1u64)
+                                        }
+                                    },
+                                    is_unary -> {
+                                        let ok_u: bool8 = |dynamic_buffer|::push_in_place::<u64>(work_stack, (1u64 << 32u64) | (tid as u64)) && |dynamic_buffer|::push_in_place::<u64>(
+                                            work_stack,
+                                            n.a as u64
+                                        );
+                                        match !ok_u {
+                                            true -> |sa|::SYMBOLIC_NONE,
+                                            false ->
+                                                run_scalar_subst(arena, binder_place, rep_scalar, rep_root_place, rep_segs, work_stack, eval_stack, fuel - 1u64)
+                                        }
+                                    },
+                                    is_binary -> {
+                                        let ok_b: bool8 = |dynamic_buffer|::push_in_place::<u64>(work_stack, (2u64 << 32u64) | (tid as u64)) && |dynamic_buffer|::push_in_place::<u64>(
+                                            work_stack,
+                                            n.b as u64
+                                        ) && |dynamic_buffer|::push_in_place::<u64>(work_stack, n.a as u64);
+                                        match !ok_b {
+                                            true -> |sa|::SYMBOLIC_NONE,
+                                            false ->
+                                                run_scalar_subst(arena, binder_place, rep_scalar, rep_root_place, rep_segs, work_stack, eval_stack, fuel - 1u64)
+                                        }
+                                    },
+                                    _ ->
+                                        match !|dynamic_buffer|::push_in_place::<u32>(eval_stack, tid) {
+                                            true -> |sa|::SYMBOLIC_NONE,
+                                            false ->
+                                                run_scalar_subst(arena, binder_place, rep_scalar, rep_root_place, rep_segs, work_stack, eval_stack, fuel - 1u64)
+                                        }
+                                }
+                            },
+                            tag == 1u64 -> {
+                                let vlen: u64 = eval_stack.length;
+                                match vlen == 0u64 {
+                                    true -> |sa|::SYMBOLIC_NONE,
+                                    false -> {
+                                        let sub: u32 = |dynamic_buffer|::as_slice::<u32>(@$eval_stack)[vlen - 1u64];
+                                        |dynamic_buffer|::truncate::<u32>(eval_stack, vlen - 1u64);
+                                        let built: u32 = match sub == n.a {
+                                            true -> tid,
+                                            false -> |sa|::symbolic_arena_intern_scalar_unary(arena, n.kind, sub, n.b, n.aux)
+                                        };
+                                        match built == |sa|::SYMBOLIC_NONE || !|dynamic_buffer|::push_in_place::<u32>(eval_stack, built) {
+                                            true -> |sa|::SYMBOLIC_NONE,
+                                            false ->
+                                                run_scalar_subst(arena, binder_place, rep_scalar, rep_root_place, rep_segs, work_stack, eval_stack, fuel - 1u64)
+                                        }
+                                    }
+                                }
+                            },
+                            tag == 2u64 -> {
+                                let vlen: u64 = eval_stack.length;
+                                match vlen < 2u64 {
+                                    true -> |sa|::SYMBOLIC_NONE,
+                                    false -> {
+                                        let vals: @[u32] = |dynamic_buffer|::as_slice::<u32>(@$eval_stack);
+                                        let nl: u32 = vals[vlen - 2u64];
+                                        let nr: u32 = vals[vlen - 1u64];
+                                        |dynamic_buffer|::truncate::<u32>(eval_stack, vlen - 2u64);
+                                        let built: u32 = match nl == n.a && nr == n.b {
+                                            true -> tid,
+                                            false -> |sa|::symbolic_arena_intern_scalar_binary(arena, n.kind, nl, nr, n.aux)
+                                        };
+                                        match built == |sa|::SYMBOLIC_NONE || !|dynamic_buffer|::push_in_place::<u32>(eval_stack, built) {
+                                            true -> |sa|::SYMBOLIC_NONE,
+                                            false ->
+                                                run_scalar_subst(arena, binder_place, rep_scalar, rep_root_place, rep_segs, work_stack, eval_stack, fuel - 1u64)
+                                        }
+                                    }
+                                }
+                            },
+                            _ -> |sa|::SYMBOLIC_NONE
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+// Iterative single-loop substitution of `binder_place` inside an unbounded math term tree.
+machine subst_domain_math_in_arena(
+    arena: @mutable |sa|::SymbolicPropArena,
+    math_id: u32,
+    binder_place: u32,
+    rep_scalar: u32,
+    rep_root_place: u64,
+    rep_segs: @[|sa|::PathSegmentRow]
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: u32 = match |dynamic_buffer|::allocate::<u64>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> |sa|::SYMBOLIC_NONE,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as work_init } ->
+            match |dynamic_buffer|::allocate::<u32>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<u64>(move work_init);
+                    |sa|::SYMBOLIC_NONE
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as eval_init } -> {
+                    mutable work_stack: |dynamic_buffer|::DynamicBuffer<u64> = move work_init;
+                    mutable eval_stack: |dynamic_buffer|::DynamicBuffer<u32> = move eval_init;
+                    let pushed: bool8 = |dynamic_buffer|::push_in_place::<u64>(@mutable work_stack, math_id as u64);
+                    let fuel: u64 = (arena.maths.math_nodes.length *| 4u64) +| 64u64;
+                    let res: u32 = match pushed {
+                        false -> |sa|::SYMBOLIC_NONE,
+                        true -> run_math_subst(arena, binder_place, rep_scalar, rep_root_place, rep_segs, @mutable work_stack, @mutable eval_stack, fuel)
+                    };
+                    |dynamic_buffer|::release::<u32>(move eval_stack);
+                    |dynamic_buffer|::release::<u64>(move work_stack);
+                    res
+                }
+            }
+    };
+    outcome
+
+    machine run_math_subst(
+        arena: @mutable |sa|::SymbolicPropArena,
+        binder_place: u32,
+        rep_scalar: u32,
+        rep_root_place: u64,
+        rep_segs: @[|sa|::PathSegmentRow],
+        work_stack: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
+        eval_stack: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        fuel: u64
+    ) -> u32
+        reaches |virtual_memory|::OsPageMemory
+        terminates by fuel
+    {
+        let pending: u64 = work_stack.length;
+        let outcome: u32 = match {
+            pending == 0u64 -> {
+                let vals: @[u32] = |dynamic_buffer|::as_slice::<u32>(@$eval_stack);
+                match vals.length == 1u64 {
+                    true -> vals[0u64],
+                    false -> |sa|::SYMBOLIC_NONE
+                }
+            },
+            fuel == 0u64 -> |sa|::SYMBOLIC_NONE,
+            _ -> {
+                let entry: u64 = |dynamic_buffer|::as_slice::<u64>(@$work_stack)[pending - 1u64];
+                |dynamic_buffer|::truncate::<u64>(work_stack, pending - 1u64);
+                let tag: u64 = entry >> 32u64;
+                let mid: u32 = (entry & 4294967295u64) as u32;
+                let lk: |sa|::MathNodeLookup = |sa|::symbolic_arena_get_math(@$arena, mid);
+                match !lk.found {
+                    true -> |sa|::SYMBOLIC_NONE,
+                    false -> {
+                        let n: |sa|::MathTermNode = lk.node;
+                        match {
+                            tag == 0u64 ->
+                                match {
+                                    n.kind == |st|::MATH_KIND_EMBED -> {
+                                        let ns: u32 = subst_domain_scalar_in_arena(arena, n.a, binder_place, rep_scalar, rep_root_place, rep_segs);
+                                        let built: u32 = match ns == |sa|::SYMBOLIC_NONE {
+                                            true -> |sa|::SYMBOLIC_NONE,
+                                            false ->
+                                                match ns == n.a {
+                                                    true -> mid,
+                                                    false -> |sa|::symbolic_arena_intern_math_embed(arena, ns)
+                                                }
+                                        };
+                                        match built == |sa|::SYMBOLIC_NONE || !|dynamic_buffer|::push_in_place::<u32>(eval_stack, built) {
+                                            true -> |sa|::SYMBOLIC_NONE,
+                                            false ->
+                                                run_math_subst(arena, binder_place, rep_scalar, rep_root_place, rep_segs, work_stack, eval_stack, fuel - 1u64)
+                                        }
+                                    },
+                                    n.kind == |st|::MATH_KIND_ADD || n.kind == |st|::MATH_KIND_SUBTRACT || n.kind == |st|::MATH_KIND_MULTIPLY || n.kind == |st|::MATH_KIND_QUOTIENT || n.kind == |st|::MATH_KIND_REMAINDER || n.kind == |st|::MATH_KIND_SHIFT_LEFT -> {
+                                        let ok_b: bool8 = |dynamic_buffer|::push_in_place::<u64>(work_stack, (2u64 << 32u64) | (mid as u64)) && |dynamic_buffer|::push_in_place::<u64>(
+                                            work_stack,
+                                            n.b as u64
+                                        ) && |dynamic_buffer|::push_in_place::<u64>(work_stack, n.a as u64);
+                                        match !ok_b {
+                                            true -> |sa|::SYMBOLIC_NONE,
+                                            false ->
+                                                run_math_subst(arena, binder_place, rep_scalar, rep_root_place, rep_segs, work_stack, eval_stack, fuel - 1u64)
+                                        }
+                                    },
+                                    _ ->
+                                        match !|dynamic_buffer|::push_in_place::<u32>(eval_stack, mid) {
+                                            true -> |sa|::SYMBOLIC_NONE,
+                                            false ->
+                                                run_math_subst(arena, binder_place, rep_scalar, rep_root_place, rep_segs, work_stack, eval_stack, fuel - 1u64)
+                                        }
+                                },
+                            tag == 2u64 -> {
+                                let vlen: u64 = eval_stack.length;
+                                match vlen < 2u64 {
+                                    true -> |sa|::SYMBOLIC_NONE,
+                                    false -> {
+                                        let vals: @[u32] = |dynamic_buffer|::as_slice::<u32>(@$eval_stack);
+                                        let nl: u32 = vals[vlen - 2u64];
+                                        let nr: u32 = vals[vlen - 1u64];
+                                        |dynamic_buffer|::truncate::<u32>(eval_stack, vlen - 2u64);
+                                        let built: u32 = match nl == n.a && nr == n.b {
+                                            true -> mid,
+                                            false -> |sa|::symbolic_arena_intern_math_binary(arena, n.kind, nl, nr)
+                                        };
+                                        match built == |sa|::SYMBOLIC_NONE || !|dynamic_buffer|::push_in_place::<u32>(eval_stack, built) {
+                                            true -> |sa|::SYMBOLIC_NONE,
+                                            false ->
+                                                run_math_subst(arena, binder_place, rep_scalar, rep_root_place, rep_segs, work_stack, eval_stack, fuel - 1u64)
+                                        }
+                                    }
+                                }
+                            },
+                            _ -> |sa|::SYMBOLIC_NONE
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine subst_float_field_in_arena(
+    arena: @mutable |sa|::SymbolicPropArena,
+    field_id: u32,
+    binder_place: u32,
+    rep_root_place: u64,
+    rep_segs: @[|sa|::PathSegmentRow]
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let lk: |sa|::FloatFieldLookup = |sa|::symbolic_arena_get_float_field(@$arena, field_id);
+    let outcome: u32 = match !lk.found || lk.row.root_place != (binder_place as u64) || rep_root_place == 0u64 {
+        true -> field_id,
+        false ->
+            match |dynamic_buffer|::allocate::<|sa|::PathSegmentRow>(rep_segs.length +| (lk.row.path_len as u64)) {
+                |dynamic_buffer|::CreateOutcome::Failed -> |sa|::SYMBOLIC_NONE,
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as fbuf_init } -> {
+                    mutable fbuf: |dynamic_buffer|::DynamicBuffer<|sa|::PathSegmentRow> = move fbuf_init;
+                    let ok1: bool8 = copy_slice_path_segs(rep_segs, 0u64, @mutable fbuf);
+                    let ok2: bool8 = ok1 && copy_arena_path_segs(@$arena, lk.row.path_start, lk.row.path_len, 0u32, @mutable fbuf);
+                    let fid: u32 = match ok2 {
+                        false -> |sa|::SYMBOLIC_NONE,
+                        true ->
+                            |sa|::symbolic_arena_intern_float_field(
+                                arena,
+                                lk.row.version,
+                                rep_root_place,
+                                |dynamic_buffer|::as_slice::<|sa|::PathSegmentRow>(@fbuf)
+                            )
+                    };
+                    |dynamic_buffer|::release::<|sa|::PathSegmentRow>(move fbuf);
+                    fid
+                }
+            }
+    };
+    outcome
+}
+
+// Iterative single-loop substitution of `binder_place` inside a proposition DAG (`#200`).
+machine subst_domain_prop_in_arena(
+    arena: @mutable |sa|::SymbolicPropArena,
+    prop_id: u32,
+    binder_place: u32,
+    rep_scalar: u32,
+    rep_root_place: u64,
+    rep_segs: @[|sa|::PathSegmentRow]
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: u32 = match |dynamic_buffer|::allocate::<u64>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> |sa|::SYMBOLIC_NONE,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as work_init } ->
+            match |dynamic_buffer|::allocate::<u32>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<u64>(move work_init);
+                    |sa|::SYMBOLIC_NONE
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as eval_init } -> {
+                    mutable work_stack: |dynamic_buffer|::DynamicBuffer<u64> = move work_init;
+                    mutable eval_stack: |dynamic_buffer|::DynamicBuffer<u32> = move eval_init;
+                    let pushed: bool8 = |dynamic_buffer|::push_in_place::<u64>(@mutable work_stack, prop_id as u64);
+                    let fuel: u64 = (arena.props.prop_nodes.length *| 4u64) +| 64u64;
+                    let res: u32 = match pushed {
+                        false -> |sa|::SYMBOLIC_NONE,
+                        true -> run_prop_subst(arena, binder_place, rep_scalar, rep_root_place, rep_segs, @mutable work_stack, @mutable eval_stack, fuel)
+                    };
+                    |dynamic_buffer|::release::<u32>(move eval_stack);
+                    |dynamic_buffer|::release::<u64>(move work_stack);
+                    res
+                }
+            }
+    };
+    outcome
+
+    machine push_subst_members_reverse(
+        arena: @|sa|::SymbolicPropArena,
+        node: |sa|::PropositionNode,
+        remaining: u32,
+        work_stack: @mutable |dynamic_buffer|::DynamicBuffer<u64>
+    ) -> bool8
+        requires remaining <= node.b
+        reaches |virtual_memory|::OsPageMemory
+        terminates by remaining
+    {
+        let r: bool8 = match remaining == 0u32 {
+            true -> true,
+            false -> {
+                let m: |sa|::U32HandleLookup = |sa|::symbolic_arena_member_at(arena, node, remaining - 1u32);
+                match !m.found || !|dynamic_buffer|::push_in_place::<u64>(work_stack, m.handle as u64) {
+                    true -> false,
+                    false -> push_subst_members_reverse(arena, node, remaining - 1u32, work_stack)
+                }
+            }
+        };
+        r
+    }
+
+    machine run_prop_subst(
+        arena: @mutable |sa|::SymbolicPropArena,
+        binder_place: u32,
+        rep_scalar: u32,
+        rep_root_place: u64,
+        rep_segs: @[|sa|::PathSegmentRow],
+        work_stack: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
+        eval_stack: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        fuel: u64
+    ) -> u32
+        reaches |virtual_memory|::OsPageMemory
+        terminates by fuel
+    {
+        let pending: u64 = work_stack.length;
+        let outcome: u32 = match {
+            pending == 0u64 -> {
+                let vals: @[u32] = |dynamic_buffer|::as_slice::<u32>(@$eval_stack);
+                match vals.length == 1u64 {
+                    true -> vals[0u64],
+                    false -> |sa|::SYMBOLIC_NONE
+                }
+            },
+            fuel == 0u64 -> |sa|::SYMBOLIC_NONE,
+            _ -> {
+                let entry: u64 = |dynamic_buffer|::as_slice::<u64>(@$work_stack)[pending - 1u64];
+                |dynamic_buffer|::truncate::<u64>(work_stack, pending - 1u64);
+                let tag: u64 = entry >> 32u64;
+                let arg: u32 = (entry & 4294967295u64) as u32;
+                match {
+                    tag == 0u64 -> {
+                        let lk: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(@$arena, arg);
+                        match !lk.found {
+                            true -> |sa|::SYMBOLIC_NONE,
+                            false -> {
+                                let p: |sa|::PropositionNode = lk.node;
+                                match {
+                                    p.kind == |sa|::PROP_NODE_EQUAL || p.kind == |sa|::PROP_NODE_LESS_THAN || p.kind == |sa|::PROP_NODE_LESS_OR_EQUAL -> {
+                                        let nl: u32 = subst_domain_scalar_in_arena(arena, p.a, binder_place, rep_scalar, rep_root_place, rep_segs);
+                                        let nr: u32 = match nl != |sa|::SYMBOLIC_NONE {
+                                            true -> subst_domain_scalar_in_arena(arena, p.b, binder_place, rep_scalar, rep_root_place, rep_segs),
+                                            false -> |sa|::SYMBOLIC_NONE
+                                        };
+                                        let built: u32 = match nr == |sa|::SYMBOLIC_NONE {
+                                            true -> |sa|::SYMBOLIC_NONE,
+                                            false -> |sa|::symbolic_arena_intern_scalar_relation(arena, p.kind, nl, nr)
+                                        };
+                                        match built == |sa|::SYMBOLIC_NONE || !|dynamic_buffer|::push_in_place::<u32>(eval_stack, built) {
+                                            true -> |sa|::SYMBOLIC_NONE,
+                                            false ->
+                                                run_prop_subst(arena, binder_place, rep_scalar, rep_root_place, rep_segs, work_stack, eval_stack, fuel - 1u64)
+                                        }
+                                    },
+                                    p.kind == |sa|::PROP_NODE_MATH_EQUAL || p.kind == |sa|::PROP_NODE_MATH_LESS_THAN || p.kind == |sa|::PROP_NODE_MATH_LESS_OR_EQUAL -> {
+                                        let nl: u32 = subst_domain_math_in_arena(arena, p.a, binder_place, rep_scalar, rep_root_place, rep_segs);
+                                        let nr: u32 = match nl != |sa|::SYMBOLIC_NONE {
+                                            true -> subst_domain_math_in_arena(arena, p.b, binder_place, rep_scalar, rep_root_place, rep_segs),
+                                            false -> |sa|::SYMBOLIC_NONE
+                                        };
+                                        let built: u32 = match nr == |sa|::SYMBOLIC_NONE {
+                                            true -> |sa|::SYMBOLIC_NONE,
+                                            false -> |sa|::symbolic_arena_intern_math_relation(arena, p.kind, nl, nr)
+                                        };
+                                        match built == |sa|::SYMBOLIC_NONE || !|dynamic_buffer|::push_in_place::<u32>(eval_stack, built) {
+                                            true -> |sa|::SYMBOLIC_NONE,
+                                            false ->
+                                                run_prop_subst(arena, binder_place, rep_scalar, rep_root_place, rep_segs, work_stack, eval_stack, fuel - 1u64)
+                                        }
+                                    },
+                                    p.kind == |sa|::PROP_NODE_FLOAT_SCALARS -> {
+                                        let nl: u32 = subst_domain_scalar_in_arena(arena, p.a, binder_place, rep_scalar, rep_root_place, rep_segs);
+                                        let nr: u32 = match nl != |sa|::SYMBOLIC_NONE {
+                                            true -> subst_domain_scalar_in_arena(arena, p.b, binder_place, rep_scalar, rep_root_place, rep_segs),
+                                            false -> |sa|::SYMBOLIC_NONE
+                                        };
+                                        let built: u32 = match nr == |sa|::SYMBOLIC_NONE {
+                                            true -> |sa|::SYMBOLIC_NONE,
+                                            false -> |sa|::symbolic_arena_intern_float_scalars_cmp(arena, p.sub_kind, p.flags, nl, nr)
+                                        };
+                                        match built == |sa|::SYMBOLIC_NONE || !|dynamic_buffer|::push_in_place::<u32>(eval_stack, built) {
+                                            true -> |sa|::SYMBOLIC_NONE,
+                                            false ->
+                                                run_prop_subst(arena, binder_place, rep_scalar, rep_root_place, rep_segs, work_stack, eval_stack, fuel - 1u64)
+                                        }
+                                    },
+                                    p.kind == |sa|::PROP_NODE_FLOAT_FIELDS -> {
+                                        let nf_l: u32 = subst_float_field_in_arena(arena, p.a, binder_place, rep_root_place, rep_segs);
+                                        let nf_r: u32 = match nf_l != |sa|::SYMBOLIC_NONE {
+                                            true -> subst_float_field_in_arena(arena, p.b, binder_place, rep_root_place, rep_segs),
+                                            false -> |sa|::SYMBOLIC_NONE
+                                        };
+                                        let built: u32 = match nf_r == |sa|::SYMBOLIC_NONE {
+                                            true -> |sa|::SYMBOLIC_NONE,
+                                            false -> |sa|::symbolic_arena_intern_float_fields_cmp(arena, p.sub_kind, p.flags, nf_l, nf_r)
+                                        };
+                                        match built == |sa|::SYMBOLIC_NONE || !|dynamic_buffer|::push_in_place::<u32>(eval_stack, built) {
+                                            true -> |sa|::SYMBOLIC_NONE,
+                                            false ->
+                                                run_prop_subst(arena, binder_place, rep_scalar, rep_root_place, rep_segs, work_stack, eval_stack, fuel - 1u64)
+                                        }
+                                    },
+                                    p.kind == |sa|::PROP_NODE_CASE -> {
+                                        let cs: |sa|::CaseSubjectLookup = |sa|::symbolic_arena_get_case_subject(@$arena, p.a);
+                                        let built: u32 = match !cs.found || cs.row.root_place != (binder_place as u64) || rep_root_place == 0u64 {
+                                            true -> arg,
+                                            false ->
+                                                match |dynamic_buffer|::allocate::<|sa|::PathSegmentRow>(rep_segs.length +| (cs.row.path_len as u64)) {
+                                                    |dynamic_buffer|::CreateOutcome::Failed -> |sa|::SYMBOLIC_NONE,
+                                                    |dynamic_buffer|::CreateOutcome::Ok { buffer as cbuf_init } -> {
+                                                        mutable cbuf: |dynamic_buffer|::DynamicBuffer<|sa|::PathSegmentRow> = move cbuf_init;
+                                                        let ok1: bool8 = copy_slice_path_segs(rep_segs, 0u64, @mutable cbuf);
+                                                        let ok2: bool8 = ok1 && copy_arena_path_segs(
+                                                            @$arena,
+                                                            cs.row.path_start,
+                                                            cs.row.path_len,
+                                                            0u32,
+                                                            @mutable cbuf
+                                                        );
+                                                        let nsubj: u32 = match ok2 {
+                                                            true ->
+                                                                |sa|::symbolic_arena_intern_case_subject(
+                                                                    arena,
+                                                                    rep_root_place,
+                                                                    |dynamic_buffer|::as_slice::<|sa|::PathSegmentRow>(@cbuf)
+                                                                ),
+                                                            false -> |sa|::SYMBOLIC_NONE
+                                                        };
+                                                        |dynamic_buffer|::release::<|sa|::PathSegmentRow>(move cbuf);
+                                                        match nsubj == |sa|::SYMBOLIC_NONE {
+                                                            true -> |sa|::SYMBOLIC_NONE,
+                                                            false ->
+                                                                |sa|::symbolic_arena_intern_case_membership(
+                                                                    arena,
+                                                                    nsubj,
+                                                                    (p.b as u64) | ((p.aux as u64) << 32u64)
+                                                                )
+                                                        }
+                                                    }
+                                                }
+                                        };
+                                        match built == |sa|::SYMBOLIC_NONE || !|dynamic_buffer|::push_in_place::<u32>(eval_stack, built) {
+                                            true -> |sa|::SYMBOLIC_NONE,
+                                            false ->
+                                                run_prop_subst(arena, binder_place, rep_scalar, rep_root_place, rep_segs, work_stack, eval_stack, fuel - 1u64)
+                                        }
+                                    },
+                                    p.kind == |sa|::PROP_NODE_IMPLICATION -> {
+                                        let ok_imp: bool8 = |dynamic_buffer|::push_in_place::<u64>(work_stack, (1u64 << 32u64)) && |dynamic_buffer|::push_in_place::<u64>(
+                                            work_stack,
+                                            p.b as u64
+                                        ) && |dynamic_buffer|::push_in_place::<u64>(work_stack, p.a as u64);
+                                        match !ok_imp {
+                                            true -> |sa|::SYMBOLIC_NONE,
+                                            false ->
+                                                run_prop_subst(arena, binder_place, rep_scalar, rep_root_place, rep_segs, work_stack, eval_stack, fuel - 1u64)
+                                        }
+                                    },
+                                    p.kind == |sa|::PROP_NODE_CONJUNCTION -> {
+                                        let ok_c: bool8 = |dynamic_buffer|::push_in_place::<u64>(work_stack, (2u64 << 32u64) | (p.b as u64)) && push_subst_members_reverse(
+                                            @$arena,
+                                            p,
+                                            p.b,
+                                            work_stack
+                                        );
+                                        match !ok_c {
+                                            true -> |sa|::SYMBOLIC_NONE,
+                                            false ->
+                                                run_prop_subst(arena, binder_place, rep_scalar, rep_root_place, rep_segs, work_stack, eval_stack, fuel - 1u64)
+                                        }
+                                    },
+                                    p.kind == |sa|::PROP_NODE_DISJUNCTION -> {
+                                        let ok_d: bool8 = |dynamic_buffer|::push_in_place::<u64>(work_stack, (3u64 << 32u64) | (p.b as u64)) && push_subst_members_reverse(
+                                            @$arena,
+                                            p,
+                                            p.b,
+                                            work_stack
+                                        );
+                                        match !ok_d {
+                                            true -> |sa|::SYMBOLIC_NONE,
+                                            false ->
+                                                run_prop_subst(arena, binder_place, rep_scalar, rep_root_place, rep_segs, work_stack, eval_stack, fuel - 1u64)
+                                        }
+                                    },
+                                    _ ->
+                                        match !|dynamic_buffer|::push_in_place::<u32>(eval_stack, arg) {
+                                            true -> |sa|::SYMBOLIC_NONE,
+                                            false ->
+                                                run_prop_subst(arena, binder_place, rep_scalar, rep_root_place, rep_segs, work_stack, eval_stack, fuel - 1u64)
+                                        }
+                                }
+                            }
+                        }
+                    },
+                    tag == 1u64 -> {
+                        let vlen: u64 = eval_stack.length;
+                        match vlen < 2u64 {
+                            true -> |sa|::SYMBOLIC_NONE,
+                            false -> {
+                                let vals: @[u32] = |dynamic_buffer|::as_slice::<u32>(@$eval_stack);
+                                let na: u32 = vals[vlen - 2u64];
+                                let nb: u32 = vals[vlen - 1u64];
+                                |dynamic_buffer|::truncate::<u32>(eval_stack, vlen - 2u64);
+                                let built: u32 = |sa|::symbolic_arena_intern_implication(arena, na, nb);
+                                match built == |sa|::SYMBOLIC_NONE || !|dynamic_buffer|::push_in_place::<u32>(eval_stack, built) {
+                                    true -> |sa|::SYMBOLIC_NONE,
+                                    false -> run_prop_subst(arena, binder_place, rep_scalar, rep_root_place, rep_segs, work_stack, eval_stack, fuel - 1u64)
+                                }
+                            }
+                        }
+                    },
+                    tag == 2u64 || tag == 3u64 -> {
+                        let count: u64 = arg as u64;
+                        let vlen: u64 = eval_stack.length;
+                        match vlen < count {
+                            true -> |sa|::SYMBOLIC_NONE,
+                            false -> {
+                                let start: u64 = vlen - count;
+                                let vals: @[u32] = |dynamic_buffer|::as_slice::<u32>(@$eval_stack);
+                                let built: u32 = match tag == 2u64 {
+                                    true -> |sa|::symbolic_arena_intern_conjunction(arena, @vals[start..vlen]),
+                                    false -> |sa|::symbolic_arena_intern_disjunction(arena, @vals[start..vlen])
+                                };
+                                |dynamic_buffer|::truncate::<u32>(eval_stack, start);
+                                match built == |sa|::SYMBOLIC_NONE || !|dynamic_buffer|::push_in_place::<u32>(eval_stack, built) {
+                                    true -> |sa|::SYMBOLIC_NONE,
+                                    false -> run_prop_subst(arena, binder_place, rep_scalar, rep_root_place, rep_segs, work_stack, eval_stack, fuel - 1u64)
+                                }
+                            }
+                        }
+                    },
+                    _ -> |sa|::SYMBOLIC_NONE
+                }
+            }
+        };
+        outcome
+    }
+}
+
 // Lower a membership expression (`value in Case` or `value in Domain`).
 public machine lower_membership_proposition(
     tables: @|trees|::SyntaxTreeTables,
@@ -592,7 +1579,8 @@ public machine lower_membership_proposition(
                     res
                 },
                 false -> {
-                    // Domain membership: encode deterministic `(domain_symbol, subject_term)` atom.
+                    // Domain membership: expand declared domain predicate (`domain T::D requires ...`)
+                    // when present in `scope.domain_predicates`, else encode marker domain atom.
                     let val_slot: u64 = |sc|::valid_expr_slot(tables, value_handle, scope.generation);
                     match val_slot == 4294967295u64 {
                         true -> prop_err(|sc|::SYM_LOWER_ERR_INVALID_HANDLE),
@@ -607,33 +1595,81 @@ public machine lower_membership_proposition(
                                 arena,
                                 value_handle
                             );
-                            let atom_key: u64 = match sres.ok {
-                                true -> ((target_symbol as u64) << 32u64) | (sres.term_id as u64),
-                                false -> {
-                                    let seg_mark: u64 = scratch.path_segments.length;
-                                    let rplace: |sc|::ResolvedContractPlace = |sc|::resolve_contract_place(
-                                        tables,
-                                        resolved,
-                                        typed,
-                                        prepared,
-                                        @$scope,
-                                        scratch,
-                                        value_handle
-                                    );
-                                    |dynamic_buffer|::truncate::<|sa|::PathSegmentRow>(@mutable scratch.path_segments, seg_mark);
-                                    match rplace.ok {
-                                        true -> ((target_symbol as u64) << 32u64) | (rplace.root_place & 4294967295u64),
+                            let dom_rows: @[|sym_tables|::DomainPredicateRow] = |dynamic_buffer|::as_slice::<|sym_tables|::DomainPredicateRow>(@scope.domain_predicates);
+                            let dom_hit: DomainPredRowLookup = lookup_scope_domain_pred(dom_rows, target_symbol, dom_rows.length);
+                            let seg_mark: u64 = scratch.path_segments.length;
+                            let rplace: |sc|::ResolvedContractPlace = |sc|::resolve_contract_place(
+                                tables,
+                                resolved,
+                                typed,
+                                prepared,
+                                @$scope,
+                                scratch,
+                                value_handle
+                            );
+                            let expanded_pid: u32 = match dom_hit.found && (sres.ok || rplace.ok) {
+                                false -> |sa|::SYMBOLIC_NONE,
+                                true -> {
+                                    let rep_sc: u32 = match sres.ok {
+                                        true -> sres.term_id,
+                                        false -> |sa|::SYMBOLIC_NONE
+                                    };
+                                    let rep_rp: u64 = match rplace.ok {
+                                        true -> rplace.root_place,
                                         false -> 0u64
+                                    };
+                                    let segs_all: @[|sa|::PathSegmentRow] = |dynamic_buffer|::as_slice::<|sa|::PathSegmentRow>(@scratch.path_segments);
+                                    let segs_ok: bool8 = rplace.ok && rplace.path_start <= segs_all.length && rplace.path_len <= segs_all.length - rplace.path_start;
+                                    match segs_ok {
+                                        true ->
+                                            subst_domain_prop_in_arena(
+                                                arena,
+                                                dom_hit.row.prop_id,
+                                                dom_hit.row.binder_place_id,
+                                                rep_sc,
+                                                rep_rp,
+                                                @segs_all[rplace.path_start..(rplace.path_start + rplace.path_len)]
+                                            ),
+                                        false -> {
+                                            let empty_s: [|sa|::PathSegmentRow; 0] = [];
+                                            subst_domain_prop_in_arena(arena, dom_hit.row.prop_id, dom_hit.row.binder_place_id, rep_sc, rep_rp, @empty_s[..])
+                                        }
                                     }
                                 }
                             };
-                            match atom_key == 0u64 {
-                                true -> prop_err(|sc|::SYM_LOWER_ERR_UNSUPPORTED_EXPR),
+                            |dynamic_buffer|::truncate::<|sa|::PathSegmentRow>(@mutable scratch.path_segments, seg_mark);
+                            match expanded_pid != |sa|::SYMBOLIC_NONE {
+                                true -> {
+                                    match rplace.ok {
+                                        true -> {
+                                            _ = |sc|::record_prop_input_value(scratch, (rplace.root_place & 4294967295u64) as u32);
+                                        },
+                                        false -> {}
+                                    };
+                                    PropLowerResult {
+                                        ok: true,
+                                        error_kind: |sc|::SYM_LOWER_OK,
+                                        prop_id: expanded_pid
+                                    }
+                                },
                                 false -> {
-                                    let pid: u32 = |sa|::symbolic_arena_intern_atom(arena, atom_key);
-                                    match pid != |sa|::SYMBOLIC_NONE {
-                                        true -> PropLowerResult { ok: true, error_kind: |sc|::SYM_LOWER_OK, prop_id: pid },
-                                        false -> prop_err(|sc|::SYM_LOWER_ERR_CAPACITY)
+                                    let atom_key: u64 = match sres.ok {
+                                        true -> ((target_symbol as u64) << 32u64) | (sres.term_id as u64),
+                                        false ->
+                                            match rplace.ok {
+                                                true -> ((target_symbol as u64) << 32u64) | (rplace.root_place & 4294967295u64),
+                                                false -> 0u64
+                                            }
+                                    };
+                                    match atom_key == 0u64 {
+                                        true -> prop_err(|sc|::SYM_LOWER_ERR_UNSUPPORTED_EXPR),
+                                        false -> {
+                                            let pid: u32 = |sa|::symbolic_arena_intern_atom(arena, atom_key);
+                                            match pid != |sa|::SYMBOLIC_NONE {
+                                                true -> PropLowerResult { ok: true, error_kind: |sc|::SYM_LOWER_OK, prop_id: pid },
+                                                false -> prop_err(|sc|::SYM_LOWER_ERR_CAPACITY)
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -674,6 +1710,38 @@ machine byte_clause(
                 |exprs|::ExpressionNode::String { byte_start, byte_end } if byte_start <= byte_end && (byte_end as u64) <= decoded.length ->
                     compare_bytes(@decoded[(byte_start as u64)..(byte_end as u64)], @typed.pool, scratch, arena, place, unequal),
                 _ -> prop_err(|sc|::SYM_LOWER_ERR_INVALID_HANDLE)
+            }
+    };
+    outcome
+}
+
+// Status returned by `try_push_inline_bool_helper`:
+//   0 = not an eligible inline helper call (fall through)
+//   1 = pushed inline work items onto `work_stack`
+//   2 = matched eligible helper, failed (check `error_kind`)
+data InlinePushOutcome [copy] {
+    status: u8;
+    error_kind: u8;
+}
+
+machine expr_is_bool_literal(
+    tables: @|trees|::SyntaxTreeTables,
+    scope: @|sc|::ClauseScope,
+    expr_handle: |reloc|::PageHandle
+) -> u8
+    reaches none
+{
+    let slot: u64 = |sc|::valid_expr_slot(tables, expr_handle, scope.generation);
+    let outcome: u8 = match slot == 4294967295u64 {
+        true -> 0u8,
+        false ->
+            match |exprs|::expr_nodes_get(@tables.expressions, slot) {
+                |exprs|::ExpressionNode::Boolean { value } ->
+                    match value {
+                        true -> 2u8,
+                        false -> 1u8
+                    },
+                _ -> 0u8
             }
     };
     outcome
@@ -766,6 +1834,204 @@ machine compare_bytes(
             !ok -> false,
             _ -> append_bytes(bytes, offset + 1u64, place, index_type, byte_type, scalar_type, scratch, arena)
         }
+    }
+}
+
+// Push a pure single-expression boolean helper call onto `work_stack` iteratively
+// (zero mutual recursion with `lower_proposition`), binding formal parameter symbols
+// via `SUBST_KIND_PLACE` (with prefix path segments) or `SUBST_KIND_SCALAR_TERM`.
+machine try_push_inline_bool_helper(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_side|::ResolvedSyntaxSideTable,
+    typed: @|typed_side|::TypedSyntaxSideTable,
+    prepared: @|prepared_side|::PreparedSyntaxSideTable,
+    scope: @mutable |sc|::ClauseScope,
+    scratch: @mutable |sc|::SymbolicContractScratch,
+    arena: @mutable |sa|::SymbolicPropArena,
+    expr_handle: |reloc|::PageHandle,
+    want_neg: bool8,
+    work_stack: @mutable |dynamic_buffer|::DynamicBuffer<PropWorkItem>
+) -> InlinePushOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let slot: u64 = |sc|::valid_expr_slot(tables, expr_handle, scope.generation);
+    let outcome: InlinePushOutcome = match slot == 4294967295u64 || scope.inline_depth >= 4u8 {
+        true -> InlinePushOutcome { status: 0u8, error_kind: |sc|::SYM_LOWER_OK },
+        false ->
+            match |exprs|::expr_nodes_get(@tables.expressions, slot) {
+                |exprs|::ExpressionNode::Call { slot as call_slot } -> {
+                    let call_expr: |exprs|::TableCallExpression = |exprs|::call_at(@tables.expressions, call_slot);
+                    let callee_sym: u32 = |sc|::resolve_call_callee_symbol(tables, resolved, typed, @$scope, slot, call_expr);
+                    let hit: |sc|::InlineHelperLookup = |sc|::clause_scope_lookup_inline_helper(@$scope, callee_sym);
+                    match !hit.found || !|sc|::is_bool_type(@typed.pool, hit.row.return_type) || call_expr.receiver.arena_index != 0u32 || call_expr.arguments.count != hit.row.param_count
+                            || hit.row.generation != scope.generation || |semantics|::ack_has_waiting_acknowledgement(call_expr.operational_acknowledgement) {
+                        true -> InlinePushOutcome { status: 0u8, error_kind: |sc|::SYM_LOWER_OK },
+                        false ->
+                            match !|sc|::substitution_frames_push_frame(@mutable scope.substitutions) {
+                                true -> InlinePushOutcome { status: 2u8, error_kind: |sc|::SYM_LOWER_ERR_CAPACITY },
+                                false -> {
+                                    let bound_ok: bool8 = bind_helper_args(
+                                        tables,
+                                        resolved,
+                                        typed,
+                                        prepared,
+                                        scope,
+                                        scratch,
+                                        arena,
+                                        hit.row,
+                                        call_expr.arguments,
+                                        0u32
+                                    );
+                                    match !bound_ok {
+                                        true -> {
+                                            _ = |sc|::substitution_frames_pop_frame(@mutable scope.substitutions);
+                                            InlinePushOutcome {
+                                                status: 2u8,
+                                                error_kind: |sc|::SYM_LOWER_ERR_UNSUPPORTED_EXPR
+                                            }
+                                        },
+                                        false -> {
+                                            let saved_depth: u8 = scope.inline_depth;
+                                            scope.inline_depth = saved_depth +| 1u8;
+                                            let ok_neg: bool8 = match want_neg {
+                                                false -> true,
+                                                true ->
+                                                    |dynamic_buffer|::push_in_place::<PropWorkItem>(
+                                                        work_stack,
+                                                        PropWorkItem {
+                                                            kind: PROP_WORK_NOT,
+                                                            expr_handle: expr_handle,
+                                                            aux_tag: 0u8,
+                                                            aux_u32: 0u32,
+                                                            saved_flag: false
+                                                        }
+                                                    )
+                                            };
+                                            let ok_pop: bool8 = ok_neg && |dynamic_buffer|::push_in_place::<PropWorkItem>(
+                                                work_stack,
+                                                PropWorkItem {
+                                                    kind: PROP_WORK_POP_INLINE,
+                                                    expr_handle: expr_handle,
+                                                    aux_tag: saved_depth,
+                                                    aux_u32: 0u32,
+                                                    saved_flag: false
+                                                }
+                                            );
+                                            let ok_vis: bool8 = ok_pop && |dynamic_buffer|::push_in_place::<PropWorkItem>(
+                                                work_stack,
+                                                PropWorkItem {
+                                                    kind: PROP_WORK_VISIT,
+                                                    expr_handle: hit.row.body_expr,
+                                                    aux_tag: 0u8,
+                                                    aux_u32: 0u32,
+                                                    saved_flag: false
+                                                }
+                                            );
+                                            match ok_vis {
+                                                true -> InlinePushOutcome { status: 1u8, error_kind: |sc|::SYM_LOWER_OK },
+                                                false -> {
+                                                    scope.inline_depth = saved_depth;
+                                                    _ = |sc|::substitution_frames_pop_frame(@mutable scope.substitutions);
+                                                    InlinePushOutcome { status: 2u8, error_kind: |sc|::SYM_LOWER_ERR_CAPACITY }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+                },
+                _ -> InlinePushOutcome { status: 0u8, error_kind: |sc|::SYM_LOWER_OK }
+            }
+    };
+    outcome
+
+    machine bind_helper_args(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|resolved_side|::ResolvedSyntaxSideTable,
+        typed: @|typed_side|::TypedSyntaxSideTable,
+        prepared: @|prepared_side|::PreparedSyntaxSideTable,
+        scope: @mutable |sc|::ClauseScope,
+        scratch: @mutable |sc|::SymbolicContractScratch,
+        arena: @mutable |sa|::SymbolicPropArena,
+        helper: |sc|::InlineHelperRow,
+        args_span: |reloc|::PageHandleSpan,
+        pos: u32
+    ) -> bool8
+        requires pos <= args_span.count
+        reaches |virtual_memory|::OsPageMemory
+        terminates by args_span.count - pos
+    {
+        let r: bool8 = match pos == args_span.count {
+            true -> true,
+            false -> {
+                let param_sym: u32 = |resolved_side|::find_child_by_decl_and_kind(
+                    resolved,
+                    helper.sym_id,
+                    helper.param_first +| pos,
+                    |resolved_side|::KIND_PARAMETER
+                );
+                let h_idx: u64 = ((args_span.start.arena_index as u64) -| 1u64) +| (pos as u64);
+                match param_sym == |resolved_side|::SYMBOL_NONE || args_span.start.arena_index == 0u32 || h_idx >= tables.expressions.expression_handles.length {
+                    true -> false,
+                    false -> {
+                        let arg_h: |reloc|::PageHandle = |exprs|::expr_expression_handles_get(@tables.expressions, h_idx);
+                        let seg_mark: u64 = scratch.path_segments.length;
+                        let rplace: |sc|::ResolvedContractPlace = |sc|::resolve_contract_place(tables, resolved, typed, prepared, @$scope, scratch, arg_h);
+                        let bound_one: bool8 = match rplace.ok {
+                            true -> {
+                                let segs_all: @[|sa|::PathSegmentRow] = |dynamic_buffer|::as_slice::<|sa|::PathSegmentRow>(@scratch.path_segments);
+                                match rplace.path_start <= segs_all.length && rplace.path_len <= segs_all.length - rplace.path_start {
+                                    true ->
+                                        |sc|::substitution_frames_bind_place(
+                                            @mutable scope.substitutions,
+                                            param_sym,
+                                            rplace.root_place,
+                                            @segs_all[rplace.path_start..(rplace.path_start + rplace.path_len)],
+                                            rplace.raw_type_id
+                                        ),
+                                    false -> false
+                                }
+                            },
+                            false -> {
+                                let sres: |terms|::ScalarLowerResult = |terms|::lower_scalar_term(
+                                    tables,
+                                    resolved,
+                                    typed,
+                                    prepared,
+                                    scope,
+                                    scratch,
+                                    arena,
+                                    arg_h
+                                );
+                                match sres.ok {
+                                    true ->
+                                        |sc|::substitution_frames_bind(
+                                            @mutable scope.substitutions,
+                                            |sc|::SubstitutionEntry {
+                                                symbol_id: param_sym,
+                                                kind: |sc|::SUBST_KIND_SCALAR_TERM,
+                                                term_or_prop_id: sres.term_id,
+                                                place_root_id: 0u64,
+                                                place_path_start: 0u64,
+                                                place_path_len: 0u64,
+                                                type_id: sres.type_id
+                                            }
+                                        ),
+                                    false -> false
+                                }
+                            }
+                        };
+                        |dynamic_buffer|::truncate::<|sa|::PathSegmentRow>(@mutable scratch.path_segments, seg_mark);
+                        match !bound_one {
+                            true -> false,
+                            false -> bind_helper_args(tables, resolved, typed, prepared, scope, scratch, arena, helper, args_span, pos + 1u32)
+                        }
+                    }
+                }
+            }
+        };
+        r
     }
 }
 
@@ -896,62 +2162,147 @@ machine lower_comparison_proposition(
                     }
                 },
                 _ -> {
-                    // Try scalar lowering first; for `==` on non-scalar structural places (e.g. `old(buf) == buf`),
-                    // emit `PROP_NODE_CONTENT` content conservation!
-                    let ls: |terms|::ScalarLowerResult = |terms|::lower_scalar_term(tables, resolved, typed, prepared, scope, scratch, arena, bin_expr.left);
-                    let rs: |terms|::ScalarLowerResult = match ls.ok {
+                    // Try scalar lowering first; coerce unsuffixed integer literals to peer fixed-width carrier
+                    // when in range before checking mixed-width (`P3-RC-2`), else emit `PROP_NODE_CONTENT` on `==`.
+                    let raw_ls: |terms|::ScalarLowerResult = |terms|::lower_scalar_term(tables, resolved, typed, prepared, scope, scratch, arena, bin_expr.left);
+                    let raw_rs: |terms|::ScalarLowerResult = match raw_ls.ok {
                         true -> |terms|::lower_scalar_term(tables, resolved, typed, prepared, scope, scratch, arena, bin_expr.right),
                         false -> |terms|::ScalarLowerResult {
                                 ok: false,
-                                error_kind: ls.error_kind,
+                                error_kind: raw_ls.error_kind,
                                 term_id: 0u32,
                                 type_id: 0u32
                             }
                     };
+                    let l_lit: |terms|::UntypedIntLit = match raw_ls.ok && raw_rs.ok {
+                        true -> |terms|::extract_untyped_integer_literal(tables, @$scope, bin_expr.left),
+                        false -> |terms|::UntypedIntLit { found: false, is_neg: false, mag: 0u64 }
+                    };
+                    let r_lit: |terms|::UntypedIntLit = match raw_ls.ok && raw_rs.ok {
+                        true -> |terms|::extract_untyped_integer_literal(tables, @$scope, bin_expr.right),
+                        false -> |terms|::UntypedIntLit { found: false, is_neg: false, mag: 0u64 }
+                    };
+                    let ls: |terms|::ScalarLowerResult = match raw_ls.ok && raw_rs.ok && l_lit.found && !r_lit.found && |terms|::int_literal_fits_type(
+                            @typed.pool,
+                            raw_rs.type_id,
+                            l_lit.is_neg,
+                            l_lit.mag
+                        ) {
+                        true -> {
+                            let cl: |terms|::ScalarLowerResult = |terms|::intern_coerced_integer_literal(arena, @typed.pool, l_lit, raw_rs.type_id);
+                            match cl.ok {
+                                true -> cl,
+                                false -> raw_ls
+                            }
+                        },
+                        false -> raw_ls
+                    };
+                    let rs: |terms|::ScalarLowerResult = match raw_ls.ok && raw_rs.ok && r_lit.found && !l_lit.found && |terms|::int_literal_fits_type(
+                            @typed.pool,
+                            ls.type_id,
+                            r_lit.is_neg,
+                            r_lit.mag
+                        ) {
+                        true -> {
+                            let cr: |terms|::ScalarLowerResult = |terms|::intern_coerced_integer_literal(arena, @typed.pool, r_lit, ls.type_id);
+                            match cr.ok {
+                                true -> cr,
+                                false -> raw_rs
+                            }
+                        },
+                        false -> raw_rs
+                    };
                     match ls.ok && rs.ok {
                         true -> {
-                            let pid: u32 = match bin_expr.operator {
-                                |exprs|::BinaryOperator::Equal ->
-                                    |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_EQUAL, ls.term_id, rs.term_id),
-                                |exprs|::BinaryOperator::NotEqual ->
-                                    match |sc|::is_bool_type(@typed.pool, ls.type_id) {
-                                        true -> {
-                                            let neg_r: u32 = |sa|::symbolic_arena_intern_scalar_unary(
-                                                arena,
-                                                |st|::SCALAR_KIND_BOOLEAN_NOT,
-                                                rs.term_id,
-                                                0u32,
-                                                0u32
-                                            );
-                                            |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_EQUAL, ls.term_id, neg_r)
-                                        },
-                                        false -> {
-                                            // Signed & unsigned `!=`: canonical `left < right || right < left`!
-                                            let lt_lr: u32 = |sa|::symbolic_arena_intern_scalar_relation(
-                                                arena,
-                                                |sa|::PROP_NODE_LESS_THAN,
-                                                ls.term_id,
-                                                rs.term_id
-                                            );
-                                            let lt_rl: u32 = |sa|::symbolic_arena_intern_scalar_relation(
-                                                arena,
-                                                |sa|::PROP_NODE_LESS_THAN,
-                                                rs.term_id,
-                                                ls.term_id
-                                            );
-                                            let pair: [u32; 2] = [lt_lr, lt_rl];
-                                            |sa|::symbolic_arena_intern_disjunction(arena, @pair[..])
-                                        }
-                                    },
-                                |exprs|::BinaryOperator::Less ->
-                                    |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_LESS_THAN, ls.term_id, rs.term_id),
-                                |exprs|::BinaryOperator::LessOrEqual ->
-                                    |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_LESS_OR_EQUAL, ls.term_id, rs.term_id),
-                                |exprs|::BinaryOperator::Greater ->
-                                    |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_LESS_THAN, rs.term_id, ls.term_id),
-                                |exprs|::BinaryOperator::GreaterOrEqual ->
-                                    |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_LESS_OR_EQUAL, rs.term_id, ls.term_id),
-                                _ -> |sa|::SYMBOLIC_NONE
+                            // Mixed-width/sign integer comparisons embed both scalar terms into unbounded
+                            // integer math (`PROP_NODE_MATH_*`) rather than truncating or emitting ill-typed
+                            // cross-carrier scalar relations (mirrors Rust `contracts/propositions.rs:352`).
+                            let l_int: |sc|::IntTypeRowOutcome = |sc|::typed_to_int_type_row(@typed.pool, ls.type_id);
+                            let r_int: |sc|::IntTypeRowOutcome = |sc|::typed_to_int_type_row(@typed.pool, rs.type_id);
+                            let is_mixed_int: bool8 = l_int.ok && r_int.ok && (l_int.row.carrier != r_int.row.carrier || l_int.row.sign != r_int.row.sign
+                                || l_int.row.bits != r_int.row.bits);
+                            let pid: u32 = match is_mixed_int {
+                                true -> {
+                                    let lm_id: u32 = |sa|::symbolic_arena_intern_math_embed(arena, ls.term_id);
+                                    let rm_id: u32 = |sa|::symbolic_arena_intern_math_embed(arena, rs.term_id);
+                                    match lm_id == |sa|::SYMBOLIC_NONE || rm_id == |sa|::SYMBOLIC_NONE {
+                                        true -> |sa|::SYMBOLIC_NONE,
+                                        false ->
+                                            match bin_expr.operator {
+                                                |exprs|::BinaryOperator::Equal ->
+                                                    |sa|::symbolic_arena_intern_math_relation(arena, |sa|::PROP_NODE_MATH_EQUAL, lm_id, rm_id),
+                                                |exprs|::BinaryOperator::NotEqual -> {
+                                                    let lt_ab: u32 = |sa|::symbolic_arena_intern_math_relation(
+                                                        arena,
+                                                        |sa|::PROP_NODE_MATH_LESS_THAN,
+                                                        lm_id,
+                                                        rm_id
+                                                    );
+                                                    let lt_ba: u32 = |sa|::symbolic_arena_intern_math_relation(
+                                                        arena,
+                                                        |sa|::PROP_NODE_MATH_LESS_THAN,
+                                                        rm_id,
+                                                        lm_id
+                                                    );
+                                                    let pair: [u32; 2] = [lt_ab, lt_ba];
+                                                    |sa|::symbolic_arena_intern_disjunction(arena, @pair[..])
+                                                },
+                                                |exprs|::BinaryOperator::Less ->
+                                                    |sa|::symbolic_arena_intern_math_relation(arena, |sa|::PROP_NODE_MATH_LESS_THAN, lm_id, rm_id),
+                                                |exprs|::BinaryOperator::LessOrEqual ->
+                                                    |sa|::symbolic_arena_intern_math_relation(arena, |sa|::PROP_NODE_MATH_LESS_OR_EQUAL, lm_id, rm_id),
+                                                |exprs|::BinaryOperator::Greater ->
+                                                    |sa|::symbolic_arena_intern_math_relation(arena, |sa|::PROP_NODE_MATH_LESS_THAN, rm_id, lm_id),
+                                                |exprs|::BinaryOperator::GreaterOrEqual ->
+                                                    |sa|::symbolic_arena_intern_math_relation(arena, |sa|::PROP_NODE_MATH_LESS_OR_EQUAL, rm_id, lm_id),
+                                                _ -> |sa|::SYMBOLIC_NONE
+                                            }
+                                    }
+                                },
+                                false ->
+                                    match bin_expr.operator {
+                                        |exprs|::BinaryOperator::Equal ->
+                                            |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_EQUAL, ls.term_id, rs.term_id),
+                                        |exprs|::BinaryOperator::NotEqual ->
+                                            match |sc|::is_bool_type(@typed.pool, ls.type_id) {
+                                                true -> {
+                                                    let neg_r: u32 = |sa|::symbolic_arena_intern_scalar_unary(
+                                                        arena,
+                                                        |st|::SCALAR_KIND_BOOLEAN_NOT,
+                                                        rs.term_id,
+                                                        0u32,
+                                                        0u32
+                                                    );
+                                                    |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_EQUAL, ls.term_id, neg_r)
+                                                },
+                                                false -> {
+                                                    // Signed & unsigned `!=`: canonical `left < right || right < left`!
+                                                    let lt_lr: u32 = |sa|::symbolic_arena_intern_scalar_relation(
+                                                        arena,
+                                                        |sa|::PROP_NODE_LESS_THAN,
+                                                        ls.term_id,
+                                                        rs.term_id
+                                                    );
+                                                    let lt_rl: u32 = |sa|::symbolic_arena_intern_scalar_relation(
+                                                        arena,
+                                                        |sa|::PROP_NODE_LESS_THAN,
+                                                        rs.term_id,
+                                                        ls.term_id
+                                                    );
+                                                    let pair: [u32; 2] = [lt_lr, lt_rl];
+                                                    |sa|::symbolic_arena_intern_disjunction(arena, @pair[..])
+                                                }
+                                            },
+                                        |exprs|::BinaryOperator::Less ->
+                                            |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_LESS_THAN, ls.term_id, rs.term_id),
+                                        |exprs|::BinaryOperator::LessOrEqual ->
+                                            |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_LESS_OR_EQUAL, ls.term_id, rs.term_id),
+                                        |exprs|::BinaryOperator::Greater ->
+                                            |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_LESS_THAN, rs.term_id, ls.term_id),
+                                        |exprs|::BinaryOperator::GreaterOrEqual ->
+                                            |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_LESS_OR_EQUAL, rs.term_id, ls.term_id),
+                                        _ -> |sa|::SYMBOLIC_NONE
+                                    }
                             };
                             match pid != |sa|::SYMBOLIC_NONE {
                                 true -> PropLowerResult { ok: true, error_kind: |sc|::SYM_LOWER_OK, prop_id: pid },
@@ -1056,6 +2407,8 @@ public machine lower_proposition(
 {
     let val_mark: u64 = scratch.input_values.length;
     let subj_mark: u64 = scratch.input_case_subjects.length;
+    let subst_frame_mark: u64 = scope.substitutions.frame_marks.length;
+    let saved_inline_depth: u8 = scope.inline_depth;
     let outcome: PropLowerResult = match |dynamic_buffer|::allocate::<PropWorkItem>(0u64) {
         |dynamic_buffer|::CreateOutcome::Failed -> prop_err(|sc|::SYM_LOWER_ERR_CAPACITY),
         |dynamic_buffer|::CreateOutcome::Ok { buffer as work_init } ->
@@ -1111,7 +2464,30 @@ public machine lower_proposition(
     };
     |dynamic_buffer|::truncate::<u32>(@mutable scratch.input_values, val_mark);
     |dynamic_buffer|::truncate::<u32>(@mutable scratch.input_case_subjects, subj_mark);
+    scope.inline_depth = saved_inline_depth;
+    unwind_subst_frames(@mutable scope.substitutions, subst_frame_mark, scope.substitutions.frame_marks.length);
     outcome
+
+    machine unwind_subst_frames(
+        frames: @mutable |sc|::SubstitutionFrames,
+        target_len: u64,
+        fuel: u64
+    )
+        reaches none
+        terminates by fuel
+    {
+        let keep: bool8 = fuel > 0u64 && frames.frame_marks.length > target_len;
+        match keep {
+            true -> {
+                _ = |sc|::substitution_frames_pop_frame(frames);
+            },
+            false -> {}
+        };
+        transition keep {
+            true -> unwind_subst_frames(frames, target_len, fuel - 1u64),
+            false -> {}
+        }
+    }
 
     machine push_match_arms_reverse(
         decoded: @[u8],
@@ -1352,6 +2728,11 @@ public machine lower_proposition(
                 match {
                     item.kind == PROP_WORK_POP_OLD -> {
                         scope.in_old_version = item.saved_flag;
+                        run_prop_worklist(decoded, tables, resolved, typed, prepared, scope, scratch, arena, work_stack, eval_stack, fuel - 1u64)
+                    },
+                    item.kind == PROP_WORK_POP_INLINE -> {
+                        _ = |sc|::substitution_frames_pop_frame(@mutable scope.substitutions);
+                        scope.inline_depth = item.aux_tag;
                         run_prop_worklist(decoded, tables, resolved, typed, prepared, scope, scratch, arena, work_stack, eval_stack, fuel - 1u64)
                     },
                     item.kind == PROP_WORK_NOT -> {
@@ -1776,20 +3157,42 @@ public machine lower_proposition(
                                                 }
                                             },
                                             |exprs|::BinaryOperator::Equal -> {
-                                                let cmp: PropLowerResult = lower_comparison_proposition(
-                                                    decoded,
-                                                    tables,
-                                                    resolved,
-                                                    typed,
-                                                    prepared,
-                                                    scope,
-                                                    scratch,
-                                                    arena,
-                                                    bin_expr
-                                                );
-                                                match !cmp.ok || !|dynamic_buffer|::push_in_place::<u32>(eval_stack, cmp.prop_id) {
-                                                    true -> prop_err(cmp.error_kind),
-                                                    false ->
+                                                let r_blit: u8 = expr_is_bool_literal(tables, @$scope, bin_expr.right);
+                                                let l_blit: u8 = match r_blit == 0u8 {
+                                                    true -> expr_is_bool_literal(tables, @$scope, bin_expr.left),
+                                                    false -> 0u8
+                                                };
+                                                let inl: InlinePushOutcome = match {
+                                                    r_blit != 0u8 ->
+                                                        try_push_inline_bool_helper(
+                                                            tables,
+                                                            resolved,
+                                                            typed,
+                                                            prepared,
+                                                            scope,
+                                                            scratch,
+                                                            arena,
+                                                            bin_expr.left,
+                                                            r_blit == 1u8,
+                                                            work_stack
+                                                        ),
+                                                    l_blit != 0u8 ->
+                                                        try_push_inline_bool_helper(
+                                                            tables,
+                                                            resolved,
+                                                            typed,
+                                                            prepared,
+                                                            scope,
+                                                            scratch,
+                                                            arena,
+                                                            bin_expr.right,
+                                                            l_blit == 1u8,
+                                                            work_stack
+                                                        ),
+                                                    _ -> InlinePushOutcome { status: 0u8, error_kind: |sc|::SYM_LOWER_OK }
+                                                };
+                                                match {
+                                                    inl.status == 1u8 ->
                                                         run_prop_worklist(
                                                             decoded,
                                                             tables,
@@ -1802,24 +3205,77 @@ public machine lower_proposition(
                                                             work_stack,
                                                             eval_stack,
                                                             fuel - 1u64
-                                                        )
+                                                        ),
+                                                    inl.status == 2u8 -> prop_err(inl.error_kind),
+                                                    _ -> {
+                                                        let cmp: PropLowerResult = lower_comparison_proposition(
+                                                            decoded,
+                                                            tables,
+                                                            resolved,
+                                                            typed,
+                                                            prepared,
+                                                            scope,
+                                                            scratch,
+                                                            arena,
+                                                            bin_expr
+                                                        );
+                                                        match !cmp.ok || !|dynamic_buffer|::push_in_place::<u32>(eval_stack, cmp.prop_id) {
+                                                            true -> prop_err(cmp.error_kind),
+                                                            false ->
+                                                                run_prop_worklist(
+                                                                    decoded,
+                                                                    tables,
+                                                                    resolved,
+                                                                    typed,
+                                                                    prepared,
+                                                                    scope,
+                                                                    scratch,
+                                                                    arena,
+                                                                    work_stack,
+                                                                    eval_stack,
+                                                                    fuel - 1u64
+                                                                )
+                                                        }
+                                                    }
                                                 }
                                             },
                                             |exprs|::BinaryOperator::NotEqual -> {
-                                                let cmp: PropLowerResult = lower_comparison_proposition(
-                                                    decoded,
-                                                    tables,
-                                                    resolved,
-                                                    typed,
-                                                    prepared,
-                                                    scope,
-                                                    scratch,
-                                                    arena,
-                                                    bin_expr
-                                                );
-                                                match !cmp.ok || !|dynamic_buffer|::push_in_place::<u32>(eval_stack, cmp.prop_id) {
-                                                    true -> prop_err(cmp.error_kind),
-                                                    false ->
+                                                let r_blit: u8 = expr_is_bool_literal(tables, @$scope, bin_expr.right);
+                                                let l_blit: u8 = match r_blit == 0u8 {
+                                                    true -> expr_is_bool_literal(tables, @$scope, bin_expr.left),
+                                                    false -> 0u8
+                                                };
+                                                let inl: InlinePushOutcome = match {
+                                                    r_blit != 0u8 ->
+                                                        try_push_inline_bool_helper(
+                                                            tables,
+                                                            resolved,
+                                                            typed,
+                                                            prepared,
+                                                            scope,
+                                                            scratch,
+                                                            arena,
+                                                            bin_expr.left,
+                                                            r_blit == 2u8,
+                                                            work_stack
+                                                        ),
+                                                    l_blit != 0u8 ->
+                                                        try_push_inline_bool_helper(
+                                                            tables,
+                                                            resolved,
+                                                            typed,
+                                                            prepared,
+                                                            scope,
+                                                            scratch,
+                                                            arena,
+                                                            bin_expr.right,
+                                                            l_blit == 2u8,
+                                                            work_stack
+                                                        ),
+                                                    _ -> InlinePushOutcome { status: 0u8, error_kind: |sc|::SYM_LOWER_OK }
+                                                };
+                                                match {
+                                                    inl.status == 1u8 ->
                                                         run_prop_worklist(
                                                             decoded,
                                                             tables,
@@ -1832,7 +3288,38 @@ public machine lower_proposition(
                                                             work_stack,
                                                             eval_stack,
                                                             fuel - 1u64
-                                                        )
+                                                        ),
+                                                    inl.status == 2u8 -> prop_err(inl.error_kind),
+                                                    _ -> {
+                                                        let cmp: PropLowerResult = lower_comparison_proposition(
+                                                            decoded,
+                                                            tables,
+                                                            resolved,
+                                                            typed,
+                                                            prepared,
+                                                            scope,
+                                                            scratch,
+                                                            arena,
+                                                            bin_expr
+                                                        );
+                                                        match !cmp.ok || !|dynamic_buffer|::push_in_place::<u32>(eval_stack, cmp.prop_id) {
+                                                            true -> prop_err(cmp.error_kind),
+                                                            false ->
+                                                                run_prop_worklist(
+                                                                    decoded,
+                                                                    tables,
+                                                                    resolved,
+                                                                    typed,
+                                                                    prepared,
+                                                                    scope,
+                                                                    scratch,
+                                                                    arena,
+                                                                    work_stack,
+                                                                    eval_stack,
+                                                                    fuel - 1u64
+                                                                )
+                                                        }
+                                                    }
                                                 }
                                             },
                                             |exprs|::BinaryOperator::Less -> {
@@ -1968,9 +3455,40 @@ public machine lower_proposition(
                                         },
                                     |exprs|::ExpressionNode::Membership { slot as mem_slot } -> {
                                         let mem_expr: |exprs|::TableMembershipExpression = |exprs|::membership_at(@tables.expressions, mem_slot);
-                                        let target_sym: u32 = match slot < typed.membership_domains.length && |typed_side|::membership_domains_get(typed, slot) != 0u32 {
+                                        let from_typed_m: u32 = match slot < typed.membership_domains.length {
                                             true -> |typed_side|::membership_domains_get(typed, slot),
-                                            false -> |sc|::expr_symbol_at(resolved, slot)
+                                            false -> |resolved_side|::SYMBOL_NONE
+                                        };
+                                        let raw_res_m: u32 = |sc|::expr_symbol_at(resolved, slot);
+                                        let res_is_dom_or_var: bool8 = raw_res_m != |resolved_side|::SYMBOL_NONE && (|typed_side|::is_variant(typed, raw_res_m)
+                                            || (((raw_res_m - 1u32) as u64) < resolved.symbol_kind.length && |resolved_side|::symbol_kind_get(
+                                            resolved,
+                                            (raw_res_m - 1u32) as u64
+                                        ) == |resolved_side|::KIND_DOMAIN));
+                                        let pre_target: u32 = match from_typed_m != |resolved_side|::SYMBOL_NONE {
+                                            true -> from_typed_m,
+                                            false ->
+                                                match res_is_dom_or_var {
+                                                    true -> raw_res_m,
+                                                    false -> |resolved_side|::SYMBOL_NONE
+                                                }
+                                        };
+                                        let target_sym: u32 = match pre_target != |resolved_side|::SYMBOL_NONE {
+                                            true -> pre_target,
+                                            false -> {
+                                                let by_name: u32 = resolve_membership_domain_by_path(
+                                                    tables,
+                                                    resolved,
+                                                    typed,
+                                                    @$scope,
+                                                    mem_expr.value,
+                                                    mem_expr.domain
+                                                );
+                                                match by_name != |resolved_side|::SYMBOL_NONE {
+                                                    true -> by_name,
+                                                    false -> raw_res_m
+                                                }
+                                            }
                                         };
                                         let mres: PropLowerResult = lower_membership_proposition(
                                             tables,
@@ -2051,10 +3569,7 @@ public machine lower_proposition(
                                     },
                                     |exprs|::ExpressionNode::Call { slot as call_slot } -> {
                                         let call_expr: |exprs|::TableCallExpression = |exprs|::call_at(@tables.expressions, call_slot);
-                                        let callee_sym: u32 = match slot < typed.call_targets.length && |typed_side|::call_targets_get(typed, slot) != 0u32 {
-                                            true -> |typed_side|::call_targets_get(typed, slot),
-                                            false -> |sc|::expr_symbol_at(resolved, slot)
-                                        };
+                                        let callee_sym: u32 = |sc|::resolve_call_callee_symbol(tables, resolved, typed, @$scope, slot, call_expr);
                                         let is_old: bool8 = call_expr.arguments.count == 1u32 && (|sc|::name_equals_text(resolved, callee_sym, "old")
                                             || |sc|::identifier_matches_text(tables, call_expr.target, "old"));
                                         let is_implies: bool8 = call_expr.arguments.count == 2u32 && (|sc|::name_equals_text(resolved, callee_sym, "implies")
@@ -2070,6 +3585,32 @@ public machine lower_proposition(
                                             || |sc|::identifier_matches_text(tables, call_expr.target, "squash"));
                                         let is_boxed: bool8 = call_expr.arguments.count == 1u32 && (|sc|::name_equals_text(resolved, callee_sym, "boxed")
                                             || |sc|::identifier_matches_text(tables, call_expr.target, "boxed"));
+                                        let carrier_eval: u8 = |terms|::try_eval_integer_carrier_call(
+                                            tables,
+                                            resolved,
+                                            typed,
+                                            prepared,
+                                            @$scope,
+                                            slot,
+                                            call_expr
+                                        );
+                                        let identity_ord: |builtin|::OrdinalResult = |builtin|::core_decl_ordinal(|builtin|::CORE_IDENTITY);
+                                        let first_core: u64 = resolved.first_fixed_core as u64;
+                                        let identity_sym: u64 = first_core +| identity_ord.ordinal;
+                                        let universe_sym: u64 = first_core + (|builtin|::CORE_TYPE as u64);
+                                        let call_target_u64: u64 = match slot < typed.call_targets.length {
+                                            true -> |typed_side|::call_targets_get(typed, slot) as u64,
+                                            false -> 0u64
+                                        };
+                                        let expr_sym_u64: u64 = |sc|::expr_symbol_at(resolved, slot) as u64;
+                                        let call_expr_type: u32 = |sc|::expr_type_at(typed, slot);
+                                        let is_math_sort: bool8 = |typed_side|::type_kind(@typed.pool, call_expr_type) == |typed_side|::TY_KIND_MATHEMATICAL_SORT;
+                                        let targets_identity: bool8 = first_core != 0u64 && identity_ord.found && (call_target_u64 == identity_sym
+                                            || expr_sym_u64 == identity_sym);
+                                        let pred_summary: |lowered_program|::PredicateSummary = match call_expr.receiver.arena_index == 0u32 && !|semantics|::ack_has_waiting_acknowledgement(call_expr.operational_acknowledgement) {
+                                            true -> |sc|::clause_scope_lookup_predicate_summary(@$scope, callee_sym),
+                                            false -> |lowered_program|::PredicateSummary { kind: |lowered_program|::PRED_KIND_NONE, .. }
+                                        };
                                         match {
                                             is_old ->
                                                 match !scope.allow_old {
@@ -2259,28 +3800,10 @@ public machine lower_proposition(
                                                     }
                                                 }
                                             },
-                                            _ -> {
-                                                // Boolean-valued predicate/helper call: lower as `call(...) == true`.
-                                                let sres: |terms|::ScalarLowerResult = |terms|::lower_scalar_term(
-                                                    tables,
-                                                    resolved,
-                                                    typed,
-                                                    prepared,
-                                                    scope,
-                                                    scratch,
-                                                    arena,
-                                                    item.expr_handle
-                                                );
-                                                match !sres.ok {
-                                                    true -> prop_err(sres.error_kind),
-                                                    false -> {
-                                                        let t_true: u32 = |sa|::symbolic_arena_intern_scalar_bool(arena, true);
-                                                        let pid: u32 = |sa|::symbolic_arena_intern_scalar_relation(
-                                                            arena,
-                                                            |sa|::PROP_NODE_EQUAL,
-                                                            sres.term_id,
-                                                            t_true
-                                                        );
+                                            carrier_eval != |terms|::CARRIER_EVAL_NOT_CARRIER ->
+                                                match carrier_eval {
+                                                    |terms|::CARRIER_EVAL_TRUE -> {
+                                                        let pid: u32 = |sa|::symbolic_arena_intern_truth(arena);
                                                         match pid == |sa|::SYMBOLIC_NONE || !|dynamic_buffer|::push_in_place::<u32>(eval_stack, pid) {
                                                             true -> prop_err(|sc|::SYM_LOWER_ERR_CAPACITY),
                                                             false ->
@@ -2297,6 +3820,289 @@ public machine lower_proposition(
                                                                     eval_stack,
                                                                     fuel - 1u64
                                                                 )
+                                                        }
+                                                    },
+                                                    |terms|::CARRIER_EVAL_FALSE -> {
+                                                        let pid: u32 = |sa|::symbolic_arena_intern_falsehood(arena);
+                                                        match pid == |sa|::SYMBOLIC_NONE || !|dynamic_buffer|::push_in_place::<u32>(eval_stack, pid) {
+                                                            true -> prop_err(|sc|::SYM_LOWER_ERR_CAPACITY),
+                                                            false ->
+                                                                run_prop_worklist(
+                                                                    decoded,
+                                                                    tables,
+                                                                    resolved,
+                                                                    typed,
+                                                                    prepared,
+                                                                    scope,
+                                                                    scratch,
+                                                                    arena,
+                                                                    work_stack,
+                                                                    eval_stack,
+                                                                    fuel - 1u64
+                                                                )
+                                                        }
+                                                    },
+                                                    _ -> prop_err(|sc|::SYM_LOWER_ERR_UNSUPPORTED_EXPR)
+                                                },
+                                            targets_identity || is_math_sort -> {
+                                                let head: u64 = call_expr.callee.arena_index as u64;
+                                                let id_mach_args: |reloc|::PageHandleSpan = |terms|::written_call_machine_arguments(
+                                                    tables,
+                                                    call_expr,
+                                                    scope.generation
+                                                );
+                                                let type_arg: u64 = id_mach_args.start.arena_index as u64;
+                                                let first_arg: u64 = call_expr.arguments.start.arena_index as u64;
+                                                let authenticated_identity: bool8 = first_core != 0u64 && identity_ord.found && is_mathematical_declaration(
+                                                    resolved,
+                                                    identity_sym
+                                                ) && is_mathematical_declaration(resolved, universe_sym) && call_target_u64 == identity_sym && (expr_sym_u64 == 0u64
+                                                    || expr_sym_u64 == identity_sym) && is_math_sort && (|typed_side|::type_data_a(@typed.pool, call_expr_type) as u64) == universe_sym
+                                                    && |typed_side|::type_data_b(@typed.pool, call_expr_type) == 0u32 && |typed_side|::type_data_c(
+                                                    @typed.pool,
+                                                    call_expr_type
+                                                ) == 0u32 && call_expr.target_is_static && !|semantics|::ack_has_waiting_acknowledgement(call_expr.operational_acknowledgement)
+                                                    && call_expr.callee.generation == scope.generation && head > 0u64 && head <= tables.expressions.count
+                                                    && head <= tables.expressions.nodes.length && head <= resolved.expr_syms.length && (|resolved_side|::expr_syms_get(
+                                                    resolved,
+                                                    head - 1u64
+                                                ) as u64) == identity_sym && (|exprs|::expr_nodes_get(@tables.expressions, head - 1u64) in |exprs|::ExpressionNode::Name)
+                                                    && id_mach_args.count == 1u32 && call_expr.arguments.count == 2u32 && call_expr.receiver.arena_index == 0u32
+                                                    && call_expr.lifetime_arguments.count == 0u32 && call_expr.evidence_arguments.count == 0u32
+                                                    && type_arg > 0u64 && type_arg <= (tables.expressions.static_count as u64) && type_arg <= typed.static_types.length
+                                                    && id_mach_args.start.generation == scope.generation && first_arg > 0u64 && first_arg < (tables.expressions.handle_count as u64)
+                                                    && first_arg < tables.expressions.expression_handles.length && call_expr.arguments.start.generation == scope.generation;
+                                                match authenticated_identity {
+                                                    false -> prop_err(|sc|::SYM_LOWER_ERR_UNSUPPORTED_EXPR),
+                                                    true -> {
+                                                        let lhs_h: |reloc|::PageHandle = |exprs|::expr_expression_handles_get(
+                                                            @tables.expressions,
+                                                            first_arg - 1u64
+                                                        );
+                                                        let rhs_h: |reloc|::PageHandle = |exprs|::expr_expression_handles_get(@tables.expressions, first_arg);
+                                                        let eq_res: PropLowerResult = lower_comparison_proposition(
+                                                            decoded,
+                                                            tables,
+                                                            resolved,
+                                                            typed,
+                                                            prepared,
+                                                            scope,
+                                                            scratch,
+                                                            arena,
+                                                            |exprs|::TableBinaryExpression {
+                                                                operator: |exprs|::BinaryOperator::Equal,
+                                                                left: lhs_h,
+                                                                right: rhs_h,
+                                                                ..
+                                                            }
+                                                        );
+                                                        match !eq_res.ok || !|dynamic_buffer|::push_in_place::<u32>(eval_stack, eq_res.prop_id) {
+                                                            true -> prop_err(eq_res.error_kind),
+                                                            false ->
+                                                                run_prop_worklist(
+                                                                    decoded,
+                                                                    tables,
+                                                                    resolved,
+                                                                    typed,
+                                                                    prepared,
+                                                                    scope,
+                                                                    scratch,
+                                                                    arena,
+                                                                    work_stack,
+                                                                    eval_stack,
+                                                                    fuel - 1u64
+                                                                )
+                                                        }
+                                                    }
+                                                }
+                                            },
+                                            pred_summary.kind == |lowered_program|::PRED_KIND_ALWAYS_TRUE || pred_summary.kind == |lowered_program|::PRED_KIND_ALWAYS_FALSE -> {
+                                                let pid: u32 = match pred_summary.kind == |lowered_program|::PRED_KIND_ALWAYS_TRUE {
+                                                    true -> |sa|::symbolic_arena_intern_truth(arena),
+                                                    false -> |sa|::symbolic_arena_intern_falsehood(arena)
+                                                };
+                                                match pid == |sa|::SYMBOLIC_NONE || !|dynamic_buffer|::push_in_place::<u32>(eval_stack, pid) {
+                                                    true -> prop_err(|sc|::SYM_LOWER_ERR_CAPACITY),
+                                                    false ->
+                                                        run_prop_worklist(
+                                                            decoded,
+                                                            tables,
+                                                            resolved,
+                                                            typed,
+                                                            prepared,
+                                                            scope,
+                                                            scratch,
+                                                            arena,
+                                                            work_stack,
+                                                            eval_stack,
+                                                            fuel - 1u64
+                                                        )
+                                                }
+                                            },
+                                            pred_summary.kind == |lowered_program|::PRED_KIND_BOOL_PARAM && call_expr.arguments.count == 1u32 -> {
+                                                let arg_idx: u64 = (call_expr.arguments.start.arena_index as u64) -| 1u64;
+                                                match call_expr.arguments.start.arena_index == 0u32 || arg_idx >= tables.expressions.expression_handles.length {
+                                                    true -> prop_err(|sc|::SYM_LOWER_ERR_INVALID_HANDLE),
+                                                    false -> {
+                                                        let arg_h: |reloc|::PageHandle = |exprs|::expr_expression_handles_get(@tables.expressions, arg_idx);
+                                                        let ok_not: bool8 = match pred_summary.expected_bool {
+                                                            true -> true,
+                                                            false ->
+                                                                |dynamic_buffer|::push_in_place::<PropWorkItem>(
+                                                                    work_stack,
+                                                                    PropWorkItem {
+                                                                        kind: PROP_WORK_NOT,
+                                                                        expr_handle: item.expr_handle,
+                                                                        aux_tag: 0u8,
+                                                                        aux_u32: 0u32,
+                                                                        saved_flag: false
+                                                                    }
+                                                                )
+                                                        };
+                                                        let ok_v: bool8 = ok_not && |dynamic_buffer|::push_in_place::<PropWorkItem>(
+                                                            work_stack,
+                                                            PropWorkItem {
+                                                                kind: PROP_WORK_VISIT,
+                                                                expr_handle: arg_h,
+                                                                aux_tag: 0u8,
+                                                                aux_u32: 0u32,
+                                                                saved_flag: false
+                                                            }
+                                                        );
+                                                        match !ok_v {
+                                                            true -> prop_err(|sc|::SYM_LOWER_ERR_CAPACITY),
+                                                            false ->
+                                                                run_prop_worklist(
+                                                                    decoded,
+                                                                    tables,
+                                                                    resolved,
+                                                                    typed,
+                                                                    prepared,
+                                                                    scope,
+                                                                    scratch,
+                                                                    arena,
+                                                                    work_stack,
+                                                                    eval_stack,
+                                                                    fuel - 1u64
+                                                                )
+                                                        }
+                                                    }
+                                                }
+                                            },
+                                            pred_summary.kind == |lowered_program|::PRED_KIND_PARAM_NEQ && call_expr.arguments.count == 2u32 -> {
+                                                let first_arg: u64 = call_expr.arguments.start.arena_index as u64;
+                                                match first_arg == 0u64 || first_arg >= tables.expressions.expression_handles.length {
+                                                    true -> prop_err(|sc|::SYM_LOWER_ERR_INVALID_HANDLE),
+                                                    false -> {
+                                                        let lhs_h: |reloc|::PageHandle = |exprs|::expr_expression_handles_get(
+                                                            @tables.expressions,
+                                                            first_arg - 1u64
+                                                        );
+                                                        let rhs_h: |reloc|::PageHandle = |exprs|::expr_expression_handles_get(@tables.expressions, first_arg);
+                                                        let cmp_op: |exprs|::BinaryOperator = match pred_summary.expected_bool {
+                                                            true -> |exprs|::BinaryOperator::NotEqual,
+                                                            false -> |exprs|::BinaryOperator::Equal
+                                                        };
+                                                        let cmp_res: PropLowerResult = lower_comparison_proposition(
+                                                            decoded,
+                                                            tables,
+                                                            resolved,
+                                                            typed,
+                                                            prepared,
+                                                            scope,
+                                                            scratch,
+                                                            arena,
+                                                            |exprs|::TableBinaryExpression { operator: cmp_op, left: lhs_h, right: rhs_h, .. }
+                                                        );
+                                                        match !cmp_res.ok || !|dynamic_buffer|::push_in_place::<u32>(eval_stack, cmp_res.prop_id) {
+                                                            true -> prop_err(cmp_res.error_kind),
+                                                            false ->
+                                                                run_prop_worklist(
+                                                                    decoded,
+                                                                    tables,
+                                                                    resolved,
+                                                                    typed,
+                                                                    prepared,
+                                                                    scope,
+                                                                    scratch,
+                                                                    arena,
+                                                                    work_stack,
+                                                                    eval_stack,
+                                                                    fuel - 1u64
+                                                                )
+                                                        }
+                                                    }
+                                                }
+                                            },
+                                            _ -> {
+                                                // Pure boolean helper call (`#181`): push iterative inline frame first, else `call(...) == true`.
+                                                let direct_inl: InlinePushOutcome = try_push_inline_bool_helper(
+                                                    tables,
+                                                    resolved,
+                                                    typed,
+                                                    prepared,
+                                                    scope,
+                                                    scratch,
+                                                    arena,
+                                                    item.expr_handle,
+                                                    false,
+                                                    work_stack
+                                                );
+                                                match {
+                                                    direct_inl.status == 1u8 ->
+                                                        run_prop_worklist(
+                                                            decoded,
+                                                            tables,
+                                                            resolved,
+                                                            typed,
+                                                            prepared,
+                                                            scope,
+                                                            scratch,
+                                                            arena,
+                                                            work_stack,
+                                                            eval_stack,
+                                                            fuel - 1u64
+                                                        ),
+                                                    direct_inl.status == 2u8 -> prop_err(direct_inl.error_kind),
+                                                    _ -> {
+                                                        let sres: |terms|::ScalarLowerResult = |terms|::lower_scalar_term(
+                                                            tables,
+                                                            resolved,
+                                                            typed,
+                                                            prepared,
+                                                            scope,
+                                                            scratch,
+                                                            arena,
+                                                            item.expr_handle
+                                                        );
+                                                        match !sres.ok {
+                                                            true -> prop_err(sres.error_kind),
+                                                            false -> {
+                                                                let t_true: u32 = |sa|::symbolic_arena_intern_scalar_bool(arena, true);
+                                                                let pid: u32 = |sa|::symbolic_arena_intern_scalar_relation(
+                                                                    arena,
+                                                                    |sa|::PROP_NODE_EQUAL,
+                                                                    sres.term_id,
+                                                                    t_true
+                                                                );
+                                                                match pid == |sa|::SYMBOLIC_NONE || !|dynamic_buffer|::push_in_place::<u32>(eval_stack, pid) {
+                                                                    true -> prop_err(|sc|::SYM_LOWER_ERR_CAPACITY),
+                                                                    false ->
+                                                                        run_prop_worklist(
+                                                                            decoded,
+                                                                            tables,
+                                                                            resolved,
+                                                                            typed,
+                                                                            prepared,
+                                                                            scope,
+                                                                            scratch,
+                                                                            arena,
+                                                                            work_stack,
+                                                                            eval_stack,
+                                                                            fuel - 1u64
+                                                                        )
+                                                                }
+                                                            }
                                                         }
                                                     }
                                                 }
@@ -2544,6 +4350,25 @@ public machine lower_proposition(
     }
 }
 
+machine is_mathematical_declaration(
+    resolved: @|resolved_side|::ResolvedSyntaxSideTable,
+    symbol: u64
+) -> bool8
+    reaches none
+{
+    let outcome: bool8 = match symbol == 0u64 {
+        true -> false,
+        false -> {
+            let slot: u64 = symbol - 1u64;
+            match slot < resolved.symbol_kind.length && slot < (resolved.symbol_count as u64) {
+                true -> |resolved_side|::symbol_kind_get(resolved, slot) == |resolved_side|::KIND_MATHEMATICAL_DEFINITION,
+                false -> false
+            }
+        }
+    };
+    outcome
+}
+
 // Lower a single `ProofFact` (`Expression` or `Membership`) into `SymbolicPropArena`.
 public machine lower_proof_fact(
     decoded: @[u8],
@@ -2558,13 +4383,56 @@ public machine lower_proof_fact(
 ) -> PropLowerResult
     reaches |virtual_memory|::OsPageMemory
 {
+    lower_proof_fact_at(decoded, tables, resolved, typed, prepared, scope, scratch, arena, 4294967295u64, fact)
+}
+
+public machine lower_proof_fact_at(
+    decoded: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_side|::ResolvedSyntaxSideTable,
+    typed: @|typed_side|::TypedSyntaxSideTable,
+    prepared: @|prepared_side|::PreparedSyntaxSideTable,
+    scope: @mutable |sc|::ClauseScope,
+    scratch: @mutable |sc|::SymbolicContractScratch,
+    arena: @mutable |sa|::SymbolicPropArena,
+    fact_slot: u64,
+    fact: |machine_decl|::ProofFact
+) -> PropLowerResult
+    reaches |virtual_memory|::OsPageMemory
+{
     let outcome: PropLowerResult = match fact {
         |machine_decl|::ProofFact::Expression { value } -> lower_proposition(decoded, tables, resolved, typed, prepared, scope, scratch, arena, value),
         |machine_decl|::ProofFact::Membership { test } -> {
-            let val_slot: u64 = |sc|::valid_expr_slot(tables, test.value, scope.generation);
-            let dom_sym: u32 = match val_slot != 4294967295u64 && val_slot < typed.membership_domains.length {
-                true -> |typed_side|::membership_domains_get(typed, val_slot),
+            let from_fact_typed: u32 = match fact_slot < typed.fact_targets.length {
+                true -> |typed_side|::fact_targets_get(typed, fact_slot),
                 false -> |resolved_side|::SYMBOL_NONE
+            };
+            let raw_fact_res: u32 = match fact_slot < resolved.fact_syms.length {
+                true -> |resolved_side|::fact_syms_get(resolved, fact_slot),
+                false -> |resolved_side|::SYMBOL_NONE
+            };
+            let raw_res_is_dom_or_var: bool8 = raw_fact_res != |resolved_side|::SYMBOL_NONE && (|typed_side|::is_variant(typed, raw_fact_res)
+                || (((raw_fact_res - 1u32) as u64) < resolved.symbol_kind.length && |resolved_side|::symbol_kind_get(resolved, (raw_fact_res - 1u32) as u64) == |resolved_side|::KIND_DOMAIN));
+            let from_fact_res: u32 = match from_fact_typed != |resolved_side|::SYMBOL_NONE {
+                true -> from_fact_typed,
+                false ->
+                    match raw_res_is_dom_or_var {
+                        true -> raw_fact_res,
+                        false -> |resolved_side|::SYMBOL_NONE
+                    }
+            };
+            let val_slot: u64 = |sc|::valid_expr_slot(tables, test.value, scope.generation);
+            let from_dom_name: u32 = match from_fact_res != |resolved_side|::SYMBOL_NONE {
+                true -> from_fact_res,
+                false -> resolve_membership_domain_by_path(tables, resolved, typed, @$scope, test.value, test.domain)
+            };
+            let dom_sym: u32 = match from_dom_name != |resolved_side|::SYMBOL_NONE {
+                true -> from_dom_name,
+                false ->
+                    match val_slot != 4294967295u64 && val_slot < typed.membership_domains.length {
+                        true -> |typed_side|::membership_domains_get(typed, val_slot),
+                        false -> |resolved_side|::SYMBOL_NONE
+                    }
             };
             let resolved_target: u32 = match dom_sym != |resolved_side|::SYMBOL_NONE {
                 true -> dom_sym,
@@ -2574,7 +4442,32 @@ public machine lower_proof_fact(
                         false -> |resolved_side|::SYMBOL_NONE
                     }
             };
-            lower_membership_proposition(tables, resolved, typed, prepared, scope, scratch, arena, test.value, resolved_target)
+            let val_mark: u64 = scratch.input_values.length;
+            let subj_mark: u64 = scratch.input_case_subjects.length;
+            let mres: PropLowerResult = lower_membership_proposition(tables, resolved, typed, prepared, scope, scratch, arena, test.value, resolved_target);
+            match mres.ok {
+                true -> {
+                    let vals_all: @[u32] = |dynamic_buffer|::as_slice::<u32>(@scratch.input_values);
+                    let subjs_all: @[u32] = |dynamic_buffer|::as_slice::<u32>(@scratch.input_case_subjects);
+                    match val_mark <= vals_all.length && subj_mark <= subjs_all.length {
+                        true -> {
+                            _ = |sa|::symbolic_arena_set_prop_inputs(
+                                arena,
+                                mres.prop_id,
+                                @vals_all[val_mark..vals_all.length],
+                                @subjs_all[subj_mark..subjs_all.length],
+                                0u32,
+                                true
+                            );
+                        },
+                        false -> {}
+                    };
+                },
+                false -> {}
+            };
+            |dynamic_buffer|::truncate::<u32>(@mutable scratch.input_values, val_mark);
+            |dynamic_buffer|::truncate::<u32>(@mutable scratch.input_case_subjects, subj_mark);
+            mres
         }
     };
     outcome

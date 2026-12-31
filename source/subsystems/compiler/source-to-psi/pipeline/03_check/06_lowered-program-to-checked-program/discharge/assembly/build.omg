@@ -11,6 +11,6 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../foundation" }));
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../../../../representations/lowered-program" }), @services[..]);
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../../../../representations/checked-program" }), @services[..]);
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../proofs/counterexample" }));
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../proofs/counterexample" }), @services[..]);
     _ = builder.tests.group::<|tests|::AssemblyTests::run>();
 }

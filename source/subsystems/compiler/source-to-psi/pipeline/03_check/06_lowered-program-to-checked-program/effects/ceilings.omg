@@ -292,6 +292,19 @@ machine collect_excess_loop(
     outcome
 }
 
+// Zero-allocation sorted-subset predicate for declared `ServiceRows` slices:
+// returns true iff every service symbol in `required` is present in `ceiling`
+// (and `ceiling` is strictly increasing when `required` is non-empty).
+public machine is_service_row_subset(
+    ceiling: @[u64],
+    required: @[u64]
+) -> bool8
+    reaches none
+{
+    mutable empty_out: [u64; 0] = [];
+    check_ceiling_excess(AXIS_REACH, false, false, ceiling, ceiling.length, required, required.length, @mutable empty_out[..]).ok
+}
+
 // Check whether a contributor's permission set fits within the caller's ceiling
 // on the requested axis. Empty contributions succeed immediately without writing
 // to `out_outside`.

@@ -1,0 +1,1705 @@
+// Recycled working `SymbolicPropArena` copy & cross-arena catalog transplant
+// (`discharge/symbolic_arena_work.omg`).
+//
+// Keeps Stage 06 strictly read-only over frozen `@LoweredProgram` (matching
+// `check_lowered.omg`'s immutable API and Stage 07's zero-copy borrow):
+// - `copy_symbolic_arena`: flat slice-copies `program.wave_tables.body_props`
+//   into `session.work_arena` once per wave so Stage 06 can intern derived goals,
+//   join invariants, and substituted clauses without mutating `LoweredProgram`.
+// - `transplant_prop_between_arenas`: deep-transplants proposition/scalar/math
+//   DAGs from `program.symbolic_catalog.contract_props` into `session.work_arena`,
+//   remapping contract formal/result IDs into the machine's body value terms.
+//
+// Hard invariants: ZERO fixed capacity arrays, ZERO `Unsafe`, ZERO fail-open
+// wildcards, strict bounded termination, `0` warnings.
+
+use {compiler_foundation}/semantic-records/scalars/scalar_terms.omg as st;
+use {lowered_program_names}/proofs/propositions_arena.omg as pa;
+use {lowered_program_names}/proofs/symbolic_arena.omg as sa;
+use {lowered_program_names}/values/values.omg as lp_val;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+
+public const CATALOG_PLACE_ID_RESULT_BASE: u32 = 2147483640u32;
+public const CATALOG_PLACE_ID_SELF_BASE: u32 = 2147483641u32;
+
+machine copy_dyn_buf<Item [copy]>(
+    dst: @mutable |dynamic_buffer|::DynamicBuffer<Item>,
+    src: @|dynamic_buffer|::DynamicBuffer<Item>
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    |dynamic_buffer|::clear::<Item>(dst);
+    |dynamic_buffer|::extend_from_slice_in_place::<Item>(dst, |dynamic_buffer|::as_slice::<Item>(src))
+}
+
+machine copy_arena_index(
+    dst: @mutable |pa|::ArenaIndex,
+    src: @|pa|::ArenaIndex
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let ok: bool8 = copy_dyn_buf::<u32>(@mutable dst.buckets, @src.buckets) && copy_dyn_buf::<u32>(@mutable dst.previous, @src.previous) && copy_dyn_buf::<u64>(
+        @mutable dst.hashes,
+        @src.hashes
+    );
+    dst.len = match ok {
+        true -> src.len,
+        false -> 0u64
+    };
+    ok
+}
+
+// Flat slice-copies every hot/cold column and hash-consing index from `src`
+// (`program.wave_tables.body_props`) into recycled `dst` (`session.work_arena`).
+public machine copy_symbolic_arena(
+    dst: @mutable |sa|::SymbolicPropArena,
+    src: @|sa|::SymbolicPropArena
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let props_ok: bool8 = copy_dyn_buf::<|sa|::PropositionNode>(@mutable dst.props.prop_nodes, @src.props.prop_nodes) && copy_arena_index(
+        @mutable dst.props.prop_index,
+        @src.props.prop_index
+    ) && copy_dyn_buf::<|sa|::PropInputMeta>(@mutable dst.props.prop_inputs, @src.props.prop_inputs) && copy_dyn_buf::<u32>(
+        @mutable dst.props.members,
+        @src.props.members
+    ) && copy_dyn_buf::<u32>(@mutable dst.props.input_values, @src.props.input_values) && copy_dyn_buf::<u32>(
+        @mutable dst.props.input_case_subjects,
+        @src.props.input_case_subjects
+    );
+    let scalars_ok: bool8 = props_ok && copy_dyn_buf::<|sa|::ScalarTermNode>(@mutable dst.scalars.scalar_nodes, @src.scalars.scalar_nodes) && copy_arena_index(
+        @mutable dst.scalars.scalar_index,
+        @src.scalars.scalar_index
+    ) && copy_dyn_buf::<|sa|::ScalarColdRow>(@mutable dst.scalars.scalar_cold, @src.scalars.scalar_cold) && copy_dyn_buf::<|sa|::ScalarTypeRow>(
+        @mutable dst.scalars.scalar_types,
+        @src.scalars.scalar_types
+    ) && copy_dyn_buf::<|sa|::IntTypeRow>(@mutable dst.scalars.int_types, @src.scalars.int_types) && copy_dyn_buf::<|sa|::IntTypePairRow>(
+        @mutable dst.scalars.int_type_pairs,
+        @src.scalars.int_type_pairs
+    ) && copy_dyn_buf::<|sa|::WideIntRow>(@mutable dst.scalars.wide_integers, @src.scalars.wide_integers) && copy_dyn_buf::<u64>(
+        @mutable dst.scalars.wide_limbs,
+        @src.scalars.wide_limbs
+    ) && copy_dyn_buf::<|sa|::FloatLitRow>(@mutable dst.scalars.float_literals, @src.scalars.float_literals) && copy_dyn_buf::<|sa|::ReadStepRow>(
+        @mutable dst.scalars.read_steps,
+        @src.scalars.read_steps
+    ) && copy_dyn_buf::<|sa|::PathSegmentRow>(@mutable dst.scalars.path_segments, @src.scalars.path_segments) && copy_dyn_buf::<u32>(
+        @mutable dst.scalars.cold_children,
+        @src.scalars.cold_children
+    );
+    let maths_ok: bool8 = scalars_ok && copy_dyn_buf::<|sa|::MathTermNode>(@mutable dst.maths.math_nodes, @src.maths.math_nodes) && copy_arena_index(
+        @mutable dst.maths.math_index,
+        @src.maths.math_index
+    );
+    let cold_ok: bool8 = maths_ok && copy_dyn_buf::<|sa|::IdentityRow>(@mutable dst.cold.identities, @src.cold.identities) && copy_dyn_buf::<|sa|::IdentityOperandRow>(
+        @mutable dst.cold.identity_operands,
+        @src.cold.identity_operands
+    ) && copy_dyn_buf::<u32>(@mutable dst.cold.identity_children, @src.cold.identity_children) && copy_dyn_buf::<|sa|::CaseSubjectRow>(
+        @mutable dst.cold.subjects,
+        @src.cold.subjects
+    ) && copy_dyn_buf::<|sa|::FloatFieldRow>(@mutable dst.cold.float_fields, @src.cold.float_fields) && copy_dyn_buf::<|sa|::ContentConservationRow>(
+        @mutable dst.cold.contents,
+        @src.cold.contents
+    ) && copy_dyn_buf::<|sa|::FloatConversionRow>(@mutable dst.cold.conversions, @src.cold.conversions) && copy_dyn_buf::<|sa|::FloatIntExactRow>(
+        @mutable dst.cold.float_int_exacts,
+        @src.cold.float_int_exacts
+    ) && copy_dyn_buf::<|sa|::UniversalRow>(@mutable dst.cold.universals, @src.cold.universals);
+    match cold_ok {
+        true -> {
+            dst.body_prop_len = src.body_prop_len;
+            dst.body_scalar_len = src.body_scalar_len;
+            dst.body_math_len = src.body_math_len;
+            dst.body_shared = src.body_shared;
+        },
+        false -> |sa|::symbolic_arena_reset(dst)
+    };
+    cold_ok
+}
+
+// ---------------------------------------------------------------------------
+// Cross-arena catalog -> work_arena proposition/term transplant
+// ---------------------------------------------------------------------------
+
+// Iterative postorder cross-arena `SymbolicPropArena` transplanter (ZERO non-tail recursion!).
+const TW_VISIT_PROP: u8 = 0u8;
+const TW_VISIT_SCALAR: u8 = 1u8;
+const TW_VISIT_MATH: u8 = 2u8;
+const TW_BUILD_PROP_UNARY: u8 = 3u8;
+const TW_BUILD_PROP_IMPL: u8 = 4u8;
+const TW_BUILD_PROP_LIST: u8 = 5u8;
+const TW_BUILD_PROP_SCALAR_REL: u8 = 6u8;
+const TW_BUILD_PROP_MATH_REL: u8 = 7u8;
+const TW_BUILD_PROP_FLOAT_SCALARS: u8 = 8u8;
+const TW_BUILD_PROP_FLOAT_INT: u8 = 9u8;
+const TW_BUILD_PROP_INT_FLOAT: u8 = 10u8;
+const TW_BUILD_SCALAR_UNARY: u8 = 11u8;
+const TW_BUILD_SCALAR_BINARY: u8 = 12u8;
+const TW_BUILD_MATH_EMBED: u8 = 13u8;
+const TW_BUILD_MATH_BINARY: u8 = 14u8;
+const TW_BUILD_SCALAR_DECL_APP: u8 = 15u8;
+const TW_BUILD_SCALAR_STRUCTURAL_READ: u8 = 16u8;
+const TW_BUILD_SCALAR_BYTE_PRED: u8 = 17u8;
+
+const TRANSPLANT_ITER_BUDGET: u64 = 16384u64;
+
+data TransplantWork [copy] {
+    op: u8;
+    node_kind: u8;
+    sub_kind: u8;
+    flags: u16;
+    id_a: u32;
+    id_b: u32;
+    aux: u32;
+}
+
+machine lookup_remap_term(
+    from_ids: @[u32],
+    to_terms: @[u32],
+    target_id: u32,
+    cursor: u64
+) -> u32
+    requires from_ids.length == to_terms.length && cursor <= from_ids.length
+    reaches none
+    terminates by from_ids.length - cursor
+{
+    let outcome: u32 = match cursor == from_ids.length {
+        true -> |sa|::SYMBOLIC_NONE,
+        false ->
+            match from_ids[cursor] == target_id {
+                true -> to_terms[cursor],
+                false -> lookup_remap_term(from_ids, to_terms, target_id, cursor + 1u64)
+            }
+    };
+    outcome
+}
+
+machine lookup_remap_place(
+    from_places: @[u64],
+    to_places: @[u64],
+    target_place: u64,
+    cursor: u64
+) -> u64
+    requires from_places.length == to_places.length && cursor <= from_places.length
+    reaches none
+    terminates by from_places.length - cursor
+{
+    let outcome: u64 = match cursor == from_places.length {
+        true -> target_place,
+        false ->
+            match from_places[cursor] == target_place {
+                true -> to_places[cursor],
+                false -> lookup_remap_place(from_places, to_places, target_place, cursor + 1u64)
+            }
+    };
+    outcome
+}
+
+machine transplant_scalar_type(
+    dst: @mutable |sa|::SymbolicPropArena,
+    src: @|sa|::SymbolicPropArena,
+    src_sty: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let lkp: |sa|::ScalarTypeLookup = |sa|::symbolic_arena_get_scalar_type(src, src_sty);
+    let outcome: u32 = match !lkp.found {
+        true -> |sa|::SYMBOLIC_NONE,
+        false -> |sa|::symbolic_arena_intern_scalar_type(dst, lkp.row)
+    };
+    outcome
+}
+
+machine transplant_int_type(
+    dst: @mutable |sa|::SymbolicPropArena,
+    src: @|sa|::SymbolicPropArena,
+    src_ity: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let lkp: |sa|::IntTypeLookup = |sa|::symbolic_arena_get_int_type(src, src_ity);
+    let outcome: u32 = match !lkp.found {
+        true -> |sa|::SYMBOLIC_NONE,
+        false -> |sa|::symbolic_arena_intern_int_type(dst, lkp.row)
+    };
+    outcome
+}
+
+machine transplant_int_type_pair(
+    dst: @mutable |sa|::SymbolicPropArena,
+    src: @|sa|::SymbolicPropArena,
+    src_pair: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let lkp: |sa|::IntTypePairLookup = |sa|::symbolic_arena_get_int_type_pair(src, src_pair);
+    let outcome: u32 = match !lkp.found {
+        true -> |sa|::SYMBOLIC_NONE,
+        false -> {
+            let a_dst: u32 = transplant_int_type(dst, src, lkp.row.value_type_id);
+            let b_dst: u32 = match a_dst == |sa|::SYMBOLIC_NONE {
+                true -> |sa|::SYMBOLIC_NONE,
+                false -> transplant_int_type(dst, src, lkp.row.count_type_id)
+            };
+            match a_dst == |sa|::SYMBOLIC_NONE || b_dst == |sa|::SYMBOLIC_NONE {
+                true -> |sa|::SYMBOLIC_NONE,
+                false -> |sa|::symbolic_arena_intern_int_type_pair(dst, a_dst, b_dst)
+            }
+        }
+    };
+    outcome
+}
+
+machine is_unary_scalar_kind(
+    kind: u8
+) -> bool8
+    reaches none
+{
+    kind == |st|::SCALAR_KIND_BOOLEAN_NOT || kind == |st|::SCALAR_KIND_INTEGER_BITWISE_NOT || kind == |st|::SCALAR_KIND_INTEGER_WIDEN || kind == |st|::SCALAR_KIND_INTEGER_EXACT_CAST
+        || kind == |st|::SCALAR_KIND_IEEE_FLOAT_BITS
+}
+
+machine is_shift_scalar_kind(
+    kind: u8
+) -> bool8
+    reaches none
+{
+    kind == |st|::SCALAR_KIND_WRAPPING_SHIFT_LEFT || kind == |st|::SCALAR_KIND_WRAPPING_SHIFT_RIGHT || kind == |st|::SCALAR_KIND_EXACT_SHIFT_LEFT
+        || kind == |st|::SCALAR_KIND_EXACT_SHIFT_RIGHT
+}
+
+machine is_binary_scalar_kind(
+    kind: u8
+) -> bool8
+    reaches none
+{
+    kind == |st|::SCALAR_KIND_BOOLEAN_EQUAL || kind == |st|::SCALAR_KIND_INTEGER_EQUAL || kind == |st|::SCALAR_KIND_INTEGER_LESS_THAN || kind == |st|::SCALAR_KIND_INTEGER_LESS_OR_EQUAL
+        || kind == |st|::SCALAR_KIND_INTEGER_BITWISE_AND || kind == |st|::SCALAR_KIND_INTEGER_BITWISE_OR || kind == |st|::SCALAR_KIND_INTEGER_BITWISE_XOR
+        || is_shift_scalar_kind(kind) || (kind >= |st|::SCALAR_KIND_EXACT_ADD && kind <= |st|::SCALAR_KIND_SATURATING_REMAINDER) || (kind >= |st|::SCALAR_KIND_WRAPPING_ADD
+        && kind <= |st|::SCALAR_KIND_SATURATING_MULTIPLY)
+}
+
+machine push_work_scalar_list_rev(
+    terms: @[u32],
+    t_start: u64,
+    remaining: u64,
+    work: @mutable |dynamic_buffer|::DynamicBuffer<TransplantWork>
+) -> bool8
+    requires t_start <= terms.length && remaining <= terms.length - t_start
+    reaches |virtual_memory|::OsPageMemory
+    terminates by remaining
+{
+    let outcome: bool8 = match remaining == 0u64 {
+        true -> true,
+        false -> {
+            let child_id: u32 = terms[t_start + remaining - 1u64];
+            let ok: bool8 = |dynamic_buffer|::push_in_place::<TransplantWork>(
+                work,
+                TransplantWork {
+                    op: TW_VISIT_SCALAR,
+                    node_kind: 0u8,
+                    sub_kind: 0u8,
+                    flags: 0u16,
+                    id_a: child_id,
+                    id_b: 0u32,
+                    aux: 0u32
+                }
+            );
+            match !ok {
+                true -> false,
+                false -> push_work_scalar_list_rev(terms, t_start, remaining - 1u64, work)
+            }
+        }
+    };
+    outcome
+}
+
+machine push_work_read_step_indices_rev(
+    steps: @[|sa|::ReadStepRow],
+    s_start: u64,
+    remaining: u64,
+    work: @mutable |dynamic_buffer|::DynamicBuffer<TransplantWork>
+) -> bool8
+    requires s_start <= steps.length && remaining <= steps.length - s_start
+    reaches |virtual_memory|::OsPageMemory
+    terminates by remaining
+{
+    let outcome: bool8 = match remaining == 0u64 {
+        true -> true,
+        false -> {
+            let step_row: |sa|::ReadStepRow = steps[s_start + remaining - 1u64];
+            let ok: bool8 = match step_row.proj_kind == |st|::PROJ_INDEX {
+                false -> true,
+                true ->
+                    |dynamic_buffer|::push_in_place::<TransplantWork>(
+                        work,
+                        TransplantWork {
+                            op: TW_VISIT_SCALAR,
+                            node_kind: 0u8,
+                            sub_kind: 0u8,
+                            flags: 0u16,
+                            id_a: step_row.index_term_id,
+                            id_b: 0u32,
+                            aux: 0u32
+                        }
+                    )
+            };
+            match !ok {
+                true -> false,
+                false -> push_work_read_step_indices_rev(steps, s_start, remaining - 1u64, work)
+            }
+        }
+    };
+    outcome
+}
+
+machine count_read_step_indices(
+    steps: @[|sa|::ReadStepRow],
+    s_start: u64,
+    remaining: u64,
+    acc: u32
+) -> u32
+    requires s_start <= steps.length && remaining <= steps.length - s_start
+    reaches none
+    terminates by remaining
+{
+    let outcome: u32 = match remaining == 0u64 {
+        true -> acc,
+        false -> {
+            let step_row: |sa|::ReadStepRow = steps[s_start + remaining - 1u64];
+            let next_acc: u32 = match step_row.proj_kind == |st|::PROJ_INDEX {
+                true -> acc +| 1u32,
+                false -> acc
+            };
+            count_read_step_indices(steps, s_start, remaining - 1u64, next_acc)
+        }
+    };
+    outcome
+}
+
+machine build_transplanted_read_steps(
+    src_steps: @[|sa|::ReadStepRow],
+    s_start: u64,
+    s_len: u64,
+    cursor: u64,
+    idx_terms: @[u32],
+    idx_cursor: u64,
+    out_steps: @mutable |dynamic_buffer|::DynamicBuffer<|sa|::ReadStepRow>
+) -> bool8
+    requires s_start <= src_steps.length && s_len <= src_steps.length - s_start && cursor <= s_len && idx_cursor <= idx_terms.length
+    reaches |virtual_memory|::OsPageMemory
+    terminates by s_len - cursor
+{
+    let outcome: bool8 = match cursor == s_len {
+        true -> true,
+        false -> {
+            let src_r: |sa|::ReadStepRow = src_steps[s_start + cursor];
+            match src_r.proj_kind == |st|::PROJ_INDEX {
+                true ->
+                    match idx_cursor >= idx_terms.length {
+                        true -> false,
+                        false -> {
+                            let new_r: |sa|::ReadStepRow = |sa|::ReadStepRow {
+                                proj_kind: src_r.proj_kind,
+                                path_seg_kind: src_r.path_seg_kind,
+                                payload: src_r.payload,
+                                index_term_id: idx_terms[idx_cursor]
+                            };
+                            match |dynamic_buffer|::push_in_place::<|sa|::ReadStepRow>(out_steps, new_r) {
+                                false -> false,
+                                true -> build_transplanted_read_steps(src_steps, s_start, s_len, cursor + 1u64, idx_terms, idx_cursor + 1u64, out_steps)
+                            }
+                        }
+                    },
+                false ->
+                    match |dynamic_buffer|::push_in_place::<|sa|::ReadStepRow>(out_steps, src_r) {
+                        false -> false,
+                        true -> build_transplanted_read_steps(src_steps, s_start, s_len, cursor + 1u64, idx_terms, idx_cursor, out_steps)
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+machine push_work_member_list_rev(
+    members: @[u32],
+    m_start: u64,
+    remaining: u64,
+    work: @mutable |dynamic_buffer|::DynamicBuffer<TransplantWork>
+) -> bool8
+    requires m_start <= members.length && remaining <= members.length - m_start
+    reaches |virtual_memory|::OsPageMemory
+    terminates by remaining
+{
+    let outcome: bool8 = match remaining == 0u64 {
+        true -> true,
+        false -> {
+            let child_id: u32 = members[m_start + remaining - 1u64];
+            let ok: bool8 = |dynamic_buffer|::push_in_place::<TransplantWork>(
+                work,
+                TransplantWork {
+                    op: TW_VISIT_PROP,
+                    node_kind: 0u8,
+                    sub_kind: 0u8,
+                    flags: 0u16,
+                    id_a: child_id,
+                    id_b: 0u32,
+                    aux: 0u32
+                }
+            );
+            match !ok {
+                true -> false,
+                false -> push_work_member_list_rev(members, m_start, remaining - 1u64, work)
+            }
+        }
+    };
+    outcome
+}
+
+machine dst_scalar_int_type_row(
+    arena: @|sa|::SymbolicPropArena,
+    term_id: u32
+) -> |sa|::IntTypeLookup
+    reaches none
+{
+    let lk: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, term_id);
+    let empty: |sa|::IntTypeLookup = |sa|::IntTypeLookup {
+        found: false,
+        row: |sa|::IntTypeRow { carrier: 0u8, sign: 0u8, bits: 0u16 }
+    };
+    let outcome: |sa|::IntTypeLookup = match !lk.found {
+        true -> empty,
+        false -> {
+            let n: |sa|::ScalarTermNode = lk.node;
+            match {
+                n.kind == |st|::SCALAR_KIND_VALUE -> {
+                    let st_lk: |sa|::ScalarTypeLookup = |sa|::symbolic_arena_get_scalar_type(arena, n.b);
+                    match st_lk.found && st_lk.row.kind == |lp_val|::SCALAR_TYPE_INTEGER {
+                        true ->
+                            |sa|::IntTypeLookup {
+                                found: true,
+                                row: |sa|::IntTypeRow {
+                                    carrier: st_lk.row.int_carrier,
+                                    sign: st_lk.row.int_sign,
+                                    bits: st_lk.row.int_bits
+                                }
+                            },
+                        false -> empty
+                    }
+                },
+                n.kind == |st|::SCALAR_KIND_INTEGER -> |sa|::symbolic_arena_get_int_type(arena, n.a),
+                n.kind == |st|::SCALAR_KIND_INTEGER_WIDEN || n.kind == |st|::SCALAR_KIND_INTEGER_EXACT_CAST || n.kind == |st|::SCALAR_KIND_INTEGER_BITWISE_NOT || n.kind == |st|::SCALAR_KIND_INTEGER_BITWISE_AND || n.kind == |st|::SCALAR_KIND_INTEGER_BITWISE_OR || n.kind == |st|::SCALAR_KIND_INTEGER_BITWISE_XOR || (n.kind >= |st|::SCALAR_KIND_EXACT_ADD && n.kind <= |st|::SCALAR_KIND_SATURATING_REMAINDER) || (n.kind >= |st|::SCALAR_KIND_WRAPPING_ADD && n.kind <= |st|::SCALAR_KIND_SATURATING_MULTIPLY) ->
+                    |sa|::symbolic_arena_get_int_type(arena, n.aux),
+                n.kind >= |st|::SCALAR_KIND_WRAPPING_SHIFT_LEFT && n.kind <= |st|::SCALAR_KIND_EXACT_SHIFT_RIGHT -> {
+                    let pair: |sa|::IntTypePairLookup = |sa|::symbolic_arena_get_int_type_pair(arena, n.aux);
+                    match pair.found {
+                        true -> |sa|::symbolic_arena_get_int_type(arena, pair.row.value_type_id),
+                        false -> empty
+                    }
+                },
+                n.kind == |st|::SCALAR_KIND_INTEGER_FIELD || n.kind == |st|::SCALAR_KIND_VIEW_EXTENT || n.kind == |st|::SCALAR_KIND_WIDE_INTEGER -> {
+                    let cold: |sa|::ScalarColdLookup = |sa|::symbolic_arena_get_scalar_cold(arena, n.a);
+                    match {
+                        cold.found && cold.row.secondary_id != 0u32 -> |sa|::symbolic_arena_get_int_type(arena, cold.row.secondary_id),
+                        n.kind == |st|::SCALAR_KIND_VIEW_EXTENT ->
+                            |sa|::IntTypeLookup {
+                                found: true,
+                                row: |sa|::IntTypeRow {
+                                    carrier: |lp_val|::INT_CARRIER_FIXED,
+                                    sign: |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED,
+                                    bits: 64u16
+                                }
+                            },
+                        _ -> empty
+                    }
+                },
+                _ -> empty
+            }
+        }
+    };
+    outcome
+}
+
+machine int_lit_fits_carrier(
+    is_neg: bool8,
+    mag: u64,
+    target: |sa|::IntTypeRow
+) -> bool8
+    reaches none
+{
+    let is_fixed_or_addr: bool8 = target.carrier == |lp_val|::INT_CARRIER_FIXED || (target.carrier == |lp_val|::INT_CARRIER_ADDRESS && target.sign == |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED);
+    let outcome: bool8 = match !is_fixed_or_addr || target.bits == 0u16 || target.bits > 64u16 {
+        true -> false,
+        false ->
+            match target.sign == |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED {
+                true ->
+                    !is_neg && mag <= match {
+                        target.bits == 8u16 -> 255u64,
+                        target.bits == 16u16 -> 65535u64,
+                        target.bits == 32u16 -> 4294967295u64,
+                        target.bits == 64u16 -> 18446744073709551615u64,
+                        _ -> 0u64
+                    },
+                false ->
+                    match is_neg {
+                        false ->
+                            mag <= match {
+                                target.bits == 8u16 -> 127u64,
+                                target.bits == 16u16 -> 32767u64,
+                                target.bits == 32u16 -> 2147483647u64,
+                                target.bits == 64u16 -> 9223372036854775807u64,
+                                _ -> 0u64
+                            },
+                        true ->
+                            mag <= match {
+                                target.bits == 8u16 -> 128u64,
+                                target.bits == 16u16 -> 32768u64,
+                                target.bits == 32u16 -> 2147483648u64,
+                                target.bits == 64u16 -> 9223372036854775808u64,
+                                _ -> 0u64
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+// Normalizes untyped integer literals (`catalog.omg` interns them with 64-bit default)
+// to match their concrete integer peer's exact `IntTypeRow` iff the literal fits in range.
+machine coerce_untyped_int_literal_to_peer(
+    dst: @mutable |sa|::SymbolicPropArena,
+    lit_term: u32,
+    peer_term: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let lk: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(@$dst, lit_term);
+    let pk: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(@$dst, peer_term);
+    let outcome: u32 = match !lk.found || lk.node.kind != |st|::SCALAR_KIND_INTEGER || !pk.found || pk.node.kind == |st|::SCALAR_KIND_INTEGER {
+        true -> lit_term,
+        false -> {
+            let lit_ty: |sa|::IntTypeLookup = |sa|::symbolic_arena_get_int_type(@$dst, lk.node.a);
+            let peer_ty: |sa|::IntTypeLookup = dst_scalar_int_type_row(@$dst, peer_term);
+            let same_ty: bool8 = lit_ty.found && peer_ty.found && lit_ty.row.carrier == peer_ty.row.carrier && lit_ty.row.sign == peer_ty.row.sign
+                && lit_ty.row.bits == peer_ty.row.bits;
+            let lit_is_64: bool8 = lit_ty.found && lit_ty.row.carrier == |lp_val|::INT_CARRIER_FIXED && lit_ty.row.bits == 64u16;
+            match !lit_is_64 || !peer_ty.found || same_ty {
+                true -> lit_term,
+                false -> {
+                    let is_neg: bool8 = lk.node.flags != 0u16;
+                    let mag: u64 = (lk.node.b as u64) | ((lk.node.aux as u64) << 32u64);
+                    match !int_lit_fits_carrier(is_neg, mag, peer_ty.row) {
+                        true -> lit_term,
+                        false -> {
+                            let new_ity: u32 = |sa|::symbolic_arena_intern_int_type(dst, peer_ty.row);
+                            let new_lit: u32 = match new_ity != |sa|::SYMBOLIC_NONE {
+                                true -> |sa|::symbolic_arena_intern_scalar_int(dst, new_ity, mag, is_neg),
+                                false -> |sa|::SYMBOLIC_NONE
+                            };
+                            match new_lit != |sa|::SYMBOLIC_NONE {
+                                true -> new_lit,
+                                false -> lit_term
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine run_transplant_loop(
+    dst: @mutable |sa|::SymbolicPropArena,
+    src: @|sa|::SymbolicPropArena,
+    remap_from_vals: @[u32],
+    remap_to_terms: @[u32],
+    remap_from_places: @[u64],
+    remap_to_places: @[u64],
+    work: @mutable |dynamic_buffer|::DynamicBuffer<TransplantWork>,
+    vals: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+    budget: u64
+) -> bool8
+    requires remap_from_vals.length == remap_to_terms.length && remap_from_places.length == remap_to_places.length
+    reaches |virtual_memory|::OsPageMemory
+    terminates by budget
+{
+    let wlen: u64 = work.length;
+    let outcome: bool8 = match wlen == 0u64 {
+        true -> true,
+        false ->
+            match budget == 0u64 {
+                true -> false,
+                false -> {
+                    let top_idx: u64 = wlen - 1u64;
+                    let item: TransplantWork = |dynamic_buffer|::as_slice::<TransplantWork>(@$work)[top_idx];
+                    |dynamic_buffer|::truncate::<TransplantWork>(work, top_idx);
+                    let step_ok: bool8 = match {
+                        item.op == TW_VISIT_PROP -> {
+                            let plkp: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(src, item.id_a);
+                            match !plkp.found {
+                                true -> false,
+                                false -> {
+                                    let node: |sa|::PropositionNode = plkp.node;
+                                    match {
+                                        node.kind == |sa|::PROP_NODE_TRUTH -> {
+                                            let p: u32 = |sa|::symbolic_arena_intern_truth(dst);
+                                            p != |sa|::SYMBOLIC_NONE && |dynamic_buffer|::push_in_place::<u32>(vals, p)
+                                        },
+                                        node.kind == |sa|::PROP_NODE_FALSEHOOD -> {
+                                            let p: u32 = |sa|::symbolic_arena_intern_falsehood(dst);
+                                            p != |sa|::SYMBOLIC_NONE && |dynamic_buffer|::push_in_place::<u32>(vals, p)
+                                        },
+                                        node.kind == |sa|::PROP_NODE_CPU_SUPPORTS -> {
+                                            let p: u32 = |sa|::symbolic_arena_intern_cpu_supports(dst, node.a);
+                                            p != |sa|::SYMBOLIC_NONE && |dynamic_buffer|::push_in_place::<u32>(vals, p)
+                                        },
+                                        node.kind == |sa|::PROP_NODE_ATOM -> {
+                                            let p: u32 = |sa|::symbolic_arena_intern_atom(dst, ((node.b as u64) << 32u64) | (node.a as u64));
+                                            p != |sa|::SYMBOLIC_NONE && |dynamic_buffer|::push_in_place::<u32>(vals, p)
+                                        },
+                                        node.kind >= |sa|::PROP_NODE_EQUAL && node.kind <= |sa|::PROP_NODE_LESS_OR_EQUAL ->
+                                            |dynamic_buffer|::push_in_place::<TransplantWork>(
+                                                work,
+                                                TransplantWork {
+                                                    op: TW_BUILD_PROP_SCALAR_REL,
+                                                    node_kind: node.kind,
+                                                    sub_kind: 0u8,
+                                                    flags: 0u16,
+                                                    id_a: 0u32,
+                                                    id_b: 0u32,
+                                                    aux: 0u32
+                                                }
+                                            ) && |dynamic_buffer|::push_in_place::<TransplantWork>(
+                                                work,
+                                                TransplantWork {
+                                                    op: TW_VISIT_SCALAR,
+                                                    node_kind: 0u8,
+                                                    sub_kind: 0u8,
+                                                    flags: 0u16,
+                                                    id_a: node.b,
+                                                    id_b: 0u32,
+                                                    aux: 0u32
+                                                }
+                                            ) && |dynamic_buffer|::push_in_place::<TransplantWork>(
+                                                work,
+                                                TransplantWork {
+                                                    op: TW_VISIT_SCALAR,
+                                                    node_kind: 0u8,
+                                                    sub_kind: 0u8,
+                                                    flags: 0u16,
+                                                    id_a: node.a,
+                                                    id_b: 0u32,
+                                                    aux: 0u32
+                                                }
+                                            ),
+                                        node.kind >= |sa|::PROP_NODE_MATH_EQUAL && node.kind <= |sa|::PROP_NODE_MATH_LESS_OR_EQUAL ->
+                                            |dynamic_buffer|::push_in_place::<TransplantWork>(
+                                                work,
+                                                TransplantWork {
+                                                    op: TW_BUILD_PROP_MATH_REL,
+                                                    node_kind: node.kind,
+                                                    sub_kind: 0u8,
+                                                    flags: 0u16,
+                                                    id_a: 0u32,
+                                                    id_b: 0u32,
+                                                    aux: 0u32
+                                                }
+                                            ) && |dynamic_buffer|::push_in_place::<TransplantWork>(
+                                                work,
+                                                TransplantWork {
+                                                    op: TW_VISIT_MATH,
+                                                    node_kind: 0u8,
+                                                    sub_kind: 0u8,
+                                                    flags: 0u16,
+                                                    id_a: node.b,
+                                                    id_b: 0u32,
+                                                    aux: 0u32
+                                                }
+                                            ) && |dynamic_buffer|::push_in_place::<TransplantWork>(
+                                                work,
+                                                TransplantWork {
+                                                    op: TW_VISIT_MATH,
+                                                    node_kind: 0u8,
+                                                    sub_kind: 0u8,
+                                                    flags: 0u16,
+                                                    id_a: node.a,
+                                                    id_b: 0u32,
+                                                    aux: 0u32
+                                                }
+                                            ),
+                                        node.kind == |sa|::PROP_NODE_FLOAT_SCALARS ->
+                                            |dynamic_buffer|::push_in_place::<TransplantWork>(
+                                                work,
+                                                TransplantWork {
+                                                    op: TW_BUILD_PROP_FLOAT_SCALARS,
+                                                    node_kind: node.kind,
+                                                    sub_kind: node.sub_kind,
+                                                    flags: node.flags,
+                                                    id_a: 0u32,
+                                                    id_b: 0u32,
+                                                    aux: 0u32
+                                                }
+                                            ) && |dynamic_buffer|::push_in_place::<TransplantWork>(
+                                                work,
+                                                TransplantWork {
+                                                    op: TW_VISIT_SCALAR,
+                                                    node_kind: 0u8,
+                                                    sub_kind: 0u8,
+                                                    flags: 0u16,
+                                                    id_a: node.b,
+                                                    id_b: 0u32,
+                                                    aux: 0u32
+                                                }
+                                            ) && |dynamic_buffer|::push_in_place::<TransplantWork>(
+                                                work,
+                                                TransplantWork {
+                                                    op: TW_VISIT_SCALAR,
+                                                    node_kind: 0u8,
+                                                    sub_kind: 0u8,
+                                                    flags: 0u16,
+                                                    id_a: node.a,
+                                                    id_b: 0u32,
+                                                    aux: 0u32
+                                                }
+                                            ),
+                                        node.kind == |sa|::PROP_NODE_CONJUNCTION || node.kind == |sa|::PROP_NODE_DISJUNCTION -> {
+                                            let m_all: @[u32] = |dynamic_buffer|::as_slice::<u32>(@src.props.members);
+                                            let ms: u64 = node.a as u64;
+                                            let ml: u64 = node.b as u64;
+                                            match ms <= m_all.length && ml <= m_all.length - ms {
+                                                false -> false,
+                                                true ->
+                                                    |dynamic_buffer|::push_in_place::<TransplantWork>(
+                                                        work,
+                                                        TransplantWork {
+                                                            op: TW_BUILD_PROP_LIST,
+                                                            node_kind: node.kind,
+                                                            sub_kind: 0u8,
+                                                            flags: 0u16,
+                                                            id_a: node.b,
+                                                            id_b: 0u32,
+                                                            aux: 0u32
+                                                        }
+                                                    ) && push_work_member_list_rev(m_all, ms, ml, work)
+                                            }
+                                        },
+                                        node.kind == |sa|::PROP_NODE_IMPLICATION ->
+                                            |dynamic_buffer|::push_in_place::<TransplantWork>(
+                                                work,
+                                                TransplantWork {
+                                                    op: TW_BUILD_PROP_IMPL,
+                                                    node_kind: node.kind,
+                                                    sub_kind: 0u8,
+                                                    flags: 0u16,
+                                                    id_a: 0u32,
+                                                    id_b: 0u32,
+                                                    aux: 0u32
+                                                }
+                                            ) && |dynamic_buffer|::push_in_place::<TransplantWork>(
+                                                work,
+                                                TransplantWork {
+                                                    op: TW_VISIT_PROP,
+                                                    node_kind: 0u8,
+                                                    sub_kind: 0u8,
+                                                    flags: 0u16,
+                                                    id_a: node.b,
+                                                    id_b: 0u32,
+                                                    aux: 0u32
+                                                }
+                                            ) && |dynamic_buffer|::push_in_place::<TransplantWork>(
+                                                work,
+                                                TransplantWork {
+                                                    op: TW_VISIT_PROP,
+                                                    node_kind: 0u8,
+                                                    sub_kind: 0u8,
+                                                    flags: 0u16,
+                                                    id_a: node.a,
+                                                    id_b: 0u32,
+                                                    aux: 0u32
+                                                }
+                                            ),
+                                        node.kind == |sa|::PROP_NODE_CASE -> {
+                                            let slkp: |sa|::CaseSubjectLookup = |sa|::symbolic_arena_get_case_subject(src, node.a);
+                                            match !slkp.found {
+                                                true -> false,
+                                                false -> {
+                                                    let segs_all: @[|sa|::PathSegmentRow] = |dynamic_buffer|::as_slice::<|sa|::PathSegmentRow>(@src.scalars.path_segments);
+                                                    let ps: u64 = slkp.row.path_start as u64;
+                                                    let pl: u64 = slkp.row.path_len as u64;
+                                                    match ps <= segs_all.length && pl <= segs_all.length - ps {
+                                                        false -> false,
+                                                        true -> {
+                                                            let mroot: u64 = lookup_remap_place(remap_from_places, remap_to_places, slkp.row.root_place, 0u64);
+                                                            let dsubj: u32 = |sa|::symbolic_arena_intern_case_subject(dst, mroot, @segs_all[ps..(ps + pl)]);
+                                                            let cp: u32 = match dsubj != |sa|::SYMBOLIC_NONE {
+                                                                true ->
+                                                                    |sa|::symbolic_arena_intern_case_membership(
+                                                                        dst,
+                                                                        dsubj,
+                                                                        ((node.aux as u64) << 32u64) | (node.b as u64)
+                                                                    ),
+                                                                false -> |sa|::SYMBOLIC_NONE
+                                                            };
+                                                            cp != |sa|::SYMBOLIC_NONE && |dynamic_buffer|::push_in_place::<u32>(vals, cp)
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        node.kind == |sa|::PROP_NODE_IS_MERE || node.kind == |sa|::PROP_NODE_SQUASH || node.kind == |sa|::PROP_NODE_BOXED ->
+                                            |dynamic_buffer|::push_in_place::<TransplantWork>(
+                                                work,
+                                                TransplantWork {
+                                                    op: TW_BUILD_PROP_UNARY,
+                                                    node_kind: node.kind,
+                                                    sub_kind: 0u8,
+                                                    flags: 0u16,
+                                                    id_a: 0u32,
+                                                    id_b: 0u32,
+                                                    aux: 0u32
+                                                }
+                                            ) && |dynamic_buffer|::push_in_place::<TransplantWork>(
+                                                work,
+                                                TransplantWork {
+                                                    op: TW_VISIT_PROP,
+                                                    node_kind: 0u8,
+                                                    sub_kind: 0u8,
+                                                    flags: 0u16,
+                                                    id_a: node.a,
+                                                    id_b: 0u32,
+                                                    aux: 0u32
+                                                }
+                                            ),
+                                        node.kind == |sa|::PROP_NODE_FLOAT_INTEGER_EXACT -> {
+                                            let flkp: |sa|::FloatIntExactLookup = |sa|::symbolic_arena_get_float_int_exact(src, node.a);
+                                            match !flkp.found {
+                                                true -> false,
+                                                false -> {
+                                                    let dst_ity: u32 = transplant_int_type(dst, src, flkp.row.target_int_type_id);
+                                                    dst_ity != |sa|::SYMBOLIC_NONE && |dynamic_buffer|::push_in_place::<TransplantWork>(
+                                                        work,
+                                                        TransplantWork {
+                                                            op: TW_BUILD_PROP_FLOAT_INT,
+                                                            node_kind: node.kind,
+                                                            sub_kind: 0u8,
+                                                            flags: 0u16,
+                                                            id_a: dst_ity,
+                                                            id_b: 0u32,
+                                                            aux: 0u32
+                                                        }
+                                                    ) && |dynamic_buffer|::push_in_place::<TransplantWork>(
+                                                        work,
+                                                        TransplantWork {
+                                                            op: TW_VISIT_SCALAR,
+                                                            node_kind: 0u8,
+                                                            sub_kind: 0u8,
+                                                            flags: 0u16,
+                                                            id_a: flkp.row.source_term_id,
+                                                            id_b: 0u32,
+                                                            aux: 0u32
+                                                        }
+                                                    )
+                                                }
+                                            }
+                                        },
+                                        node.kind == |sa|::PROP_NODE_INTEGER_FLOAT_EXACT ->
+                                            |dynamic_buffer|::push_in_place::<TransplantWork>(
+                                                work,
+                                                TransplantWork {
+                                                    op: TW_BUILD_PROP_INT_FLOAT,
+                                                    node_kind: node.kind,
+                                                    sub_kind: 0u8,
+                                                    flags: node.flags,
+                                                    id_a: 0u32,
+                                                    id_b: 0u32,
+                                                    aux: 0u32
+                                                }
+                                            ) && |dynamic_buffer|::push_in_place::<TransplantWork>(
+                                                work,
+                                                TransplantWork {
+                                                    op: TW_VISIT_SCALAR,
+                                                    node_kind: 0u8,
+                                                    sub_kind: 0u8,
+                                                    flags: 0u16,
+                                                    id_a: node.a,
+                                                    id_b: 0u32,
+                                                    aux: 0u32
+                                                }
+                                            ),
+                                        _ -> false
+                                    }
+                                }
+                            }
+                        },
+                        item.op == TW_VISIT_SCALAR -> {
+                            let slkp: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(src, item.id_a);
+                            match !slkp.found {
+                                true -> false,
+                                false -> {
+                                    let node: |sa|::ScalarTermNode = slkp.node;
+                                    match {
+                                        node.kind == |st|::SCALAR_KIND_BOOLEAN -> {
+                                            let t: u32 = |sa|::symbolic_arena_intern_scalar_bool(dst, node.flags != 0u16);
+                                            t != |sa|::SYMBOLIC_NONE && |dynamic_buffer|::push_in_place::<u32>(vals, t)
+                                        },
+                                        node.kind == |st|::SCALAR_KIND_VALUE -> {
+                                            let remapped: u32 = lookup_remap_term(remap_from_vals, remap_to_terms, node.a, 0u64);
+                                            let t: u32 = match remapped != |sa|::SYMBOLIC_NONE {
+                                                true -> remapped,
+                                                false -> {
+                                                    let dst_sty: u32 = transplant_scalar_type(dst, src, node.b);
+                                                    match dst_sty != |sa|::SYMBOLIC_NONE {
+                                                        true -> |sa|::symbolic_arena_intern_scalar_value(dst, node.a, dst_sty),
+                                                        false -> |sa|::SYMBOLIC_NONE
+                                                    }
+                                                }
+                                            };
+                                            t != |sa|::SYMBOLIC_NONE && |dynamic_buffer|::push_in_place::<u32>(vals, t)
+                                        },
+                                        node.kind == |st|::SCALAR_KIND_INTEGER -> {
+                                            let dst_ity: u32 = transplant_int_type(dst, src, node.a);
+                                            let mag: u64 = ((node.aux as u64) << 32u64) | (node.b as u64);
+                                            let t: u32 = match dst_ity != |sa|::SYMBOLIC_NONE {
+                                                true -> |sa|::symbolic_arena_intern_scalar_int(dst, dst_ity, mag, node.flags != 0u16),
+                                                false -> |sa|::SYMBOLIC_NONE
+                                            };
+                                            t != |sa|::SYMBOLIC_NONE && |dynamic_buffer|::push_in_place::<u32>(vals, t)
+                                        },
+                                        node.kind == |st|::SCALAR_KIND_WIDE_INTEGER -> {
+                                            let wlkp: |sa|::WideIntLookup = |sa|::symbolic_arena_get_wide_int(src, node.a);
+                                            let dst_ity: u32 = transplant_int_type(dst, src, node.aux);
+                                            match !wlkp.found || dst_ity == |sa|::SYMBOLIC_NONE {
+                                                true -> false,
+                                                false -> {
+                                                    let limbs_all: @[u64] = |dynamic_buffer|::as_slice::<u64>(@src.scalars.wide_limbs);
+                                                    let ls: u64 = wlkp.row.limb_start as u64;
+                                                    let ll: u64 = wlkp.row.limb_len as u64;
+                                                    match ls <= limbs_all.length && ll <= limbs_all.length - ls && ll > 0u64 {
+                                                        false -> false,
+                                                        true -> {
+                                                            let t: u32 = |sa|::symbolic_arena_intern_scalar_wide_int(
+                                                                dst,
+                                                                dst_ity,
+                                                                wlkp.row.is_negative,
+                                                                @limbs_all[ls..(ls + ll)]
+                                                            );
+                                                            t != |sa|::SYMBOLIC_NONE && |dynamic_buffer|::push_in_place::<u32>(vals, t)
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        node.kind == |st|::SCALAR_KIND_IEEE_FLOAT_LITERAL -> {
+                                            let flkp: |sa|::FloatLitLookup = |sa|::symbolic_arena_get_float_lit(src, node.a as u64);
+                                            match !flkp.found {
+                                                true -> false,
+                                                false -> {
+                                                    let t: u32 = |sa|::symbolic_arena_intern_scalar_float_literal(dst, flkp.row.format, flkp.row.bits);
+                                                    t != |sa|::SYMBOLIC_NONE && |dynamic_buffer|::push_in_place::<u32>(vals, t)
+                                                }
+                                            }
+                                        },
+                                        node.kind == |st|::SCALAR_KIND_BOOLEAN_FIELD || node.kind == |st|::SCALAR_KIND_INTEGER_FIELD || node.kind == |st|::SCALAR_KIND_IEEE_FLOAT_FIELD || node.kind == |st|::SCALAR_KIND_VIEW_EXTENT -> {
+                                            let clkp: |sa|::ScalarColdLookup = |sa|::symbolic_arena_get_scalar_cold(src, node.a);
+                                            match !clkp.found {
+                                                true -> false,
+                                                false -> {
+                                                    let crow: |sa|::ScalarColdRow = clkp.row;
+                                                    let segs_all: @[|sa|::PathSegmentRow] = |dynamic_buffer|::as_slice::<|sa|::PathSegmentRow>(@src.scalars.path_segments);
+                                                    let ps: u64 = crow.span_start as u64;
+                                                    let pl: u64 = crow.span_len as u64;
+                                                    let needs_int: bool8 = node.kind == |st|::SCALAR_KIND_INTEGER_FIELD || node.kind == |st|::SCALAR_KIND_VIEW_EXTENT;
+                                                    let dst_ity: u32 = match needs_int {
+                                                        true -> transplant_int_type(dst, src, crow.secondary_id),
+                                                        false -> 0u32
+                                                    };
+                                                    match ps <= segs_all.length && pl <= segs_all.length - ps && (!needs_int || dst_ity != |sa|::SYMBOLIC_NONE) {
+                                                        false -> false,
+                                                        true -> {
+                                                            let mroot: u64 = lookup_remap_place(remap_from_places, remap_to_places, crow.primary_id, 0u64);
+                                                            let t: u32 = |sa|::symbolic_arena_intern_scalar_field_or_extent(
+                                                                dst,
+                                                                node.kind,
+                                                                crow.sub_tag,
+                                                                crow.aux_tag,
+                                                                mroot,
+                                                                dst_ity,
+                                                                @segs_all[ps..(ps + pl)]
+                                                            );
+                                                            t != |sa|::SYMBOLIC_NONE && |dynamic_buffer|::push_in_place::<u32>(vals, t)
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        node.kind == |st|::SCALAR_KIND_APPLICATION -> {
+                                            let clkp: |sa|::ScalarColdLookup = |sa|::symbolic_arena_get_scalar_cold(src, node.a);
+                                            match !clkp.found {
+                                                true -> false,
+                                                false -> {
+                                                    let dst_sty: u32 = transplant_scalar_type(dst, src, clkp.row.secondary_id);
+                                                    let t: u32 = match dst_sty != |sa|::SYMBOLIC_NONE {
+                                                        true -> |sa|::symbolic_arena_intern_scalar_application(dst, clkp.row.primary_id, dst_sty),
+                                                        false -> |sa|::SYMBOLIC_NONE
+                                                    };
+                                                    t != |sa|::SYMBOLIC_NONE && |dynamic_buffer|::push_in_place::<u32>(vals, t)
+                                                }
+                                            }
+                                        },
+                                        node.kind == |st|::SCALAR_KIND_DECL_APP -> {
+                                            let clkp: |sa|::ScalarColdLookup = |sa|::symbolic_arena_get_scalar_cold(src, node.a);
+                                            match !clkp.found {
+                                                true -> false,
+                                                false -> {
+                                                    let crow: |sa|::ScalarColdRow = clkp.row;
+                                                    let dst_sty: u32 = transplant_scalar_type(dst, src, crow.secondary_id);
+                                                    let args_all: @[u32] = |dynamic_buffer|::as_slice::<u32>(@src.scalars.cold_children);
+                                                    let as_: u64 = crow.span_start as u64;
+                                                    let al: u64 = crow.span_len as u64;
+                                                    dst_sty != |sa|::SYMBOLIC_NONE && as_ <= args_all.length && al <= args_all.length - as_ && |dynamic_buffer|::push_in_place::<TransplantWork>(
+                                                        work,
+                                                        TransplantWork {
+                                                            op: TW_BUILD_SCALAR_DECL_APP,
+                                                            node_kind: node.kind,
+                                                            sub_kind: 0u8,
+                                                            flags: 0u16,
+                                                            id_a: node.a,
+                                                            id_b: dst_sty,
+                                                            aux: crow.span_len
+                                                        }
+                                                    ) && push_work_scalar_list_rev(args_all, as_, al, work)
+                                                }
+                                            }
+                                        },
+                                        node.kind == |st|::SCALAR_KIND_STRUCTURAL_READ -> {
+                                            let clkp: |sa|::ScalarColdLookup = |sa|::symbolic_arena_get_scalar_cold(src, node.a);
+                                            match !clkp.found {
+                                                true -> false,
+                                                false -> {
+                                                    let crow: |sa|::ScalarColdRow = clkp.row;
+                                                    let dst_sty: u32 = transplant_scalar_type(dst, src, crow.secondary_id);
+                                                    let steps_all: @[|sa|::ReadStepRow] = |dynamic_buffer|::as_slice::<|sa|::ReadStepRow>(@src.scalars.read_steps);
+                                                    let ss: u64 = crow.span_start as u64;
+                                                    let sl: u64 = crow.span_len as u64;
+                                                    match dst_sty != |sa|::SYMBOLIC_NONE && ss <= steps_all.length && sl <= steps_all.length - ss {
+                                                        false -> false,
+                                                        true -> {
+                                                            let n_idx: u32 = count_read_step_indices(steps_all, ss, sl, 0u32);
+                                                            |dynamic_buffer|::push_in_place::<TransplantWork>(
+                                                                work,
+                                                                TransplantWork {
+                                                                    op: TW_BUILD_SCALAR_STRUCTURAL_READ,
+                                                                    node_kind: node.kind,
+                                                                    sub_kind: 0u8,
+                                                                    flags: 0u16,
+                                                                    id_a: node.a,
+                                                                    id_b: dst_sty,
+                                                                    aux: n_idx
+                                                                }
+                                                            ) && push_work_read_step_indices_rev(steps_all, ss, sl, work)
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        node.kind == |st|::SCALAR_KIND_BYTE_SEQUENCE_PREDICATE -> {
+                                            let clkp: |sa|::ScalarColdLookup = |sa|::symbolic_arena_get_scalar_cold(src, node.a);
+                                            match !clkp.found {
+                                                true -> false,
+                                                false -> {
+                                                    let crow: |sa|::ScalarColdRow = clkp.row;
+                                                    let args_all: @[u32] = |dynamic_buffer|::as_slice::<u32>(@src.scalars.cold_children);
+                                                    let as_: u64 = crow.span_start as u64;
+                                                    let al: u64 = crow.span_len as u64;
+                                                    as_ <= args_all.length && al <= args_all.length - as_ && |dynamic_buffer|::push_in_place::<TransplantWork>(
+                                                        work,
+                                                        TransplantWork {
+                                                            op: TW_BUILD_SCALAR_BYTE_PRED,
+                                                            node_kind: node.kind,
+                                                            sub_kind: crow.sub_tag,
+                                                            flags: 0u16,
+                                                            id_a: node.a,
+                                                            id_b: 0u32,
+                                                            aux: crow.span_len
+                                                        }
+                                                    ) && push_work_scalar_list_rev(args_all, as_, al, work) && |dynamic_buffer|::push_in_place::<TransplantWork>(
+                                                        work,
+                                                        TransplantWork {
+                                                            op: TW_VISIT_SCALAR,
+                                                            node_kind: 0u8,
+                                                            sub_kind: 0u8,
+                                                            flags: 0u16,
+                                                            id_a: crow.secondary_id,
+                                                            id_b: 0u32,
+                                                            aux: 0u32
+                                                        }
+                                                    )
+                                                }
+                                            }
+                                        },
+                                        is_unary_scalar_kind(node.kind) -> {
+                                            let dst_prim: u32 = match {
+                                                node.kind == |st|::SCALAR_KIND_INTEGER_BITWISE_NOT -> transplant_int_type(dst, src, node.aux),
+                                                node.kind == |st|::SCALAR_KIND_INTEGER_WIDEN || node.kind == |st|::SCALAR_KIND_INTEGER_EXACT_CAST ->
+                                                    transplant_int_type(dst, src, node.b),
+                                                node.kind == |st|::SCALAR_KIND_IEEE_FLOAT_BITS -> node.flags as u32,
+                                                _ -> 0u32
+                                            };
+                                            let dst_sec: u32 = match node.kind == |st|::SCALAR_KIND_INTEGER_WIDEN || node.kind == |st|::SCALAR_KIND_INTEGER_EXACT_CAST {
+                                                true -> transplant_int_type(dst, src, node.aux),
+                                                false -> 0u32
+                                            };
+                                            let ty_ok: bool8 = match {
+                                                node.kind == |st|::SCALAR_KIND_INTEGER_BITWISE_NOT -> dst_prim != |sa|::SYMBOLIC_NONE,
+                                                node.kind == |st|::SCALAR_KIND_INTEGER_WIDEN || node.kind == |st|::SCALAR_KIND_INTEGER_EXACT_CAST ->
+                                                    dst_prim != |sa|::SYMBOLIC_NONE && dst_sec != |sa|::SYMBOLIC_NONE,
+                                                _ -> true
+                                            };
+                                            ty_ok && |dynamic_buffer|::push_in_place::<TransplantWork>(
+                                                work,
+                                                TransplantWork {
+                                                    op: TW_BUILD_SCALAR_UNARY,
+                                                    node_kind: node.kind,
+                                                    sub_kind: 0u8,
+                                                    flags: 0u16,
+                                                    id_a: dst_prim,
+                                                    id_b: 0u32,
+                                                    aux: dst_sec
+                                                }
+                                            ) && |dynamic_buffer|::push_in_place::<TransplantWork>(
+                                                work,
+                                                TransplantWork {
+                                                    op: TW_VISIT_SCALAR,
+                                                    node_kind: 0u8,
+                                                    sub_kind: 0u8,
+                                                    flags: 0u16,
+                                                    id_a: node.a,
+                                                    id_b: 0u32,
+                                                    aux: 0u32
+                                                }
+                                            )
+                                        },
+                                        is_binary_scalar_kind(node.kind) -> {
+                                            let is_bool_eq: bool8 = node.kind == |st|::SCALAR_KIND_BOOLEAN_EQUAL;
+                                            let dst_ty: u32 = match {
+                                                is_bool_eq -> 0u32,
+                                                is_shift_scalar_kind(node.kind) -> transplant_int_type_pair(dst, src, node.aux),
+                                                _ -> transplant_int_type(dst, src, node.aux)
+                                            };
+                                            (is_bool_eq || dst_ty != |sa|::SYMBOLIC_NONE) && |dynamic_buffer|::push_in_place::<TransplantWork>(
+                                                work,
+                                                TransplantWork {
+                                                    op: TW_BUILD_SCALAR_BINARY,
+                                                    node_kind: node.kind,
+                                                    sub_kind: 0u8,
+                                                    flags: 0u16,
+                                                    id_a: dst_ty,
+                                                    id_b: 0u32,
+                                                    aux: 0u32
+                                                }
+                                            ) && |dynamic_buffer|::push_in_place::<TransplantWork>(
+                                                work,
+                                                TransplantWork {
+                                                    op: TW_VISIT_SCALAR,
+                                                    node_kind: 0u8,
+                                                    sub_kind: 0u8,
+                                                    flags: 0u16,
+                                                    id_a: node.b,
+                                                    id_b: 0u32,
+                                                    aux: 0u32
+                                                }
+                                            ) && |dynamic_buffer|::push_in_place::<TransplantWork>(
+                                                work,
+                                                TransplantWork {
+                                                    op: TW_VISIT_SCALAR,
+                                                    node_kind: 0u8,
+                                                    sub_kind: 0u8,
+                                                    flags: 0u16,
+                                                    id_a: node.a,
+                                                    id_b: 0u32,
+                                                    aux: 0u32
+                                                }
+                                            )
+                                        },
+                                        _ -> false
+                                    }
+                                }
+                            }
+                        },
+                        item.op == TW_VISIT_MATH -> {
+                            let mlkp: |sa|::MathNodeLookup = |sa|::symbolic_arena_get_math(src, item.id_a);
+                            match !mlkp.found {
+                                true -> false,
+                                false -> {
+                                    let node: |sa|::MathTermNode = mlkp.node;
+                                    match {
+                                        node.kind == |st|::MATH_KIND_LITERAL && node.flags == |sa|::MATH_LIT_INLINE -> {
+                                            let mag: u64 = ((node.b as u64) << 32u64) | (node.a as u64);
+                                            let m: u32 = |sa|::symbolic_arena_intern_math_literal_inline(dst, mag, node.sign_flag != 0u8);
+                                            m != |sa|::SYMBOLIC_NONE && |dynamic_buffer|::push_in_place::<u32>(vals, m)
+                                        },
+                                        node.kind == |st|::MATH_KIND_LITERAL && node.flags == |sa|::MATH_LIT_WIDE -> {
+                                            let wlkp: |sa|::WideIntLookup = |sa|::symbolic_arena_get_wide_int(src, node.a);
+                                            match !wlkp.found {
+                                                true -> false,
+                                                false -> {
+                                                    let limbs_all: @[u64] = |dynamic_buffer|::as_slice::<u64>(@src.scalars.wide_limbs);
+                                                    let ls: u64 = wlkp.row.limb_start as u64;
+                                                    let ll: u64 = wlkp.row.limb_len as u64;
+                                                    match ls <= limbs_all.length && ll <= limbs_all.length - ls && ll > 0u64 {
+                                                        false -> false,
+                                                        true -> {
+                                                            let m: u32 = |sa|::symbolic_arena_intern_math_literal_wide(
+                                                                dst,
+                                                                wlkp.row.is_negative,
+                                                                @limbs_all[ls..(ls + ll)]
+                                                            );
+                                                            m != |sa|::SYMBOLIC_NONE && |dynamic_buffer|::push_in_place::<u32>(vals, m)
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        node.kind == |st|::MATH_KIND_VALUE -> {
+                                            let remapped: u32 = lookup_remap_term(remap_from_vals, remap_to_terms, node.b, 0u64);
+                                            let m: u32 = match remapped != |sa|::SYMBOLIC_NONE {
+                                                true -> |sa|::symbolic_arena_intern_math_embed(dst, remapped),
+                                                false -> {
+                                                    let dst_ity: u32 = transplant_int_type(dst, src, node.a);
+                                                    match dst_ity != |sa|::SYMBOLIC_NONE {
+                                                        true -> |sa|::symbolic_arena_intern_math_value(dst, dst_ity, node.b),
+                                                        false -> |sa|::SYMBOLIC_NONE
+                                                    }
+                                                }
+                                            };
+                                            m != |sa|::SYMBOLIC_NONE && |dynamic_buffer|::push_in_place::<u32>(vals, m)
+                                        },
+                                        node.kind == |st|::MATH_KIND_EMBED ->
+                                            |dynamic_buffer|::push_in_place::<TransplantWork>(
+                                                work,
+                                                TransplantWork {
+                                                    op: TW_BUILD_MATH_EMBED,
+                                                    node_kind: 0u8,
+                                                    sub_kind: 0u8,
+                                                    flags: 0u16,
+                                                    id_a: 0u32,
+                                                    id_b: 0u32,
+                                                    aux: 0u32
+                                                }
+                                            ) && |dynamic_buffer|::push_in_place::<TransplantWork>(
+                                                work,
+                                                TransplantWork {
+                                                    op: TW_VISIT_SCALAR,
+                                                    node_kind: 0u8,
+                                                    sub_kind: 0u8,
+                                                    flags: 0u16,
+                                                    id_a: node.a,
+                                                    id_b: 0u32,
+                                                    aux: 0u32
+                                                }
+                                            ),
+                                        node.kind >= |st|::MATH_KIND_ADD && node.kind <= |st|::MATH_KIND_REMAINDER ->
+                                            |dynamic_buffer|::push_in_place::<TransplantWork>(
+                                                work,
+                                                TransplantWork {
+                                                    op: TW_BUILD_MATH_BINARY,
+                                                    node_kind: node.kind,
+                                                    sub_kind: 0u8,
+                                                    flags: 0u16,
+                                                    id_a: 0u32,
+                                                    id_b: 0u32,
+                                                    aux: 0u32
+                                                }
+                                            ) && |dynamic_buffer|::push_in_place::<TransplantWork>(
+                                                work,
+                                                TransplantWork {
+                                                    op: TW_VISIT_MATH,
+                                                    node_kind: 0u8,
+                                                    sub_kind: 0u8,
+                                                    flags: 0u16,
+                                                    id_a: node.b,
+                                                    id_b: 0u32,
+                                                    aux: 0u32
+                                                }
+                                            ) && |dynamic_buffer|::push_in_place::<TransplantWork>(
+                                                work,
+                                                TransplantWork {
+                                                    op: TW_VISIT_MATH,
+                                                    node_kind: 0u8,
+                                                    sub_kind: 0u8,
+                                                    flags: 0u16,
+                                                    id_a: node.a,
+                                                    id_b: 0u32,
+                                                    aux: 0u32
+                                                }
+                                            ),
+                                        _ -> false
+                                    }
+                                }
+                            }
+                        },
+                        item.op == TW_BUILD_PROP_UNARY ->
+                            match vals.length >= 1u64 {
+                                false -> false,
+                                true -> {
+                                    let idx: u64 = vals.length - 1u64;
+                                    let inner: u32 = |dynamic_buffer|::as_slice::<u32>(@$vals)[idx];
+                                    |dynamic_buffer|::truncate::<u32>(vals, idx);
+                                    let p: u32 = |sa|::symbolic_arena_intern_unary_prop(dst, item.node_kind, inner);
+                                    p != |sa|::SYMBOLIC_NONE && |dynamic_buffer|::push_in_place::<u32>(vals, p)
+                                }
+                            },
+                        item.op == TW_BUILD_PROP_IMPL ->
+                            match vals.length >= 2u64 {
+                                false -> false,
+                                true -> {
+                                    let base: u64 = vals.length - 2u64;
+                                    let vs: @[u32] = |dynamic_buffer|::as_slice::<u32>(@$vals);
+                                    let ant: u32 = vs[base];
+                                    let con: u32 = vs[base + 1u64];
+                                    |dynamic_buffer|::truncate::<u32>(vals, base);
+                                    let p: u32 = |sa|::symbolic_arena_intern_implication(dst, ant, con);
+                                    p != |sa|::SYMBOLIC_NONE && |dynamic_buffer|::push_in_place::<u32>(vals, p)
+                                }
+                            },
+                        item.op == TW_BUILD_PROP_LIST -> {
+                            let cnt: u64 = item.id_a as u64;
+                            match vals.length >= cnt {
+                                false -> false,
+                                true -> {
+                                    let base: u64 = vals.length - cnt;
+                                    let vs: @[u32] = |dynamic_buffer|::as_slice::<u32>(@$vals);
+                                    let p: u32 = match item.node_kind == |sa|::PROP_NODE_CONJUNCTION {
+                                        true -> |sa|::symbolic_arena_intern_conjunction(dst, @vs[base..(base + cnt)]),
+                                        false -> |sa|::symbolic_arena_intern_disjunction(dst, @vs[base..(base + cnt)])
+                                    };
+                                    |dynamic_buffer|::truncate::<u32>(vals, base);
+                                    p != |sa|::SYMBOLIC_NONE && |dynamic_buffer|::push_in_place::<u32>(vals, p)
+                                }
+                            }
+                        },
+                        item.op == TW_BUILD_PROP_SCALAR_REL ->
+                            match vals.length >= 2u64 {
+                                false -> false,
+                                true -> {
+                                    let base: u64 = vals.length - 2u64;
+                                    let vs: @[u32] = |dynamic_buffer|::as_slice::<u32>(@$vals);
+                                    let raw_lhs: u32 = vs[base];
+                                    let raw_rhs: u32 = vs[base + 1u64];
+                                    |dynamic_buffer|::truncate::<u32>(vals, base);
+                                    let lhs: u32 = coerce_untyped_int_literal_to_peer(dst, raw_lhs, raw_rhs);
+                                    let rhs: u32 = coerce_untyped_int_literal_to_peer(dst, raw_rhs, lhs);
+                                    let lt: |sa|::IntTypeLookup = dst_scalar_int_type_row(@$dst, lhs);
+                                    let rt: |sa|::IntTypeLookup = dst_scalar_int_type_row(@$dst, rhs);
+                                    let mixed_int: bool8 = lt.found && rt.found && (lt.row.carrier != rt.row.carrier || lt.row.sign != rt.row.sign
+                                        || lt.row.bits != rt.row.bits);
+                                    let p: u32 = match mixed_int {
+                                        false -> |sa|::symbolic_arena_intern_scalar_relation(dst, item.node_kind, lhs, rhs),
+                                        true -> {
+                                            let ml: u32 = |sa|::symbolic_arena_intern_math_embed(dst, lhs);
+                                            let mr: u32 = |sa|::symbolic_arena_intern_math_embed(dst, rhs);
+                                            let mk: u8 = match {
+                                                item.node_kind == |sa|::PROP_NODE_LESS_THAN -> |sa|::PROP_NODE_MATH_LESS_THAN,
+                                                item.node_kind == |sa|::PROP_NODE_LESS_OR_EQUAL -> |sa|::PROP_NODE_MATH_LESS_OR_EQUAL,
+                                                _ -> |sa|::PROP_NODE_MATH_EQUAL
+                                            };
+                                            match ml != |sa|::SYMBOLIC_NONE && mr != |sa|::SYMBOLIC_NONE {
+                                                true -> |sa|::symbolic_arena_intern_math_relation(dst, mk, ml, mr),
+                                                false -> |sa|::SYMBOLIC_NONE
+                                            }
+                                        }
+                                    };
+                                    p != |sa|::SYMBOLIC_NONE && |dynamic_buffer|::push_in_place::<u32>(vals, p)
+                                }
+                            },
+                        item.op == TW_BUILD_PROP_MATH_REL ->
+                            match vals.length >= 2u64 {
+                                false -> false,
+                                true -> {
+                                    let base: u64 = vals.length - 2u64;
+                                    let vs: @[u32] = |dynamic_buffer|::as_slice::<u32>(@$vals);
+                                    let lhs: u32 = vs[base];
+                                    let rhs: u32 = vs[base + 1u64];
+                                    |dynamic_buffer|::truncate::<u32>(vals, base);
+                                    let p: u32 = |sa|::symbolic_arena_intern_math_relation(dst, item.node_kind, lhs, rhs);
+                                    p != |sa|::SYMBOLIC_NONE && |dynamic_buffer|::push_in_place::<u32>(vals, p)
+                                }
+                            },
+                        item.op == TW_BUILD_PROP_FLOAT_SCALARS ->
+                            match vals.length >= 2u64 {
+                                false -> false,
+                                true -> {
+                                    let base: u64 = vals.length - 2u64;
+                                    let vs: @[u32] = |dynamic_buffer|::as_slice::<u32>(@$vals);
+                                    let lhs: u32 = vs[base];
+                                    let rhs: u32 = vs[base + 1u64];
+                                    |dynamic_buffer|::truncate::<u32>(vals, base);
+                                    let p: u32 = |sa|::symbolic_arena_intern_float_scalars_cmp(dst, item.sub_kind, item.flags, lhs, rhs);
+                                    p != |sa|::SYMBOLIC_NONE && |dynamic_buffer|::push_in_place::<u32>(vals, p)
+                                }
+                            },
+                        item.op == TW_BUILD_PROP_FLOAT_INT ->
+                            match vals.length >= 1u64 {
+                                false -> false,
+                                true -> {
+                                    let idx: u64 = vals.length - 1u64;
+                                    let inner: u32 = |dynamic_buffer|::as_slice::<u32>(@$vals)[idx];
+                                    |dynamic_buffer|::truncate::<u32>(vals, idx);
+                                    let p: u32 = |sa|::symbolic_arena_intern_float_int_exact(dst, inner, item.id_a);
+                                    p != |sa|::SYMBOLIC_NONE && |dynamic_buffer|::push_in_place::<u32>(vals, p)
+                                }
+                            },
+                        item.op == TW_BUILD_PROP_INT_FLOAT ->
+                            match vals.length >= 1u64 {
+                                false -> false,
+                                true -> {
+                                    let idx: u64 = vals.length - 1u64;
+                                    let inner: u32 = |dynamic_buffer|::as_slice::<u32>(@$vals)[idx];
+                                    |dynamic_buffer|::truncate::<u32>(vals, idx);
+                                    let p: u32 = |sa|::symbolic_arena_intern_int_float_exact(dst, inner, item.flags);
+                                    p != |sa|::SYMBOLIC_NONE && |dynamic_buffer|::push_in_place::<u32>(vals, p)
+                                }
+                            },
+                        item.op == TW_BUILD_SCALAR_UNARY ->
+                            match vals.length >= 1u64 {
+                                false -> false,
+                                true -> {
+                                    let idx: u64 = vals.length - 1u64;
+                                    let inner: u32 = |dynamic_buffer|::as_slice::<u32>(@$vals)[idx];
+                                    |dynamic_buffer|::truncate::<u32>(vals, idx);
+                                    let t: u32 = |sa|::symbolic_arena_intern_scalar_unary(dst, item.node_kind, inner, item.id_a, item.aux);
+                                    t != |sa|::SYMBOLIC_NONE && |dynamic_buffer|::push_in_place::<u32>(vals, t)
+                                }
+                            },
+                        item.op == TW_BUILD_SCALAR_BINARY ->
+                            match vals.length >= 2u64 {
+                                false -> false,
+                                true -> {
+                                    let base: u64 = vals.length - 2u64;
+                                    let vs: @[u32] = |dynamic_buffer|::as_slice::<u32>(@$vals);
+                                    let raw_lhs: u32 = vs[base];
+                                    let raw_rhs: u32 = vs[base + 1u64];
+                                    |dynamic_buffer|::truncate::<u32>(vals, base);
+                                    let same_carrier_bin: bool8 = (item.node_kind >= |st|::SCALAR_KIND_INTEGER_EQUAL && item.node_kind <= |st|::SCALAR_KIND_INTEGER_BITWISE_AND)
+                                        || (item.node_kind >= |st|::SCALAR_KIND_INTEGER_BITWISE_OR && item.node_kind <= |st|::SCALAR_KIND_SATURATING_REMAINDER)
+                                        || (item.node_kind >= |st|::SCALAR_KIND_WRAPPING_ADD && item.node_kind <= |st|::SCALAR_KIND_SATURATING_MULTIPLY);
+                                    let lhs: u32 = match same_carrier_bin {
+                                        true -> coerce_untyped_int_literal_to_peer(dst, raw_lhs, raw_rhs),
+                                        false -> raw_lhs
+                                    };
+                                    let rhs: u32 = match same_carrier_bin {
+                                        true -> coerce_untyped_int_literal_to_peer(dst, raw_rhs, lhs),
+                                        false -> raw_rhs
+                                    };
+                                    let op_ty_id: u32 = match same_carrier_bin && item.node_kind >= |st|::SCALAR_KIND_INTEGER_BITWISE_AND {
+                                        false -> item.id_a,
+                                        true -> {
+                                            let lt: |sa|::IntTypeLookup = dst_scalar_int_type_row(@$dst, lhs);
+                                            let rt: |sa|::IntTypeLookup = dst_scalar_int_type_row(@$dst, rhs);
+                                            let cur_t: |sa|::IntTypeLookup = |sa|::symbolic_arena_get_int_type(@$dst, item.id_a);
+                                            let same_lr: bool8 = lt.found && rt.found && lt.row.carrier == rt.row.carrier && lt.row.sign == rt.row.sign
+                                                && lt.row.bits == rt.row.bits;
+                                            let cur_matches: bool8 = cur_t.found && lt.found && cur_t.row.carrier == lt.row.carrier && cur_t.row.sign == lt.row.sign
+                                                && cur_t.row.bits == lt.row.bits;
+                                            match same_lr && !cur_matches {
+                                                true -> {
+                                                    let interned: u32 = |sa|::symbolic_arena_intern_int_type(dst, lt.row);
+                                                    match interned != |sa|::SYMBOLIC_NONE {
+                                                        true -> interned,
+                                                        false -> item.id_a
+                                                    }
+                                                },
+                                                false -> item.id_a
+                                            }
+                                        }
+                                    };
+                                    let t: u32 = |sa|::symbolic_arena_intern_scalar_binary(dst, item.node_kind, lhs, rhs, op_ty_id);
+                                    t != |sa|::SYMBOLIC_NONE && |dynamic_buffer|::push_in_place::<u32>(vals, t)
+                                }
+                            },
+                        item.op == TW_BUILD_MATH_EMBED ->
+                            match vals.length >= 1u64 {
+                                false -> false,
+                                true -> {
+                                    let idx: u64 = vals.length - 1u64;
+                                    let inner: u32 = |dynamic_buffer|::as_slice::<u32>(@$vals)[idx];
+                                    |dynamic_buffer|::truncate::<u32>(vals, idx);
+                                    let m: u32 = |sa|::symbolic_arena_intern_math_embed(dst, inner);
+                                    m != |sa|::SYMBOLIC_NONE && |dynamic_buffer|::push_in_place::<u32>(vals, m)
+                                }
+                            },
+                        item.op == TW_BUILD_MATH_BINARY ->
+                            match vals.length >= 2u64 {
+                                false -> false,
+                                true -> {
+                                    let base: u64 = vals.length - 2u64;
+                                    let vs: @[u32] = |dynamic_buffer|::as_slice::<u32>(@$vals);
+                                    let lhs: u32 = vs[base];
+                                    let rhs: u32 = vs[base + 1u64];
+                                    |dynamic_buffer|::truncate::<u32>(vals, base);
+                                    let m: u32 = |sa|::symbolic_arena_intern_math_binary(dst, item.node_kind, lhs, rhs);
+                                    m != |sa|::SYMBOLIC_NONE && |dynamic_buffer|::push_in_place::<u32>(vals, m)
+                                }
+                            },
+                        item.op == TW_BUILD_SCALAR_DECL_APP -> {
+                            let n_args: u64 = item.aux as u64;
+                            let clkp: |sa|::ScalarColdLookup = |sa|::symbolic_arena_get_scalar_cold(src, item.id_a);
+                            match !clkp.found || vals.length < n_args {
+                                true -> false,
+                                false -> {
+                                    let base: u64 = vals.length - n_args;
+                                    let vs: @[u32] = |dynamic_buffer|::as_slice::<u32>(@$vals);
+                                    let t: u32 = |sa|::symbolic_arena_intern_scalar_decl_app(dst, clkp.row.primary_id, item.id_b, @vs[base..(base + n_args)]);
+                                    |dynamic_buffer|::truncate::<u32>(vals, base);
+                                    t != |sa|::SYMBOLIC_NONE && |dynamic_buffer|::push_in_place::<u32>(vals, t)
+                                }
+                            }
+                        },
+                        item.op == TW_BUILD_SCALAR_STRUCTURAL_READ -> {
+                            let n_idx: u64 = item.aux as u64;
+                            let clkp: |sa|::ScalarColdLookup = |sa|::symbolic_arena_get_scalar_cold(src, item.id_a);
+                            match !clkp.found || vals.length < n_idx {
+                                true -> false,
+                                false -> {
+                                    let crow: |sa|::ScalarColdRow = clkp.row;
+                                    let steps_all: @[|sa|::ReadStepRow] = |dynamic_buffer|::as_slice::<|sa|::ReadStepRow>(@src.scalars.read_steps);
+                                    let ss: u64 = crow.span_start as u64;
+                                    let sl: u64 = crow.span_len as u64;
+                                    let base: u64 = vals.length - n_idx;
+                                    match ss <= steps_all.length && sl <= steps_all.length - ss {
+                                        false -> false,
+                                        true ->
+                                            match |dynamic_buffer|::allocate::<|sa|::ReadStepRow>(sl) {
+                                                |dynamic_buffer|::CreateOutcome::Failed -> false,
+                                                |dynamic_buffer|::CreateOutcome::Ok { buffer as s_buf_init } -> {
+                                                    mutable s_buf: |dynamic_buffer|::DynamicBuffer<|sa|::ReadStepRow> = move s_buf_init;
+                                                    let vs: @[u32] = |dynamic_buffer|::as_slice::<u32>(@$vals);
+                                                    let built: bool8 = build_transplanted_read_steps(
+                                                        steps_all,
+                                                        ss,
+                                                        sl,
+                                                        0u64,
+                                                        @vs[base..(base + n_idx)],
+                                                        0u64,
+                                                        @mutable s_buf
+                                                    );
+                                                    |dynamic_buffer|::truncate::<u32>(vals, base);
+                                                    let mroot: u64 = lookup_remap_place(remap_from_places, remap_to_places, crow.primary_id, 0u64);
+                                                    let t: u32 = match built {
+                                                        true ->
+                                                            |sa|::symbolic_arena_intern_scalar_structural_read(
+                                                                dst,
+                                                                crow.sub_tag,
+                                                                mroot,
+                                                                item.id_b,
+                                                                |dynamic_buffer|::as_slice::<|sa|::ReadStepRow>(@s_buf)
+                                                            ),
+                                                        false -> |sa|::SYMBOLIC_NONE
+                                                    };
+                                                    |dynamic_buffer|::release::<|sa|::ReadStepRow>(move s_buf);
+                                                    t != |sa|::SYMBOLIC_NONE && |dynamic_buffer|::push_in_place::<u32>(vals, t)
+                                                }
+                                            }
+                                    }
+                                }
+                            }
+                        },
+                        item.op == TW_BUILD_SCALAR_BYTE_PRED -> {
+                            let n_extra: u64 = item.aux as u64;
+                            let total: u64 = n_extra + 1u64;
+                            let clkp: |sa|::ScalarColdLookup = |sa|::symbolic_arena_get_scalar_cold(src, item.id_a);
+                            match !clkp.found || vals.length < total {
+                                true -> false,
+                                false -> {
+                                    let base: u64 = vals.length - total;
+                                    let vs: @[u32] = |dynamic_buffer|::as_slice::<u32>(@$vals);
+                                    let len_t: u32 = vs[base];
+                                    let extra_start: u64 = base + 1u64;
+                                    let mroot: u64 = lookup_remap_place(remap_from_places, remap_to_places, clkp.row.primary_id, 0u64);
+                                    let t: u32 = |sa|::symbolic_arena_intern_scalar_byte_seq_predicate(
+                                        dst,
+                                        item.sub_kind,
+                                        mroot,
+                                        len_t,
+                                        @vs[extra_start..vs.length]
+                                    );
+                                    |dynamic_buffer|::truncate::<u32>(vals, base);
+                                    t != |sa|::SYMBOLIC_NONE && |dynamic_buffer|::push_in_place::<u32>(vals, t)
+                                }
+                            }
+                        },
+                        _ -> false
+                    };
+                    match !step_ok {
+                        true -> false,
+                        false -> run_transplant_loop(dst, src, remap_from_vals, remap_to_terms, remap_from_places, remap_to_places, work, vals, budget - 1u64)
+                    }
+                }
+            }
+    };
+    outcome
+}
+
+public machine transplant_prop_between_arenas(
+    dst: @mutable |sa|::SymbolicPropArena,
+    src: @|sa|::SymbolicPropArena,
+    src_prop_id: u32,
+    remap_from_vals: @[u32],
+    remap_to_terms: @[u32],
+    remap_from_places: @[u64],
+    remap_to_places: @[u64]
+) -> u32
+    requires remap_from_vals.length == remap_to_terms.length && remap_from_places.length == remap_to_places.length
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: u32 = match src_prop_id == |sa|::SYMBOLIC_NONE {
+        true -> |sa|::SYMBOLIC_NONE,
+        false ->
+            match |dynamic_buffer|::allocate::<TransplantWork>(16u64) {
+                |dynamic_buffer|::CreateOutcome::<TransplantWork>::Failed -> |sa|::SYMBOLIC_NONE,
+                |dynamic_buffer|::CreateOutcome::<TransplantWork>::Ok { buffer as w_init } ->
+                    match |dynamic_buffer|::allocate::<u32>(16u64) {
+                        |dynamic_buffer|::CreateOutcome::<u32>::Failed -> {
+                            |dynamic_buffer|::release::<TransplantWork>(move w_init);
+                            |sa|::SYMBOLIC_NONE
+                        },
+                        |dynamic_buffer|::CreateOutcome::<u32>::Ok { buffer as v_init } -> {
+                            mutable work: |dynamic_buffer|::DynamicBuffer<TransplantWork> = move w_init;
+                            mutable vals: |dynamic_buffer|::DynamicBuffer<u32> = move v_init;
+                            let pushed: bool8 = |dynamic_buffer|::push_in_place::<TransplantWork>(
+                                @mutable work,
+                                TransplantWork {
+                                    op: TW_VISIT_PROP,
+                                    node_kind: 0u8,
+                                    sub_kind: 0u8,
+                                    flags: 0u16,
+                                    id_a: src_prop_id,
+                                    id_b: 0u32,
+                                    aux: 0u32
+                                }
+                            );
+                            let ok: bool8 = pushed && run_transplant_loop(
+                                dst,
+                                src,
+                                remap_from_vals,
+                                remap_to_terms,
+                                remap_from_places,
+                                remap_to_places,
+                                @mutable work,
+                                @mutable vals,
+                                TRANSPLANT_ITER_BUDGET
+                            );
+                            let res: u32 = match ok && vals.length == 1u64 {
+                                true -> |dynamic_buffer|::as_slice::<u32>(@vals)[0u64],
+                                false -> |sa|::SYMBOLIC_NONE
+                            };
+                            |dynamic_buffer|::release::<u32>(move vals);
+                            |dynamic_buffer|::release::<TransplantWork>(move work);
+                            res
+                        }
+                    }
+            }
+    };
+    outcome
+}

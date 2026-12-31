@@ -1340,10 +1340,7 @@ machine type_signatures(
                         match boundary_owner != |resolved_syntax_side_table|::SYMBOL_NONE && third_symbol_id > 0 {
                             true -> {
                                 let allow_generics: bool8 = |resolved_syntax_side_table|::generic_binders_get(resolved, third_symbol_id - 1).plain_types
-                                    || supported_requirement_type_parameters(
-                                    roots,
-                                    |machine_decl|::mach_items_get(@roots.signatures, slot).generics.type_parameters
-                                );
+                                    || supported_requirement_type_parameters(source, roots, |machine_decl|::mach_items_get(@roots.signatures, slot));
                                 let crash_mask: u8 = supported_requirement_crash_mask(
                                     source,
                                     roots,
@@ -1426,10 +1423,25 @@ machine type_signatures(
     // and unconditional `Trap`/`Abort` crash clauses (verified by Stage 06 at
     // every `OP_BOUNDARY_CALL` site) are safe to admit.
     // Returns `255u8` when unsupported, otherwise the `BOUNDARY_CRASH_*` bitmask.
-    machine supported_requirement_type_parameters(
-        roots: @|parser|::ParsedRootItems,
-        span: |relocation|::PageHandleSpan
+    machine same_requirement_ident(
+        source: @[u8],
+        generation: u32,
+        left_id: |identifiers|::Identifier,
+        right_id: |identifiers|::Identifier
     ) -> bool8 {
+        let left: |relocation|::SyntaxSpan = left_id.source_span.span;
+        let right: |relocation|::SyntaxSpan = right_id.source_span.span;
+        left_id.kind == |identifiers|::IDENT_KIND_SOURCE_BACKED && right_id.kind == |identifiers|::IDENT_KIND_SOURCE_BACKED && left_id.source_gen == generation
+            && right_id.source_gen == generation && left.start < left.end && left.end <= source.length && right.start < right.end && right.end <= source.length
+            && |keywords|::lexeme_equals(@source[(left.start as u64)..(left.end as u64)], @source[(right.start as u64)..(right.end as u64)])
+    }
+
+    machine supported_requirement_type_parameters(
+        source: @[u8],
+        roots: @|parser|::ParsedRootItems,
+        signature: |machine_decl|::Machine
+    ) -> bool8 {
+        let span: |relocation|::PageHandleSpan = signature.generics.type_parameters;
         let first: u64 = span.start.arena_index as u64;
         let count: u64 = span.count as u64;
         let generation: u32 = roots.tables.text.sources[0].generation;
@@ -1442,12 +1454,348 @@ machine type_signatures(
                 let parameters: @[|decl|::TypeParameter] = |decl|::gen_types_slice(@roots.tables.generics);
                 let start: u64 = first - 1;
                 let end: u64 = start + count;
-                scan_supported_params(@parameters[start..end], 0u64)
+                scan_supported_params(source, generation, roots, signature, @parameters[start..end], 0u64)
             }
         };
         outcome
 
+        machine callback_binds_const(
+            source: @[u8],
+            generation: u32,
+            roots: @|parser|::ParsedRootItems,
+            cb_span: |relocation|::PageHandleSpan,
+            param_name: |identifiers|::Identifier
+        ) -> bool8 {
+            let cb_count: u64 = cb_span.count as u64;
+            let cb_first: u64 = cb_span.start.arena_index as u64;
+            let cb_used: u64 = roots.parameters.callback_count as u64;
+            let outcome: bool8 = match {
+                cb_count == 0u64 || cb_span.start.generation != generation || cb_first == 0u64 -> false,
+                cb_used > roots.parameters.callbacks.length || cb_first - 1u64 > roots.parameters.callbacks.length || cb_count > roots.parameters.callbacks.length - (cb_first - 1u64) ->
+                    false,
+                cb_first - 1u64 > cb_used || cb_count > cb_used - (cb_first - 1u64) -> false,
+                _ -> {
+                    let callbacks: @[|machine_decl|::NativeCallbackParameterNode] = |machine_decl|::param_callbacks_slice(@roots.parameters);
+                    let start: u64 = cb_first - 1u64;
+                    scan_cb_slice(source, generation, @callbacks[start..(start + cb_count)], param_name, 0u64)
+                }
+            };
+            outcome
+
+            machine scan_cb_slice(
+                source: @[u8],
+                generation: u32,
+                callbacks: @[|machine_decl|::NativeCallbackParameterNode],
+                param_name: |identifiers|::Identifier,
+                index: u64
+            ) -> bool8
+                requires index <= callbacks.length
+                terminates by callbacks.length - index
+            {
+                let outcome: bool8 = match index == callbacks.length {
+                    true -> false,
+                    false ->
+                        match same_requirement_ident(source, generation, callbacks[index].binder, param_name) {
+                            true -> true,
+                            false -> scan_cb_slice(source, generation, callbacks, param_name, index + 1u64)
+                        }
+                };
+                outcome
+            }
+        }
+
+        machine named_ref_matches(
+            source: @[u8],
+            generation: u32,
+            types_table: @|references|::TypeReferenceTable,
+            name: |references|::StaticName,
+            param_name: |identifiers|::Identifier
+        ) -> bool8 {
+            let path_first: u64 = name.path.start.arena_index as u64;
+            let outcome: bool8 = match name.qualifier.kind == |identifiers|::IDENT_KIND_MISSING && name.path.count == 1u32 && name.path.start.generation == generation
+                    && path_first > 0u64 && path_first - 1u64 < types_table.used && path_first - 1u64 < types_table.names.length {
+                true -> same_requirement_ident(source, generation, |references|::tref_names_get(types_table, path_first - 1u64), param_name),
+                false -> false
+            };
+            outcome
+        }
+
+        // Unwraps non-branching wrappers (`Reference`, `Slice`, `Constrained`,
+        // `FixedArray` element chain) in strict tail position.
+        machine leaf_type_uses_ident(
+            source: @[u8],
+            generation: u32,
+            types_table: @|references|::TypeReferenceTable,
+            handle: |relocation|::PageHandle,
+            param_name: |identifiers|::Identifier,
+            remaining: u64
+        ) -> bool8
+            terminates by remaining
+        {
+            let in_bounds: bool8 = remaining > 0u64 && handle.arena_index > 0u32 && handle.generation == generation && (handle.arena_index as u64) - 1u64 < types_table.count
+                && (handle.arena_index as u64) - 1u64 < types_table.nodes.length;
+            let node: |references|::TypeReferenceNode = match in_bounds {
+                true -> |references|::tref_nodes_get(types_table, (handle.arena_index as u64) - 1u64),
+                false -> |references|::TypeReferenceNode::Unit
+            };
+            let next_rem: u64 = match remaining > 0u64 {
+                true -> remaining - 1u64,
+                false -> 0u64
+            };
+            transition in_bounds {
+                false -> false,
+                true -> dispatch_leaf(source, generation, types_table, node, param_name, next_rem)
+            }
+
+            machine dispatch_leaf_array(
+                source: @[u8],
+                generation: u32,
+                types_table: @|references|::TypeReferenceTable,
+                element_type: |relocation|::PageHandle,
+                length: |references|::FixedArrayLength,
+                param_name: |identifiers|::Identifier,
+                next_remaining: u64
+            ) -> bool8
+                terminates by next_remaining
+            {
+                let len_hit: bool8 = match length {
+                    |references|::FixedArrayLength::ConstParameter { name } -> same_requirement_ident(source, generation, name, param_name),
+                    |references|::FixedArrayLength::Expression { .. } -> false,
+                    |references|::FixedArrayLength::Literal { .. } -> false
+                };
+                let expr_ref: |relocation|::PageHandle = match length {
+                    |references|::FixedArrayLength::Expression { type_reference } -> type_reference,
+                    |references|::FixedArrayLength::ConstParameter { .. } -> |relocation|::PageHandle { .. },
+                    |references|::FixedArrayLength::Literal { .. } -> |relocation|::PageHandle { .. }
+                };
+                transition {
+                    len_hit -> true,
+                    expr_ref.arena_index != 0u32 -> leaf_type_uses_ident(source, generation, types_table, expr_ref, param_name, next_remaining),
+                    _ -> leaf_type_uses_ident(source, generation, types_table, element_type, param_name, next_remaining)
+                }
+            }
+
+            machine dispatch_leaf(
+                source: @[u8],
+                generation: u32,
+                types_table: @|references|::TypeReferenceTable,
+                node: |references|::TypeReferenceNode,
+                param_name: |identifiers|::Identifier,
+                next_remaining: u64
+            ) -> bool8
+                terminates by next_remaining
+            {
+                transition node {
+                    |references|::TypeReferenceNode::Reference { referee,.. } ->
+                        leaf_type_uses_ident(source, generation, types_table, referee, param_name, next_remaining),
+                    |references|::TypeReferenceNode::Slice { element_type } ->
+                        leaf_type_uses_ident(source, generation, types_table, element_type, param_name, next_remaining),
+                    |references|::TypeReferenceNode::Constrained { base_type,.. } ->
+                        leaf_type_uses_ident(source, generation, types_table, base_type, param_name, next_remaining),
+                    |references|::TypeReferenceNode::FixedArray { element_type, length } ->
+                        dispatch_leaf_array(source, generation, types_table, element_type, length, param_name, next_remaining),
+                    |references|::TypeReferenceNode::Named { name } -> named_ref_matches(source, generation, types_table, name, param_name),
+                    |references|::TypeReferenceNode::Generic { .. } -> false,
+                    |references|::TypeReferenceNode::Unit -> false,
+                    |references|::TypeReferenceNode::Callable { .. } -> false,
+                    |references|::TypeReferenceNode::StaticSelection { .. } -> false,
+                    |references|::TypeReferenceNode::ConstructorCarrier { .. } -> false,
+                    |references|::TypeReferenceNode::SomeOpening { .. } -> false,
+                    |references|::TypeReferenceNode::ConstExpression { .. } -> false
+                }
+            }
+        }
+
+        machine type_args_use_ident(
+            source: @[u8],
+            generation: u32,
+            types_table: @|references|::TypeReferenceTable,
+            span: |relocation|::PageHandleSpan,
+            param_name: |identifiers|::Identifier,
+            remaining: u64
+        ) -> bool8 {
+            let first: u64 = span.start.arena_index as u64;
+            let count: u64 = span.count as u64;
+            let outcome: bool8 = match {
+                remaining == 0u64 || count == 0u64 || span.start.generation != generation || first == 0u64 -> false,
+                first - 1u64 > types_table.argument_count || count > types_table.argument_count - (first - 1u64) -> false,
+                first - 1u64 > types_table.arguments.length || count > types_table.arguments.length - (first - 1u64) -> false,
+                _ -> {
+                    let args: @[|relocation|::PageHandle] = |references|::tref_arguments_slice(types_table);
+                    let start: u64 = first - 1u64;
+                    scan_args(source, generation, types_table, @args[start..(start + count)], param_name, remaining - 1u64, 0u64)
+                }
+            };
+            outcome
+
+            machine scan_args(
+                source: @[u8],
+                generation: u32,
+                types_table: @|references|::TypeReferenceTable,
+                args: @[|relocation|::PageHandle],
+                param_name: |identifiers|::Identifier,
+                budget: u64,
+                index: u64
+            ) -> bool8
+                requires index <= args.length
+                terminates by args.length - index
+            {
+                let hit: bool8 = match index < args.length {
+                    true -> leaf_type_uses_ident(source, generation, types_table, args[index], param_name, budget),
+                    false -> false
+                };
+                transition {
+                    index == args.length -> false,
+                    hit -> true,
+                    _ -> scan_args(source, generation, types_table, args, param_name, budget, index + 1u64)
+                }
+            }
+        }
+
+        machine type_ref_uses_ident(
+            source: @[u8],
+            generation: u32,
+            types_table: @|references|::TypeReferenceTable,
+            handle: |relocation|::PageHandle,
+            param_name: |identifiers|::Identifier,
+            remaining: u64
+        ) -> bool8
+            terminates by remaining
+        {
+            let in_bounds: bool8 = remaining > 0u64 && handle.arena_index > 0u32 && handle.generation == generation && (handle.arena_index as u64) - 1u64 < types_table.count
+                && (handle.arena_index as u64) - 1u64 < types_table.nodes.length;
+            let node: |references|::TypeReferenceNode = match in_bounds {
+                true -> |references|::tref_nodes_get(types_table, (handle.arena_index as u64) - 1u64),
+                false -> |references|::TypeReferenceNode::Unit
+            };
+            let next_rem: u64 = match remaining > 0u64 {
+                true -> remaining - 1u64,
+                false -> 0u64
+            };
+            transition in_bounds {
+                false -> false,
+                true -> dispatch_ref(source, generation, types_table, node, param_name, next_rem)
+            }
+
+            machine dispatch_ref_array(
+                source: @[u8],
+                generation: u32,
+                types_table: @|references|::TypeReferenceTable,
+                element_type: |relocation|::PageHandle,
+                length: |references|::FixedArrayLength,
+                param_name: |identifiers|::Identifier,
+                next_remaining: u64
+            ) -> bool8
+                terminates by next_remaining
+            {
+                let len_hit: bool8 = match length {
+                    |references|::FixedArrayLength::ConstParameter { name } -> same_requirement_ident(source, generation, name, param_name),
+                    |references|::FixedArrayLength::Expression { type_reference } ->
+                        leaf_type_uses_ident(source, generation, types_table, type_reference, param_name, next_remaining),
+                    |references|::FixedArrayLength::Literal { .. } -> false
+                };
+                transition len_hit {
+                    true -> true,
+                    false -> type_ref_uses_ident(source, generation, types_table, element_type, param_name, next_remaining)
+                }
+            }
+
+            machine dispatch_ref(
+                source: @[u8],
+                generation: u32,
+                types_table: @|references|::TypeReferenceTable,
+                node: |references|::TypeReferenceNode,
+                param_name: |identifiers|::Identifier,
+                next_remaining: u64
+            ) -> bool8
+                terminates by next_remaining
+            {
+                transition node {
+                    |references|::TypeReferenceNode::Reference { referee,.. } ->
+                        type_ref_uses_ident(source, generation, types_table, referee, param_name, next_remaining),
+                    |references|::TypeReferenceNode::Slice { element_type } ->
+                        type_ref_uses_ident(source, generation, types_table, element_type, param_name, next_remaining),
+                    |references|::TypeReferenceNode::Constrained { base_type,.. } ->
+                        type_ref_uses_ident(source, generation, types_table, base_type, param_name, next_remaining),
+                    |references|::TypeReferenceNode::FixedArray { element_type, length } ->
+                        dispatch_ref_array(source, generation, types_table, element_type, length, param_name, next_remaining),
+                    |references|::TypeReferenceNode::Generic { arguments,.. } ->
+                        type_args_use_ident(source, generation, types_table, arguments, param_name, next_remaining),
+                    |references|::TypeReferenceNode::Named { name } -> named_ref_matches(source, generation, types_table, name, param_name),
+                    |references|::TypeReferenceNode::Unit -> false,
+                    |references|::TypeReferenceNode::Callable { .. } -> false,
+                    |references|::TypeReferenceNode::StaticSelection { .. } -> false,
+                    |references|::TypeReferenceNode::ConstructorCarrier { .. } -> false,
+                    |references|::TypeReferenceNode::SomeOpening { .. } -> false,
+                    |references|::TypeReferenceNode::ConstExpression { .. } -> false
+                }
+            }
+        }
+
+        machine param_types_use_const(
+            source: @[u8],
+            generation: u32,
+            roots: @|parser|::ParsedRootItems,
+            param_span: |relocation|::PageHandleSpan,
+            param_name: |identifiers|::Identifier
+        ) -> bool8 {
+            let first: u64 = param_span.start.arena_index as u64;
+            let count: u64 = param_span.count as u64;
+            let used: u64 = roots.parameters.used as u64;
+            let outcome: bool8 = match {
+                count == 0u64 || first == 0u64 || used > roots.parameters.items.length || first > used || count > used - first + 1u64 -> false,
+                _ -> {
+                    let items: @[|machine_decl|::StateParameterNode] = |machine_decl|::param_items_slice(@roots.parameters);
+                    let start: u64 = first - 1u64;
+                    scan_param_types(source, generation, @roots.tables.type_references, @items[start..(start + count)], param_name, 0u64)
+                }
+            };
+            outcome
+
+            machine scan_param_types(
+                source: @[u8],
+                generation: u32,
+                types_table: @|references|::TypeReferenceTable,
+                items: @[|machine_decl|::StateParameterNode],
+                param_name: |identifiers|::Identifier,
+                index: u64
+            ) -> bool8
+                requires index <= items.length
+                terminates by items.length - index
+            {
+                let outcome: bool8 = match index == items.length {
+                    true -> false,
+                    false ->
+                        match type_ref_uses_ident(source, generation, types_table, items[index].type_reference, param_name, types_table.count) {
+                            true -> true,
+                            false -> scan_param_types(source, generation, types_table, items, param_name, index + 1u64)
+                        }
+                };
+                outcome
+            }
+        }
+
+        machine const_param_used(
+            source: @[u8],
+            generation: u32,
+            roots: @|parser|::ParsedRootItems,
+            signature: |machine_decl|::Machine,
+            param_name: |identifiers|::Identifier
+        ) -> bool8 {
+            callback_binds_const(source, generation, roots, signature.native_callback_parameters, param_name) || param_types_use_const(
+                source,
+                generation,
+                roots,
+                signature.parameters,
+                param_name
+            ) || type_ref_uses_ident(source, generation, @roots.tables.type_references, signature.return_type, param_name, roots.tables.type_references.count)
+        }
+
         machine scan_supported_params(
+            source: @[u8],
+            generation: u32,
+            roots: @|parser|::ParsedRootItems,
+            signature: |machine_decl|::Machine,
             params: @[|decl|::TypeParameter],
             index: u64
         ) -> bool8
@@ -1459,14 +1807,17 @@ machine type_signatures(
                 true ->
                     match params[index].kind {
                         |decl|::TypeParameterKind::Type -> true,
-                        |decl|::TypeParameterKind::Const { .. } -> true,
+                        |decl|::TypeParameterKind::Const { .. } -> const_param_used(source, generation, roots, signature, params[index].name),
                         |decl|::TypeParameterKind::Value { .. } -> true,
-                        _ -> false
+                        |decl|::TypeParameterKind::SomeType -> false,
+                        |decl|::TypeParameterKind::Proposition { .. } -> false,
+                        |decl|::TypeParameterKind::Machine -> false,
+                        |decl|::TypeParameterKind::InferredMachine -> false
                     }
             };
             transition {
                 index == params.length -> true,
-                supported -> scan_supported_params(params, index + 1u64),
+                supported -> scan_supported_params(source, generation, roots, signature, params, index + 1u64),
                 _ -> false
             }
         }

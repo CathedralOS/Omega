@@ -768,6 +768,7 @@ public data ResolvedSyntaxSideTable [linear] {
     first_fixed_core: u32;
     boundary_parent_count: u64;
     trait_parent_count: u64;
+    trait_refinement_count: u64;
     non_inheritable_data_value_param_count: u64;
     deferred_bodies: |sources|::DeferredBodies;
     outstanding_bodies: u64;
@@ -841,6 +842,7 @@ public data ResolvedSyntaxSideTable [linear] {
     has_applied_boundary_parent: |dynamic_buffer|::DynamicBuffer<bool8>;
     boundary_parents: |dynamic_buffer|::DynamicBuffer<BoundaryParent>;
     trait_parents: |dynamic_buffer|::DynamicBuffer<BoundaryParent>;
+    trait_refinements: |dynamic_buffer|::DynamicBuffer<BoundaryParent>;
     // Runtime value-index parameters on `data` declarations (e.g. `Frame<Limit: u32>`),
     // which nested `data` declarations do not inherit across a `KIND_DATA` scope boundary.
     non_inheritable_data_value_params: |dynamic_buffer|::DynamicBuffer<u32>;
@@ -5816,6 +5818,7 @@ data RsideDynBase [linear] {
     occurrence_routes: |dynamic_buffer|::DynamicBuffer<CallRoute>;
     boundary_parents: |dynamic_buffer|::DynamicBuffer<BoundaryParent>;
     trait_parents: |dynamic_buffer|::DynamicBuffer<BoundaryParent>;
+    trait_refinements: |dynamic_buffer|::DynamicBuffer<BoundaryParent>;
     non_inheritable_data_value_params: |dynamic_buffer|::DynamicBuffer<u32>;
     domains: |dynamic_buffer|::DynamicBuffer<MembershipDomain>;
 }
@@ -5863,7 +5866,7 @@ machine rside_dyn_base_create(
                                             RsideDynBaseCreateOutcome::Failed
                                         },
                                         |dynamic_buffer|::CreateOutcome::Ok { buffer as trait_parents } -> {
-                                            match |dynamic_buffer|::allocate::<u32>(0u64) {
+                                            match |dynamic_buffer|::allocate::<BoundaryParent>(0u64) {
                                                 |dynamic_buffer|::CreateOutcome::Failed -> {
                                                     |dynamic_buffer|::release::<BoundaryParent>(move trait_parents);
                                                     |dynamic_buffer|::release::<BoundaryParent>(move boundary_parents);
@@ -5872,10 +5875,10 @@ machine rside_dyn_base_create(
                                                     |dynamic_buffer|::release::<u32>(move occurrence_symbols);
                                                     RsideDynBaseCreateOutcome::Failed
                                                 },
-                                                |dynamic_buffer|::CreateOutcome::Ok { buffer as non_inheritable_data_value_params } -> {
-                                                    match |dynamic_buffer|::allocate::<MembershipDomain>(0u64) {
+                                                |dynamic_buffer|::CreateOutcome::Ok { buffer as trait_refinements } -> {
+                                                    match |dynamic_buffer|::allocate::<u32>(0u64) {
                                                         |dynamic_buffer|::CreateOutcome::Failed -> {
-                                                            |dynamic_buffer|::release::<u32>(move non_inheritable_data_value_params);
+                                                            |dynamic_buffer|::release::<BoundaryParent>(move trait_refinements);
                                                             |dynamic_buffer|::release::<BoundaryParent>(move trait_parents);
                                                             |dynamic_buffer|::release::<BoundaryParent>(move boundary_parents);
                                                             |dynamic_buffer|::release::<CallRoute>(move occurrence_routes);
@@ -5883,16 +5886,31 @@ machine rside_dyn_base_create(
                                                             |dynamic_buffer|::release::<u32>(move occurrence_symbols);
                                                             RsideDynBaseCreateOutcome::Failed
                                                         },
-                                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as domains } -> {
-                                                            RsideDynBaseCreateOutcome::Ok {
-                                                                base: RsideDynBase {
-                                                                    occurrence_symbols: move occurrence_symbols,
-                                                                    occurrence_owners: move occurrence_owners,
-                                                                    occurrence_routes: move occurrence_routes,
-                                                                    boundary_parents: move boundary_parents,
-                                                                    trait_parents: move trait_parents,
-                                                                    non_inheritable_data_value_params: move non_inheritable_data_value_params,
-                                                                    domains: move domains
+                                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as non_inheritable_data_value_params } -> {
+                                                            match |dynamic_buffer|::allocate::<MembershipDomain>(0u64) {
+                                                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                                                    |dynamic_buffer|::release::<u32>(move non_inheritable_data_value_params);
+                                                                    |dynamic_buffer|::release::<BoundaryParent>(move trait_refinements);
+                                                                    |dynamic_buffer|::release::<BoundaryParent>(move trait_parents);
+                                                                    |dynamic_buffer|::release::<BoundaryParent>(move boundary_parents);
+                                                                    |dynamic_buffer|::release::<CallRoute>(move occurrence_routes);
+                                                                    |dynamic_buffer|::release::<u32>(move occurrence_owners);
+                                                                    |dynamic_buffer|::release::<u32>(move occurrence_symbols);
+                                                                    RsideDynBaseCreateOutcome::Failed
+                                                                },
+                                                                |dynamic_buffer|::CreateOutcome::Ok { buffer as domains } -> {
+                                                                    RsideDynBaseCreateOutcome::Ok {
+                                                                        base: RsideDynBase {
+                                                                            occurrence_symbols: move occurrence_symbols,
+                                                                            occurrence_owners: move occurrence_owners,
+                                                                            occurrence_routes: move occurrence_routes,
+                                                                            boundary_parents: move boundary_parents,
+                                                                            trait_parents: move trait_parents,
+                                                                            trait_refinements: move trait_refinements,
+                                                                            non_inheritable_data_value_params: move non_inheritable_data_value_params,
+                                                                            domains: move domains
+                                                                        }
+                                                                    }
                                                                 }
                                                             }
                                                         }
@@ -5923,11 +5941,13 @@ machine rside_dyn_base_release(
         occurrence_routes,
         boundary_parents,
         trait_parents,
+        trait_refinements,
         non_inheritable_data_value_params,
         domains
     } = move base;
     |dynamic_buffer|::release::<MembershipDomain>(move domains);
     |dynamic_buffer|::release::<u32>(move non_inheritable_data_value_params);
+    |dynamic_buffer|::release::<BoundaryParent>(move trait_refinements);
     |dynamic_buffer|::release::<BoundaryParent>(move trait_parents);
     |dynamic_buffer|::release::<BoundaryParent>(move boundary_parents);
     |dynamic_buffer|::release::<CallRoute>(move occurrence_routes);
@@ -6141,6 +6161,7 @@ machine assemble_rside(
         occurrence_routes,
         boundary_parents,
         trait_parents,
+        trait_refinements,
         non_inheritable_data_value_params,
         domains
     } = move base;
@@ -6246,6 +6267,7 @@ machine assemble_rside(
         occurrence_routes: move occurrence_routes,
         boundary_parents: move boundary_parents,
         trait_parents: move trait_parents,
+        trait_refinements: move trait_refinements,
         non_inheritable_data_value_params: move non_inheritable_data_value_params,
         domains: move domains,
         static_syms: move static_syms,
@@ -6328,6 +6350,7 @@ public machine resolved_syntax_side_table_release(
         occurrence_routes,
         boundary_parents,
         trait_parents,
+        trait_refinements,
         non_inheritable_data_value_params,
         domains,
         static_syms,
@@ -6460,6 +6483,7 @@ public machine resolved_syntax_side_table_release(
     |dynamic_buffer|::release::<u32>(move static_syms);
     |dynamic_buffer|::release::<MembershipDomain>(move domains);
     |dynamic_buffer|::release::<u32>(move non_inheritable_data_value_params);
+    |dynamic_buffer|::release::<BoundaryParent>(move trait_refinements);
     |dynamic_buffer|::release::<BoundaryParent>(move trait_parents);
     |dynamic_buffer|::release::<BoundaryParent>(move boundary_parents);
     |dynamic_buffer|::release::<CallRoute>(move occurrence_routes);
@@ -8798,6 +8822,61 @@ machine trait_queue_contains(
     }
 }
 
+public machine trait_refines(
+    resolved: @ResolvedSyntaxSideTable,
+    refined_trait: u32,
+    base_trait: u32
+) -> bool8
+    reaches none
+{
+    let count: u64 = resolved.trait_refinement_count;
+    let rows: @[BoundaryParent] = |dynamic_buffer|::as_slice::<BoundaryParent>(@resolved.trait_refinements);
+    transition refined_trait == SYMBOL_NONE || base_trait == SYMBOL_NONE || refined_trait == base_trait || count == 0u64 || count > rows.length {
+        true -> false,
+        false -> walk(rows, count, refined_trait, base_trait, count)
+    }
+
+    machine find_parent(
+        rows: @[BoundaryParent],
+        count: u64,
+        child: u32,
+        index: u64
+    ) -> u32
+        requires count <= rows.length && index <= count
+        terminates by count - index
+    {
+        transition {
+            index == count -> SYMBOL_NONE,
+            rows[index].child == child -> rows[index].parent,
+            _ -> find_parent(rows, count, child, index + 1u64)
+        }
+    }
+
+    machine walk(
+        rows: @[BoundaryParent],
+        count: u64,
+        current: u32,
+        target: u32,
+        remaining: u64
+    ) -> bool8
+        requires count <= rows.length
+        terminates by remaining
+    {
+        let outcome: bool8 = match remaining == 0u64 {
+            true -> false,
+            false -> {
+                let next: u32 = find_parent(rows, count, current, 0u64);
+                match {
+                    next == SYMBOL_NONE -> false,
+                    next == target -> true,
+                    _ -> walk(rows, count, next, target, remaining - 1u64)
+                }
+            }
+        };
+        outcome
+    }
+}
+
 public machine find_trait_member_by_name_and_kind(
     resolved: @ResolvedSyntaxSideTable,
     trait_symbol: u32,
@@ -10249,6 +10328,7 @@ machine reset_common_state(
     };
     resolved.boundary_parent_count = 0;
     resolved.trait_parent_count = 0;
+    resolved.trait_refinement_count = 0;
     resolved.domain_count = 0u64;
     resolved.refusal = ResolveRefusal {
         kind: REFUSAL_NONE,
@@ -10551,6 +10631,7 @@ public machine init_side_table(
     bump_symbol_epoch(resolved);
     resolved.boundary_parent_count = 0;
     resolved.trait_parent_count = 0;
+    resolved.trait_refinement_count = 0;
     resolved.domain_count = 0u64;
     resolved.refusal = ResolveRefusal {
         kind: REFUSAL_NONE,

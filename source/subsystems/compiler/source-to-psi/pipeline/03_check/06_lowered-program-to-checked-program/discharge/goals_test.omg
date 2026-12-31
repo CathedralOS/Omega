@@ -238,7 +238,8 @@ machine test_all_21_builders()
 
                                     // 0..=4 conserved obligations MUST fail closed.
                                     assert_goals(|g_sym|::build_obligation_goal_symbolic(
-                                        @mutable tables,
+                                        |dynamic_buffer|::as_slice::<|lp_val|::ValueRow>(@tables.values),
+                                        @mutable tables.body_props,
                                         @catalog,
                                         goals_test_obl_row(|lp_obl|::OBL_CLAIM, 1u64, 0u64, 0u8, pt0),
                                         empty_in,
@@ -247,7 +248,8 @@ machine test_all_21_builders()
                                         @mutable ds.worklist_u64
                                     ).status == |g_sym|::GOAL_BUILD_ERR_CONSERVED_NOT_PROOF);
                                     assert_goals(|g_sym|::build_obligation_goal_symbolic(
-                                        @mutable tables,
+                                        |dynamic_buffer|::as_slice::<|lp_val|::ValueRow>(@tables.values),
+                                        @mutable tables.body_props,
                                         @catalog,
                                         goals_test_obl_row(|lp_obl|::OBL_LOAN, 1u64, 0u64, 0u8, pt0),
                                         empty_in,
@@ -256,7 +258,8 @@ machine test_all_21_builders()
                                         @mutable ds.worklist_u64
                                     ).status == |g_sym|::GOAL_BUILD_ERR_CONSERVED_NOT_PROOF);
                                     assert_goals(|g_sym|::build_obligation_goal_symbolic(
-                                        @mutable tables,
+                                        |dynamic_buffer|::as_slice::<|lp_val|::ValueRow>(@tables.values),
+                                        @mutable tables.body_props,
                                         @catalog,
                                         goals_test_obl_row(|lp_obl|::OBL_RESTORATION_WINDOW, 1u64, 0u64, 0u8, pt0),
                                         empty_in,
@@ -265,7 +268,8 @@ machine test_all_21_builders()
                                         @mutable ds.worklist_u64
                                     ).status == |g_sym|::GOAL_BUILD_ERR_CONSERVED_NOT_PROOF);
                                     assert_goals(|g_sym|::build_obligation_goal_symbolic(
-                                        @mutable tables,
+                                        |dynamic_buffer|::as_slice::<|lp_val|::ValueRow>(@tables.values),
+                                        @mutable tables.body_props,
                                         @catalog,
                                         goals_test_obl_row(|lp_obl|::OBL_DOMAIN_DEBT, 1u64, 0u64, 0u8, pt0),
                                         empty_in,
@@ -274,7 +278,8 @@ machine test_all_21_builders()
                                         @mutable ds.worklist_u64
                                     ).status == |g_sym|::GOAL_BUILD_ERR_CONSERVED_NOT_PROOF);
                                     assert_goals(|g_sym|::build_obligation_goal_symbolic(
-                                        @mutable tables,
+                                        |dynamic_buffer|::as_slice::<|lp_val|::ValueRow>(@tables.values),
+                                        @mutable tables.body_props,
                                         @catalog,
                                         goals_test_obl_row(|lp_obl|::OBL_ESTABLISHMENT_DEBT, 1u64, 0u64, 0u8, pt0),
                                         empty_in,
@@ -287,7 +292,8 @@ machine test_all_21_builders()
                                     mutable in5: |g_sym|::GoalBuildInputs = empty_in;
                                     in5.explicit_goal_prop_id = prop_ok;
                                     assert_goals(|g_sym|::build_obligation_goal_symbolic(
-                                        @mutable tables,
+                                        |dynamic_buffer|::as_slice::<|lp_val|::ValueRow>(@tables.values),
+                                        @mutable tables.body_props,
                                         @catalog,
                                         goals_test_obl_row(|lp_obl|::OBL_EXECUTABLE_MEMBERSHIP, 1u64, 0u64, 0u8, pt0),
                                         in5,
@@ -296,7 +302,8 @@ machine test_all_21_builders()
                                         @mutable ds.worklist_u64
                                     ).status == |g_sym|::GOAL_BUILD_OK);
                                     assert_goals(|g_sym|::build_obligation_goal_symbolic(
-                                        @mutable tables,
+                                        |dynamic_buffer|::as_slice::<|lp_val|::ValueRow>(@tables.values),
+                                        @mutable tables.body_props,
                                         @catalog,
                                         goals_test_obl_row(|lp_obl|::OBL_EXECUTABLE_MEMBERSHIP, 1u64, 0u64, 0u8, pt0),
                                         empty_in,
@@ -309,7 +316,8 @@ machine test_all_21_builders()
                                     mutable in6: |g_sym|::GoalBuildInputs = empty_in;
                                     in6.case_subject_id = case_subj;
                                     assert_goals(|g_sym|::build_obligation_goal_symbolic(
-                                        @mutable tables,
+                                        |dynamic_buffer|::as_slice::<|lp_val|::ValueRow>(@tables.values),
+                                        @mutable tables.body_props,
                                         @catalog,
                                         goals_test_obl_row(|lp_obl|::OBL_IRREFUTABLE_CASE, 1u64, 2u64, 0u8, pt0),
                                         in6,
@@ -318,7 +326,8 @@ machine test_all_21_builders()
                                         @mutable ds.worklist_u64
                                     ).status == |g_sym|::GOAL_BUILD_OK);
                                     assert_goals(|g_sym|::build_obligation_goal_symbolic(
-                                        @mutable tables,
+                                        |dynamic_buffer|::as_slice::<|lp_val|::ValueRow>(@tables.values),
+                                        @mutable tables.body_props,
                                         @catalog,
                                         goals_test_obl_row(|lp_obl|::OBL_IRREFUTABLE_CASE, 1u64, 2u64, 0u8, pt0),
                                         empty_in,
@@ -332,7 +341,8 @@ machine test_all_21_builders()
                                     in7.width_term_id = t_ok;
                                     in7.int_type_id = u64_ity;
                                     assert_goals(|g_sym|::build_obligation_goal_symbolic(
-                                        @mutable tables,
+                                        |dynamic_buffer|::as_slice::<|lp_val|::ValueRow>(@tables.values),
+                                        @mutable tables.body_props,
                                         @catalog,
                                         goals_test_obl_row(|lp_obl|::OBL_INTEGER_WIDTH_POSITIVE, 1u64, 0u64, 0u8, pt0),
                                         in7,
@@ -341,7 +351,8 @@ machine test_all_21_builders()
                                         @mutable ds.worklist_u64
                                     ).status == |g_sym|::GOAL_BUILD_OK);
                                     assert_goals(|g_sym|::build_obligation_goal_symbolic(
-                                        @mutable tables,
+                                        |dynamic_buffer|::as_slice::<|lp_val|::ValueRow>(@tables.values),
+                                        @mutable tables.body_props,
                                         @catalog,
                                         goals_test_obl_row(|lp_obl|::OBL_INTEGER_WIDTH_POSITIVE, 1u64, 0u64, 0u8, pt0),
                                         empty_in,
@@ -355,7 +366,8 @@ machine test_all_21_builders()
                                     in8.left_term_id = t_ok;
                                     in8.right_term_id = lit8;
                                     assert_goals(|g_sym|::build_obligation_goal_symbolic(
-                                        @mutable tables,
+                                        |dynamic_buffer|::as_slice::<|lp_val|::ValueRow>(@tables.values),
+                                        @mutable tables.body_props,
                                         @catalog,
                                         goals_test_obl_row(|lp_obl|::OBL_RECORD_INDEX_COMPATIBILITY, 1u64, 0u64, 0u8, pt0),
                                         in8,
@@ -364,7 +376,8 @@ machine test_all_21_builders()
                                         @mutable ds.worklist_u64
                                     ).status == |g_sym|::GOAL_BUILD_OK);
                                     assert_goals(|g_sym|::build_obligation_goal_symbolic(
-                                        @mutable tables,
+                                        |dynamic_buffer|::as_slice::<|lp_val|::ValueRow>(@tables.values),
+                                        @mutable tables.body_props,
                                         @catalog,
                                         goals_test_obl_row(|lp_obl|::OBL_RECORD_INDEX_COMPATIBILITY, 1u64, 0u64, 0u8, pt0),
                                         empty_in,
@@ -375,7 +388,8 @@ machine test_all_21_builders()
 
                                     // 9 & 10: OBL_THEOREM_REQUIREMENT & OBL_CALL_REQUIREMENT positive + missing contract negative.
                                     assert_goals(|g_sym|::build_obligation_goal_symbolic(
-                                        @mutable tables,
+                                        |dynamic_buffer|::as_slice::<|lp_val|::ValueRow>(@tables.values),
+                                        @mutable tables.body_props,
                                         @catalog,
                                         goals_test_obl_row(|lp_obl|::OBL_THEOREM_REQUIREMENT, 10u64, 0u64, 0u8, pt0),
                                         empty_in,
@@ -384,7 +398,8 @@ machine test_all_21_builders()
                                         @mutable ds.worklist_u64
                                     ).status == |g_sym|::GOAL_BUILD_OK);
                                     assert_goals(|g_sym|::build_obligation_goal_symbolic(
-                                        @mutable tables,
+                                        |dynamic_buffer|::as_slice::<|lp_val|::ValueRow>(@tables.values),
+                                        @mutable tables.body_props,
                                         @catalog,
                                         goals_test_obl_row(|lp_obl|::OBL_CALL_REQUIREMENT, 10u64, 0u64, 0u8, pt0),
                                         empty_in,
@@ -393,7 +408,8 @@ machine test_all_21_builders()
                                         @mutable ds.worklist_u64
                                     ).status == |g_sym|::GOAL_BUILD_OK);
                                     assert_goals(|g_sym|::build_obligation_goal_symbolic(
-                                        @mutable tables,
+                                        |dynamic_buffer|::as_slice::<|lp_val|::ValueRow>(@tables.values),
+                                        @mutable tables.body_props,
                                         @catalog,
                                         goals_test_obl_row(|lp_obl|::OBL_CALL_REQUIREMENT, 99u64, 0u64, 0u8, pt0),
                                         empty_in,
@@ -407,7 +423,8 @@ machine test_all_21_builders()
                                     in11.clause_prop_id = prop_ok;
                                     in11.contract_prop_id = prop_ok;
                                     assert_goals(|g_sym|::build_obligation_goal_symbolic(
-                                        @mutable tables,
+                                        |dynamic_buffer|::as_slice::<|lp_val|::ValueRow>(@tables.values),
+                                        @mutable tables.body_props,
                                         @catalog,
                                         goals_test_obl_row(|lp_obl|::OBL_COLLECTION_REQUIREMENT, 1u64, 0u64, 0u8, pt0),
                                         in11,
@@ -417,7 +434,8 @@ machine test_all_21_builders()
                                     ).status == |g_sym|::GOAL_BUILD_OK);
                                     in11.contract_prop_id = |sa|::symbolic_arena_intern_atom(@mutable tables.body_props, 77u64);
                                     assert_goals(|g_sym|::build_obligation_goal_symbolic(
-                                        @mutable tables,
+                                        |dynamic_buffer|::as_slice::<|lp_val|::ValueRow>(@tables.values),
+                                        @mutable tables.body_props,
                                         @catalog,
                                         goals_test_obl_row(|lp_obl|::OBL_COLLECTION_REQUIREMENT, 1u64, 0u64, 0u8, pt0),
                                         in11,
@@ -428,7 +446,8 @@ machine test_all_21_builders()
 
                                     // 12: OBL_OPERATION_SAFETY positive + negative.
                                     assert_goals(|g_sym|::build_obligation_goal_symbolic(
-                                        @mutable tables,
+                                        |dynamic_buffer|::as_slice::<|lp_val|::ValueRow>(@tables.values),
+                                        @mutable tables.body_props,
                                         @catalog,
                                         goals_test_obl_row(|lp_obl|::OBL_OPERATION_SAFETY, 1u64, 0u64, 0u8, pt0),
                                         in8,
@@ -437,7 +456,8 @@ machine test_all_21_builders()
                                         @mutable ds.worklist_u64
                                     ).status == |g_sym|::GOAL_BUILD_OK);
                                     assert_goals(|g_sym|::build_obligation_goal_symbolic(
-                                        @mutable tables,
+                                        |dynamic_buffer|::as_slice::<|lp_val|::ValueRow>(@tables.values),
+                                        @mutable tables.body_props,
                                         @catalog,
                                         goals_test_obl_row(|lp_obl|::OBL_OPERATION_SAFETY, 1u64, 0u64, 0u8, pt0),
                                         empty_in,
@@ -452,7 +472,8 @@ machine test_all_21_builders()
                                     in13.scalar_type_id = u64_sty;
                                     in13.int_type_id = u64_ity;
                                     assert_goals(|g_sym|::build_obligation_goal_symbolic(
-                                        @mutable tables,
+                                        |dynamic_buffer|::as_slice::<|lp_val|::ValueRow>(@tables.values),
+                                        @mutable tables.body_props,
                                         @catalog,
                                         goals_test_obl_row(|lp_obl|::OBL_ASSEMBLY_INSTRUCTION_CONTRACT, 1u64, 0u64, |lp_obl|::ASM_CR3_ROOT_ADDRESS, pt0),
                                         in13,
@@ -461,7 +482,8 @@ machine test_all_21_builders()
                                         @mutable ds.worklist_u64
                                     ).status == |g_sym|::GOAL_BUILD_OK);
                                     assert_goals(|g_sym|::build_obligation_goal_symbolic(
-                                        @mutable tables,
+                                        |dynamic_buffer|::as_slice::<|lp_val|::ValueRow>(@tables.values),
+                                        @mutable tables.body_props,
                                         @catalog,
                                         goals_test_obl_row(|lp_obl|::OBL_ASSEMBLY_INSTRUCTION_CONTRACT, 1u64, 0u64, 250u8, pt0),
                                         in13,
@@ -472,7 +494,8 @@ machine test_all_21_builders()
 
                                     // 14..20 + unknown 21 + rigid refusal!
                                     assert_goals(|g_sym|::build_obligation_goal_symbolic(
-                                        @mutable tables,
+                                        |dynamic_buffer|::as_slice::<|lp_val|::ValueRow>(@tables.values),
+                                        @mutable tables.body_props,
                                         @catalog,
                                         goals_test_obl_row(|lp_obl|::OBL_DATA_DOMAIN, 1u64, 7u64, 0u8, pt0),
                                         empty_in,
@@ -481,7 +504,8 @@ machine test_all_21_builders()
                                         @mutable ds.worklist_u64
                                     ).status == |g_sym|::GOAL_BUILD_OK);
                                     assert_goals(|g_sym|::build_obligation_goal_symbolic(
-                                        @mutable tables,
+                                        |dynamic_buffer|::as_slice::<|lp_val|::ValueRow>(@tables.values),
+                                        @mutable tables.body_props,
                                         @catalog,
                                         goals_test_obl_row(|lp_obl|::OBL_ARRIVAL_INVARIANT, 1u64, 0u64, 0u8, pt0),
                                         in5,
@@ -490,7 +514,8 @@ machine test_all_21_builders()
                                         @mutable ds.worklist_u64
                                     ).status == |g_sym|::GOAL_BUILD_OK);
                                     assert_goals(|g_sym|::build_obligation_goal_symbolic(
-                                        @mutable tables,
+                                        |dynamic_buffer|::as_slice::<|lp_val|::ValueRow>(@tables.values),
+                                        @mutable tables.body_props,
                                         @catalog,
                                         goals_test_obl_row(|lp_obl|::OBL_NORMAL_GUARANTEE, 10u64, 0u64, 0u8, pt0),
                                         empty_in,
@@ -499,7 +524,8 @@ machine test_all_21_builders()
                                         @mutable ds.worklist_u64
                                     ).status == |g_sym|::GOAL_BUILD_OK);
                                     assert_goals(|g_sym|::build_obligation_goal_symbolic(
-                                        @mutable tables,
+                                        |dynamic_buffer|::as_slice::<|lp_val|::ValueRow>(@tables.values),
+                                        @mutable tables.body_props,
                                         @catalog,
                                         goals_test_obl_row(|lp_obl|::OBL_PUBLISHED_GUARANTEE, 10u64, 0u64, 0u8, pt0),
                                         empty_in,
@@ -511,7 +537,8 @@ machine test_all_21_builders()
                                     mutable in18: |g_sym|::GoalBuildInputs = empty_in;
                                     in18.crash_covered_by_contract = true;
                                     assert_goals(|g_sym|::build_obligation_goal_symbolic(
-                                        @mutable tables,
+                                        |dynamic_buffer|::as_slice::<|lp_val|::ValueRow>(@tables.values),
+                                        @mutable tables.body_props,
                                         @catalog,
                                         goals_test_obl_row(|lp_obl|::OBL_CRASH_COVERAGE, 1u64, 0u64, 0u8, pt0),
                                         in18,
@@ -520,7 +547,8 @@ machine test_all_21_builders()
                                         @mutable ds.worklist_u64
                                     ).status == |g_sym|::GOAL_BUILD_OK);
                                     assert_goals(|g_sym|::build_obligation_goal_symbolic(
-                                        @mutable tables,
+                                        |dynamic_buffer|::as_slice::<|lp_val|::ValueRow>(@tables.values),
+                                        @mutable tables.body_props,
                                         @catalog,
                                         goals_test_obl_row(|lp_obl|::OBL_CRASH_COVERAGE, 1u64, 0u64, 0u8, pt0),
                                         empty_in,
@@ -530,7 +558,8 @@ machine test_all_21_builders()
                                     ).status == |g_sym|::GOAL_BUILD_ERR_CRASH_UNCOVERED);
 
                                     assert_goals(|g_sym|::build_obligation_goal_symbolic(
-                                        @mutable tables,
+                                        |dynamic_buffer|::as_slice::<|lp_val|::ValueRow>(@tables.values),
+                                        @mutable tables.body_props,
                                         @catalog,
                                         goals_test_obl_row(|lp_obl|::OBL_WELL_FOUNDEDNESS, 1u64, 0u64, 0u8, pt0),
                                         empty_in,
@@ -539,7 +568,8 @@ machine test_all_21_builders()
                                         @mutable ds.worklist_u64
                                     ).status == |g_sym|::GOAL_BUILD_ERR_NON_PROPOSITION);
                                     assert_goals(|g_sym|::build_obligation_goal_symbolic(
-                                        @mutable tables,
+                                        |dynamic_buffer|::as_slice::<|lp_val|::ValueRow>(@tables.values),
+                                        @mutable tables.body_props,
                                         @catalog,
                                         goals_test_obl_row(|lp_obl|::OBL_RANK_COMPARISON, 1u64, 0u64, 0u8, pt0),
                                         in8,
@@ -548,7 +578,8 @@ machine test_all_21_builders()
                                         @mutable ds.worklist_u64
                                     ).status == |g_sym|::GOAL_BUILD_OK);
                                     assert_goals(|g_sym|::build_obligation_goal_symbolic(
-                                        @mutable tables,
+                                        |dynamic_buffer|::as_slice::<|lp_val|::ValueRow>(@tables.values),
+                                        @mutable tables.body_props,
                                         @catalog,
                                         goals_test_obl_row(21u8, 1u64, 0u64, 0u8, pt0),
                                         empty_in,
@@ -561,7 +592,8 @@ machine test_all_21_builders()
                                     mutable in_rigid: |g_sym|::GoalBuildInputs = empty_in;
                                     in_rigid.explicit_goal_prop_id = prop_rigid;
                                     assert_goals(|g_sym|::build_obligation_goal_symbolic(
-                                        @mutable tables,
+                                        |dynamic_buffer|::as_slice::<|lp_val|::ValueRow>(@tables.values),
+                                        @mutable tables.body_props,
                                         @catalog,
                                         goals_test_obl_row(|lp_obl|::OBL_ARRIVAL_INVARIANT, 1u64, 0u64, 0u8, pt0),
                                         in_rigid,
@@ -669,7 +701,8 @@ machine test_contract_covers_and_oracles()
                             ));
                             let idx_hit: |g_sym|::StorageIndexLookup = |g_sym|::storage_index_oracle_eval_symbolic(
                                 @mutable ds.storage_oracle,
-                                @tables,
+                                @tables.knowledge,
+                                @tables.body_props,
                                 @graph,
                                 pt2,
                                 1u32
@@ -677,7 +710,8 @@ machine test_contract_covers_and_oracles()
                             assert_goals(idx_hit.cached && idx_hit.has_constant && idx_hit.constant_value == 42u64);
                             let idx_miss: |g_sym|::StorageIndexLookup = |g_sym|::storage_index_oracle_eval_symbolic(
                                 @mutable ds.storage_oracle,
-                                @tables,
+                                @tables.knowledge,
+                                @tables.body_props,
                                 @graph,
                                 pt2,
                                 2u32
@@ -917,7 +951,10 @@ machine test_unified_discharge_and_tamper()
                                                                     let r_direct: |g_sym|::DischargeOutcome = |g_sym|::discharge_goal_symbolic(
                                                                         t_direct,
                                                                         @graph,
-                                                                        @mutable tables,
+                                                                        @tables.knowledge,
+                                                                        |dynamic_buffer|::as_slice::<|lp_val|::ValueRow>(@tables.values),
+                                                                        @tables.invocations,
+                                                                        @mutable tables.body_props,
                                                                         @catalog,
                                                                         @mutable pool,
                                                                         @mutable vs,
@@ -931,7 +968,10 @@ machine test_unified_discharge_and_tamper()
                                                                     let r_cache: |g_sym|::DischargeOutcome = |g_sym|::discharge_goal_symbolic(
                                                                         t_direct,
                                                                         @graph,
-                                                                        @mutable tables,
+                                                                        @tables.knowledge,
+                                                                        |dynamic_buffer|::as_slice::<|lp_val|::ValueRow>(@tables.values),
+                                                                        @tables.invocations,
+                                                                        @mutable tables.body_props,
                                                                         @catalog,
                                                                         @mutable pool,
                                                                         @mutable vs,
@@ -954,7 +994,10 @@ machine test_unified_discharge_and_tamper()
                                                                     let r_arrival: |g_sym|::DischargeOutcome = |g_sym|::discharge_goal_symbolic(
                                                                         t_arrival,
                                                                         @graph,
-                                                                        @mutable tables,
+                                                                        @tables.knowledge,
+                                                                        |dynamic_buffer|::as_slice::<|lp_val|::ValueRow>(@tables.values),
+                                                                        @tables.invocations,
+                                                                        @mutable tables.body_props,
                                                                         @catalog,
                                                                         @mutable pool,
                                                                         @mutable vs,
@@ -978,7 +1021,10 @@ machine test_unified_discharge_and_tamper()
                                                                     assert_goals(|g_sym|::discharge_goal_symbolic(
                                                                         t_case_ok,
                                                                         @graph,
-                                                                        @mutable tables,
+                                                                        @tables.knowledge,
+                                                                        |dynamic_buffer|::as_slice::<|lp_val|::ValueRow>(@tables.values),
+                                                                        @tables.invocations,
+                                                                        @mutable tables.body_props,
                                                                         @catalog,
                                                                         @mutable pool,
                                                                         @mutable vs,
@@ -999,7 +1045,10 @@ machine test_unified_discharge_and_tamper()
                                                                     assert_goals(|g_sym|::discharge_goal_symbolic(
                                                                         t_case_bad,
                                                                         @graph,
-                                                                        @mutable tables,
+                                                                        @tables.knowledge,
+                                                                        |dynamic_buffer|::as_slice::<|lp_val|::ValueRow>(@tables.values),
+                                                                        @tables.invocations,
+                                                                        @mutable tables.body_props,
                                                                         @catalog,
                                                                         @mutable pool,
                                                                         @mutable vs,
@@ -1021,7 +1070,10 @@ machine test_unified_discharge_and_tamper()
                                                                     assert_goals(|g_sym|::discharge_goal_symbolic(
                                                                         t_unproved,
                                                                         @graph,
-                                                                        @mutable tables,
+                                                                        @tables.knowledge,
+                                                                        |dynamic_buffer|::as_slice::<|lp_val|::ValueRow>(@tables.values),
+                                                                        @tables.invocations,
+                                                                        @mutable tables.body_props,
                                                                         @catalog,
                                                                         @mutable pool,
                                                                         @mutable vs,
@@ -1042,7 +1094,10 @@ machine test_unified_discharge_and_tamper()
                                                                     assert_goals(|g_sym|::discharge_goal_symbolic(
                                                                         t_bad_mode,
                                                                         @graph,
-                                                                        @mutable tables,
+                                                                        @tables.knowledge,
+                                                                        |dynamic_buffer|::as_slice::<|lp_val|::ValueRow>(@tables.values),
+                                                                        @tables.invocations,
+                                                                        @mutable tables.body_props,
                                                                         @catalog,
                                                                         @mutable pool,
                                                                         @mutable vs,
@@ -1103,7 +1158,10 @@ machine test_unified_discharge_and_tamper()
                                                                     assert_goals(|g_sym|::discharge_goal_symbolic(
                                                                         t_id_ok,
                                                                         @graph,
-                                                                        @mutable tables,
+                                                                        @tables.knowledge,
+                                                                        |dynamic_buffer|::as_slice::<|lp_val|::ValueRow>(@tables.values),
+                                                                        @tables.invocations,
+                                                                        @mutable tables.body_props,
                                                                         @catalog,
                                                                         @mutable pool,
                                                                         @mutable vs,
@@ -1124,7 +1182,10 @@ machine test_unified_discharge_and_tamper()
                                                                     assert_goals(|g_sym|::discharge_goal_symbolic(
                                                                         t_id_bad,
                                                                         @graph,
-                                                                        @mutable tables,
+                                                                        @tables.knowledge,
+                                                                        |dynamic_buffer|::as_slice::<|lp_val|::ValueRow>(@tables.values),
+                                                                        @tables.invocations,
+                                                                        @mutable tables.body_props,
                                                                         @catalog,
                                                                         @mutable pool,
                                                                         @mutable vs,
@@ -1152,7 +1213,10 @@ machine test_unified_discharge_and_tamper()
                                                                             let r_reuse: |g_sym|::DischargeOutcome = |g_sym|::discharge_goal_symbolic(
                                                                                 t_direct,
                                                                                 @graph,
-                                                                                @mutable tables,
+                                                                                @tables.knowledge,
+                                                                                |dynamic_buffer|::as_slice::<|lp_val|::ValueRow>(@tables.values),
+                                                                                @tables.invocations,
+                                                                                @mutable tables.body_props,
                                                                                 @catalog,
                                                                                 @mutable pool,
                                                                                 @mutable vs,
@@ -1170,7 +1234,10 @@ machine test_unified_discharge_and_tamper()
                                                                             let r_tamper: |g_sym|::DischargeOutcome = |g_sym|::discharge_goal_symbolic(
                                                                                 t_direct,
                                                                                 @graph,
-                                                                                @mutable tables,
+                                                                                @tables.knowledge,
+                                                                                |dynamic_buffer|::as_slice::<|lp_val|::ValueRow>(@tables.values),
+                                                                                @tables.invocations,
+                                                                                @mutable tables.body_props,
                                                                                 @catalog,
                                                                                 @mutable pool,
                                                                                 @mutable vs,
@@ -1425,7 +1492,10 @@ machine test_batched_discharge_twins()
                                                                                     let good_sum: |g_sym|::BatchedDischargeSummary = |g_sym|::discharge_obligations_batched_symbolic(
                                                                                         @good_batch[..],
                                                                                         @graph,
-                                                                                        @mutable tables,
+                                                                                        @tables.knowledge,
+                                                                                        |dynamic_buffer|::as_slice::<|lp_val|::ValueRow>(@tables.values),
+                                                                                        @tables.invocations,
+                                                                                        @mutable tables.body_props,
                                                                                         @catalog,
                                                                                         @mutable pool,
                                                                                         @mutable vs,
@@ -1442,7 +1512,10 @@ machine test_batched_discharge_twins()
                                                                                     let bad_sum: |g_sym|::BatchedDischargeSummary = |g_sym|::discharge_obligations_batched_symbolic(
                                                                                         @bad_batch[..],
                                                                                         @graph,
-                                                                                        @mutable tables,
+                                                                                        @tables.knowledge,
+                                                                                        |dynamic_buffer|::as_slice::<|lp_val|::ValueRow>(@tables.values),
+                                                                                        @tables.invocations,
+                                                                                        @mutable tables.body_props,
                                                                                         @catalog,
                                                                                         @mutable pool,
                                                                                         @mutable vs,

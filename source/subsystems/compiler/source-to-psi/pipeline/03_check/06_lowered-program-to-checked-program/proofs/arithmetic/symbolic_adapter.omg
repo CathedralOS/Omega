@@ -664,6 +664,24 @@ public machine symbolic_bind_scalar_order_endpoint(
                         }
                     }
                 },
+                lk.node.kind == |st|::SCALAR_KIND_VIEW_EXTENT -> {
+                    let tag_id: u32 = 2147483648u32 | (lk.node.a & 2147483647u32);
+                    let slot: u64 = bind_order_subject(value_ids, carriers, node_count, tag_id, |ord_po|::CARRIER_U64);
+                    match slot < value_ids.length && slot < carriers.length {
+                        false -> fail,
+                        true -> {
+                            let next_nc: u64 = match slot == node_count {
+                                true -> node_count + 1u64,
+                                false -> node_count
+                            };
+                            EndpointBindResult {
+                                ok: true,
+                                endpoint: |ord_po|::Endpoint { subject: slot, offset: 0i64 },
+                                next_node_count: next_nc
+                            }
+                        }
+                    }
+                },
                 lk.node.kind == |st|::SCALAR_KIND_EXACT_ADD || lk.node.kind == |st|::SCALAR_KIND_EXACT_SUBTRACT -> {
                     let l_lk: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, lk.node.a);
                     let r_lk: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, lk.node.b);

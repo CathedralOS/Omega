@@ -47,6 +47,7 @@ const EVAL_OP_SUB: u8 = 2u8;
 const EVAL_OP_MUL: u8 = 3u8;
 const EVAL_OP_CAST: u8 = 4u8;
 const EVAL_OP_EMBED: u8 = 5u8;
+const EVAL_OP_BIT_AND: u8 = 6u8;
 
 const I128_HALF_LIMIT: i128 = 85070591730234615865843651857942052863i128;
 const SQRT_I128_SAFE: i128 = 9223372036854775807i128;
@@ -374,6 +375,52 @@ public machine scalar_int_type_row(
                     match pair.found {
                         true -> |sa|::symbolic_arena_get_int_type(arena, pair.row.value_type_id),
                         false -> |sa|::IntTypeLookup {
+                                found: false,
+                                row: |sa|::IntTypeRow { carrier: 0u8, sign: 0u8, bits: 0u16 }
+                            }
+                    }
+                },
+                node.kind == |st|::SCALAR_KIND_STRUCTURAL_READ || node.kind == |st|::SCALAR_KIND_DECL_APP || node.kind == |st|::SCALAR_KIND_APPLICATION -> {
+                    let cold: |sa|::ScalarColdLookup = |sa|::symbolic_arena_get_scalar_cold(arena, node.a);
+                    match cold.found && cold.row.secondary_id != 0u32 {
+                        true -> {
+                            let st_l: |sa|::ScalarTypeLookup = |sa|::symbolic_arena_get_scalar_type(arena, cold.row.secondary_id);
+                            match st_l.found && st_l.row.kind == |lp_val|::SCALAR_TYPE_INTEGER {
+                                true ->
+                                    |sa|::IntTypeLookup {
+                                        found: true,
+                                        row: |sa|::IntTypeRow {
+                                            carrier: st_l.row.int_carrier,
+                                            sign: st_l.row.int_sign,
+                                            bits: st_l.row.int_bits
+                                        }
+                                    },
+                                false -> |sa|::IntTypeLookup {
+                                        found: false,
+                                        row: |sa|::IntTypeRow { carrier: 0u8, sign: 0u8, bits: 0u16 }
+                                    }
+                            }
+                        },
+                        false -> |sa|::IntTypeLookup {
+                                found: false,
+                                row: |sa|::IntTypeRow { carrier: 0u8, sign: 0u8, bits: 0u16 }
+                            }
+                    }
+                },
+                node.kind == |st|::SCALAR_KIND_INTEGER_FIELD || node.kind == |st|::SCALAR_KIND_VIEW_EXTENT || node.kind == |st|::SCALAR_KIND_WIDE_INTEGER -> {
+                    let cold: |sa|::ScalarColdLookup = |sa|::symbolic_arena_get_scalar_cold(arena, node.a);
+                    match {
+                        cold.found && cold.row.secondary_id != 0u32 -> |sa|::symbolic_arena_get_int_type(arena, cold.row.secondary_id),
+                        node.kind == |st|::SCALAR_KIND_VIEW_EXTENT ->
+                            |sa|::IntTypeLookup {
+                                found: true,
+                                row: |sa|::IntTypeRow {
+                                    carrier: |lp_val|::INT_CARRIER_FIXED,
+                                    sign: |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED,
+                                    bits: 64u16
+                                }
+                            },
+                        _ -> |sa|::IntTypeLookup {
                                 found: false,
                                 row: |sa|::IntTypeRow { carrier: 0u8, sign: 0u8, bits: 0u16 }
                             }
@@ -1141,6 +1188,52 @@ machine eval_interval_worklist(
                     }
                 }
             },
+            op_kind == EVAL_OP_BIT_AND -> {
+                let l_nonneg: bool8 = left_iv.has_lower && left_iv.lower >= 0i128;
+                let r_nonneg: bool8 = right_iv.has_lower && right_iv.lower >= 0i128;
+                match {
+                    l_nonneg && r_nonneg -> {
+                        let hi_ok: bool8 = left_iv.has_upper || right_iv.has_upper;
+                        let hi_val: i128 = match {
+                            left_iv.has_upper && right_iv.has_upper ->
+                                match left_iv.upper <= right_iv.upper {
+                                    true -> left_iv.upper,
+                                    false -> right_iv.upper
+                                },
+                            left_iv.has_upper -> left_iv.upper,
+                            right_iv.has_upper -> right_iv.upper,
+                            _ -> 0i128
+                        };
+                        ExactInterval {
+                            has_lower: true,
+                            has_upper: hi_ok,
+                            lower: 0i128,
+                            upper: hi_val,
+                            lower_source: 0u32,
+                            upper_source: 0u32
+                        }
+                    },
+                    r_nonneg ->
+                        ExactInterval {
+                            has_lower: true,
+                            has_upper: right_iv.has_upper,
+                            lower: 0i128,
+                            upper: right_iv.upper,
+                            lower_source: 0u32,
+                            upper_source: right_iv.upper_source
+                        },
+                    l_nonneg ->
+                        ExactInterval {
+                            has_lower: true,
+                            has_upper: left_iv.has_upper,
+                            lower: 0i128,
+                            upper: left_iv.upper,
+                            lower_source: 0u32,
+                            upper_source: left_iv.upper_source
+                        },
+                    _ -> empty_exact_interval()
+                }
+            },
             _ -> empty_exact_interval()
         };
         outcome
@@ -1287,6 +1380,56 @@ machine eval_interval_worklist(
                                 push_binary_expansion(scratch, EVAL_DOMAIN_SCALAR, EVAL_OP_SUB, frame.term_id, node.a, node.b),
                             node.kind == |st|::SCALAR_KIND_EXACT_MULTIPLY ->
                                 push_binary_expansion(scratch, EVAL_DOMAIN_SCALAR, EVAL_OP_MUL, frame.term_id, node.a, node.b),
+                            node.kind == |st|::SCALAR_KIND_INTEGER_BITWISE_AND -> {
+                                let ty_and: |sa|::IntTypeLookup = scalar_int_type_row(arena, frame.term_id);
+                                match ty_and.found && ty_and.row.carrier == |lp_val|::INT_CARRIER_FIXED && ty_and.row.bits > 0u16 && ty_and.row.bits <= 64u16 {
+                                    true -> push_binary_expansion(scratch, EVAL_DOMAIN_SCALAR, EVAL_OP_BIT_AND, frame.term_id, node.a, node.b),
+                                    false ->
+                                        |dynamic_buffer|::push_in_place::<ExactInterval>(
+                                            @mutable scratch.eval_values,
+                                            scalar_leaf_interval(arena, facts, frame.term_id)
+                                        )
+                                }
+                            },
+                            node.kind == |st|::SCALAR_KIND_VALUE -> {
+                                let def_l: TermDefLookup = find_value_definition(arena, facts, frame.term_id);
+                                let unfold_def: bool8 = match def_l.found && def_l.rhs_term_id != frame.term_id {
+                                    false -> false,
+                                    true -> {
+                                        let rhs_l: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, def_l.rhs_term_id);
+                                        rhs_l.found && (rhs_l.node.kind == |st|::SCALAR_KIND_INTEGER_WIDEN || rhs_l.node.kind == |st|::SCALAR_KIND_INTEGER_EXACT_CAST
+                                            || rhs_l.node.kind == |st|::SCALAR_KIND_INTEGER_BITWISE_AND || rhs_l.node.kind == |st|::SCALAR_KIND_EXACT_ADD
+                                            || rhs_l.node.kind == |st|::SCALAR_KIND_EXACT_SUBTRACT || rhs_l.node.kind == |st|::SCALAR_KIND_EXACT_MULTIPLY)
+                                    }
+                                };
+                                match unfold_def {
+                                    true -> {
+                                        let ok1: bool8 = |dynamic_buffer|::push_in_place::<EvalFrame>(
+                                            @mutable scratch.eval_frames,
+                                            EvalFrame {
+                                                domain: EVAL_DOMAIN_SCALAR,
+                                                op_kind: EVAL_OP_CAST,
+                                                expanded: true,
+                                                term_id: frame.term_id
+                                            }
+                                        );
+                                        ok1 && |dynamic_buffer|::push_in_place::<EvalFrame>(
+                                            @mutable scratch.eval_frames,
+                                            EvalFrame {
+                                                domain: EVAL_DOMAIN_SCALAR,
+                                                op_kind: EVAL_OP_LEAF,
+                                                expanded: false,
+                                                term_id: def_l.rhs_term_id
+                                            }
+                                        )
+                                    },
+                                    false ->
+                                        |dynamic_buffer|::push_in_place::<ExactInterval>(
+                                            @mutable scratch.eval_values,
+                                            scalar_leaf_interval(arena, facts, frame.term_id)
+                                        )
+                                }
+                            },
                             node.kind == |st|::SCALAR_KIND_INTEGER_WIDEN || node.kind == |st|::SCALAR_KIND_INTEGER_EXACT_CAST -> {
                                 let ok1: bool8 = |dynamic_buffer|::push_in_place::<EvalFrame>(
                                     @mutable scratch.eval_frames,
@@ -1557,18 +1700,104 @@ public machine strict_sum_bound(
 ) -> OrderProofOutcome
     reaches |virtual_memory|::OsPageMemory
 {
+    strict_sum_bound_with_mode(arena, facts, sum_math_id, limit_math_id, true, scratch)
+}
+
+machine strict_sum_bound_with_mode(
+    arena: @|sa|::SymbolicPropArena,
+    facts: @[OrderFactRow],
+    sum_math_id: u32,
+    limit_math_id: u32,
+    strict_goal: bool8,
+    scratch: @mutable OrderScratch
+) -> OrderProofOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
     let sum_looked: |sa|::MathNodeLookup = |sa|::symbolic_arena_get_math(arena, sum_math_id);
     let outcome: OrderProofOutcome = match !sum_looked.found || sum_looked.node.kind != |st|::MATH_KIND_ADD {
         true -> order_outcome_unproved(),
         false -> {
-            let left_try: OrderProofOutcome = try_operand(arena, facts, sum_looked.node.a, sum_looked.node.b, limit_math_id, scratch);
+            let left_try: OrderProofOutcome = try_operand(arena, facts, sum_looked.node.a, sum_looked.node.b, limit_math_id, strict_goal, scratch);
             match left_try.proved {
                 true -> left_try,
-                false -> try_operand(arena, facts, sum_looked.node.b, sum_looked.node.a, limit_math_id, scratch)
+                false -> try_operand(arena, facts, sum_looked.node.b, sum_looked.node.a, limit_math_id, strict_goal, scratch)
             }
         }
     };
     outcome
+
+    machine has_negated_scalar_eq(
+        arena: @|sa|::SymbolicPropArena,
+        facts: @[OrderFactRow],
+        left_s: u32,
+        right_s: u32,
+        cursor: u64
+    ) -> bool8
+        requires cursor <= facts.length
+        terminates by facts.length - cursor
+        reaches none
+    {
+        let res: bool8 = match cursor >= facts.length {
+            true -> false,
+            false -> {
+                let row: OrderFactRow = facts[cursor];
+                let pl: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, row.prop_id);
+                let hit: bool8 = match pl.found && pl.node.kind == |sa|::PROP_NODE_IMPLICATION {
+                    false -> false,
+                    true -> {
+                        let cl: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, pl.node.b);
+                        let pr: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, pl.node.a);
+                        cl.found && cl.node.kind == |sa|::PROP_NODE_FALSEHOOD && pr.found && pr.node.kind == |sa|::PROP_NODE_EQUAL && ((pr.node.a == left_s
+                            && pr.node.b == right_s) || (pr.node.a == right_s && pr.node.b == left_s))
+                    }
+                };
+                match hit {
+                    true -> true,
+                    false -> has_negated_scalar_eq(arena, facts, left_s, right_s, cursor + 1u64)
+                }
+            }
+        };
+        res
+    }
+
+    machine high_covers_goal(
+        arena: @|sa|::SymbolicPropArena,
+        facts: @[OrderFactRow],
+        high_scalar: u32,
+        limit_scalar: u32,
+        add_iv: ExactInterval,
+        lim_iv: ExactInterval,
+        strict_goal: bool8,
+        scratch: @mutable OrderScratch
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let high_iv: ExactInterval = scalar_term_interval(arena, facts, high_scalar, scratch);
+        let high_minus_one: OptI128 = match high_iv.has_upper {
+            true -> checked_sub_i128(high_iv.upper, 1i128),
+            false -> OptI128 { present: false, value: 0i128 }
+        };
+        let combined_minus_one: OptI128 = match high_minus_one.present && add_iv.has_upper {
+            true -> checked_add_i128(high_minus_one.value, add_iv.upper),
+            false -> OptI128 { present: false, value: 0i128 }
+        };
+        let iv_ok: bool8 = combined_minus_one.present && lim_iv.has_lower && match strict_goal {
+            true -> combined_minus_one.value < lim_iv.lower,
+            false -> combined_minus_one.value <= lim_iv.lower
+        };
+        let sym_ok: bool8 = match !iv_ok && limit_scalar != 0u32 && add_iv.has_upper {
+            false -> false,
+            true -> {
+                let high_le_lim: bool8 = high_scalar == limit_scalar || find_scalar_order_fact(arena, facts, high_scalar, limit_scalar, false) != 0u32;
+                let high_lt_lim: bool8 = find_scalar_order_fact(arena, facts, high_scalar, limit_scalar, true) != 0u32;
+                match strict_goal {
+                    true -> (high_le_lim && add_iv.upper <= 0i128) || (high_lt_lim && add_iv.upper <= 1i128),
+                    false -> (high_le_lim && add_iv.upper <= 1i128) || (high_lt_lim && add_iv.upper <= 2i128)
+                }
+            }
+        };
+        iv_ok || sym_ok
+    }
 
     machine try_operand(
         arena: @|sa|::SymbolicPropArena,
@@ -1576,6 +1805,7 @@ public machine strict_sum_bound(
         operand_math: u32,
         addend_math: u32,
         limit_math: u32,
+        strict_goal: bool8,
         scratch: @mutable OrderScratch
     ) -> OrderProofOutcome
         reaches |virtual_memory|::OsPageMemory
@@ -1587,25 +1817,74 @@ public machine strict_sum_bound(
             true -> checked_add_i128(op_iv.upper, add_iv.upper),
             false -> OptI128 { present: false, value: 0i128 }
         };
-        let outcome: OrderProofOutcome = match direct_hi.present && lim_iv.has_lower && direct_hi.value < lim_iv.lower {
+        let direct_ok: bool8 = direct_hi.present && lim_iv.has_lower && match strict_goal {
+            true -> direct_hi.value < lim_iv.lower,
+            false -> direct_hi.value <= lim_iv.lower
+        };
+        let outcome: OrderProofOutcome = match direct_ok {
             true -> order_outcome_proved(ORDER_RULE_STRICT_SUM_BOUND, op_iv.upper_source, lim_iv.lower_source),
             false -> {
                 let op_scalar: u32 = math_operand_to_scalar(arena, facts, operand_math);
+                let lim_scalar: u32 = math_operand_to_scalar(arena, facts, limit_math);
                 match op_scalar == 0u32 {
                     true -> order_outcome_unproved(),
-                    false -> scan_strict_upper(arena, facts, op_scalar, add_iv, lim_iv, scratch, 0u64)
+                    false -> scan_strict_upper(arena, facts, op_scalar, lim_scalar, add_iv, lim_iv, strict_goal, scratch, 0u64)
                 }
             }
         };
         outcome
     }
 
+    machine scan_second_hop(
+        arena: @|sa|::SymbolicPropArena,
+        facts: @[OrderFactRow],
+        mid_scalar: u32,
+        first_strict: bool8,
+        lim_scalar: u32,
+        add_iv: ExactInterval,
+        lim_iv: ExactInterval,
+        strict_goal: bool8,
+        scratch: @mutable OrderScratch,
+        cursor: u64
+    ) -> bool8
+        requires cursor <= facts.length
+        terminates by facts.length - cursor
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let res: bool8 = match cursor >= facts.length {
+            true -> false,
+            false -> {
+                let row: OrderFactRow = facts[cursor];
+                let pl: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, row.prop_id);
+                let hit: bool8 = match pl.found && pl.node.a == mid_scalar {
+                    false -> false,
+                    true -> {
+                        let second_strict: bool8 = pl.node.kind == |sa|::PROP_NODE_LESS_THAN || (pl.node.kind == |sa|::PROP_NODE_LESS_OR_EQUAL
+                            && has_negated_scalar_eq(arena, facts, mid_scalar, pl.node.b, 0u64));
+                        let second_le: bool8 = second_strict || pl.node.kind == |sa|::PROP_NODE_LESS_OR_EQUAL;
+                        match second_le && (first_strict || second_strict) {
+                            true -> high_covers_goal(arena, facts, pl.node.b, lim_scalar, add_iv, lim_iv, strict_goal, scratch),
+                            false -> false
+                        }
+                    }
+                };
+                match hit {
+                    true -> true,
+                    false -> scan_second_hop(arena, facts, mid_scalar, first_strict, lim_scalar, add_iv, lim_iv, strict_goal, scratch, cursor + 1u64)
+                }
+            }
+        };
+        res
+    }
+
     machine scan_strict_upper(
         arena: @|sa|::SymbolicPropArena,
         facts: @[OrderFactRow],
         op_scalar: u32,
+        lim_scalar: u32,
         add_iv: ExactInterval,
         lim_iv: ExactInterval,
+        strict_goal: bool8,
         scratch: @mutable OrderScratch,
         entry_index: u64
     ) -> OrderProofOutcome
@@ -1618,20 +1897,23 @@ public machine strict_sum_bound(
             false -> {
                 let row: OrderFactRow = facts[entry_index];
                 let prop_looked: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, row.prop_id);
-                let ok: bool8 = match prop_looked.found && prop_looked.node.kind == |sa|::PROP_NODE_LESS_THAN && prop_looked.node.a == op_scalar {
+                let ok: bool8 = match prop_looked.found && prop_looked.node.a == op_scalar {
                     false -> false,
                     true -> {
-                        let high_iv: ExactInterval = scalar_term_interval(arena, facts, prop_looked.node.b, scratch);
-                        let combined: OptI128 = match high_iv.has_upper && add_iv.has_upper {
-                            true -> checked_add_i128(high_iv.upper, add_iv.upper),
-                            false -> OptI128 { present: false, value: 0i128 }
-                        };
-                        combined.present && lim_iv.has_lower && combined.value <= lim_iv.lower
+                        let is_strict_edge: bool8 = prop_looked.node.kind == |sa|::PROP_NODE_LESS_THAN || (prop_looked.node.kind == |sa|::PROP_NODE_LESS_OR_EQUAL
+                            && has_negated_scalar_eq(arena, facts, op_scalar, prop_looked.node.b, 0u64));
+                        let is_le_edge: bool8 = is_strict_edge || prop_looked.node.kind == |sa|::PROP_NODE_LESS_OR_EQUAL;
+                        match {
+                            is_strict_edge && high_covers_goal(arena, facts, prop_looked.node.b, lim_scalar, add_iv, lim_iv, strict_goal, scratch) -> true,
+                            is_le_edge ->
+                                scan_second_hop(arena, facts, prop_looked.node.b, is_strict_edge, lim_scalar, add_iv, lim_iv, strict_goal, scratch, 0u64),
+                            _ -> false
+                        }
                     }
                 };
                 match ok {
                     true -> order_outcome_proved(ORDER_RULE_STRICT_SUM_BOUND, fact_source_or_index(row.source_id, entry_index), lim_iv.lower_source),
-                    false -> scan_strict_upper(arena, facts, op_scalar, add_iv, lim_iv, scratch, entry_index + 1u64)
+                    false -> scan_strict_upper(arena, facts, op_scalar, lim_scalar, add_iv, lim_iv, strict_goal, scratch, entry_index + 1u64)
                 }
             }
         };
@@ -2008,7 +2290,30 @@ public machine exact_arithmetic_order(
                                             };
                                             match sub_mono {
                                                 true -> order_outcome_proved(ORDER_RULE_EXACT_ARITHMETIC, left_def.source_id, 0u32),
-                                                false -> order_outcome_unproved()
+                                                false -> {
+                                                    let mul_mono: bool8 = match rhs_node.found && rhs_node.node.kind == |st|::SCALAR_KIND_EXACT_MULTIPLY {
+                                                        false -> false,
+                                                        true -> {
+                                                            let a_iv: ExactInterval = scalar_term_interval(arena, facts, rhs_node.node.a, scratch);
+                                                            let b_iv: ExactInterval = scalar_term_interval(arena, facts, rhs_node.node.b, scratch);
+                                                            let by_left: bool8 = rhs_node.node.a == pnode.a && a_iv.has_lower && b_iv.has_lower
+                                                                && match strict {
+                                                                true -> a_iv.lower >= 1i128 && b_iv.lower >= 2i128,
+                                                                false -> a_iv.lower >= 0i128 && b_iv.lower >= 1i128
+                                                            };
+                                                            let by_right: bool8 = rhs_node.node.b == pnode.a && a_iv.has_lower && b_iv.has_lower
+                                                                && match strict {
+                                                                true -> b_iv.lower >= 1i128 && a_iv.lower >= 2i128,
+                                                                false -> b_iv.lower >= 0i128 && a_iv.lower >= 1i128
+                                                            };
+                                                            by_left || by_right
+                                                        }
+                                                    };
+                                                    match mul_mono {
+                                                        true -> order_outcome_proved(ORDER_RULE_EXACT_ARITHMETIC, right_def.source_id, 0u32),
+                                                        false -> order_outcome_unproved()
+                                                    }
+                                                }
                                             }
                                         }
                                     }
@@ -2040,59 +2345,95 @@ public machine order_through_cast(
                 true -> order_outcome_unproved(),
                 false -> {
                     let strict: bool8 = pnode.kind == |sa|::PROP_NODE_LESS_THAN;
-                    let left_def: TermDefLookup = find_value_definition(arena, facts, pnode.a);
-                    let right_def: TermDefLookup = find_value_definition(arena, facts, pnode.b);
-                    let left_expr: u32 = match left_def.found {
-                        true -> left_def.rhs_term_id,
-                        false -> pnode.a
-                    };
-                    let right_expr: u32 = match right_def.found {
-                        true -> right_def.rhs_term_id,
-                        false -> pnode.b
-                    };
-                    let left_node: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, left_expr);
-                    let right_node: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, right_expr);
-                    let left_is_cast: bool8 = left_node.found && (left_node.node.kind == |st|::SCALAR_KIND_INTEGER_WIDEN || left_node.node.kind == |st|::SCALAR_KIND_INTEGER_EXACT_CAST);
-                    let right_is_cast: bool8 = right_node.found && (right_node.node.kind == |st|::SCALAR_KIND_INTEGER_WIDEN || right_node.node.kind == |st|::SCALAR_KIND_INTEGER_EXACT_CAST);
-                    match !left_is_cast || !right_is_cast {
+                    let left_root: CastChainStep = peel_monotone_cast_chain(arena, facts, pnode.a, 0u32, 16u32);
+                    let right_root: CastChainStep = peel_monotone_cast_chain(arena, facts, pnode.b, 0u32, 16u32);
+                    match !left_root.peeled && !right_root.peeled {
                         true -> order_outcome_unproved(),
                         false -> {
-                            let same_target: bool8 = left_node.node.aux == right_node.node.aux;
-                            let same_source_ty: bool8 = left_node.node.b == right_node.node.b;
-                            let src_ty_l: |sa|::IntTypeLookup = |sa|::symbolic_arena_get_int_type(arena, left_node.node.b);
-                            let dst_ty_l: |sa|::IntTypeLookup = |sa|::symbolic_arena_get_int_type(arena, left_node.node.aux);
-                            let src_iv_ty: CarrierInterval = match src_ty_l.found {
-                                true -> int_type_carrier_interval(src_ty_l.row),
-                                false -> CarrierInterval {
-                                        valid: false,
-                                        is_signed: false,
-                                        bits: 0u16,
-                                        lower: 0i128,
-                                        upper: 0i128
-                                    }
-                            };
-                            let dst_iv_ty: CarrierInterval = match dst_ty_l.found {
-                                true -> int_type_carrier_interval(dst_ty_l.row),
-                                false -> CarrierInterval {
-                                        valid: false,
-                                        is_signed: false,
-                                        bits: 0u16,
-                                        lower: 0i128,
-                                        upper: 0i128
-                                    }
-                            };
-                            let preserves_order: bool8 = same_target && same_source_ty && src_iv_ty.valid && dst_iv_ty.valid && src_iv_ty.lower >= dst_iv_ty.lower
-                                && src_iv_ty.upper <= dst_iv_ty.upper;
-                            match !preserves_order {
-                                true -> order_outcome_unproved(),
-                                false -> {
-                                    let inner_hit: u32 = find_scalar_order_fact(arena, facts, left_node.node.a, right_node.node.a, strict);
+                            let l_ty: |sa|::IntTypeLookup = scalar_int_type_row(arena, left_root.term_id);
+                            let r_ty: |sa|::IntTypeLookup = scalar_int_type_row(arena, right_root.term_id);
+                            match l_ty.found && r_ty.found && int_types_equal(l_ty.row, r_ty.row) {
+                                false -> order_outcome_unproved(),
+                                true -> {
+                                    let inner_hit: u32 = find_scalar_order_fact(arena, facts, left_root.term_id, right_root.term_id, strict);
                                     match inner_hit != 0u32 {
-                                        true -> order_outcome_proved(ORDER_RULE_CAST_MONOTONE, inner_hit, left_def.source_id),
+                                        true -> order_outcome_proved(ORDER_RULE_CAST_MONOTONE, inner_hit, left_root.source_id),
                                         false -> order_outcome_unproved()
                                     }
                                 }
                             }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+data CastChainStep [copy] {
+    term_id: u32;
+    source_id: u32;
+    peeled: bool8;
+}
+
+machine peel_monotone_cast_chain(
+    arena: @|sa|::SymbolicPropArena,
+    facts: @[OrderFactRow],
+    term_id: u32,
+    first_source: u32,
+    budget: u32
+) -> CastChainStep
+    terminates by budget
+    reaches none
+{
+    let outcome: CastChainStep = match budget == 0u32 {
+        true -> CastChainStep {
+                term_id: term_id,
+                source_id: first_source,
+                peeled: first_source != 0u32
+            },
+        false -> {
+            let def_l: TermDefLookup = find_value_definition(arena, facts, term_id);
+            let expr_id: u32 = match def_l.found {
+                true -> def_l.rhs_term_id,
+                false -> term_id
+            };
+            let expr_node: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, expr_id);
+            let is_cast: bool8 = expr_node.found && (expr_node.node.kind == |st|::SCALAR_KIND_INTEGER_WIDEN || expr_node.node.kind == |st|::SCALAR_KIND_INTEGER_EXACT_CAST);
+            match !is_cast {
+                true -> CastChainStep {
+                        term_id: term_id,
+                        source_id: first_source,
+                        peeled: first_source != 0u32
+                    },
+                false -> {
+                    let src_ty_l: |sa|::IntTypeLookup = |sa|::symbolic_arena_get_int_type(arena, expr_node.node.b);
+                    let dst_ty_l: |sa|::IntTypeLookup = |sa|::symbolic_arena_get_int_type(arena, expr_node.node.aux);
+                    let preserves: bool8 = match src_ty_l.found && dst_ty_l.found {
+                        false -> false,
+                        true -> {
+                            let s_iv: CarrierInterval = int_type_carrier_interval(src_ty_l.row);
+                            let d_iv: CarrierInterval = int_type_carrier_interval(dst_ty_l.row);
+                            s_iv.valid && d_iv.valid && s_iv.lower >= d_iv.lower && s_iv.upper <= d_iv.upper
+                        }
+                    };
+                    match !preserves || expr_node.node.a == term_id {
+                        true -> CastChainStep {
+                                term_id: term_id,
+                                source_id: first_source,
+                                peeled: first_source != 0u32
+                            },
+                        false -> {
+                            let src_id: u32 = match first_source != 0u32 {
+                                true -> first_source,
+                                false ->
+                                    match def_l.found && def_l.source_id != 0u32 {
+                                        true -> def_l.source_id,
+                                        false -> 1u32
+                                    }
+                            };
+                            peel_monotone_cast_chain(arena, facts, expr_node.node.a, src_id, budget - 1u32)
                         }
                     }
                 }
@@ -2183,7 +2524,14 @@ public machine prove_order_goal(
                                                             match step5.proved {
                                                                 true -> step5,
                                                                 false -> {
-                                                                    let step6: OrderProofOutcome = strict_sum_bound(arena, facts, pnode.a, pnode.b, scratch);
+                                                                    let step6: OrderProofOutcome = strict_sum_bound_with_mode(
+                                                                        arena,
+                                                                        facts,
+                                                                        pnode.a,
+                                                                        pnode.b,
+                                                                        pnode.kind == |sa|::PROP_NODE_MATH_LESS_THAN,
+                                                                        scratch
+                                                                    );
                                                                     match step6.proved {
                                                                         true -> step6,
                                                                         false -> mathematical_bound_order(arena, facts, goal_prop_id, scratch)

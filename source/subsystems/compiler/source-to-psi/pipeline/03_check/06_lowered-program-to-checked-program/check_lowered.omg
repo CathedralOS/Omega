@@ -1,39 +1,26 @@
 // Stage 06 leaves partial programs unadmitted. For complete inputs,
-// machine_checks.omg drives the checks and verdict_checks.omg combines
-// their refusals before admission.
-//
-// The per-program check state (`MachineCheckScratch`) is several hundred
-// megabytes at the IR capacities. `check_lowered_program` keeps it in
-// zero-initialized stack locals. A host that can map memory passes a
-// scratch in fresh zero-filled pages to `check_lowered_program_in`
-// instead: the checks start from the same zero state, but only the pages
-// the program touches are ever faulted in or written.
+// `discharge/discharge.omg` and `discharge/machine.omg` drive the unified
+// single-path symbolic prover and `verdict/verdict_checks/verdict_bridge.omg`
+// projects admitted facts and refusals into `CheckedProgramVerdict`.
 
 use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
 use {checked_program}/checked_program_verdict.omg as cverdict;
 use {system}/virtual_memory/virtual_memory.omg;
 use {system}/virtual_memory/dynamic_buffer.omg;
-use {stage06_discharge_knowledge_index}/ledger.omg as proof_ledger;
+use {stage06_discharge_knowledge_index}/discharge.omg as s6_discharge;
 use {stage06_discharge_knowledge_index}/goals.omg as proof_goals;
 use {stage06_discharge_knowledge_index}/knowledge_index.omg as proof_knowledge;
+use {stage06_discharge_knowledge_index}/ledger.omg as proof_ledger;
+use {stage06_discharge_knowledge_index}/machine.omg as s6_machine;
 use {stage06_discharge_knowledge_index}/verification.omg as proof_verification;
 use {stage06_proof_search}/fact_tables.omg as proof_tables;
 use {stage06_proof_search}/translation.omg as proof_graph;
-use engine/check_workspace.omg;
-use borrows/waiting_guarantees.omg;
-use engine/machine_checks.omg;
 
-// `used` is false only in fresh zero-filled storage. A second check in
-// the same scratch is refused rather than reading stale tables.
+// Owns the recycled single-path symbolic discharge session (`SymbolicDischargeSession`)
+// across streaming waves. Reusing a spent scratch is refused fail-closed.
 public data MachineCheckScratch [linear] {
-    used: bool8;
-    active: bool8;
-    wave_count: u64;
-    next_machine: u64;
-    next_instruction: u64;
-    states: |check_workspace|::LocalStateTable;
-    workspace: |check_workspace|::MachineCheckWorkspace;
-    waits: |waiting_guarantees|::Waiting;
+    session: |s6_discharge|::SymbolicDischargeSession;
+    floor_only: bool8;
 }
 
 public data MachineCheckScratchCreateOutcome {
@@ -45,38 +32,12 @@ public machine machine_check_scratch_create(
 ) -> MachineCheckScratchCreateOutcome
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: MachineCheckScratchCreateOutcome = match |check_workspace|::local_state_table_create() {
-        |check_workspace|::LocalStateTableCreateOutcome::Failed -> MachineCheckScratchCreateOutcome::Failed,
-        |check_workspace|::LocalStateTableCreateOutcome::Ok { states } -> {
-            match |check_workspace|::workspace_create() {
-                |check_workspace|::WorkspaceCreateOutcome::Failed -> {
-                    |check_workspace|::local_state_table_release(move states);
-                    MachineCheckScratchCreateOutcome::Failed
-                },
-                |check_workspace|::WorkspaceCreateOutcome::Ok { workspace } -> {
-                    match |waiting_guarantees|::waiting_create() {
-                        |waiting_guarantees|::WaitingCreateOutcome::Failed -> {
-                            |check_workspace|::workspace_release(move workspace);
-                            |check_workspace|::local_state_table_release(move states);
-                            MachineCheckScratchCreateOutcome::Failed
-                        },
-                        |waiting_guarantees|::WaitingCreateOutcome::Ok { waits } ->
-                            MachineCheckScratchCreateOutcome::Ok {
-                                scratch: MachineCheckScratch {
-                                    used: false,
-                                    active: false,
-                                    wave_count: 0u64,
-                                    next_machine: 0u64,
-                                    next_instruction: 0u64,
-                                    states: move states,
-                                    workspace: move workspace,
-                                    waits: move waits
-                                }
-                            }
-                    }
-                }
+    let outcome: MachineCheckScratchCreateOutcome = match |s6_discharge|::symbolic_discharge_session_create() {
+        |s6_discharge|::SymbolicDischargeSessionCreateOutcome::Failed -> MachineCheckScratchCreateOutcome::Failed,
+        |s6_discharge|::SymbolicDischargeSessionCreateOutcome::Ok { session } ->
+            MachineCheckScratchCreateOutcome::Ok {
+                scratch: MachineCheckScratch { session: move session, floor_only: false }
             }
-        }
     };
     outcome
 }
@@ -86,32 +47,21 @@ public machine machine_check_scratch_release(
 )
     reaches |virtual_memory|::OsPageMemory
 {
-    let {
-        used as _,
-        active as _,
-        wave_count as _,
-        next_machine as _,
-        next_instruction as _,
-        states,
-        workspace,
-        waits
-    } = move scratch;
-    |waiting_guarantees|::waiting_release(move waits);
-    |check_workspace|::workspace_release(move workspace);
-    |check_workspace|::local_state_table_release(move states);
+    let { session, floor_only as _ } = move scratch;
+    |s6_discharge|::symbolic_discharge_session_release(move session);
 }
 
 public machine set_floor_only(
     scratch: @mutable MachineCheckScratch,
     floor_only: bool8
 ) {
-    scratch.workspace.floor_only = floor_only;
+    scratch.floor_only = floor_only;
 }
 
 public machine checked_instruction_count(
     scratch: @MachineCheckScratch
 ) -> u64 {
-    scratch.next_instruction
+    scratch.session.symbolic_scratch.cross_wave.next_instruction
 }
 
 public machine is_admitted(
@@ -120,20 +70,36 @@ public machine is_admitted(
     |cverdict|::is_admitted(verdict)
 }
 
+public const DEFAULT_PROOF_INDEX_EXPANSION_TERMS: u64 = |proof_tables|::DEFAULT_PROOF_INDEX_EXPANSION_TERMS;
+
+machine policy_for_scratch(
+    scratch: @MachineCheckScratch
+) -> |s6_machine|::MachineCheckPolicy
+    reaches none
+{
+    mutable policy: |s6_machine|::MachineCheckPolicy = |s6_machine|::machine_check_policy_default();
+    policy.floor_only = scratch.floor_only;
+    policy
+}
+
 public machine check_lowered_program(
     program: @|lowered_program|::LoweredProgram,
     verdict: @mutable |cverdict|::CheckedProgramVerdict
 )
     reaches |virtual_memory|::OsPageMemory
 {
-    let machine_count: u64 = program.machine_count as u64;
-    match admit_tables(program, verdict) && program.crash_route_count <= program.crash_routes.length {
-        true -> |machine_checks|::check_machines(program, @program.types, machine_count, verdict),
-        false -> {}
+    match machine_check_scratch_create() {
+        MachineCheckScratchCreateOutcome::Failed -> {
+            |cverdict|::init_checked_verdict_for_values(verdict, program.inst_count as u64);
+            |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_CAPACITY, 0u32, 0u32, 0u32, 0u32);
+        },
+        MachineCheckScratchCreateOutcome::Ok { scratch as created } -> {
+            mutable scratch: MachineCheckScratch = move created;
+            check_lowered_program_in_with_policy(program, @mutable scratch, DEFAULT_PROOF_INDEX_EXPANSION_TERMS, verdict);
+            machine_check_scratch_release(move scratch);
+        }
     };
 }
-
-public const DEFAULT_PROOF_INDEX_EXPANSION_TERMS: u64 = |check_workspace|::DEFAULT_PROOF_INDEX_EXPANSION_TERMS;
 
 // A wave exposes body facts for staging only. No prefix is admitted.
 // Only finish_waves can seal the program, after every body and global check.
@@ -147,55 +113,20 @@ public machine check_wave(
 )
     reaches |virtual_memory|::OsPageMemory
 {
-    let count: u64 = program.machine_count as u64;
-    match scratch.used {
-        false -> {
-            scratch.used = true;
-            scratch.wave_count = count;
-            scratch.workspace.proof_index_expansion_terms = index_expansion_terms;
-            |cverdict|::init_checked_verdict(verdict);
-            scratch.active = true;
-        },
-        true -> {}
-    };
+    let is_fresh: bool8 = !scratch.session.symbolic_scratch.cross_wave.used;
+    let tables_ok: bool8 = valid_tables(program) && program.crash_route_count <= program.crash_routes.length;
     match {
-        index_expansion_terms == 0u64 || scratch.workspace.proof_index_expansion_terms != index_expansion_terms ->
-            |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_POLICY, 0u32, 0u32, 0u32, 0u32),
-        !scratch.active || count != scratch.wave_count || start != scratch.next_machine || start != verdict.checked_machine_count as u64 || start > limit || limit > count || (start == limit && count != 0u64) || start != program.wave_start as u64 || limit != program.wave_end as u64 || program.crash_route_count > program.crash_routes.length || !valid_tables(program) ->
-            |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_CAPACITY, 0u32, 0u32, 0u32, 0u32),
-        !|cverdict|::is_ok(verdict) -> {},
+        !is_fresh && !|cverdict|::is_ok(verdict) -> {},
+        !tables_ok -> {
+            match is_fresh {
+                true -> |cverdict|::init_checked_verdict(verdict),
+                false -> {}
+            };
+            |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_CAPACITY, 0u32, 0u32, 0u32, 0u32);
+        },
         _ -> {
-            |cverdict|::advance_value_wave(verdict, scratch.next_instruction, program.inst_count as u64);
-            match start == 0u64 && |cverdict|::is_ok(verdict) {
-                true -> |machine_checks|::begin_checks(program, @program.types, count, @mutable scratch.workspace, @mutable scratch.waits, verdict),
-                false -> {}
-            };
-            match |cverdict|::is_ok(verdict) && start <= limit && limit <= (program.machine_count as u64) {
-                true -> {
-                    let empty: [u8; 1] = [0u8];
-                    |machine_checks|::check_machine_wave(
-                        program,
-                        @program.types,
-                        start,
-                        limit,
-                        false,
-                        @empty[..0u64],
-                        @mutable scratch.states,
-                        @mutable scratch.workspace,
-                        verdict
-                    );
-                    // A refusal must keep its source wave alive for diagnosis.
-                    match scratch.workspace.unproved_count > 0u64 && |cverdict|::is_ok(verdict) {
-                        true -> {
-                            verdict.refusal = scratch.workspace.first_unproved;
-                        },
-                        false -> {}
-                    };
-                    scratch.next_machine = limit;
-                    scratch.next_instruction = scratch.next_instruction +| (program.inst_count as u64);
-                },
-                false -> {}
-            };
+            let policy: |s6_machine|::MachineCheckPolicy = policy_for_scratch(@$scratch);
+            _ = |s6_discharge|::check_wave_symbolic(program, @mutable scratch.session, index_expansion_terms, start, limit, policy, verdict);
         }
     };
 }
@@ -207,13 +138,13 @@ public machine finish_waves(
 )
     reaches |virtual_memory|::OsPageMemory
 {
-    let count: u64 = program.machine_count as u64;
-    match scratch.active && scratch.wave_count == count && scratch.next_machine == count && count == verdict.checked_machine_count as u64 && (!program.summarized
-            || scratch.next_instruction == program.total_instructions) && valid_tables(program) && |cverdict|::is_ok(verdict) {
-        false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_CAPACITY, 0u32, 0u32, 0u32, 0u32),
-        true -> |machine_checks|::finish_checks(program, @program.types, count, false, false, @mutable scratch.workspace, @mutable scratch.waits, verdict)
+    let inst_ok: bool8 = !program.summarized || scratch.session.symbolic_scratch.cross_wave.next_instruction == program.total_instructions;
+    match !valid_tables(program) || !inst_ok {
+        true -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_CAPACITY, 0u32, 0u32, 0u32, 0u32),
+        false -> {
+            _ = |s6_discharge|::finish_waves_symbolic(program, @mutable scratch.session, verdict);
+        }
     };
-    scratch.active = false;
 }
 
 machine valid_tables(
@@ -244,7 +175,6 @@ public machine check_lowered_program_in_with_policy(
 )
     reaches |virtual_memory|::OsPageMemory
 {
-    let machine_count: u64 = program.machine_count as u64;
     match index_expansion_terms == 0u64 {
         true -> {
             |cverdict|::init_checked_verdict_for_values(verdict, program.inst_count as u64);
@@ -253,20 +183,11 @@ public machine check_lowered_program_in_with_policy(
         false -> {
             match admit_tables(program, verdict) && program.crash_route_count <= program.crash_routes.length {
                 true -> {
-                    match scratch.used {
+                    match scratch.session.symbolic_scratch.cross_wave.used {
                         true -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_CAPACITY, 0u32, 0u32, 0u32, 0u32),
                         false -> {
-                            scratch.used = true;
-                            scratch.workspace.proof_index_expansion_terms = index_expansion_terms;
-                            |machine_checks|::check_machines_with(
-                                program,
-                                @program.types,
-                                machine_count,
-                                @mutable scratch.states,
-                                @mutable scratch.workspace,
-                                @mutable scratch.waits,
-                                verdict
-                            );
+                            let policy: |s6_machine|::MachineCheckPolicy = policy_for_scratch(@$scratch);
+                            _ = |s6_discharge|::check_program_symbolic(program, @mutable scratch.session, index_expansion_terms, policy, verdict);
                         }
                     }
                 },
@@ -299,11 +220,8 @@ machine admit_tables(
     let outcome: bool8 = match !|lowered_program|::is_ok(program) {
         true -> false,
         false -> {
-            // Publication and type rows share the same declaration ID domain.
-            // Inspection and proof-dependency clients can submit a complete
-            // range. A catalog, prefix, or recycled tail has no such view.
-            let complete: bool8 = program.wave_start == 0 && (program.wave_end == 0 || program.wave_end == program.machine_count) && !program.summarizing
-                && (!program.summarized || (program.wave_end == program.machine_count && program.total_instructions == program.inst_count as u64));
+            let complete: bool8 = program.wave_start == 0u32 && (program.wave_end == 0u32 || program.wave_end == program.machine_count) && !program.summarizing
+                && (!program.summarized || (program.wave_end == program.machine_count && program.total_instructions == (program.inst_count as u64)));
             match complete && valid_tables(program) {
                 true -> true,
                 false -> {
@@ -325,36 +243,30 @@ public machine diagnose_bodies(
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
 {
-    clear_rows(rows, 0);
+    clear_rows(rows, 0u64);
     let complete: bool8 = match |cverdict|::verdict_create() {
         |cverdict|::VerdictCreateOutcome::Failed -> false,
         |cverdict|::VerdictCreateOutcome::Ok { verdict as created } -> {
             mutable verdict: |cverdict|::CheckedProgramVerdict = move created;
-            let admitted_tables: bool8 = match program.wave_start == 0 && (program.wave_end == 0 || program.wave_end == program.machine_count) {
+            let admitted_tables: bool8 = match program.wave_start == 0u32 && (program.wave_end == 0u32 || program.wave_end == program.machine_count) {
                 true -> admit_tables(program, @mutable verdict),
                 false -> {
                     |cverdict|::init_checked_verdict_for_values(@mutable verdict, program.inst_count as u64);
                     valid_tables(program) && !program.summarizing && program.wave_start < program.wave_end && program.wave_end <= program.machine_count
-                        && (!program.summarized || (program.wave_cursor == program.wave_end && program.local_stores_indexed && program.inst_count as u64 <= program.total_instructions))
+                        && (!program.summarized || (program.wave_cursor == program.wave_end && program.local_stores_indexed && (program.inst_count as u64) <= program.total_instructions))
                 }
             };
             let scanned: bool8 = match {
-                index_expansion_terms == 0 || !admitted_tables || !|cverdict|::is_ok(@verdict) || program.crash_route_count > program.crash_routes.length ->
+                index_expansion_terms == 0u64 || !admitted_tables || !|cverdict|::is_ok(@verdict) || program.crash_route_count > program.crash_routes.length ->
                     false,
                 _ ->
-                    match machine_check_scratch_create() {
-                        MachineCheckScratchCreateOutcome::Failed -> false,
-                        MachineCheckScratchCreateOutcome::Ok { scratch as ready } -> {
-                            mutable scratch: MachineCheckScratch = move ready;
-                            scratch.workspace.proof_index_expansion_terms = index_expansion_terms;
-                            let result: bool8 = |machine_checks|::diagnose_bodies(
-                                program,
-                                rows,
-                                @mutable scratch.states,
-                                @mutable scratch.workspace,
-                                @mutable verdict
-                            );
-                            machine_check_scratch_release(move scratch);
+                    match |s6_discharge|::symbolic_discharge_session_create() {
+                        |s6_discharge|::SymbolicDischargeSessionCreateOutcome::Failed -> false,
+                        |s6_discharge|::SymbolicDischargeSessionCreateOutcome::Ok { session as ready } -> {
+                            mutable session: |s6_discharge|::SymbolicDischargeSession = move ready;
+                            let policy: |s6_machine|::MachineCheckPolicy = |s6_machine|::machine_check_policy_default();
+                            let result: bool8 = |s6_discharge|::diagnose_bodies_symbolic(program, @mutable session, index_expansion_terms, policy, rows);
+                            |s6_discharge|::symbolic_discharge_session_release(move session);
                             result
                         }
                     }
@@ -375,7 +287,7 @@ public machine diagnose_bodies(
         match slot < rows.length {
             true -> {
                 rows[slot] = |cverdict|::CheckRefusal { .. };
-                clear_rows(rows, slot + 1)
+                clear_rows(rows, slot + 1u64)
             },
             false -> {}
         };

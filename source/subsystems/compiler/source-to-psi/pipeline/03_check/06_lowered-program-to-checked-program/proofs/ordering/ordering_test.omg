@@ -37,7 +37,7 @@ data SpfaCsrScratch {
     path_lengths: [u64; 4];
     in_queue: [bool8; 4];
     worklist: [u64; 4];
-    distances: [i64; 4];
+    distances: [i128; 4];
 }
 
 machine assert_true(
@@ -283,7 +283,7 @@ machine run_spfa_lower(
     target_node: u64,
     edge_capacity: u64,
     scratch: @mutable SpfaCsrScratch
-) -> |premise_order|::OptI64
+) -> |counterexample|::OptI128
     requires node_count >= 1u64 && node_count <= 4u64
     requires node_count <= carriers.length
     requires edge_capacity <= 16u64
@@ -461,10 +461,11 @@ public machine test_strict_edge_checks_the_final_weight()
     let lower: |counterexample|::OrderTerm = |counterexample|::OrderTerm { node: 0, offset: -1 };
     let upper: |counterexample|::OrderTerm = |counterexample|::OrderTerm { node: 1, offset: |premise_order|::I64_MAX_VAL };
     let result: |counterexample|::EdgePushResult = |counterexample|::add_le_edge(@mutable edges[..], 0, 2, lower, upper, true);
-    assert_true(result.ok && result.edge_count == 1 && edges[0].weight == |premise_order|::I64_MAX_VAL);
+    assert_true(result.ok && result.edge_count == 1 && edges[0].weight == (|premise_order|::I64_MAX_VAL as i128));
     assert_true(edges[0].from == 1 && edges[0].to == 0);
-    let too_large: |counterexample|::EdgePushResult = |counterexample|::add_le_edge(@mutable edges[..], 0, 2, lower, upper, false);
-    assert_true(!too_large.ok && too_large.edge_count == 0);
+    // Exact i128 weights represent `(i64::MAX) - (-1) = 2^63` without overflow.
+    let exact_wide: |counterexample|::EdgePushResult = |counterexample|::add_le_edge(@mutable edges[..], 0, 2, lower, upper, false);
+    assert_true(exact_wide.ok && exact_wide.edge_count == 1 && edges[0].weight == 9223372036854775808i128);
 }
 
 public machine test_equality_never_leaves_a_single_direction()
@@ -472,13 +473,14 @@ public machine test_equality_never_leaves_a_single_direction()
     crashes? Trap
 {
     mutable edges: [|counterexample|::DiffEdge; 2];
-    edges[0].weight = 73;
+    edges[0].weight = 73i128;
     mutable atom: |counterexample|::OrderAtom = make_order_atom(1, 0, 0, 2, |counterexample|::ATOM_EQUAL);
     let short: |counterexample|::EdgePushResult = |counterexample|::add_atom_edges(@mutable edges[..1], 0, 2, atom);
-    assert_true(!short.ok && short.edge_count == 0 && edges[0].weight == 73);
+    assert_true(!short.ok && short.edge_count == 0 && edges[0].weight == 73i128);
+    // Exact i128 handles `-i64::MIN = 2^63` cleanly in both directions.
     atom.right.offset = |premise_order|::I64_MIN_VAL;
-    let overflow: |counterexample|::EdgePushResult = |counterexample|::add_atom_edges(@mutable edges[..], 0, 2, atom);
-    assert_true(!overflow.ok && overflow.edge_count == 0 && edges[0].weight == 73);
+    let wide_eq: |counterexample|::EdgePushResult = |counterexample|::add_atom_edges(@mutable edges[..], 0, 2, atom);
+    assert_true(wide_eq.ok && wide_eq.edge_count == 2 && edges[0].weight == -9223372036854775808i128 && edges[1].weight == 9223372036854775808i128);
 }
 
 public machine test_equality_tries_the_representable_reverse_order()
@@ -486,10 +488,10 @@ public machine test_equality_tries_the_representable_reverse_order()
     crashes? Trap
 {
     mutable edges: [|counterexample|::DiffEdge; 1];
-    mutable assignment: [i64; 2];
+    mutable assignment: [i128; 2];
     let goal: |counterexample|::OrderAtom = make_order_atom(1, |premise_order|::I64_MAX_VAL, 0, -1, |counterexample|::ATOM_EQUAL);
     assert_true(|counterexample|::violate_goal(@mutable edges[..], 0, 2, goal, @mutable assignment[..]));
-    assert_true(assignment[0] == 0 && assignment[1] == 0);
+    assert_true(assignment[0] == 0i128);
 }
 
 public machine test_failed_weighted_projection_preserves_edges()
@@ -497,10 +499,10 @@ public machine test_failed_weighted_projection_preserves_edges()
     crashes? Trap
 {
     let carriers: [u64; 2] = [|premise_order|::CARRIER_NONE, |premise_order|::CARRIER_U16];
-    mutable lower: [i64; 2];
+    mutable lower: [i128; 2];
     mutable edges: [|counterexample|::DiffEdge; 2];
-    edges[0].weight = 73;
-    edges[1].weight = -73;
+    edges[0].weight = 73i128;
+    edges[1].weight = -73i128;
     let goal: |counterexample|::OrderAtom = |counterexample|::OrderAtom {
         left: |counterexample|::OrderTerm { offset: |premise_order|::I64_MAX_VAL, .. },
         relation: |counterexample|::ATOM_LESS_THAN,
@@ -517,7 +519,7 @@ public machine test_failed_weighted_projection_preserves_edges()
         @mutable lower[..]
     );
     assert_true(!overflow.ok && overflow.edge_count == 0 && overflow.goal.left.offset == goal.left.offset);
-    assert_true(edges[0].weight == 73 && edges[1].weight == -73);
+    assert_true(edges[0].weight == 73i128 && edges[1].weight == -73i128);
     let full: |counterexample|::WeightedFixResult = |counterexample|::fix_weighted_in(
         scaled,
         @mutable edges[..1],
@@ -527,7 +529,7 @@ public machine test_failed_weighted_projection_preserves_edges()
         |counterexample|::OrderAtom { .. },
         @mutable lower[..]
     );
-    assert_true(!full.ok && full.edge_count == 0 && edges[0].weight == 73);
+    assert_true(!full.ok && full.edge_count == 0 && edges[0].weight == 73i128);
 }
 
 public machine test_only_the_final_weighted_offset_must_fit()
@@ -535,9 +537,9 @@ public machine test_only_the_final_weighted_offset_must_fit()
     crashes? Trap
 {
     let carriers: [u64; 2] = [|premise_order|::CARRIER_NONE, |premise_order|::CARRIER_U16];
-    mutable lower: [i64; 2];
+    mutable lower: [i128; 2];
     mutable edges: [|counterexample|::DiffEdge; 3];
-    edges[0] = |counterexample|::DiffEdge { from: 1, to: 0, weight: -1 };
+    edges[0] = |counterexample|::DiffEdge { from: 1, to: 0, weight: -1i128 };
     // (1 + i64::MAX) * 1 + i64::MIN = 0. The intermediate sum needs 65 bits.
     let scaled: |counterexample|::WeightedTerm = |counterexample|::WeightedTerm {
         node: 1,
@@ -559,7 +561,7 @@ public machine test_only_the_final_weighted_offset_must_fit()
         goal,
         @mutable lower[..]
     );
-    assert_true(fixed.ok && fixed.fixed_value == 1 && fixed.goal.left.offset == 0);
+    assert_true(fixed.ok && fixed.fixed_value == 1i128 && fixed.goal.left.offset == 0);
 }
 
 public machine test_large_weighted_projection_on_right()
@@ -567,10 +569,10 @@ public machine test_large_weighted_projection_on_right()
     crashes? Trap
 {
     let carriers: [u64; 2] = [|premise_order|::CARRIER_NONE, |premise_order|::CARRIER_U16];
-    mutable lower: [i64; 2];
+    mutable lower: [i128; 2];
     mutable edges: [|counterexample|::DiffEdge; 3];
     // The premise 2 <= count makes 2 the least feasible value.
-    edges[0] = |counterexample|::DiffEdge { from: 1, to: 0, weight: -2 };
+    edges[0] = |counterexample|::DiffEdge { from: 1, to: 0, weight: -2i128 };
     let goal: |counterexample|::OrderAtom = |counterexample|::OrderAtom {
         left: |counterexample|::OrderTerm { offset: 4294967296, .. },
         relation: |counterexample|::ATOM_LESS_THAN,
@@ -586,10 +588,10 @@ public machine test_large_weighted_projection_on_right()
         goal,
         @mutable lower[..]
     );
-    assert_true(fixed.ok && fixed.edge_count == 3 && fixed.fixed_value == 2);
+    assert_true(fixed.ok && fixed.edge_count == 3 && fixed.fixed_value == 2i128);
     assert_true(fixed.goal.right.offset == 4294967296 && fixed.goal.left.offset == goal.left.offset);
-    assert_true(edges[1].from == 0 && edges[1].to == 1 && edges[1].weight == 2);
-    assert_true(edges[2].from == 1 && edges[2].to == 0 && edges[2].weight == -2);
+    assert_true(edges[1].from == 0 && edges[1].to == 1 && edges[1].weight == 2i128);
+    assert_true(edges[2].from == 1 && edges[2].to == 0 && edges[2].weight == -2i128);
 }
 
 // 4. Counterexample Bellman-Ford solver + weighted lower-endpoint projection.
@@ -614,7 +616,7 @@ public machine test_counterexample_and_weighted_projection()
     // Goal (weighted): rest + count * 100 <= 999
     // Fix `count` at its least feasible value (10), folding `10 * 100 = 1000` into left offset:
     // reduced goal becomes `rest + 1000 <= 999`, which is violated by `rest = 0, count = 10`!
-    mutable lower: [i64; 3];
+    mutable lower: [i128; 3];
     let fixed: |counterexample|::WeightedFixResult = |counterexample|::fix_weighted_in(
         |counterexample|::WeightedTerm { node: 2u64, offset: 0i64, coefficient: 100i64, on_left: true },
         @mutable edges[..],
@@ -624,14 +626,14 @@ public machine test_counterexample_and_weighted_projection()
         make_order_atom(1u64, 0i64, |premise_order|::SUBJECT_ZERO, 999i64, |counterexample|::ATOM_LESS_OR_EQUAL),
         @mutable lower[..]
     );
-    assert_true(fixed.ok && fixed.fixed_value == 10i64 && fixed.goal.left.offset == 1000i64 && fixed.edge_count <= 16u64);
+    assert_true(fixed.ok && fixed.fixed_value == 10i128 && fixed.goal.left.offset == 1000i64 && fixed.edge_count <= 16u64);
 
-    mutable distances: [i64; 3];
+    mutable distances: [i128; 3];
     assert_true(|counterexample|::violate_goal(@mutable edges[..], fixed.edge_count, 3u64, fixed.goal, @mutable distances[..]));
-    assert_true(distances[0u64] == 0i64 && distances[2u64] == 10i64);
-    let rest_value: i64 = distances[1u64];
-    assert_true(rest_value >= 0i64 && rest_value <= 50i64);
-    assert_true(rest_value + 1000i64 > 999i64);
+    assert_true(distances[0u64] == 0i128 && distances[2u64] == 10i128);
+    let rest_value: i128 = distances[1u64];
+    assert_true(rest_value >= 0i128 && rest_value <= 50i128);
+    assert_true(rest_value + 1000i128 > 999i128);
 
     // Valid goal `count >= 10` (10 <= count) cannot be violated under the same premises.
     assert_true(!|counterexample|::violate_goal(
@@ -650,13 +652,37 @@ public machine test_counterexample_and_weighted_projection()
         make_order_atom(1u64, 0i64, |premise_order|::SUBJECT_ZERO, 50i64, |counterexample|::ATOM_EQUAL),
         @mutable distances[..]
     ));
-    assert_true(distances[1u64] != 50i64 && distances[1u64] >= 0i64 && distances[1u64] <= 50i64);
+    assert_true(distances[1u64] != 50i128 && distances[1u64] >= 0i128 && distances[1u64] <= 50i128);
 
     // Single-node graph (`node_count == 1`) with a negative self-loop on Zero must still
     // run negative-cycle detection even though `node_count - 1 == 0` rounds ran.
-    let self_loop: [|counterexample|::DiffEdge; 1] = [|counterexample|::DiffEdge { from: |premise_order|::SUBJECT_ZERO, to: |premise_order|::SUBJECT_ZERO, weight: -1i64 }];
-    mutable single_distances: [i64; 1];
+    let self_loop: [|counterexample|::DiffEdge; 1] = [|counterexample|::DiffEdge { from: |premise_order|::SUBJECT_ZERO, to: |premise_order|::SUBJECT_ZERO, weight: -1i128 }];
+    mutable single_distances: [i128; 1];
     assert_true(!|counterexample|::solve_bellman_ford(@self_loop[..], 1u64, 1u64, @mutable single_distances[..]));
+
+    // RC-S1-06: `CARRIER_U64` and `CARRIER_I64` seed and produce concrete counterexamples!
+    let wide_carriers: [u64; 3] = [
+        |premise_order|::CARRIER_NONE,
+        |premise_order|::CARRIER_U64,
+        |premise_order|::CARRIER_I64
+    ];
+    mutable wide_edges: [|counterexample|::DiffEdge; 16];
+    let wide_seeded: |counterexample|::EdgePushResult = |counterexample|::seed_carrier_edges(@wide_carriers[..], 3u64, 0u64, @mutable wide_edges[..], 0u64);
+    assert_true(wide_seeded.ok && wide_seeded.edge_count == 4u64);
+    // Goal `index < 10` on unconstrained `u64` -> counterexample `index >= 10` in `[0, u64::MAX]`!
+    mutable wide_dist: [i128; 3];
+    assert_true(|counterexample|::violate_goal(
+        @mutable wide_edges[..],
+        wide_seeded.edge_count,
+        3u64,
+        make_order_atom(1u64, 0i64, |premise_order|::SUBJECT_ZERO, 10i64, |counterexample|::ATOM_LESS_THAN),
+        @mutable wide_dist[..]
+    ));
+    assert_true(wide_dist[0u64] == 0i128 && wide_dist[1u64] >= 10i128 && wide_dist[1u64] <= 18446744073709551615i128);
+    // Negative twin: unknown carrier fails closed in `seed_carrier_edges`.
+    let bad_carriers: [u64; 2] = [|premise_order|::CARRIER_NONE, 99u64];
+    let bad_seed: |counterexample|::EdgePushResult = |counterexample|::seed_carrier_edges(@bad_carriers[..], 2u64, 0u64, @mutable wide_edges[..], 0u64);
+    assert_true(!bad_seed.ok);
 }
 
 public machine test_counterexample_rows_preserve_input_order()
@@ -664,10 +690,10 @@ public machine test_counterexample_rows_preserve_input_order()
     crashes? Trap
 {
     let edges: [|counterexample|::DiffEdge; 4] = [
-        |counterexample|::DiffEdge { from: 2, to: 1, weight: 5 },
-        |counterexample|::DiffEdge { from: 1, to: 2, weight: 4 },
-        |counterexample|::DiffEdge { from: 2, to: 2, weight: 3 },
-        |counterexample|::DiffEdge { from: 1, to: 1, weight: 2 }
+        |counterexample|::DiffEdge { from: 2, to: 1, weight: 5i128 },
+        |counterexample|::DiffEdge { from: 1, to: 2, weight: 4i128 },
+        |counterexample|::DiffEdge { from: 2, to: 2, weight: 3i128 },
+        |counterexample|::DiffEdge { from: 1, to: 1, weight: 2i128 }
     ];
     let carriers: [u64; 4] = [
         |premise_order|::CARRIER_NONE,
@@ -680,8 +706,8 @@ public machine test_counterexample_rows_preserve_input_order()
     assert_true(scratch.offsets[0] == 0 && scratch.offsets[1] == 0 && scratch.offsets[2] == 2 && scratch.offsets[3] == 4 && scratch.offsets[4] == 4);
     assert_true(scratch.edge_indices[0] == 1 && scratch.edge_indices[1] == 3 && scratch.edge_indices[2] == 0 && scratch.edge_indices[3] == 2);
 
-    let minimum: |premise_order|::OptI64 = run_spfa_lower(@edges[..], 4u64, @carriers[..], 4u64, 2u64, 4u64, @mutable scratch);
-    assert_true(minimum.present && minimum.value == 0);
+    let minimum: |counterexample|::OptI128 = run_spfa_lower(@edges[..], 4u64, @carriers[..], 4u64, 2u64, 4u64, @mutable scratch);
+    assert_true(minimum.present && minimum.value == 0i128);
     assert_true(scratch.offsets[0] == 0 && scratch.offsets[1] == 0 && scratch.offsets[2] == 2 && scratch.offsets[3] == 4 && scratch.offsets[4] == 4);
     assert_true(scratch.edge_indices[0] == 0 && scratch.edge_indices[1] == 3 && scratch.edge_indices[2] == 1 && scratch.edge_indices[3] == 2);
 }
@@ -711,20 +737,20 @@ public machine test_csr_spfa_and_reverse_lower_endpoint()
 
     mutable scratch: SpfaCsrScratch;
     assert_true(run_spfa_solve(@edges[..], edge_count_5, 4u64, 16u64, @mutable scratch));
-    assert_true(scratch.distances[0u64] == 0i64);
-    let first_value: i64 = scratch.distances[1u64];
-    let second_value: i64 = scratch.distances[2u64];
-    let third_value: i64 = scratch.distances[3u64];
-    assert_true(first_value >= 10i64 && first_value <= 100i64);
-    assert_true(second_value >= 10i64 && second_value <= 100i64);
-    assert_true(third_value >= 10i64 && third_value <= 100i64);
-    assert_true(second_value >= first_value + 5i64);
-    assert_true(third_value >= second_value + 3i64);
+    assert_true(scratch.distances[0u64] == 0i128);
+    let first_value: i128 = scratch.distances[1u64];
+    let second_value: i128 = scratch.distances[2u64];
+    let third_value: i128 = scratch.distances[3u64];
+    assert_true(first_value >= 10i128 && first_value <= 100i128);
+    assert_true(second_value >= 10i128 && second_value <= 100i128);
+    assert_true(third_value >= 10i128 && third_value <= 100i128);
+    assert_true(second_value >= first_value + 5i128);
+    assert_true(third_value >= second_value + 3i128);
 
     // Reverse CSR SPFA lower bound: a >= 10, b >= 15, c >= 18.
-    let lower_bound_c: |premise_order|::OptI64 = run_spfa_lower(@edges[..], edge_count_5, @carriers[..], 4u64, 3u64, 16u64, @mutable scratch);
-    assert_true(lower_bound_c.present && lower_bound_c.value == 18i64);
-    assert_true(scratch.distances[1u64] == 10i64 && scratch.distances[2u64] == 15i64);
+    let lower_bound_c: |counterexample|::OptI128 = run_spfa_lower(@edges[..], edge_count_5, @carriers[..], 4u64, 3u64, 16u64, @mutable scratch);
+    assert_true(lower_bound_c.present && lower_bound_c.value == 18i128);
+    assert_true(scratch.distances[1u64] == 10i128 && scratch.distances[2u64] == 15i128);
 
     // Add contradictory edge `c + 1 <= a` (negative cycle!) -> both forward and reverse SPFA reject.
     let contradiction_edge_count: u64 = push_le_atom_checked(@mutable edges[..], edge_count_5, 4u64, 3u64, 1i64, 1u64, 0i64);
@@ -733,7 +759,7 @@ public machine test_csr_spfa_and_reverse_lower_endpoint()
     assert_true(!|counterexample|::lower_endpoint(@edges[..], contradiction_edge_count, @carriers[..], 4u64, 3u64, @mutable scratch.distances[..]).present);
 
     // Single-node graph (`node_count == 1`) with a negative self-loop on Zero must reject immediately.
-    let self_loop: [|counterexample|::DiffEdge; 1] = [|counterexample|::DiffEdge { from: |premise_order|::SUBJECT_ZERO, to: |premise_order|::SUBJECT_ZERO, weight: -1i64 }];
+    let self_loop: [|counterexample|::DiffEdge; 1] = [|counterexample|::DiffEdge { from: |premise_order|::SUBJECT_ZERO, to: |premise_order|::SUBJECT_ZERO, weight: -1i128 }];
     assert_true(!run_spfa_solve(@self_loop[..], 1u64, 1u64, 1u64, @mutable scratch));
 }
 

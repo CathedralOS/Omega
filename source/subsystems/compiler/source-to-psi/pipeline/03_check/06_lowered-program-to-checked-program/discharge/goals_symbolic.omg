@@ -14,6 +14,8 @@
 //   zero fail-open wildcards, strict iterative `DynamicBuffer` worklists.
 
 use {compiler_foundation}/semantic-records/scalars/scalar_terms.omg as st;
+use {lowered_program_names}/control_flow/edges.omg as lp_edges;
+use {lowered_program_names}/proofs/knowledge.omg as lp_know;
 use {lowered_program_names}/proofs/obligations.omg as lp_obl;
 use {lowered_program_names}/proofs/propositions_arena.omg as pa;
 use {lowered_program_names}/proofs/symbolic_arena.omg as sa;
@@ -31,6 +33,8 @@ use {stage06_proof_floats}/ieee_float_order.omg as flt_ord;
 use {stage06_proof_floats}/symbolic_adapter.omg as flt_adapt;
 use {stage06_proof_ordering}/premise_order.omg as ord_po;
 use {stage06_proof_prove}/prover.omg;
+use {stage06_proof_search}/fact_tables.omg as search_tables;
+use {stage06_proof_search}/splitting.omg;
 use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 use assembly_obligations.omg as asm_obl;
@@ -78,6 +82,8 @@ public const DISCHARGE_STATUS_ERR_TAMPERED_SEAL: u8 = 12u8;
 public const DISCHARGE_STATUS_ERR_KERNEL_REFUSED: u8 = 13u8;
 public const DISCHARGE_STATUS_ERR_ALLOC_FAILED: u8 = 14u8;
 public const DISCHARGE_STATUS_ERR_UNKNOWN_MODE: u8 = 15u8;
+public const DISCHARGE_STATUS_PROVED_SEARCH: u8 = 16u8;
+public const DISCHARGE_STATUS_BEYOND_FLOOR: u8 = 17u8;
 
 // Decision status codes for `decide_identity_symbolic` and `decide_case_goal_symbolic`.
 public const DECIDE_UNPROVED: u8 = 0u8;
@@ -90,7 +96,7 @@ public machine discharge_status_is_proved(
 ) -> bool8
     reaches none
 {
-    status >= DISCHARGE_STATUS_PROVED_SEAL_REUSE && status <= DISCHARGE_STATUS_PROVED_BITS_KERNEL
+    (status >= DISCHARGE_STATUS_PROVED_SEAL_REUSE && status <= DISCHARGE_STATUS_PROVED_BITS_KERNEL) || status == DISCHARGE_STATUS_PROVED_SEARCH
 }
 
 // ---------------------------------------------------------------------------
@@ -455,7 +461,8 @@ machine resolve_substituted_goal_prop(
 // closed on conserved kinds, non-propositional obligations, missing subjects, or
 // unknown obligation kinds (`>= OBL_KIND_COUNT`).
 public machine build_obligation_goal_symbolic(
-    tables: @mutable |sym_tables|::WaveCheckTables,
+    values: @[|lp_val|::ValueRow],
+    arena: @mutable |sa|::SymbolicPropArena,
     catalog: @|sym_tables|::SymbolicCatalog,
     row: |lp_obl|::ObligationRow,
     inputs: GoalBuildInputs,
@@ -474,7 +481,7 @@ public machine build_obligation_goal_symbolic(
         false ->
             match row.kind == |lp_obl|::OBL_EXECUTABLE_MEMBERSHIP {
                 true ->
-                    match inputs.explicit_goal_prop_id != |sa|::SYMBOLIC_NONE && |sa|::symbolic_arena_get_prop(@tables.body_props, inputs.explicit_goal_prop_id).found {
+                    match inputs.explicit_goal_prop_id != |sa|::SYMBOLIC_NONE && |sa|::symbolic_arena_get_prop(@$arena, inputs.explicit_goal_prop_id).found {
                         true -> GoalBuildOutcome {
                                 status: GOAL_BUILD_OK,
                                 goal_prop_id: inputs.explicit_goal_prop_id,
@@ -489,10 +496,7 @@ public machine build_obligation_goal_symbolic(
                 false ->
                     match row.kind == |lp_obl|::OBL_IRREFUTABLE_CASE {
                         true ->
-                            match inputs.explicit_goal_prop_id != |sa|::SYMBOLIC_NONE && |sa|::symbolic_arena_get_prop(
-                                    @tables.body_props,
-                                    inputs.explicit_goal_prop_id
-                                ).found {
+                            match inputs.explicit_goal_prop_id != |sa|::SYMBOLIC_NONE && |sa|::symbolic_arena_get_prop(@$arena, inputs.explicit_goal_prop_id).found {
                                 true -> GoalBuildOutcome {
                                         status: GOAL_BUILD_OK,
                                         goal_prop_id: inputs.explicit_goal_prop_id,
@@ -506,11 +510,7 @@ public machine build_obligation_goal_symbolic(
                                                 detail_code: row.kind
                                             },
                                         false -> {
-                                            let case_prop: u32 = |sa|::symbolic_arena_intern_case_membership(
-                                                @mutable tables.body_props,
-                                                inputs.case_subject_id,
-                                                row.secondary_id
-                                            );
+                                            let case_prop: u32 = |sa|::symbolic_arena_intern_case_membership(arena, inputs.case_subject_id, row.secondary_id);
                                             match case_prop != |sa|::SYMBOLIC_NONE {
                                                 true -> GoalBuildOutcome {
                                                         status: GOAL_BUILD_OK,
@@ -536,14 +536,9 @@ public machine build_obligation_goal_symbolic(
                                                 detail_code: row.kind
                                             },
                                         false -> {
-                                            let zero_term: u32 = |sa|::symbolic_arena_intern_scalar_int(
-                                                @mutable tables.body_props,
-                                                inputs.int_type_id,
-                                                0u64,
-                                                false
-                                            );
+                                            let zero_term: u32 = |sa|::symbolic_arena_intern_scalar_int(arena, inputs.int_type_id, 0u64, false);
                                             let pos_prop: u32 = |sa|::symbolic_arena_intern_scalar_relation(
-                                                @mutable tables.body_props,
+                                                arena,
                                                 |sa|::PROP_NODE_LESS_THAN,
                                                 zero_term,
                                                 inputs.width_term_id
@@ -573,7 +568,7 @@ public machine build_obligation_goal_symbolic(
                                                     },
                                                 false -> {
                                                     let eq_prop: u32 = |sa|::symbolic_arena_intern_scalar_relation(
-                                                        @mutable tables.body_props,
+                                                        arena,
                                                         |sa|::PROP_NODE_EQUAL,
                                                         inputs.left_term_id,
                                                         inputs.right_term_id
@@ -595,24 +590,36 @@ public machine build_obligation_goal_symbolic(
                                             },
                                         false ->
                                             match row.kind == |lp_obl|::OBL_THEOREM_REQUIREMENT || row.kind == |lp_obl|::OBL_CALL_REQUIREMENT {
-                                                true -> {
-                                                    let clause_id: u32 = match inputs.clause_prop_id != |sa|::SYMBOLIC_NONE {
-                                                        true -> inputs.clause_prop_id,
-                                                        false ->
-                                                            find_contract_clause_prop(
-                                                                |dynamic_buffer|::as_slice::<|sym_tables|::ContractClauseRow>(@catalog.machine_requires),
-                                                                (row.primary_id & 4294967295u64) as u32,
-                                                                (row.secondary_id & 4294967295u64) as u32,
-                                                                0u64
-                                                            )
-                                                    };
-                                                    resolve_substituted_goal_prop(@mutable tables.body_props, clause_id, true, subst_bindings)
-                                                },
+                                                true ->
+                                                    match inputs.explicit_goal_prop_id != |sa|::SYMBOLIC_NONE && |sa|::symbolic_arena_get_prop(
+                                                            @$arena,
+                                                            inputs.explicit_goal_prop_id
+                                                        ).found {
+                                                        true ->
+                                                            GoalBuildOutcome {
+                                                                status: GOAL_BUILD_OK,
+                                                                goal_prop_id: inputs.explicit_goal_prop_id,
+                                                                detail_code: 0u8
+                                                            },
+                                                        false -> {
+                                                            let clause_id: u32 = match inputs.clause_prop_id != |sa|::SYMBOLIC_NONE {
+                                                                true -> inputs.clause_prop_id,
+                                                                false ->
+                                                                    find_contract_clause_prop(
+                                                                        |dynamic_buffer|::as_slice::<|sym_tables|::ContractClauseRow>(@catalog.machine_requires),
+                                                                        (row.primary_id & 4294967295u64) as u32,
+                                                                        (row.secondary_id & 4294967295u64) as u32,
+                                                                        0u64
+                                                                    )
+                                                            };
+                                                            resolve_substituted_goal_prop(arena, clause_id, true, subst_bindings)
+                                                        }
+                                                    },
                                                 false ->
                                                     match row.kind == |lp_obl|::OBL_COLLECTION_REQUIREMENT {
                                                         true -> {
                                                             let built: GoalBuildOutcome = resolve_substituted_goal_prop(
-                                                                @mutable tables.body_props,
+                                                                arena,
                                                                 inputs.clause_prop_id,
                                                                 false,
                                                                 subst_bindings
@@ -621,7 +628,7 @@ public machine build_obligation_goal_symbolic(
                                                                 false -> built,
                                                                 true ->
                                                                     match contract_covers_goal_symbolic(
-                                                                            @tables.body_props,
+                                                                            @$arena,
                                                                             inputs.contract_prop_id,
                                                                             built.goal_prop_id,
                                                                             worklist_u32
@@ -640,7 +647,7 @@ public machine build_obligation_goal_symbolic(
                                                             match row.kind == |lp_obl|::OBL_OPERATION_SAFETY {
                                                                 true ->
                                                                     match inputs.explicit_goal_prop_id != |sa|::SYMBOLIC_NONE && |sa|::symbolic_arena_get_prop(
-                                                                            @tables.body_props,
+                                                                            @$arena,
                                                                             inputs.explicit_goal_prop_id
                                                                         ).found {
                                                                         true ->
@@ -662,14 +669,14 @@ public machine build_obligation_goal_symbolic(
                                                                                             && inputs.safety_relation_kind <= |sa|::PROP_NODE_MATH_LESS_OR_EQUAL {
                                                                                         true ->
                                                                                             |sa|::symbolic_arena_intern_math_relation(
-                                                                                                @mutable tables.body_props,
+                                                                                                arena,
                                                                                                 inputs.safety_relation_kind,
                                                                                                 inputs.left_term_id,
                                                                                                 inputs.right_term_id
                                                                                             ),
                                                                                         false ->
                                                                                             |sa|::symbolic_arena_intern_scalar_relation(
-                                                                                                @mutable tables.body_props,
+                                                                                                arena,
                                                                                                 inputs.safety_relation_kind,
                                                                                                 inputs.left_term_id,
                                                                                                 inputs.right_term_id
@@ -700,7 +707,7 @@ public machine build_obligation_goal_symbolic(
                                                                                 false -> |asm_obl|::asm_check_tag_from_obligation(row.aux_tag)
                                                                             };
                                                                             let asm_res: |asm_obl|::AsmGoalSymbolic = |asm_obl|::asm_goal_symbolic(
-                                                                                @mutable tables.body_props,
+                                                                                arena,
                                                                                 check_tag,
                                                                                 inputs.asm_primary_value_id,
                                                                                 inputs.asm_secondary_value_id,
@@ -726,29 +733,50 @@ public machine build_obligation_goal_symbolic(
                                                                         },
                                                                         false ->
                                                                             match row.kind == |lp_obl|::OBL_DATA_DOMAIN {
-                                                                                true -> {
-                                                                                    let pred_prop: u32 = match inputs.clause_prop_id != |sa|::SYMBOLIC_NONE {
-                                                                                        true -> inputs.clause_prop_id,
-                                                                                        false ->
-                                                                                            find_domain_predicate_prop(
-                                                                                                |dynamic_buffer|::as_slice::<|sym_tables|::DomainPredicateRow>(@catalog.domain_predicates),
-                                                                                                (row.secondary_id & 4294967295u64) as u32,
-                                                                                                0u64
+                                                                                true ->
+                                                                                    match inputs.explicit_goal_prop_id != |sa|::SYMBOLIC_NONE {
+                                                                                        true ->
+                                                                                            match |sa|::symbolic_arena_get_prop(
+                                                                                                    @$arena,
+                                                                                                    inputs.explicit_goal_prop_id
+                                                                                                ).found {
+                                                                                                true ->
+                                                                                                    GoalBuildOutcome {
+                                                                                                        status: GOAL_BUILD_OK,
+                                                                                                        goal_prop_id: inputs.explicit_goal_prop_id,
+                                                                                                        detail_code: 0u8
+                                                                                                    },
+                                                                                                false ->
+                                                                                                    GoalBuildOutcome {
+                                                                                                        status: GOAL_BUILD_ERR_MISSING_CONTRACT,
+                                                                                                        goal_prop_id: 0u32,
+                                                                                                        detail_code: row.kind
+                                                                                                    }
+                                                                                            },
+                                                                                        false -> {
+                                                                                            let pred_prop: u32 = match inputs.clause_prop_id != |sa|::SYMBOLIC_NONE {
+                                                                                                true -> inputs.clause_prop_id,
+                                                                                                false ->
+                                                                                                    find_domain_predicate_prop(
+                                                                                                        |dynamic_buffer|::as_slice::<|sym_tables|::DomainPredicateRow>(@catalog.domain_predicates),
+                                                                                                        (row.secondary_id & 4294967295u64) as u32,
+                                                                                                        0u64
+                                                                                                    )
+                                                                                            };
+                                                                                            resolve_substituted_goal_prop(
+                                                                                                arena,
+                                                                                                pred_prop,
+                                                                                                false,
+                                                                                                subst_bindings
                                                                                             )
-                                                                                    };
-                                                                                    resolve_substituted_goal_prop(
-                                                                                        @mutable tables.body_props,
-                                                                                        pred_prop,
-                                                                                        false,
-                                                                                        subst_bindings
-                                                                                    )
-                                                                                },
+                                                                                        }
+                                                                                    },
                                                                                 false ->
                                                                                     match row.kind == |lp_obl|::OBL_ARRIVAL_INVARIANT {
                                                                                         true ->
                                                                                             match inputs.explicit_goal_prop_id != |sa|::SYMBOLIC_NONE
                                                                                                     && |sa|::symbolic_arena_get_prop(
-                                                                                                    @tables.body_props,
+                                                                                                    @$arena,
                                                                                                     inputs.explicit_goal_prop_id
                                                                                                 ).found {
                                                                                                 true ->
@@ -778,7 +806,7 @@ public machine build_obligation_goal_symbolic(
                                                                                                             )
                                                                                                     };
                                                                                                     resolve_substituted_goal_prop(
-                                                                                                        @mutable tables.body_props,
+                                                                                                        arena,
                                                                                                         ensure_prop,
                                                                                                         false,
                                                                                                         subst_bindings
@@ -798,7 +826,7 @@ public machine build_obligation_goal_symbolic(
                                                                                                                 true ->
                                                                                                                     match inputs.explicit_goal_prop_id != |sa|::SYMBOLIC_NONE
                                                                                                                             && |sa|::symbolic_arena_get_prop(
-                                                                                                                            @tables.body_props,
+                                                                                                                            @$arena,
                                                                                                                             inputs.explicit_goal_prop_id
                                                                                                                         ).found {
                                                                                                                         true ->
@@ -810,7 +838,7 @@ public machine build_obligation_goal_symbolic(
                                                                                                                         false ->
                                                                                                                             match inputs.crash_covered_by_contract {
                                                                                                                                 true -> {
-                                                                                                                                    let truth_prop: u32 = |sa|::symbolic_arena_intern_truth(@mutable tables.body_props);
+                                                                                                                                    let truth_prop: u32 = |sa|::symbolic_arena_intern_truth(arena);
                                                                                                                                     match truth_prop != |sa|::SYMBOLIC_NONE {
                                                                                                                                         true ->
                                                                                                                                             GoalBuildOutcome {
@@ -839,7 +867,7 @@ public machine build_obligation_goal_symbolic(
                                                                                                                         true ->
                                                                                                                             match inputs.explicit_goal_prop_id != |sa|::SYMBOLIC_NONE
                                                                                                                                     && |sa|::symbolic_arena_get_prop(
-                                                                                                                                    @tables.body_props,
+                                                                                                                                    @$arena,
                                                                                                                                     inputs.explicit_goal_prop_id
                                                                                                                                 ).found {
                                                                                                                                 true ->
@@ -861,14 +889,14 @@ public machine build_obligation_goal_symbolic(
                                                                                                                                             let rank_prop: u32 = match inputs.rank_uses_math {
                                                                                                                                                 true ->
                                                                                                                                                     |sa|::symbolic_arena_intern_math_relation(
-                                                                                                                                                        @mutable tables.body_props,
+                                                                                                                                                        arena,
                                                                                                                                                         |sa|::PROP_NODE_MATH_LESS_THAN,
                                                                                                                                                         inputs.left_term_id,
                                                                                                                                                         inputs.right_term_id
                                                                                                                                                     ),
                                                                                                                                                 false ->
                                                                                                                                                     |sa|::symbolic_arena_intern_scalar_relation(
-                                                                                                                                                        @mutable tables.body_props,
+                                                                                                                                                        arena,
                                                                                                                                                         |sa|::PROP_NODE_LESS_THAN,
                                                                                                                                                         inputs.left_term_id,
                                                                                                                                                         inputs.right_term_id
@@ -915,7 +943,7 @@ public machine build_obligation_goal_symbolic(
     let final_outcome: GoalBuildOutcome = match raw_outcome.status == GOAL_BUILD_OK {
         false -> raw_outcome,
         true -> {
-            let concrete: u8 = |verify|::check_concrete_proposition_symbolic(@tables.body_props, @$tables, raw_outcome.goal_prop_id, worklist_u64);
+            let concrete: u8 = |verify|::check_concrete_proposition_symbolic(@$arena, values, raw_outcome.goal_prop_id, worklist_u64);
             match concrete == |verify|::VERIFY_OK {
                 true -> raw_outcome,
                 false -> GoalBuildOutcome {
@@ -1562,7 +1590,8 @@ public machine storage_index_oracle_insert(
 // index literal at `point` from dominating `WaveCheckTables.knowledge` rows.
 public machine storage_index_oracle_eval_symbolic(
     oracle: @mutable StorageIndexOracle,
-    tables: @|sym_tables|::WaveCheckTables,
+    knowledge: @|lp_know|::KnowledgeTable,
+    arena: @|sa|::SymbolicPropArena,
     graph: @|kis|::SymbolicGraphDom,
     point: |lp_obl|::ProgramPoint,
     value_id: u32
@@ -1573,8 +1602,8 @@ public machine storage_index_oracle_eval_symbolic(
     let outcome: StorageIndexLookup = match existing.cached {
         true -> existing,
         false -> {
-            let rows: @[|lp_val|::KnowledgeRow] = |dynamic_buffer|::as_slice::<|lp_val|::KnowledgeRow>(@tables.knowledge.rows);
-            let evaluated: StorageIndexLookup = scan_const_loop(tables, graph, rows, point, value_id, 0u64);
+            let rows: @[|lp_val|::KnowledgeRow] = |dynamic_buffer|::as_slice::<|lp_val|::KnowledgeRow>(@knowledge.rows);
+            let evaluated: StorageIndexLookup = scan_const_loop(arena, graph, rows, point, value_id, 0u64);
             _ = storage_index_oracle_insert(oracle, point, value_id, evaluated.has_constant, evaluated.constant_value);
             evaluated
         }
@@ -1620,7 +1649,7 @@ public machine storage_index_oracle_eval_symbolic(
     }
 
     machine scan_const_loop(
-        wave_tables: @|sym_tables|::WaveCheckTables,
+        prop_arena: @|sa|::SymbolicPropArena,
         dom_graph: @|kis|::SymbolicGraphDom,
         rows: @[|lp_val|::KnowledgeRow],
         target_point: |lp_obl|::ProgramPoint,
@@ -1638,16 +1667,16 @@ public machine storage_index_oracle_eval_symbolic(
                 let hit: StorageIndexLookup = match |kis|::graph_dominates_point(dom_graph, row.available_from, target_point) {
                     false -> StorageIndexLookup { cached: false, has_constant: false, constant_value: 0u64 },
                     true -> {
-                        let prop_l: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(@wave_tables.body_props, row.proposition);
+                        let prop_l: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(prop_arena, row.proposition);
                         match prop_l.found && prop_l.node.kind == |sa|::PROP_NODE_EQUAL {
-                            true -> match_value_eq_u64(@wave_tables.body_props, target_value_id, prop_l.node.a, prop_l.node.b),
+                            true -> match_value_eq_u64(prop_arena, target_value_id, prop_l.node.a, prop_l.node.b),
                             false -> StorageIndexLookup { cached: false, has_constant: false, constant_value: 0u64 }
                         }
                     }
                 };
                 match hit.has_constant {
                     true -> hit,
-                    false -> scan_const_loop(wave_tables, dom_graph, rows, target_point, target_value_id, entry_index + 1u64)
+                    false -> scan_const_loop(prop_arena, dom_graph, rows, target_point, target_value_id, entry_index + 1u64)
                 }
             }
         };
@@ -3189,6 +3218,111 @@ data BitLowerCounts [copy] {
     node_count: u64;
 }
 
+machine flatten_prop_conjunctions_for_bits(
+    arena: @|sa|::SymbolicPropArena,
+    roots: @[u32],
+    out_atoms: @mutable |dynamic_buffer|::DynamicBuffer<u32>
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match |dynamic_buffer|::allocate::<u32>(roots.length) {
+        |dynamic_buffer|::CreateOutcome::Failed -> false,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as stk_init } -> {
+            mutable stk: |dynamic_buffer|::DynamicBuffer<u32> = move stk_init;
+            let seeded: bool8 = push_rev(roots, roots.length, @mutable stk);
+            let budget: u64 = (|sa|::symbolic_arena_prop_len(arena) *| 2u64) +| (roots.length *| 2u64) +| 32u64;
+            let ok: bool8 = seeded && walk(arena, @mutable stk, out_atoms, budget);
+            |dynamic_buffer|::release::<u32>(move stk);
+            ok
+        }
+    };
+    outcome
+
+    machine push_rev(
+        src: @[u32],
+        remaining: u64,
+        dst: @mutable |dynamic_buffer|::DynamicBuffer<u32>
+    ) -> bool8
+        requires remaining <= src.length
+        reaches |virtual_memory|::OsPageMemory
+        terminates by remaining
+    {
+        let r: bool8 = match remaining == 0u64 {
+            true -> true,
+            false ->
+                match |dynamic_buffer|::push_in_place::<u32>(dst, src[remaining - 1u64]) {
+                    false -> false,
+                    true -> push_rev(src, remaining - 1u64, dst)
+                }
+        };
+        r
+    }
+
+    machine push_members_rev(
+        arena: @|sa|::SymbolicPropArena,
+        node: |sa|::PropositionNode,
+        remaining: u32,
+        dst: @mutable |dynamic_buffer|::DynamicBuffer<u32>
+    ) -> bool8
+        requires remaining <= node.b
+        reaches |virtual_memory|::OsPageMemory
+        terminates by remaining
+    {
+        let r: bool8 = match remaining == 0u32 {
+            true -> true,
+            false -> {
+                let m: |sa|::U32HandleLookup = |sa|::symbolic_arena_member_at(arena, node, remaining - 1u32);
+                let ok: bool8 = match m.found {
+                    true -> |dynamic_buffer|::push_in_place::<u32>(dst, m.handle),
+                    false -> false
+                };
+                match !ok {
+                    true -> false,
+                    false -> push_members_rev(arena, node, remaining - 1u32, dst)
+                }
+            }
+        };
+        r
+    }
+
+    machine walk(
+        arena: @|sa|::SymbolicPropArena,
+        stk: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        out_atoms: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        budget: u64
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+        terminates by budget
+    {
+        let r: bool8 = match stk.length == 0u64 {
+            true -> true,
+            false ->
+                match budget == 0u64 {
+                    true -> false,
+                    false -> {
+                        let top_idx: u64 = stk.length - 1u64;
+                        let pid: u32 = |dynamic_buffer|::as_slice::<u32>(@$stk)[top_idx];
+                        |dynamic_buffer|::truncate::<u32>(stk, top_idx);
+                        let pl: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, pid);
+                        let step_ok: bool8 = match !pl.found {
+                            true -> true,
+                            false ->
+                                match pl.node.kind == |sa|::PROP_NODE_CONJUNCTION {
+                                    true -> push_members_rev(arena, pl.node, pl.node.b, stk),
+                                    false -> |dynamic_buffer|::push_in_place::<u32>(out_atoms, pid)
+                                }
+                        };
+                        match !step_ok {
+                            true -> false,
+                            false -> walk(arena, stk, out_atoms, budget - 1u64)
+                        }
+                    }
+                }
+        };
+        r
+    }
+}
+
 machine try_known_bits_kernel_escalation(
     arena: @|sa|::SymbolicPropArena,
     goal_prop_id: u32,
@@ -3199,103 +3333,225 @@ machine try_known_bits_kernel_escalation(
     reaches |virtual_memory|::OsPageMemory
 {
     let goal_l: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, goal_prop_id);
-    let outcome: bool8 = match goal_l.found && goal_l.node.kind == |sa|::PROP_NODE_EQUAL {
-        false -> false,
-        true -> {
-            let total_premises: u64 = assumptions.length +| axioms.length;
-            let node_cap: u64 = (total_premises *| 8u64) +| 64u64;
-            let val_cap: u64 = (total_premises *| 4u64) +| 32u64;
-            let sized: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<|ce_adapt|::BitLowerFrame>(@mutable scratch.frames, node_cap) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(
-                @mutable scratch.value_ids,
-                val_cap
-            ) && |dynamic_buffer|::ensure_len_zeroed_in_place::<|ce_kb|::KnownBits128>(@mutable scratch.values, val_cap) && |dynamic_buffer|::ensure_len_zeroed_in_place::<|ce_kb|::BitTermNode128>(
-                @mutable scratch.nodes,
-                node_cap
-            ) && |dynamic_buffer|::ensure_len_zeroed_in_place::<|ce_kb|::KnownBits128>(@mutable scratch.node_bits, node_cap);
-            |dynamic_buffer|::clear::<|ce_kb|::BitEquality>(@mutable scratch.eqs);
-            match sized {
-                false -> false,
-                true -> {
-                    let g_left: |ce_adapt|::BitTermExtractResult = |ce_adapt|::symbolic_lower_bit_term_128(
-                        arena,
-                        goal_l.node.a,
-                        |dynamic_buffer|::as_mut_slice::<|ce_adapt|::BitLowerFrame>(@mutable scratch.frames),
-                        |dynamic_buffer|::as_mut_slice::<u32>(@mutable scratch.value_ids),
-                        |dynamic_buffer|::as_mut_slice::<|ce_kb|::KnownBits128>(@mutable scratch.values),
-                        0u64,
-                        |dynamic_buffer|::as_mut_slice::<|ce_kb|::BitTermNode128>(@mutable scratch.nodes),
-                        0u64
-                    );
-                    let g_right: |ce_adapt|::BitTermExtractResult = match g_left.ok && g_left.next_value_count <= scratch.value_ids.length && g_left.next_value_count <= scratch.values.length
-                            && g_left.next_node_count <= scratch.nodes.length {
-                        false -> g_left,
-                        true ->
-                            |ce_adapt|::symbolic_lower_bit_term_128(
-                                arena,
-                                goal_l.node.b,
-                                |dynamic_buffer|::as_mut_slice::<|ce_adapt|::BitLowerFrame>(@mutable scratch.frames),
-                                |dynamic_buffer|::as_mut_slice::<u32>(@mutable scratch.value_ids),
-                                |dynamic_buffer|::as_mut_slice::<|ce_kb|::KnownBits128>(@mutable scratch.values),
-                                g_left.next_value_count,
-                                |dynamic_buffer|::as_mut_slice::<|ce_kb|::BitTermNode128>(@mutable scratch.nodes),
-                                g_left.next_node_count
-                            )
-                    };
-                    match g_left.ok && g_right.ok {
-                        false -> false,
-                        true -> {
-                            let after_a: BitLowerCounts = lower_bit_premises_loop(
-                                arena,
-                                assumptions,
-                                0u64,
-                                scratch,
-                                g_right.next_value_count,
-                                g_right.next_node_count
-                            );
-                            let after_x: BitLowerCounts = lower_bit_premises_loop(arena, axioms, 0u64, scratch, after_a.value_count, after_a.node_count);
-                            let node_count: u64 = after_x.node_count;
-                            let eq_count: u64 = scratch.eqs.length;
-                            match node_count <= scratch.nodes.length && node_count <= scratch.node_bits.length && g_left.root_node < node_count
-                                    && g_right.root_node < node_count {
-                                false -> false,
-                                true -> {
-                                    let consistent: bool8 = |ce_kb|::kb128_propagate_equalities(
-                                        eq_count,
-                                        node_count,
-                                        |dynamic_buffer|::as_slice::<|ce_kb|::BitEquality>(@scratch.eqs),
-                                        |dynamic_buffer|::as_slice::<|ce_kb|::BitTermNode128>(@scratch.nodes),
-                                        |dynamic_buffer|::as_mut_slice::<|ce_kb|::KnownBits128>(@mutable scratch.values),
-                                        |dynamic_buffer|::as_mut_slice::<|ce_kb|::KnownBits128>(@mutable scratch.node_bits)
-                                    );
-                                    match !consistent {
-                                        true -> true,
+    let eligible: bool8 = goal_l.found && (goal_l.node.kind == |sa|::PROP_NODE_EQUAL || goal_l.node.kind == |sa|::PROP_NODE_CONJUNCTION);
+    let outcome: bool8 = match !eligible {
+        true -> false,
+        false ->
+            match |dynamic_buffer|::allocate::<u32>(8u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> false,
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as ga_init } ->
+                    match |dynamic_buffer|::allocate::<u32>(assumptions.length +| axioms.length +| 8u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<u32>(move ga_init);
+                            false
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as pa_init } ->
+                            match |dynamic_buffer|::allocate::<|ce_kb|::BitEquality>(8u64) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release::<u32>(move pa_init);
+                                    |dynamic_buffer|::release::<u32>(move ga_init);
+                                    false
+                                },
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as ge_init } -> {
+                                    mutable goal_atoms: |dynamic_buffer|::DynamicBuffer<u32> = move ga_init;
+                                    mutable prem_atoms: |dynamic_buffer|::DynamicBuffer<u32> = move pa_init;
+                                    mutable goal_eqs: |dynamic_buffer|::DynamicBuffer<|ce_kb|::BitEquality> = move ge_init;
+                                    let g_root: [u32; 1] = [goal_prop_id];
+                                    let flat_ok: bool8 = flatten_prop_conjunctions_for_bits(arena, @g_root[..], @mutable goal_atoms) && flatten_prop_conjunctions_for_bits(
+                                        arena,
+                                        assumptions,
+                                        @mutable prem_atoms
+                                    ) && flatten_prop_conjunctions_for_bits(arena, axioms, @mutable prem_atoms);
+                                    let g_slice: @[u32] = |dynamic_buffer|::as_slice::<u32>(@goal_atoms);
+                                    let p_slice: @[u32] = |dynamic_buffer|::as_slice::<u32>(@prem_atoms);
+                                    let proved: bool8 = match !flat_ok || g_slice.length == 0u64 {
+                                        true -> false,
                                         false -> {
-                                            |ce_kb|::kb128_eval_all_nodes(
-                                                0u64,
-                                                node_count,
-                                                |dynamic_buffer|::as_slice::<|ce_kb|::BitTermNode128>(@scratch.nodes),
-                                                |dynamic_buffer|::as_slice::<|ce_kb|::KnownBits128>(@scratch.values),
-                                                |dynamic_buffer|::as_mut_slice::<|ce_kb|::KnownBits128>(@mutable scratch.node_bits)
-                                            );
-                                            let bits_slice: @[|ce_kb|::KnownBits128] = |dynamic_buffer|::as_slice::<|ce_kb|::KnownBits128>(@scratch.node_bits);
-                                            let lb: |ce_kb|::KnownBits128 = bits_slice[g_left.root_node];
-                                            let rb: |ce_kb|::KnownBits128 = bits_slice[g_right.root_node];
-                                            let full_lo: u64 = |ce_kb|::all_bits_128_lo(lb.width);
-                                            let full_hi: u64 = |ce_kb|::all_bits_128_hi(lb.width);
-                                            lb.width > 0u32 && lb.width == rb.width && (lb.mask_lo & full_lo) == full_lo && (lb.mask_hi & full_hi) == full_hi
-                                                && (rb.mask_lo & full_lo) == full_lo && (rb.mask_hi & full_hi) == full_hi && (lb.value_lo & full_lo) == (rb.value_lo & full_lo)
-                                                && (lb.value_hi & full_hi) == (rb.value_hi & full_hi)
+                                            let total_props: u64 = g_slice.length +| p_slice.length;
+                                            let node_cap: u64 = (total_props *| 12u64) +| 64u64;
+                                            let val_cap: u64 = (total_props *| 6u64) +| 32u64;
+                                            let sized: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<|ce_adapt|::BitLowerFrame>(
+                                                @mutable scratch.frames,
+                                                node_cap
+                                            ) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable scratch.value_ids, val_cap) && |dynamic_buffer|::ensure_len_zeroed_in_place::<|ce_kb|::KnownBits128>(
+                                                @mutable scratch.values,
+                                                val_cap
+                                            ) && |dynamic_buffer|::ensure_len_zeroed_in_place::<|ce_kb|::BitTermNode128>(@mutable scratch.nodes, node_cap)
+                                                && |dynamic_buffer|::ensure_len_zeroed_in_place::<|ce_kb|::KnownBits128>(@mutable scratch.node_bits, node_cap);
+                                            |dynamic_buffer|::clear::<|ce_kb|::BitEquality>(@mutable scratch.eqs);
+                                            match !sized {
+                                                true -> false,
+                                                false -> {
+                                                    let g_counts: BitLowerCounts = lower_goal_eqs_loop(
+                                                        arena,
+                                                        g_slice,
+                                                        0u64,
+                                                        scratch,
+                                                        @mutable goal_eqs,
+                                                        0u64,
+                                                        0u64
+                                                    );
+                                                    let g_eqs_ro: @[|ce_kb|::BitEquality] = |dynamic_buffer|::as_slice::<|ce_kb|::BitEquality>(@goal_eqs);
+                                                    match g_eqs_ro.length != g_slice.length {
+                                                        true -> false,
+                                                        false -> {
+                                                            let after_p: BitLowerCounts = lower_bit_premises_loop(
+                                                                arena,
+                                                                p_slice,
+                                                                0u64,
+                                                                scratch,
+                                                                g_counts.value_count,
+                                                                g_counts.node_count
+                                                            );
+                                                            let node_count: u64 = after_p.node_count;
+                                                            let eq_count: u64 = scratch.eqs.length;
+                                                            match node_count <= scratch.nodes.length && node_count <= scratch.node_bits.length {
+                                                                false -> false,
+                                                                true -> {
+                                                                    let consistent: bool8 = |ce_kb|::kb128_propagate_equalities(
+                                                                        eq_count,
+                                                                        node_count,
+                                                                        |dynamic_buffer|::as_slice::<|ce_kb|::BitEquality>(@scratch.eqs),
+                                                                        |dynamic_buffer|::as_slice::<|ce_kb|::BitTermNode128>(@scratch.nodes),
+                                                                        |dynamic_buffer|::as_mut_slice::<|ce_kb|::KnownBits128>(@mutable scratch.values),
+                                                                        |dynamic_buffer|::as_mut_slice::<|ce_kb|::KnownBits128>(@mutable scratch.node_bits)
+                                                                    );
+                                                                    match !consistent {
+                                                                        true -> true,
+                                                                        false -> {
+                                                                            |ce_kb|::kb128_eval_all_nodes(
+                                                                                0u64,
+                                                                                node_count,
+                                                                                |dynamic_buffer|::as_slice::<|ce_kb|::BitTermNode128>(@scratch.nodes),
+                                                                                |dynamic_buffer|::as_slice::<|ce_kb|::KnownBits128>(@scratch.values),
+                                                                                |dynamic_buffer|::as_mut_slice::<|ce_kb|::KnownBits128>(@mutable scratch.node_bits)
+                                                                            );
+                                                                            let bits_slice: @[|ce_kb|::KnownBits128] = |dynamic_buffer|::as_slice::<|ce_kb|::KnownBits128>(@scratch.node_bits);
+                                                                            check_all_goal_eqs(bits_slice, node_count, g_eqs_ro, 0u64)
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
                                         }
-                                    }
+                                    };
+                                    |dynamic_buffer|::release::<|ce_kb|::BitEquality>(move goal_eqs);
+                                    |dynamic_buffer|::release::<u32>(move prem_atoms);
+                                    |dynamic_buffer|::release::<u32>(move goal_atoms);
+                                    proved
+                                }
+                            }
+                    }
+            }
+    };
+    outcome
+
+    machine lower_goal_eqs_loop(
+        p_arena: @|sa|::SymbolicPropArena,
+        goals: @[u32],
+        entry_index: u64,
+        bit_scratch: @mutable BitEscalationScratch,
+        out_goal_eqs: @mutable |dynamic_buffer|::DynamicBuffer<|ce_kb|::BitEquality>,
+        value_count: u64,
+        node_count: u64
+    ) -> BitLowerCounts
+        requires entry_index <= goals.length
+        reaches |virtual_memory|::OsPageMemory
+        terminates by goals.length - entry_index
+    {
+        let res: BitLowerCounts = match entry_index < goals.length {
+            false -> BitLowerCounts { value_count: value_count, node_count: node_count },
+            true -> {
+                let prop_l: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(p_arena, goals[entry_index]);
+                match prop_l.found && prop_l.node.kind == |sa|::PROP_NODE_EQUAL && value_count <= bit_scratch.value_ids.length && value_count <= bit_scratch.values.length
+                        && node_count <= bit_scratch.nodes.length {
+                    false -> BitLowerCounts { value_count: value_count, node_count: node_count },
+                    true -> {
+                        let lr: |ce_adapt|::BitTermExtractResult = |ce_adapt|::symbolic_lower_bit_term_128(
+                            p_arena,
+                            prop_l.node.a,
+                            |dynamic_buffer|::as_mut_slice::<|ce_adapt|::BitLowerFrame>(@mutable bit_scratch.frames),
+                            |dynamic_buffer|::as_mut_slice::<u32>(@mutable bit_scratch.value_ids),
+                            |dynamic_buffer|::as_mut_slice::<|ce_kb|::KnownBits128>(@mutable bit_scratch.values),
+                            value_count,
+                            |dynamic_buffer|::as_mut_slice::<|ce_kb|::BitTermNode128>(@mutable bit_scratch.nodes),
+                            node_count
+                        );
+                        match !lr.ok || lr.next_value_count > bit_scratch.value_ids.length || lr.next_value_count > bit_scratch.values.length
+                                || lr.next_node_count > bit_scratch.nodes.length {
+                            true -> BitLowerCounts { value_count: value_count, node_count: node_count },
+                            false -> {
+                                let rr: |ce_adapt|::BitTermExtractResult = |ce_adapt|::symbolic_lower_bit_term_128(
+                                    p_arena,
+                                    prop_l.node.b,
+                                    |dynamic_buffer|::as_mut_slice::<|ce_adapt|::BitLowerFrame>(@mutable bit_scratch.frames),
+                                    |dynamic_buffer|::as_mut_slice::<u32>(@mutable bit_scratch.value_ids),
+                                    |dynamic_buffer|::as_mut_slice::<|ce_kb|::KnownBits128>(@mutable bit_scratch.values),
+                                    lr.next_value_count,
+                                    |dynamic_buffer|::as_mut_slice::<|ce_kb|::BitTermNode128>(@mutable bit_scratch.nodes),
+                                    lr.next_node_count
+                                );
+                                match rr.ok && |dynamic_buffer|::push_in_place::<|ce_kb|::BitEquality>(
+                                        out_goal_eqs,
+                                        |ce_kb|::BitEquality { left_node: lr.root_node, right_node: rr.root_node }
+                                    ) {
+                                    true ->
+                                        lower_goal_eqs_loop(
+                                            p_arena,
+                                            goals,
+                                            entry_index + 1u64,
+                                            bit_scratch,
+                                            out_goal_eqs,
+                                            rr.next_value_count,
+                                            rr.next_node_count
+                                        ),
+                                    false -> BitLowerCounts { value_count: value_count, node_count: node_count }
                                 }
                             }
                         }
                     }
                 }
             }
-        }
-    };
-    outcome
+        };
+        res
+    }
+
+    machine check_all_goal_eqs(
+        bits_slice: @[|ce_kb|::KnownBits128],
+        node_count: u64,
+        goal_eqs: @[|ce_kb|::BitEquality],
+        entry_index: u64
+    ) -> bool8
+        requires node_count <= bits_slice.length && entry_index <= goal_eqs.length
+        reaches none
+        terminates by goal_eqs.length - entry_index
+    {
+        let r: bool8 = match entry_index == goal_eqs.length {
+            true -> true,
+            false -> {
+                let ge: |ce_kb|::BitEquality = goal_eqs[entry_index];
+                let ok: bool8 = match ge.left_node < node_count && ge.right_node < node_count {
+                    false -> false,
+                    true -> {
+                        let lb: |ce_kb|::KnownBits128 = bits_slice[ge.left_node];
+                        let rb: |ce_kb|::KnownBits128 = bits_slice[ge.right_node];
+                        let full_lo: u64 = |ce_kb|::all_bits_128_lo(lb.width);
+                        let full_hi: u64 = |ce_kb|::all_bits_128_hi(lb.width);
+                        lb.width > 0u32 && lb.width == rb.width && (lb.mask_lo & full_lo) == full_lo && (lb.mask_hi & full_hi) == full_hi && (rb.mask_lo & full_lo) == full_lo
+                            && (rb.mask_hi & full_hi) == full_hi && (lb.value_lo & full_lo) == (rb.value_lo & full_lo) && (lb.value_hi & full_hi) == (rb.value_hi & full_hi)
+                    }
+                };
+                match !ok {
+                    true -> false,
+                    false -> check_all_goal_eqs(bits_slice, node_count, goal_eqs, entry_index + 1u64)
+                }
+            }
+        };
+        r
+    }
 
     machine lower_bit_premises_loop(
         p_arena: @|sa|::SymbolicPropArena,
@@ -3327,9 +3583,10 @@ machine try_known_bits_kernel_escalation(
                             |dynamic_buffer|::as_mut_slice::<|ce_kb|::BitTermNode128>(@mutable bit_scratch.nodes),
                             node_count
                         );
-                        match lr.ok {
-                            false -> BitLowerCounts { value_count: value_count, node_count: node_count },
-                            true -> {
+                        match !lr.ok || lr.next_value_count > bit_scratch.value_ids.length || lr.next_value_count > bit_scratch.values.length
+                                || lr.next_node_count > bit_scratch.nodes.length {
+                            true -> BitLowerCounts { value_count: value_count, node_count: node_count },
+                            false -> {
                                 let rr: |ce_adapt|::BitTermExtractResult = |ce_adapt|::symbolic_lower_bit_term_128(
                                     p_arena,
                                     prop_l.node.b,
@@ -3396,6 +3653,11 @@ public data DischargeScratch [linear] {
     ord_scratch: OrderEscalationScratch;
     flt_scratch: FloatEscalationScratch;
     bit_scratch: BitEscalationScratch;
+    search_scratch: |splitting|::SearchScratch;
+    escalation_pool: |prover|::ProverScratchPool;
+    extra_axioms: |dynamic_buffer|::DynamicBuffer<u32>;
+    enable_search: bool8;
+    floor_only: bool8;
 }
 
 public data DischargeScratchCreateOutcome {
@@ -3485,30 +3747,83 @@ public machine discharge_scratch_create(
                                                                     verified_goal_table_release(move verified_goals);
                                                                     DischargeScratchCreateOutcome::Failed
                                                                 },
-                                                                BitEscalationCreateOutcome::Ok { scratch as bit_scratch } -> {
-                                                                    let {
-                                                                        first as worklist_u32,
-                                                                        second as worklist_u64,
-                                                                        third as identity_props,
-                                                                        fourth as scalar_props
-                                                                    } = move work_q;
-                                                                    DischargeScratchCreateOutcome::Ok {
-                                                                        scratch: DischargeScratch {
-                                                                            verified_goals: move verified_goals,
-                                                                            flat_oracle: move flat_oracle,
-                                                                            storage_oracle: move storage_oracle,
-                                                                            arrivals: move arrivals,
-                                                                            worklist_u32: move worklist_u32,
-                                                                            worklist_u64: move worklist_u64,
-                                                                            identity_props: move identity_props,
-                                                                            scalar_props: move scalar_props,
-                                                                            eq_scratch: move eq_scratch,
-                                                                            ord_scratch: move ord_scratch,
-                                                                            flt_scratch: move flt_scratch,
-                                                                            bit_scratch: move bit_scratch
-                                                                        }
+                                                                BitEscalationCreateOutcome::Ok { scratch as bit_scratch } ->
+                                                                    match |splitting|::try_create_search_scratch() {
+                                                                        |splitting|::SearchScratchCreateOutcome::Failed -> {
+                                                                            bit_escalation_scratch_release(move bit_scratch);
+                                                                            float_escalation_scratch_release(move flt_scratch);
+                                                                            order_escalation_scratch_release(move ord_scratch);
+                                                                            goal_release_quad::<u32, u64, u32, u32>(move work_q);
+                                                                            equality_escalation_scratch_release(move eq_scratch);
+                                                                            arrival_publication_release(move arrivals);
+                                                                            storage_index_oracle_release(move storage_oracle);
+                                                                            flat_oracle_release(move flat_oracle);
+                                                                            verified_goal_table_release(move verified_goals);
+                                                                            DischargeScratchCreateOutcome::Failed
+                                                                        },
+                                                                        |splitting|::SearchScratchCreateOutcome::Ok { scratch as search_scratch } ->
+                                                                            match |prover|::prover_pool_create() {
+                                                                                |prover|::ProverScratchPoolCreateOutcome::Failed -> {
+                                                                                    |splitting|::release_search_scratch(move search_scratch);
+                                                                                    bit_escalation_scratch_release(move bit_scratch);
+                                                                                    float_escalation_scratch_release(move flt_scratch);
+                                                                                    order_escalation_scratch_release(move ord_scratch);
+                                                                                    goal_release_quad::<u32, u64, u32, u32>(move work_q);
+                                                                                    equality_escalation_scratch_release(move eq_scratch);
+                                                                                    arrival_publication_release(move arrivals);
+                                                                                    storage_index_oracle_release(move storage_oracle);
+                                                                                    flat_oracle_release(move flat_oracle);
+                                                                                    verified_goal_table_release(move verified_goals);
+                                                                                    DischargeScratchCreateOutcome::Failed
+                                                                                },
+                                                                                |prover|::ProverScratchPoolCreateOutcome::Ok { pool as escalation_pool } ->
+                                                                                    match |dynamic_buffer|::allocate::<u32>(0u64) {
+                                                                                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                                                                                            |prover|::prover_pool_release(move escalation_pool);
+                                                                                            |splitting|::release_search_scratch(move search_scratch);
+                                                                                            bit_escalation_scratch_release(move bit_scratch);
+                                                                                            float_escalation_scratch_release(move flt_scratch);
+                                                                                            order_escalation_scratch_release(move ord_scratch);
+                                                                                            goal_release_quad::<u32, u64, u32, u32>(move work_q);
+                                                                                            equality_escalation_scratch_release(move eq_scratch);
+                                                                                            arrival_publication_release(move arrivals);
+                                                                                            storage_index_oracle_release(move storage_oracle);
+                                                                                            flat_oracle_release(move flat_oracle);
+                                                                                            verified_goal_table_release(move verified_goals);
+                                                                                            DischargeScratchCreateOutcome::Failed
+                                                                                        },
+                                                                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as extra_axioms } -> {
+                                                                                            let {
+                                                                                                first as worklist_u32,
+                                                                                                second as worklist_u64,
+                                                                                                third as identity_props,
+                                                                                                fourth as scalar_props
+                                                                                            } = move work_q;
+                                                                                            DischargeScratchCreateOutcome::Ok {
+                                                                                                scratch: DischargeScratch {
+                                                                                                    verified_goals: move verified_goals,
+                                                                                                    flat_oracle: move flat_oracle,
+                                                                                                    storage_oracle: move storage_oracle,
+                                                                                                    arrivals: move arrivals,
+                                                                                                    worklist_u32: move worklist_u32,
+                                                                                                    worklist_u64: move worklist_u64,
+                                                                                                    identity_props: move identity_props,
+                                                                                                    scalar_props: move scalar_props,
+                                                                                                    eq_scratch: move eq_scratch,
+                                                                                                    ord_scratch: move ord_scratch,
+                                                                                                    flt_scratch: move flt_scratch,
+                                                                                                    bit_scratch: move bit_scratch,
+                                                                                                    search_scratch: move search_scratch,
+                                                                                                    escalation_pool: move escalation_pool,
+                                                                                                    extra_axioms: move extra_axioms,
+                                                                                                    enable_search: true,
+                                                                                                    floor_only: false
+                                                                                                }
+                                                                                            }
+                                                                                        }
+                                                                                    }
+                                                                            }
                                                                     }
-                                                                }
                                                             }
                                                     }
                                             }
@@ -3538,8 +3853,16 @@ public machine discharge_scratch_release(
         eq_scratch,
         ord_scratch,
         flt_scratch,
-        bit_scratch
+        bit_scratch,
+        search_scratch,
+        escalation_pool,
+        extra_axioms,
+        enable_search as _,
+        floor_only as _
     } = move scratch;
+    |dynamic_buffer|::release::<u32>(move extra_axioms);
+    |prover|::prover_pool_release(move escalation_pool);
+    |splitting|::release_search_scratch(move search_scratch);
     bit_escalation_scratch_release(move bit_scratch);
     float_escalation_scratch_release(move flt_scratch);
     order_escalation_scratch_release(move ord_scratch);
@@ -3567,6 +3890,8 @@ public machine discharge_scratch_clear(
     |dynamic_buffer|::clear::<u64>(@mutable scratch.worklist_u64);
     |dynamic_buffer|::clear::<u32>(@mutable scratch.identity_props);
     |dynamic_buffer|::clear::<u32>(@mutable scratch.scalar_props);
+    |dynamic_buffer|::clear::<u32>(@mutable scratch.extra_axioms);
+    |splitting|::clear_query(@mutable scratch.search_scratch);
 }
 
 machine load_hyps_into_prover(
@@ -3604,7 +3929,7 @@ machine load_hyps_into_prover(
 machine commit_discharged_goal(
     target: DischargeTarget,
     outcome: DischargeOutcome,
-    tables: @|sym_tables|::WaveCheckTables,
+    arena: @|sa|::SymbolicPropArena,
     verify_scratch: @mutable |verify|::BatchVerifyScratch,
     ledger_batch: @mutable |ledger|::SymbolicLedgerBatch,
     discharge_scratch: @mutable DischargeScratch
@@ -3635,7 +3960,7 @@ machine commit_discharged_goal(
                                 false -> |verify|::BATCH_SOURCE_TRAIL
                             };
                             let built: |ledger|::SymbolicSealBuildOutcome = |ledger|::make_symbolic_obligation_seal(
-                                @tables.body_props,
+                                arena,
                                 target.machine_id,
                                 target.obligation_id,
                                 target.evidence_identity,
@@ -3686,7 +4011,10 @@ machine commit_discharged_goal(
 public machine discharge_goal_symbolic(
     target: DischargeTarget,
     graph: @|kis|::SymbolicGraphDom,
-    tables: @mutable |sym_tables|::WaveCheckTables,
+    knowledge: @|lp_know|::KnowledgeTable,
+    values: @[|lp_val|::ValueRow],
+    invocations: @|lp_edges|::InvocationTable,
+    arena: @mutable |sa|::SymbolicPropArena,
     catalog: @|sym_tables|::SymbolicCatalog,
     prover_pool: @mutable |prover|::ProverScratchPool,
     verify_scratch: @mutable |verify|::BatchVerifyScratch,
@@ -3703,12 +4031,7 @@ public machine discharge_goal_symbolic(
                 detail_id: target.goal_prop_id
             },
         false -> {
-            let concrete: u8 = |verify|::check_concrete_proposition_symbolic(
-                @tables.body_props,
-                @$tables,
-                target.goal_prop_id,
-                @mutable discharge_scratch.worklist_u64
-            );
+            let concrete: u8 = |verify|::check_concrete_proposition_symbolic(@$arena, values, target.goal_prop_id, @mutable discharge_scratch.worklist_u64);
             match concrete != |verify|::VERIFY_OK {
                 true -> {
                     let err_status: u8 = match concrete == |verify|::VERIFY_ERR_RIGID_VALUE {
@@ -3729,7 +4052,7 @@ public machine discharge_goal_symbolic(
                                 ledger_batch,
                                 knowledge_index,
                                 graph,
-                                @tables.body_props,
+                                @$arena,
                                 target.machine_id,
                                 target.obligation_id,
                                 target.point,
@@ -3753,7 +4076,7 @@ public machine discharge_goal_symbolic(
                                             proof_root_id: 0u32,
                                             detail_id: target.obligation_id
                                         },
-                                        @$tables,
+                                        @$arena,
                                         verify_scratch,
                                         ledger_batch,
                                         discharge_scratch
@@ -3779,14 +4102,26 @@ public machine discharge_goal_symbolic(
                                                     proof_root_id: cached_root,
                                                     detail_id: 0u32
                                                 },
-                                                @$tables,
+                                                @$arena,
                                                 verify_scratch,
                                                 ledger_batch,
                                                 discharge_scratch
                                             )
                                         },
                                         false ->
-                                            discharge_live_goal(target, graph, tables, catalog, prover_pool, verify_scratch, ledger_batch, discharge_scratch)
+                                            discharge_live_goal(
+                                                target,
+                                                graph,
+                                                knowledge,
+                                                values,
+                                                invocations,
+                                                arena,
+                                                catalog,
+                                                prover_pool,
+                                                verify_scratch,
+                                                ledger_batch,
+                                                discharge_scratch
+                                            )
                                     }
                                 }
                             }
@@ -3800,7 +4135,10 @@ public machine discharge_goal_symbolic(
     machine discharge_live_goal(
         goal_target: DischargeTarget,
         dom_graph: @|kis|::SymbolicGraphDom,
-        wave_tables: @mutable |sym_tables|::WaveCheckTables,
+        know_table: @|lp_know|::KnowledgeTable,
+        wave_values: @[|lp_val|::ValueRow],
+        wave_invocations: @|lp_edges|::InvocationTable,
+        prop_arena: @mutable |sa|::SymbolicPropArena,
         sym_catalog: @|sym_tables|::SymbolicCatalog,
         pool: @mutable |prover|::ProverScratchPool,
         v_scratch: @mutable |verify|::BatchVerifyScratch,
@@ -3812,7 +4150,10 @@ public machine discharge_goal_symbolic(
         // Step 4: Collect dominating hypotheses.
         let hyp_status: u8 = |verify|::collect_dominating_hypotheses_symbolic(
             dom_graph,
-            wave_tables,
+            know_table,
+            wave_values,
+            wave_invocations,
+            prop_arena,
             goal_target.point,
             goal_target.goal_prop_id,
             @mutable v_scratch.hypotheses,
@@ -3831,20 +4172,19 @@ public machine discharge_goal_symbolic(
                 }
             },
             false -> {
-                let goal_lookup: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(@wave_tables.body_props, goal_target.goal_prop_id);
+                let _extra_appended: bool8 = append_extra_axioms(
+                    |dynamic_buffer|::as_slice::<u32>(@d_scratch.extra_axioms),
+                    @mutable v_scratch.hypotheses.assumption_rows,
+                    @mutable v_scratch.hypotheses.assumptions,
+                    0u64
+                );
+                let goal_lookup: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(@$prop_arena, goal_target.goal_prop_id);
                 let assumptions_slice: @[u32] = |dynamic_buffer|::as_slice::<u32>(@v_scratch.hypotheses.assumptions);
                 let axioms_slice: @[u32] = |dynamic_buffer|::as_slice::<u32>(@v_scratch.hypotheses.axioms);
 
                 // Step 5A: Specialized `PROP_NODE_CASE`.
                 let case_dec: u8 = match goal_lookup.found && goal_lookup.node.kind == |sa|::PROP_NODE_CASE {
-                    true ->
-                        decide_case_goal_symbolic(
-                            @wave_tables.body_props,
-                            goal_target.goal_prop_id,
-                            assumptions_slice,
-                            axioms_slice,
-                            @mutable d_scratch.worklist_u32
-                        ),
+                    true -> decide_case_goal_symbolic(@$prop_arena, goal_target.goal_prop_id, assumptions_slice, axioms_slice, @mutable d_scratch.worklist_u32),
                     false -> DECIDE_UNPROVED
                 };
                 match case_dec == DECIDE_PROVED {
@@ -3858,7 +4198,7 @@ public machine discharge_goal_symbolic(
                         let id_dec: u8 = match goal_lookup.found && goal_lookup.node.kind == |sa|::PROP_NODE_IDENTITY {
                             true ->
                                 decide_identity_symbolic(
-                                    @wave_tables.body_props,
+                                    @$prop_arena,
                                     sym_catalog,
                                     goal_target.goal_prop_id,
                                     assumptions_slice,
@@ -3877,7 +4217,7 @@ public machine discharge_goal_symbolic(
                                 // Step 6: Canonical `W2-7A` `try_direct_proof` -> compact -> independent kernel verify.
                                 |kid|::direct_proof_arena_clear(@mutable v_scratch.proof_arena);
                                 let direct_root: u32 = |kid|::try_direct_proof(
-                                    @mutable wave_tables.body_props,
+                                    prop_arena,
                                     @mutable v_scratch.proof_arena,
                                     goal_target.goal_prop_id,
                                     assumptions_slice,
@@ -3900,7 +4240,7 @@ public machine discharge_goal_symbolic(
                                                 },
                                             true -> {
                                                 let verified: |verify|::VerifyOutcome = |verify|::verify_direct_proof_kernel(
-                                                    @wave_tables.body_props,
+                                                    @$prop_arena,
                                                     @v_scratch.proof_arena,
                                                     goal_target.goal_prop_id,
                                                     |dynamic_buffer|::as_slice::<u32>(@v_scratch.hypotheses.assumptions),
@@ -3925,7 +4265,7 @@ public machine discharge_goal_symbolic(
                                             }
                                         }
                                     },
-                                    false -> discharge_via_prover_and_kernels(goal_target, @$wave_tables, pool, v_scratch, d_scratch)
+                                    false -> discharge_via_prover_and_kernels(goal_target, wave_values.length, prop_arena, pool, v_scratch, d_scratch)
                                 }
                             }
                         }
@@ -3933,12 +4273,40 @@ public machine discharge_goal_symbolic(
                 }
             }
         };
-        commit_discharged_goal(goal_target, live_res, @$wave_tables, v_scratch, out_ledger, d_scratch)
+        commit_discharged_goal(goal_target, live_res, @$prop_arena, v_scratch, out_ledger, d_scratch)
+
+        machine append_extra_axioms(
+            extra: @[u32],
+            out_rows: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+            out_props: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+            cursor: u64
+        ) -> bool8
+            requires cursor <= extra.length
+            reaches |virtual_memory|::OsPageMemory
+            terminates by extra.length - cursor
+        {
+            let ok: bool8 = match cursor == extra.length {
+                true -> true,
+                false -> {
+                    let synth_row: u32 = ((1000000000u64 +| cursor) & 4294967295u64) as u32;
+                    let pushed: bool8 = |dynamic_buffer|::push_in_place::<u32>(out_rows, synth_row) && |dynamic_buffer|::push_in_place::<u32>(
+                        out_props,
+                        extra[cursor]
+                    );
+                    match pushed {
+                        false -> false,
+                        true -> append_extra_axioms(extra, out_rows, out_props, cursor + 1u64)
+                    }
+                }
+            };
+            ok
+        }
     }
 
     machine discharge_via_prover_and_kernels(
         goal_target: DischargeTarget,
-        wave_tables: @|sym_tables|::WaveCheckTables,
+        wave_value_count: u64,
+        prop_arena: @mutable |sa|::SymbolicPropArena,
         pool: @mutable |prover|::ProverScratchPool,
         v_scratch: @mutable |verify|::BatchVerifyScratch,
         d_scratch: @mutable DischargeScratch
@@ -3946,31 +4314,32 @@ public machine discharge_goal_symbolic(
         reaches |virtual_memory|::OsPageMemory
     {
         // Step 7: `W2-1A` `ProverScratchPool` (`DominatorTrailState` + `TrailBatch`) + online stream verification.
-        let val_cnt: u64 = match wave_tables.values.length < GOAL_HANDLE_LIMIT {
-            true -> wave_tables.values.length + 1u64,
+        let val_cnt: u64 = match wave_value_count < GOAL_HANDLE_LIMIT {
+            true -> wave_value_count + 1u64,
             false -> GOAL_HANDLE_LIMIT
         };
-        let prop_cnt: u64 = match wave_tables.body_props.props.prop_nodes.length < GOAL_HANDLE_LIMIT {
-            true -> wave_tables.body_props.props.prop_nodes.length + 1u64,
+        let prop_cnt: u64 = match prop_arena.props.prop_nodes.length < GOAL_HANDLE_LIMIT {
+            true -> prop_arena.props.prop_nodes.length + 1u64,
             false -> GOAL_HANDLE_LIMIT
         };
-        let term_cnt: u64 = match wave_tables.body_props.scalars.scalar_nodes.length < GOAL_HANDLE_LIMIT {
-            true -> wave_tables.body_props.scalars.scalar_nodes.length + 1u64,
+        let term_cnt: u64 = match prop_arena.scalars.scalar_nodes.length < GOAL_HANDLE_LIMIT {
+            true -> prop_arena.scalars.scalar_nodes.length + 1u64,
             false -> GOAL_HANDLE_LIMIT
         };
-        let began: bool8 = |prover|::prover_begin_machine(pool, val_cnt, prop_cnt, term_cnt);
+        let _unused_caller_pool_hits: u64 = pool.trail_hits;
         let assumptions_slice: @[u32] = |dynamic_buffer|::as_slice::<u32>(@v_scratch.hypotheses.assumptions);
         let axioms_slice: @[u32] = |dynamic_buffer|::as_slice::<u32>(@v_scratch.hypotheses.axioms);
+        let began: bool8 = !d_scratch.floor_only && |prover|::prover_begin_machine(@mutable d_scratch.escalation_pool, val_cnt, prop_cnt, term_cnt);
         let trail_outcome: DischargeOutcome = match began && load_hyps_into_prover(
-                pool,
-                @wave_tables.body_props,
+                @mutable d_scratch.escalation_pool,
+                @$prop_arena,
                 |dynamic_buffer|::as_slice::<u32>(@v_scratch.hypotheses.assumption_rows),
                 assumptions_slice,
                 false,
                 0u64
             ) && load_hyps_into_prover(
-                pool,
-                @wave_tables.body_props,
+                @mutable d_scratch.escalation_pool,
+                @$prop_arena,
                 |dynamic_buffer|::as_slice::<u32>(@v_scratch.hypotheses.axiom_rows),
                 axioms_slice,
                 true,
@@ -3983,8 +4352,8 @@ public machine discharge_goal_symbolic(
                 },
             true -> {
                 let proved: |prover|::ProverOutcome = |prover|::prover_discharge_goal(
-                    pool,
-                    @wave_tables.body_props,
+                    @mutable d_scratch.escalation_pool,
+                    @$prop_arena,
                     goal_target.obligation_id,
                     goal_target.goal_prop_id,
                     true
@@ -3996,7 +4365,7 @@ public machine discharge_goal_symbolic(
                             detail_id: 0u32
                         },
                     true -> {
-                        let stream_ok: |verify|::VerifyOutcome = |verify|::verify_trail_batch_online(@wave_tables.body_props, @mutable pool.batch);
+                        let stream_ok: |verify|::VerifyOutcome = |verify|::verify_trail_batch_online(@$prop_arena, @mutable d_scratch.escalation_pool.batch);
                         match stream_ok.status == |verify|::VERIFY_OK {
                             true -> DischargeOutcome {
                                     status: DISCHARGE_STATUS_PROVED_TRAIL,
@@ -4016,9 +4385,9 @@ public machine discharge_goal_symbolic(
         let final_outcome: DischargeOutcome = match trail_outcome.status != DISCHARGE_STATUS_UNPROVED {
             true -> trail_outcome,
             false ->
-                // Step 8: `W2-2` kernel escalations (Order, Float, KnownBits128).
-                match try_order_kernel_escalation(
-                        @wave_tables.body_props,
+                // Step 8: `W2-2` kernel escalations (Order, Float, KnownBits128; skipped in floor_only).
+                match !d_scratch.floor_only && try_order_kernel_escalation(
+                        @$prop_arena,
                         goal_target.goal_prop_id,
                         assumptions_slice,
                         axioms_slice,
@@ -4031,7 +4400,7 @@ public machine discharge_goal_symbolic(
                         },
                     false ->
                         match try_float_kernel_escalation(
-                                @wave_tables.body_props,
+                                @$prop_arena,
                                 goal_target.goal_prop_id,
                                 assumptions_slice,
                                 axioms_slice,
@@ -4044,7 +4413,7 @@ public machine discharge_goal_symbolic(
                                 },
                             false ->
                                 match try_known_bits_kernel_escalation(
-                                        @wave_tables.body_props,
+                                        @$prop_arena,
                                         goal_target.goal_prop_id,
                                         assumptions_slice,
                                         axioms_slice,
@@ -4055,11 +4424,124 @@ public machine discharge_goal_symbolic(
                                             proof_root_id: 0u32,
                                             detail_id: 0u32
                                         },
-                                    false -> DischargeOutcome {
-                                            status: DISCHARGE_STATUS_UNPROVED,
-                                            proof_root_id: 0u32,
-                                            detail_id: goal_target.goal_prop_id
+                                    false -> {
+                                        // Step 9: `W2-1B` full symbolic proof search (`proofs/search/splitting::symbolic_prove_under`).
+                                        let search_proved: bool8 = match !d_scratch.enable_search {
+                                            true -> false,
+                                            false -> {
+                                                mutable opts: |splitting|::SearchOptions = |splitting|::default_options();
+                                                opts.mode = match d_scratch.floor_only {
+                                                    true -> |search_tables|::MODE_FLOOR_ONLY,
+                                                    false -> |search_tables|::MODE_FULL
+                                                };
+                                                let empty_shape: [u64; 0] = [];
+                                                let s_res: |splitting|::SearchResult = |splitting|::symbolic_prove_under(
+                                                    prop_arena,
+                                                    @mutable d_scratch.search_scratch,
+                                                    assumptions_slice,
+                                                    axioms_slice,
+                                                    goal_target.goal_prop_id,
+                                                    opts,
+                                                    @empty_shape[..]
+                                                );
+                                                s_res.valid && s_res.proved
+                                            }
+                                        };
+                                        match search_proved {
+                                            true -> DischargeOutcome {
+                                                    status: DISCHARGE_STATUS_PROVED_SEARCH,
+                                                    proof_root_id: 0u32,
+                                                    detail_id: 0u32
+                                                },
+                                            false -> {
+                                                let beyond_floor: bool8 = match !d_scratch.floor_only {
+                                                    true -> false,
+                                                    false -> {
+                                                        let bf_trail: bool8 = match |prover|::prover_begin_machine(
+                                                                @mutable d_scratch.escalation_pool,
+                                                                val_cnt,
+                                                                prop_cnt,
+                                                                term_cnt
+                                                            ) && load_hyps_into_prover(
+                                                                @mutable d_scratch.escalation_pool,
+                                                                @$prop_arena,
+                                                                |dynamic_buffer|::as_slice::<u32>(@v_scratch.hypotheses.assumption_rows),
+                                                                assumptions_slice,
+                                                                false,
+                                                                0u64
+                                                            ) && load_hyps_into_prover(
+                                                                @mutable d_scratch.escalation_pool,
+                                                                @$prop_arena,
+                                                                |dynamic_buffer|::as_slice::<u32>(@v_scratch.hypotheses.axiom_rows),
+                                                                axioms_slice,
+                                                                true,
+                                                                0u64
+                                                            ) {
+                                                            false -> false,
+                                                            true -> {
+                                                                let bf_p: |prover|::ProverOutcome = |prover|::prover_discharge_goal(
+                                                                    @mutable d_scratch.escalation_pool,
+                                                                    @$prop_arena,
+                                                                    goal_target.obligation_id,
+                                                                    goal_target.goal_prop_id,
+                                                                    true
+                                                                );
+                                                                match bf_p.status == |prover|::PROVE_STATUS_PROVED_TRAIL || bf_p.status == |prover|::PROVE_STATUS_PROVED_EXACT
+                                                                        || bf_p.status == |prover|::PROVE_STATUS_PROVED_ESCALATED {
+                                                                    false -> false,
+                                                                    true ->
+                                                                        |verify|::verify_trail_batch_online(
+                                                                            @$prop_arena,
+                                                                            @mutable d_scratch.escalation_pool.batch
+                                                                        ).status == |verify|::VERIFY_OK
+                                                                }
+                                                            }
+                                                        };
+                                                        match bf_trail {
+                                                            true -> true,
+                                                            false ->
+                                                                match try_order_kernel_escalation(
+                                                                        @$prop_arena,
+                                                                        goal_target.goal_prop_id,
+                                                                        assumptions_slice,
+                                                                        axioms_slice,
+                                                                        @mutable d_scratch.ord_scratch
+                                                                    ) {
+                                                                    true -> true,
+                                                                    false ->
+                                                                        match !d_scratch.enable_search {
+                                                                            true -> false,
+                                                                            false -> {
+                                                                                mutable full_opts: |splitting|::SearchOptions = |splitting|::default_options();
+                                                                                full_opts.mode = |search_tables|::MODE_FULL;
+                                                                                let empty_shape2: [u64; 0] = [];
+                                                                                let f_res: |splitting|::SearchResult = |splitting|::symbolic_prove_under(
+                                                                                    prop_arena,
+                                                                                    @mutable d_scratch.search_scratch,
+                                                                                    assumptions_slice,
+                                                                                    axioms_slice,
+                                                                                    goal_target.goal_prop_id,
+                                                                                    full_opts,
+                                                                                    @empty_shape2[..]
+                                                                                );
+                                                                                f_res.valid && f_res.proved
+                                                                            }
+                                                                        }
+                                                                }
+                                                        }
+                                                    }
+                                                };
+                                                DischargeOutcome {
+                                                    status: match beyond_floor {
+                                                        true -> DISCHARGE_STATUS_BEYOND_FLOOR,
+                                                        false -> DISCHARGE_STATUS_UNPROVED
+                                                    },
+                                                    proof_root_id: 0u32,
+                                                    detail_id: goal_target.goal_prop_id
+                                                }
+                                            }
                                         }
+                                    }
                                 }
                         }
                 }
@@ -4726,7 +5208,10 @@ public data BatchedDischargeSummary [copy] {
 public machine discharge_obligations_batched_symbolic(
     requests: @[BatchedObligationRequest],
     graph: @|kis|::SymbolicGraphDom,
-    tables: @mutable |sym_tables|::WaveCheckTables,
+    knowledge: @|lp_know|::KnowledgeTable,
+    values: @[|lp_val|::ValueRow],
+    invocations: @|lp_edges|::InvocationTable,
+    arena: @mutable |sa|::SymbolicPropArena,
     catalog: @|sym_tables|::SymbolicCatalog,
     prover_pool: @mutable |prover|::ProverScratchPool,
     verify_scratch: @mutable |verify|::BatchVerifyScratch,
@@ -4742,7 +5227,10 @@ public machine discharge_obligations_batched_symbolic(
     batch_loop(
         requests,
         graph,
-        tables,
+        knowledge,
+        values,
+        invocations,
+        arena,
         catalog,
         prover_pool,
         verify_scratch,
@@ -4760,7 +5248,10 @@ public machine discharge_obligations_batched_symbolic(
     machine batch_loop(
         reqs: @[BatchedObligationRequest],
         dom_graph: @|kis|::SymbolicGraphDom,
-        wave_tables: @mutable |sym_tables|::WaveCheckTables,
+        know_table: @|lp_know|::KnowledgeTable,
+        wave_values: @[|lp_val|::ValueRow],
+        wave_invocations: @|lp_edges|::InvocationTable,
+        prop_arena: @mutable |sa|::SymbolicPropArena,
         sym_catalog: @|sym_tables|::SymbolicCatalog,
         pool: @mutable |prover|::ProverScratchPool,
         v_scratch: @mutable |verify|::BatchVerifyScratch,
@@ -4802,7 +5293,8 @@ public machine discharge_obligations_batched_symbolic(
                         },
                     false ->
                         build_obligation_goal_symbolic(
-                            wave_tables,
+                            wave_values,
+                            prop_arena,
                             sym_catalog,
                             req.row,
                             req.inputs,
@@ -4842,7 +5334,10 @@ public machine discharge_obligations_batched_symbolic(
                         let res: DischargeOutcome = discharge_goal_symbolic(
                             target,
                             dom_graph,
-                            wave_tables,
+                            know_table,
+                            wave_values,
+                            wave_invocations,
+                            prop_arena,
                             sym_catalog,
                             pool,
                             v_scratch,
@@ -4875,7 +5370,10 @@ public machine discharge_obligations_batched_symbolic(
                                 batch_loop(
                                     reqs,
                                     dom_graph,
-                                    wave_tables,
+                                    know_table,
+                                    wave_values,
+                                    wave_invocations,
+                                    prop_arena,
                                     sym_catalog,
                                     pool,
                                     v_scratch,

@@ -1556,6 +1556,7 @@ public machine erased_actuals_validate(
                     node.kind == |st|::SCALAR_KIND_IEEE_FLOAT_LITERAL -> true,
                     node.kind == |st|::SCALAR_KIND_BOOLEAN -> true,
                     node.kind == |st|::SCALAR_KIND_DECL_APP -> true,
+                    node.kind == |st|::SCALAR_KIND_APPLICATION -> true,
                     node.kind == |st|::SCALAR_KIND_BOOLEAN_FIELD -> {
                         let cold_lookup: |sa|::ScalarColdLookup = |sa|::symbolic_arena_get_scalar_cold(arena, node.a);
                         cold_lookup.found && cold_lookup.row.sub_tag == |st|::PLACE_VERSION_CURRENT
@@ -2169,29 +2170,98 @@ machine resolve_value_binding(
     }
 }
 
+machine reintern_field_or_extent_for_place(
+    arena: @mutable |sa|::SymbolicPropArena,
+    kind: u8,
+    version_or_zero: u8,
+    format_or_zero: u8,
+    mapped_place: u64,
+    int_type_id_or_zero: u32,
+    arena_path_start: u32,
+    arena_path_len: u32
+) -> SubstScalarOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let ps_start: u64 = arena_path_start as u64;
+    let ps_len: u64 = arena_path_len as u64;
+    let outcome: SubstScalarOutcome = match ps_start > arena.scalars.path_segments.length || ps_len > arena.scalars.path_segments.length - ps_start {
+        true -> SubstScalarOutcome { status: SUBST_REFUSED_FOREIGN, term_id: |sa|::SYMBOLIC_NONE },
+        false ->
+            match |dynamic_buffer|::allocate::<|sa|::PathSegmentRow>(ps_len) {
+                |dynamic_buffer|::CreateOutcome::Failed -> SubstScalarOutcome { status: SUBST_ALLOC_FAILED, term_id: |sa|::SYMBOLIC_NONE },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as seg_init } -> {
+                    mutable seg_buf: |dynamic_buffer|::DynamicBuffer<|sa|::PathSegmentRow> = move seg_init;
+                    let src_paths: @[|sa|::PathSegmentRow] = |dynamic_buffer|::as_slice::<|sa|::PathSegmentRow>(@arena.scalars.path_segments);
+                    let copied: bool8 = copy_path_segs(src_paths, ps_start, ps_len, 0u64, @mutable seg_buf);
+                    let interned: u32 = match copied {
+                        false -> |sa|::SYMBOLIC_NONE,
+                        true ->
+                            |sa|::symbolic_arena_intern_scalar_field_or_extent(
+                                arena,
+                                kind,
+                                version_or_zero,
+                                format_or_zero,
+                                mapped_place,
+                                int_type_id_or_zero,
+                                |dynamic_buffer|::as_slice::<|sa|::PathSegmentRow>(@seg_buf)
+                            )
+                    };
+                    |dynamic_buffer|::release::<|sa|::PathSegmentRow>(move seg_buf);
+                    match {
+                        !copied -> SubstScalarOutcome { status: SUBST_ALLOC_FAILED, term_id: |sa|::SYMBOLIC_NONE },
+                        interned == |sa|::SYMBOLIC_NONE -> SubstScalarOutcome { status: SUBST_ALLOC_FAILED, term_id: |sa|::SYMBOLIC_NONE },
+                        _ -> SubstScalarOutcome { status: SUBST_OK, term_id: interned }
+                    }
+                }
+            }
+    };
+    outcome
+
+    machine copy_path_segs(
+        src: @[|sa|::PathSegmentRow],
+        start: u64,
+        len: u64,
+        pos: u64,
+        dst: @mutable |dynamic_buffer|::DynamicBuffer<|sa|::PathSegmentRow>
+    ) -> bool8
+        requires start <= src.length && len <= src.length - start && pos <= len
+        reaches |virtual_memory|::OsPageMemory
+        terminates by len - pos
+    {
+        let r: bool8 = match pos == len {
+            true -> true,
+            false ->
+                match |dynamic_buffer|::push_in_place::<|sa|::PathSegmentRow>(dst, src[start + pos]) {
+                    false -> false,
+                    true -> copy_path_segs(src, start, len, pos + 1u64, dst)
+                }
+        };
+        r
+    }
+}
+
 machine resolve_field_binding(
-    arena: @|sa|::SymbolicPropArena,
+    arena: @mutable |sa|::SymbolicPropArena,
     bindings: @SubstBindings,
     version: u8,
+    format_or_zero: u8,
     field_kind: u8,
     root_place: u64,
+    int_type_id_or_zero: u32,
     arena_path_start: u32,
     arena_path_len: u32,
     expected_scalar_type_id: u32
 ) -> SubstScalarOutcome
-    reaches none
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: SubstScalarOutcome = match {
         bindings.mode == BINDING_MODE_COLLECTION_CONTRACT -> SubstScalarOutcome { status: SUBST_REFUSED_FOREIGN, term_id: |sa|::SYMBOLIC_NONE },
         bindings.mode == BINDING_MODE_STORAGE -> {
-            let rows: @[FieldBindingRow] = |dynamic_buffer|::as_slice::<FieldBindingRow>(@bindings.field_bindings);
-            let arena_paths: @[|sa|::PathSegmentRow] = |dynamic_buffer|::as_slice::<|sa|::PathSegmentRow>(@arena.scalars.path_segments);
-            let bind_paths: @[|sa|::PathSegmentRow] = |dynamic_buffer|::as_slice::<|sa|::PathSegmentRow>(@bindings.path_pool);
-            lookup_field_loop(
-                arena,
-                rows,
-                arena_paths,
-                bind_paths,
+            let direct: SubstScalarOutcome = lookup_field_loop(
+                @$arena,
+                |dynamic_buffer|::as_slice::<FieldBindingRow>(@bindings.field_bindings),
+                |dynamic_buffer|::as_slice::<|sa|::PathSegmentRow>(@arena.scalars.path_segments),
+                |dynamic_buffer|::as_slice::<|sa|::PathSegmentRow>(@bindings.path_pool),
                 version,
                 field_kind,
                 root_place,
@@ -2199,7 +2269,27 @@ machine resolve_field_binding(
                 arena_path_len,
                 expected_scalar_type_id,
                 0u64
-            )
+            );
+            match direct.status == SUBST_UNPROVED {
+                false -> direct,
+                true -> {
+                    let mapped_place: u64 = resolve_whole_place_binding(bindings, root_place);
+                    match mapped_place == 0u64 {
+                        true -> direct,
+                        false ->
+                            reintern_field_or_extent_for_place(
+                                arena,
+                                field_kind,
+                                version,
+                                format_or_zero,
+                                mapped_place,
+                                int_type_id_or_zero,
+                                arena_path_start,
+                                arena_path_len
+                            )
+                    }
+                }
+            }
         },
         _ -> SubstScalarOutcome { status: SUBST_REFUSED_FOREIGN, term_id: |sa|::SYMBOLIC_NONE }
     };
@@ -2275,10 +2365,37 @@ machine resolve_extent_binding(
     let outcome: SubstScalarOutcome = match {
         bindings.mode == BINDING_MODE_COLLECTION_CONTRACT -> resolve_collection_extent(arena, bindings, root_place, arena_path_len, expected_int_type_id),
         bindings.mode == BINDING_MODE_STORAGE -> {
-            let rows: @[ExtentBindingRow] = |dynamic_buffer|::as_slice::<ExtentBindingRow>(@bindings.extent_bindings);
-            let arena_paths: @[|sa|::PathSegmentRow] = |dynamic_buffer|::as_slice::<|sa|::PathSegmentRow>(@arena.scalars.path_segments);
-            let bind_paths: @[|sa|::PathSegmentRow] = |dynamic_buffer|::as_slice::<|sa|::PathSegmentRow>(@bindings.path_pool);
-            lookup_extent_loop(@$arena, rows, arena_paths, bind_paths, root_place, arena_path_start, arena_path_len, expected_int_type_id, 0u64)
+            let direct: SubstScalarOutcome = lookup_extent_loop(
+                @$arena,
+                |dynamic_buffer|::as_slice::<ExtentBindingRow>(@bindings.extent_bindings),
+                |dynamic_buffer|::as_slice::<|sa|::PathSegmentRow>(@arena.scalars.path_segments),
+                |dynamic_buffer|::as_slice::<|sa|::PathSegmentRow>(@bindings.path_pool),
+                root_place,
+                arena_path_start,
+                arena_path_len,
+                expected_int_type_id,
+                0u64
+            );
+            match direct.status == SUBST_UNPROVED {
+                false -> direct,
+                true -> {
+                    let mapped_place: u64 = resolve_whole_place_binding(bindings, root_place);
+                    match mapped_place == 0u64 {
+                        true -> direct,
+                        false ->
+                            reintern_field_or_extent_for_place(
+                                arena,
+                                |st|::SCALAR_KIND_VIEW_EXTENT,
+                                0u8,
+                                0u8,
+                                mapped_place,
+                                expected_int_type_id,
+                                arena_path_start,
+                                arena_path_len
+                            )
+                    }
+                }
+            }
         },
         _ -> SubstScalarOutcome { status: SUBST_REFUSED_FOREIGN, term_id: |sa|::SYMBOLIC_NONE }
     };
@@ -2880,8 +2997,8 @@ public machine substitute_scalar_term(
                     true -> push_u32_status(results, bound.term_id)
                 }
             },
-            node.kind == |st|::SCALAR_KIND_BOOLEAN_FIELD -> resolve_cold_field_status(@$arena, bindings, results, node, |sa|::SYMBOLIC_NONE),
-            node.kind == |st|::SCALAR_KIND_IEEE_FLOAT_FIELD -> resolve_cold_field_status(@$arena, bindings, results, node, |sa|::SYMBOLIC_NONE),
+            node.kind == |st|::SCALAR_KIND_BOOLEAN_FIELD -> resolve_cold_field_status(arena, bindings, results, node, |sa|::SYMBOLIC_NONE),
+            node.kind == |st|::SCALAR_KIND_IEEE_FLOAT_FIELD -> resolve_cold_field_status(arena, bindings, results, node, |sa|::SYMBOLIC_NONE),
             node.kind == |st|::SCALAR_KIND_INTEGER_FIELD -> {
                 let cold_lookup: |sa|::ScalarColdLookup = |sa|::symbolic_arena_get_scalar_cold(@$arena, node.a);
                 match cold_lookup.found {
@@ -2902,7 +3019,7 @@ public machine substitute_scalar_term(
                                         callable_contract_id: 0u64
                                     }
                                 );
-                                resolve_cold_field_status(@$arena, bindings, results, node, expected_ty_id)
+                                resolve_cold_field_status(arena, bindings, results, node, expected_ty_id)
                             }
                         }
                     }
@@ -3091,7 +3208,7 @@ public machine substitute_scalar_term(
     }
 
     machine resolve_cold_field_status(
-        arena: @|sa|::SymbolicPropArena,
+        arena: @mutable |sa|::SymbolicPropArena,
         bindings: @SubstBindings,
         results: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
         node: |sa|::ScalarTermNode,
@@ -3099,7 +3216,7 @@ public machine substitute_scalar_term(
     ) -> u8
         reaches |virtual_memory|::OsPageMemory
     {
-        let cold_lookup: |sa|::ScalarColdLookup = |sa|::symbolic_arena_get_scalar_cold(arena, node.a);
+        let cold_lookup: |sa|::ScalarColdLookup = |sa|::symbolic_arena_get_scalar_cold(@$arena, node.a);
         let status: u8 = match cold_lookup.found {
             false -> SUBST_REFUSED_FOREIGN,
             true -> {
@@ -3107,8 +3224,10 @@ public machine substitute_scalar_term(
                     arena,
                     bindings,
                     cold_lookup.row.sub_tag,
+                    cold_lookup.row.aux_tag,
                     node.kind,
                     cold_lookup.row.primary_id,
+                    cold_lookup.row.secondary_id,
                     cold_lookup.row.span_start,
                     cold_lookup.row.span_len,
                     expected_scalar_type_id
@@ -3831,11 +3950,13 @@ machine substitute_atomic_prop(
             false -> SubstPropOutcome { status: SUBST_REFUSED_FOREIGN, prop_id: |sa|::SYMBOLIC_NONE },
             true -> {
                 let left_sub: SubstScalarOutcome = resolve_field_binding(
-                    @$arena,
+                    arena,
                     bindings,
                     left_field.row.version,
+                    (node.flags & 255u16) as u8,
                     |st|::SCALAR_KIND_IEEE_FLOAT_FIELD,
                     left_field.row.root_place,
+                    0u32,
                     left_field.row.path_start,
                     left_field.row.path_len,
                     |sa|::SYMBOLIC_NONE
@@ -3844,11 +3965,13 @@ machine substitute_atomic_prop(
                     false -> SubstPropOutcome { status: left_sub.status, prop_id: |sa|::SYMBOLIC_NONE },
                     true -> {
                         let right_sub: SubstScalarOutcome = resolve_field_binding(
-                            @$arena,
+                            arena,
                             bindings,
                             right_field.row.version,
+                            (node.flags & 255u16) as u8,
                             |st|::SCALAR_KIND_IEEE_FLOAT_FIELD,
                             right_field.row.root_place,
+                            0u32,
                             right_field.row.path_start,
                             right_field.row.path_len,
                             |sa|::SYMBOLIC_NONE

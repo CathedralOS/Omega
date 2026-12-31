@@ -16,6 +16,7 @@ use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 use {prepared_source}/prepared_syntax_side_table.omg as prep;
 use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
 use {lowered_program_names}/lowered_types.omg;
+use {lowered_program_names}/proofs/symbolic_tables.omg as sym_tables;
 use {syntax_trees_text}/types/types.omg as references;
 use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/virtual_memory.omg;
@@ -161,7 +162,7 @@ public machine retain_candidate(
                     let bounds_ok: bool8 = match {
                         application != 0 || definition.requires_facts.count == 0 -> true,
                         template ->
-                            explicit_bounds(program, @typed.pool, owner, definition.requires_facts.count as u64) && template_zero_satisfies_static_bounds(
+                            explicit_field_bounds(program, @typed.pool, owner, definition.requires_facts.count as u64) && template_zero_satisfies_static_bounds(
                                 program,
                                 @typed.pool,
                                 owner,
@@ -788,6 +789,55 @@ machine retain_record_const_bounds(
 }
 
 public machine explicit_bounds(
+    program: @|lowered_program|::LoweredProgram,
+    pool: @|types|::TypePool,
+    owner: u32,
+    clauses: u64
+) -> bool8 {
+    explicit_field_bounds(program, pool, owner, clauses) || symbolic_data_invariants_cover(program, owner, clauses)
+}
+
+machine symbolic_data_invariants_cover(
+    program: @|lowered_program|::LoweredProgram,
+    owner: u32,
+    clauses: u64
+) -> bool8 {
+    let const_clauses: u64 = |lowered_program|::record_const_bound_clauses_for(program, owner);
+    let remaining_clauses: u64 = clauses -| const_clauses;
+    let outcome: bool8 = match {
+        remaining_clauses == 0u64 -> true,
+        !(|lowered_program|::record_for(program, owner) in |lowered_program|::SourceRecord::Fields) -> false,
+        _ -> {
+            let rows: @[|sym_tables|::DataInvariantRow] = |dynamic_buffer|::as_slice::<|sym_tables|::DataInvariantRow>(@program.symbolic_catalog.data_invariants);
+            count_owner_invariants(rows, owner, 0u64, 0u64) >= remaining_clauses
+        }
+    };
+    outcome
+
+    machine count_owner_invariants(
+        rows: @[|sym_tables|::DataInvariantRow],
+        owner: u32,
+        cursor: u64,
+        matched: u64
+    ) -> u64
+        requires cursor <= rows.length
+        terminates by rows.length - cursor
+    {
+        let total: u64 = match cursor == rows.length {
+            true -> matched,
+            false -> {
+                let next_matched: u64 = match rows[cursor].type_id == owner {
+                    true -> matched +| 1u64,
+                    false -> matched
+                };
+                count_owner_invariants(rows, owner, cursor + 1u64, next_matched)
+            }
+        };
+        total
+    }
+}
+
+machine explicit_field_bounds(
     program: @|lowered_program|::LoweredProgram,
     pool: @|types|::TypePool,
     owner: u32,
