@@ -2121,3 +2121,120 @@ machine test_snapshot_block_trail_bounds_hints_storage_and_block_param_twins()
             }
     };
 }
+
+// Positive & fail-closed negative twins for `resolve_return_place_id` on
+// `ORIGIN_BLOCK_PARAMETER` (returning a `match`-joined struct value).
+public machine test_resolve_return_place_id_block_param_twins()
+    satisfies SymbolicMachineCoordinatorTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |lp_ir|::lowered_program_create() {
+        |lp_ir|::LoweredProgramCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |lp_ir|::LoweredProgramCreateOutcome::Ok { program as prog_init } -> {
+            mutable program: |lp_ir|::LoweredProgram = move prog_init;
+            // Block 1 (empty block, no OP_BLOCK_PARAM) and Block 2 (has OP_BLOCK_PARAM arg_a=0 at inst 1).
+            let blk1: u32 = |lp_ir|::append_block(@mutable program);
+            assert_coord(blk1 == 1u32);
+            let blk2: u32 = |lp_ir|::append_block(@mutable program);
+            assert_coord(blk2 == 2u32);
+            |lp_ir|::begin_block_insts(@mutable program, blk2);
+            let bp_inst: u32 = |lp_ir|::append_inst(@mutable program, blk2, |lp_ir|::OP_BLOCK_PARAM, 0u32, 0u32, 0u32, 0u64);
+            assert_coord(bp_inst == 1u32);
+
+            // Intern root place for `locals.length + bp_inst` (= 0 + 1 = 1).
+            let bp_place: u32 = |lp_bind|::place_table_intern_root(@mutable program.wave_tables.places, bp_inst);
+            assert_coord(bp_place != 0u32);
+
+            let span: |sym_tables|::MachineWaveSpan = |sym_tables|::MachineWaveSpan {
+                machine_id: 1u32,
+                value_start: 0u32,
+                value_len: 4u32,
+                knowledge_start: 0u32,
+                knowledge_len: 0u32,
+                place_start: 0u32,
+                place_len: 1u32,
+                obligation_start: 0u32,
+                obligation_len: 0u32,
+                edge_start: 0u32,
+                edge_len: 0u32,
+                invocation_start: 0u32,
+                invocation_len: 0u32,
+                collection_start: 0u32,
+                collection_len: 0u32,
+                aux_flags: 0u32
+            };
+
+            // Value 1 (positive): ORIGIN_BLOCK_PARAMETER(block=2, param=0) -> resolves to `bp_place`.
+            let v_ok: u32 = |sym_tables|::wave_tables_push_value(
+                @mutable program.wave_tables,
+                |lp_val|::ValueRow {
+                    scalar_type: |lp_val|::SCALAR_TYPE_NONE,
+                    origin: |lp_val|::ValueOrigin {
+                        kind: |lp_val|::ORIGIN_BLOCK_PARAMETER,
+                        primary_id: 2u64,
+                        secondary_id: 0u64,
+                        after_op: 0u64
+                    },
+                    is_rigid: false,
+                    rigid_param: 0u32
+                }
+            );
+            // Value 2 (negative): mismatched `secondary_id` (param=1) -> fails closed (0).
+            let v_bad_param: u32 = |sym_tables|::wave_tables_push_value(
+                @mutable program.wave_tables,
+                |lp_val|::ValueRow {
+                    scalar_type: |lp_val|::SCALAR_TYPE_NONE,
+                    origin: |lp_val|::ValueOrigin {
+                        kind: |lp_val|::ORIGIN_BLOCK_PARAMETER,
+                        primary_id: 2u64,
+                        secondary_id: 1u64,
+                        after_op: 0u64
+                    },
+                    is_rigid: false,
+                    rigid_param: 0u32
+                }
+            );
+            // Value 3 (negative): block 1 has no OP_BLOCK_PARAM -> fails closed (0).
+            let v_empty_blk: u32 = |sym_tables|::wave_tables_push_value(
+                @mutable program.wave_tables,
+                |lp_val|::ValueRow {
+                    scalar_type: |lp_val|::SCALAR_TYPE_NONE,
+                    origin: |lp_val|::ValueOrigin {
+                        kind: |lp_val|::ORIGIN_BLOCK_PARAMETER,
+                        primary_id: 1u64,
+                        secondary_id: 0u64,
+                        after_op: 0u64
+                    },
+                    is_rigid: false,
+                    rigid_param: 0u32
+                }
+            );
+            // Value 4 (negative): out-of-bounds block id (99) -> fails closed (0).
+            let v_oob_blk: u32 = |sym_tables|::wave_tables_push_value(
+                @mutable program.wave_tables,
+                |lp_val|::ValueRow {
+                    scalar_type: |lp_val|::SCALAR_TYPE_NONE,
+                    origin: |lp_val|::ValueOrigin {
+                        kind: |lp_val|::ORIGIN_BLOCK_PARAMETER,
+                        primary_id: 99u64,
+                        secondary_id: 0u64,
+                        after_op: 0u64
+                    },
+                    is_rigid: false,
+                    rigid_param: 0u32
+                }
+            );
+
+            assert_coord(|mach|::resolve_return_place_id(@program, span, v_ok) == (bp_place as u64));
+            assert_coord(|mach|::resolve_return_place_id(@program, span, v_bad_param) == 0u64);
+            assert_coord(|mach|::resolve_return_place_id(@program, span, v_empty_blk) == 0u64);
+            assert_coord(|mach|::resolve_return_place_id(@program, span, v_oob_blk) == 0u64);
+            assert_coord(|mach|::resolve_return_place_id(@program, span, 0u32) == 0u64);
+
+            |lp_ir|::lowered_program_release(move program);
+        }
+    };
+}
