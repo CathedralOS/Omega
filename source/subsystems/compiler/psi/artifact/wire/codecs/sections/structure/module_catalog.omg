@@ -947,209 +947,6 @@ data MiddleStagesResult [copy] {
     failure: ModuleCatalogResult;
 }
 
-machine decode_access_stage_small(
-    section_offset: u64,
-    tables: @mutable ModuleCatalogTables,
-    boundary_machines: @mutable [|access_calling|::BoundaryMachineRow],
-    calling_abi_signatures: @mutable [|access_calling|::CallingAbiSignatureRow],
-    calling_policy_requests: @mutable [|access_calling|::CallingPolicyRequestRow]
-) -> |access_calling|::AccessAndCallingCatalogsResult {
-    mutable calling_signatures: [|access_calling|::CallingSignatureRow; 32];
-    |access_calling|::decode_access_and_calling_catalogs(
-        |expanded|::semantic(@tables.expanded),
-        section_offset,
-        @mutable tables.access_view_plans[..],
-        @mutable tables.access_lifecycle_plans[..],
-        @mutable tables.access_view_inputs[..],
-        @mutable tables.reborrow_restored_call_uses[..],
-        boundary_machines,
-        @mutable calling_signatures[..],
-        calling_abi_signatures,
-        calling_policy_requests
-    )
-}
-
-machine decode_access_stage_medium(
-    section_offset: u64,
-    tables: @mutable ModuleCatalogTables,
-    boundary_machines: @mutable [|access_calling|::BoundaryMachineRow],
-    calling_abi_signatures: @mutable [|access_calling|::CallingAbiSignatureRow],
-    calling_policy_requests: @mutable [|access_calling|::CallingPolicyRequestRow]
-) -> |access_calling|::AccessAndCallingCatalogsResult {
-    mutable cold_frame_guard: [u64; 513];
-    cold_frame_guard[0] = section_offset;
-    mutable calling_signatures: [|access_calling|::CallingSignatureRow; 1024];
-    |access_calling|::decode_access_and_calling_catalogs(
-        |expanded|::semantic(@tables.expanded),
-        section_offset,
-        @mutable tables.access_view_plans[..],
-        @mutable tables.access_lifecycle_plans[..],
-        @mutable tables.access_view_inputs[..],
-        @mutable tables.reborrow_restored_call_uses[..],
-        boundary_machines,
-        @mutable calling_signatures[..],
-        calling_abi_signatures,
-        calling_policy_requests
-    )
-}
-
-machine decode_access_stage_large(
-    section_offset: u64,
-    tables: @mutable ModuleCatalogTables,
-    boundary_machines: @mutable [|access_calling|::BoundaryMachineRow],
-    calling_abi_signatures: @mutable [|access_calling|::CallingAbiSignatureRow],
-    calling_policy_requests: @mutable [|access_calling|::CallingPolicyRequestRow]
-) -> |access_calling|::AccessAndCallingCatalogsResult {
-    mutable cold_frame_guard: [u64; 513];
-    cold_frame_guard[0] = section_offset;
-    mutable calling_signatures: [|access_calling|::CallingSignatureRow; DEFAULT_MACHINE_SLOTS];
-    |access_calling|::decode_access_and_calling_catalogs(
-        |expanded|::semantic(@tables.expanded),
-        section_offset,
-        @mutable tables.access_view_plans[..],
-        @mutable tables.access_lifecycle_plans[..],
-        @mutable tables.access_view_inputs[..],
-        @mutable tables.reborrow_restored_call_uses[..],
-        boundary_machines,
-        @mutable calling_signatures[..],
-        calling_abi_signatures,
-        calling_policy_requests
-    )
-}
-
-machine decode_access_stage_tiered(
-    section_offset: u64,
-    tables: @mutable ModuleCatalogTables,
-    boundary_machines: @mutable [|access_calling|::BoundaryMachineRow],
-    calling_abi_signatures: @mutable [|access_calling|::CallingAbiSignatureRow],
-    calling_policy_requests: @mutable [|access_calling|::CallingPolicyRequestRow]
-) -> |access_calling|::AccessAndCallingCatalogsResult {
-    let small: |access_calling|::AccessAndCallingCatalogsResult = decode_access_stage_small(
-        section_offset,
-        tables,
-        boundary_machines,
-        calling_abi_signatures,
-        calling_policy_requests
-    );
-    let outcome: |access_calling|::AccessAndCallingCatalogsResult = match small.status == |codec|::CODEC_ERR_COLLECTION_TOO_LONG {
-        false -> small,
-        true -> {
-            let medium: |access_calling|::AccessAndCallingCatalogsResult = decode_access_stage_medium(
-                section_offset,
-                tables,
-                boundary_machines,
-                calling_abi_signatures,
-                calling_policy_requests
-            );
-            match medium.status == |codec|::CODEC_ERR_COLLECTION_TOO_LONG {
-                false -> medium,
-                true -> decode_access_stage_large(section_offset, tables, boundary_machines, calling_abi_signatures, calling_policy_requests)
-            }
-        }
-    };
-    outcome
-}
-
-machine decode_callables_stage_small(
-    bytes: @[u8],
-    callables_offset: u64,
-    callable_contracts: @mutable [|callable_contract|::CallableContractRow],
-    callable_descriptors: @mutable [|callable_contract|::MachineDescriptorRow],
-    machine_envelopes: @mutable [|callable_contract|::OptionalEnvelopeRow],
-    boundary_envelopes: @mutable [|callable_contract|::OptionalEnvelopeRow]
-) -> |callable_contract|::CallableCatalogResult {
-    mutable declaration_envelopes: [|callable_contract|::DeclarationEnvelopeRow; 32];
-    |callable_contract|::decode_callable_catalog(
-        bytes,
-        callables_offset,
-        callable_contracts,
-        callable_descriptors,
-        machine_envelopes,
-        boundary_envelopes,
-        @mutable declaration_envelopes[..]
-    )
-}
-
-machine decode_callables_stage_medium(
-    bytes: @[u8],
-    callables_offset: u64,
-    callable_contracts: @mutable [|callable_contract|::CallableContractRow],
-    callable_descriptors: @mutable [|callable_contract|::MachineDescriptorRow],
-    machine_envelopes: @mutable [|callable_contract|::OptionalEnvelopeRow],
-    boundary_envelopes: @mutable [|callable_contract|::OptionalEnvelopeRow]
-) -> |callable_contract|::CallableCatalogResult {
-    mutable cold_frame_guard: [u64; 513];
-    cold_frame_guard[0] = callables_offset;
-    mutable declaration_envelopes: [|callable_contract|::DeclarationEnvelopeRow; 1024];
-    |callable_contract|::decode_callable_catalog(
-        bytes,
-        callables_offset,
-        callable_contracts,
-        callable_descriptors,
-        machine_envelopes,
-        boundary_envelopes,
-        @mutable declaration_envelopes[..]
-    )
-}
-
-machine decode_callables_stage_large(
-    bytes: @[u8],
-    callables_offset: u64,
-    callable_contracts: @mutable [|callable_contract|::CallableContractRow],
-    callable_descriptors: @mutable [|callable_contract|::MachineDescriptorRow],
-    machine_envelopes: @mutable [|callable_contract|::OptionalEnvelopeRow],
-    boundary_envelopes: @mutable [|callable_contract|::OptionalEnvelopeRow]
-) -> |callable_contract|::CallableCatalogResult {
-    mutable cold_frame_guard: [u64; 513];
-    cold_frame_guard[0] = callables_offset;
-    mutable declaration_envelopes: [|callable_contract|::DeclarationEnvelopeRow; DEFAULT_MACHINE_SLOTS];
-    |callable_contract|::decode_callable_catalog(
-        bytes,
-        callables_offset,
-        callable_contracts,
-        callable_descriptors,
-        machine_envelopes,
-        boundary_envelopes,
-        @mutable declaration_envelopes[..]
-    )
-}
-
-machine decode_callables_stage_tiered(
-    bytes: @[u8],
-    callables_offset: u64,
-    callable_contracts: @mutable [|callable_contract|::CallableContractRow],
-    callable_descriptors: @mutable [|callable_contract|::MachineDescriptorRow],
-    machine_envelopes: @mutable [|callable_contract|::OptionalEnvelopeRow],
-    boundary_envelopes: @mutable [|callable_contract|::OptionalEnvelopeRow]
-) -> |callable_contract|::CallableCatalogResult {
-    let small: |callable_contract|::CallableCatalogResult = decode_callables_stage_small(
-        bytes,
-        callables_offset,
-        callable_contracts,
-        callable_descriptors,
-        machine_envelopes,
-        boundary_envelopes
-    );
-    let outcome: |callable_contract|::CallableCatalogResult = match small.status == |codec|::CODEC_ERR_COLLECTION_TOO_LONG {
-        false -> small,
-        true -> {
-            let medium: |callable_contract|::CallableCatalogResult = decode_callables_stage_medium(
-                bytes,
-                callables_offset,
-                callable_contracts,
-                callable_descriptors,
-                machine_envelopes,
-                boundary_envelopes
-            );
-            match medium.status == |codec|::CODEC_ERR_COLLECTION_TOO_LONG {
-                false -> medium,
-                true -> decode_callables_stage_large(bytes, callables_offset, callable_contracts, callable_descriptors, machine_envelopes, boundary_envelopes)
-            }
-        }
-    };
-    outcome
-}
-
 machine decode_module_middle_stages_with_scratch(
     origin_offset: u64,
     section_offset: u64,
@@ -1165,26 +962,21 @@ machine decode_module_middle_stages_with_scratch(
     boundary_envelopes: @mutable [|callable_contract|::OptionalEnvelopeRow],
     calling_signatures_scratch: @mutable [|access_calling|::CallingSignatureRow],
     declaration_envelopes_scratch: @mutable [|callable_contract|::DeclarationEnvelopeRow],
-    use_external_scratch: bool8,
     counts: @mutable ModuleSectionCounts
 ) -> MiddleStagesResult {
     // Stage 7: access_and_calling (lines 200-207)
-    let access_result: |access_calling|::AccessAndCallingCatalogsResult = match use_external_scratch {
-        true ->
-            |access_calling|::decode_access_and_calling_catalogs(
-                |expanded|::semantic(@tables.expanded),
-                section_offset,
-                @mutable tables.access_view_plans[..],
-                @mutable tables.access_lifecycle_plans[..],
-                @mutable tables.access_view_inputs[..],
-                @mutable tables.reborrow_restored_call_uses[..],
-                boundary_machines,
-                calling_signatures_scratch,
-                calling_abi_signatures,
-                calling_policy_requests
-            ),
-        false -> decode_access_stage_tiered(section_offset, tables, boundary_machines, calling_abi_signatures, calling_policy_requests)
-    };
+    let access_result: |access_calling|::AccessAndCallingCatalogsResult = |access_calling|::decode_access_and_calling_catalogs(
+        |expanded|::semantic(@tables.expanded),
+        section_offset,
+        @mutable tables.access_view_plans[..],
+        @mutable tables.access_lifecycle_plans[..],
+        @mutable tables.access_view_inputs[..],
+        @mutable tables.reborrow_restored_call_uses[..],
+        boundary_machines,
+        calling_signatures_scratch,
+        calling_abi_signatures,
+        calling_policy_requests
+    );
     let outcome: MiddleStagesResult = match access_result.status != |codec|::CODEC_OK {
         true ->
             MiddleStagesResult {
@@ -1236,27 +1028,15 @@ machine decode_module_middle_stages_with_scratch(
                     counts.provider_instance_requirements_count = provider_result.counts.provider_instance_requirements_count;
                     let callables_offset: u64 = provider_result.next;
                     // Stage 9: callables (line 217)
-                    let callables_result: |callable_contract|::CallableCatalogResult = match use_external_scratch {
-                        true ->
-                            |callable_contract|::decode_callable_catalog(
-                                |expanded|::semantic(@tables.expanded),
-                                callables_offset,
-                                callable_contracts,
-                                callable_descriptors,
-                                machine_envelopes,
-                                boundary_envelopes,
-                                declaration_envelopes_scratch
-                            ),
-                        false ->
-                            decode_callables_stage_tiered(
-                                |expanded|::semantic(@tables.expanded),
-                                callables_offset,
-                                callable_contracts,
-                                callable_descriptors,
-                                machine_envelopes,
-                                boundary_envelopes
-                            )
-                    };
+                    let callables_result: |callable_contract|::CallableCatalogResult = |callable_contract|::decode_callable_catalog(
+                        |expanded|::semantic(@tables.expanded),
+                        callables_offset,
+                        callable_contracts,
+                        callable_descriptors,
+                        machine_envelopes,
+                        boundary_envelopes,
+                        declaration_envelopes_scratch
+                    );
                     match callables_result.status != |codec|::CODEC_OK {
                         true ->
                             MiddleStagesResult {
@@ -1680,12 +1460,10 @@ machine valid_declaration_names(
 }
 
 // Decodes all 14 post-prefix catalog sections (stages 2-15) starting at
-// `first_table_offset` (immediately after `identities`) through exact EOF.
-// On any refusal, returns zero counts, `next == first_table_offset`, and
-// `failed_section` in `2..=15` pinpointing the failing stage.
-// identity_scratch has exactly one slot per prefix entry. The prefix
-// hash table can be reused here while its ordered text spans stay live.
-public machine decode_module_catalog(
+// `first_table_offset` (immediately after `identities`) through exact EOF,
+// using caller-supplied `calling_signatures_scratch` and
+// `declaration_envelopes_scratch` slices with no fixed stack tiers.
+public machine decode_module_catalog_with_scratch(
     bytes: @[u8],
     first_table_offset: u64,
     identity_scratch: @mutable [|prefix|::IdentitySlot],
@@ -1703,7 +1481,9 @@ public machine decode_module_catalog(
     declaration_contracts: @mutable [|callable_contract|::MachineContractSummary],
     machines: @mutable [MachineEntryRow],
     descriptor_edges: @mutable [u64],
-    native_layouts: @mutable [|layouts|::NativeLayoutRecordRow]
+    native_layouts: @mutable [|layouts|::NativeLayoutRecordRow],
+    calling_signatures_scratch: @mutable [|access_calling|::CallingSignatureRow],
+    declaration_envelopes_scratch: @mutable [|callable_contract|::DeclarationEnvelopeRow]
 ) -> ModuleCatalogResult {
     mutable empty: [|prefix|::IdentitySlot; 1];
     mutable work: |loading|::LoadAccount;
@@ -1716,7 +1496,7 @@ public machine decode_module_catalog(
         true -> failed_module_catalog(|codec|::CODEC_ERR_LOAD_WORK_EXHAUSTED, SECTION_SEMANTIC_PREFIX, 0, first_table_offset),
         false -> {
             tables.expanded.layout.length = bytes.length;
-            decode_module_catalog_in_tables(
+            decode_module_catalog_in_tables_with_scratch(
                 first_table_offset,
                 identity_scratch,
                 tables,
@@ -1735,7 +1515,9 @@ public machine decode_module_catalog(
                 descriptor_edges,
                 native_layouts,
                 @empty[..0],
-                work
+                work,
+                calling_signatures_scratch,
+                declaration_envelopes_scratch
             )
         }
     };
@@ -1743,8 +1525,9 @@ public machine decode_module_catalog(
 }
 
 // Reuse tables.sites_scratch, tables.goals_scratch, and tables.value_slots_scratch
-// to avoid ~730 KiB of per-call stack zero-initialization.
-public machine decode_module_catalog_in_tables(
+// with caller-supplied `calling_signatures_scratch` and
+// `declaration_envelopes_scratch` slices.
+public machine decode_module_catalog_in_tables_with_scratch(
     first_table_offset: u64,
     identity_scratch: @mutable [|prefix|::IdentitySlot],
     tables: @mutable ModuleCatalogTables,
@@ -1763,7 +1546,9 @@ public machine decode_module_catalog_in_tables(
     descriptor_edges: @mutable [u64],
     native_layouts: @mutable [|layouts|::NativeLayoutRecordRow],
     keys: @[|prefix|::IdentitySlot],
-    work: |loading|::LoadAccount
+    work: |loading|::LoadAccount,
+    calling_signatures_scratch: @mutable [|access_calling|::CallingSignatureRow],
+    declaration_envelopes_scratch: @mutable [|callable_contract|::DeclarationEnvelopeRow]
 ) -> ModuleCatalogResult {
     match tables.sites_dirty {
         true -> {
@@ -1783,8 +1568,6 @@ public machine decode_module_catalog_in_tables(
         },
         false -> {}
     };
-    mutable empty_calling_signatures: [|access_calling|::CallingSignatureRow; 0];
-    mutable empty_declaration_envelopes: [|callable_contract|::DeclarationEnvelopeRow; 0];
     decode_module_catalog_in_tables_core(
         first_table_offset,
         identity_scratch,
@@ -1804,9 +1587,8 @@ public machine decode_module_catalog_in_tables(
         descriptor_edges,
         native_layouts,
         keys,
-        @mutable empty_calling_signatures[..],
-        @mutable empty_declaration_envelopes[..],
-        false
+        calling_signatures_scratch,
+        declaration_envelopes_scratch
     )
 }
 
@@ -1830,8 +1612,7 @@ machine decode_module_catalog_in_tables_core(
     native_layouts: @mutable [|layouts|::NativeLayoutRecordRow],
     keys: @[|prefix|::IdentitySlot],
     calling_signatures_scratch: @mutable [|access_calling|::CallingSignatureRow],
-    declaration_envelopes_scratch: @mutable [|callable_contract|::DeclarationEnvelopeRow],
-    use_external_scratch: bool8
+    declaration_envelopes_scratch: @mutable [|callable_contract|::DeclarationEnvelopeRow]
 ) -> ModuleCatalogResult {
     mutable counts: ModuleSectionCounts = zero_module_section_counts();
     let mid: MiddleStagesResult = decode_module_prefix_and_middle_with_scratch(
@@ -1851,7 +1632,6 @@ machine decode_module_catalog_in_tables_core(
         descriptor_edges,
         calling_signatures_scratch,
         declaration_envelopes_scratch,
-        use_external_scratch,
         @mutable counts
     );
     transition mid.ready {
@@ -1872,91 +1652,6 @@ machine decode_module_catalog_in_tables_core(
             ),
         false -> mid.failure
     }
-}
-
-public machine decode_module_catalog_with_sites(
-    first_table_offset: u64,
-    identity_scratch: @mutable [|prefix|::IdentitySlot],
-    tables: @mutable ModuleCatalogTables,
-    scalar_invariants: @mutable [|proof_crash|::InvariantSpan],
-    structural_types: @mutable [|structural|::StructuralRow],
-    boundary_machines: @mutable [|access_calling|::BoundaryMachineRow],
-    calling_abi_signatures: @mutable [|access_calling|::CallingAbiSignatureRow],
-    calling_policy_requests: @mutable [|access_calling|::CallingPolicyRequestRow],
-    unoptimized_behavior: @mutable [|provider_schema|::UnoptimizedBehaviorRow],
-    callable_contracts: @mutable [|callable_contract|::CallableContractRow],
-    callable_descriptors: @mutable [|callable_contract|::MachineDescriptorRow],
-    machine_envelopes: @mutable [|callable_contract|::OptionalEnvelopeRow],
-    boundary_envelopes: @mutable [|callable_contract|::OptionalEnvelopeRow],
-    declaration_contracts: @mutable [|callable_contract|::MachineContractSummary],
-    machines: @mutable [MachineEntryRow],
-    descriptor_edges: @mutable [u64],
-    native_layouts: @mutable [|layouts|::NativeLayoutRecordRow],
-    keys: @[|prefix|::IdentitySlot],
-    sites: @mutable |evidence|::SiteMatches,
-    goals: @mutable [|evidence|::GoalLink]
-) -> ModuleCatalogResult {
-    match tables.sites_dirty {
-        true -> {
-            |evidence|::reset_site_operation_index(@mutable tables.sites_ops_scratch, tables.sites_scratch.sparse_used || sites.sparse_used);
-            tables.sites_scratch.sparse_used = false;
-            tables.sites_dirty = false;
-        },
-        false -> {}
-    };
-    match keys.length != 0u64 {
-        true -> {
-            tables.sites_dirty = true;
-        },
-        false -> {}
-    };
-    mutable counts: ModuleSectionCounts = zero_module_section_counts();
-    let mid: MiddleStagesResult = decode_module_prefix_and_middle(
-        first_table_offset,
-        identity_scratch,
-        tables,
-        scalar_invariants,
-        structural_types,
-        boundary_machines,
-        calling_abi_signatures,
-        calling_policy_requests,
-        unoptimized_behavior,
-        callable_contracts,
-        callable_descriptors,
-        machine_envelopes,
-        boundary_envelopes,
-        descriptor_edges,
-        @mutable counts
-    );
-    let outcome: ModuleCatalogResult = match mid.ready {
-        true -> {
-            let tail_result: ModuleCatalogResult = decode_module_tail_stages(
-                first_table_offset,
-                mid.next_offset,
-                tables,
-                @structural_types[..],
-                @callable_contracts[..],
-                @callable_descriptors[..],
-                declaration_contracts,
-                machines,
-                descriptor_edges,
-                native_layouts,
-                @mutable counts,
-                keys,
-                sites,
-                goals
-            );
-            match sites.sparse_used {
-                true -> {
-                    tables.sites_scratch.sparse_used = true;
-                },
-                false -> {}
-            };
-            tail_result
-        },
-        false -> mid.failure
-    };
-    outcome
 }
 
 // Unbounded caller-supplied scratch variant eliminating stack caps on
@@ -2017,7 +1712,6 @@ public machine decode_module_catalog_with_sites_and_scratch(
         descriptor_edges,
         calling_signatures_scratch,
         declaration_envelopes_scratch,
-        true,
         @mutable counts
     );
     let outcome: ModuleCatalogResult = match mid.ready {
@@ -2087,47 +1781,6 @@ machine index_byte_domains(
     outcome
 }
 
-machine decode_module_prefix_and_middle(
-    first_table_offset: u64,
-    identity_scratch: @mutable [|prefix|::IdentitySlot],
-    tables: @mutable ModuleCatalogTables,
-    scalar_invariants: @mutable [|proof_crash|::InvariantSpan],
-    structural_types: @mutable [|structural|::StructuralRow],
-    boundary_machines: @mutable [|access_calling|::BoundaryMachineRow],
-    calling_abi_signatures: @mutable [|access_calling|::CallingAbiSignatureRow],
-    calling_policy_requests: @mutable [|access_calling|::CallingPolicyRequestRow],
-    unoptimized_behavior: @mutable [|provider_schema|::UnoptimizedBehaviorRow],
-    callable_contracts: @mutable [|callable_contract|::CallableContractRow],
-    callable_descriptors: @mutable [|callable_contract|::MachineDescriptorRow],
-    machine_envelopes: @mutable [|callable_contract|::OptionalEnvelopeRow],
-    boundary_envelopes: @mutable [|callable_contract|::OptionalEnvelopeRow],
-    descriptor_edges: @mutable [u64],
-    counts: @mutable ModuleSectionCounts
-) -> MiddleStagesResult {
-    mutable empty_sigs: [|access_calling|::CallingSignatureRow; 0];
-    mutable empty_decls: [|callable_contract|::DeclarationEnvelopeRow; 0];
-    decode_module_prefix_and_middle_with_scratch(
-        first_table_offset,
-        identity_scratch,
-        tables,
-        scalar_invariants,
-        structural_types,
-        boundary_machines,
-        calling_abi_signatures,
-        calling_policy_requests,
-        unoptimized_behavior,
-        callable_contracts,
-        callable_descriptors,
-        machine_envelopes,
-        boundary_envelopes,
-        descriptor_edges,
-        @mutable empty_sigs[..],
-        @mutable empty_decls[..],
-        false,
-        counts
-    )
-}
-
 machine decode_module_prefix_and_middle_with_scratch(
     first_table_offset: u64,
     identity_scratch: @mutable [|prefix|::IdentitySlot],
@@ -2145,7 +1798,6 @@ machine decode_module_prefix_and_middle_with_scratch(
     descriptor_edges: @mutable [u64],
     calling_signatures_scratch: @mutable [|access_calling|::CallingSignatureRow],
     declaration_envelopes_scratch: @mutable [|callable_contract|::DeclarationEnvelopeRow],
-    use_external_scratch: bool8,
     counts: @mutable ModuleSectionCounts
 ) -> MiddleStagesResult {
     let identity_count: u64 = identity_scratch.length;
@@ -2345,7 +1997,6 @@ machine decode_module_prefix_and_middle_with_scratch(
                                                 descriptor_edges,
                                                 calling_signatures_scratch,
                                                 declaration_envelopes_scratch,
-                                                use_external_scratch,
                                                 counts
                                             )
                                     }
@@ -2378,7 +2029,6 @@ machine decode_module_stage6_reach(
     descriptor_edges: @mutable [u64],
     calling_signatures_scratch: @mutable [|access_calling|::CallingSignatureRow],
     declaration_envelopes_scratch: @mutable [|callable_contract|::DeclarationEnvelopeRow],
-    use_external_scratch: bool8,
     counts: @mutable ModuleSectionCounts
 ) -> MiddleStagesResult {
     counts.structural_domain_count = domain_count;
@@ -2446,7 +2096,6 @@ machine decode_module_stage6_reach(
                 boundary_envelopes,
                 calling_signatures_scratch,
                 declaration_envelopes_scratch,
-                use_external_scratch,
                 counts
             )
         }
@@ -2517,8 +2166,7 @@ machine decode_semantic_module_core(
     descriptor_edges: @mutable [u64],
     native_layouts: @mutable [|layouts|::NativeLayoutRecordRow],
     calling_signatures_scratch: @mutable [|access_calling|::CallingSignatureRow],
-    declaration_envelopes_scratch: @mutable [|callable_contract|::DeclarationEnvelopeRow],
-    use_external_scratch: bool8
+    declaration_envelopes_scratch: @mutable [|callable_contract|::DeclarationEnvelopeRow]
 ) -> SemanticModuleResult {
     let account_open: |loading|::LoadAccountOpenResult = |loading|::load_account_open(|loading|::psi_load_limits_default(), bytes.length);
     let outcome: SemanticModuleResult = match account_open.status != |loading|::LOAD_OK {
@@ -2571,8 +2219,7 @@ machine decode_semantic_module_core(
                                 native_layouts,
                                 @identity_slots[..0],
                                 calling_signatures_scratch,
-                                declaration_envelopes_scratch,
-                                use_external_scratch
+                                declaration_envelopes_scratch
                             )
                         }
                     };
@@ -2612,54 +2259,6 @@ machine decode_semantic_module_core(
         }
     };
     outcome
-}
-
-// Decodes a complete `PSITERM\0` semantic payload from byte 0 through exact
-// EOF, chaining `decode_semantic_prefix` (stage 1) with `decode_module_catalog`
-// (stages 2-15). Rolls back to zero counts and offset 0 on any refusal.
-public machine decode_semantic_module(
-    bytes: @[u8],
-    identity_slots: @mutable [|prefix|::IdentitySlot],
-    tables: @mutable ModuleCatalogTables,
-    scalar_invariants: @mutable [|proof_crash|::InvariantSpan],
-    structural_types: @mutable [|structural|::StructuralRow],
-    boundary_machines: @mutable [|access_calling|::BoundaryMachineRow],
-    calling_abi_signatures: @mutable [|access_calling|::CallingAbiSignatureRow],
-    calling_policy_requests: @mutable [|access_calling|::CallingPolicyRequestRow],
-    unoptimized_behavior: @mutable [|provider_schema|::UnoptimizedBehaviorRow],
-    callable_contracts: @mutable [|callable_contract|::CallableContractRow],
-    callable_descriptors: @mutable [|callable_contract|::MachineDescriptorRow],
-    machine_envelopes: @mutable [|callable_contract|::OptionalEnvelopeRow],
-    boundary_envelopes: @mutable [|callable_contract|::OptionalEnvelopeRow],
-    declaration_contracts: @mutable [|callable_contract|::MachineContractSummary],
-    machines: @mutable [MachineEntryRow],
-    descriptor_edges: @mutable [u64],
-    native_layouts: @mutable [|layouts|::NativeLayoutRecordRow]
-) -> SemanticModuleResult {
-    mutable empty_calling_signatures: [|access_calling|::CallingSignatureRow; 0];
-    mutable empty_declaration_envelopes: [|callable_contract|::DeclarationEnvelopeRow; 0];
-    decode_semantic_module_core(
-        bytes,
-        identity_slots,
-        tables,
-        scalar_invariants,
-        structural_types,
-        boundary_machines,
-        calling_abi_signatures,
-        calling_policy_requests,
-        unoptimized_behavior,
-        callable_contracts,
-        callable_descriptors,
-        machine_envelopes,
-        boundary_envelopes,
-        declaration_contracts,
-        machines,
-        descriptor_edges,
-        native_layouts,
-        @mutable empty_calling_signatures[..],
-        @mutable empty_declaration_envelopes[..],
-        false
-    )
 }
 
 // Unbounded caller-supplied scratch variant of `decode_semantic_module`,
@@ -2704,8 +2303,7 @@ public machine decode_semantic_module_with_scratch(
         descriptor_edges,
         native_layouts,
         calling_signatures_scratch,
-        declaration_envelopes_scratch,
-        true
+        declaration_envelopes_scratch
     )
 }
 

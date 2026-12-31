@@ -235,6 +235,18 @@ public data ScratchAllocation<Item [copy]> {
     case Failed;
 }
 
+public machine create_scratch<Item [copy]>(
+    length: u64
+) -> ScratchAllocation<Item>
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: ScratchAllocation<Item> = match |dyn|::allocate::<Item>(length) {
+        |dyn|::CreateOutcome::Failed -> ScratchAllocation::Failed,
+        |dyn|::CreateOutcome::Ok { buffer } -> ScratchAllocation::Ok { storage: ScratchBuffer { buffer: move buffer } }
+    };
+    outcome
+}
+
 public machine create_scratch_zeroed<Item [copy]>(
     length: u64
 ) -> ScratchAllocation<Item>
@@ -245,6 +257,25 @@ public machine create_scratch_zeroed<Item [copy]>(
         |dyn|::CreateOutcome::Ok { buffer } -> ScratchAllocation::Ok { storage: ScratchBuffer { buffer: move buffer } }
     };
     outcome
+}
+
+public machine ensure_scratch_len_zeroed<Item [copy]>(
+    storage: @mutable ScratchBuffer<Item>,
+    min_length: u64
+) -> bool8
+    ensures !result || storage.buffer.length >= min_length
+    reaches |virtual_memory|::OsPageMemory
+{
+    |dyn|::ensure_len_zeroed_in_place::<Item>(@mutable storage.buffer, min_length)
+}
+
+public machine scratch_as_slice<Item [copy]>(
+    storage: @ScratchBuffer<Item>
+) -> @[Item]
+    ensures result.length == storage.buffer.length
+    reaches none
+{
+    |dyn|::as_slice::<Item>(@storage.buffer)
 }
 
 public machine scratch_as_mut_slice<Item [copy]>(

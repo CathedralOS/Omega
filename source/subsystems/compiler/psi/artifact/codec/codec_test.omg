@@ -87,6 +87,8 @@ public data TestCatalogSlices {
     machines: [|catalog|::MachineEntryRow; |catalog|::DEFAULT_MACHINE_SLOTS];
     descriptor_edges: [u64; |catalog|::DEFAULT_OPERATION_SLOTS];
     native_layouts: [|layout_cat|::NativeLayoutRecordRow; |catalog|::DEFAULT_STRUCTURAL_TYPE_SLOTS];
+    calling_signatures_scratch: [|acall|::CallingSignatureRow; |catalog|::DEFAULT_MACHINE_SLOTS];
+    declaration_envelopes_scratch: [|callable_cat|::DeclarationEnvelopeRow; |catalog|::DEFAULT_MACHINE_SLOTS];
 }
 
 public machine decode_test_semantic(
@@ -95,7 +97,7 @@ public machine decode_test_semantic(
     tables: @mutable |catalog|::ModuleCatalogTables,
     slices: @mutable TestCatalogSlices
 ) -> |catalog|::SemanticModuleResult {
-    |catalog|::decode_semantic_module(
+    |catalog|::decode_semantic_module_with_scratch(
         bytes,
         identity_slots,
         tables,
@@ -112,7 +114,9 @@ public machine decode_test_semantic(
         @mutable slices.declaration_contracts[..],
         @mutable slices.machines[..],
         @mutable slices.descriptor_edges[..],
-        @mutable slices.native_layouts[..]
+        @mutable slices.native_layouts[..],
+        @mutable slices.calling_signatures_scratch[..],
+        @mutable slices.declaration_envelopes_scratch[..]
     )
 }
 

@@ -43,6 +43,8 @@ data TestCatalogSlices {
     machines: [|catalog|::MachineEntryRow; |catalog|::DEFAULT_MACHINE_SLOTS];
     descriptor_edges: [u64; |catalog|::DEFAULT_OPERATION_SLOTS];
     native_layouts: [|layouts|::NativeLayoutRecordRow; |catalog|::DEFAULT_STRUCTURAL_TYPE_SLOTS];
+    calling_signatures_scratch: [|access_calling|::CallingSignatureRow; |catalog|::DEFAULT_MACHINE_SLOTS];
+    declaration_envelopes_scratch: [|callable_contract|::DeclarationEnvelopeRow; |catalog|::DEFAULT_MACHINE_SLOTS];
 }
 
 public data ModuleCatalogTestBuffers {
@@ -94,7 +96,7 @@ machine decode_test_semantic(
         true -> written,
         false -> 0
     };
-    |catalog|::decode_semantic_module(
+    |catalog|::decode_semantic_module_with_scratch(
         @packed[..length],
         identity_slots,
         tables,
@@ -111,7 +113,9 @@ machine decode_test_semantic(
         @mutable slices.declaration_contracts[..],
         @mutable slices.machines[..],
         @mutable slices.descriptor_edges[..],
-        @mutable slices.native_layouts[..]
+        @mutable slices.native_layouts[..],
+        @mutable slices.calling_signatures_scratch[..],
+        @mutable slices.declaration_envelopes_scratch[..]
     )
 }
 
@@ -122,7 +126,7 @@ machine decode_test_catalog(
     tables: @mutable |catalog|::ModuleCatalogTables,
     slices: @mutable TestCatalogSlices
 ) -> |catalog|::ModuleCatalogResult {
-    |catalog|::decode_module_catalog(
+    |catalog|::decode_module_catalog_with_scratch(
         bytes,
         offset,
         identity_scratch,
@@ -140,7 +144,9 @@ machine decode_test_catalog(
         @mutable slices.declaration_contracts[..],
         @mutable slices.machines[..],
         @mutable slices.descriptor_edges[..],
-        @mutable slices.native_layouts[..]
+        @mutable slices.native_layouts[..],
+        @mutable slices.calling_signatures_scratch[..],
+        @mutable slices.declaration_envelopes_scratch[..]
     )
 }
 

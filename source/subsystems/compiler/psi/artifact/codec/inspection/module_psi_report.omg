@@ -8,6 +8,8 @@
 // - `module_psi_report/extended_operation_writers.omg`: float, SIMD, atomic, register/descriptor, activation, CallMachine, byte-sequence, and layout operation writers
 // - `module_psi_report/operation_writers.omg`: scalar, call, cleanup, element-view, and structural operation writers
 // - `module_psi_report/block_and_sync_writers.omg`: block terminators, crash guards, machine blocks, and sync projections
+use {psi_publication_records}/metadata_arena.omg;
+use inspection/inspection_arena.omg;
 use inspection/module_psi_report/format_primitives.omg;
 use inspection/module_psi_report/contract_scanners.omg as scan;
 use inspection/module_psi_report/declaration_writers.omg as decl_w;
@@ -137,140 +139,101 @@ machine inspect_non_scalar_selected_in(
     outcome
 }
 
-machine inspect_non_scalar_selected_small(
-    bytes: @[u8],
-    limits: |closed|::PsiLoadLimits,
-    selected: @[u8],
-    output_bytes: @mutable [u8],
-    tables: @mutable |catalog|::ModuleCatalogTables
-) -> ReportTierOutcome {
-    mutable cold_frame_guard: [u64; 513];
-    cold_frame_guard[0] = bytes.length;
-    mutable identities: [|prefix|::IdentitySlot; 2048];
-    mutable structural_types: [|structural|::StructuralRow; 64];
-    mutable boundary_machines: [|access_calling|::BoundaryMachineRow; 64];
-    mutable calling_abi_signatures: [|access_calling|::CallingAbiSignatureRow; 64];
-    mutable callable_descriptors: [|callable_contract|::MachineDescriptorRow; 64];
-    mutable boundary_envelopes: [|callable_contract|::OptionalEnvelopeRow; 64];
-    mutable machines: [|catalog|::MachineEntryRow; 64];
-    mutable native_layouts: [|layouts|::NativeLayoutRecordRow; 64];
-    inspect_non_scalar_selected_in(
-        bytes,
-        limits,
-        selected,
-        output_bytes,
-        tables,
-        @mutable identities[..],
-        @mutable structural_types[..],
-        @mutable boundary_machines[..],
-        @mutable calling_abi_signatures[..],
-        @mutable callable_descriptors[..],
-        @mutable boundary_envelopes[..],
-        @mutable machines[..],
-        @mutable native_layouts[..],
-        true
-    )
-}
-
-machine inspect_non_scalar_selected_medium(
-    bytes: @[u8],
-    limits: |closed|::PsiLoadLimits,
-    selected: @[u8],
-    output_bytes: @mutable [u8],
-    tables: @mutable |catalog|::ModuleCatalogTables
-) -> ReportTierOutcome {
-    mutable cold_frame_guard: [u64; 513];
-    cold_frame_guard[0] = bytes.length;
-    mutable identities: [|prefix|::IdentitySlot; 32768];
-    mutable structural_types: [|structural|::StructuralRow; 256];
-    mutable boundary_machines: [|access_calling|::BoundaryMachineRow; 1024];
-    mutable calling_abi_signatures: [|access_calling|::CallingAbiSignatureRow; 1024];
-    mutable callable_descriptors: [|callable_contract|::MachineDescriptorRow; 1024];
-    mutable boundary_envelopes: [|callable_contract|::OptionalEnvelopeRow; 1024];
-    mutable machines: [|catalog|::MachineEntryRow; 1024];
-    mutable native_layouts: [|layouts|::NativeLayoutRecordRow; 256];
-    inspect_non_scalar_selected_in(
-        bytes,
-        limits,
-        selected,
-        output_bytes,
-        tables,
-        @mutable identities[..],
-        @mutable structural_types[..],
-        @mutable boundary_machines[..],
-        @mutable calling_abi_signatures[..],
-        @mutable callable_descriptors[..],
-        @mutable boundary_envelopes[..],
-        @mutable machines[..],
-        @mutable native_layouts[..],
-        true
-    )
-}
-
-machine inspect_non_scalar_selected_large(
-    bytes: @[u8],
-    limits: |closed|::PsiLoadLimits,
-    selected: @[u8],
-    output_bytes: @mutable [u8],
-    tables: @mutable |catalog|::ModuleCatalogTables
-) -> ReportWriteResult {
-    mutable cold_frame_guard: [u64; 513];
-    cold_frame_guard[0] = bytes.length;
-    mutable identities: [|prefix|::IdentitySlot; |prefix|::DEFAULT_IDENTITY_SLOTS];
-    mutable structural_types: [|structural|::StructuralRow; |catalog|::DEFAULT_STRUCTURAL_TYPE_SLOTS];
-    mutable boundary_machines: [|access_calling|::BoundaryMachineRow; |catalog|::DEFAULT_MACHINE_SLOTS];
-    mutable calling_abi_signatures: [|access_calling|::CallingAbiSignatureRow; |catalog|::DEFAULT_MACHINE_SLOTS];
-    mutable callable_descriptors: [|callable_contract|::MachineDescriptorRow; |catalog|::DEFAULT_MACHINE_SLOTS];
-    mutable boundary_envelopes: [|callable_contract|::OptionalEnvelopeRow; |catalog|::DEFAULT_MACHINE_SLOTS];
-    mutable machines: [|catalog|::MachineEntryRow; |catalog|::DEFAULT_MACHINE_SLOTS];
-    mutable native_layouts: [|layouts|::NativeLayoutRecordRow; |catalog|::DEFAULT_STRUCTURAL_TYPE_SLOTS];
-    let outcome: ReportWriteResult = match inspect_non_scalar_selected_in(
-            bytes,
-            limits,
-            selected,
-            output_bytes,
-            tables,
-            @mutable identities[..],
-            @mutable structural_types[..],
-            @mutable boundary_machines[..],
-            @mutable calling_abi_signatures[..],
-            @mutable callable_descriptors[..],
-            @mutable boundary_envelopes[..],
-            @mutable machines[..],
-            @mutable native_layouts[..],
-            false
-        ) {
-        ReportTierOutcome::Done { result } -> result,
-        ReportTierOutcome::Retry -> ReportWriteResult { ok: false, written: 0 }
-    };
-    outcome
-}
-
 machine inspect_non_scalar_selected_checked(
     bytes: @[u8],
     limits: |closed|::PsiLoadLimits,
     selected: @[u8],
     output_bytes: @mutable [u8]
 ) -> ReportWriteResult {
-    mutable tables: |catalog|::ModuleCatalogTables;
-    let outcome: ReportWriteResult = match {
-        bytes.length <= 32768u64 ->
-            match inspect_non_scalar_selected_small(bytes, limits, selected, output_bytes, @mutable tables) {
-                ReportTierOutcome::Done { result } -> result,
-                ReportTierOutcome::Retry ->
-                    match inspect_non_scalar_selected_medium(bytes, limits, selected, output_bytes, @mutable tables) {
-                        ReportTierOutcome::Done { result } -> result,
-                        ReportTierOutcome::Retry -> inspect_non_scalar_selected_large(bytes, limits, selected, output_bytes, @mutable tables)
-                    }
-            },
-        bytes.length <= 524288u64 ->
-            match inspect_non_scalar_selected_medium(bytes, limits, selected, output_bytes, @mutable tables) {
-                ReportTierOutcome::Done { result } -> result,
-                ReportTierOutcome::Retry -> inspect_non_scalar_selected_large(bytes, limits, selected, output_bytes, @mutable tables)
-            },
-        _ -> inspect_non_scalar_selected_large(bytes, limits, selected, output_bytes, @mutable tables)
+    let outcome: ReportWriteResult = match |inspection_arena|::create_report_tables_arena() {
+        |inspection_arena|::ReportTablesArenaAlloc::Failed -> ReportWriteResult { ok: false, written: 0 },
+        |inspection_arena|::ReportTablesArenaAlloc::Ok { arena as created } -> {
+            mutable arena: |inspection_arena|::ReportTablesArena = move created;
+            mutable tables: |catalog|::ModuleCatalogTables;
+            let initial_ids: u64 = match bytes.length > 65536u64 {
+                true -> 4096u64,
+                false -> 256u64
+            };
+            let initial_rows: u64 = match bytes.length > 65536u64 {
+                true -> 256u64,
+                false -> 32u64
+            };
+            let res: ReportWriteResult = attempt_inspect(
+                bytes,
+                limits,
+                selected,
+                output_bytes,
+                @mutable tables,
+                @mutable arena,
+                initial_ids,
+                initial_rows,
+                14u64
+            );
+            |inspection_arena|::release_report_tables_arena(move arena);
+            res
+        }
     };
     outcome
+
+    machine attempt_inspect(
+        bytes: @[u8],
+        limits: |closed|::PsiLoadLimits,
+        selected: @[u8],
+        output_bytes: @mutable [u8],
+        tables: @mutable |catalog|::ModuleCatalogTables,
+        arena: @mutable |inspection_arena|::ReportTablesArena,
+        id_cap: u64,
+        row_cap: u64,
+        remaining: u64
+    ) -> ReportWriteResult
+        terminates by remaining
+    {
+        let outcome: ReportWriteResult = match |inspection_arena|::reserve_report_tables_arena(arena, id_cap, row_cap) {
+            false -> ReportWriteResult { ok: false, written: 0 },
+            true -> {
+                tables.expanded.layout.length = 0u64;
+                let allow_retry: bool8 = remaining > 0u64;
+                match inspect_non_scalar_selected_in(
+                        bytes,
+                        limits,
+                        selected,
+                        output_bytes,
+                        tables,
+                        |metadata_arena|::scratch_as_mut_slice::<|prefix|::IdentitySlot>(@mutable arena.identities),
+                        |metadata_arena|::scratch_as_mut_slice::<|structural|::StructuralRow>(@mutable arena.structural_types),
+                        |metadata_arena|::scratch_as_mut_slice::<|access_calling|::BoundaryMachineRow>(@mutable arena.boundary_machines),
+                        |metadata_arena|::scratch_as_mut_slice::<|access_calling|::CallingAbiSignatureRow>(@mutable arena.calling_abi_signatures),
+                        |metadata_arena|::scratch_as_mut_slice::<|callable_contract|::MachineDescriptorRow>(@mutable arena.callable_descriptors),
+                        |metadata_arena|::scratch_as_mut_slice::<|callable_contract|::OptionalEnvelopeRow>(@mutable arena.boundary_envelopes),
+                        |metadata_arena|::scratch_as_mut_slice::<|catalog|::MachineEntryRow>(@mutable arena.machines),
+                        |metadata_arena|::scratch_as_mut_slice::<|layouts|::NativeLayoutRecordRow>(@mutable arena.native_layouts),
+                        allow_retry
+                    ) {
+                    ReportTierOutcome::Done { result } -> result,
+                    ReportTierOutcome::Retry -> {
+                        let expanded_len: u64 = tables.expanded.layout.length;
+                        let max_rows: u64 = (expanded_len / 4u64) +| 1u64;
+                        let max_ids: u64 = expanded_len *| 2u64;
+                        match remaining > 0u64 && expanded_len > 0u64 && (row_cap < max_rows || id_cap < max_ids) {
+                            false -> ReportWriteResult { ok: false, written: 0 },
+                            true -> {
+                                let next_ids: u64 = match id_cap < max_ids {
+                                    true -> id_cap *| 2u64,
+                                    false -> id_cap
+                                };
+                                let next_rows: u64 = match row_cap < max_rows {
+                                    true -> row_cap *| 2u64,
+                                    false -> row_cap
+                                };
+                                attempt_inspect(bytes, limits, selected, output_bytes, tables, arena, next_ids, next_rows, remaining - 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
 }
 
 // Format a validated module's summary lines and lowercase hex fingerprint into
@@ -1161,97 +1124,6 @@ machine verify_publication_in(
     outcome
 }
 
-machine verify_publication_small(
-    bytes: @[u8],
-    scratch: @mutable ReopenWorkspace
-) -> VerifyPubTierOutcome {
-    mutable cold_frame_guard: [u64; 513];
-    cold_frame_guard[0] = bytes.length;
-    mutable identities: [|prefix|::IdentitySlot; 2048];
-    mutable structural_types: [|structural|::StructuralRow; 64];
-    mutable boundary_machines: [|access_calling|::BoundaryMachineRow; 64];
-    mutable calling_abi_signatures: [|access_calling|::CallingAbiSignatureRow; 64];
-    mutable callable_descriptors: [|callable_contract|::MachineDescriptorRow; 64];
-    mutable boundary_envelopes: [|callable_contract|::OptionalEnvelopeRow; 64];
-    mutable machines: [|catalog|::MachineEntryRow; 64];
-    mutable native_layouts: [|layouts|::NativeLayoutRecordRow; 64];
-    verify_publication_in(
-        bytes,
-        scratch,
-        @mutable identities[..],
-        @mutable structural_types[..],
-        @mutable boundary_machines[..],
-        @mutable calling_abi_signatures[..],
-        @mutable callable_descriptors[..],
-        @mutable boundary_envelopes[..],
-        @mutable machines[..],
-        @mutable native_layouts[..],
-        true
-    )
-}
-
-machine verify_publication_medium(
-    bytes: @[u8],
-    scratch: @mutable ReopenWorkspace
-) -> VerifyPubTierOutcome {
-    mutable cold_frame_guard: [u64; 513];
-    cold_frame_guard[0] = bytes.length;
-    mutable identities: [|prefix|::IdentitySlot; 32768];
-    mutable structural_types: [|structural|::StructuralRow; 256];
-    mutable boundary_machines: [|access_calling|::BoundaryMachineRow; 1024];
-    mutable calling_abi_signatures: [|access_calling|::CallingAbiSignatureRow; 1024];
-    mutable callable_descriptors: [|callable_contract|::MachineDescriptorRow; 1024];
-    mutable boundary_envelopes: [|callable_contract|::OptionalEnvelopeRow; 1024];
-    mutable machines: [|catalog|::MachineEntryRow; 1024];
-    mutable native_layouts: [|layouts|::NativeLayoutRecordRow; 256];
-    verify_publication_in(
-        bytes,
-        scratch,
-        @mutable identities[..],
-        @mutable structural_types[..],
-        @mutable boundary_machines[..],
-        @mutable calling_abi_signatures[..],
-        @mutable callable_descriptors[..],
-        @mutable boundary_envelopes[..],
-        @mutable machines[..],
-        @mutable native_layouts[..],
-        true
-    )
-}
-
-machine verify_publication_large(
-    bytes: @[u8],
-    scratch: @mutable ReopenWorkspace
-) -> u64 {
-    mutable cold_frame_guard: [u64; 513];
-    cold_frame_guard[0] = bytes.length;
-    mutable identities: [|prefix|::IdentitySlot; |prefix|::DEFAULT_IDENTITY_SLOTS];
-    mutable structural_types: [|structural|::StructuralRow; |catalog|::DEFAULT_STRUCTURAL_TYPE_SLOTS];
-    mutable boundary_machines: [|access_calling|::BoundaryMachineRow; |catalog|::DEFAULT_MACHINE_SLOTS];
-    mutable calling_abi_signatures: [|access_calling|::CallingAbiSignatureRow; |catalog|::DEFAULT_MACHINE_SLOTS];
-    mutable callable_descriptors: [|callable_contract|::MachineDescriptorRow; |catalog|::DEFAULT_MACHINE_SLOTS];
-    mutable boundary_envelopes: [|callable_contract|::OptionalEnvelopeRow; |catalog|::DEFAULT_MACHINE_SLOTS];
-    mutable machines: [|catalog|::MachineEntryRow; |catalog|::DEFAULT_MACHINE_SLOTS];
-    mutable native_layouts: [|layouts|::NativeLayoutRecordRow; |catalog|::DEFAULT_STRUCTURAL_TYPE_SLOTS];
-    let outcome: u64 = match verify_publication_in(
-            bytes,
-            scratch,
-            @mutable identities[..],
-            @mutable structural_types[..],
-            @mutable boundary_machines[..],
-            @mutable calling_abi_signatures[..],
-            @mutable callable_descriptors[..],
-            @mutable boundary_envelopes[..],
-            @mutable machines[..],
-            @mutable native_layouts[..],
-            false
-        ) {
-        VerifyPubTierOutcome::Done { count } -> count,
-        VerifyPubTierOutcome::Retry -> 0u64
-    };
-    outcome
-}
-
 // Validate the complete catalog, attached declarations and evidence before
 // reporting a machine count. Local execution has additional requirements.
 public machine verify_publication(
@@ -1268,24 +1140,78 @@ machine verify_publication_checked(
     bytes: @[u8],
     scratch: @mutable ReopenWorkspace
 ) -> u64 {
-    let outcome: u64 = match {
-        bytes.length <= 32768u64 ->
-            match verify_publication_small(bytes, scratch) {
-                VerifyPubTierOutcome::Done { count } -> count,
-                VerifyPubTierOutcome::Retry ->
-                    match verify_publication_medium(bytes, scratch) {
-                        VerifyPubTierOutcome::Done { count } -> count,
-                        VerifyPubTierOutcome::Retry -> verify_publication_large(bytes, scratch)
-                    }
-            },
-        bytes.length <= 524288u64 ->
-            match verify_publication_medium(bytes, scratch) {
-                VerifyPubTierOutcome::Done { count } -> count,
-                VerifyPubTierOutcome::Retry -> verify_publication_large(bytes, scratch)
-            },
-        _ -> verify_publication_large(bytes, scratch)
+    let outcome: u64 = match |inspection_arena|::create_report_tables_arena() {
+        |inspection_arena|::ReportTablesArenaAlloc::Failed -> 0u64,
+        |inspection_arena|::ReportTablesArenaAlloc::Ok { arena as created } -> {
+            mutable arena: |inspection_arena|::ReportTablesArena = move created;
+            let initial_ids: u64 = match bytes.length > 65536u64 {
+                true -> 4096u64,
+                false -> 256u64
+            };
+            let initial_rows: u64 = match bytes.length > 65536u64 {
+                true -> 256u64,
+                false -> 32u64
+            };
+            let count: u64 = attempt_verify(bytes, scratch, @mutable arena, initial_ids, initial_rows, 14u64);
+            |inspection_arena|::release_report_tables_arena(move arena);
+            count
+        }
     };
     outcome
+
+    machine attempt_verify(
+        bytes: @[u8],
+        scratch: @mutable ReopenWorkspace,
+        arena: @mutable |inspection_arena|::ReportTablesArena,
+        id_cap: u64,
+        row_cap: u64,
+        remaining: u64
+    ) -> u64
+        terminates by remaining
+    {
+        let outcome: u64 = match |inspection_arena|::reserve_report_tables_arena(arena, id_cap, row_cap) {
+            false -> 0u64,
+            true -> {
+                scratch.tables.expanded.layout.length = 0u64;
+                let allow_retry: bool8 = remaining > 0u64;
+                match verify_publication_in(
+                        bytes,
+                        scratch,
+                        |metadata_arena|::scratch_as_mut_slice::<|prefix|::IdentitySlot>(@mutable arena.identities),
+                        |metadata_arena|::scratch_as_mut_slice::<|structural|::StructuralRow>(@mutable arena.structural_types),
+                        |metadata_arena|::scratch_as_mut_slice::<|access_calling|::BoundaryMachineRow>(@mutable arena.boundary_machines),
+                        |metadata_arena|::scratch_as_mut_slice::<|access_calling|::CallingAbiSignatureRow>(@mutable arena.calling_abi_signatures),
+                        |metadata_arena|::scratch_as_mut_slice::<|callable_contract|::MachineDescriptorRow>(@mutable arena.callable_descriptors),
+                        |metadata_arena|::scratch_as_mut_slice::<|callable_contract|::OptionalEnvelopeRow>(@mutable arena.boundary_envelopes),
+                        |metadata_arena|::scratch_as_mut_slice::<|catalog|::MachineEntryRow>(@mutable arena.machines),
+                        |metadata_arena|::scratch_as_mut_slice::<|layouts|::NativeLayoutRecordRow>(@mutable arena.native_layouts),
+                        allow_retry
+                    ) {
+                    VerifyPubTierOutcome::Done { count } -> count,
+                    VerifyPubTierOutcome::Retry -> {
+                        let expanded_len: u64 = scratch.tables.expanded.layout.length;
+                        let max_rows: u64 = (expanded_len / 4u64) +| 1u64;
+                        let max_ids: u64 = expanded_len *| 2u64;
+                        match remaining > 0u64 && expanded_len > 0u64 && (row_cap < max_rows || id_cap < max_ids) {
+                            false -> 0u64,
+                            true -> {
+                                let next_ids: u64 = match id_cap < max_ids {
+                                    true -> id_cap *| 2u64,
+                                    false -> id_cap
+                                };
+                                let next_rows: u64 = match row_cap < max_rows {
+                                    true -> row_cap *| 2u64,
+                                    false -> row_cap
+                                };
+                                attempt_verify(bytes, scratch, arena, next_ids, next_rows, remaining - 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
 }
 
 data ReopenTierOutcome {
@@ -1413,153 +1339,12 @@ machine reopen_publication_body(
     outcome
 }
 
-machine reopen_publication_small(
-    bytes: @[u8],
-    expected: @|closed|::TerminalPsiIdentity,
-    entry: u64,
-    machines: u64,
-    services: u64,
-    requirements: u64,
-    candidates: u64,
-    selections: u64,
-    scratch: @mutable ReopenWorkspace
-) -> ReopenTierOutcome {
-    mutable cold_frame_guard: [u64; 513];
-    cold_frame_guard[0] = bytes.length;
-    mutable identities: [|prefix|::IdentitySlot; 2048];
-    mutable structural_types: [|structural|::StructuralRow; 64];
-    mutable boundary_machines: [|access_calling|::BoundaryMachineRow; 64];
-    mutable calling_abi_signatures: [|access_calling|::CallingAbiSignatureRow; 64];
-    mutable callable_descriptors: [|callable_contract|::MachineDescriptorRow; 64];
-    mutable boundary_envelopes: [|callable_contract|::OptionalEnvelopeRow; 64];
-    mutable machine_rows: [|catalog|::MachineEntryRow; 64];
-    mutable native_layouts: [|layouts|::NativeLayoutRecordRow; 64];
-    reopen_publication_body(
-        bytes,
-        expected,
-        entry,
-        machines,
-        services,
-        requirements,
-        candidates,
-        selections,
-        scratch,
-        @mutable identities[..],
-        @mutable structural_types[..],
-        @mutable boundary_machines[..],
-        @mutable calling_abi_signatures[..],
-        @mutable callable_descriptors[..],
-        @mutable boundary_envelopes[..],
-        @mutable machine_rows[..],
-        @mutable native_layouts[..],
-        true
-    )
+// Compatibility token retained for callers whose arena holds a
+// `ReopenLargeScratch` handle; reopen storage now scales via `DynamicBuffer`.
+public data ReopenLargeScratch [copy] {
+    reserved: u8;
 }
 
-machine reopen_publication_medium(
-    bytes: @[u8],
-    expected: @|closed|::TerminalPsiIdentity,
-    entry: u64,
-    machines: u64,
-    services: u64,
-    requirements: u64,
-    candidates: u64,
-    selections: u64,
-    scratch: @mutable ReopenWorkspace
-) -> ReopenTierOutcome {
-    mutable cold_frame_guard: [u64; 513];
-    cold_frame_guard[0] = bytes.length;
-    mutable identities: [|prefix|::IdentitySlot; 32768];
-    mutable structural_types: [|structural|::StructuralRow; 256];
-    mutable boundary_machines: [|access_calling|::BoundaryMachineRow; 1024];
-    mutable calling_abi_signatures: [|access_calling|::CallingAbiSignatureRow; 1024];
-    mutable callable_descriptors: [|callable_contract|::MachineDescriptorRow; 1024];
-    mutable boundary_envelopes: [|callable_contract|::OptionalEnvelopeRow; 1024];
-    mutable machine_rows: [|catalog|::MachineEntryRow; 1024];
-    mutable native_layouts: [|layouts|::NativeLayoutRecordRow; 256];
-    reopen_publication_body(
-        bytes,
-        expected,
-        entry,
-        machines,
-        services,
-        requirements,
-        candidates,
-        selections,
-        scratch,
-        @mutable identities[..],
-        @mutable structural_types[..],
-        @mutable boundary_machines[..],
-        @mutable calling_abi_signatures[..],
-        @mutable callable_descriptors[..],
-        @mutable boundary_envelopes[..],
-        @mutable machine_rows[..],
-        @mutable native_layouts[..],
-        true
-    )
-}
-
-machine reopen_publication_large(
-    bytes: @[u8],
-    expected: @|closed|::TerminalPsiIdentity,
-    entry: u64,
-    machines: u64,
-    services: u64,
-    requirements: u64,
-    candidates: u64,
-    selections: u64,
-    scratch: @mutable ReopenWorkspace
-) -> ReopenedPublication {
-    mutable cold_frame_guard: [u64; 513];
-    cold_frame_guard[0] = bytes.length;
-    mutable identities: [|prefix|::IdentitySlot; |prefix|::DEFAULT_IDENTITY_SLOTS];
-    mutable structural_types: [|structural|::StructuralRow; |catalog|::DEFAULT_STRUCTURAL_TYPE_SLOTS];
-    mutable boundary_machines: [|access_calling|::BoundaryMachineRow; |catalog|::DEFAULT_MACHINE_SLOTS];
-    mutable calling_abi_signatures: [|access_calling|::CallingAbiSignatureRow; |catalog|::DEFAULT_MACHINE_SLOTS];
-    mutable callable_descriptors: [|callable_contract|::MachineDescriptorRow; |catalog|::DEFAULT_MACHINE_SLOTS];
-    mutable boundary_envelopes: [|callable_contract|::OptionalEnvelopeRow; |catalog|::DEFAULT_MACHINE_SLOTS];
-    mutable machine_rows: [|catalog|::MachineEntryRow; |catalog|::DEFAULT_MACHINE_SLOTS];
-    mutable native_layouts: [|layouts|::NativeLayoutRecordRow; |catalog|::DEFAULT_STRUCTURAL_TYPE_SLOTS];
-    let outcome: ReopenedPublication = match reopen_publication_body(
-            bytes,
-            expected,
-            entry,
-            machines,
-            services,
-            requirements,
-            candidates,
-            selections,
-            scratch,
-            @mutable identities[..],
-            @mutable structural_types[..],
-            @mutable boundary_machines[..],
-            @mutable calling_abi_signatures[..],
-            @mutable callable_descriptors[..],
-            @mutable boundary_envelopes[..],
-            @mutable machine_rows[..],
-            @mutable native_layouts[..],
-            false
-        ) {
-        ReopenTierOutcome::Done { result } -> result,
-        ReopenTierOutcome::Retry -> ReopenedPublication::Refused
-    };
-    outcome
-}
-
-public data ReopenLargeScratch {
-    identities: [|prefix|::IdentitySlot; |prefix|::DEFAULT_IDENTITY_SLOTS];
-    structural_types: [|structural|::StructuralRow; |catalog|::DEFAULT_STRUCTURAL_TYPE_SLOTS];
-    boundary_machines: [|access_calling|::BoundaryMachineRow; |catalog|::DEFAULT_MACHINE_SLOTS];
-    calling_abi_signatures: [|access_calling|::CallingAbiSignatureRow; |catalog|::DEFAULT_MACHINE_SLOTS];
-    callable_descriptors: [|callable_contract|::MachineDescriptorRow; |catalog|::DEFAULT_MACHINE_SLOTS];
-    boundary_envelopes: [|callable_contract|::OptionalEnvelopeRow; |catalog|::DEFAULT_MACHINE_SLOTS];
-    machine_rows: [|catalog|::MachineEntryRow; |catalog|::DEFAULT_MACHINE_SLOTS];
-    native_layouts: [|layouts|::NativeLayoutRecordRow; |catalog|::DEFAULT_STRUCTURAL_TYPE_SLOTS];
-    close_read: |module_inspection|::CloseReadLargeScratch;
-}
-
-// The publisher provides all catalog storage. Inspect its bytes once, even
-// when the module would fit in a smaller set of local buffers.
 public machine reopen_publication_in_with_large(
     bytes: @[u8],
     expected: @|closed|::TerminalPsiIdentity,
@@ -1572,43 +1357,8 @@ public machine reopen_publication_in_with_large(
     scratch: @mutable ReopenWorkspace,
     large: @mutable ReopenLargeScratch
 ) -> ReopenedPublication {
-    let outcome: ReopenedPublication = match bytes.length < 8u64 || entry == 0u64 {
-        true -> ReopenedPublication::Refused,
-        false -> {
-            let inspected: |module_inspection|::ModuleInspection = |module_inspection|::read_with_large_scratch(
-                bytes,
-                |closed|::default_load_limits(),
-                @mutable large.identities[..],
-                @mutable scratch.declarations[..],
-                @mutable scratch.tables,
-                @mutable large.structural_types[..],
-                @mutable large.boundary_machines[..],
-                @mutable large.calling_abi_signatures[..],
-                @mutable large.callable_descriptors[..],
-                @mutable large.boundary_envelopes[..],
-                @mutable large.machine_rows[..],
-                @mutable large.native_layouts[..],
-                @mutable large.close_read
-            );
-            finish_reopen_inspection(
-                bytes,
-                expected,
-                entry,
-                machines,
-                services,
-                requirements,
-                candidates,
-                selections,
-                @($scratch),
-                @large.boundary_machines[..],
-                @large.callable_descriptors[..],
-                @large.boundary_envelopes[..],
-                @large.machine_rows[..],
-                inspected
-            )
-        }
-    };
-    outcome
+    large.reserved = 0u8;
+    reopen_publication_in(bytes, expected, entry, machines, services, requirements, candidates, selections, scratch)
 }
 
 public machine reopen_publication_in(
@@ -1639,28 +1389,124 @@ machine reopen_publication_in_checked(
     selections: u64,
     scratch: @mutable ReopenWorkspace
 ) -> ReopenedPublication {
-    // Body and debug bytes need not add any catalog rows. Use the expected
-    // row counts only as allocation hints. The reader still checks the wire
-    // counts and retries larger scratch on a collection limit.
-    let outcome: ReopenedPublication = match {
-        machines <= 64u64 && requirements <= 64u64 ->
-            match reopen_publication_small(bytes, expected, entry, machines, services, requirements, candidates, selections, scratch) {
-                ReopenTierOutcome::Done { result } -> result,
-                ReopenTierOutcome::Retry ->
-                    match reopen_publication_medium(bytes, expected, entry, machines, services, requirements, candidates, selections, scratch) {
-                        ReopenTierOutcome::Done { result } -> result,
-                        ReopenTierOutcome::Retry ->
-                            reopen_publication_large(bytes, expected, entry, machines, services, requirements, candidates, selections, scratch)
-                    }
-            },
-        machines <= 1024u64 && requirements <= 1024u64 ->
-            match reopen_publication_medium(bytes, expected, entry, machines, services, requirements, candidates, selections, scratch) {
-                ReopenTierOutcome::Done { result } -> result,
-                ReopenTierOutcome::Retry -> reopen_publication_large(bytes, expected, entry, machines, services, requirements, candidates, selections, scratch)
-            },
-        _ -> reopen_publication_large(bytes, expected, entry, machines, services, requirements, candidates, selections, scratch)
+    let outcome: ReopenedPublication = match |inspection_arena|::create_report_tables_arena() {
+        |inspection_arena|::ReportTablesArenaAlloc::Failed -> ReopenedPublication::Refused,
+        |inspection_arena|::ReportTablesArenaAlloc::Ok { arena as created } -> {
+            mutable arena: |inspection_arena|::ReportTablesArena = move created;
+            let hinted_rows: u64 = match machines >= requirements {
+                true -> machines,
+                false -> requirements
+            };
+            let initial_rows: u64 = match hinted_rows >= 32u64 {
+                true -> hinted_rows,
+                false -> 32u64
+            };
+            let initial_ids: u64 = match initial_rows *| 8u64 >= 256u64 {
+                true -> initial_rows *| 8u64,
+                false -> 256u64
+            };
+            let res: ReopenedPublication = attempt_reopen(
+                bytes,
+                expected,
+                entry,
+                machines,
+                services,
+                requirements,
+                candidates,
+                selections,
+                scratch,
+                @mutable arena,
+                initial_ids,
+                initial_rows,
+                14u64
+            );
+            |inspection_arena|::release_report_tables_arena(move arena);
+            res
+        }
     };
     outcome
+
+    machine attempt_reopen(
+        bytes: @[u8],
+        expected: @|closed|::TerminalPsiIdentity,
+        entry: u64,
+        machines: u64,
+        services: u64,
+        requirements: u64,
+        candidates: u64,
+        selections: u64,
+        scratch: @mutable ReopenWorkspace,
+        arena: @mutable |inspection_arena|::ReportTablesArena,
+        id_cap: u64,
+        row_cap: u64,
+        remaining: u64
+    ) -> ReopenedPublication
+        terminates by remaining
+    {
+        let outcome: ReopenedPublication = match |inspection_arena|::reserve_report_tables_arena(arena, id_cap, row_cap) {
+            false -> ReopenedPublication::Refused,
+            true -> {
+                scratch.tables.expanded.layout.length = 0u64;
+                let allow_retry: bool8 = remaining > 0u64;
+                match reopen_publication_body(
+                        bytes,
+                        expected,
+                        entry,
+                        machines,
+                        services,
+                        requirements,
+                        candidates,
+                        selections,
+                        scratch,
+                        |metadata_arena|::scratch_as_mut_slice::<|prefix|::IdentitySlot>(@mutable arena.identities),
+                        |metadata_arena|::scratch_as_mut_slice::<|structural|::StructuralRow>(@mutable arena.structural_types),
+                        |metadata_arena|::scratch_as_mut_slice::<|access_calling|::BoundaryMachineRow>(@mutable arena.boundary_machines),
+                        |metadata_arena|::scratch_as_mut_slice::<|access_calling|::CallingAbiSignatureRow>(@mutable arena.calling_abi_signatures),
+                        |metadata_arena|::scratch_as_mut_slice::<|callable_contract|::MachineDescriptorRow>(@mutable arena.callable_descriptors),
+                        |metadata_arena|::scratch_as_mut_slice::<|callable_contract|::OptionalEnvelopeRow>(@mutable arena.boundary_envelopes),
+                        |metadata_arena|::scratch_as_mut_slice::<|catalog|::MachineEntryRow>(@mutable arena.machines),
+                        |metadata_arena|::scratch_as_mut_slice::<|layouts|::NativeLayoutRecordRow>(@mutable arena.native_layouts),
+                        allow_retry
+                    ) {
+                    ReopenTierOutcome::Done { result } -> result,
+                    ReopenTierOutcome::Retry -> {
+                        let expanded_len: u64 = scratch.tables.expanded.layout.length;
+                        let max_rows: u64 = (expanded_len / 4u64) +| 1u64;
+                        let max_ids: u64 = expanded_len *| 2u64;
+                        match remaining > 0u64 && expanded_len > 0u64 && (row_cap < max_rows || id_cap < max_ids) {
+                            false -> ReopenedPublication::Refused,
+                            true -> {
+                                let next_ids: u64 = match id_cap < max_ids {
+                                    true -> id_cap *| 2u64,
+                                    false -> id_cap
+                                };
+                                let next_rows: u64 = match row_cap < max_rows {
+                                    true -> row_cap *| 2u64,
+                                    false -> row_cap
+                                };
+                                attempt_reopen(
+                                    bytes,
+                                    expected,
+                                    entry,
+                                    machines,
+                                    services,
+                                    requirements,
+                                    candidates,
+                                    selections,
+                                    scratch,
+                                    arena,
+                                    next_ids,
+                                    next_rows,
+                                    remaining - 1u64
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
 }
 
 // Non-recursive helper so `DomainDigestEncoder` stays on a single leaf stack frame.

@@ -3,6 +3,7 @@
 // Section 6 `PSIALN\0\0` proof ledger, and selected entry. Native consumers
 // additionally inspect the machine bodies before passing them on to emission.
 
+use {psi_publication_records}/metadata_arena.omg;
 use {psi_artifact_wire}/codecs/scalars/scalar_module_declarations.omg as scope;
 use {wire}/hashes/digest_encoder.omg;
 use {wire}/codec_bytes.omg;
@@ -3408,6 +3409,108 @@ machine audit_machine_operations(
     outcome
 }
 
+machine classify_blocks_dynamic(
+    blocks: @|scalar_body|::ScalarBlocks,
+    block_rows: @[|scalar_body|::ScalarBlock],
+    body: @|scalar_body|::ScalarBodyResult
+) -> |scalar_body|::ControlFlow {
+    let invalid: |scalar_body|::ControlFlow = |scalar_body|::ControlFlow { valid: false, cyclic: false };
+    let count: u64 = body.block_count;
+    let outcome: |scalar_body|::ControlFlow = match count <= 64u64 && blocks.cases.count == 0u64 {
+        true -> {
+            mutable empty_offsets: [u64; 0] = [];
+            mutable empty_targets: [u64; 0] = [];
+            mutable empty_low: [u64; 0] = [];
+            mutable empty_stack: [u64; 0] = [];
+            mutable empty_u8: [u8; 0] = [];
+            mutable empty_work: [u64; 0] = [];
+            |scalar_body|::classify_blocks_with_scratch(
+                @blocks.cases,
+                block_rows,
+                body.first_block,
+                count,
+                body.entry_block,
+                body.declared_must_crash,
+                body.crash_mask,
+                @mutable empty_offsets[..],
+                @mutable empty_targets[..],
+                @mutable empty_low[..],
+                @mutable empty_stack[..],
+                @mutable empty_u8[..],
+                @mutable empty_work[..]
+            )
+        },
+        false -> {
+            let offsets_len: u64 = count +| 1u64;
+            let targets_len: u64 = (count *| 2u64) +| blocks.cases.count;
+            match |metadata_arena|::create_scratch_zeroed::<u64>(offsets_len) {
+                |metadata_arena|::ScratchAllocation::Failed -> invalid,
+                |metadata_arena|::ScratchAllocation::Ok { storage as offsets_buf } -> {
+                    mutable offsets_s: |metadata_arena|::ScratchBuffer<u64> = move offsets_buf;
+                    let r1: |scalar_body|::ControlFlow = match |metadata_arena|::create_scratch_zeroed::<u64>(targets_len) {
+                        |metadata_arena|::ScratchAllocation::Failed -> invalid,
+                        |metadata_arena|::ScratchAllocation::Ok { storage as targets_buf } -> {
+                            mutable targets_s: |metadata_arena|::ScratchBuffer<u64> = move targets_buf;
+                            let r2: |scalar_body|::ControlFlow = match |metadata_arena|::create_scratch_zeroed::<u64>(count) {
+                                |metadata_arena|::ScratchAllocation::Failed -> invalid,
+                                |metadata_arena|::ScratchAllocation::Ok { storage as order_buf } -> {
+                                    mutable order_s: |metadata_arena|::ScratchBuffer<u64> = move order_buf;
+                                    let r3: |scalar_body|::ControlFlow = match |metadata_arena|::create_scratch_zeroed::<u64>(count) {
+                                        |metadata_arena|::ScratchAllocation::Failed -> invalid,
+                                        |metadata_arena|::ScratchAllocation::Ok { storage as stack_buf } -> {
+                                            mutable stack_s: |metadata_arena|::ScratchBuffer<u64> = move stack_buf;
+                                            let r4: |scalar_body|::ControlFlow = match |metadata_arena|::create_scratch_zeroed::<u8>(count) {
+                                                |metadata_arena|::ScratchAllocation::Failed -> invalid,
+                                                |metadata_arena|::ScratchAllocation::Ok { storage as marks_buf } -> {
+                                                    mutable marks_s: |metadata_arena|::ScratchBuffer<u8> = move marks_buf;
+                                                    let r5: |scalar_body|::ControlFlow = match |metadata_arena|::create_scratch_zeroed::<u64>(count) {
+                                                        |metadata_arena|::ScratchAllocation::Failed -> invalid,
+                                                        |metadata_arena|::ScratchAllocation::Ok { storage as cursors_buf } -> {
+                                                            mutable cursors_s: |metadata_arena|::ScratchBuffer<u64> = move cursors_buf;
+                                                            let flow: |scalar_body|::ControlFlow = |scalar_body|::classify_blocks_with_scratch(
+                                                                @blocks.cases,
+                                                                block_rows,
+                                                                body.first_block,
+                                                                count,
+                                                                body.entry_block,
+                                                                body.declared_must_crash,
+                                                                body.crash_mask,
+                                                                |metadata_arena|::scratch_as_mut_slice::<u64>(@mutable offsets_s),
+                                                                |metadata_arena|::scratch_as_mut_slice::<u64>(@mutable targets_s),
+                                                                |metadata_arena|::scratch_as_mut_slice::<u64>(@mutable order_s),
+                                                                |metadata_arena|::scratch_as_mut_slice::<u64>(@mutable stack_s),
+                                                                |metadata_arena|::scratch_as_mut_slice::<u8>(@mutable marks_s),
+                                                                |metadata_arena|::scratch_as_mut_slice::<u64>(@mutable cursors_s)
+                                                            );
+                                                            |metadata_arena|::release_scratch::<u64>(move cursors_s);
+                                                            flow
+                                                        }
+                                                    };
+                                                    |metadata_arena|::release_scratch::<u8>(move marks_s);
+                                                    r5
+                                                }
+                                            };
+                                            |metadata_arena|::release_scratch::<u64>(move stack_s);
+                                            r4
+                                        }
+                                    };
+                                    |metadata_arena|::release_scratch::<u64>(move order_s);
+                                    r3
+                                }
+                            };
+                            |metadata_arena|::release_scratch::<u64>(move targets_s);
+                            r2
+                        }
+                    };
+                    |metadata_arena|::release_scratch::<u64>(move offsets_s);
+                    r1
+                }
+            }
+        }
+    };
+    outcome
+}
+
 // Validate the retained span and block IDs before using the wire reader's
 // traversal. Publication, inspection and the host must agree on the set
 // of reachable blocks across the complete machine.
@@ -3422,7 +3525,7 @@ machine audit_machine_cfg(
         count == 0 || blocks.count > block_rows.length || first > blocks.count || count > blocks.count - first -> |control_graph|::ERR_MISSING_ENTRY,
         !ordered(@block_rows[first..first + count], 0) -> |control_graph|::ERR_DUPLICATE_BLOCK,
         |scalar_body|::block_index(block_rows, body, body.entry_block, count) == |scalar_body|::NO_BLOCK_SLOT -> |control_graph|::ERR_MISSING_ENTRY,
-        |scalar_body|::classify_blocks(blocks, block_rows, body).valid -> |control_graph|::ERR_OK,
+        classify_blocks_dynamic(blocks, block_rows, body).valid -> |control_graph|::ERR_OK,
         !known_targets(blocks, block_rows, body, @block_rows[first..first + count], 0) -> |control_graph|::ERR_UNKNOWN_TARGET,
         _ -> |control_graph|::ERR_UNREACHABLE_BLOCK
     };

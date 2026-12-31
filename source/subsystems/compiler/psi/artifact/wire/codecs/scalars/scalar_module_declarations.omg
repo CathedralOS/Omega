@@ -984,15 +984,6 @@ public machine bind_program_graph_with_scratch(
     outcome
 }
 
-// Retain original wire IDs. Traversal follows the proof roster and every
-// retained edge must subsequently match both behavior and executable bytes.
-data Selection {
-    count: u64;
-    // Only the reachable machines must fit the scalar program.
-    queue: [u64; CATALOG_MACHINE_CAPACITY];
-    seen: [bool8; CATALOG_MACHINE_CAPACITY];
-}
-
 machine enqueue_slices(
     queue: @mutable [u64],
     seen: @mutable [bool8],
@@ -1245,85 +1236,6 @@ machine supported_goal(
         false -> false
     };
     outcome
-}
-
-public machine select_closure(
-    graph: @mutable ScalarGraph,
-    graph_rows: @mutable [GraphMachine],
-    sites: @[|body|::CallSite],
-    root: u64,
-    evidence: @[|prefix|::IdentitySlot],
-    checked: @[|seals|::GoalLink],
-    machines: @[|catalog|::MachineEntryRow],
-    edges: @[u64],
-    descriptors: @[|ccat|::MachineDescriptorRow]
-) -> bool8 {
-    let empty_bytes: [u8; 0] = [];
-    select_closure_with_bytes(@empty_bytes[..], graph, graph_rows, sites, root, evidence, checked, machines, edges, descriptors)
-}
-
-public machine select_closure_with_bytes(
-    bytes: @[u8],
-    graph: @mutable ScalarGraph,
-    graph_rows: @mutable [GraphMachine],
-    sites: @[|body|::CallSite],
-    root: u64,
-    evidence: @[|prefix|::IdentitySlot],
-    checked: @[|seals|::GoalLink],
-    machines: @[|catalog|::MachineEntryRow],
-    edges: @[u64],
-    descriptors: @[|ccat|::MachineDescriptorRow]
-) -> bool8 {
-    transition graph.count <= 1024u64 {
-        true -> select_closure_small(bytes, graph, graph_rows, sites, root, evidence, checked, machines, edges, descriptors),
-        false -> select_closure_large(bytes, graph, graph_rows, sites, root, evidence, checked, machines, edges, descriptors)
-    }
-
-    machine select_closure_small(
-        bytes: @[u8],
-        graph: @mutable ScalarGraph,
-        graph_rows: @mutable [GraphMachine],
-        sites: @[|body|::CallSite],
-        root: u64,
-        evidence: @[|prefix|::IdentitySlot],
-        checked: @[|seals|::GoalLink],
-        machines: @[|catalog|::MachineEntryRow],
-        edges: @[u64],
-        descriptors: @[|ccat|::MachineDescriptorRow]
-    ) -> bool8 {
-        mutable queue: [u64; 1024];
-        mutable seen: [bool8; 1024];
-        select_closure_in_slices(bytes, graph, graph_rows, sites, root, evidence, checked, machines, edges, descriptors, @mutable queue[..], @mutable seen[..])
-    }
-
-    machine select_closure_large(
-        bytes: @[u8],
-        graph: @mutable ScalarGraph,
-        graph_rows: @mutable [GraphMachine],
-        sites: @[|body|::CallSite],
-        root: u64,
-        evidence: @[|prefix|::IdentitySlot],
-        checked: @[|seals|::GoalLink],
-        machines: @[|catalog|::MachineEntryRow],
-        edges: @[u64],
-        descriptors: @[|ccat|::MachineDescriptorRow]
-    ) -> bool8 {
-        mutable selection: Selection = Selection { .. };
-        select_closure_in_slices(
-            bytes,
-            graph,
-            graph_rows,
-            sites,
-            root,
-            evidence,
-            checked,
-            machines,
-            edges,
-            descriptors,
-            @mutable selection.queue[..],
-            @mutable selection.seen[..]
-        )
-    }
 }
 
 machine clear_selection(

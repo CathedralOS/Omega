@@ -1,0 +1,1532 @@
+// Page-backed `DynamicBuffer` arenas for `psi_artifact_codec/inspection/`.
+// Replaces fixed stack-tier fallback ladders (`small`/`medium`/`large`/`_tiered`)
+// and `cold_frame_guard` frames so module, report, and scalar inspection scale
+// without arbitrary 1024/2048-machine hard ceilings.
+
+use {psi_publication_records}/metadata_arena.omg;
+use inspection/retained_layouts.omg as retained;
+use {psi_artifact_wire}/codecs/layout/record_inputs.omg as inputs;
+use {psi_artifact_wire}/codecs/machines/records/closed_callbacks.omg as closed_cb;
+use {psi_artifact_wire}/codecs/machines/records/integer_predicates.omg as predicates;
+use {psi_artifact_wire}/codecs/machines/records/record_obligations.omg as obligations;
+use {psi_artifact_wire}/codecs/machines/scalar/calls/scalar_requirements.omg as conditions;
+use {psi_artifact_wire}/codecs/machines/scalar/rows/scalar_crash_routes.omg as crash_routes;
+use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
+use {psi_artifact_wire}/codecs/scalars/scalar_module_declarations.omg as scope;
+use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg as access_calling;
+use {psi_artifact_wire}/codecs/sections/calling/callable_and_contract_catalog.omg as callable_contract;
+use {psi_artifact_wire}/codecs/sections/contracts/proof_and_crash_catalog.omg as proof_crash;
+use {psi_artifact_wire}/codecs/sections/contracts/provider_and_schema_catalog.omg as provider_schema;
+use {psi_artifact_wire}/codecs/sections/structure/layout_catalog.omg as layouts;
+use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
+use {psi_artifact_wire}/codecs/sections/structure/structural_catalog.omg as structural;
+use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
+use {psi_artifact_wire}/verification/operation_evidence.omg as evidence;
+
+// --- Temporary catalog decode & attached-publication scratch arena ---
+
+public data DecodeScratchArena [linear] {
+    calling_signatures: |metadata_arena|::ScratchBuffer<|access_calling|::CallingSignatureRow>;
+    declaration_envelopes: |metadata_arena|::ScratchBuffer<|callable_contract|::DeclarationEnvelopeRow>;
+    declaration_contracts: |metadata_arena|::ScratchBuffer<|callable_contract|::MachineContractSummary>;
+    pub_entry: |metadata_arena|::ScratchBuffer<u32>;
+    pub_calling: |metadata_arena|::ScratchBuffer<u32>;
+    pub_known: |metadata_arena|::ScratchBuffer<u64>;
+}
+
+public data DecodeScratchAlloc {
+    case Ok(arena: DecodeScratchArena);
+    case Failed;
+}
+
+public machine create_decode_scratch(
+) -> DecodeScratchAlloc {
+    let outcome: DecodeScratchAlloc = match |metadata_arena|::create_scratch::<|access_calling|::CallingSignatureRow>(0u64) {
+        |metadata_arena|::ScratchAllocation::Failed -> DecodeScratchAlloc::Failed,
+        |metadata_arena|::ScratchAllocation::Ok { storage as calling_signatures } ->
+            match |metadata_arena|::create_scratch::<|callable_contract|::DeclarationEnvelopeRow>(0u64) {
+                |metadata_arena|::ScratchAllocation::Failed -> {
+                    |metadata_arena|::release_scratch::<|access_calling|::CallingSignatureRow>(move calling_signatures);
+                    DecodeScratchAlloc::Failed
+                },
+                |metadata_arena|::ScratchAllocation::Ok { storage as declaration_envelopes } ->
+                    match |metadata_arena|::create_scratch::<|callable_contract|::MachineContractSummary>(0u64) {
+                        |metadata_arena|::ScratchAllocation::Failed -> {
+                            |metadata_arena|::release_scratch::<|callable_contract|::DeclarationEnvelopeRow>(move declaration_envelopes);
+                            |metadata_arena|::release_scratch::<|access_calling|::CallingSignatureRow>(move calling_signatures);
+                            DecodeScratchAlloc::Failed
+                        },
+                        |metadata_arena|::ScratchAllocation::Ok { storage as declaration_contracts } ->
+                            match |metadata_arena|::create_scratch::<u32>(0u64) {
+                                |metadata_arena|::ScratchAllocation::Failed -> {
+                                    |metadata_arena|::release_scratch::<|callable_contract|::MachineContractSummary>(move declaration_contracts);
+                                    |metadata_arena|::release_scratch::<|callable_contract|::DeclarationEnvelopeRow>(move declaration_envelopes);
+                                    |metadata_arena|::release_scratch::<|access_calling|::CallingSignatureRow>(move calling_signatures);
+                                    DecodeScratchAlloc::Failed
+                                },
+                                |metadata_arena|::ScratchAllocation::Ok { storage as pub_entry } ->
+                                    match |metadata_arena|::create_scratch::<u32>(0u64) {
+                                        |metadata_arena|::ScratchAllocation::Failed -> {
+                                            |metadata_arena|::release_scratch::<u32>(move pub_entry);
+                                            |metadata_arena|::release_scratch::<|callable_contract|::MachineContractSummary>(move declaration_contracts);
+                                            |metadata_arena|::release_scratch::<|callable_contract|::DeclarationEnvelopeRow>(move declaration_envelopes);
+                                            |metadata_arena|::release_scratch::<|access_calling|::CallingSignatureRow>(move calling_signatures);
+                                            DecodeScratchAlloc::Failed
+                                        },
+                                        |metadata_arena|::ScratchAllocation::Ok { storage as pub_calling } ->
+                                            match |metadata_arena|::create_scratch::<u64>(0u64) {
+                                                |metadata_arena|::ScratchAllocation::Failed -> {
+                                                    |metadata_arena|::release_scratch::<u32>(move pub_calling);
+                                                    |metadata_arena|::release_scratch::<u32>(move pub_entry);
+                                                    |metadata_arena|::release_scratch::<|callable_contract|::MachineContractSummary>(move declaration_contracts);
+                                                    |metadata_arena|::release_scratch::<|callable_contract|::DeclarationEnvelopeRow>(move declaration_envelopes);
+                                                    |metadata_arena|::release_scratch::<|access_calling|::CallingSignatureRow>(move calling_signatures);
+                                                    DecodeScratchAlloc::Failed
+                                                },
+                                                |metadata_arena|::ScratchAllocation::Ok { storage as pub_known } ->
+                                                    DecodeScratchAlloc::Ok {
+                                                        arena: DecodeScratchArena {
+                                                            calling_signatures: move calling_signatures,
+                                                            declaration_envelopes: move declaration_envelopes,
+                                                            declaration_contracts: move declaration_contracts,
+                                                            pub_entry: move pub_entry,
+                                                            pub_calling: move pub_calling,
+                                                            pub_known: move pub_known
+                                                        }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    };
+    move outcome
+}
+
+public machine reserve_decode_scratch(
+    arena: @mutable DecodeScratchArena,
+    row_capacity: u64,
+    contracts_capacity: u64,
+    entry_capacity: u64,
+    calling_capacity: u64,
+    known_capacity: u64
+) -> bool8 {
+    |metadata_arena|::ensure_scratch_len_zeroed::<|access_calling|::CallingSignatureRow>(@mutable arena.calling_signatures, row_capacity) && |metadata_arena|::ensure_scratch_len_zeroed::<|callable_contract|::DeclarationEnvelopeRow>(
+        @mutable arena.declaration_envelopes,
+        row_capacity
+    ) && |metadata_arena|::ensure_scratch_len_zeroed::<|callable_contract|::MachineContractSummary>(@mutable arena.declaration_contracts, contracts_capacity)
+        && |metadata_arena|::ensure_scratch_len_zeroed::<u32>(@mutable arena.pub_entry, entry_capacity) && |metadata_arena|::ensure_scratch_len_zeroed::<u32>(
+        @mutable arena.pub_calling,
+        calling_capacity
+    ) && |metadata_arena|::ensure_scratch_len_zeroed::<u64>(@mutable arena.pub_known, known_capacity)
+}
+
+public machine release_decode_scratch(
+    arena: DecodeScratchArena
+) {
+    let DecodeScratchArena {
+        calling_signatures,
+        declaration_envelopes,
+        declaration_contracts,
+        pub_entry,
+        pub_calling,
+        pub_known
+    } = move arena;
+    |metadata_arena|::release_scratch::<u64>(move pub_known);
+    |metadata_arena|::release_scratch::<u32>(move pub_calling);
+    |metadata_arena|::release_scratch::<u32>(move pub_entry);
+    |metadata_arena|::release_scratch::<|callable_contract|::MachineContractSummary>(move declaration_contracts);
+    |metadata_arena|::release_scratch::<|callable_contract|::DeclarationEnvelopeRow>(move declaration_envelopes);
+    |metadata_arena|::release_scratch::<|access_calling|::CallingSignatureRow>(move calling_signatures);
+}
+
+// --- Full catalog table arena ---
+
+public data CatalogPartA [linear] {
+    scalar_invariants: |metadata_arena|::ScratchBuffer<|proof_crash|::InvariantSpan>;
+    structural_types: |metadata_arena|::ScratchBuffer<|structural|::StructuralRow>;
+    boundary_machines: |metadata_arena|::ScratchBuffer<|access_calling|::BoundaryMachineRow>;
+    calling_abi_signatures: |metadata_arena|::ScratchBuffer<|access_calling|::CallingAbiSignatureRow>;
+    calling_policy_requests: |metadata_arena|::ScratchBuffer<|access_calling|::CallingPolicyRequestRow>;
+    unoptimized_behavior: |metadata_arena|::ScratchBuffer<|provider_schema|::UnoptimizedBehaviorRow>;
+    callable_contracts: |metadata_arena|::ScratchBuffer<|callable_contract|::CallableContractRow>;
+}
+
+public data CatalogPartB [linear] {
+    callable_descriptors: |metadata_arena|::ScratchBuffer<|callable_contract|::MachineDescriptorRow>;
+    machine_envelopes: |metadata_arena|::ScratchBuffer<|callable_contract|::OptionalEnvelopeRow>;
+    boundary_envelopes: |metadata_arena|::ScratchBuffer<|callable_contract|::OptionalEnvelopeRow>;
+    declaration_contracts: |metadata_arena|::ScratchBuffer<|callable_contract|::MachineContractSummary>;
+    catalog_machines: |metadata_arena|::ScratchBuffer<|catalog|::MachineEntryRow>;
+    descriptor_edges: |metadata_arena|::ScratchBuffer<u64>;
+    native_layouts: |metadata_arena|::ScratchBuffer<|layouts|::NativeLayoutRecordRow>;
+}
+
+public data ModuleCatalogArena [linear] {
+    part_a: CatalogPartA;
+    part_b: CatalogPartB;
+    scratch: DecodeScratchArena;
+}
+
+public data ModuleCatalogArenaAlloc {
+    case Ok(arena: ModuleCatalogArena);
+    case Failed;
+}
+
+data CatalogPartAAlloc {
+    case Ok(part: CatalogPartA);
+    case Failed;
+}
+
+data CatalogPartBAlloc {
+    case Ok(part: CatalogPartB);
+    case Failed;
+}
+
+machine create_catalog_part_a(
+) -> CatalogPartAAlloc {
+    let outcome: CatalogPartAAlloc = match |metadata_arena|::create_scratch::<|proof_crash|::InvariantSpan>(0u64) {
+        |metadata_arena|::ScratchAllocation::Failed -> CatalogPartAAlloc::Failed,
+        |metadata_arena|::ScratchAllocation::Ok { storage as scalar_invariants } ->
+            match |metadata_arena|::create_scratch::<|structural|::StructuralRow>(0u64) {
+                |metadata_arena|::ScratchAllocation::Failed -> {
+                    |metadata_arena|::release_scratch::<|proof_crash|::InvariantSpan>(move scalar_invariants);
+                    CatalogPartAAlloc::Failed
+                },
+                |metadata_arena|::ScratchAllocation::Ok { storage as structural_types } ->
+                    match |metadata_arena|::create_scratch::<|access_calling|::BoundaryMachineRow>(0u64) {
+                        |metadata_arena|::ScratchAllocation::Failed -> {
+                            |metadata_arena|::release_scratch::<|structural|::StructuralRow>(move structural_types);
+                            |metadata_arena|::release_scratch::<|proof_crash|::InvariantSpan>(move scalar_invariants);
+                            CatalogPartAAlloc::Failed
+                        },
+                        |metadata_arena|::ScratchAllocation::Ok { storage as boundary_machines } ->
+                            match |metadata_arena|::create_scratch::<|access_calling|::CallingAbiSignatureRow>(0u64) {
+                                |metadata_arena|::ScratchAllocation::Failed -> {
+                                    |metadata_arena|::release_scratch::<|access_calling|::BoundaryMachineRow>(move boundary_machines);
+                                    |metadata_arena|::release_scratch::<|structural|::StructuralRow>(move structural_types);
+                                    |metadata_arena|::release_scratch::<|proof_crash|::InvariantSpan>(move scalar_invariants);
+                                    CatalogPartAAlloc::Failed
+                                },
+                                |metadata_arena|::ScratchAllocation::Ok { storage as calling_abi_signatures } ->
+                                    match |metadata_arena|::create_scratch::<|access_calling|::CallingPolicyRequestRow>(0u64) {
+                                        |metadata_arena|::ScratchAllocation::Failed -> {
+                                            |metadata_arena|::release_scratch::<|access_calling|::CallingAbiSignatureRow>(move calling_abi_signatures);
+                                            |metadata_arena|::release_scratch::<|access_calling|::BoundaryMachineRow>(move boundary_machines);
+                                            |metadata_arena|::release_scratch::<|structural|::StructuralRow>(move structural_types);
+                                            |metadata_arena|::release_scratch::<|proof_crash|::InvariantSpan>(move scalar_invariants);
+                                            CatalogPartAAlloc::Failed
+                                        },
+                                        |metadata_arena|::ScratchAllocation::Ok { storage as calling_policy_requests } ->
+                                            match |metadata_arena|::create_scratch::<|provider_schema|::UnoptimizedBehaviorRow>(0u64) {
+                                                |metadata_arena|::ScratchAllocation::Failed -> {
+                                                    |metadata_arena|::release_scratch::<|access_calling|::CallingPolicyRequestRow>(move calling_policy_requests);
+                                                    |metadata_arena|::release_scratch::<|access_calling|::CallingAbiSignatureRow>(move calling_abi_signatures);
+                                                    |metadata_arena|::release_scratch::<|access_calling|::BoundaryMachineRow>(move boundary_machines);
+                                                    |metadata_arena|::release_scratch::<|structural|::StructuralRow>(move structural_types);
+                                                    |metadata_arena|::release_scratch::<|proof_crash|::InvariantSpan>(move scalar_invariants);
+                                                    CatalogPartAAlloc::Failed
+                                                },
+                                                |metadata_arena|::ScratchAllocation::Ok { storage as unoptimized_behavior } ->
+                                                    match |metadata_arena|::create_scratch::<|callable_contract|::CallableContractRow>(0u64) {
+                                                        |metadata_arena|::ScratchAllocation::Failed -> {
+                                                            |metadata_arena|::release_scratch::<|provider_schema|::UnoptimizedBehaviorRow>(move unoptimized_behavior);
+                                                            |metadata_arena|::release_scratch::<|access_calling|::CallingPolicyRequestRow>(move calling_policy_requests);
+                                                            |metadata_arena|::release_scratch::<|access_calling|::CallingAbiSignatureRow>(move calling_abi_signatures);
+                                                            |metadata_arena|::release_scratch::<|access_calling|::BoundaryMachineRow>(move boundary_machines);
+                                                            |metadata_arena|::release_scratch::<|structural|::StructuralRow>(move structural_types);
+                                                            |metadata_arena|::release_scratch::<|proof_crash|::InvariantSpan>(move scalar_invariants);
+                                                            CatalogPartAAlloc::Failed
+                                                        },
+                                                        |metadata_arena|::ScratchAllocation::Ok { storage as callable_contracts } ->
+                                                            CatalogPartAAlloc::Ok {
+                                                                part: CatalogPartA {
+                                                                    scalar_invariants: move scalar_invariants,
+                                                                    structural_types: move structural_types,
+                                                                    boundary_machines: move boundary_machines,
+                                                                    calling_abi_signatures: move calling_abi_signatures,
+                                                                    calling_policy_requests: move calling_policy_requests,
+                                                                    unoptimized_behavior: move unoptimized_behavior,
+                                                                    callable_contracts: move callable_contracts
+                                                                }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    };
+    move outcome
+}
+
+machine release_catalog_part_a(
+    part: CatalogPartA
+) {
+    let CatalogPartA {
+        scalar_invariants,
+        structural_types,
+        boundary_machines,
+        calling_abi_signatures,
+        calling_policy_requests,
+        unoptimized_behavior,
+        callable_contracts
+    } = move part;
+    |metadata_arena|::release_scratch::<|callable_contract|::CallableContractRow>(move callable_contracts);
+    |metadata_arena|::release_scratch::<|provider_schema|::UnoptimizedBehaviorRow>(move unoptimized_behavior);
+    |metadata_arena|::release_scratch::<|access_calling|::CallingPolicyRequestRow>(move calling_policy_requests);
+    |metadata_arena|::release_scratch::<|access_calling|::CallingAbiSignatureRow>(move calling_abi_signatures);
+    |metadata_arena|::release_scratch::<|access_calling|::BoundaryMachineRow>(move boundary_machines);
+    |metadata_arena|::release_scratch::<|structural|::StructuralRow>(move structural_types);
+    |metadata_arena|::release_scratch::<|proof_crash|::InvariantSpan>(move scalar_invariants);
+}
+
+machine reserve_catalog_part_a(
+    part: @mutable CatalogPartA,
+    row_capacity: u64
+) -> bool8 {
+    |metadata_arena|::ensure_scratch_len_zeroed::<|proof_crash|::InvariantSpan>(@mutable part.scalar_invariants, row_capacity) && |metadata_arena|::ensure_scratch_len_zeroed::<|structural|::StructuralRow>(
+        @mutable part.structural_types,
+        row_capacity
+    ) && |metadata_arena|::ensure_scratch_len_zeroed::<|access_calling|::BoundaryMachineRow>(@mutable part.boundary_machines, row_capacity) && |metadata_arena|::ensure_scratch_len_zeroed::<|access_calling|::CallingAbiSignatureRow>(
+        @mutable part.calling_abi_signatures,
+        row_capacity
+    ) && |metadata_arena|::ensure_scratch_len_zeroed::<|access_calling|::CallingPolicyRequestRow>(@mutable part.calling_policy_requests, row_capacity)
+        && |metadata_arena|::ensure_scratch_len_zeroed::<|provider_schema|::UnoptimizedBehaviorRow>(@mutable part.unoptimized_behavior, row_capacity)
+        && |metadata_arena|::ensure_scratch_len_zeroed::<|callable_contract|::CallableContractRow>(@mutable part.callable_contracts, row_capacity)
+}
+
+machine create_catalog_part_b(
+) -> CatalogPartBAlloc {
+    let outcome: CatalogPartBAlloc = match |metadata_arena|::create_scratch::<|callable_contract|::MachineDescriptorRow>(0u64) {
+        |metadata_arena|::ScratchAllocation::Failed -> CatalogPartBAlloc::Failed,
+        |metadata_arena|::ScratchAllocation::Ok { storage as callable_descriptors } ->
+            match |metadata_arena|::create_scratch::<|callable_contract|::OptionalEnvelopeRow>(0u64) {
+                |metadata_arena|::ScratchAllocation::Failed -> {
+                    |metadata_arena|::release_scratch::<|callable_contract|::MachineDescriptorRow>(move callable_descriptors);
+                    CatalogPartBAlloc::Failed
+                },
+                |metadata_arena|::ScratchAllocation::Ok { storage as machine_envelopes } ->
+                    match |metadata_arena|::create_scratch::<|callable_contract|::OptionalEnvelopeRow>(0u64) {
+                        |metadata_arena|::ScratchAllocation::Failed -> {
+                            |metadata_arena|::release_scratch::<|callable_contract|::OptionalEnvelopeRow>(move machine_envelopes);
+                            |metadata_arena|::release_scratch::<|callable_contract|::MachineDescriptorRow>(move callable_descriptors);
+                            CatalogPartBAlloc::Failed
+                        },
+                        |metadata_arena|::ScratchAllocation::Ok { storage as boundary_envelopes } ->
+                            match |metadata_arena|::create_scratch::<|callable_contract|::MachineContractSummary>(0u64) {
+                                |metadata_arena|::ScratchAllocation::Failed -> {
+                                    |metadata_arena|::release_scratch::<|callable_contract|::OptionalEnvelopeRow>(move boundary_envelopes);
+                                    |metadata_arena|::release_scratch::<|callable_contract|::OptionalEnvelopeRow>(move machine_envelopes);
+                                    |metadata_arena|::release_scratch::<|callable_contract|::MachineDescriptorRow>(move callable_descriptors);
+                                    CatalogPartBAlloc::Failed
+                                },
+                                |metadata_arena|::ScratchAllocation::Ok { storage as declaration_contracts } ->
+                                    match |metadata_arena|::create_scratch::<|catalog|::MachineEntryRow>(0u64) {
+                                        |metadata_arena|::ScratchAllocation::Failed -> {
+                                            |metadata_arena|::release_scratch::<|callable_contract|::MachineContractSummary>(move declaration_contracts);
+                                            |metadata_arena|::release_scratch::<|callable_contract|::OptionalEnvelopeRow>(move boundary_envelopes);
+                                            |metadata_arena|::release_scratch::<|callable_contract|::OptionalEnvelopeRow>(move machine_envelopes);
+                                            |metadata_arena|::release_scratch::<|callable_contract|::MachineDescriptorRow>(move callable_descriptors);
+                                            CatalogPartBAlloc::Failed
+                                        },
+                                        |metadata_arena|::ScratchAllocation::Ok { storage as catalog_machines } ->
+                                            match |metadata_arena|::create_scratch::<u64>(0u64) {
+                                                |metadata_arena|::ScratchAllocation::Failed -> {
+                                                    |metadata_arena|::release_scratch::<|catalog|::MachineEntryRow>(move catalog_machines);
+                                                    |metadata_arena|::release_scratch::<|callable_contract|::MachineContractSummary>(move declaration_contracts);
+                                                    |metadata_arena|::release_scratch::<|callable_contract|::OptionalEnvelopeRow>(move boundary_envelopes);
+                                                    |metadata_arena|::release_scratch::<|callable_contract|::OptionalEnvelopeRow>(move machine_envelopes);
+                                                    |metadata_arena|::release_scratch::<|callable_contract|::MachineDescriptorRow>(move callable_descriptors);
+                                                    CatalogPartBAlloc::Failed
+                                                },
+                                                |metadata_arena|::ScratchAllocation::Ok { storage as descriptor_edges } ->
+                                                    match |metadata_arena|::create_scratch::<|layouts|::NativeLayoutRecordRow>(0u64) {
+                                                        |metadata_arena|::ScratchAllocation::Failed -> {
+                                                            |metadata_arena|::release_scratch::<u64>(move descriptor_edges);
+                                                            |metadata_arena|::release_scratch::<|catalog|::MachineEntryRow>(move catalog_machines);
+                                                            |metadata_arena|::release_scratch::<|callable_contract|::MachineContractSummary>(move declaration_contracts);
+                                                            |metadata_arena|::release_scratch::<|callable_contract|::OptionalEnvelopeRow>(move boundary_envelopes);
+                                                            |metadata_arena|::release_scratch::<|callable_contract|::OptionalEnvelopeRow>(move machine_envelopes);
+                                                            |metadata_arena|::release_scratch::<|callable_contract|::MachineDescriptorRow>(move callable_descriptors);
+                                                            CatalogPartBAlloc::Failed
+                                                        },
+                                                        |metadata_arena|::ScratchAllocation::Ok { storage as native_layouts } ->
+                                                            CatalogPartBAlloc::Ok {
+                                                                part: CatalogPartB {
+                                                                    callable_descriptors: move callable_descriptors,
+                                                                    machine_envelopes: move machine_envelopes,
+                                                                    boundary_envelopes: move boundary_envelopes,
+                                                                    declaration_contracts: move declaration_contracts,
+                                                                    catalog_machines: move catalog_machines,
+                                                                    descriptor_edges: move descriptor_edges,
+                                                                    native_layouts: move native_layouts
+                                                                }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    };
+    move outcome
+}
+
+machine release_catalog_part_b(
+    part: CatalogPartB
+) {
+    let CatalogPartB {
+        callable_descriptors,
+        machine_envelopes,
+        boundary_envelopes,
+        declaration_contracts,
+        catalog_machines,
+        descriptor_edges,
+        native_layouts
+    } = move part;
+    |metadata_arena|::release_scratch::<|layouts|::NativeLayoutRecordRow>(move native_layouts);
+    |metadata_arena|::release_scratch::<u64>(move descriptor_edges);
+    |metadata_arena|::release_scratch::<|catalog|::MachineEntryRow>(move catalog_machines);
+    |metadata_arena|::release_scratch::<|callable_contract|::MachineContractSummary>(move declaration_contracts);
+    |metadata_arena|::release_scratch::<|callable_contract|::OptionalEnvelopeRow>(move boundary_envelopes);
+    |metadata_arena|::release_scratch::<|callable_contract|::OptionalEnvelopeRow>(move machine_envelopes);
+    |metadata_arena|::release_scratch::<|callable_contract|::MachineDescriptorRow>(move callable_descriptors);
+}
+
+machine reserve_catalog_part_b(
+    part: @mutable CatalogPartB,
+    row_capacity: u64,
+    edge_capacity: u64
+) -> bool8 {
+    |metadata_arena|::ensure_scratch_len_zeroed::<|callable_contract|::MachineDescriptorRow>(@mutable part.callable_descriptors, row_capacity)
+        && |metadata_arena|::ensure_scratch_len_zeroed::<|callable_contract|::OptionalEnvelopeRow>(@mutable part.machine_envelopes, row_capacity)
+        && |metadata_arena|::ensure_scratch_len_zeroed::<|callable_contract|::OptionalEnvelopeRow>(@mutable part.boundary_envelopes, row_capacity)
+        && |metadata_arena|::ensure_scratch_len_zeroed::<|callable_contract|::MachineContractSummary>(@mutable part.declaration_contracts, row_capacity)
+        && |metadata_arena|::ensure_scratch_len_zeroed::<|catalog|::MachineEntryRow>(@mutable part.catalog_machines, row_capacity) && |metadata_arena|::ensure_scratch_len_zeroed::<u64>(
+        @mutable part.descriptor_edges,
+        edge_capacity
+    ) && |metadata_arena|::ensure_scratch_len_zeroed::<|layouts|::NativeLayoutRecordRow>(@mutable part.native_layouts, row_capacity)
+}
+
+public machine create_module_catalog_arena(
+) -> ModuleCatalogArenaAlloc {
+    let outcome: ModuleCatalogArenaAlloc = match create_catalog_part_a() {
+        CatalogPartAAlloc::Failed -> ModuleCatalogArenaAlloc::Failed,
+        CatalogPartAAlloc::Ok { part as part_a } ->
+            match create_catalog_part_b() {
+                CatalogPartBAlloc::Failed -> {
+                    release_catalog_part_a(move part_a);
+                    ModuleCatalogArenaAlloc::Failed
+                },
+                CatalogPartBAlloc::Ok { part as part_b } ->
+                    match create_decode_scratch() {
+                        DecodeScratchAlloc::Failed -> {
+                            release_catalog_part_b(move part_b);
+                            release_catalog_part_a(move part_a);
+                            ModuleCatalogArenaAlloc::Failed
+                        },
+                        DecodeScratchAlloc::Ok { arena as scratch } ->
+                            ModuleCatalogArenaAlloc::Ok {
+                                arena: ModuleCatalogArena {
+                                    part_a: move part_a,
+                                    part_b: move part_b,
+                                    scratch: move scratch
+                                }
+                            }
+                    }
+            }
+    };
+    move outcome
+}
+
+public machine reserve_module_catalog_arena(
+    arena: @mutable ModuleCatalogArena,
+    row_capacity: u64,
+    edge_capacity: u64
+) -> bool8 {
+    reserve_catalog_part_a(@mutable arena.part_a, row_capacity) && reserve_catalog_part_b(@mutable arena.part_b, row_capacity, edge_capacity)
+        && reserve_decode_scratch(@mutable arena.scratch, row_capacity, 0u64, row_capacity, row_capacity, row_capacity)
+}
+
+public machine release_module_catalog_arena(
+    arena: ModuleCatalogArena
+) {
+    let ModuleCatalogArena { part_a, part_b, scratch } = move arena;
+    release_decode_scratch(move scratch);
+    release_catalog_part_b(move part_b);
+    release_catalog_part_a(move part_a);
+}
+
+// --- Module report / reopen catalog arena ---
+
+public data ReportTablesArena [linear] {
+    identities: |metadata_arena|::ScratchBuffer<|prefix|::IdentitySlot>;
+    structural_types: |metadata_arena|::ScratchBuffer<|structural|::StructuralRow>;
+    boundary_machines: |metadata_arena|::ScratchBuffer<|access_calling|::BoundaryMachineRow>;
+    calling_abi_signatures: |metadata_arena|::ScratchBuffer<|access_calling|::CallingAbiSignatureRow>;
+    callable_descriptors: |metadata_arena|::ScratchBuffer<|callable_contract|::MachineDescriptorRow>;
+    boundary_envelopes: |metadata_arena|::ScratchBuffer<|callable_contract|::OptionalEnvelopeRow>;
+    machines: |metadata_arena|::ScratchBuffer<|catalog|::MachineEntryRow>;
+    native_layouts: |metadata_arena|::ScratchBuffer<|layouts|::NativeLayoutRecordRow>;
+}
+
+public data ReportTablesArenaAlloc {
+    case Ok(arena: ReportTablesArena);
+    case Failed;
+}
+
+public machine create_report_tables_arena(
+) -> ReportTablesArenaAlloc {
+    let outcome: ReportTablesArenaAlloc = match |metadata_arena|::create_scratch::<|prefix|::IdentitySlot>(0u64) {
+        |metadata_arena|::ScratchAllocation::Failed -> ReportTablesArenaAlloc::Failed,
+        |metadata_arena|::ScratchAllocation::Ok { storage as identities } ->
+            match |metadata_arena|::create_scratch::<|structural|::StructuralRow>(0u64) {
+                |metadata_arena|::ScratchAllocation::Failed -> {
+                    |metadata_arena|::release_scratch::<|prefix|::IdentitySlot>(move identities);
+                    ReportTablesArenaAlloc::Failed
+                },
+                |metadata_arena|::ScratchAllocation::Ok { storage as structural_types } ->
+                    match |metadata_arena|::create_scratch::<|access_calling|::BoundaryMachineRow>(0u64) {
+                        |metadata_arena|::ScratchAllocation::Failed -> {
+                            |metadata_arena|::release_scratch::<|structural|::StructuralRow>(move structural_types);
+                            |metadata_arena|::release_scratch::<|prefix|::IdentitySlot>(move identities);
+                            ReportTablesArenaAlloc::Failed
+                        },
+                        |metadata_arena|::ScratchAllocation::Ok { storage as boundary_machines } ->
+                            match |metadata_arena|::create_scratch::<|access_calling|::CallingAbiSignatureRow>(0u64) {
+                                |metadata_arena|::ScratchAllocation::Failed -> {
+                                    |metadata_arena|::release_scratch::<|access_calling|::BoundaryMachineRow>(move boundary_machines);
+                                    |metadata_arena|::release_scratch::<|structural|::StructuralRow>(move structural_types);
+                                    |metadata_arena|::release_scratch::<|prefix|::IdentitySlot>(move identities);
+                                    ReportTablesArenaAlloc::Failed
+                                },
+                                |metadata_arena|::ScratchAllocation::Ok { storage as calling_abi_signatures } ->
+                                    match |metadata_arena|::create_scratch::<|callable_contract|::MachineDescriptorRow>(0u64) {
+                                        |metadata_arena|::ScratchAllocation::Failed -> {
+                                            |metadata_arena|::release_scratch::<|access_calling|::CallingAbiSignatureRow>(move calling_abi_signatures);
+                                            |metadata_arena|::release_scratch::<|access_calling|::BoundaryMachineRow>(move boundary_machines);
+                                            |metadata_arena|::release_scratch::<|structural|::StructuralRow>(move structural_types);
+                                            |metadata_arena|::release_scratch::<|prefix|::IdentitySlot>(move identities);
+                                            ReportTablesArenaAlloc::Failed
+                                        },
+                                        |metadata_arena|::ScratchAllocation::Ok { storage as callable_descriptors } ->
+                                            match |metadata_arena|::create_scratch::<|callable_contract|::OptionalEnvelopeRow>(0u64) {
+                                                |metadata_arena|::ScratchAllocation::Failed -> {
+                                                    |metadata_arena|::release_scratch::<|callable_contract|::MachineDescriptorRow>(move callable_descriptors);
+                                                    |metadata_arena|::release_scratch::<|access_calling|::CallingAbiSignatureRow>(move calling_abi_signatures);
+                                                    |metadata_arena|::release_scratch::<|access_calling|::BoundaryMachineRow>(move boundary_machines);
+                                                    |metadata_arena|::release_scratch::<|structural|::StructuralRow>(move structural_types);
+                                                    |metadata_arena|::release_scratch::<|prefix|::IdentitySlot>(move identities);
+                                                    ReportTablesArenaAlloc::Failed
+                                                },
+                                                |metadata_arena|::ScratchAllocation::Ok { storage as boundary_envelopes } ->
+                                                    match |metadata_arena|::create_scratch::<|catalog|::MachineEntryRow>(0u64) {
+                                                        |metadata_arena|::ScratchAllocation::Failed -> {
+                                                            |metadata_arena|::release_scratch::<|callable_contract|::OptionalEnvelopeRow>(move boundary_envelopes);
+                                                            |metadata_arena|::release_scratch::<|callable_contract|::MachineDescriptorRow>(move callable_descriptors);
+                                                            |metadata_arena|::release_scratch::<|access_calling|::CallingAbiSignatureRow>(move calling_abi_signatures);
+                                                            |metadata_arena|::release_scratch::<|access_calling|::BoundaryMachineRow>(move boundary_machines);
+                                                            |metadata_arena|::release_scratch::<|structural|::StructuralRow>(move structural_types);
+                                                            |metadata_arena|::release_scratch::<|prefix|::IdentitySlot>(move identities);
+                                                            ReportTablesArenaAlloc::Failed
+                                                        },
+                                                        |metadata_arena|::ScratchAllocation::Ok { storage as machines } ->
+                                                            match |metadata_arena|::create_scratch::<|layouts|::NativeLayoutRecordRow>(0u64) {
+                                                                |metadata_arena|::ScratchAllocation::Failed -> {
+                                                                    |metadata_arena|::release_scratch::<|catalog|::MachineEntryRow>(move machines);
+                                                                    |metadata_arena|::release_scratch::<|callable_contract|::OptionalEnvelopeRow>(move boundary_envelopes);
+                                                                    |metadata_arena|::release_scratch::<|callable_contract|::MachineDescriptorRow>(move callable_descriptors);
+                                                                    |metadata_arena|::release_scratch::<|access_calling|::CallingAbiSignatureRow>(move calling_abi_signatures);
+                                                                    |metadata_arena|::release_scratch::<|access_calling|::BoundaryMachineRow>(move boundary_machines);
+                                                                    |metadata_arena|::release_scratch::<|structural|::StructuralRow>(move structural_types);
+                                                                    |metadata_arena|::release_scratch::<|prefix|::IdentitySlot>(move identities);
+                                                                    ReportTablesArenaAlloc::Failed
+                                                                },
+                                                                |metadata_arena|::ScratchAllocation::Ok { storage as native_layouts } ->
+                                                                    ReportTablesArenaAlloc::Ok {
+                                                                        arena: ReportTablesArena {
+                                                                            identities: move identities,
+                                                                            structural_types: move structural_types,
+                                                                            boundary_machines: move boundary_machines,
+                                                                            calling_abi_signatures: move calling_abi_signatures,
+                                                                            callable_descriptors: move callable_descriptors,
+                                                                            boundary_envelopes: move boundary_envelopes,
+                                                                            machines: move machines,
+                                                                            native_layouts: move native_layouts
+                                                                        }
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    };
+    move outcome
+}
+
+public machine reserve_report_tables_arena(
+    arena: @mutable ReportTablesArena,
+    identity_capacity: u64,
+    row_capacity: u64
+) -> bool8 {
+    |metadata_arena|::ensure_scratch_len_zeroed::<|prefix|::IdentitySlot>(@mutable arena.identities, identity_capacity) && |metadata_arena|::ensure_scratch_len_zeroed::<|structural|::StructuralRow>(
+        @mutable arena.structural_types,
+        row_capacity
+    ) && |metadata_arena|::ensure_scratch_len_zeroed::<|access_calling|::BoundaryMachineRow>(@mutable arena.boundary_machines, row_capacity) && |metadata_arena|::ensure_scratch_len_zeroed::<|access_calling|::CallingAbiSignatureRow>(
+        @mutable arena.calling_abi_signatures,
+        row_capacity
+    ) && |metadata_arena|::ensure_scratch_len_zeroed::<|callable_contract|::MachineDescriptorRow>(@mutable arena.callable_descriptors, row_capacity)
+        && |metadata_arena|::ensure_scratch_len_zeroed::<|callable_contract|::OptionalEnvelopeRow>(@mutable arena.boundary_envelopes, row_capacity)
+        && |metadata_arena|::ensure_scratch_len_zeroed::<|catalog|::MachineEntryRow>(@mutable arena.machines, row_capacity) && |metadata_arena|::ensure_scratch_len_zeroed::<|layouts|::NativeLayoutRecordRow>(
+        @mutable arena.native_layouts,
+        row_capacity
+    )
+}
+
+public machine release_report_tables_arena(
+    arena: ReportTablesArena
+) {
+    let ReportTablesArena {
+        identities,
+        structural_types,
+        boundary_machines,
+        calling_abi_signatures,
+        callable_descriptors,
+        boundary_envelopes,
+        machines,
+        native_layouts
+    } = move arena;
+    |metadata_arena|::release_scratch::<|layouts|::NativeLayoutRecordRow>(move native_layouts);
+    |metadata_arena|::release_scratch::<|catalog|::MachineEntryRow>(move machines);
+    |metadata_arena|::release_scratch::<|callable_contract|::OptionalEnvelopeRow>(move boundary_envelopes);
+    |metadata_arena|::release_scratch::<|callable_contract|::MachineDescriptorRow>(move callable_descriptors);
+    |metadata_arena|::release_scratch::<|access_calling|::CallingAbiSignatureRow>(move calling_abi_signatures);
+    |metadata_arena|::release_scratch::<|access_calling|::BoundaryMachineRow>(move boundary_machines);
+    |metadata_arena|::release_scratch::<|structural|::StructuralRow>(move structural_types);
+    |metadata_arena|::release_scratch::<|prefix|::IdentitySlot>(move identities);
+}
+
+// --- Scalar link & flow scratch arena (shared by `scalar_inspection`) ---
+
+public data ScalarLinkPartA [linear] {
+    bindings: |metadata_arena|::ScratchBuffer<|scope|::ProviderBody>;
+    entry_seen: |metadata_arena|::ScratchBuffer<bool8>;
+    declared: |metadata_arena|::ScratchBuffer<u64>;
+    graph_sites: |metadata_arena|::ScratchBuffer<|scalar|::CallSite>;
+    graph_progress: |metadata_arena|::ScratchBuffer<bool8>;
+    loans: |metadata_arena|::ScratchBuffer<|inputs|::Loan>;
+    heads: |metadata_arena|::ScratchBuffer<u64>;
+}
+
+public data ScalarLinkPartB [linear] {
+    folded_by: |metadata_arena|::ScratchBuffer<u64>;
+    open: |metadata_arena|::ScratchBuffer<u64>;
+    expression_rows: |metadata_arena|::ScratchBuffer<|conditions|::Term>;
+    domain_rows: |metadata_arena|::ScratchBuffer<|obligations|::Obligation>;
+    selection_rows: |metadata_arena|::ScratchBuffer<|closed_cb|::Selection>;
+    route_rows: |metadata_arena|::ScratchBuffer<|crash_routes|::RoutePredicates>;
+    changes: |metadata_arena|::ScratchBuffer<|predicates|::Field>;
+    field_bindings: |metadata_arena|::ScratchBuffer<|predicates|::Field>;
+}
+
+public data ScalarLinkPartC [linear] {
+    tail_edges: |metadata_arena|::ScratchBuffer<u64>;
+    tail_callees: |metadata_arena|::ScratchBuffer<u64>;
+    runtime_ids: |metadata_arena|::ScratchBuffer<u64>;
+    block_transfers: |metadata_arena|::ScratchBuffer<|inputs|::BlockInputs>;
+    flow_offsets: |metadata_arena|::ScratchBuffer<u64>;
+    flow_targets: |metadata_arena|::ScratchBuffer<u64>;
+}
+
+public data ScalarLinkPartD [linear] {
+    flow_order: |metadata_arena|::ScratchBuffer<u64>;
+    flow_stack: |metadata_arena|::ScratchBuffer<u64>;
+    flow_marks: |metadata_arena|::ScratchBuffer<u8>;
+    flow_cursors: |metadata_arena|::ScratchBuffer<u64>;
+    flow_reached: |metadata_arena|::ScratchBuffer<bool8>;
+    flow_parents: |metadata_arena|::ScratchBuffer<u64>;
+}
+
+public data ScalarLinkArena [linear] {
+    part_a: ScalarLinkPartA;
+    part_b: ScalarLinkPartB;
+    part_c: ScalarLinkPartC;
+    part_d: ScalarLinkPartD;
+}
+
+public data ScalarLinkArenaAlloc {
+    case Ok(arena: ScalarLinkArena);
+    case Failed;
+}
+
+data ScalarLinkPartAAlloc {
+    case Ok(part: ScalarLinkPartA);
+    case Failed;
+}
+
+data ScalarLinkPartBAlloc {
+    case Ok(part: ScalarLinkPartB);
+    case Failed;
+}
+
+data ScalarLinkPartCAlloc {
+    case Ok(part: ScalarLinkPartC);
+    case Failed;
+}
+
+data ScalarLinkPartDAlloc {
+    case Ok(part: ScalarLinkPartD);
+    case Failed;
+}
+
+machine create_scalar_link_part_a(
+) -> ScalarLinkPartAAlloc {
+    let outcome: ScalarLinkPartAAlloc = match |metadata_arena|::create_scratch::<|scope|::ProviderBody>(0u64) {
+        |metadata_arena|::ScratchAllocation::Failed -> ScalarLinkPartAAlloc::Failed,
+        |metadata_arena|::ScratchAllocation::Ok { storage as bindings } ->
+            match |metadata_arena|::create_scratch::<bool8>(0u64) {
+                |metadata_arena|::ScratchAllocation::Failed -> {
+                    |metadata_arena|::release_scratch::<|scope|::ProviderBody>(move bindings);
+                    ScalarLinkPartAAlloc::Failed
+                },
+                |metadata_arena|::ScratchAllocation::Ok { storage as entry_seen } ->
+                    match |metadata_arena|::create_scratch::<u64>(0u64) {
+                        |metadata_arena|::ScratchAllocation::Failed -> {
+                            |metadata_arena|::release_scratch::<bool8>(move entry_seen);
+                            |metadata_arena|::release_scratch::<|scope|::ProviderBody>(move bindings);
+                            ScalarLinkPartAAlloc::Failed
+                        },
+                        |metadata_arena|::ScratchAllocation::Ok { storage as declared } ->
+                            match |metadata_arena|::create_scratch::<|scalar|::CallSite>(0u64) {
+                                |metadata_arena|::ScratchAllocation::Failed -> {
+                                    |metadata_arena|::release_scratch::<u64>(move declared);
+                                    |metadata_arena|::release_scratch::<bool8>(move entry_seen);
+                                    |metadata_arena|::release_scratch::<|scope|::ProviderBody>(move bindings);
+                                    ScalarLinkPartAAlloc::Failed
+                                },
+                                |metadata_arena|::ScratchAllocation::Ok { storage as graph_sites } ->
+                                    match |metadata_arena|::create_scratch::<bool8>(0u64) {
+                                        |metadata_arena|::ScratchAllocation::Failed -> {
+                                            |metadata_arena|::release_scratch::<|scalar|::CallSite>(move graph_sites);
+                                            |metadata_arena|::release_scratch::<u64>(move declared);
+                                            |metadata_arena|::release_scratch::<bool8>(move entry_seen);
+                                            |metadata_arena|::release_scratch::<|scope|::ProviderBody>(move bindings);
+                                            ScalarLinkPartAAlloc::Failed
+                                        },
+                                        |metadata_arena|::ScratchAllocation::Ok { storage as graph_progress } ->
+                                            match |metadata_arena|::create_scratch::<|inputs|::Loan>(0u64) {
+                                                |metadata_arena|::ScratchAllocation::Failed -> {
+                                                    |metadata_arena|::release_scratch::<bool8>(move graph_progress);
+                                                    |metadata_arena|::release_scratch::<|scalar|::CallSite>(move graph_sites);
+                                                    |metadata_arena|::release_scratch::<u64>(move declared);
+                                                    |metadata_arena|::release_scratch::<bool8>(move entry_seen);
+                                                    |metadata_arena|::release_scratch::<|scope|::ProviderBody>(move bindings);
+                                                    ScalarLinkPartAAlloc::Failed
+                                                },
+                                                |metadata_arena|::ScratchAllocation::Ok { storage as loans } ->
+                                                    match |metadata_arena|::create_scratch::<u64>(0u64) {
+                                                        |metadata_arena|::ScratchAllocation::Failed -> {
+                                                            |metadata_arena|::release_scratch::<|inputs|::Loan>(move loans);
+                                                            |metadata_arena|::release_scratch::<bool8>(move graph_progress);
+                                                            |metadata_arena|::release_scratch::<|scalar|::CallSite>(move graph_sites);
+                                                            |metadata_arena|::release_scratch::<u64>(move declared);
+                                                            |metadata_arena|::release_scratch::<bool8>(move entry_seen);
+                                                            |metadata_arena|::release_scratch::<|scope|::ProviderBody>(move bindings);
+                                                            ScalarLinkPartAAlloc::Failed
+                                                        },
+                                                        |metadata_arena|::ScratchAllocation::Ok { storage as heads } ->
+                                                            ScalarLinkPartAAlloc::Ok {
+                                                                part: ScalarLinkPartA {
+                                                                    bindings: move bindings,
+                                                                    entry_seen: move entry_seen,
+                                                                    declared: move declared,
+                                                                    graph_sites: move graph_sites,
+                                                                    graph_progress: move graph_progress,
+                                                                    loans: move loans,
+                                                                    heads: move heads
+                                                                }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    };
+    move outcome
+}
+
+machine release_scalar_link_part_a(
+    part: ScalarLinkPartA
+) {
+    let ScalarLinkPartA {
+        bindings,
+        entry_seen,
+        declared,
+        graph_sites,
+        graph_progress,
+        loans,
+        heads
+    } = move part;
+    |metadata_arena|::release_scratch::<u64>(move heads);
+    |metadata_arena|::release_scratch::<|inputs|::Loan>(move loans);
+    |metadata_arena|::release_scratch::<bool8>(move graph_progress);
+    |metadata_arena|::release_scratch::<|scalar|::CallSite>(move graph_sites);
+    |metadata_arena|::release_scratch::<u64>(move declared);
+    |metadata_arena|::release_scratch::<bool8>(move entry_seen);
+    |metadata_arena|::release_scratch::<|scope|::ProviderBody>(move bindings);
+}
+
+machine create_scalar_link_part_b(
+) -> ScalarLinkPartBAlloc {
+    let outcome: ScalarLinkPartBAlloc = match |metadata_arena|::create_scratch::<u64>(0u64) {
+        |metadata_arena|::ScratchAllocation::Failed -> ScalarLinkPartBAlloc::Failed,
+        |metadata_arena|::ScratchAllocation::Ok { storage as folded_by } ->
+            match |metadata_arena|::create_scratch::<u64>(0u64) {
+                |metadata_arena|::ScratchAllocation::Failed -> {
+                    |metadata_arena|::release_scratch::<u64>(move folded_by);
+                    ScalarLinkPartBAlloc::Failed
+                },
+                |metadata_arena|::ScratchAllocation::Ok { storage as open } ->
+                    match |metadata_arena|::create_scratch::<|conditions|::Term>(0u64) {
+                        |metadata_arena|::ScratchAllocation::Failed -> {
+                            |metadata_arena|::release_scratch::<u64>(move open);
+                            |metadata_arena|::release_scratch::<u64>(move folded_by);
+                            ScalarLinkPartBAlloc::Failed
+                        },
+                        |metadata_arena|::ScratchAllocation::Ok { storage as expression_rows } ->
+                            match |metadata_arena|::create_scratch::<|obligations|::Obligation>(0u64) {
+                                |metadata_arena|::ScratchAllocation::Failed -> {
+                                    |metadata_arena|::release_scratch::<|conditions|::Term>(move expression_rows);
+                                    |metadata_arena|::release_scratch::<u64>(move open);
+                                    |metadata_arena|::release_scratch::<u64>(move folded_by);
+                                    ScalarLinkPartBAlloc::Failed
+                                },
+                                |metadata_arena|::ScratchAllocation::Ok { storage as domain_rows } ->
+                                    match |metadata_arena|::create_scratch::<|closed_cb|::Selection>(0u64) {
+                                        |metadata_arena|::ScratchAllocation::Failed -> {
+                                            |metadata_arena|::release_scratch::<|obligations|::Obligation>(move domain_rows);
+                                            |metadata_arena|::release_scratch::<|conditions|::Term>(move expression_rows);
+                                            |metadata_arena|::release_scratch::<u64>(move open);
+                                            |metadata_arena|::release_scratch::<u64>(move folded_by);
+                                            ScalarLinkPartBAlloc::Failed
+                                        },
+                                        |metadata_arena|::ScratchAllocation::Ok { storage as selection_rows } ->
+                                            match |metadata_arena|::create_scratch::<|crash_routes|::RoutePredicates>(0u64) {
+                                                |metadata_arena|::ScratchAllocation::Failed -> {
+                                                    |metadata_arena|::release_scratch::<|closed_cb|::Selection>(move selection_rows);
+                                                    |metadata_arena|::release_scratch::<|obligations|::Obligation>(move domain_rows);
+                                                    |metadata_arena|::release_scratch::<|conditions|::Term>(move expression_rows);
+                                                    |metadata_arena|::release_scratch::<u64>(move open);
+                                                    |metadata_arena|::release_scratch::<u64>(move folded_by);
+                                                    ScalarLinkPartBAlloc::Failed
+                                                },
+                                                |metadata_arena|::ScratchAllocation::Ok { storage as route_rows } ->
+                                                    match |metadata_arena|::create_scratch::<|predicates|::Field>(0u64) {
+                                                        |metadata_arena|::ScratchAllocation::Failed -> {
+                                                            |metadata_arena|::release_scratch::<|crash_routes|::RoutePredicates>(move route_rows);
+                                                            |metadata_arena|::release_scratch::<|closed_cb|::Selection>(move selection_rows);
+                                                            |metadata_arena|::release_scratch::<|obligations|::Obligation>(move domain_rows);
+                                                            |metadata_arena|::release_scratch::<|conditions|::Term>(move expression_rows);
+                                                            |metadata_arena|::release_scratch::<u64>(move open);
+                                                            |metadata_arena|::release_scratch::<u64>(move folded_by);
+                                                            ScalarLinkPartBAlloc::Failed
+                                                        },
+                                                        |metadata_arena|::ScratchAllocation::Ok { storage as changes } ->
+                                                            match |metadata_arena|::create_scratch::<|predicates|::Field>(0u64) {
+                                                                |metadata_arena|::ScratchAllocation::Failed -> {
+                                                                    |metadata_arena|::release_scratch::<|predicates|::Field>(move changes);
+                                                                    |metadata_arena|::release_scratch::<|crash_routes|::RoutePredicates>(move route_rows);
+                                                                    |metadata_arena|::release_scratch::<|closed_cb|::Selection>(move selection_rows);
+                                                                    |metadata_arena|::release_scratch::<|obligations|::Obligation>(move domain_rows);
+                                                                    |metadata_arena|::release_scratch::<|conditions|::Term>(move expression_rows);
+                                                                    |metadata_arena|::release_scratch::<u64>(move open);
+                                                                    |metadata_arena|::release_scratch::<u64>(move folded_by);
+                                                                    ScalarLinkPartBAlloc::Failed
+                                                                },
+                                                                |metadata_arena|::ScratchAllocation::Ok { storage as field_bindings } ->
+                                                                    ScalarLinkPartBAlloc::Ok {
+                                                                        part: ScalarLinkPartB {
+                                                                            folded_by: move folded_by,
+                                                                            open: move open,
+                                                                            expression_rows: move expression_rows,
+                                                                            domain_rows: move domain_rows,
+                                                                            selection_rows: move selection_rows,
+                                                                            route_rows: move route_rows,
+                                                                            changes: move changes,
+                                                                            field_bindings: move field_bindings
+                                                                        }
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    };
+    move outcome
+}
+
+machine release_scalar_link_part_b(
+    part: ScalarLinkPartB
+) {
+    let ScalarLinkPartB {
+        folded_by,
+        open,
+        expression_rows,
+        domain_rows,
+        selection_rows,
+        route_rows,
+        changes,
+        field_bindings
+    } = move part;
+    |metadata_arena|::release_scratch::<|predicates|::Field>(move field_bindings);
+    |metadata_arena|::release_scratch::<|predicates|::Field>(move changes);
+    |metadata_arena|::release_scratch::<|crash_routes|::RoutePredicates>(move route_rows);
+    |metadata_arena|::release_scratch::<|closed_cb|::Selection>(move selection_rows);
+    |metadata_arena|::release_scratch::<|obligations|::Obligation>(move domain_rows);
+    |metadata_arena|::release_scratch::<|conditions|::Term>(move expression_rows);
+    |metadata_arena|::release_scratch::<u64>(move open);
+    |metadata_arena|::release_scratch::<u64>(move folded_by);
+}
+
+machine create_scalar_link_part_c(
+) -> ScalarLinkPartCAlloc {
+    let outcome: ScalarLinkPartCAlloc = match |metadata_arena|::create_scratch::<u64>(0u64) {
+        |metadata_arena|::ScratchAllocation::Failed -> ScalarLinkPartCAlloc::Failed,
+        |metadata_arena|::ScratchAllocation::Ok { storage as tail_edges } ->
+            match |metadata_arena|::create_scratch::<u64>(0u64) {
+                |metadata_arena|::ScratchAllocation::Failed -> {
+                    |metadata_arena|::release_scratch::<u64>(move tail_edges);
+                    ScalarLinkPartCAlloc::Failed
+                },
+                |metadata_arena|::ScratchAllocation::Ok { storage as tail_callees } ->
+                    match |metadata_arena|::create_scratch::<u64>(0u64) {
+                        |metadata_arena|::ScratchAllocation::Failed -> {
+                            |metadata_arena|::release_scratch::<u64>(move tail_callees);
+                            |metadata_arena|::release_scratch::<u64>(move tail_edges);
+                            ScalarLinkPartCAlloc::Failed
+                        },
+                        |metadata_arena|::ScratchAllocation::Ok { storage as runtime_ids } ->
+                            match |metadata_arena|::create_scratch::<|inputs|::BlockInputs>(0u64) {
+                                |metadata_arena|::ScratchAllocation::Failed -> {
+                                    |metadata_arena|::release_scratch::<u64>(move runtime_ids);
+                                    |metadata_arena|::release_scratch::<u64>(move tail_callees);
+                                    |metadata_arena|::release_scratch::<u64>(move tail_edges);
+                                    ScalarLinkPartCAlloc::Failed
+                                },
+                                |metadata_arena|::ScratchAllocation::Ok { storage as block_transfers } ->
+                                    match |metadata_arena|::create_scratch::<u64>(0u64) {
+                                        |metadata_arena|::ScratchAllocation::Failed -> {
+                                            |metadata_arena|::release_scratch::<|inputs|::BlockInputs>(move block_transfers);
+                                            |metadata_arena|::release_scratch::<u64>(move runtime_ids);
+                                            |metadata_arena|::release_scratch::<u64>(move tail_callees);
+                                            |metadata_arena|::release_scratch::<u64>(move tail_edges);
+                                            ScalarLinkPartCAlloc::Failed
+                                        },
+                                        |metadata_arena|::ScratchAllocation::Ok { storage as flow_offsets } ->
+                                            match |metadata_arena|::create_scratch::<u64>(0u64) {
+                                                |metadata_arena|::ScratchAllocation::Failed -> {
+                                                    |metadata_arena|::release_scratch::<u64>(move flow_offsets);
+                                                    |metadata_arena|::release_scratch::<|inputs|::BlockInputs>(move block_transfers);
+                                                    |metadata_arena|::release_scratch::<u64>(move runtime_ids);
+                                                    |metadata_arena|::release_scratch::<u64>(move tail_callees);
+                                                    |metadata_arena|::release_scratch::<u64>(move tail_edges);
+                                                    ScalarLinkPartCAlloc::Failed
+                                                },
+                                                |metadata_arena|::ScratchAllocation::Ok { storage as flow_targets } ->
+                                                    ScalarLinkPartCAlloc::Ok {
+                                                        part: ScalarLinkPartC {
+                                                            tail_edges: move tail_edges,
+                                                            tail_callees: move tail_callees,
+                                                            runtime_ids: move runtime_ids,
+                                                            block_transfers: move block_transfers,
+                                                            flow_offsets: move flow_offsets,
+                                                            flow_targets: move flow_targets
+                                                        }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    };
+    move outcome
+}
+
+machine release_scalar_link_part_c(
+    part: ScalarLinkPartC
+) {
+    let ScalarLinkPartC {
+        tail_edges,
+        tail_callees,
+        runtime_ids,
+        block_transfers,
+        flow_offsets,
+        flow_targets
+    } = move part;
+    |metadata_arena|::release_scratch::<u64>(move flow_targets);
+    |metadata_arena|::release_scratch::<u64>(move flow_offsets);
+    |metadata_arena|::release_scratch::<|inputs|::BlockInputs>(move block_transfers);
+    |metadata_arena|::release_scratch::<u64>(move runtime_ids);
+    |metadata_arena|::release_scratch::<u64>(move tail_callees);
+    |metadata_arena|::release_scratch::<u64>(move tail_edges);
+}
+
+machine create_scalar_link_part_d(
+) -> ScalarLinkPartDAlloc {
+    let outcome: ScalarLinkPartDAlloc = match |metadata_arena|::create_scratch::<u64>(0u64) {
+        |metadata_arena|::ScratchAllocation::Failed -> ScalarLinkPartDAlloc::Failed,
+        |metadata_arena|::ScratchAllocation::Ok { storage as flow_order } ->
+            match |metadata_arena|::create_scratch::<u64>(0u64) {
+                |metadata_arena|::ScratchAllocation::Failed -> {
+                    |metadata_arena|::release_scratch::<u64>(move flow_order);
+                    ScalarLinkPartDAlloc::Failed
+                },
+                |metadata_arena|::ScratchAllocation::Ok { storage as flow_stack } ->
+                    match |metadata_arena|::create_scratch::<u8>(0u64) {
+                        |metadata_arena|::ScratchAllocation::Failed -> {
+                            |metadata_arena|::release_scratch::<u64>(move flow_stack);
+                            |metadata_arena|::release_scratch::<u64>(move flow_order);
+                            ScalarLinkPartDAlloc::Failed
+                        },
+                        |metadata_arena|::ScratchAllocation::Ok { storage as flow_marks } ->
+                            match |metadata_arena|::create_scratch::<u64>(0u64) {
+                                |metadata_arena|::ScratchAllocation::Failed -> {
+                                    |metadata_arena|::release_scratch::<u8>(move flow_marks);
+                                    |metadata_arena|::release_scratch::<u64>(move flow_stack);
+                                    |metadata_arena|::release_scratch::<u64>(move flow_order);
+                                    ScalarLinkPartDAlloc::Failed
+                                },
+                                |metadata_arena|::ScratchAllocation::Ok { storage as flow_cursors } ->
+                                    match |metadata_arena|::create_scratch::<bool8>(0u64) {
+                                        |metadata_arena|::ScratchAllocation::Failed -> {
+                                            |metadata_arena|::release_scratch::<u64>(move flow_cursors);
+                                            |metadata_arena|::release_scratch::<u8>(move flow_marks);
+                                            |metadata_arena|::release_scratch::<u64>(move flow_stack);
+                                            |metadata_arena|::release_scratch::<u64>(move flow_order);
+                                            ScalarLinkPartDAlloc::Failed
+                                        },
+                                        |metadata_arena|::ScratchAllocation::Ok { storage as flow_reached } ->
+                                            match |metadata_arena|::create_scratch::<u64>(0u64) {
+                                                |metadata_arena|::ScratchAllocation::Failed -> {
+                                                    |metadata_arena|::release_scratch::<bool8>(move flow_reached);
+                                                    |metadata_arena|::release_scratch::<u64>(move flow_cursors);
+                                                    |metadata_arena|::release_scratch::<u8>(move flow_marks);
+                                                    |metadata_arena|::release_scratch::<u64>(move flow_stack);
+                                                    |metadata_arena|::release_scratch::<u64>(move flow_order);
+                                                    ScalarLinkPartDAlloc::Failed
+                                                },
+                                                |metadata_arena|::ScratchAllocation::Ok { storage as flow_parents } ->
+                                                    ScalarLinkPartDAlloc::Ok {
+                                                        part: ScalarLinkPartD {
+                                                            flow_order: move flow_order,
+                                                            flow_stack: move flow_stack,
+                                                            flow_marks: move flow_marks,
+                                                            flow_cursors: move flow_cursors,
+                                                            flow_reached: move flow_reached,
+                                                            flow_parents: move flow_parents
+                                                        }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    };
+    move outcome
+}
+
+machine release_scalar_link_part_d(
+    part: ScalarLinkPartD
+) {
+    let ScalarLinkPartD {
+        flow_order,
+        flow_stack,
+        flow_marks,
+        flow_cursors,
+        flow_reached,
+        flow_parents
+    } = move part;
+    |metadata_arena|::release_scratch::<u64>(move flow_parents);
+    |metadata_arena|::release_scratch::<bool8>(move flow_reached);
+    |metadata_arena|::release_scratch::<u64>(move flow_cursors);
+    |metadata_arena|::release_scratch::<u8>(move flow_marks);
+    |metadata_arena|::release_scratch::<u64>(move flow_stack);
+    |metadata_arena|::release_scratch::<u64>(move flow_order);
+}
+
+public machine create_scalar_link_arena(
+) -> ScalarLinkArenaAlloc {
+    let outcome: ScalarLinkArenaAlloc = match create_scalar_link_part_a() {
+        ScalarLinkPartAAlloc::Failed -> ScalarLinkArenaAlloc::Failed,
+        ScalarLinkPartAAlloc::Ok { part as part_a } ->
+            match create_scalar_link_part_b() {
+                ScalarLinkPartBAlloc::Failed -> {
+                    release_scalar_link_part_a(move part_a);
+                    ScalarLinkArenaAlloc::Failed
+                },
+                ScalarLinkPartBAlloc::Ok { part as part_b } ->
+                    match create_scalar_link_part_c() {
+                        ScalarLinkPartCAlloc::Failed -> {
+                            release_scalar_link_part_b(move part_b);
+                            release_scalar_link_part_a(move part_a);
+                            ScalarLinkArenaAlloc::Failed
+                        },
+                        ScalarLinkPartCAlloc::Ok { part as part_c } ->
+                            match create_scalar_link_part_d() {
+                                ScalarLinkPartDAlloc::Failed -> {
+                                    release_scalar_link_part_c(move part_c);
+                                    release_scalar_link_part_b(move part_b);
+                                    release_scalar_link_part_a(move part_a);
+                                    ScalarLinkArenaAlloc::Failed
+                                },
+                                ScalarLinkPartDAlloc::Ok { part as part_d } ->
+                                    ScalarLinkArenaAlloc::Ok {
+                                        arena: ScalarLinkArena {
+                                            part_a: move part_a,
+                                            part_b: move part_b,
+                                            part_c: move part_c,
+                                            part_d: move part_d
+                                        }
+                                    }
+                            }
+                    }
+            }
+    };
+    move outcome
+}
+
+public machine reserve_scalar_link_arena(
+    arena: @mutable ScalarLinkArena,
+    machine_cap: u64,
+    decl_cap: u64,
+    site_cap: u64,
+    block_cap: u64,
+    cold_cap: u64,
+    flow_block_cap: u64,
+    runtime_cap: u64
+) -> bool8 {
+    let flow_stack_cap: u64 = match flow_block_cap >= 64u64 {
+        true -> flow_block_cap,
+        false -> 64u64
+    };
+    let part_a_ok: bool8 = |metadata_arena|::ensure_scratch_len_zeroed::<|scope|::ProviderBody>(@mutable arena.part_a.bindings, machine_cap) && |metadata_arena|::ensure_scratch_len_zeroed::<bool8>(
+        @mutable arena.part_a.entry_seen,
+        machine_cap
+    ) && |metadata_arena|::ensure_scratch_len_zeroed::<u64>(@mutable arena.part_a.declared, decl_cap) && |metadata_arena|::ensure_scratch_len_zeroed::<|scalar|::CallSite>(
+        @mutable arena.part_a.graph_sites,
+        site_cap
+    ) && |metadata_arena|::ensure_scratch_len_zeroed::<bool8>(@mutable arena.part_a.graph_progress, site_cap) && |metadata_arena|::ensure_scratch_len_zeroed::<|inputs|::Loan>(
+        @mutable arena.part_a.loans,
+        cold_cap
+    ) && |metadata_arena|::ensure_scratch_len_zeroed::<u64>(@mutable arena.part_a.heads, block_cap);
+    let part_b_ok: bool8 = part_a_ok && |metadata_arena|::ensure_scratch_len_zeroed::<u64>(@mutable arena.part_b.folded_by, machine_cap) && |metadata_arena|::ensure_scratch_len_zeroed::<u64>(
+        @mutable arena.part_b.open,
+        decl_cap
+    ) && |metadata_arena|::ensure_scratch_len_zeroed::<|conditions|::Term>(@mutable arena.part_b.expression_rows, cold_cap) && |metadata_arena|::ensure_scratch_len_zeroed::<|obligations|::Obligation>(
+        @mutable arena.part_b.domain_rows,
+        cold_cap
+    ) && |metadata_arena|::ensure_scratch_len_zeroed::<|closed_cb|::Selection>(@mutable arena.part_b.selection_rows, cold_cap) && |metadata_arena|::ensure_scratch_len_zeroed::<|crash_routes|::RoutePredicates>(
+        @mutable arena.part_b.route_rows,
+        cold_cap
+    ) && |metadata_arena|::ensure_scratch_len_zeroed::<|predicates|::Field>(@mutable arena.part_b.changes, 128u64) && |metadata_arena|::ensure_scratch_len_zeroed::<|predicates|::Field>(
+        @mutable arena.part_b.field_bindings,
+        128u64
+    );
+    let part_c_ok: bool8 = part_b_ok && |metadata_arena|::ensure_scratch_len_zeroed::<u64>(@mutable arena.part_c.tail_edges, flow_block_cap) && |metadata_arena|::ensure_scratch_len_zeroed::<u64>(
+        @mutable arena.part_c.tail_callees,
+        flow_block_cap
+    ) && |metadata_arena|::ensure_scratch_len_zeroed::<u64>(@mutable arena.part_c.runtime_ids, runtime_cap) && |metadata_arena|::ensure_scratch_len_zeroed::<|inputs|::BlockInputs>(
+        @mutable arena.part_c.block_transfers,
+        flow_block_cap
+    ) && |metadata_arena|::ensure_scratch_len_zeroed::<u64>(@mutable arena.part_c.flow_offsets, flow_block_cap +| 1u64) && |metadata_arena|::ensure_scratch_len_zeroed::<u64>(
+        @mutable arena.part_c.flow_targets,
+        flow_block_cap *| 2u64
+    );
+    part_c_ok && |metadata_arena|::ensure_scratch_len_zeroed::<u64>(@mutable arena.part_d.flow_order, flow_block_cap) && |metadata_arena|::ensure_scratch_len_zeroed::<u64>(
+        @mutable arena.part_d.flow_stack,
+        flow_stack_cap
+    ) && |metadata_arena|::ensure_scratch_len_zeroed::<u8>(@mutable arena.part_d.flow_marks, flow_block_cap) && |metadata_arena|::ensure_scratch_len_zeroed::<u64>(
+        @mutable arena.part_d.flow_cursors,
+        flow_block_cap
+    ) && |metadata_arena|::ensure_scratch_len_zeroed::<bool8>(@mutable arena.part_d.flow_reached, flow_block_cap) && |metadata_arena|::ensure_scratch_len_zeroed::<u64>(
+        @mutable arena.part_d.flow_parents,
+        flow_block_cap
+    )
+}
+
+public machine release_scalar_link_arena(
+    arena: ScalarLinkArena
+) {
+    let ScalarLinkArena { part_a, part_b, part_c, part_d } = move arena;
+    release_scalar_link_part_d(move part_d);
+    release_scalar_link_part_c(move part_c);
+    release_scalar_link_part_b(move part_b);
+    release_scalar_link_part_a(move part_a);
+}
+
+// --- Standalone `scalar_inspection::read_owned` body scratch arena ---
+
+public data ScalarOwnedPartA [linear] {
+    ids: |metadata_arena|::ScratchBuffer<|prefix|::IdentitySlot>;
+    block_rows: |metadata_arena|::ScratchBuffer<|scalar|::ScalarBlock>;
+    block_params: |metadata_arena|::ScratchBuffer<|scalar|::ScalarValue>;
+    block_literals: |metadata_arena|::ScratchBuffer<u8>;
+    declaration_scratch: |metadata_arena|::ScratchBuffer<u8>;
+    goals: |metadata_arena|::ScratchBuffer<|evidence|::GoalLink>;
+    types: |metadata_arena|::ScratchBuffer<u32>;
+}
+
+public data ScalarOwnedPartB [linear] {
+    record_rows: |metadata_arena|::ScratchBuffer<|inputs|::Input>;
+    proof_rows: |metadata_arena|::ScratchBuffer<[u64; 4]>;
+    rt_rows: |metadata_arena|::ScratchBuffer<|scalar|::RuntimeIndex>;
+    rr_rows: |metadata_arena|::ScratchBuffer<|inputs|::RecordResult>;
+    graph_rows: |metadata_arena|::ScratchBuffer<|scope|::GraphMachine>;
+}
+
+public data ScalarOwnedPartC [linear] {
+    rl_places: |metadata_arena|::ScratchBuffer<|retained|::Place>;
+    rl_fields: |metadata_arena|::ScratchBuffer<|retained|::Field>;
+    rl_key_segments: |metadata_arena|::ScratchBuffer<u64>;
+    rl_domains: |metadata_arena|::ScratchBuffer<|retained|::DomainRow>;
+    rl_clauses: |metadata_arena|::ScratchBuffer<|conditions|::Comparison>;
+}
+
+public data ScalarOwnedArena [linear] {
+    part_a: ScalarOwnedPartA;
+    part_b: ScalarOwnedPartB;
+    part_c: ScalarOwnedPartC;
+}
+
+public data ScalarOwnedArenaAlloc {
+    case Ok(arena: ScalarOwnedArena);
+    case Failed;
+}
+
+data ScalarOwnedPartAAlloc {
+    case Ok(part: ScalarOwnedPartA);
+    case Failed;
+}
+
+data ScalarOwnedPartBAlloc {
+    case Ok(part: ScalarOwnedPartB);
+    case Failed;
+}
+
+data ScalarOwnedPartCAlloc {
+    case Ok(part: ScalarOwnedPartC);
+    case Failed;
+}
+
+machine create_scalar_owned_part_a(
+) -> ScalarOwnedPartAAlloc {
+    let outcome: ScalarOwnedPartAAlloc = match |metadata_arena|::create_scratch::<|prefix|::IdentitySlot>(0u64) {
+        |metadata_arena|::ScratchAllocation::Failed -> ScalarOwnedPartAAlloc::Failed,
+        |metadata_arena|::ScratchAllocation::Ok { storage as ids } ->
+            match |metadata_arena|::create_scratch::<|scalar|::ScalarBlock>(0u64) {
+                |metadata_arena|::ScratchAllocation::Failed -> {
+                    |metadata_arena|::release_scratch::<|prefix|::IdentitySlot>(move ids);
+                    ScalarOwnedPartAAlloc::Failed
+                },
+                |metadata_arena|::ScratchAllocation::Ok { storage as block_rows } ->
+                    match |metadata_arena|::create_scratch::<|scalar|::ScalarValue>(0u64) {
+                        |metadata_arena|::ScratchAllocation::Failed -> {
+                            |metadata_arena|::release_scratch::<|scalar|::ScalarBlock>(move block_rows);
+                            |metadata_arena|::release_scratch::<|prefix|::IdentitySlot>(move ids);
+                            ScalarOwnedPartAAlloc::Failed
+                        },
+                        |metadata_arena|::ScratchAllocation::Ok { storage as block_params } ->
+                            match |metadata_arena|::create_scratch::<u8>(0u64) {
+                                |metadata_arena|::ScratchAllocation::Failed -> {
+                                    |metadata_arena|::release_scratch::<|scalar|::ScalarValue>(move block_params);
+                                    |metadata_arena|::release_scratch::<|scalar|::ScalarBlock>(move block_rows);
+                                    |metadata_arena|::release_scratch::<|prefix|::IdentitySlot>(move ids);
+                                    ScalarOwnedPartAAlloc::Failed
+                                },
+                                |metadata_arena|::ScratchAllocation::Ok { storage as block_literals } ->
+                                    match |metadata_arena|::create_scratch::<u8>(0u64) {
+                                        |metadata_arena|::ScratchAllocation::Failed -> {
+                                            |metadata_arena|::release_scratch::<u8>(move block_literals);
+                                            |metadata_arena|::release_scratch::<|scalar|::ScalarValue>(move block_params);
+                                            |metadata_arena|::release_scratch::<|scalar|::ScalarBlock>(move block_rows);
+                                            |metadata_arena|::release_scratch::<|prefix|::IdentitySlot>(move ids);
+                                            ScalarOwnedPartAAlloc::Failed
+                                        },
+                                        |metadata_arena|::ScratchAllocation::Ok { storage as declaration_scratch } ->
+                                            match |metadata_arena|::create_scratch::<|evidence|::GoalLink>(0u64) {
+                                                |metadata_arena|::ScratchAllocation::Failed -> {
+                                                    |metadata_arena|::release_scratch::<u8>(move declaration_scratch);
+                                                    |metadata_arena|::release_scratch::<u8>(move block_literals);
+                                                    |metadata_arena|::release_scratch::<|scalar|::ScalarValue>(move block_params);
+                                                    |metadata_arena|::release_scratch::<|scalar|::ScalarBlock>(move block_rows);
+                                                    |metadata_arena|::release_scratch::<|prefix|::IdentitySlot>(move ids);
+                                                    ScalarOwnedPartAAlloc::Failed
+                                                },
+                                                |metadata_arena|::ScratchAllocation::Ok { storage as goals } ->
+                                                    match |metadata_arena|::create_scratch::<u32>(0u64) {
+                                                        |metadata_arena|::ScratchAllocation::Failed -> {
+                                                            |metadata_arena|::release_scratch::<|evidence|::GoalLink>(move goals);
+                                                            |metadata_arena|::release_scratch::<u8>(move declaration_scratch);
+                                                            |metadata_arena|::release_scratch::<u8>(move block_literals);
+                                                            |metadata_arena|::release_scratch::<|scalar|::ScalarValue>(move block_params);
+                                                            |metadata_arena|::release_scratch::<|scalar|::ScalarBlock>(move block_rows);
+                                                            |metadata_arena|::release_scratch::<|prefix|::IdentitySlot>(move ids);
+                                                            ScalarOwnedPartAAlloc::Failed
+                                                        },
+                                                        |metadata_arena|::ScratchAllocation::Ok { storage as types } ->
+                                                            ScalarOwnedPartAAlloc::Ok {
+                                                                part: ScalarOwnedPartA {
+                                                                    ids: move ids,
+                                                                    block_rows: move block_rows,
+                                                                    block_params: move block_params,
+                                                                    block_literals: move block_literals,
+                                                                    declaration_scratch: move declaration_scratch,
+                                                                    goals: move goals,
+                                                                    types: move types
+                                                                }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    };
+    move outcome
+}
+
+machine release_scalar_owned_part_a(
+    part: ScalarOwnedPartA
+) {
+    let ScalarOwnedPartA {
+        ids,
+        block_rows,
+        block_params,
+        block_literals,
+        declaration_scratch,
+        goals,
+        types
+    } = move part;
+    |metadata_arena|::release_scratch::<u32>(move types);
+    |metadata_arena|::release_scratch::<|evidence|::GoalLink>(move goals);
+    |metadata_arena|::release_scratch::<u8>(move declaration_scratch);
+    |metadata_arena|::release_scratch::<u8>(move block_literals);
+    |metadata_arena|::release_scratch::<|scalar|::ScalarValue>(move block_params);
+    |metadata_arena|::release_scratch::<|scalar|::ScalarBlock>(move block_rows);
+    |metadata_arena|::release_scratch::<|prefix|::IdentitySlot>(move ids);
+}
+
+machine create_scalar_owned_part_b(
+) -> ScalarOwnedPartBAlloc {
+    let outcome: ScalarOwnedPartBAlloc = match |metadata_arena|::create_scratch::<|inputs|::Input>(0u64) {
+        |metadata_arena|::ScratchAllocation::Failed -> ScalarOwnedPartBAlloc::Failed,
+        |metadata_arena|::ScratchAllocation::Ok { storage as record_rows } ->
+            match |metadata_arena|::create_scratch::<[u64; 4]>(0u64) {
+                |metadata_arena|::ScratchAllocation::Failed -> {
+                    |metadata_arena|::release_scratch::<|inputs|::Input>(move record_rows);
+                    ScalarOwnedPartBAlloc::Failed
+                },
+                |metadata_arena|::ScratchAllocation::Ok { storage as proof_rows } ->
+                    match |metadata_arena|::create_scratch::<|scalar|::RuntimeIndex>(0u64) {
+                        |metadata_arena|::ScratchAllocation::Failed -> {
+                            |metadata_arena|::release_scratch::<[u64; 4]>(move proof_rows);
+                            |metadata_arena|::release_scratch::<|inputs|::Input>(move record_rows);
+                            ScalarOwnedPartBAlloc::Failed
+                        },
+                        |metadata_arena|::ScratchAllocation::Ok { storage as rt_rows } ->
+                            match |metadata_arena|::create_scratch::<|inputs|::RecordResult>(0u64) {
+                                |metadata_arena|::ScratchAllocation::Failed -> {
+                                    |metadata_arena|::release_scratch::<|scalar|::RuntimeIndex>(move rt_rows);
+                                    |metadata_arena|::release_scratch::<[u64; 4]>(move proof_rows);
+                                    |metadata_arena|::release_scratch::<|inputs|::Input>(move record_rows);
+                                    ScalarOwnedPartBAlloc::Failed
+                                },
+                                |metadata_arena|::ScratchAllocation::Ok { storage as rr_rows } ->
+                                    match |metadata_arena|::create_scratch::<|scope|::GraphMachine>(0u64) {
+                                        |metadata_arena|::ScratchAllocation::Failed -> {
+                                            |metadata_arena|::release_scratch::<|inputs|::RecordResult>(move rr_rows);
+                                            |metadata_arena|::release_scratch::<|scalar|::RuntimeIndex>(move rt_rows);
+                                            |metadata_arena|::release_scratch::<[u64; 4]>(move proof_rows);
+                                            |metadata_arena|::release_scratch::<|inputs|::Input>(move record_rows);
+                                            ScalarOwnedPartBAlloc::Failed
+                                        },
+                                        |metadata_arena|::ScratchAllocation::Ok { storage as graph_rows } ->
+                                            ScalarOwnedPartBAlloc::Ok {
+                                                part: ScalarOwnedPartB {
+                                                    record_rows: move record_rows,
+                                                    proof_rows: move proof_rows,
+                                                    rt_rows: move rt_rows,
+                                                    rr_rows: move rr_rows,
+                                                    graph_rows: move graph_rows
+                                                }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    };
+    move outcome
+}
+
+machine release_scalar_owned_part_b(
+    part: ScalarOwnedPartB
+) {
+    let ScalarOwnedPartB { record_rows, proof_rows, rt_rows, rr_rows, graph_rows } = move part;
+    |metadata_arena|::release_scratch::<|scope|::GraphMachine>(move graph_rows);
+    |metadata_arena|::release_scratch::<|inputs|::RecordResult>(move rr_rows);
+    |metadata_arena|::release_scratch::<|scalar|::RuntimeIndex>(move rt_rows);
+    |metadata_arena|::release_scratch::<[u64; 4]>(move proof_rows);
+    |metadata_arena|::release_scratch::<|inputs|::Input>(move record_rows);
+}
+
+machine create_scalar_owned_part_c(
+) -> ScalarOwnedPartCAlloc {
+    let outcome: ScalarOwnedPartCAlloc = match |metadata_arena|::create_scratch::<|retained|::Place>(0u64) {
+        |metadata_arena|::ScratchAllocation::Failed -> ScalarOwnedPartCAlloc::Failed,
+        |metadata_arena|::ScratchAllocation::Ok { storage as rl_places } ->
+            match |metadata_arena|::create_scratch::<|retained|::Field>(0u64) {
+                |metadata_arena|::ScratchAllocation::Failed -> {
+                    |metadata_arena|::release_scratch::<|retained|::Place>(move rl_places);
+                    ScalarOwnedPartCAlloc::Failed
+                },
+                |metadata_arena|::ScratchAllocation::Ok { storage as rl_fields } ->
+                    match |metadata_arena|::create_scratch::<u64>(0u64) {
+                        |metadata_arena|::ScratchAllocation::Failed -> {
+                            |metadata_arena|::release_scratch::<|retained|::Field>(move rl_fields);
+                            |metadata_arena|::release_scratch::<|retained|::Place>(move rl_places);
+                            ScalarOwnedPartCAlloc::Failed
+                        },
+                        |metadata_arena|::ScratchAllocation::Ok { storage as rl_key_segments } ->
+                            match |metadata_arena|::create_scratch::<|retained|::DomainRow>(0u64) {
+                                |metadata_arena|::ScratchAllocation::Failed -> {
+                                    |metadata_arena|::release_scratch::<u64>(move rl_key_segments);
+                                    |metadata_arena|::release_scratch::<|retained|::Field>(move rl_fields);
+                                    |metadata_arena|::release_scratch::<|retained|::Place>(move rl_places);
+                                    ScalarOwnedPartCAlloc::Failed
+                                },
+                                |metadata_arena|::ScratchAllocation::Ok { storage as rl_domains } ->
+                                    match |metadata_arena|::create_scratch::<|conditions|::Comparison>(0u64) {
+                                        |metadata_arena|::ScratchAllocation::Failed -> {
+                                            |metadata_arena|::release_scratch::<|retained|::DomainRow>(move rl_domains);
+                                            |metadata_arena|::release_scratch::<u64>(move rl_key_segments);
+                                            |metadata_arena|::release_scratch::<|retained|::Field>(move rl_fields);
+                                            |metadata_arena|::release_scratch::<|retained|::Place>(move rl_places);
+                                            ScalarOwnedPartCAlloc::Failed
+                                        },
+                                        |metadata_arena|::ScratchAllocation::Ok { storage as rl_clauses } ->
+                                            ScalarOwnedPartCAlloc::Ok {
+                                                part: ScalarOwnedPartC {
+                                                    rl_places: move rl_places,
+                                                    rl_fields: move rl_fields,
+                                                    rl_key_segments: move rl_key_segments,
+                                                    rl_domains: move rl_domains,
+                                                    rl_clauses: move rl_clauses
+                                                }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    };
+    move outcome
+}
+
+machine release_scalar_owned_part_c(
+    part: ScalarOwnedPartC
+) {
+    let ScalarOwnedPartC {
+        rl_places,
+        rl_fields,
+        rl_key_segments,
+        rl_domains,
+        rl_clauses
+    } = move part;
+    |metadata_arena|::release_scratch::<|conditions|::Comparison>(move rl_clauses);
+    |metadata_arena|::release_scratch::<|retained|::DomainRow>(move rl_domains);
+    |metadata_arena|::release_scratch::<u64>(move rl_key_segments);
+    |metadata_arena|::release_scratch::<|retained|::Field>(move rl_fields);
+    |metadata_arena|::release_scratch::<|retained|::Place>(move rl_places);
+}
+
+public machine create_scalar_owned_arena(
+) -> ScalarOwnedArenaAlloc {
+    let outcome: ScalarOwnedArenaAlloc = match create_scalar_owned_part_a() {
+        ScalarOwnedPartAAlloc::Failed -> ScalarOwnedArenaAlloc::Failed,
+        ScalarOwnedPartAAlloc::Ok { part as part_a } ->
+            match create_scalar_owned_part_b() {
+                ScalarOwnedPartBAlloc::Failed -> {
+                    release_scalar_owned_part_a(move part_a);
+                    ScalarOwnedArenaAlloc::Failed
+                },
+                ScalarOwnedPartBAlloc::Ok { part as part_b } ->
+                    match create_scalar_owned_part_c() {
+                        ScalarOwnedPartCAlloc::Failed -> {
+                            release_scalar_owned_part_b(move part_b);
+                            release_scalar_owned_part_a(move part_a);
+                            ScalarOwnedArenaAlloc::Failed
+                        },
+                        ScalarOwnedPartCAlloc::Ok { part as part_c } ->
+                            ScalarOwnedArenaAlloc::Ok {
+                                arena: ScalarOwnedArena {
+                                    part_a: move part_a,
+                                    part_b: move part_b,
+                                    part_c: move part_c
+                                }
+                            }
+                    }
+            }
+    };
+    move outcome
+}
+
+public machine reserve_scalar_owned_arena(
+    arena: @mutable ScalarOwnedArena,
+    identity_cap: u64,
+    machine_cap: u64,
+    block_cap: u64,
+    literal_cap: u64,
+    meta_cap: u64,
+    cold_cap: u64,
+    retained_cap: u64
+) -> bool8 {
+    let part_a_ok: bool8 = |metadata_arena|::ensure_scratch_len_zeroed::<|prefix|::IdentitySlot>(@mutable arena.part_a.ids, identity_cap) && |metadata_arena|::ensure_scratch_len_zeroed::<|scalar|::ScalarBlock>(
+        @mutable arena.part_a.block_rows,
+        block_cap
+    ) && |metadata_arena|::ensure_scratch_len_zeroed::<|scalar|::ScalarValue>(@mutable arena.part_a.block_params, block_cap) && |metadata_arena|::ensure_scratch_len_zeroed::<u8>(
+        @mutable arena.part_a.block_literals,
+        literal_cap
+    ) && |metadata_arena|::ensure_scratch_len_zeroed::<u8>(@mutable arena.part_a.declaration_scratch, meta_cap) && |metadata_arena|::ensure_scratch_len_zeroed::<|evidence|::GoalLink>(
+        @mutable arena.part_a.goals,
+        block_cap
+    ) && |metadata_arena|::ensure_scratch_len_zeroed::<u32>(@mutable arena.part_a.types, machine_cap *| 2u64);
+    let part_b_ok: bool8 = part_a_ok && |metadata_arena|::ensure_scratch_len_zeroed::<|inputs|::Input>(@mutable arena.part_b.record_rows, cold_cap)
+        && |metadata_arena|::ensure_scratch_len_zeroed::<[u64; 4]>(@mutable arena.part_b.proof_rows, cold_cap) && |metadata_arena|::ensure_scratch_len_zeroed::<|scalar|::RuntimeIndex>(
+        @mutable arena.part_b.rt_rows,
+        cold_cap
+    ) && |metadata_arena|::ensure_scratch_len_zeroed::<|inputs|::RecordResult>(@mutable arena.part_b.rr_rows, cold_cap) && |metadata_arena|::ensure_scratch_len_zeroed::<|scope|::GraphMachine>(
+        @mutable arena.part_b.graph_rows,
+        machine_cap
+    );
+    part_b_ok && |metadata_arena|::ensure_scratch_len_zeroed::<|retained|::Place>(@mutable arena.part_c.rl_places, retained_cap) && |metadata_arena|::ensure_scratch_len_zeroed::<|retained|::Field>(
+        @mutable arena.part_c.rl_fields,
+        retained_cap *| 2u64
+    ) && |metadata_arena|::ensure_scratch_len_zeroed::<u64>(@mutable arena.part_c.rl_key_segments, retained_cap *| 4u64) && |metadata_arena|::ensure_scratch_len_zeroed::<|retained|::DomainRow>(
+        @mutable arena.part_c.rl_domains,
+        cold_cap
+    ) && |metadata_arena|::ensure_scratch_len_zeroed::<|conditions|::Comparison>(@mutable arena.part_c.rl_clauses, cold_cap)
+}
+
+public machine release_scalar_owned_arena(
+    arena: ScalarOwnedArena
+) {
+    let ScalarOwnedArena { part_a, part_b, part_c } = move arena;
+    release_scalar_owned_part_c(move part_c);
+    release_scalar_owned_part_b(move part_b);
+    release_scalar_owned_part_a(move part_a);
+}
