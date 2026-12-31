@@ -1555,6 +1555,7 @@ public machine erased_actuals_validate(
                     node.kind == |st|::SCALAR_KIND_IEEE_FLOAT_LITERAL -> true,
                     node.kind == |st|::SCALAR_KIND_BOOLEAN -> true,
                     node.kind == |st|::SCALAR_KIND_DECL_APP -> true,
+                    node.kind == |st|::SCALAR_KIND_APPLICATION -> true,
                     node.kind == |st|::SCALAR_KIND_BOOLEAN_FIELD -> {
                         let cold_lookup: |sa|::ScalarColdLookup = |sa|::symbolic_arena_get_scalar_cold(arena, node.a);
                         cold_lookup.found && cold_lookup.row.sub_tag == |st|::PLACE_VERSION_CURRENT

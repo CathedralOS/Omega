@@ -16,9 +16,13 @@
 
 use {checked_program}/checked_facts.omg as cfacts;
 use {checked_program}/checked_program_verdict.omg as cverdict;
+use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {lowered_program_names}/lowered_program_ir.omg as lp_ir;
+use {lowered_program_names}/lowered_types.omg;
 use {lowered_program_names}/proofs/obligations.omg as lp_obl;
 use {lowered_program_names}/proofs/symbolic_tables.omg as sym_tables;
+use {lowered_program_names}/publication_facts.omg as publication;
+use {lowered_program_names}/values/values.omg as lp_val;
 use {stage06_proof_prove}/dominator_trail.omg as trail;
 use {stage06_verdict_checks}/verdict_bridge.omg as bridge;
 use {system}/virtual_memory/dynamic_buffer.omg;
@@ -654,40 +658,163 @@ machine is_exact_arithmetic_op(
         || op == |lp_ir|::OP_SHR || op == |lp_ir|::OP_CAST
 }
 
-machine resolve_local_op_to_wave_slot(
-    blocks: @[|lp_ir|::LoweredBlock],
-    block_start: u64,
-    block_count: u64,
-    local_op_id: u64
-) -> u64
+machine is_unsigned_int_type(
+    type_id: u32
+) -> bool8
     reaches none
 {
-    let outcome: u64 = match local_op_id == 0u64 {
-        true -> 18446744073709551615u64,
-        false -> walk_blocks(blocks, block_start, block_count, local_op_id - 1u64, 0u64, 0u64)
+    type_id == |lowered_types|::TYPE_U8 || type_id == |lowered_types|::TYPE_U16 || type_id == |lowered_types|::TYPE_U32 || type_id == |lowered_types|::TYPE_U64
+        || type_id == |lowered_types|::TYPE_ADDRESS
+}
+
+public machine decode_signed_const_i128(
+    type_id: u32,
+    raw_bits: u64
+) -> i128
+    reaches none
+{
+    let outcome: i128 = match {
+        type_id == |lowered_types|::TYPE_I8 -> {
+            let b: u64 = raw_bits & 255u64;
+            match b >= 128u64 && b <= 255u64 {
+                true -> 0i128 -% ((256u64 - b) as i128),
+                false -> b as i128
+            }
+        },
+        type_id == |lowered_types|::TYPE_I16 -> {
+            let b: u64 = raw_bits & 65535u64;
+            match b >= 32768u64 && b <= 65535u64 {
+                true -> 0i128 -% ((65536u64 - b) as i128),
+                false -> b as i128
+            }
+        },
+        type_id == |lowered_types|::TYPE_I32 -> {
+            let b: u64 = raw_bits & 4294967295u64;
+            match b >= 2147483648u64 && b <= 4294967295u64 {
+                true -> 0i128 -% ((4294967296u64 - b) as i128),
+                false -> b as i128
+            }
+        },
+        type_id == |lowered_types|::TYPE_I64 ->
+            match raw_bits >= 9223372036854775808u64 {
+                true -> 0i128 -% (((raw_bits ^ 18446744073709551615u64) +| 1u64) as i128),
+                false -> raw_bits as i128
+            },
+        _ -> raw_bits as i128
+    };
+    outcome
+}
+
+public machine carrier_bounds_interval(
+    type_id: u32
+) -> |cverdict|::Interval
+    reaches none
+{
+    let i64_min: i128 = -9223372036854775807i128 - 1i128;
+    let u64_max: i128 = 18446744073709551615u64 as i128;
+    transition {
+        type_id == |lowered_types|::TYPE_U8 -> |cverdict|::Interval { known: true, minimum: 0i128, maximum: 255i128 },
+        type_id == |lowered_types|::TYPE_U16 -> |cverdict|::Interval { known: true, minimum: 0i128, maximum: 65535i128 },
+        type_id == |lowered_types|::TYPE_U32 -> |cverdict|::Interval { known: true, minimum: 0i128, maximum: 4294967295i128 },
+        type_id == |lowered_types|::TYPE_U64 || type_id == |lowered_types|::TYPE_ADDRESS ->
+            |cverdict|::Interval { known: true, minimum: 0i128, maximum: u64_max },
+        type_id == |lowered_types|::TYPE_I8 -> |cverdict|::Interval { known: true, minimum: -128i128, maximum: 127i128 },
+        type_id == |lowered_types|::TYPE_I16 -> |cverdict|::Interval { known: true, minimum: -32768i128, maximum: 32767i128 },
+        type_id == |lowered_types|::TYPE_I32 -> |cverdict|::Interval {
+                known: true,
+                minimum: -2147483648i128,
+                maximum: 2147483647i128
+            },
+        type_id == |lowered_types|::TYPE_I64 -> |cverdict|::Interval {
+                known: true,
+                minimum: i64_min,
+                maximum: 9223372036854775807i128
+            },
+        _ -> |cverdict|::Interval { known: false, minimum: 0i128, maximum: 0i128 }
+    }
+}
+
+machine layout_query_interval(
+    facts: @|lowered_types|::LoweredTypes,
+    operation: u8,
+    queried_ty: u32
+) -> |cverdict|::Interval
+    reaches none
+{
+    let is_align: bool8 = operation == |lp_ir|::OP_ALIGN_OF;
+    let geom: |lowered_types|::PrimitiveGeometry = resolve_type_geometry(facts, queried_ty, 1u64, 16u64);
+    let outcome: |cverdict|::Interval = match geom {
+        |lowered_types|::PrimitiveGeometry::Known { size, align } -> {
+            let bytes: u64 = match is_align {
+                true -> align,
+                false -> size
+            };
+            |cverdict|::unsigned_interval(bytes, bytes)
+        },
+        |lowered_types|::PrimitiveGeometry::Unknown ->
+            match is_align {
+                true -> |cverdict|::unsigned_interval(1u64, 18446744073709551615u64),
+                false -> |cverdict|::unsigned_interval(0u64, 18446744073709551615u64)
+            }
     };
     outcome
 
-    machine walk_blocks(
-        blocks: @[|lp_ir|::LoweredBlock],
-        block_start: u64,
-        block_count: u64,
-        target_offset: u64,
-        slot: u64,
-        seen: u64
-    ) -> u64
-        requires slot <= block_count
+    machine resolve_type_geometry(
+        facts: @|lowered_types|::LoweredTypes,
+        ty: u32,
+        mult: u64,
+        depth: u64
+    ) -> |lowered_types|::PrimitiveGeometry
         reaches none
-        terminates by block_count - slot
+        terminates by depth
     {
-        let res: u64 = match slot == block_count || (block_start +| slot) >= blocks.length {
-            true -> 18446744073709551615u64,
+        let res: |lowered_types|::PrimitiveGeometry = match depth == 0u64 || ty == |lowered_types|::TYPE_NONE {
+            true -> |lowered_types|::PrimitiveGeometry::Unknown,
             false -> {
-                let blk: |lp_ir|::LoweredBlock = blocks[block_start +| slot];
-                let blk_len: u64 = blk.inst_count as u64;
-                match target_offset < seen +| blk_len {
-                    true -> (blk.inst_start as u64) +| (target_offset -| seen),
-                    false -> walk_blocks(blocks, block_start, block_count, target_offset, slot + 1u64, seen +| blk_len)
+                let prim: |lowered_types|::PrimitiveGeometry = |lowered_types|::primitive_geometry(@facts.pool, ty, false);
+                match prim {
+                    |lowered_types|::PrimitiveGeometry::Known { size, align } ->
+                        match size == 0u64 || mult <= 18446744073709551615u64 / size {
+                            true -> |lowered_types|::PrimitiveGeometry::Known { size: size *| mult, align: align },
+                            false -> |lowered_types|::PrimitiveGeometry::Unknown
+                        },
+                    |lowered_types|::PrimitiveGeometry::Unknown -> {
+                        let kind: u8 = |lowered_types|::type_kind(@facts.pool, ty);
+                        match {
+                            kind == |lowered_types|::TY_KIND_UNIT -> |lowered_types|::PrimitiveGeometry::Known { size: 0u64, align: 1u64 },
+                            kind == |lowered_types|::TY_KIND_POLICY_INTEGER ->
+                                resolve_type_geometry(facts, |lowered_types|::type_data_a(@facts.pool, ty), mult, depth - 1u64),
+                            kind == |lowered_types|::TY_KIND_REFERENCE -> {
+                                let ref_ty: u32 = |lowered_types|::type_data_a(@facts.pool, ty);
+                                let ref_kind: u8 = |lowered_types|::type_kind(@facts.pool, ref_ty);
+                                let base_sz: u64 = match ref_kind == |lowered_types|::TY_KIND_SLICE {
+                                    true -> 16u64,
+                                    false -> 8u64
+                                };
+                                match mult <= 18446744073709551615u64 / base_sz {
+                                    true -> |lowered_types|::PrimitiveGeometry::Known { size: base_sz *| mult, align: 8u64 },
+                                    false -> |lowered_types|::PrimitiveGeometry::Unknown
+                                }
+                            },
+                            kind == |lowered_types|::TY_KIND_MACHINE ->
+                                match mult <= 18446744073709551615u64 / 8u64 {
+                                    true -> |lowered_types|::PrimitiveGeometry::Known { size: 8u64 *| mult, align: 8u64 },
+                                    false -> |lowered_types|::PrimitiveGeometry::Unknown
+                                },
+                            kind == |lowered_types|::TY_KIND_ARRAY -> {
+                                let elem_ty: u32 = |lowered_types|::type_data_a(@facts.pool, ty);
+                                match |lowered_types|::array_length(@facts.pool, ty) {
+                                    |lowered_types|::FixedArrayLength::Literal { value as len } ->
+                                        match len == 0u64 || mult <= 18446744073709551615u64 / len {
+                                            true -> resolve_type_geometry(facts, elem_ty, mult *| len, depth - 1u64),
+                                            false -> |lowered_types|::PrimitiveGeometry::Unknown
+                                        },
+                                    _ -> |lowered_types|::PrimitiveGeometry::Unknown
+                                }
+                            },
+                            _ -> |lowered_types|::PrimitiveGeometry::Unknown
+                        }
+                    }
                 }
             }
         };
@@ -695,136 +822,229 @@ machine resolve_local_op_to_wave_slot(
     }
 }
 
-// Projects discharged arithmetic safety proofs, guarded index proofs, and
-// dominator-trail value bounds into Bucket C `WaveSlotHintRow`s for `verdict_bridge`.
-public machine project_machine_slot_hints(
-    lowered_machine: |lp_ir|::LoweredMachine,
-    blocks: @[|lp_ir|::LoweredBlock],
-    insts: @[|lp_ir|::LoweredInst],
-    wave_inst_base: u64,
-    wave_span: |sym_tables|::MachineWaveSpan,
-    trail_state: @|trail|::DominatorTrailState,
-    discharged: @[DischargedObligationRecord],
-    out_hints: @mutable |dynamic_buffer|::DynamicBuffer<|bridge|::WaveSlotHintRow>
+// Returns true iff an owned value of `type_id` consumes/moves ownership on store or call argument
+// (`[linear]`, `[affine]`, nominal cleanup, or array/tuple containing an owned non-copyable element).
+// Matches Stage 07 `call_arguments::owned_argument` (`MULTIPLICITY_UNRESTRICTED -> !moved`).
+machine type_is_owned_moved(
+    facts: @|lowered_types|::LoweredTypes,
+    type_id: u32,
+    depth: u64
 ) -> bool8
-    reaches |virtual_memory|::OsPageMemory
+    reaches none
+    terminates by depth
 {
-    let block_start: u64 = lowered_machine.block_start as u64;
-    let block_count: u64 = lowered_machine.block_count as u64;
-    let obl_ok: bool8 = emit_obligation_hints(blocks, insts, wave_inst_base, block_start, block_count, discharged, 0u64, out_hints);
-    let outcome: bool8 = match obl_ok {
-        false -> false,
-        true -> emit_trail_bounds_hints(blocks, insts, wave_inst_base, block_start, block_count, wave_span.value_len as u64, trail_state, 0u64, out_hints)
+    let outcome: bool8 = match depth == 0u64 || type_id == |lowered_types|::TYPE_NONE {
+        true -> false,
+        false -> {
+            let kind: u8 = |lowered_types|::type_kind(@facts.pool, type_id);
+            match {
+                kind == |lowered_types|::TY_KIND_DATA || kind == |lowered_types|::TY_KIND_GENERIC_INSTANCE -> {
+                    let sym: u32 = |lowered_types|::type_data_a(@facts.pool, type_id);
+                    match sym == 0u32 {
+                        true -> false,
+                        false -> {
+                            let sym_slot: u64 = (sym - 1u32) as u64;
+                            let mult: u8 = |publication|::multiplicity_at(@facts.publication, sym_slot);
+                            let cleanup: bool8 = |lowered_types|::has_cleanup_at(facts, sym_slot);
+                            mult == |semantics|::MULTIPLICITY_LINEAR || mult == |semantics|::MULTIPLICITY_AFFINE || cleanup
+                        }
+                    }
+                },
+                kind == |lowered_types|::TY_KIND_ARRAY -> {
+                    let elem_ty: u32 = |lowered_types|::type_data_a(@facts.pool, type_id);
+                    type_is_owned_moved(facts, elem_ty, depth - 1u64)
+                },
+                kind == |lowered_types|::TY_KIND_TUPLE -> {
+                    let arg_start: u64 = |lowered_types|::type_data_a(@facts.pool, type_id) as u64;
+                    let arg_count: u64 = |lowered_types|::type_data_b(@facts.pool, type_id) as u64;
+                    tuple_has_owned_moved(facts, arg_start, arg_count, 0u64)
+                },
+                _ -> false
+            }
+        }
     };
     outcome
 
-    machine emit_obligation_hints(
-        blocks: @[|lp_ir|::LoweredBlock],
-        insts: @[|lp_ir|::LoweredInst],
-        wave_inst_base: u64,
-        block_start: u64,
-        block_count: u64,
-        discharged: @[DischargedObligationRecord],
-        cursor: u64,
-        out_hints: @mutable |dynamic_buffer|::DynamicBuffer<|bridge|::WaveSlotHintRow>
+    machine leaf_is_owned_moved(
+        facts: @|lowered_types|::LoweredTypes,
+        type_id: u32
     ) -> bool8
-        requires cursor <= discharged.length
-        reaches |virtual_memory|::OsPageMemory
-        terminates by discharged.length - cursor
+        reaches none
     {
-        let ok: bool8 = match cursor == discharged.length {
-            true -> true,
-            false -> {
-                let rec: DischargedObligationRecord = discharged[cursor];
-                match !rec.proved || rec.row.kind != |lp_obl|::OBL_OPERATION_SAFETY {
-                    true -> emit_obligation_hints(blocks, insts, wave_inst_base, block_start, block_count, discharged, cursor + 1u64, out_hints),
+        let kind: u8 = |lowered_types|::type_kind(@facts.pool, type_id);
+        let outcome: bool8 = match kind == |lowered_types|::TY_KIND_DATA || kind == |lowered_types|::TY_KIND_GENERIC_INSTANCE {
+            false -> false,
+            true -> {
+                let sym: u32 = |lowered_types|::type_data_a(@facts.pool, type_id);
+                match sym == 0u32 {
+                    true -> false,
                     false -> {
-                        let global_slot: u64 = match rec.row.primary_id > 0u64 {
-                            true -> rec.row.primary_id - 1u64,
-                            false -> 18446744073709551615u64
-                        };
-                        match global_slot >= insts.length || global_slot < wave_inst_base {
-                            true -> emit_obligation_hints(blocks, insts, wave_inst_base, block_start, block_count, discharged, cursor + 1u64, out_hints),
-                            false -> {
-                                let wave_slot: u64 = global_slot - wave_inst_base;
-                                match wave_slot >= |cverdict|::CHECKED_VALUE_HANDLE_LIMIT {
-                                    true -> emit_obligation_hints(blocks, insts, wave_inst_base, block_start, block_count, discharged, cursor + 1u64, out_hints),
-                                    false -> {
-                                        let inst_row: |lp_ir|::LoweredInst = insts[global_slot];
-                                        let mut_pushed: bool8 = match is_exact_arithmetic_op(inst_row.op) {
-                                            true -> {
-                                                mutable hint: |bridge|::WaveSlotHintRow = |bridge|::wave_slot_hint_empty(wave_slot);
-                                                hint.exact_arithmetic_proved = true;
-                                                |dynamic_buffer|::push_in_place::<|bridge|::WaveSlotHintRow>(out_hints, hint)
-                                            },
-                                            false ->
-                                                match inst_row.op == |lp_ir|::OP_INDEX_READ || inst_row.op == |lp_ir|::OP_INDEX_WRITE {
-                                                    true -> {
-                                                        mutable hint: |bridge|::WaveSlotHintRow = |bridge|::wave_slot_hint_empty(wave_slot);
-                                                        hint.has_guarded_index = true;
-                                                        hint.guarded_index = |cverdict|::GuardedIndex { collection: inst_row.arg_a, index: inst_row.arg_b };
-                                                        |dynamic_buffer|::push_in_place::<|bridge|::WaveSlotHintRow>(out_hints, hint)
-                                                    },
-                                                    false -> true
-                                                }
-                                        };
-                                        match mut_pushed {
-                                            false -> false,
-                                            true ->
-                                                emit_obligation_hints(
-                                                    blocks,
-                                                    insts,
-                                                    wave_inst_base,
-                                                    block_start,
-                                                    block_count,
-                                                    discharged,
-                                                    cursor + 1u64,
-                                                    out_hints
-                                                )
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                        let sym_slot: u64 = (sym - 1u32) as u64;
+                        let mult: u8 = |publication|::multiplicity_at(@facts.publication, sym_slot);
+                        mult == |semantics|::MULTIPLICITY_LINEAR || mult == |semantics|::MULTIPLICITY_AFFINE || |lowered_types|::has_cleanup_at(facts, sym_slot)
                     }
                 }
             }
         };
-        ok
+        outcome
     }
 
-    machine emit_trail_bounds_hints(
-        blocks: @[|lp_ir|::LoweredBlock],
+    machine tuple_has_owned_moved(
+        facts: @|lowered_types|::LoweredTypes,
+        arg_start: u64,
+        arg_count: u64,
+        offset: u64
+    ) -> bool8
+        requires offset <= arg_count
+        reaches none
+        terminates by arg_count - offset
+    {
+        let r: bool8 = match offset == arg_count || arg_start +| offset >= facts.pool.args.length {
+            true -> false,
+            false -> {
+                let elem_ty: u32 = |lowered_types|::pool_arg_at(@facts.pool, arg_start +| offset);
+                match leaf_is_owned_moved(facts, elem_ty) {
+                    true -> true,
+                    false -> tuple_has_owned_moved(facts, arg_start, arg_count, offset + 1u64)
+                }
+            }
+        };
+        r
+    }
+}
+
+machine collection_array_min_length(
+    facts: @|lowered_types|::LoweredTypes,
+    insts: @[|lp_ir|::LoweredInst],
+    collection_id: u32
+) -> u64
+    reaches none
+{
+    let outcome: u64 = match collection_id == 0u32 || ((collection_id - 1u32) as u64) >= insts.length {
+        true -> 0u64,
+        false -> {
+            let ty: u32 = insts[(collection_id - 1u32) as u64].type_id;
+            let k: u8 = |lowered_types|::type_kind(@facts.pool, ty);
+            match {
+                k == |lowered_types|::TY_KIND_ARRAY ->
+                    match |lowered_types|::array_length(@facts.pool, ty) {
+                        |lowered_types|::FixedArrayLength::Literal { value } -> value,
+                        _ -> 0u64
+                    },
+                k == |lowered_types|::TY_KIND_REFERENCE -> {
+                    let inner: u32 = |lowered_types|::type_data_a(@facts.pool, ty);
+                    match |lowered_types|::type_kind(@facts.pool, inner) == |lowered_types|::TY_KIND_ARRAY {
+                        true ->
+                            match |lowered_types|::array_length(@facts.pool, inner) {
+                                |lowered_types|::FixedArrayLength::Literal { value } -> value,
+                                _ -> 0u64
+                            },
+                        false -> 0u64
+                    }
+                },
+                _ -> 0u64
+            }
+        }
+    };
+    outcome
+}
+
+// Snapshots SSA-dominator-sound `DominatorTrailState` value bounds for instructions
+// defined in `block_slot` while that block's dominator scope is live (`RC-S4-10`).
+// Restricting to values defined inside `block_slot` guarantees soundness at every
+// dominated use site across sibling branches.
+public machine snapshot_block_trail_bounds_hints(
+    blocks: @[|lp_ir|::LoweredBlock],
+    insts: @[|lp_ir|::LoweredInst],
+    values: @[|lp_val|::ValueRow],
+    wave_inst_base: u64,
+    lowered_machine: |lp_ir|::LoweredMachine,
+    wave_span: |sym_tables|::MachineWaveSpan,
+    block_slot: u32,
+    trail_state: @|trail|::DominatorTrailState,
+    out_hints: @mutable |dynamic_buffer|::DynamicBuffer<|bridge|::WaveSlotHintRow>
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let b_idx: u64 = (lowered_machine.block_start as u64) +| (block_slot as u64);
+    let v_start: u64 = wave_span.value_start as u64;
+    let v_len: u64 = wave_span.value_len as u64;
+    let outcome: bool8 = match b_idx >= blocks.length || v_start > values.length || v_len > values.length - v_start {
+        true -> true,
+        false -> {
+            let blk: |lp_ir|::LoweredBlock = blocks[b_idx];
+            let blk_inst_start: u64 = blk.inst_start as u64;
+            let blk_inst_end: u64 = blk_inst_start +| (blk.inst_count as u64);
+            scan_values(insts, values, wave_inst_base, v_start, v_len, blk_inst_start, blk_inst_end, trail_state, 0u64, out_hints)
+        }
+    };
+    outcome
+
+    machine find_param_inst_in_block(
         insts: @[|lp_ir|::LoweredInst],
+        blk_start: u64,
+        blk_end: u64,
+        local_id: u32,
+        cursor: u64
+    ) -> u64
+        requires cursor <= blk_end
+        reaches none
+        terminates by blk_end - cursor
+    {
+        let res: u64 = match cursor >= blk_end || cursor >= insts.length {
+            true -> 18446744073709551615u64,
+            false -> {
+                let row: |lp_ir|::LoweredInst = insts[cursor];
+                match row.op == |lp_ir|::OP_PARAM && row.arg_a == local_id {
+                    true -> cursor,
+                    false -> find_param_inst_in_block(insts, blk_start, blk_end, local_id, cursor + 1u64)
+                }
+            }
+        };
+        res
+    }
+
+    machine scan_values(
+        insts: @[|lp_ir|::LoweredInst],
+        values: @[|lp_val|::ValueRow],
         wave_inst_base: u64,
-        block_start: u64,
-        block_count: u64,
-        value_count: u64,
+        v_start: u64,
+        v_len: u64,
+        blk_inst_start: u64,
+        blk_inst_end: u64,
         trail_state: @|trail|::DominatorTrailState,
         val_offset: u64,
         out_hints: @mutable |dynamic_buffer|::DynamicBuffer<|bridge|::WaveSlotHintRow>
     ) -> bool8
-        requires val_offset <= value_count
+        requires v_start <= values.length && v_len <= values.length - v_start && val_offset <= v_len
         reaches |virtual_memory|::OsPageMemory
-        terminates by value_count - val_offset
+        terminates by v_len - val_offset
     {
-        let ok: bool8 = match val_offset == value_count {
+        let ok: bool8 = match val_offset == v_len {
             true -> true,
             false -> {
-                let value_id: u32 = match (val_offset +| 1u64) <= 4294967295u64 {
-                    true -> (val_offset +| 1u64) as u32,
-                    false -> 4294967295u32
+                let vrow: |lp_val|::ValueRow = values[v_start + val_offset];
+                let global_slot: u64 = match {
+                    vrow.origin.kind == |lp_val|::ORIGIN_OPERATION && vrow.origin.primary_id > 0u64 -> vrow.origin.primary_id - 1u64,
+                    vrow.origin.kind == |lp_val|::ORIGIN_MACHINE_PARAMETER && vrow.origin.primary_id > 0u64 && blk_inst_start <= blk_inst_end ->
+                        find_param_inst_in_block(insts, blk_inst_start, blk_inst_end, (vrow.origin.primary_id & 4294967295u64) as u32, blk_inst_start),
+                    _ -> 18446744073709551615u64
                 };
-                let slot_opt: u32 = |trail|::trail_slot_for_value(trail_state, value_id);
-                let pushed: bool8 = match slot_opt == 4294967295u32 {
-                    true -> true,
-                    false -> {
-                        let bounds: |trail|::TrailBoundsView = |trail|::trail_slot_bounds(trail_state, slot_opt);
-                        match bounds.valid && bounds.lower <= bounds.upper {
-                            false -> true,
-                            true -> {
-                                let global_slot: u64 = resolve_local_op_to_wave_slot(blocks, block_start, block_count, val_offset +| 1u64);
-                                match global_slot < insts.length && global_slot >= wave_inst_base && (global_slot - wave_inst_base) < |cverdict|::CHECKED_VALUE_HANDLE_LIMIT {
+                let pushed: bool8 = match global_slot >= blk_inst_start && global_slot < blk_inst_end && global_slot < insts.length && global_slot >= wave_inst_base
+                        && (global_slot - wave_inst_base) < |cverdict|::CHECKED_VALUE_HANDLE_LIMIT {
+                    false -> true,
+                    true -> {
+                        let abs_vid: u64 = v_start +| val_offset +| 1u64;
+                        let value_id: u32 = match abs_vid <= 4294967295u64 {
+                            true -> abs_vid as u32,
+                            false -> 4294967295u32
+                        };
+                        let slot_opt: u32 = |trail|::trail_slot_for_value(trail_state, value_id);
+                        match slot_opt == 4294967295u32 {
+                            true -> true,
+                            false -> {
+                                let bounds: |trail|::TrailBoundsView = |trail|::trail_slot_bounds(trail_state, slot_opt);
+                                match bounds.valid && bounds.lower <= bounds.upper {
                                     false -> true,
                                     true -> {
                                         let wave_slot: u64 = global_slot - wave_inst_base;
@@ -840,11 +1060,495 @@ public machine project_machine_slot_hints(
                 };
                 match pushed {
                     false -> false,
-                    true ->
-                        emit_trail_bounds_hints(blocks, insts, wave_inst_base, block_start, block_count, value_count, trail_state, val_offset + 1u64, out_hints)
+                    true -> scan_values(insts, values, wave_inst_base, v_start, v_len, blk_inst_start, blk_inst_end, trail_state, val_offset + 1u64, out_hints)
                 }
             }
         };
         ok
+    }
+}
+
+// Projects Bucket C hints (`WaveSlotHintRow`) for one accepted machine into `out_hints`:
+// preserves any DFS-snapshotted `DominatorTrailState` bounds already in `out_hints`, and
+// adds exact constant/layout ranges, carrier ranges, `exact_arithmetic_proved`, `bounded_sum`,
+// `operand_order`, `guarded_index`, `index_min_length`, `window_origin`/`window_end`,
+// `payload_case`, `literal_domain`, and owned `moved_into_local`/`moved_into_argument` facts.
+public machine project_machine_slot_hints(
+    program: @|lp_ir|::LoweredProgram,
+    lowered_machine: |lp_ir|::LoweredMachine,
+    blocks: @[|lp_ir|::LoweredBlock],
+    insts: @[|lp_ir|::LoweredInst],
+    wave_inst_base: u64,
+    wave_span: |sym_tables|::MachineWaveSpan,
+    trail_state: @|trail|::DominatorTrailState,
+    discharged: @[DischargedObligationRecord],
+    out_hints: @mutable |dynamic_buffer|::DynamicBuffer<|bridge|::WaveSlotHintRow>
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let block_start: u64 = lowered_machine.block_start as u64;
+    let block_count: u64 = lowered_machine.block_count as u64;
+    let preexisting_len: u64 = |dynamic_buffer|::len::<|bridge|::WaveSlotHintRow>(@$out_hints);
+    let inst_ok: bool8 = emit_block_instruction_hints(program, blocks, insts, wave_inst_base, block_start, block_count, 0u64, preexisting_len, out_hints);
+    let obl_ok: bool8 = match inst_ok {
+        false -> false,
+        true -> emit_obligation_hints(program, insts, wave_inst_base, discharged, 0u64, out_hints)
+    };
+    let outcome: bool8 = match obl_ok {
+        false -> false,
+        true ->
+            emit_trail_bounds_hints(
+                insts,
+                |dynamic_buffer|::as_slice::<|lp_val|::ValueRow>(@program.wave_tables.values),
+                wave_inst_base,
+                wave_span,
+                trail_state,
+                0u64,
+                out_hints
+            )
+    };
+    outcome
+
+    machine has_existing_range_for_slot(
+        hints: @[|bridge|::WaveSlotHintRow],
+        limit: u64,
+        wave_slot: u64,
+        idx: u64
+    ) -> bool8
+        requires limit <= hints.length && idx <= limit
+        reaches none
+        terminates by limit - idx
+    {
+        transition {
+            idx == limit -> false,
+            hints[idx].slot == wave_slot && hints[idx].has_range && hints[idx].range.known -> true,
+            _ -> has_existing_range_for_slot(hints, limit, wave_slot, idx + 1u64)
+        }
+    }
+
+    machine emit_moved_arg_range(
+        program: @|lp_ir|::LoweredProgram,
+        insts: @[|lp_ir|::LoweredInst],
+        wave_inst_base: u64,
+        arg_base: u64,
+        arg_count: u64,
+        offset: u64,
+        out_hints: @mutable |dynamic_buffer|::DynamicBuffer<|bridge|::WaveSlotHintRow>
+    ) -> bool8
+        requires offset <= arg_count
+        reaches |virtual_memory|::OsPageMemory
+        terminates by arg_count - offset
+    {
+        let ok: bool8 = match offset == arg_count {
+            true -> true,
+            false -> {
+                let arg_pos: u64 = arg_base +| offset;
+                let pushed: bool8 = match arg_pos < program.args.length && arg_pos < (program.arg_count as u64) && arg_pos < 4294967294u64 {
+                    false -> true,
+                    true -> {
+                        let arg_ssa: u32 = |lp_ir|::args_at(program, arg_pos);
+                        let src_slot: u64 = (arg_ssa as u64) -| 1u64;
+                        match arg_ssa > 0u32 && src_slot < insts.length && src_slot >= wave_inst_base && (src_slot - wave_inst_base) < |cverdict|::CHECKED_VALUE_HANDLE_LIMIT {
+                            false -> true,
+                            true -> {
+                                let src_inst: |lp_ir|::LoweredInst = insts[src_slot];
+                                match type_is_owned_moved(@program.types, src_inst.type_id, 8u64) {
+                                    false -> true,
+                                    true -> {
+                                        mutable h: |bridge|::WaveSlotHintRow = |bridge|::wave_slot_hint_empty(src_slot - wave_inst_base);
+                                        h.moved_into_argument = (arg_pos + 1u64) as u32;
+                                        |dynamic_buffer|::push_in_place::<|bridge|::WaveSlotHintRow>(out_hints, h)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                };
+                match pushed {
+                    false -> false,
+                    true -> emit_moved_arg_range(program, insts, wave_inst_base, arg_base, arg_count, offset + 1u64, out_hints)
+                }
+            }
+        };
+        ok
+    }
+
+    machine emit_insts_in_block(
+        program: @|lp_ir|::LoweredProgram,
+        insts: @[|lp_ir|::LoweredInst],
+        wave_inst_base: u64,
+        inst_start: u64,
+        inst_count: u64,
+        pos: u64,
+        preexisting_len: u64,
+        out_hints: @mutable |dynamic_buffer|::DynamicBuffer<|bridge|::WaveSlotHintRow>
+    ) -> bool8
+        requires pos <= inst_count
+        reaches |virtual_memory|::OsPageMemory
+        terminates by inst_count - pos
+    {
+        let ok: bool8 = match pos == inst_count {
+            true -> true,
+            false -> {
+                let gidx: u64 = inst_start +| pos;
+                let step_ok: bool8 = match gidx >= insts.length || gidx < wave_inst_base || (gidx - wave_inst_base) >= |cverdict|::CHECKED_VALUE_HANDLE_LIMIT {
+                    true -> true,
+                    false -> {
+                        let wave_slot: u64 = gidx - wave_inst_base;
+                        let inst_id: u32 = ((gidx +| 1u64) & 4294967295u64) as u32;
+                        let inst: |lp_ir|::LoweredInst = insts[gidx];
+                        let op: u8 = inst.op;
+                        mutable hint: |bridge|::WaveSlotHintRow = |bridge|::wave_slot_hint_empty(wave_slot);
+                        mutable any_self: bool8 = false;
+                        match {
+                            op == |lp_ir|::OP_CONST_UINT -> {
+                                hint.has_range = true;
+                                hint.range = |cverdict|::unsigned_interval(inst.imm_u64, inst.imm_u64);
+                                any_self = true;
+                            },
+                            op == |lp_ir|::OP_CONST_INT -> {
+                                let v: i128 = decode_signed_const_i128(inst.type_id, inst.imm_u64);
+                                hint.has_range = true;
+                                hint.range = |cverdict|::Interval { known: true, minimum: v, maximum: v };
+                                any_self = true;
+                            },
+                            op == |lp_ir|::OP_SIZE_OF || op == |lp_ir|::OP_ALIGN_OF -> {
+                                hint.has_range = true;
+                                hint.range = layout_query_interval(@program.types, op, inst.arg_a);
+                                any_self = true;
+                            },
+                            op == |lp_ir|::OP_COLLECTION_WINDOW -> {
+                                hint.has_window_origin = true;
+                                hint.window_origin = |cverdict|::WindowOrigin { collection: inst.arg_a, start: inst.arg_b };
+                                match inst.imm_u64 != 0u64 && inst.imm_u64 <= 4294967295u64 {
+                                    true -> {
+                                        hint.has_window_end = true;
+                                        hint.window_end = inst.imm_u64 as u32;
+                                    },
+                                    false -> {}
+                                };
+                                let arr_len: u64 = collection_array_min_length(@program.types, insts, inst.arg_a);
+                                match arr_len > 0u64 {
+                                    true -> {
+                                        hint.has_index_min_length = true;
+                                        hint.index_min_length = arr_len;
+                                    },
+                                    false -> {}
+                                };
+                                any_self = true;
+                            },
+                            op == |lp_ir|::OP_FIELD_READ && inst.imm_u64 != 0u64 && inst.imm_u64 <= 4294967295u64 -> {
+                                hint.payload_case = inst.imm_u64 as u32;
+                                any_self = true;
+                            },
+                            op == |lp_ir|::OP_CAST && inst.imm_u64 != 0u64 && inst.imm_u64 <= 4294967295u64 -> {
+                                hint.literal_domain = inst.imm_u64 as u32;
+                                any_self = true;
+                            },
+                            _ -> {}
+                        };
+                        // Attach carrier bounds for non-constant integer SSA ops if no tighter DFS bound was snapshotted.
+                        match !hint.has_range {
+                            true -> {
+                                let cb: |cverdict|::Interval = carrier_bounds_interval(inst.type_id);
+                                match cb.known {
+                                    true -> {
+                                        let hints_ro: @[|bridge|::WaveSlotHintRow] = |dynamic_buffer|::as_slice::<|bridge|::WaveSlotHintRow>(@$out_hints);
+                                        let check_lim: u64 = match preexisting_len <= hints_ro.length {
+                                            true -> preexisting_len,
+                                            false -> hints_ro.length
+                                        };
+                                        match !has_existing_range_for_slot(hints_ro, check_lim, wave_slot, 0u64) {
+                                            true -> {
+                                                hint.has_range = true;
+                                                hint.range = cb;
+                                                any_self = true;
+                                            },
+                                            false -> {}
+                                        };
+                                    },
+                                    false -> {}
+                                };
+                            },
+                            false -> {}
+                        };
+                        let self_ok: bool8 = match any_self {
+                            true -> |dynamic_buffer|::push_in_place::<|bridge|::WaveSlotHintRow>(out_hints, hint),
+                            false -> true
+                        };
+                        // Emit `moved_into_local` and `moved_into_argument` for owned non-copyable transfers (`RC-S1-12`, `RC-S2-05`).
+                        let move_ok: bool8 = match !self_ok {
+                            true -> false,
+                            false ->
+                                match {
+                                    op == |lp_ir|::OP_STORE_LOCAL && inst.imm_u64 == 0u64 && inst.arg_b > 0u32 -> {
+                                        let src_slot: u64 = (inst.arg_b - 1u32) as u64;
+                                        match src_slot < insts.length && src_slot >= wave_inst_base && (src_slot - wave_inst_base) < |cverdict|::CHECKED_VALUE_HANDLE_LIMIT
+                                                && type_is_owned_moved(@program.types, insts[src_slot].type_id, 8u64) {
+                                            false -> true,
+                                            true -> {
+                                                mutable mh: |bridge|::WaveSlotHintRow = |bridge|::wave_slot_hint_empty(src_slot - wave_inst_base);
+                                                mh.moved_into_local = inst_id;
+                                                |dynamic_buffer|::push_in_place::<|bridge|::WaveSlotHintRow>(out_hints, mh)
+                                            }
+                                        }
+                                    },
+                                    op == |lp_ir|::OP_DECOMPOSE && inst.arg_a > 0u32 -> {
+                                        let src_slot: u64 = (inst.arg_a - 1u32) as u64;
+                                        match src_slot < insts.length && src_slot >= wave_inst_base && (src_slot - wave_inst_base) < |cverdict|::CHECKED_VALUE_HANDLE_LIMIT
+                                                && type_is_owned_moved(@program.types, insts[src_slot].type_id, 8u64) {
+                                            false -> true,
+                                            true -> {
+                                                mutable mh: |bridge|::WaveSlotHintRow = |bridge|::wave_slot_hint_empty(src_slot - wave_inst_base);
+                                                mh.moved_into_local = inst_id;
+                                                |dynamic_buffer|::push_in_place::<|bridge|::WaveSlotHintRow>(out_hints, mh)
+                                            }
+                                        }
+                                    },
+                                    op == |lp_ir|::OP_CALL || op == |lp_ir|::OP_BOUNDARY_CALL || op == |lp_ir|::OP_INDIRECT_CALL ->
+                                        emit_moved_arg_range(program, insts, wave_inst_base, inst.arg_b as u64, inst.imm_u64, 0u64, out_hints),
+                                    op == |lp_ir|::OP_ARRAY_INIT || op == |lp_ir|::OP_STRUCT_INIT || op == |lp_ir|::OP_CASE_INIT ->
+                                        emit_moved_arg_range(program, insts, wave_inst_base, inst.arg_a as u64, inst.arg_b as u64, 0u64, out_hints),
+                                    _ -> true
+                                }
+                        };
+                        move_ok
+                    }
+                };
+                match step_ok {
+                    false -> false,
+                    true -> emit_insts_in_block(program, insts, wave_inst_base, inst_start, inst_count, pos + 1u64, preexisting_len, out_hints)
+                }
+            }
+        };
+        ok
+    }
+
+    machine emit_block_instruction_hints(
+        program: @|lp_ir|::LoweredProgram,
+        blocks: @[|lp_ir|::LoweredBlock],
+        insts: @[|lp_ir|::LoweredInst],
+        wave_inst_base: u64,
+        block_start: u64,
+        block_count: u64,
+        slot: u64,
+        preexisting_len: u64,
+        out_hints: @mutable |dynamic_buffer|::DynamicBuffer<|bridge|::WaveSlotHintRow>
+    ) -> bool8
+        requires slot <= block_count
+        reaches |virtual_memory|::OsPageMemory
+        terminates by block_count - slot
+    {
+        let ok: bool8 = match slot == block_count || (block_start +| slot) >= blocks.length {
+            true -> true,
+            false -> {
+                let blk: |lp_ir|::LoweredBlock = blocks[block_start +| slot];
+                let inst_ok: bool8 = emit_insts_in_block(
+                    program,
+                    insts,
+                    wave_inst_base,
+                    blk.inst_start as u64,
+                    blk.inst_count as u64,
+                    0u64,
+                    preexisting_len,
+                    out_hints
+                );
+                let tail_ok: bool8 = match inst_ok && blk.terminator_kind == |lp_ir|::TERM_TAIL_CALL {
+                    true -> emit_moved_arg_range(program, insts, wave_inst_base, blk.term_target_true as u64, blk.term_target_false as u64, 0u64, out_hints),
+                    false -> inst_ok
+                };
+                match tail_ok {
+                    false -> false,
+                    true ->
+                        emit_block_instruction_hints(program, blocks, insts, wave_inst_base, block_start, block_count, slot + 1u64, preexisting_len, out_hints)
+                }
+            }
+        };
+        ok
+    }
+
+    machine emit_obligation_hints(
+        program: @|lp_ir|::LoweredProgram,
+        insts: @[|lp_ir|::LoweredInst],
+        wave_inst_base: u64,
+        discharged: @[DischargedObligationRecord],
+        cursor: u64,
+        out_hints: @mutable |dynamic_buffer|::DynamicBuffer<|bridge|::WaveSlotHintRow>
+    ) -> bool8
+        requires cursor <= discharged.length
+        reaches |virtual_memory|::OsPageMemory
+        terminates by discharged.length - cursor
+    {
+        let ok: bool8 = match cursor == discharged.length {
+            true -> true,
+            false -> {
+                let rec: DischargedObligationRecord = discharged[cursor];
+                let relevant: bool8 = rec.proved && (rec.row.kind == |lp_obl|::OBL_OPERATION_SAFETY || rec.row.kind == |lp_obl|::OBL_EXECUTABLE_MEMBERSHIP
+                    || rec.row.kind == |lp_obl|::OBL_DATA_DOMAIN || rec.row.kind == |lp_obl|::OBL_IRREFUTABLE_CASE);
+                match !relevant {
+                    true -> emit_obligation_hints(program, insts, wave_inst_base, discharged, cursor + 1u64, out_hints),
+                    false -> {
+                        let global_slot: u64 = match rec.row.primary_id > 0u64 {
+                            true -> rec.row.primary_id - 1u64,
+                            false -> 18446744073709551615u64
+                        };
+                        match global_slot >= insts.length || global_slot < wave_inst_base || (global_slot - wave_inst_base) >= |cverdict|::CHECKED_VALUE_HANDLE_LIMIT {
+                            true -> emit_obligation_hints(program, insts, wave_inst_base, discharged, cursor + 1u64, out_hints),
+                            false -> {
+                                let wave_slot: u64 = global_slot - wave_inst_base;
+                                let inst_row: |lp_ir|::LoweredInst = insts[global_slot];
+                                mutable hint: |bridge|::WaveSlotHintRow = |bridge|::wave_slot_hint_empty(wave_slot);
+                                mutable any_set: bool8 = false;
+                                match {
+                                    rec.row.kind == |lp_obl|::OBL_OPERATION_SAFETY -> {
+                                        match is_exact_arithmetic_op(inst_row.op) {
+                                            true -> {
+                                                hint.exact_arithmetic_proved = true;
+                                                any_set = true;
+                                                match {
+                                                    inst_row.op == |lp_ir|::OP_ADD && inst_row.imm_u64 == 0u64 -> {
+                                                        hint.has_bounded_sum = true;
+                                                        hint.bounded_sum = |cverdict|::BoundedSum { left: inst_row.arg_a, right: inst_row.arg_b };
+                                                    },
+                                                    inst_row.op == |lp_ir|::OP_SUB && inst_row.imm_u64 == 0u64 && is_unsigned_int_type(inst_row.type_id) -> {
+                                                        hint.has_operand_order = true;
+                                                        hint.operand_order = |cverdict|::ValueOrder { lower: inst_row.arg_b, upper: inst_row.arg_a };
+                                                    },
+                                                    inst_row.op == |lp_ir|::OP_CAST && inst_row.imm_u64 != 0u64 && inst_row.imm_u64 <= 4294967295u64 -> {
+                                                        hint.literal_domain = inst_row.imm_u64 as u32;
+                                                    },
+                                                    _ -> {}
+                                                };
+                                            },
+                                            false ->
+                                                match {
+                                                    inst_row.op == |lp_ir|::OP_INDEX_READ || inst_row.op == |lp_ir|::OP_INDEX_WRITE -> {
+                                                        hint.has_guarded_index = true;
+                                                        hint.guarded_index = |cverdict|::GuardedIndex { collection: inst_row.arg_a, index: inst_row.arg_b };
+                                                        let arr_len: u64 = collection_array_min_length(@program.types, insts, inst_row.arg_a);
+                                                        match arr_len > 0u64 {
+                                                            true -> {
+                                                                hint.has_index_min_length = true;
+                                                                hint.index_min_length = arr_len;
+                                                            },
+                                                            false -> {}
+                                                        };
+                                                        any_set = true;
+                                                    },
+                                                    inst_row.op == |lp_ir|::OP_FIELD_READ && inst_row.imm_u64 != 0u64 && inst_row.imm_u64 <= 4294967295u64 -> {
+                                                        hint.payload_case = inst_row.imm_u64 as u32;
+                                                        any_set = true;
+                                                    },
+                                                    _ -> {}
+                                                }
+                                        };
+                                    },
+                                    rec.row.kind == |lp_obl|::OBL_EXECUTABLE_MEMBERSHIP || rec.row.kind == |lp_obl|::OBL_DATA_DOMAIN ->
+                                        match inst_row.op == |lp_ir|::OP_CAST && inst_row.imm_u64 != 0u64 && inst_row.imm_u64 <= 4294967295u64 {
+                                            true -> {
+                                                hint.literal_domain = inst_row.imm_u64 as u32;
+                                                any_set = true;
+                                            },
+                                            false -> {}
+                                        },
+                                    rec.row.kind == |lp_obl|::OBL_IRREFUTABLE_CASE ->
+                                        match inst_row.op == |lp_ir|::OP_FIELD_READ && inst_row.imm_u64 != 0u64 && inst_row.imm_u64 <= 4294967295u64 {
+                                            true -> {
+                                                hint.payload_case = inst_row.imm_u64 as u32;
+                                                any_set = true;
+                                            },
+                                            false -> {}
+                                        },
+                                    _ -> {}
+                                };
+                                let pushed: bool8 = match any_set {
+                                    true -> |dynamic_buffer|::push_in_place::<|bridge|::WaveSlotHintRow>(out_hints, hint),
+                                    false -> true
+                                };
+                                match pushed {
+                                    false -> false,
+                                    true -> emit_obligation_hints(program, insts, wave_inst_base, discharged, cursor + 1u64, out_hints)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        ok
+    }
+
+    machine emit_trail_bounds_hints(
+        insts: @[|lp_ir|::LoweredInst],
+        values: @[|lp_val|::ValueRow],
+        wave_inst_base: u64,
+        wave_span: |sym_tables|::MachineWaveSpan,
+        trail_state: @|trail|::DominatorTrailState,
+        val_offset: u64,
+        out_hints: @mutable |dynamic_buffer|::DynamicBuffer<|bridge|::WaveSlotHintRow>
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let v_start: u64 = wave_span.value_start as u64;
+        let v_len: u64 = wave_span.value_len as u64;
+        transition v_start > values.length || v_len > values.length - v_start || val_offset > v_len {
+            true -> true,
+            false -> step_trail(insts, values, wave_inst_base, v_start, v_len, trail_state, val_offset, out_hints)
+        }
+
+        machine step_trail(
+            insts: @[|lp_ir|::LoweredInst],
+            values: @[|lp_val|::ValueRow],
+            wave_inst_base: u64,
+            v_start: u64,
+            v_len: u64,
+            trail_state: @|trail|::DominatorTrailState,
+            off: u64,
+            out_hints: @mutable |dynamic_buffer|::DynamicBuffer<|bridge|::WaveSlotHintRow>
+        ) -> bool8
+            requires v_start <= values.length && v_len <= values.length - v_start && off <= v_len
+            reaches |virtual_memory|::OsPageMemory
+            terminates by v_len - off
+        {
+            let ok: bool8 = match off == v_len {
+                true -> true,
+                false -> {
+                    let abs_vid: u64 = v_start +| off +| 1u64;
+                    let value_id: u32 = match abs_vid <= 4294967295u64 {
+                        true -> abs_vid as u32,
+                        false -> 4294967295u32
+                    };
+                    let slot_opt: u32 = |trail|::trail_slot_for_value(trail_state, value_id);
+                    let pushed: bool8 = match slot_opt == 4294967295u32 {
+                        true -> true,
+                        false -> {
+                            let bounds: |trail|::TrailBoundsView = |trail|::trail_slot_bounds(trail_state, slot_opt);
+                            let vrow: |lp_val|::ValueRow = values[v_start + off];
+                            match bounds.valid && bounds.lower <= bounds.upper && vrow.origin.kind == |lp_val|::ORIGIN_OPERATION && vrow.origin.primary_id > 0u64 {
+                                false -> true,
+                                true -> {
+                                    let global_slot: u64 = vrow.origin.primary_id - 1u64;
+                                    match global_slot < insts.length && global_slot >= wave_inst_base && (global_slot - wave_inst_base) < |cverdict|::CHECKED_VALUE_HANDLE_LIMIT {
+                                        false -> true,
+                                        true -> {
+                                            let wave_slot: u64 = global_slot - wave_inst_base;
+                                            mutable hint: |bridge|::WaveSlotHintRow = |bridge|::wave_slot_hint_empty(wave_slot);
+                                            hint.has_range = true;
+                                            hint.range = |cverdict|::Interval { known: true, minimum: bounds.lower, maximum: bounds.upper };
+                                            |dynamic_buffer|::push_in_place::<|bridge|::WaveSlotHintRow>(out_hints, hint)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    };
+                    match pushed {
+                        false -> false,
+                        true -> step_trail(insts, values, wave_inst_base, v_start, v_len, trail_state, off + 1u64, out_hints)
+                    }
+                }
+            };
+            ok
+        }
     }
 }
