@@ -1409,12 +1409,17 @@ fn publish_synchronization_retry_rankings(
         let Some(position) = module.machine_position(id) else {
             continue;
         };
-        let machine = &mut module.machines[position];
-        if machine.ranked_scc.is_some()
-            || machine.contract.termination != semantic_vocabulary::Termination::Terminates
         {
-            continue;
+            let machine = &module.machines[position];
+            if machine.ranked_scc.is_some()
+                || machine.contract.termination != semantic_vocabulary::Termination::Terminates
+            {
+                continue;
+            }
         }
+        let blocks =
+            crate::elaboration::wave_bodies::machine_blocks_cow(module, position).into_owned();
+        let machine = &mut module.machines[position];
         let Ok(components) = terminal_semantics::control_graph::control_cycle_members(machine)
         else {
             continue;
@@ -1422,7 +1427,7 @@ fn publish_synchronization_retry_rankings(
         if components.is_empty() {
             continue;
         }
-        let machine_has_cas = machine.blocks.iter().any(|block| {
+        let machine_has_cas = blocks.iter().any(|block| {
             block.operations.iter().any(|operation| {
                 matches!(
                     &operation.kind,
@@ -1437,8 +1442,7 @@ fn publish_synchronization_retry_rankings(
         for members in components {
             let mut edges = Vec::new();
             for &member in &members {
-                let Some(block) = machine
-                    .blocks
+                let Some(block) = blocks
                     .get(usize::try_from(member.get() - 1).unwrap_or(usize::MAX))
                     .filter(|block| block.id == member)
                 else {
