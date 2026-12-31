@@ -101,6 +101,7 @@ public data MachineSemanticFactsBuffer [linear] {
     facts: |dynamic_buffer|::DynamicBuffer<|cfacts|::CheckedFact>;
     unresolved: |dynamic_buffer|::DynamicBuffer<|cfacts|::UnresolvedCheckedFact>;
     slot_hints: |dynamic_buffer|::DynamicBuffer<|bridge|::WaveSlotHintRow>;
+    evidence_seals: |cfacts|::EvidenceSealList;
 }
 
 public data MachineSemanticFactsBufferCreateOutcome {
@@ -165,12 +166,22 @@ public machine semantic_facts_buffer_create(
                             MachineSemanticFactsBufferCreateOutcome::Failed
                         },
                         |dynamic_buffer|::CreateOutcome::<|bridge|::WaveSlotHintRow>::Ok { buffer as slot_hints } ->
-                            MachineSemanticFactsBufferCreateOutcome::Ok {
-                                buffer: MachineSemanticFactsBuffer {
-                                    facts: move facts,
-                                    unresolved: move unresolved,
-                                    slot_hints: move slot_hints
-                                }
+                            match |cfacts|::evidence_seal_list_create() {
+                                |cfacts|::EvidenceSealListCreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release::<|bridge|::WaveSlotHintRow>(move slot_hints);
+                                    |dynamic_buffer|::release::<|cfacts|::UnresolvedCheckedFact>(move unresolved);
+                                    |dynamic_buffer|::release::<|cfacts|::CheckedFact>(move facts);
+                                    MachineSemanticFactsBufferCreateOutcome::Failed
+                                },
+                                |cfacts|::EvidenceSealListCreateOutcome::Ok { list as evidence_seals } ->
+                                    MachineSemanticFactsBufferCreateOutcome::Ok {
+                                        buffer: MachineSemanticFactsBuffer {
+                                            facts: move facts,
+                                            unresolved: move unresolved,
+                                            slot_hints: move slot_hints,
+                                            evidence_seals: move evidence_seals
+                                        }
+                                    }
                             }
                     }
             }
@@ -183,7 +194,8 @@ public machine semantic_facts_buffer_release(
 )
     reaches |virtual_memory|::OsPageMemory
 {
-    let { facts, unresolved, slot_hints } = move buffer;
+    let { facts, unresolved, slot_hints, evidence_seals } = move buffer;
+    |cfacts|::evidence_seal_list_release(move evidence_seals);
     |dynamic_buffer|::release::<|bridge|::WaveSlotHintRow>(move slot_hints);
     |dynamic_buffer|::release::<|cfacts|::UnresolvedCheckedFact>(move unresolved);
     |dynamic_buffer|::release::<|cfacts|::CheckedFact>(move facts);
@@ -197,6 +209,14 @@ public machine semantic_facts_buffer_clear_wave_hints(
     |dynamic_buffer|::clear::<|bridge|::WaveSlotHintRow>(@mutable buffer.slot_hints);
 }
 
+public machine semantic_facts_buffer_clear_seals(
+    buffer: @mutable MachineSemanticFactsBuffer
+)
+    reaches none
+{
+    |cfacts|::evidence_seal_list_clear(@mutable buffer.evidence_seals);
+}
+
 public machine semantic_facts_buffer_clear_all(
     buffer: @mutable MachineSemanticFactsBuffer
 )
@@ -205,6 +225,7 @@ public machine semantic_facts_buffer_clear_all(
     |dynamic_buffer|::clear::<|cfacts|::CheckedFact>(@mutable buffer.facts);
     |dynamic_buffer|::clear::<|cfacts|::UnresolvedCheckedFact>(@mutable buffer.unresolved);
     |dynamic_buffer|::clear::<|bridge|::WaveSlotHintRow>(@mutable buffer.slot_hints);
+    |cfacts|::evidence_seal_list_clear(@mutable buffer.evidence_seals);
 }
 
 // ============================================================================
@@ -632,7 +653,27 @@ public machine extract_machine_facts(
                                                     extracted_count: extracted_count,
                                                     unresolved_count: unresolved_count
                                                 },
-                                            true -> extract_step(machine_id, graph, discharged, out, cursor + 1u64, extracted_count +| 1u64, unresolved_count)
+                                            true -> {
+                                                let seal_ok: bool8 = emit_discharged_evidence_seal(machine_id, rec, ev, @mutable out.evidence_seals);
+                                                match seal_ok {
+                                                    false ->
+                                                        ExtractFactsSummary {
+                                                            ok: false,
+                                                            extracted_count: extracted_count,
+                                                            unresolved_count: unresolved_count
+                                                        },
+                                                    true ->
+                                                        extract_step(
+                                                            machine_id,
+                                                            graph,
+                                                            discharged,
+                                                            out,
+                                                            cursor + 1u64,
+                                                            extracted_count +| 1u64,
+                                                            unresolved_count
+                                                        )
+                                                }
+                                            }
                                         }
                                 }
                             }
@@ -1561,4 +1602,168 @@ public machine project_machine_slot_hints(
             ok
         }
     }
+}
+
+// ============================================================================
+// Pre-encoded Canonical Stage 06 Evidence Seal Payload Emission (`P6SL` v1)
+// ============================================================================
+
+public const CANONICAL_SEAL_PAYLOAD_LEN: u64 = 56u64;
+public const CANONICAL_SEAL_VERSION: u8 = 1u8;
+
+machine store_u32_le_into_seal(
+    buf: @mutable [u8; 56],
+    offset: u64,
+    word: u32
+)
+    requires offset <= 52u64
+    reaches none
+{
+    buf[offset] = (word & 255u32) as u8;
+    buf[offset + 1u64] = ((word >> 8u32) & 255u32) as u8;
+    buf[offset + 2u64] = ((word >> 16u32) & 255u32) as u8;
+    buf[offset + 3u64] = ((word >> 24u32) & 255u32) as u8;
+}
+
+machine copy_fp32_into_seal(
+    buf: @mutable [u8; 56],
+    fp: [u8; 32],
+    cursor: u64
+)
+    requires cursor <= 32u64
+    reaches none
+    terminates by 32u64 - cursor
+{
+    match cursor == 32u64 {
+        true -> {},
+        false -> {
+            buf[24u64 + cursor] = fp[cursor];
+            copy_fp32_into_seal(buf, fp, cursor + 1u64);
+        }
+    };
+}
+
+public machine classify_seal_kind(
+    rec: DischargedObligationRecord,
+    ev: EvidenceResolution
+) -> u8
+    reaches none
+{
+    transition {
+        ev.evidence_kind == |cfacts|::EVIDENCE_SEALED_OBLIGATION && rec.row.kind == |lp_obl|::OBL_OPERATION_SAFETY -> |cfacts|::SEAL_KIND_OPERATION_SAFETY,
+        ev.evidence_kind == |cfacts|::EVIDENCE_SEALED_OBLIGATION && rec.row.kind == |lp_obl|::OBL_COLLECTION_REQUIREMENT -> |cfacts|::SEAL_KIND_RUNTIME_INDEX,
+        ev.evidence_kind == |cfacts|::EVIDENCE_SEALED_OBLIGATION && rec.row.kind == |lp_obl|::OBL_RECORD_INDEX_COMPATIBILITY ->
+            |cfacts|::SEAL_KIND_RUNTIME_INDEX,
+        ev.evidence_kind == |cfacts|::EVIDENCE_SEALED_OBLIGATION -> |cfacts|::SEAL_KIND_CANONICAL_PSIOEVD,
+        _ -> |cfacts|::SEAL_KIND_KERNEL_DIGEST
+    }
+}
+
+public machine encode_canonical_seal_payload(
+    machine_id: u32,
+    rec: DischargedObligationRecord,
+    ev: EvidenceResolution
+) -> [u8; 56]
+    reaches none
+{
+    mutable payload: [u8; 56];
+    // Magic "P6SL" + version + obligation_kind + discharged_kind + evidence_kind
+    payload[0u64] = 80u8;
+    payload[1u64] = 54u8;
+    payload[2u64] = 83u8;
+    payload[3u64] = 76u8;
+    payload[4u64] = CANONICAL_SEAL_VERSION;
+    payload[5u64] = rec.row.kind;
+    payload[6u64] = rec.discharged_kind;
+    payload[7u64] = ev.evidence_kind;
+    store_u32_le_into_seal(@mutable payload, 8u64, machine_id);
+    store_u32_le_into_seal(@mutable payload, 12u64, rec.obligation_id);
+    store_u32_le_into_seal(@mutable payload, 16u64, rec.goal_prop_id);
+    store_u32_le_into_seal(@mutable payload, 20u64, rec.proof_root_id);
+    copy_fp32_into_seal(@mutable payload, ev.fingerprint, 0u64);
+    payload
+}
+
+public machine emit_discharged_evidence_seal(
+    machine_id: u32,
+    rec: DischargedObligationRecord,
+    ev: EvidenceResolution,
+    out_seals: @mutable |cfacts|::EvidenceSealList
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let needs_seal: bool8 = ev.ok && (ev.evidence_kind == |cfacts|::EVIDENCE_SEALED_OBLIGATION || ev.evidence_kind == EVIDENCE_KERNEL_PROOF_DIGEST)
+        && machine_id > 0u32 && rec.obligation_id > 0u32 && fingerprint32_is_nonzero(ev.fingerprint);
+    let outcome: bool8 = match !needs_seal {
+        true -> true,
+        false -> {
+            let payload: [u8; 56] = encode_canonical_seal_payload(machine_id, rec, ev);
+            let seal_kind: u8 = classify_seal_kind(rec, ev);
+            |cfacts|::evidence_seal_list_push(out_seals, machine_id, rec.obligation_id, seal_kind, @payload[..])
+        }
+    };
+    outcome
+}
+
+public machine emit_machine_evidence_seals(
+    machine_id: u32,
+    discharged: @[DischargedObligationRecord],
+    out_seals: @mutable |cfacts|::EvidenceSealList
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    step_emit(machine_id, discharged, out_seals, 0u64)
+
+    machine step_emit(
+        machine_id: u32,
+        discharged: @[DischargedObligationRecord],
+        out_seals: @mutable |cfacts|::EvidenceSealList,
+        cursor: u64
+    ) -> bool8
+        requires cursor <= discharged.length
+        reaches |virtual_memory|::OsPageMemory
+        terminates by discharged.length - cursor
+    {
+        let ok: bool8 = match cursor == discharged.length {
+            true -> true,
+            false -> {
+                let rec: DischargedObligationRecord = discharged[cursor];
+                match !rec.proved {
+                    true -> step_emit(machine_id, discharged, out_seals, cursor + 1u64),
+                    false -> {
+                        let ev: EvidenceResolution = resolve_evidence_kind_symbolic(machine_id, rec);
+                        match emit_discharged_evidence_seal(machine_id, rec, ev, out_seals) {
+                            false -> false,
+                            true -> step_emit(machine_id, discharged, out_seals, cursor + 1u64)
+                        }
+                    }
+                }
+            }
+        };
+        ok
+    }
+}
+
+public machine project_machine_evidence_seals_to_verdict(
+    verdict_out: @mutable |cverdict|::CheckedProgramVerdict,
+    semantic_facts: @MachineSemanticFactsBuffer
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    |bridge|::bridge_project_evidence_seals(verdict_out, @semantic_facts.evidence_seals)
+}
+
+public machine project_machine_semantic_facts_to_verdict(
+    verdict_out: @mutable |cverdict|::CheckedProgramVerdict,
+    semantic_facts: @MachineSemanticFactsBuffer
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let empty_withheld: [|cfacts|::WithheldGuaranteeFact; 0] = [];
+    |bridge|::bridge_project_semantic_facts(
+        verdict_out,
+        |dynamic_buffer|::as_slice::<|cfacts|::CheckedFact>(@semantic_facts.facts),
+        |dynamic_buffer|::as_slice::<|cfacts|::UnresolvedCheckedFact>(@semantic_facts.unresolved),
+        @empty_withheld[..]
+    )
 }

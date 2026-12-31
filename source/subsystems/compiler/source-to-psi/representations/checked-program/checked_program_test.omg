@@ -4,6 +4,7 @@ use {system}/virtual_memory/virtual_memory.omg;
 use checked_facts.omg;
 use checked_program.omg;
 use checked_program_verdict.omg;
+use issuer.omg as cissuer;
 
 public data CheckedProgramTestBufs {
     forms: [|checked_program|::CheckedFormMetrics; 4];
@@ -836,5 +837,123 @@ public machine test_advance_value_wave_unbounded_base_and_fail_closed_limit()
     // Negative twin: count exceeding the u32 handle domain (4,294,967,294) fails closed without allocating.
     |checked_program_verdict|::advance_value_wave(@mutable verdict, 0u64, 4294967295u64);
     assert_true(verdict.refusal.kind == |checked_program_verdict|::CHECK_REFUSAL_CAPACITY);
+    |checked_program_verdict|::verdict_release(move verdict);
+}
+
+public machine test_checker_issuer_capability_and_admit_seal()
+    satisfies VerdictResetTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable verdict: |checked_program_verdict|::CheckedProgramVerdict = match |checked_program_verdict|::verdict_create() {
+        |checked_program_verdict|::VerdictCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |checked_program_verdict|::VerdictCreateOutcome::Ok { verdict as created } -> move created
+    };
+    |checked_program_verdict|::init_checked_verdict_for_values(@mutable verdict, 4u64);
+
+    // Negative twin 1: default zeroed CheckerIssuer fails closed.
+    let forged_issuer: |cissuer|::CheckerIssuer = |cissuer|::CheckerIssuer { .. };
+    assert_true(!|cissuer|::checker_issuer_is_valid(forged_issuer));
+    assert_true(!|checked_program_verdict|::issue_admitted_verdict(@mutable verdict, forged_issuer));
+    assert_true(!verdict.admitted);
+
+    // Negative twin 2: valid issuer still refuses admission when unproved > 0.
+    verdict.unproved_obligations = 1u64;
+    let valid_issuer: |cissuer|::CheckerIssuer = |cissuer|::checker_issuer();
+    assert_true(|cissuer|::checker_issuer_is_valid(valid_issuer));
+    assert_true(!|checked_program_verdict|::issue_admitted_verdict(@mutable verdict, valid_issuer));
+    assert_true(!verdict.admitted);
+
+    // Positive twin: clean verdict + valid issuer seals admission.
+    verdict.unproved_obligations = 0u64;
+    assert_true(|checked_program_verdict|::issue_admitted_verdict(@mutable verdict, valid_issuer));
+    assert_true(verdict.admitted);
+
+    |checked_program_verdict|::verdict_release(move verdict);
+}
+
+public machine test_evidence_seal_list_and_semantic_facts_lifecycle()
+    satisfies VerdictResetTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable verdict: |checked_program_verdict|::CheckedProgramVerdict = match |checked_program_verdict|::verdict_create() {
+        |checked_program_verdict|::VerdictCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |checked_program_verdict|::VerdictCreateOutcome::Ok { verdict as created } -> move created
+    };
+    |checked_program_verdict|::init_checked_verdict_for_values(@mutable verdict, 8u64);
+
+    // Fail-closed validation on invalid seal metadata or empty payload.
+    let sample_payload: [u8; 4] = [80u8, 54u8, 83u8, 76u8];
+    let empty_payload: @[u8] = @sample_payload[0u64..0u64];
+    assert_true(!|checked_program_verdict|::push_evidence_seal(@mutable verdict, 0u32, 1u32, |checked_facts|::SEAL_KIND_OPERATION_SAFETY, @sample_payload[..]));
+    assert_true(!|checked_program_verdict|::push_evidence_seal(@mutable verdict, 1u32, 0u32, |checked_facts|::SEAL_KIND_OPERATION_SAFETY, @sample_payload[..]));
+    assert_true(!|checked_program_verdict|::push_evidence_seal(@mutable verdict, 1u32, 1u32, |checked_facts|::SEAL_KIND_OPERATION_SAFETY, empty_payload));
+    assert_true(|checked_program_verdict|::evidence_seal_count_raw(@verdict) == 0u64);
+
+    // Positive push of seals and semantic facts.
+    let second_payload: [u8; 3] = [1u8, 2u8, 3u8];
+    assert_true(|checked_program_verdict|::push_evidence_seal(@mutable verdict, 2u32, 7u32, |checked_facts|::SEAL_KIND_OPERATION_SAFETY, @sample_payload[..]));
+    assert_true(|checked_program_verdict|::push_evidence_seal(@mutable verdict, 2u32, 8u32, |checked_facts|::SEAL_KIND_KERNEL_DIGEST, @second_payload[..]));
+    assert_true(|checked_program_verdict|::push_checked_semantic_fact(
+        @mutable verdict,
+        |checked_facts|::CheckedFact {
+            machine_id: 2u32,
+            has_obligation: true,
+            obligation_id: 7u64,
+            fact_family: 7u8,
+            evidence_kind: |checked_facts|::EVIDENCE_SEALED_OBLIGATION,
+            fingerprint: [
+                1u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+                0u8, 0u8, 0u8
+            ],
+            transport_kind: |checked_facts|::TRANSPORT_SEALED,
+            closed_disposition: |checked_facts|::DISPOSITION_PRESERVED
+        }
+    ));
+    assert_true(|checked_program_verdict|::push_withheld_guarantee_fact(
+        @mutable verdict,
+        |checked_facts|::WithheldGuaranteeFact { machine_id: 2u32, obligation_id: 9u64 }
+    ));
+    |checked_program_verdict|::mark_semantic_facts_collected(@mutable verdict, true);
+
+    // Unadmitted verdict fails closed on publication readers.
+    assert_true(|checked_program_verdict|::evidence_seal_count(@verdict) == 0u64);
+    assert_true(|checked_program_verdict|::evidence_seals_slice(@verdict).length == 0u64);
+    assert_true(|checked_program_verdict|::evidence_seal_payload_at(@verdict, 0u64).length == 0u64);
+    assert_true(!|checked_program_verdict|::checked_semantic_facts_collected(@verdict));
+    assert_true(|checked_program_verdict|::checked_semantic_facts_slice(@verdict).length == 0u64);
+    assert_true(|checked_program_verdict|::withheld_guarantee_facts_slice(@verdict).length == 0u64);
+
+    // Advancing a wave retains whole-program seals and semantic facts.
+    |checked_program_verdict|::advance_value_wave(@mutable verdict, 8u64, 4u64);
+    assert_true(|checked_program_verdict|::evidence_seal_count_raw(@verdict) == 2u64);
+    assert_true(|checked_program_verdict|::checked_semantic_facts_slice_raw(@verdict).length == 1u64);
+
+    // Admitted verdict exposes exact seal rows, payload bytes, and semantic facts.
+    assert_true(|checked_program_verdict|::issue_admitted_verdict(@mutable verdict, |cissuer|::checker_issuer()));
+    assert_true(|checked_program_verdict|::evidence_seal_count(@verdict) == 2u64);
+    let seals: @[|checked_facts|::EvidenceSealRow] = |checked_program_verdict|::evidence_seals_slice(@verdict);
+    assert_true(seals.length == 2u64 && seals[0u64].machine_id == 2u32 && seals[0u64].obligation_id == 7u32 && seals[0u64].payload_len == 4u64);
+    assert_true(seals[1u64].obligation_id == 8u32 && seals[1u64].payload_offset == 4u64 && seals[1u64].payload_len == 3u64);
+    let p0: @[u8] = |checked_program_verdict|::evidence_seal_payload_at(@verdict, 0u64);
+    let p1: @[u8] = |checked_program_verdict|::evidence_seal_payload_at(@verdict, 1u64);
+    assert_true(p0.length == 4u64 && p0[0u64] == 80u8 && p0[3u64] == 76u8);
+    assert_true(p1.length == 3u64 && p1[0u64] == 1u8 && p1[2u64] == 3u8);
+    assert_true(|checked_program_verdict|::evidence_seal_payload_at(@verdict, 2u64).length == 0u64);
+    assert_true(|checked_program_verdict|::checked_semantic_facts_collected(@verdict));
+    assert_true(|checked_program_verdict|::checked_semantic_facts_slice(@verdict).length == 1u64);
+    assert_true(|checked_program_verdict|::withheld_guarantee_facts_slice(@verdict).length == 1u64);
+
+    // Re-initializing verdict clears seals and semantic facts completely.
+    |checked_program_verdict|::init_checked_verdict_for_values(@mutable verdict, 2u64);
+    assert_true(|checked_program_verdict|::evidence_seal_count_raw(@verdict) == 0u64);
+    assert_true(|checked_program_verdict|::checked_semantic_facts_slice_raw(@verdict).length == 0u64);
+    assert_true(!verdict.semantic_facts.collected);
+
     |checked_program_verdict|::verdict_release(move verdict);
 }
