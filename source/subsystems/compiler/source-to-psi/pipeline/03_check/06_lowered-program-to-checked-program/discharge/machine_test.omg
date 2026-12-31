@@ -931,6 +931,10 @@ machine test_multi_wave_admitted_full_pipeline()
                             // Opt-in semantic facts cleanly extracted with zero unresolved rows!
                             assert_coord(|dynamic_buffer|::len::<|cfacts|::CheckedFact>(@session.semantic_facts.facts) >= 6u64);
                             assert_coord(|dynamic_buffer|::len::<|cfacts|::UnresolvedCheckedFact>(@session.semantic_facts.unresolved) == 0u64);
+                            // Projected onto admitted verdict: semantic_facts + canonical evidence_seals!
+                            assert_coord(|cverdict|::checked_semantic_facts_collected(@verdict));
+                            assert_coord(|cverdict|::checked_semantic_facts_slice(@verdict).length == |dynamic_buffer|::len::<|cfacts|::CheckedFact>(@session.semantic_facts.facts));
+                            assert_coord(|cverdict|::evidence_seal_count(@verdict) == |cfacts|::evidence_seal_list_count(@session.semantic_facts.evidence_seals));
 
                             |disc|::symbolic_discharge_session_release(move session);
                             |cverdict|::verdict_release(move verdict);

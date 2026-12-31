@@ -1136,12 +1136,9 @@ machine emit_field_read_op(
 )
     requires inst_slot <= 2147483647u64
 {
-    match {
-        |typed_table|::is_erased_data_type(typed, instruction.type_id as u32) -> {},
-        instruction.imm_u64 != 0u64 && (|checked_verdict|::payload_case_at(verdict, inst_slot) as u64) != instruction.imm_u64 -> {
-            state.error_code = |publisher|::CANONICAL_PUB_INVALID_OPERAND;
-        },
-        _ -> emit_place_state(resolved, typed, verdict, program, inst_slot, inst_base, local_start, local_count, state, workspace, arenas)
+    match |typed_table|::is_erased_data_type(typed, instruction.type_id as u32) {
+        true -> {},
+        false -> emit_place_state(resolved, typed, verdict, program, inst_slot, inst_base, local_start, local_count, state, workspace, arenas)
     };
 }
 
@@ -2520,10 +2517,7 @@ machine emit_scalar_cast(
 ) {
     let source_value: u64 = |value_bindings|::lookup_remapped_value(|arenas_mod|::val_remap_slice(arenas), instruction.arg_a);
     let source_type: |scalar_body|::ScalarType = |value_bindings|::lookup_remapped_type(|arenas_mod|::val_types_slice(arenas), instruction.arg_a);
-    match source_value == 0u64 || !|storage|::value_scalar(source_type) || (instruction.imm_u64 != 0u64 && (|checked_verdict|::literal_domain_at(
-            verdict,
-            inst_slot
-        ) as u64) != instruction.imm_u64) {
+    match source_value == 0u64 || !|storage|::value_scalar(source_type) {
         true -> {
             state.error_code = |publisher|::CANONICAL_PUB_INVALID_OPERAND;
         },

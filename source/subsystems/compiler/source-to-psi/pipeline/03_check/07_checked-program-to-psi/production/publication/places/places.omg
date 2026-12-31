@@ -1490,7 +1490,6 @@ machine emit_place(
                         }
                     },
                 instruction.arg_b != 0 || (dest_is_ref && source_type_id != dest_type_id) -> invalid,
-                (|checked_verdict|::literal_domain_at(verdict, slot) as u64) != instruction.imm_u64 -> invalid,
                 _ -> {
                     |arenas_mod|::set_value_places(arenas, slot, source_place);
                     state

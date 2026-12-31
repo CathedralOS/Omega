@@ -2244,28 +2244,67 @@ public machine finish_waves_symbolic(
                                                 @mutable session.call_graph_cursor,
                                                 verdict
                                             );
-                                            // 5. All waves + global Tier-1 checks clean -> seal `VERDICT_ACCEPTED`!
-                                            let accepted: |s6_verdict|::VerdictSummary = |s6_verdict|::VerdictSummary {
-                                                outcome: |s6_verdict|::VERDICT_ACCEPTED,
-                                                primary_reason: |s6_verdict|::REASON_UNSUPPORTED,
-                                                primary_machine: 0u64,
-                                                formations_count: 0u64,
-                                                violations_count: 0u64,
-                                                unproved_count: 0u64,
-                                                unestablished_count: 0u64,
-                                                conflicts_count: 0u64,
-                                                exceeded_count: 0u64
-                                            };
-                                            let sealed: bool8 = |bridge|::bridge_finish_waves(verdict, total_machines as u32, accepted);
-                                            FinishWavesOutcome {
-                                                admitted: sealed,
-                                                status: match sealed {
-                                                    true -> FINISH_OK,
-                                                    false -> FINISH_ERR_INCOMPLETE_WAVES
+                                            // 4d. Project accumulated Stage 06 semantic facts and evidence seals onto `verdict`.
+                                            let facts_projected: bool8 = |sem_facts|::project_machine_semantic_facts_to_verdict(
+                                                verdict,
+                                                @session.semantic_facts
+                                            ) && |sem_facts|::project_machine_evidence_seals_to_verdict(verdict, @session.semantic_facts);
+                                            match !facts_projected {
+                                                true -> {
+                                                    |bridge|::bridge_record_symbolic_refusal(
+                                                        verdict,
+                                                        |cverdict|::CHECK_REFUSAL_CAPACITY,
+                                                        0u32,
+                                                        0u32,
+                                                        0u32,
+                                                        0u32,
+                                                        |cverdict|::RefusalEvidence::Unknown
+                                                    );
+                                                    let failed_summary: |s6_verdict|::VerdictSummary = |s6_verdict|::VerdictSummary {
+                                                        outcome: |s6_verdict|::VERDICT_REJECTED,
+                                                        primary_reason: |s6_verdict|::REASON_VIOLATION,
+                                                        primary_machine: 0u64,
+                                                        formations_count: 0u64,
+                                                        violations_count: 1u64,
+                                                        unproved_count: 0u64,
+                                                        unestablished_count: 0u64,
+                                                        conflicts_count: 0u64,
+                                                        exceeded_count: 1u64
+                                                    };
+                                                    let sealed_fail: bool8 = |bridge|::bridge_finish_waves(verdict, total_machines as u32, failed_summary);
+                                                    FinishWavesOutcome {
+                                                        admitted: sealed_fail,
+                                                        status: FINISH_ERR_ALLOC,
+                                                        refusal_kind: verdict.refusal.kind,
+                                                        summary: failed_summary,
+                                                        failed_machine_slot: 0u32
+                                                    }
                                                 },
-                                                refusal_kind: verdict.refusal.kind,
-                                                summary: accepted,
-                                                failed_machine_slot: 0u32
+                                                false -> {
+                                                    // 5. All waves + global Tier-1 checks clean -> seal `VERDICT_ACCEPTED`!
+                                                    let accepted: |s6_verdict|::VerdictSummary = |s6_verdict|::VerdictSummary {
+                                                        outcome: |s6_verdict|::VERDICT_ACCEPTED,
+                                                        primary_reason: |s6_verdict|::REASON_UNSUPPORTED,
+                                                        primary_machine: 0u64,
+                                                        formations_count: 0u64,
+                                                        violations_count: 0u64,
+                                                        unproved_count: 0u64,
+                                                        unestablished_count: 0u64,
+                                                        conflicts_count: 0u64,
+                                                        exceeded_count: 0u64
+                                                    };
+                                                    let sealed: bool8 = |bridge|::bridge_finish_waves(verdict, total_machines as u32, accepted);
+                                                    FinishWavesOutcome {
+                                                        admitted: sealed,
+                                                        status: match sealed {
+                                                            true -> FINISH_OK,
+                                                            false -> FINISH_ERR_INCOMPLETE_WAVES
+                                                        },
+                                                        refusal_kind: verdict.refusal.kind,
+                                                        summary: accepted,
+                                                        failed_machine_slot: 0u32
+                                                    }
+                                                }
                                             }
                                         }
                                     }
