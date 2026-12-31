@@ -3044,3 +3044,150 @@ machine test_call_mutable_arg_preserves_unmutated_record_fields_twins()
         outcome
     }
 }
+
+// Positive + fail-closed negative twins for O(1) written-slot fact emission on
+// large fixed-size arrays (`[u8; 4096]`, e.g. `open_relative` `name[4095] = 0`):
+// - Positive: `OP_INDEX_WRITE` at in-bounds constant index `4095` on `[u8; 4096]`
+//   emits `SCALAR_KIND_STRUCTURAL_READ` and `SCALAR_KIND_INTEGER_FIELD` equalities
+//   for the written slot even though `4096 > 64` skips O(N) frame preservation.
+// - Negative fail-closed: `OP_INDEX_WRITE` at out-of-bounds constant index `4096`
+//   on `[u8; 4096]` emits zero written-slot field equalities.
+public machine test_large_fixed_array_index_write_written_slot_twins()
+    satisfies WaveObligationsTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |lowered_program|::lowered_program_create() {
+        |lowered_program|::LoweredProgramCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |lowered_program|::LoweredProgramCreateOutcome::Ok { program as raw_prog } -> {
+            mutable program: |lowered_program|::LoweredProgram = move raw_prog;
+            assert_true(|dynamic_buffer|::push_in_place::<|lowered_types|::FixedArrayLength>(
+                @mutable program.types.pool.lengths,
+                |lowered_types|::FixedArrayLength::Literal { value: 4096u64 }
+            ));
+            assert_true(program.types.pool.lengths.length <= 1024u64);
+            program.types.pool.length_count = program.types.pool.lengths.length as u32;
+            let len_id: u32 = program.types.pool.length_count;
+            assert_true(|dynamic_buffer|::push_in_place::<u8>(@mutable program.types.pool.kind, |lowered_types|::TY_KIND_ARRAY));
+            assert_true(|dynamic_buffer|::push_in_place::<u32>(@mutable program.types.pool.data_a, |typed_side|::TYPE_U8));
+            assert_true(|dynamic_buffer|::push_in_place::<u32>(@mutable program.types.pool.data_b, len_id));
+            assert_true(|dynamic_buffer|::push_in_place::<u32>(@mutable program.types.pool.data_c, 0u32));
+            assert_true(program.types.pool.kind.length <= 1024u64);
+            program.types.pool.count = program.types.pool.kind.length as u32;
+            let arr_ty: u32 = program.types.pool.count;
+            assert_true(arr_ty != |lowered_types|::TYPE_NONE);
+            assert_true(|dynamic_buffer|::push_in_place::<|lowered_program|::LoweredLocal>(
+                @mutable program.locals,
+                |lowered_program|::LoweredLocal { type_id: arr_ty, .. }
+            ));
+            let load_arr: u32 = |lowered_program|::append_inst(@mutable program, 1u32, |lowered_program|::OP_LOAD_LOCAL, arr_ty, 1u32, 0u32, 0u64);
+            let idx_ok: u32 = |lowered_program|::append_inst(
+                @mutable program,
+                1u32,
+                |lowered_program|::OP_CONST_INT,
+                |typed_side|::TYPE_U64,
+                0u32,
+                0u32,
+                4095u64
+            );
+            let idx_oob: u32 = |lowered_program|::append_inst(
+                @mutable program,
+                1u32,
+                |lowered_program|::OP_CONST_INT,
+                |typed_side|::TYPE_U64,
+                0u32,
+                0u32,
+                4096u64
+            );
+            let val_zero: u32 = |lowered_program|::append_inst(@mutable program, 1u32, |lowered_program|::OP_CONST_INT, |typed_side|::TYPE_U8, 0u32, 0u32, 0u64);
+            let write_ok: u32 = |lowered_program|::append_inst(
+                @mutable program,
+                1u32,
+                |lowered_program|::OP_INDEX_WRITE,
+                |typed_side|::TYPE_UNIT,
+                load_arr,
+                idx_ok,
+                val_zero as u64
+            );
+            let write_oob: u32 = |lowered_program|::append_inst(
+                @mutable program,
+                1u32,
+                |lowered_program|::OP_INDEX_WRITE,
+                |typed_side|::TYPE_UNIT,
+                load_arr,
+                idx_oob,
+                val_zero as u64
+            );
+            assert_true(|dynamic_buffer|::push_in_place::<|lowered_program|::LoweredBlock>(
+                @mutable program.blocks,
+                |lowered_program|::LoweredBlock {
+                    inst_start: 0u32,
+                    inst_count: 6u32,
+                    terminator_kind: |lowered_program|::TERM_RETURN,
+                    ..
+                }
+            ));
+            program.block_count = 1u32;
+            assert_true(|dynamic_buffer|::push_in_place::<|lowered_program|::LoweredMachine>(
+                @mutable program.machines,
+                |lowered_program|::LoweredMachine {
+                    local_start: 0u32,
+                    local_count: 1u32,
+                    param_count: 0u32,
+                    entry_block: 1u32,
+                    block_start: 0u32,
+                    block_count: 1u32,
+                    return_type: |typed_side|::TYPE_UNIT,
+                    ..
+                }
+            ));
+            program.machine_count = 1u32;
+
+            let res: |wave_builder|::WaveBuildOutcome = |wave_builder|::build_wave_tables(@mutable program, 0u64, 1u64);
+            assert_true(res.ok && res.machines_built == 1u32);
+            let rows: @[|lp_val|::KnowledgeRow] = |dynamic_buffer|::as_slice::<|lp_val|::KnowledgeRow>(@program.wave_tables.knowledge.rows);
+            let ok_has_field: bool8 = has_written_slot_field_eq(@program.wave_tables.body_props, rows, write_ok, 0u64);
+            let oob_has_field: bool8 = has_written_slot_field_eq(@program.wave_tables.body_props, rows, write_oob, 0u64);
+            |lowered_program|::lowered_program_release(move program);
+            assert_true(ok_has_field && !oob_has_field);
+        }
+    };
+
+    machine has_written_slot_field_eq(
+        arena: @|sa|::SymbolicPropArena,
+        rows: @[|lp_val|::KnowledgeRow],
+        op_id: u32,
+        cursor: u64
+    ) -> bool8
+        requires cursor <= rows.length
+        reaches none
+        terminates by rows.length - cursor
+    {
+        let outcome: bool8 = match cursor == rows.length {
+            true -> false,
+            false -> {
+                let row: |lp_val|::KnowledgeRow = rows[cursor];
+                let hit: bool8 = match row.available_from.kind == |lp_obl|::PT_AFTER_OPERATION && row.available_from.primary_id == op_id {
+                    false -> false,
+                    true -> {
+                        let plk: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, row.proposition);
+                        match plk.found && plk.node.kind == |sa|::PROP_NODE_EQUAL {
+                            false -> false,
+                            true -> {
+                                let lhs: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, plk.node.a);
+                                lhs.found && lhs.node.kind == |st|::SCALAR_KIND_INTEGER_FIELD
+                            }
+                        }
+                    }
+                };
+                match hit {
+                    true -> true,
+                    false -> has_written_slot_field_eq(arena, rows, op_id, cursor + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+}
