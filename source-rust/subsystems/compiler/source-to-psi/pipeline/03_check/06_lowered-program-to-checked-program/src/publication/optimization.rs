@@ -1841,6 +1841,13 @@ struct DetailedChange {
     recheck: Recheck,
     storage_scalar_changed: bool,
     ranked_scc_changed: bool,
+    cycle_remaps: Box<
+        [(
+            semantic_vocabulary::CycleComponentId,
+            semantic_vocabulary::CycleComponentId,
+        )],
+    >,
+    seal_const_renames: Box<[(ValueId, ValueId)]>,
 }
 
 /// Check the actual edits, independent of pass selection. A locally typed
@@ -1856,7 +1863,7 @@ pub(super) fn classify_changes(
 ) -> Recheck {
     let qualification_values = qualification_values_for_machine(after.id, qualifications);
     let mut protected_cache = LazyProtectedValues::new(&qualification_values);
-    classify_changes_detailed(before, None, after, tables, &mut protected_cache).recheck
+    classify_changes_detailed(before, None, after, tables, &mut protected_cache, false).recheck
 }
 
 #[cfg(test)]
@@ -1868,7 +1875,7 @@ fn classify_changes_with_details(
 ) -> DetailedChange {
     let qualification_values = qualification_values_for_machine(after.id, qualifications);
     let mut protected_cache = LazyProtectedValues::new(&qualification_values);
-    classify_changes_detailed(before, None, after, tables, &mut protected_cache)
+    classify_changes_detailed(before, None, after, tables, &mut protected_cache, false)
 }
 
 fn collect_pure_operand_substitutions(
@@ -2785,6 +2792,126 @@ impl<'a> BeforeSsaVerifier<'a> {
         }
     }
 
+    fn eval_int_const_value(
+        &self,
+        value: ValueId,
+        depth: u8,
+    ) -> Option<(ScalarType, IntegerValue)> {
+        if let Some(literal) = self.int_const_of(value) {
+            return Some(literal);
+        }
+        if depth == 0 {
+            return None;
+        }
+        let (kind, qualified_type) = self.def_op.get(value).copied().flatten()?;
+        if qualified_type.qualifications != ScalarQualificationSetId::ZERO {
+            return None;
+        }
+        let evaluated = self.eval_int_const_op(kind, qualified_type.scalar_type, depth - 1)?;
+        Some((qualified_type.scalar_type, evaluated))
+    }
+
+    fn eval_bool_const_value(&self, value: ValueId, depth: u8) -> Option<bool> {
+        if let Some(literal) = self.bool_const_of(value) {
+            return Some(literal);
+        }
+        if depth == 0 {
+            return None;
+        }
+        let (kind, qualified_type) = self.def_op.get(value).copied().flatten()?;
+        if qualified_type.qualifications != ScalarQualificationSetId::ZERO {
+            return None;
+        }
+        self.eval_bool_const_op(kind, depth - 1)
+    }
+
+    fn eval_int_const_op(
+        &self,
+        kind: &OperationKind,
+        result_type: ScalarType,
+        depth: u8,
+    ) -> Option<IntegerValue> {
+        let ScalarType::Integer(target_int) = result_type else {
+            return None;
+        };
+        if let OperationKind::IntegerConstant { value } = kind {
+            return target_int.admits(*value).then_some(*value);
+        }
+        if let OperationKind::IntegerWiden { operand } = kind {
+            let (source_scalar, source_literal) = self.eval_int_const_value(*operand, depth)?;
+            let ScalarType::Integer(source_int) = source_scalar else {
+                return None;
+            };
+            let widened = match (source_int.sign(), target_int.sign(), source_literal) {
+                (IntegerSign::Unsigned, IntegerSign::Unsigned, IntegerValue::Unsigned(raw)) => {
+                    IntegerValue::Unsigned(raw)
+                }
+                (IntegerSign::Signed, IntegerSign::Signed, IntegerValue::Signed(raw)) => {
+                    IntegerValue::Signed(raw)
+                }
+                (IntegerSign::Unsigned, IntegerSign::Signed, IntegerValue::Unsigned(raw)) => {
+                    IntegerValue::Signed(i128::try_from(raw).ok()?)
+                }
+                (IntegerSign::Signed, IntegerSign::Unsigned, _)
+                | (IntegerSign::Unsigned, IntegerSign::Unsigned, IntegerValue::Signed(_))
+                | (IntegerSign::Signed, IntegerSign::Signed, IntegerValue::Unsigned(_))
+                | (IntegerSign::Unsigned, IntegerSign::Signed, IntegerValue::Signed(_)) => {
+                    return None;
+                }
+            };
+            return target_int.admits(widened).then_some(widened);
+        }
+        None
+    }
+
+    fn eval_bool_const_op(&self, kind: &OperationKind, depth: u8) -> Option<bool> {
+        if let OperationKind::BooleanConstant { value } = kind {
+            return Some(*value);
+        }
+        if let OperationKind::BooleanNot { operand } = kind {
+            return self
+                .eval_bool_const_value(*operand, depth)
+                .map(|flag| !flag);
+        }
+        if let OperationKind::BooleanEqual { left, right } = kind {
+            let left_val = self.eval_bool_const_value(*left, depth)?;
+            let right_val = self.eval_bool_const_value(*right, depth)?;
+            return Some(left_val == right_val);
+        }
+        if let OperationKind::IntegerEqual { left, right } = kind {
+            let (left_ty, left_val) = self.eval_int_const_value(*left, depth)?;
+            let (right_ty, right_val) = self.eval_int_const_value(*right, depth)?;
+            return (left_ty == right_ty).then_some(left_val == right_val);
+        }
+        if let OperationKind::IntegerLessThan { left, right } = kind {
+            let (left_ty, left_val) = self.eval_int_const_value(*left, depth)?;
+            let (right_ty, right_val) = self.eval_int_const_value(*right, depth)?;
+            if left_ty != right_ty {
+                return None;
+            }
+            return match (left_val, right_val) {
+                (IntegerValue::Signed(lhs), IntegerValue::Signed(rhs)) => Some(lhs < rhs),
+                (IntegerValue::Unsigned(lhs), IntegerValue::Unsigned(rhs)) => Some(lhs < rhs),
+                (IntegerValue::Signed(_), IntegerValue::Unsigned(_))
+                | (IntegerValue::Unsigned(_), IntegerValue::Signed(_)) => None,
+            };
+        }
+        if let OperationKind::IntegerLessOrEqual { left, right } = kind {
+            let (left_ty, left_val) = self.eval_int_const_value(*left, depth)?;
+            let (right_ty, right_val) = self.eval_int_const_value(*right, depth)?;
+            if left_ty != right_ty {
+                return None;
+            }
+            return match (left_val, right_val) {
+                (IntegerValue::Signed(lhs), IntegerValue::Signed(rhs)) => Some(lhs <= rhs),
+                (IntegerValue::Unsigned(lhs), IntegerValue::Unsigned(rhs)) => Some(lhs <= rhs),
+                (IntegerValue::Signed(_), IntegerValue::Unsigned(_))
+                | (IntegerValue::Unsigned(_), IntegerValue::Signed(_)) => None,
+            };
+        }
+        None
+    }
+
     fn values_equal(&self, old_value: ValueId, new_value: ValueId, depth: usize) -> bool {
         if old_value == new_value {
             return true;
@@ -3238,6 +3365,13 @@ impl<'a> BeforeSsaVerifier<'a> {
                 && (self.int_const_of(*left) == Some((fold.result.scalar_type, *value))
                     || self.int_const_of(*right) == Some((fold.result.scalar_type, *value)));
         }
+        if let OperationKind::BooleanConstant { value } = &fold.new_kind {
+            return self.eval_bool_const_op(&fold.old_kind, 4) == Some(*value);
+        }
+        if let OperationKind::IntegerConstant { value } = &fold.new_kind {
+            return self.eval_int_const_op(&fold.old_kind, fold.result.scalar_type, 4)
+                == Some(*value);
+        }
         false
     }
 }
@@ -3253,11 +3387,14 @@ fn classify_changes_detailed(
     after: &TerminalMachine,
     tables: &MachineTables,
     protected_cache: &mut LazyProtectedValues<'_>,
+    allow_pass_two_remaps: bool,
 ) -> DetailedChange {
     let body_change = || DetailedChange {
         recheck: Recheck::Body,
         storage_scalar_changed: true,
         ranked_scc_changed: true,
+        cycle_remaps: Box::default(),
+        seal_const_renames: Box::default(),
     };
     if before == *after {
         if let Some(before_obligations) = before_obligations
@@ -3269,6 +3406,8 @@ fn classify_changes_detailed(
             recheck: Recheck::None,
             storage_scalar_changed: false,
             ranked_scc_changed: false,
+            cycle_remaps: Box::default(),
+            seal_const_renames: Box::default(),
         };
     }
     let value_qualifications = build_scalar_qualifications(&before, tables);
@@ -3287,6 +3426,7 @@ fn classify_changes_detailed(
     let mut returned_scalar_changed = false;
     let mut swapped_pairs: Vec<(EdgeId, EdgeId)> = Vec::new();
     let mut substituted_operands: Vec<(ValueId, ValueId)> = Vec::new();
+    let mut arith_obligation_substs: Vec<(ValueId, ValueId)> = Vec::new();
     let mut storage_substituted_operands: Vec<(ValueId, ValueId)> = Vec::new();
     let mut substituted_target_params: Vec<(BlockId, usize)> = Vec::new();
     let mut original_kinds: Vec<(ValueId, OperationKind, QualifiedScalarType)> = Vec::new();
@@ -3385,11 +3525,17 @@ fn classify_changes_detailed(
                 return body_change();
             }
             if pure_expr_key(&old.kind, GvnOperand::Value).is_none() {
+                let pre_arith_substs_len = substituted_operands.len();
                 let arithmetic_only =
                     arithmetic_inputs(&mut old.kind, &new.kind, &mut substituted_operands);
                 if arithmetic_only {
                     if obligation_ops.contains(old.id) {
-                        changed_obligation_op = true;
+                        if has_op_hooks {
+                            changed_obligation_op = true;
+                        } else {
+                            arith_obligation_substs
+                                .extend_from_slice(&substituted_operands[pre_arith_substs_len..]);
+                        }
                     } else {
                         unproved_op_rewrite = true;
                     }
@@ -3475,6 +3621,7 @@ fn classify_changes_detailed(
     // deterministic rewrite as `Recheck::BranchPolarity` rather than escalating
     // to `Recheck::Body` and invalidating transitive callers.
     let mut ranked_scc_changed = false;
+    let mut sync_retry_changed = false;
     let mut cycle_remaps = Vec::new();
     if !swapped_pairs.is_empty()
         && before.ranked_scc != after.ranked_scc
@@ -3513,6 +3660,7 @@ fn classify_changes_detailed(
                         ) {
                             cycle.edges.swap(first_index, second_index);
                             ranked_scc_changed = true;
+                            sync_retry_changed = true;
                         }
                     }
                 }
@@ -3644,9 +3792,84 @@ fn classify_changes_detailed(
     // - independently proved `ProofCheckElision` negated-order and tautology
     //   rewrites on non-protected, non-obligation pure operations,
     // - dead pure scalar folds whose results are unreferenced everywhere.
-    if !ranked_scc_changed
+    let ranked_scc_obligations_compatible = before_obligations.is_some()
+        || cycle_remaps.iter().all(|&(old_id, new_id)| {
+            old_id == new_id
+                || !tables.obligations.values().any(|row| {
+                    matches!(
+                        row.kind,
+                        ObligationKind::WellFoundedness { component }
+                            | ObligationKind::RankComparison { component, .. }
+                            if component == old_id
+                    )
+                })
+        });
+    let ranked_scc_remap_verifiable = allow_pass_two_remaps
+        && !sync_retry_changed
+        && !cycle_remaps.is_empty()
+        && ranked_scc_obligations_compatible;
+    let mut verified_seal_const_renames: Vec<(ValueId, ValueId)> = Vec::new();
+    let arith_const_renames_verifiable = if arith_obligation_substs.is_empty() {
+        true
+    } else if !allow_pass_two_remaps || changed_obligation_op {
+        false
+    } else if let Some(ssa) = verifier.as_ref() {
+        let mut all_identical_constants = true;
+        let mut replaced_const_ids = IdSet::default();
+        for &(old_value, new_value) in &arith_obligation_substs {
+            if old_value == new_value
+                || protected.contains(old_value)
+                || protected.contains(new_value)
+                || extra_protected.contains(old_value)
+                || extra_protected.contains(new_value)
+                || !ssa.strictly_dominates(new_value, old_value)
+            {
+                all_identical_constants = false;
+                break;
+            }
+            let (Some(old_const), Some(new_const)) =
+                (ssa.int_const_of(old_value), ssa.int_const_of(new_value))
+            else {
+                all_identical_constants = false;
+                break;
+            };
+            if old_const != new_const {
+                all_identical_constants = false;
+                break;
+            }
+            if let Some(&(_, existing_new)) = verified_seal_const_renames
+                .iter()
+                .find(|&&(existing_old, _)| existing_old == old_value)
+            {
+                if existing_new != new_value {
+                    all_identical_constants = false;
+                    break;
+                }
+            } else {
+                verified_seal_const_renames.push((old_value, new_value));
+                replaced_const_ids.insert(old_value);
+            }
+        }
+        all_identical_constants
+            && !verified_seal_const_renames.is_empty()
+            && replaced_values_completely_unused(
+                after,
+                tables,
+                &replaced_const_ids,
+                &IdSet::default(),
+                protected,
+            )
+    } else {
+        false
+    };
+    if !arith_const_renames_verifiable {
+        verified_seal_const_renames.clear();
+    }
+
+    if (!ranked_scc_changed || ranked_scc_remap_verifiable)
         && !storage_scalar_changed
         && !changed_obligation_op
+        && arith_const_renames_verifiable
         && !unproved_op_rewrite
         && !unproved_branch_unwrap
         && !recheck_none_blocked_by_tables
@@ -3678,7 +3901,13 @@ fn classify_changes_detailed(
             return DetailedChange {
                 recheck: Recheck::None,
                 storage_scalar_changed: false,
-                ranked_scc_changed: false,
+                ranked_scc_changed,
+                cycle_remaps: if ranked_scc_changed {
+                    cycle_remaps.into_boxed_slice()
+                } else {
+                    Box::default()
+                },
+                seal_const_renames: verified_seal_const_renames.into_boxed_slice(),
             };
         }
     }
@@ -3688,6 +3917,8 @@ fn classify_changes_detailed(
             recheck: Recheck::BranchPolarity,
             storage_scalar_changed,
             ranked_scc_changed,
+            cycle_remaps: Box::default(),
+            seal_const_renames: Box::default(),
         };
     }
     if changed_operands {
@@ -3695,12 +3926,16 @@ fn classify_changes_detailed(
             recheck: Recheck::ScalarInputs,
             storage_scalar_changed,
             ranked_scc_changed,
+            cycle_remaps: Box::default(),
+            seal_const_renames: Box::default(),
         };
     }
     DetailedChange {
         recheck: Recheck::Proofs,
         storage_scalar_changed,
         ranked_scc_changed,
+        cycle_remaps: Box::default(),
+        seal_const_renames: Box::default(),
     }
 }
 
@@ -3738,6 +3973,8 @@ pub(super) fn apply_closure(
                         recheck: Recheck::None,
                         storage_scalar_changed: false,
                         ranked_scc_changed: false,
+                        cycle_remaps: Box::default(),
+                        seal_const_renames: Box::default(),
                     },
                     false,
                 );
@@ -3760,6 +3997,8 @@ pub(super) fn apply_closure(
                         recheck: Recheck::None,
                         storage_scalar_changed: false,
                         ranked_scc_changed: false,
+                        cycle_remaps: Box::default(),
+                        seal_const_renames: Box::default(),
                     },
                     false,
                 );
@@ -3771,6 +4010,7 @@ pub(super) fn apply_closure(
                     machine,
                     tables,
                     &mut protected_cache,
+                    true,
                 ),
                 true,
             )
@@ -3807,13 +4047,23 @@ pub(super) fn apply_closure(
                 change.recheck = Recheck::Body;
                 change.storage_scalar_changed = true;
                 change.ranked_scc_changed = true;
+                change.cycle_remaps = Box::default();
+                change.seal_const_renames = Box::default();
             }
         }
     }
     let mut rechecks = Vec::with_capacity(detailed.len());
     let mut storage_scalar_changed = Vec::with_capacity(detailed.len());
     let mut ranked_scc_changed = Vec::with_capacity(detailed.len());
-    for item in detailed {
+    let mut ranked_scc_remaps = Vec::new();
+    let mut seal_const_renames = Vec::new();
+    for (slot_index, item) in detailed.into_iter().enumerate() {
+        if item.recheck == Recheck::None && !item.cycle_remaps.is_empty() {
+            ranked_scc_remaps.push((slot_index, item.cycle_remaps));
+        }
+        if item.recheck == Recheck::None && !item.seal_const_renames.is_empty() {
+            seal_const_renames.push((slot_index, item.seal_const_renames));
+        }
         rechecks.push(item.recheck);
         storage_scalar_changed.push(item.storage_scalar_changed);
         ranked_scc_changed.push(item.ranked_scc_changed);
@@ -3822,6 +4072,8 @@ pub(super) fn apply_closure(
         rechecks,
         storage_scalar_changed: storage_scalar_changed.into_boxed_slice(),
         ranked_scc_changed: ranked_scc_changed.into_boxed_slice(),
+        ranked_scc_remaps: ranked_scc_remaps.into_boxed_slice(),
+        seal_const_renames: seal_const_renames.into_boxed_slice(),
     })
 }
 
@@ -5197,5 +5449,64 @@ mod tests {
             .expect("apply_closure succeeds");
         assert_eq!(changes.rechecks[untouched_slot], Recheck::None);
         assert_eq!(changes.rechecks[checked_slot], Recheck::ScalarInputs);
+    }
+
+    #[test]
+    fn pure_constant_fold_verifies_for_recheck_none_and_tampered_literal_fails_closed() {
+        use super::{
+            LazyMachineSnapshot, LazyProtectedValues, OperationKind, Recheck,
+            classify_changes_with_details, propagate_constants_lazy,
+            qualification_values_for_machine,
+        };
+        let lowered = crate::test_pipeline::lower_entry_with_core(
+            "machine entry() -> bool8 { let equal: bool8 = 2u64 == 2u64; equal }",
+        );
+        let machine = lowered
+            .module
+            .machines
+            .iter()
+            .find(|candidate| {
+                candidate
+                    .operations()
+                    .any(|operation| matches!(operation.kind, OperationKind::IntegerEqual { .. }))
+            })
+            .expect("machine with IntegerEqual");
+        let tables = lowered.tables.machines.get(machine.id).unwrap();
+        let qualifications = &lowered.module.types.scalar_qualifications;
+
+        let mut folded = machine.clone();
+        let folded_tables = tables.clone();
+        let qual_values = qualification_values_for_machine(folded.id, qualifications);
+        let mut protected_cache = LazyProtectedValues::new(&qual_values);
+        let mut snapshot = LazyMachineSnapshot::default();
+        propagate_constants_lazy(
+            &mut folded,
+            &folded_tables,
+            &mut protected_cache,
+            &mut snapshot,
+        );
+        assert_ne!(*machine, folded);
+        let ok = classify_changes_with_details(machine.clone(), &folded, tables, qualifications);
+        assert_eq!(
+            ok.recheck,
+            Recheck::None,
+            "verified constant fold `2u64 == 2u64 -> true` must qualify for Recheck::None"
+        );
+
+        // Negative twin: tampering `true` to `false` MUST fail closed to Recheck::Proofs.
+        let mut tampered = folded.clone();
+        for block in &mut tampered.blocks {
+            for operation in &mut block.operations {
+                if let OperationKind::BooleanConstant { value } = &mut operation.kind {
+                    *value = !*value;
+                }
+            }
+        }
+        let bad = classify_changes_with_details(machine.clone(), &tampered, tables, qualifications);
+        assert_eq!(
+            bad.recheck,
+            Recheck::Proofs,
+            "tampered constant fold literal must fail closed out of Recheck::None"
+        );
     }
 }
