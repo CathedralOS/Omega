@@ -1,0 +1,28 @@
+// Capability token granting Stage 06 exclusive authority to seal admitted
+// `CheckedProgramVerdict` instances.
+//
+// Mirrors `source-rust/subsystems/compiler/source-to-psi/representations/checked-program/issuer/issuer.rs`.
+// A zero-initialized `CheckerIssuer { .. }` has `authority == 0` and fails
+// closed in `checker_issuer_is_valid`; only Stage 06 obtains a valid token
+// via `checker_issuer()` when sealing an accepted verdict.
+
+public const CHECKER_ISSUER_AUTHORITY: u8 = 165u8;
+
+public data CheckerIssuer [copy] {
+    authority: u8;
+}
+
+public machine checker_issuer(
+) -> CheckerIssuer
+    reaches none
+{
+    CheckerIssuer { authority: CHECKER_ISSUER_AUTHORITY }
+}
+
+public machine checker_issuer_is_valid(
+    issuer: CheckerIssuer
+) -> bool8
+    reaches none
+{
+    issuer.authority == CHECKER_ISSUER_AUTHORITY
+}

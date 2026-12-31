@@ -15,7 +15,9 @@
 // - All obligation-to-refusal and unsafe-atom checks fail closed on unknown
 //   tags or invalid invariants.
 
+use {checked_program}/checked_facts.omg as cfacts;
 use {checked_program}/checked_program_verdict.omg as cverdict;
+use {checked_program}/issuer.omg as cissuer;
 use {lowered_program_names}/proofs/obligations.omg as lp_obl;
 use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/virtual_memory.omg;
@@ -335,11 +337,9 @@ public machine bridge_finish_waves(
     verdict_out.unproved_obligations = total_unproved;
     let tables_healthy: bool8 = verdict_out.initialized && |cverdict|::is_ok(verdict_out) && !|cverdict|::has_sparse_overflow(verdict_out) && verdict_out.checked_machine_count == expected_machine_count
         && total_unproved == 0u64;
-    let admit: bool8 = summary_clean && tables_healthy;
+    let admit: bool8 = summary_clean && tables_healthy && |cverdict|::issue_admitted_verdict(verdict_out, |cissuer|::checker_issuer());
     match admit {
-        true -> {
-            verdict_out.admitted = true;
-        },
+        true -> {},
         false -> {
             verdict_out.admitted = false;
             match verdict_out.refusal.kind == |cverdict|::CHECK_REFUSAL_NONE {
@@ -630,4 +630,75 @@ public machine bridge_project_wave_hints(
         };
         ok
     }
+}
+
+// ============================================================================
+// Pre-encoded Evidence Seals & Opt-in CheckedSemanticFacts Bridge Emitters
+// ============================================================================
+
+public machine bridge_push_evidence_seal(
+    verdict_out: @mutable |cverdict|::CheckedProgramVerdict,
+    machine_id: u32,
+    obligation_id: u32,
+    seal_kind: u8,
+    payload: @[u8]
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let ok: bool8 = |cverdict|::push_evidence_seal(verdict_out, machine_id, obligation_id, seal_kind, payload);
+    let outcome: bool8 = match ok {
+        true -> true,
+        false -> {
+            |cverdict|::record_refusal(verdict_out, |cverdict|::CHECK_REFUSAL_CAPACITY, machine_id, 0u32, obligation_id, 0u32);
+            false
+        }
+    };
+    outcome
+}
+
+public machine bridge_project_evidence_seals(
+    verdict_out: @mutable |cverdict|::CheckedProgramVerdict,
+    seals: @|cfacts|::EvidenceSealList
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let ok: bool8 = |cfacts|::evidence_seal_list_append_from(@mutable verdict_out.evidence_seals, seals);
+    let outcome: bool8 = match ok {
+        true -> true,
+        false -> {
+            |cverdict|::record_refusal(verdict_out, |cverdict|::CHECK_REFUSAL_CAPACITY, 0u32, 0u32, 0u32, 0u32);
+            false
+        }
+    };
+    outcome
+}
+
+public machine bridge_project_semantic_facts(
+    verdict_out: @mutable |cverdict|::CheckedProgramVerdict,
+    facts: @[|cfacts|::CheckedFact],
+    unresolved: @[|cfacts|::UnresolvedCheckedFact],
+    withheld: @[|cfacts|::WithheldGuaranteeFact]
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let ok_facts: bool8 = |cfacts|::checked_semantic_facts_append_facts(@mutable verdict_out.semantic_facts, facts);
+    let ok_unres: bool8 = match ok_facts {
+        true -> |cfacts|::checked_semantic_facts_append_unresolved(@mutable verdict_out.semantic_facts, unresolved),
+        false -> false
+    };
+    let ok_withheld: bool8 = match ok_unres {
+        true -> |cfacts|::checked_semantic_facts_append_withheld(@mutable verdict_out.semantic_facts, withheld),
+        false -> false
+    };
+    let outcome: bool8 = match ok_withheld {
+        true -> {
+            |cverdict|::mark_semantic_facts_collected(verdict_out, true);
+            true
+        },
+        false -> {
+            |cverdict|::record_refusal(verdict_out, |cverdict|::CHECK_REFUSAL_CAPACITY, 0u32, 0u32, 0u32, 0u32);
+            false
+        }
+    };
+    outcome
 }

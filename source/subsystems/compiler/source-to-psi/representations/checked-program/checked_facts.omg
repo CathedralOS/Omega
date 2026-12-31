@@ -4,6 +4,18 @@
 //
 // Zero-dependency leaf representation module matching `checked_program.omg`
 // so `checked_program` stays source-free and passes `check-boundary`.
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+
+// --- Canonical EvidenceSeal kind tags ---------------------------------------
+
+public const SEAL_KIND_CANONICAL_PSIOEVD: u8 = 0u8;
+public const SEAL_KIND_OPERATION_SAFETY: u8 = 1u8;
+public const SEAL_KIND_EXACT_CAST: u8 = 2u8;
+public const SEAL_KIND_RESIDENT_RANGE: u8 = 3u8;
+public const SEAL_KIND_RUNTIME_INDEX: u8 = 4u8;
+public const SEAL_KIND_KERNEL_DIGEST: u8 = 5u8;
+
 // --- CheckedFactTransport kinds ---------------------------------------------
 
 public const TRANSPORT_SEALED: u8 = 0u8;
@@ -773,4 +785,434 @@ public machine account_machine_publication_boundary(
         };
         outcome
     }
+}
+
+// ============================================================================
+// Pre-encoded Evidence Seal List (`EvidenceSealRow` / `EvidenceSealList`)
+// ============================================================================
+
+public data EvidenceSealRow [copy] {
+    machine_id: u32;
+    obligation_id: u32;
+    seal_kind: u8;
+    payload_offset: u64;
+    payload_len: u64;
+}
+
+public data EvidenceSealList [linear] {
+    seals: |dynamic_buffer|::DynamicBuffer<EvidenceSealRow>;
+    payload_bytes: |dynamic_buffer|::DynamicBuffer<u8>;
+}
+
+public data EvidenceSealListCreateOutcome {
+    case Ok(list: EvidenceSealList);
+    case Failed;
+}
+
+public machine evidence_seal_list_create(
+) -> EvidenceSealListCreateOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: EvidenceSealListCreateOutcome = match |dynamic_buffer|::allocate::<EvidenceSealRow>(0u64) {
+        |dynamic_buffer|::CreateOutcome::<EvidenceSealRow>::Failed -> EvidenceSealListCreateOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::<EvidenceSealRow>::Ok { buffer as seals } ->
+            match |dynamic_buffer|::allocate::<u8>(0u64) {
+                |dynamic_buffer|::CreateOutcome::<u8>::Failed -> {
+                    |dynamic_buffer|::release::<EvidenceSealRow>(move seals);
+                    EvidenceSealListCreateOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::<u8>::Ok { buffer as payload_bytes } ->
+                    EvidenceSealListCreateOutcome::Ok {
+                        list: EvidenceSealList { seals: move seals, payload_bytes: move payload_bytes }
+                    }
+            }
+    };
+    outcome
+}
+
+public machine evidence_seal_list_release(
+    list: EvidenceSealList
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let { seals, payload_bytes } = move list;
+    |dynamic_buffer|::release::<u8>(move payload_bytes);
+    |dynamic_buffer|::release::<EvidenceSealRow>(move seals);
+}
+
+public machine evidence_seal_list_clear(
+    list: @mutable EvidenceSealList
+)
+    reaches none
+{
+    |dynamic_buffer|::clear::<EvidenceSealRow>(@mutable list.seals);
+    |dynamic_buffer|::clear::<u8>(@mutable list.payload_bytes);
+}
+
+public machine evidence_seal_list_count(
+    list: @EvidenceSealList
+) -> u64
+    reaches none
+{
+    |dynamic_buffer|::len::<EvidenceSealRow>(@list.seals)
+}
+
+public machine evidence_seal_list_rows(
+    list: @EvidenceSealList
+) -> @[EvidenceSealRow]
+    reaches none
+{
+    |dynamic_buffer|::as_slice::<EvidenceSealRow>(@list.seals)
+}
+
+public machine evidence_seal_list_payload_bytes(
+    list: @EvidenceSealList
+) -> @[u8]
+    reaches none
+{
+    |dynamic_buffer|::as_slice::<u8>(@list.payload_bytes)
+}
+
+public machine evidence_seal_list_row_at(
+    list: @EvidenceSealList,
+    index: u64
+) -> EvidenceSealRow
+    reaches none
+{
+    let rows: @[EvidenceSealRow] = |dynamic_buffer|::as_slice::<EvidenceSealRow>(@list.seals);
+    transition index < rows.length {
+        true -> rows[index],
+        false -> EvidenceSealRow { .. }
+    }
+}
+
+public machine evidence_seal_row_payload(
+    list: @EvidenceSealList,
+    row: EvidenceSealRow
+) -> @[u8]
+    reaches none
+{
+    let bytes: @[u8] = |dynamic_buffer|::as_slice::<u8>(@list.payload_bytes);
+    transition row.payload_offset <= bytes.length && row.payload_len <= bytes.length - row.payload_offset {
+        true -> @bytes[row.payload_offset..row.payload_offset + row.payload_len],
+        false -> @bytes[0u64..0u64]
+    }
+}
+
+public machine evidence_seal_list_push(
+    list: @mutable EvidenceSealList,
+    machine_id: u32,
+    obligation_id: u32,
+    seal_kind: u8,
+    payload: @[u8]
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let payload_offset: u64 = |dynamic_buffer|::len::<u8>(@list.payload_bytes);
+    let outcome: bool8 = match machine_id == 0u32 || obligation_id == 0u32 || payload.length == 0u64 || payload.length > 18446744073709551615u64 - payload_offset {
+        true -> false,
+        false ->
+            match append_payload_bytes(@mutable list.payload_bytes, payload, 0u64) {
+                false -> {
+                    |dynamic_buffer|::truncate::<u8>(@mutable list.payload_bytes, payload_offset);
+                    false
+                },
+                true ->
+                    match |dynamic_buffer|::push_in_place::<EvidenceSealRow>(
+                            @mutable list.seals,
+                            EvidenceSealRow {
+                                machine_id: machine_id,
+                                obligation_id: obligation_id,
+                                seal_kind: seal_kind,
+                                payload_offset: payload_offset,
+                                payload_len: payload.length
+                            }
+                        ) {
+                        true -> true,
+                        false -> {
+                            |dynamic_buffer|::truncate::<u8>(@mutable list.payload_bytes, payload_offset);
+                            false
+                        }
+                    }
+            }
+    };
+    outcome
+
+    machine append_payload_bytes(
+        destination: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+        source: @[u8],
+        cursor: u64
+    ) -> bool8
+        requires cursor <= source.length
+        reaches |virtual_memory|::OsPageMemory
+        terminates by source.length - cursor
+    {
+        let ok: bool8 = match cursor == source.length {
+            true -> true,
+            false ->
+                match |dynamic_buffer|::push_in_place::<u8>(destination, source[cursor]) {
+                    false -> false,
+                    true -> append_payload_bytes(destination, source, cursor + 1u64)
+                }
+        };
+        ok
+    }
+}
+
+public machine evidence_seal_list_append_from(
+    destination: @mutable EvidenceSealList,
+    source: @EvidenceSealList
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let rows: @[EvidenceSealRow] = |dynamic_buffer|::as_slice::<EvidenceSealRow>(@source.seals);
+    let source_bytes: @[u8] = |dynamic_buffer|::as_slice::<u8>(@source.payload_bytes);
+    step_copy(destination, rows, source_bytes, 0u64)
+
+    machine step_copy(
+        destination: @mutable EvidenceSealList,
+        rows: @[EvidenceSealRow],
+        source_bytes: @[u8],
+        cursor: u64
+    ) -> bool8
+        requires cursor <= rows.length
+        reaches |virtual_memory|::OsPageMemory
+        terminates by rows.length - cursor
+    {
+        let ok: bool8 = match cursor == rows.length {
+            true -> true,
+            false -> {
+                let row: EvidenceSealRow = rows[cursor];
+                match row.payload_offset <= source_bytes.length && row.payload_len <= source_bytes.length - row.payload_offset {
+                    false -> false,
+                    true -> {
+                        let slice: @[u8] = @source_bytes[row.payload_offset..row.payload_offset + row.payload_len];
+                        match evidence_seal_list_push(destination, row.machine_id, row.obligation_id, row.seal_kind, slice) {
+                            false -> false,
+                            true -> step_copy(destination, rows, source_bytes, cursor + 1u64)
+                        }
+                    }
+                }
+            }
+        };
+        ok
+    }
+}
+
+// ============================================================================
+// Opt-in Checked Semantic Facts Container (`CheckedSemanticFacts`)
+// ============================================================================
+
+public data CheckedSemanticFacts [linear] {
+    collected: bool8;
+    facts: |dynamic_buffer|::DynamicBuffer<CheckedFact>;
+    unresolved: |dynamic_buffer|::DynamicBuffer<UnresolvedCheckedFact>;
+    withheld_guarantees: |dynamic_buffer|::DynamicBuffer<WithheldGuaranteeFact>;
+}
+
+public data CheckedSemanticFactsCreateOutcome {
+    case Ok(facts: CheckedSemanticFacts);
+    case Failed;
+}
+
+public machine checked_semantic_facts_create(
+) -> CheckedSemanticFactsCreateOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: CheckedSemanticFactsCreateOutcome = match |dynamic_buffer|::allocate::<CheckedFact>(0u64) {
+        |dynamic_buffer|::CreateOutcome::<CheckedFact>::Failed -> CheckedSemanticFactsCreateOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::<CheckedFact>::Ok { buffer as facts } ->
+            match |dynamic_buffer|::allocate::<UnresolvedCheckedFact>(0u64) {
+                |dynamic_buffer|::CreateOutcome::<UnresolvedCheckedFact>::Failed -> {
+                    |dynamic_buffer|::release::<CheckedFact>(move facts);
+                    CheckedSemanticFactsCreateOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::<UnresolvedCheckedFact>::Ok { buffer as unresolved } ->
+                    match |dynamic_buffer|::allocate::<WithheldGuaranteeFact>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::<WithheldGuaranteeFact>::Failed -> {
+                            |dynamic_buffer|::release::<UnresolvedCheckedFact>(move unresolved);
+                            |dynamic_buffer|::release::<CheckedFact>(move facts);
+                            CheckedSemanticFactsCreateOutcome::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::<WithheldGuaranteeFact>::Ok { buffer as withheld_guarantees } ->
+                            CheckedSemanticFactsCreateOutcome::Ok {
+                                facts: CheckedSemanticFacts {
+                                    collected: false,
+                                    facts: move facts,
+                                    unresolved: move unresolved,
+                                    withheld_guarantees: move withheld_guarantees
+                                }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+public machine checked_semantic_facts_release(
+    target: CheckedSemanticFacts
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let { collected as _, facts, unresolved, withheld_guarantees } = move target;
+    |dynamic_buffer|::release::<WithheldGuaranteeFact>(move withheld_guarantees);
+    |dynamic_buffer|::release::<UnresolvedCheckedFact>(move unresolved);
+    |dynamic_buffer|::release::<CheckedFact>(move facts);
+}
+
+public machine checked_semantic_facts_clear(
+    target: @mutable CheckedSemanticFacts
+)
+    reaches none
+{
+    target.collected = false;
+    |dynamic_buffer|::clear::<CheckedFact>(@mutable target.facts);
+    |dynamic_buffer|::clear::<UnresolvedCheckedFact>(@mutable target.unresolved);
+    |dynamic_buffer|::clear::<WithheldGuaranteeFact>(@mutable target.withheld_guarantees);
+}
+
+public machine checked_semantic_facts_push_fact(
+    target: @mutable CheckedSemanticFacts,
+    fact: CheckedFact
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    |dynamic_buffer|::push_in_place::<CheckedFact>(@mutable target.facts, fact)
+}
+
+public machine checked_semantic_facts_push_unresolved(
+    target: @mutable CheckedSemanticFacts,
+    fact: UnresolvedCheckedFact
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    |dynamic_buffer|::push_in_place::<UnresolvedCheckedFact>(@mutable target.unresolved, fact)
+}
+
+public machine checked_semantic_facts_push_withheld(
+    target: @mutable CheckedSemanticFacts,
+    fact: WithheldGuaranteeFact
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    |dynamic_buffer|::push_in_place::<WithheldGuaranteeFact>(@mutable target.withheld_guarantees, fact)
+}
+
+public machine checked_semantic_facts_append_facts(
+    target: @mutable CheckedSemanticFacts,
+    rows: @[CheckedFact]
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    step_push(target, rows, 0u64)
+
+    machine step_push(
+        target: @mutable CheckedSemanticFacts,
+        rows: @[CheckedFact],
+        cursor: u64
+    ) -> bool8
+        requires cursor <= rows.length
+        reaches |virtual_memory|::OsPageMemory
+        terminates by rows.length - cursor
+    {
+        let ok: bool8 = match cursor == rows.length {
+            true -> true,
+            false ->
+                match |dynamic_buffer|::push_in_place::<CheckedFact>(@mutable target.facts, rows[cursor]) {
+                    false -> false,
+                    true -> step_push(target, rows, cursor + 1u64)
+                }
+        };
+        ok
+    }
+}
+
+public machine checked_semantic_facts_append_unresolved(
+    target: @mutable CheckedSemanticFacts,
+    rows: @[UnresolvedCheckedFact]
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    step_push(target, rows, 0u64)
+
+    machine step_push(
+        target: @mutable CheckedSemanticFacts,
+        rows: @[UnresolvedCheckedFact],
+        cursor: u64
+    ) -> bool8
+        requires cursor <= rows.length
+        reaches |virtual_memory|::OsPageMemory
+        terminates by rows.length - cursor
+    {
+        let ok: bool8 = match cursor == rows.length {
+            true -> true,
+            false ->
+                match |dynamic_buffer|::push_in_place::<UnresolvedCheckedFact>(@mutable target.unresolved, rows[cursor]) {
+                    false -> false,
+                    true -> step_push(target, rows, cursor + 1u64)
+                }
+        };
+        ok
+    }
+}
+
+public machine checked_semantic_facts_append_withheld(
+    target: @mutable CheckedSemanticFacts,
+    rows: @[WithheldGuaranteeFact]
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    step_push(target, rows, 0u64)
+
+    machine step_push(
+        target: @mutable CheckedSemanticFacts,
+        rows: @[WithheldGuaranteeFact],
+        cursor: u64
+    ) -> bool8
+        requires cursor <= rows.length
+        reaches |virtual_memory|::OsPageMemory
+        terminates by rows.length - cursor
+    {
+        let ok: bool8 = match cursor == rows.length {
+            true -> true,
+            false ->
+                match |dynamic_buffer|::push_in_place::<WithheldGuaranteeFact>(@mutable target.withheld_guarantees, rows[cursor]) {
+                    false -> false,
+                    true -> step_push(target, rows, cursor + 1u64)
+                }
+        };
+        ok
+    }
+}
+
+public machine checked_semantic_facts_slice(
+    target: @CheckedSemanticFacts
+) -> @[CheckedFact]
+    reaches none
+{
+    |dynamic_buffer|::as_slice::<CheckedFact>(@target.facts)
+}
+
+public machine checked_semantic_facts_unresolved_slice(
+    target: @CheckedSemanticFacts
+) -> @[UnresolvedCheckedFact]
+    reaches none
+{
+    |dynamic_buffer|::as_slice::<UnresolvedCheckedFact>(@target.unresolved)
+}
+
+public machine checked_semantic_facts_withheld_slice(
+    target: @CheckedSemanticFacts
+) -> @[WithheldGuaranteeFact]
+    reaches none
+{
+    |dynamic_buffer|::as_slice::<WithheldGuaranteeFact>(@target.withheld_guarantees)
+}
+
+public machine checked_semantic_facts_count(
+    target: @CheckedSemanticFacts
+) -> u64
+    reaches none
+{
+    |dynamic_buffer|::len::<CheckedFact>(@target.facts)
 }

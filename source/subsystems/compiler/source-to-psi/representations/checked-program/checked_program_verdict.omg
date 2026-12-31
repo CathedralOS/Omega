@@ -10,6 +10,8 @@
 
 use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/virtual_memory.omg;
+use checked_facts.omg as cfacts;
+use issuer.omg as cissuer;
 
 // Each one-based lowered instruction ID has a verdict row. The Stage 06
 // capacity tests check the final ID across both representation packages;
@@ -290,6 +292,10 @@ public data CheckedProgramVerdict [linear] {
     machine_unsafe_atoms_packed: |dynamic_buffer|::DynamicBuffer<u8>;
     refusal: CheckRefusal;
     order_model: OrderModel;
+    // Whole-program pre-encoded canonical obligation seals and opt-in
+    // semantic facts emitted by Stage 06 for Stage 07 publication.
+    evidence_seals: |cfacts|::EvidenceSealList;
+    semantic_facts: |cfacts|::CheckedSemanticFacts;
 }
 
 public data VerdictCreateOutcome {
@@ -626,6 +632,87 @@ public machine verdict_create(
                 VerdictCreateOutcome::Failed
             },
             |dynamic_buffer|::CreateOutcome::Ok { buffer as machine_unsafe_atoms_packed } ->
+                alloc_step_8(
+                    move value_rows,
+                    move wide_ranges,
+                    move sparse_facts,
+                    move moved_into_argument,
+                    move payload_case,
+                    move call_edges,
+                    move progress_calls,
+                    move machine_unsafe_atoms_packed
+                )
+        };
+        outcome
+    }
+
+    machine alloc_step_8(
+        value_rows: |dynamic_buffer|::DynamicBuffer<PackedValueRow>,
+        wide_ranges: SparseWideRangeTable,
+        sparse_facts: SparseFactTable,
+        moved_into_argument: SparseU32MoveTable,
+        payload_case: SparseU32MoveTable,
+        call_edges: |dynamic_buffer|::DynamicBuffer<CheckedCall>,
+        progress_calls: SparseProgressCallTable,
+        machine_unsafe_atoms_packed: |dynamic_buffer|::DynamicBuffer<u8>
+    ) -> VerdictCreateOutcome
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: VerdictCreateOutcome = match |cfacts|::evidence_seal_list_create() {
+            |cfacts|::EvidenceSealListCreateOutcome::Failed -> {
+                |dynamic_buffer|::release::<u8>(move machine_unsafe_atoms_packed);
+                release_sparse_progress_table(move progress_calls);
+                |dynamic_buffer|::release::<CheckedCall>(move call_edges);
+                release_sparse_u32_table(move payload_case);
+                release_sparse_u32_table(move moved_into_argument);
+                release_sparse_fact_table(move sparse_facts);
+                release_sparse_wide_table(move wide_ranges);
+                |dynamic_buffer|::release::<PackedValueRow>(move value_rows);
+                VerdictCreateOutcome::Failed
+            },
+            |cfacts|::EvidenceSealListCreateOutcome::Ok { list as evidence_seals } ->
+                alloc_step_9(
+                    move value_rows,
+                    move wide_ranges,
+                    move sparse_facts,
+                    move moved_into_argument,
+                    move payload_case,
+                    move call_edges,
+                    move progress_calls,
+                    move machine_unsafe_atoms_packed,
+                    move evidence_seals
+                )
+        };
+        outcome
+    }
+
+    machine alloc_step_9(
+        value_rows: |dynamic_buffer|::DynamicBuffer<PackedValueRow>,
+        wide_ranges: SparseWideRangeTable,
+        sparse_facts: SparseFactTable,
+        moved_into_argument: SparseU32MoveTable,
+        payload_case: SparseU32MoveTable,
+        call_edges: |dynamic_buffer|::DynamicBuffer<CheckedCall>,
+        progress_calls: SparseProgressCallTable,
+        machine_unsafe_atoms_packed: |dynamic_buffer|::DynamicBuffer<u8>,
+        evidence_seals: |cfacts|::EvidenceSealList
+    ) -> VerdictCreateOutcome
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: VerdictCreateOutcome = match |cfacts|::checked_semantic_facts_create() {
+            |cfacts|::CheckedSemanticFactsCreateOutcome::Failed -> {
+                |cfacts|::evidence_seal_list_release(move evidence_seals);
+                |dynamic_buffer|::release::<u8>(move machine_unsafe_atoms_packed);
+                release_sparse_progress_table(move progress_calls);
+                |dynamic_buffer|::release::<CheckedCall>(move call_edges);
+                release_sparse_u32_table(move payload_case);
+                release_sparse_u32_table(move moved_into_argument);
+                release_sparse_fact_table(move sparse_facts);
+                release_sparse_wide_table(move wide_ranges);
+                |dynamic_buffer|::release::<PackedValueRow>(move value_rows);
+                VerdictCreateOutcome::Failed
+            },
+            |cfacts|::CheckedSemanticFactsCreateOutcome::Ok { facts as semantic_facts } ->
                 VerdictCreateOutcome::Ok {
                     verdict: CheckedProgramVerdict {
                         initialized: false,
@@ -654,7 +741,9 @@ public machine verdict_create(
                             inst_index: 0u32,
                             related_id: 0u32,
                             evidence: RefusalEvidence::Unknown
-                        }
+                        },
+                        evidence_seals: move evidence_seals,
+                        semantic_facts: move semantic_facts
                     }
                 }
         };
@@ -687,8 +776,12 @@ public machine verdict_release(
         machine_unsafe_atoms_count as _,
         machine_unsafe_atoms_packed,
         refusal as _,
-        order_model
+        order_model,
+        evidence_seals,
+        semantic_facts
     } = move verdict;
+    |cfacts|::checked_semantic_facts_release(move semantic_facts);
+    |cfacts|::evidence_seal_list_release(move evidence_seals);
     release_model(move order_model);
     |dynamic_buffer|::release::<u8>(move machine_unsafe_atoms_packed);
     release_sparse_progress_table(move progress_calls);
@@ -1015,6 +1108,8 @@ machine init_checked_verdict_with_extent(
     |dynamic_buffer|::clear::<PackedValueRow>(@mutable verdict.value_rows);
     |dynamic_buffer|::clear::<u8>(@mutable verdict.machine_unsafe_atoms_packed);
     |dynamic_buffer|::clear::<CheckedCall>(@mutable verdict.calls.edges);
+    |cfacts|::evidence_seal_list_clear(@mutable verdict.evidence_seals);
+    |cfacts|::checked_semantic_facts_clear(@mutable verdict.semantic_facts);
     clear_all_sparse_tables(verdict);
     match next_extent {
         ValueExtent::Unknown -> {},
@@ -2837,4 +2932,207 @@ public machine set_machine_unsafe_atoms(
             }
         }
     };
+}
+
+// ============================================================================
+// Capability-Gated Admission, EvidenceSealList & CheckedSemanticFacts Accessors
+// ============================================================================
+
+public machine issue_admitted_verdict(
+    verdict: @mutable CheckedProgramVerdict,
+    issuer: |cissuer|::CheckerIssuer
+) -> bool8
+    reaches none
+{
+    let can_admit: bool8 = |cissuer|::checker_issuer_is_valid(issuer) && verdict.initialized && is_ok(@$verdict) && !has_sparse_overflow(@$verdict)
+        && verdict.unproved_obligations == 0u64;
+    let outcome: bool8 = match can_admit {
+        true -> {
+            verdict.admitted = true;
+            true
+        },
+        false -> {
+            verdict.admitted = false;
+            false
+        }
+    };
+    outcome
+}
+
+public machine push_evidence_seal(
+    verdict: @mutable CheckedProgramVerdict,
+    machine_id: u32,
+    obligation_id: u32,
+    seal_kind: u8,
+    payload: @[u8]
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    |cfacts|::evidence_seal_list_push(@mutable verdict.evidence_seals, machine_id, obligation_id, seal_kind, payload)
+}
+
+public machine clear_evidence_seals(
+    verdict: @mutable CheckedProgramVerdict
+)
+    reaches none
+{
+    |cfacts|::evidence_seal_list_clear(@mutable verdict.evidence_seals);
+}
+
+public machine evidence_seal_count_raw(
+    verdict: @CheckedProgramVerdict
+) -> u64
+    reaches none
+{
+    |cfacts|::evidence_seal_list_count(@verdict.evidence_seals)
+}
+
+public machine evidence_seal_count(
+    verdict: @CheckedProgramVerdict
+) -> u64
+    reaches none
+{
+    transition verdict.admitted {
+        true -> |cfacts|::evidence_seal_list_count(@verdict.evidence_seals),
+        false -> 0u64
+    }
+}
+
+public machine evidence_seals_slice_raw(
+    verdict: @CheckedProgramVerdict
+) -> @[|cfacts|::EvidenceSealRow]
+    reaches none
+{
+    |cfacts|::evidence_seal_list_rows(@verdict.evidence_seals)
+}
+
+public machine evidence_seals_slice(
+    verdict: @CheckedProgramVerdict
+) -> @[|cfacts|::EvidenceSealRow]
+    reaches none
+{
+    let rows: @[|cfacts|::EvidenceSealRow] = |cfacts|::evidence_seal_list_rows(@verdict.evidence_seals);
+    transition verdict.admitted {
+        true -> rows,
+        false -> @rows[0u64..0u64]
+    }
+}
+
+public machine evidence_seal_payload_raw_at(
+    verdict: @CheckedProgramVerdict,
+    index: u64
+) -> @[u8]
+    reaches none
+{
+    let rows: @[|cfacts|::EvidenceSealRow] = |cfacts|::evidence_seal_list_rows(@verdict.evidence_seals);
+    let bytes: @[u8] = |cfacts|::evidence_seal_list_payload_bytes(@verdict.evidence_seals);
+    transition index < rows.length {
+        true -> |cfacts|::evidence_seal_row_payload(@verdict.evidence_seals, rows[index]),
+        false -> @bytes[0u64..0u64]
+    }
+}
+
+public machine evidence_seal_payload_at(
+    verdict: @CheckedProgramVerdict,
+    index: u64
+) -> @[u8]
+    reaches none
+{
+    let bytes: @[u8] = |cfacts|::evidence_seal_list_payload_bytes(@verdict.evidence_seals);
+    transition verdict.admitted {
+        true -> evidence_seal_payload_raw_at(verdict, index),
+        false -> @bytes[0u64..0u64]
+    }
+}
+
+public machine push_checked_semantic_fact(
+    verdict: @mutable CheckedProgramVerdict,
+    fact: |cfacts|::CheckedFact
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    |cfacts|::checked_semantic_facts_push_fact(@mutable verdict.semantic_facts, fact)
+}
+
+public machine push_unresolved_semantic_fact(
+    verdict: @mutable CheckedProgramVerdict,
+    fact: |cfacts|::UnresolvedCheckedFact
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    |cfacts|::checked_semantic_facts_push_unresolved(@mutable verdict.semantic_facts, fact)
+}
+
+public machine push_withheld_guarantee_fact(
+    verdict: @mutable CheckedProgramVerdict,
+    fact: |cfacts|::WithheldGuaranteeFact
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    |cfacts|::checked_semantic_facts_push_withheld(@mutable verdict.semantic_facts, fact)
+}
+
+public machine mark_semantic_facts_collected(
+    verdict: @mutable CheckedProgramVerdict,
+    collected: bool8
+)
+    reaches none
+{
+    verdict.semantic_facts.collected = collected;
+}
+
+public machine clear_semantic_facts(
+    verdict: @mutable CheckedProgramVerdict
+)
+    reaches none
+{
+    |cfacts|::checked_semantic_facts_clear(@mutable verdict.semantic_facts);
+}
+
+public machine checked_semantic_facts_collected(
+    verdict: @CheckedProgramVerdict
+) -> bool8
+    reaches none
+{
+    verdict.admitted && verdict.semantic_facts.collected
+}
+
+public machine checked_semantic_facts_slice_raw(
+    verdict: @CheckedProgramVerdict
+) -> @[|cfacts|::CheckedFact]
+    reaches none
+{
+    |cfacts|::checked_semantic_facts_slice(@verdict.semantic_facts)
+}
+
+public machine checked_semantic_facts_slice(
+    verdict: @CheckedProgramVerdict
+) -> @[|cfacts|::CheckedFact]
+    reaches none
+{
+    let rows: @[|cfacts|::CheckedFact] = |cfacts|::checked_semantic_facts_slice(@verdict.semantic_facts);
+    transition verdict.admitted {
+        true -> rows,
+        false -> @rows[0u64..0u64]
+    }
+}
+
+public machine unresolved_semantic_facts_slice(
+    verdict: @CheckedProgramVerdict
+) -> @[|cfacts|::UnresolvedCheckedFact]
+    reaches none
+{
+    |cfacts|::checked_semantic_facts_unresolved_slice(@verdict.semantic_facts)
+}
+
+public machine withheld_guarantee_facts_slice(
+    verdict: @CheckedProgramVerdict
+) -> @[|cfacts|::WithheldGuaranteeFact]
+    reaches none
+{
+    let rows: @[|cfacts|::WithheldGuaranteeFact] = |cfacts|::checked_semantic_facts_withheld_slice(@verdict.semantic_facts);
+    transition verdict.admitted {
+        true -> rows,
+        false -> @rows[0u64..0u64]
+    }
 }
