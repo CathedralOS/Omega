@@ -24,6 +24,9 @@ mod body_slab;
 #[cfg(test)]
 use terminal_psi as psi;
 #[cfg(test)]
+#[path = "../../../../../machines/body_slab/cold_fixtures.rs"]
+mod cold_fixtures;
+#[cfg(test)]
 #[path = "../../../../../machines/body_slab/fixtures.rs"]
 mod fixtures;
 use assembly_exit::AssemblyExit;
