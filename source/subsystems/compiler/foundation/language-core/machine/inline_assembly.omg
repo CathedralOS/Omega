@@ -86,11 +86,15 @@ public const ASM_CATALOG_REFUSED: u8 = 2u8;
 
 public const ASM_SHAPE_CHECKED_RETURN: u8 = 0u8;
 public const ASM_SHAPE_JUMP_STATE: u8 = 1u8;
-public const ASM_SHAPE_SUBTRACT: u8 = 2u8;
-public const ASM_SHAPE_SUBTRACT_THREE_OPERAND: u8 = 3u8;
-public const ASM_SHAPE_ADD: u8 = 4u8;
-public const ASM_SHAPE_COMPARE: u8 = 5u8;
-public const ASM_SHAPE_TEST: u8 = 6u8;
+// One arithmetic shape. Its payload pairs the operation (low byte) with
+// an independent operand layout (high byte).
+public const ASM_SHAPE_ARITHMETIC32: u8 = 2u8;
+public const ASM_WORD_ADD: u16 = 1u16;
+public const ASM_WORD_SUBTRACT: u16 = 2u16;
+public const ASM_WORD_BIT_AND: u16 = 3u16;
+public const ASM_WORD_IN_PLACE: u16 = 256u16;
+public const ASM_WORD_SEPARATE_DESTINATION: u16 = 512u16;
+public const ASM_WORD_FLAGS_ONLY: u16 = 768u16;
 public const ASM_SHAPE_JUMP_ZERO_FLAG: u8 = 7u8;
 public const ASM_SHAPE_HALT: u8 = 8u8;
 public const ASM_SHAPE_SWAP_GS_BASE: u8 = 9u8;
@@ -2582,68 +2586,67 @@ machine is_unmodeled_memory_access_mnemonic(
     }
 }
 
+public machine word_immediate(
+    target: u8,
+    value: u64
+) -> bool8
+    reaches none
+{
+    (target == |scratch_registers|::ASM_TARGET_X86_64 && value <= 4294967295u64) || (target == |scratch_registers|::ASM_TARGET_AARCH64 && (value <= 4095u64
+        || ((value & 4095u64) == 0 && (value >> 12u32) <= 4095u64)))
+}
+
+public data WordForm [copy] {
+    operation: u16;
+    separate_destination: bool8;
+    writes_destination: bool8;
+    valid: bool8;
+}
+
+public machine word_form(
+    contract: AsmInstructionContract
+) -> WordForm
+    reaches none
+{
+    let operation: u16 = contract.shape_payload & 255u16;
+    let layout: u16 = contract.shape_payload & 65280u16;
+    let separate: bool8 = layout == ASM_WORD_SEPARATE_DESTINATION;
+    let writes: bool8 = separate || layout == ASM_WORD_IN_PLACE;
+    WordForm {
+        operation: operation,
+        separate_destination: separate,
+        writes_destination: writes,
+        valid: contract.shape == ASM_SHAPE_ARITHMETIC32 && (writes || layout == ASM_WORD_FLAGS_ONLY) && (operation == ASM_WORD_ADD || operation == ASM_WORD_SUBTRACT
+            || operation == ASM_WORD_BIT_AND)
+    }
+}
+
+machine arithmetic32(
+    target: u8,
+    operation: u16,
+    layout: u16,
+    clobbers: u8
+) -> AsmCatalogEntry
+    reaches none
+{
+    mutable contract: AsmInstructionContract = contract_without_side_effects(ASM_SHAPE_ARITHMETIC32, operation | layout, target);
+    contract.flags_data_flow = ASM_FLAGS_FLOW_ARITHMETIC_RESULT;
+    contract.clobber_table = clobbers;
+    entry_contract(contract)
+}
+
 machine lookup_core_branch_and_arith(
     mnemonic: @[u8]
 ) -> AsmCatalogEntry
     reaches none
 {
     let outcome: AsmCatalogEntry = match {
-        bytes_equal(mnemonic, "sub") ->
-            entry_contract(AsmInstructionContract {
-                availability: ASM_AVAIL_USER_CHECKED,
-                shape: ASM_SHAPE_SUBTRACT,
-                shape_payload: 0u16,
-                target: |scratch_registers|::ASM_TARGET_X86_64,
-                required_authority: ASM_AUTHORITY_NONE,
-                operand_table: OPERANDS_NONE,
-                memory_ordering_kind: ASM_MEM_ORDERING_NONE,
-                memory_ordering_fence: 0u8,
-                interrupt_flag_effect: ASM_IF_EFFECT_NONE,
-                flags_data_flow: ASM_FLAGS_FLOW_ARITHMETIC_RESULT,
-                clobber_table: CLOBBERS_RFLAGS
-            }),
-        bytes_equal(mnemonic, "subs") ->
-            entry_contract(AsmInstructionContract {
-                availability: ASM_AVAIL_USER_CHECKED,
-                shape: ASM_SHAPE_SUBTRACT_THREE_OPERAND,
-                shape_payload: 0u16,
-                target: |scratch_registers|::ASM_TARGET_AARCH64,
-                required_authority: ASM_AUTHORITY_NONE,
-                operand_table: OPERANDS_NONE,
-                memory_ordering_kind: ASM_MEM_ORDERING_NONE,
-                memory_ordering_fence: 0u8,
-                interrupt_flag_effect: ASM_IF_EFFECT_NONE,
-                flags_data_flow: ASM_FLAGS_FLOW_ARITHMETIC_RESULT,
-                clobber_table: CLOBBERS_NZCV
-            }),
-        bytes_equal(mnemonic, "cmp") ->
-            entry_contract(AsmInstructionContract {
-                availability: ASM_AVAIL_USER_CHECKED,
-                shape: ASM_SHAPE_COMPARE,
-                shape_payload: 0u16,
-                target: ASM_TARGET_ANY,
-                required_authority: ASM_AUTHORITY_NONE,
-                operand_table: OPERANDS_NONE,
-                memory_ordering_kind: ASM_MEM_ORDERING_NONE,
-                memory_ordering_fence: 0u8,
-                interrupt_flag_effect: ASM_IF_EFFECT_NONE,
-                flags_data_flow: ASM_FLAGS_FLOW_ARITHMETIC_RESULT,
-                clobber_table: CLOBBERS_NONE
-            }),
-        bytes_equal(mnemonic, "test") ->
-            entry_contract(AsmInstructionContract {
-                availability: ASM_AVAIL_USER_CHECKED,
-                shape: ASM_SHAPE_TEST,
-                shape_payload: 0u16,
-                target: |scratch_registers|::ASM_TARGET_X86_64,
-                required_authority: ASM_AUTHORITY_NONE,
-                operand_table: OPERANDS_NONE,
-                memory_ordering_kind: ASM_MEM_ORDERING_NONE,
-                memory_ordering_fence: 0u8,
-                interrupt_flag_effect: ASM_IF_EFFECT_NONE,
-                flags_data_flow: ASM_FLAGS_FLOW_ARITHMETIC_RESULT,
-                clobber_table: CLOBBERS_RFLAGS
-            }),
+        bytes_equal(mnemonic, "add") -> arithmetic32(|scratch_registers|::ASM_TARGET_X86_64, ASM_WORD_ADD, ASM_WORD_IN_PLACE, CLOBBERS_RFLAGS),
+        bytes_equal(mnemonic, "sub") -> arithmetic32(|scratch_registers|::ASM_TARGET_X86_64, ASM_WORD_SUBTRACT, ASM_WORD_IN_PLACE, CLOBBERS_RFLAGS),
+        bytes_equal(mnemonic, "test") -> arithmetic32(|scratch_registers|::ASM_TARGET_X86_64, ASM_WORD_BIT_AND, ASM_WORD_FLAGS_ONLY, CLOBBERS_RFLAGS),
+        bytes_equal(mnemonic, "adds") -> arithmetic32(|scratch_registers|::ASM_TARGET_AARCH64, ASM_WORD_ADD, ASM_WORD_SEPARATE_DESTINATION, CLOBBERS_NZCV),
+        bytes_equal(mnemonic, "subs") -> arithmetic32(|scratch_registers|::ASM_TARGET_AARCH64, ASM_WORD_SUBTRACT, ASM_WORD_SEPARATE_DESTINATION, CLOBBERS_NZCV),
+        bytes_equal(mnemonic, "cmp") -> arithmetic32(ASM_TARGET_ANY, ASM_WORD_SUBTRACT, ASM_WORD_FLAGS_ONLY, CLOBBERS_NONE),
         bytes_equal(mnemonic, "b") -> entry_contract(contract_without_side_effects(ASM_SHAPE_JUMP_STATE, 0u16, |scratch_registers|::ASM_TARGET_AARCH64)),
         bytes_equal(mnemonic, "b.eq") ->
             entry_contract(AsmInstructionContract {
@@ -2672,20 +2675,6 @@ machine lookup_core_branch_and_arith(
                 interrupt_flag_effect: ASM_IF_EFFECT_NONE,
                 flags_data_flow: ASM_FLAGS_FLOW_ZERO_FLAG_BRANCH,
                 clobber_table: CLOBBERS_NONE
-            }),
-        bytes_equal(mnemonic, "add") ->
-            entry_contract(AsmInstructionContract {
-                availability: ASM_AVAIL_USER_CHECKED,
-                shape: ASM_SHAPE_ADD,
-                shape_payload: 0u16,
-                target: |scratch_registers|::ASM_TARGET_X86_64,
-                required_authority: ASM_AUTHORITY_NONE,
-                operand_table: OPERANDS_NONE,
-                memory_ordering_kind: ASM_MEM_ORDERING_NONE,
-                memory_ordering_fence: 0u8,
-                interrupt_flag_effect: ASM_IF_EFFECT_NONE,
-                flags_data_flow: ASM_FLAGS_FLOW_ARITHMETIC_RESULT,
-                clobber_table: CLOBBERS_RFLAGS
             }),
         bytes_equal(mnemonic, "jz") ->
             entry_contract(AsmInstructionContract {

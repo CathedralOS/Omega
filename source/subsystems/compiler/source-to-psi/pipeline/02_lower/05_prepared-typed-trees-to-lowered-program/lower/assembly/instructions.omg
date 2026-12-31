@@ -72,13 +72,13 @@ machine arithmetic_source(
     source: |plan|::Row,
     target: u8
 ) -> bool8 {
-    transition source {
+    let admitted: bool8 = match source {
         |plan|::Row::Register { .. } -> true,
         |plan|::Row::Integer { value, carrier } ->
-            (carrier == |types|::TYPE_U32 || carrier == |types|::TYPE_UNTYPED_INT) && value <= 4294967295u64 && (target == |registers|::ASM_TARGET_X86_64
-                || value <= 4095u64 || ((value & 4095u64) == 0 && (value >> 12u32) <= 4095u64)),
+            (carrier == |types|::TYPE_U32 || carrier == |types|::TYPE_UNTYPED_INT) && |catalog|::word_immediate(target, value),
         _ -> false
-    }
+    };
+    admitted
 }
 
 // Resolve register clobbers while the instruction contract is in hand.
@@ -135,7 +135,8 @@ machine operation(
     third: u32
 ) -> |plan|::Row {
     let shape: u8 = contract.shape;
-    let three: bool8 = shape == |catalog|::ASM_SHAPE_SUBTRACT_THREE_OPERAND;
+    let form: |catalog|::WordForm = |catalog|::word_form(contract);
+    let three: bool8 = form.separate_destination;
     let left: u32 = match three {
         true -> second,
         false -> first
@@ -154,31 +155,34 @@ machine operation(
         read && count == 2 -> |plan|::Row::Move { destination: first, source: second },
         shape == |catalog|::ASM_SHAPE_MEMORY_TRANSFER && contract.shape_payload == |catalog|::ASM_MEMORY_TRANSFER_STORE as u16 && count == 2 ->
             |plan|::Row::Move { destination: second, source: first },
+        !form.valid -> |plan|::Row::Invalid,
         count != 2 && !three -> |plan|::Row::Invalid,
         three && count != 3 -> |plan|::Row::Invalid,
         !(|plan|::read(@program.types.assembly, first) in |plan|::Row::Register) || !(|plan|::read(@program.types.assembly, left) in |plan|::Row::Register) ->
             |plan|::Row::Invalid,
         !arithmetic_source(|plan|::read(@program.types.assembly, right), target) -> |plan|::Row::Invalid,
-        shape == |catalog|::ASM_SHAPE_ADD -> |plan|::Row::Calculate {
+        form.operation == |catalog|::ASM_WORD_ADD && form.writes_destination ->
+            |plan|::Row::Calculate {
                 kind: |plan|::Arithmetic::Add,
                 destination: first,
                 left: left,
                 right: right
             },
-        shape == |catalog|::ASM_SHAPE_SUBTRACT || three ->
+        form.operation == |catalog|::ASM_WORD_SUBTRACT && form.writes_destination ->
             |plan|::Row::Calculate {
                 kind: |plan|::Arithmetic::Subtract,
                 destination: first,
                 left: left,
                 right: right
             },
-        shape == |catalog|::ASM_SHAPE_COMPARE -> |plan|::Row::Calculate {
+        form.operation == |catalog|::ASM_WORD_SUBTRACT -> |plan|::Row::Calculate {
                 kind: |plan|::Arithmetic::Compare,
                 destination: 0,
                 left: left,
                 right: right
             },
-        shape == |catalog|::ASM_SHAPE_TEST -> |plan|::Row::Calculate {
+        form.operation == |catalog|::ASM_WORD_BIT_AND && !form.writes_destination ->
+            |plan|::Row::Calculate {
                 kind: |plan|::Arithmetic::Test,
                 destination: 0,
                 left: left,

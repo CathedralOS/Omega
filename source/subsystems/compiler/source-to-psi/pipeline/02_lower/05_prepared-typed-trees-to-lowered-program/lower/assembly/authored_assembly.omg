@@ -364,9 +364,8 @@ public machine needs_proof(
                 let entry: |catalog|::AsmCatalogEntry = |instructions|::lookup(tables, generation, item);
                 let shape: u8 = entry.contract.shape;
                 match entry.entry_kind == |catalog|::ASM_CATALOG_CONTRACT && (shape == |catalog|::ASM_SHAPE_REGISTER_MOVE || shape == |catalog|::ASM_SHAPE_MEMORY_TRANSFER
-                        || shape == |catalog|::ASM_SHAPE_ADD || shape == |catalog|::ASM_SHAPE_SUBTRACT || shape == |catalog|::ASM_SHAPE_SUBTRACT_THREE_OPERAND
-                        || shape == |catalog|::ASM_SHAPE_TEST || shape == |catalog|::ASM_SHAPE_COMPARE || shape == |catalog|::ASM_SHAPE_FLAGS_RESTORE
-                        || shape == |catalog|::ASM_SHAPE_FLAGS_SNAPSHOT || shape == |catalog|::ASM_SHAPE_JUMP_ZERO_FLAG || shape == |catalog|::ASM_SHAPE_JUMP_STATE) {
+                        || shape == |catalog|::ASM_SHAPE_ARITHMETIC32 || shape == |catalog|::ASM_SHAPE_FLAGS_RESTORE || shape == |catalog|::ASM_SHAPE_FLAGS_SNAPSHOT
+                        || shape == |catalog|::ASM_SHAPE_JUMP_ZERO_FLAG || shape == |catalog|::ASM_SHAPE_JUMP_STATE) {
                     true -> true,
                     false -> has_values(tables, list, generation, remaining - 1)
                 }

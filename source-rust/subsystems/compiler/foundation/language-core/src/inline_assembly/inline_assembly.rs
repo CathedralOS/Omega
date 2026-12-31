@@ -87,15 +87,50 @@ pub enum AsmInstructionAvailability {
     DeriverOnly,
 }
 
+/// The operation determines both the wrapping word result and its flag equations.
+/// Operand roles independently decide where the result goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WordOperation {
+    Add,
+    Subtract,
+    BitwiseAnd,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WordOperands {
+    InPlace,
+    SeparateDestination,
+    FlagsOnly,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ArithmeticForm {
+    pub operation: WordOperation,
+    pub operands: WordOperands,
+}
+
+impl ArithmeticForm {
+    /// Resolve the destination (if written) and both sources before any write.
+    pub fn bind<Operand: Copy>(
+        self,
+        operands: &[Operand],
+    ) -> Option<(Option<Operand>, Operand, Operand)> {
+        match (self.operands, operands) {
+            (WordOperands::InPlace, &[left, right]) => Some((Some(left), left, right)),
+            (WordOperands::SeparateDestination, &[destination, left, right]) => {
+                Some((Some(destination), left, right))
+            }
+            (WordOperands::FlagsOnly, &[left, right]) => Some((None, left, right)),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AsmInstructionShape {
     CheckedReturn,
     JumpState,
-    Subtract,             // Modular 32-bit x86 subtraction; establishes arithmetic flags.
-    SubtractThreeOperand, // AArch64 SUBS over W-registers; establishes NZCV.
-    Add,                  // Modular 32-bit x86 addition; establishes arithmetic flags.
-    Compare,              // Compare modeled u32 registers or fitting immediate.
-    Test, // Bitwise AND of modeled 32-bit x86 register and register/immediate; establishes flags.
+    Arithmetic32(ArithmeticForm),
     JumpZeroFlag { when_set: bool },
     Halt,
     SwapGsBase,
@@ -1243,29 +1278,28 @@ pub fn asm_catalog_entry(mnemonic: &str) -> Option<AsmCatalogEntry> {
         )));
     }
 
-    let entry = match mnemonic {
-        "sub" => Contract(AsmInstructionContract {
+    use WordOperands::{FlagsOnly, InPlace, SeparateDestination};
+    use WordOperation::{Add, BitwiseAnd, Subtract};
+    let arithmetic = |target, operation, operands, clobbers| {
+        Contract(AsmInstructionContract {
             flags_data_flow: AsmFlagsDataFlow::ArithmeticResult,
-            clobbers: &["rflags"],
-            ..AsmInstructionContract::without_side_effects(AsmInstructionShape::Subtract, X86_64)
-        }),
-        "subs" => Contract(AsmInstructionContract {
-            flags_data_flow: AsmFlagsDataFlow::ArithmeticResult,
-            clobbers: &["nzcv"],
+            clobbers,
             ..AsmInstructionContract::without_side_effects(
-                AsmInstructionShape::SubtractThreeOperand,
-                Aarch64,
+                AsmInstructionShape::Arithmetic32(ArithmeticForm {
+                    operation,
+                    operands,
+                }),
+                target,
             )
-        }),
-        "cmp" => Contract(AsmInstructionContract {
-            flags_data_flow: AsmFlagsDataFlow::ArithmeticResult,
-            ..AsmInstructionContract::without_side_effects(AsmInstructionShape::Compare, Any)
-        }),
-        "test" => Contract(AsmInstructionContract {
-            flags_data_flow: AsmFlagsDataFlow::ArithmeticResult,
-            clobbers: &["rflags"],
-            ..AsmInstructionContract::without_side_effects(AsmInstructionShape::Test, X86_64)
-        }),
+        })
+    };
+    let entry = match mnemonic {
+        "add" => arithmetic(X86_64, Add, InPlace, &["rflags"]),
+        "sub" => arithmetic(X86_64, Subtract, InPlace, &["rflags"]),
+        "test" => arithmetic(X86_64, BitwiseAnd, FlagsOnly, &["rflags"]),
+        "adds" => arithmetic(Aarch64, Add, SeparateDestination, &["nzcv"]),
+        "subs" => arithmetic(Aarch64, Subtract, SeparateDestination, &["nzcv"]),
+        "cmp" => arithmetic(Any, Subtract, FlagsOnly, NO_CLOBBERS),
         "b" => Contract(AsmInstructionContract::without_side_effects(
             AsmInstructionShape::JumpState,
             Aarch64,
@@ -1278,11 +1312,6 @@ pub fn asm_catalog_entry(mnemonic: &str) -> Option<AsmCatalogEntry> {
                 },
                 Aarch64,
             )
-        }),
-        "add" => Contract(AsmInstructionContract {
-            flags_data_flow: AsmFlagsDataFlow::ArithmeticResult,
-            clobbers: &["rflags"],
-            ..AsmInstructionContract::without_side_effects(AsmInstructionShape::Add, X86_64)
         }),
         "jnz" | "jz" => Contract(AsmInstructionContract {
             flags_data_flow: AsmFlagsDataFlow::ZeroFlagBranch,

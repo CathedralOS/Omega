@@ -13,6 +13,7 @@ use language-core/bundled_files.omg as bfiles;
 use language-core/machine/cpu_features.omg;
 use language-core/machine/native_arch.omg as native_architecture;
 use language-core/machine/scratch_registers.omg;
+use language-core/machine/inline_assembly.omg;
 use language-core/machine/register_operations.omg;
 use language-core/intrinsics/sealed_intrinsics.omg;
 use language-core/core_vocabulary.omg;
@@ -557,6 +558,31 @@ public machine test_build_ops_and_bundled_files()
 }
 
 // Tests for `native_arch.omg` and `scratch_registers.omg`
+public machine test_word_operands_and_immediate_boundaries()
+    satisfies LanguageCoreTests::run
+    crashes? Trap
+{
+    let update: |inline_assembly|::AsmCatalogEntry = |inline_assembly|::asm_catalog_entry("add");
+    let separate: |inline_assembly|::AsmCatalogEntry = |inline_assembly|::asm_catalog_entry("adds");
+    let compare: |inline_assembly|::AsmCatalogEntry = |inline_assembly|::asm_catalog_entry("cmp");
+    let first: |inline_assembly|::WordForm = |inline_assembly|::word_form(update.contract);
+    let second: |inline_assembly|::WordForm = |inline_assembly|::word_form(separate.contract);
+    let flags: |inline_assembly|::WordForm = |inline_assembly|::word_form(compare.contract);
+    require_true(first.valid && first.writes_destination && !first.separate_destination && first.operation == |inline_assembly|::ASM_WORD_ADD);
+    require_true(second.valid && second.writes_destination && second.separate_destination && second.operation == first.operation);
+    require_true(flags.valid && !flags.writes_destination && flags.operation == |inline_assembly|::ASM_WORD_SUBTRACT);
+    require_true(update.contract.target == |scratch_registers|::ASM_TARGET_X86_64 && separate.contract.target == |scratch_registers|::ASM_TARGET_AARCH64);
+    require_true(|inline_assembly|::word_immediate(update.contract.target, 4294967295u64) && !|inline_assembly|::word_immediate(
+        update.contract.target,
+        4294967296u64
+    ));
+    require_true(|inline_assembly|::word_immediate(separate.contract.target, 4095u64) && |inline_assembly|::word_immediate(separate.contract.target, 4096u64));
+    require_true(!|inline_assembly|::word_immediate(separate.contract.target, 4097u64) && !|inline_assembly|::word_immediate(
+        separate.contract.target,
+        16777216u64
+    ));
+}
+
 public machine test_native_arch_and_scratch_registers()
     satisfies LanguageCoreTests::run
     crashes? Trap
