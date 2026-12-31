@@ -8,12 +8,16 @@ use {compiler_foundation}/optimization-selections/selections.omg;
 use {native_abstract_operations}/abstract_operation_program.omg as abstract_ir;
 use abstract_midend/acyclic_inline.omg;
 use abstract_midend/cpu_probe_and_cfg.omg;
+use abstract_midend/frame_sroa.omg;
+use abstract_midend/invariant_block_params.omg;
 use abstract_midend/scalar_cleanup.omg;
 
 public data MidEndStats [copy] {
     cpu_probes_and_branches_folded: u64;
     calls_inlined: u64;
     blocks_normalized_or_pruned: u64;
+    invariant_block_params_eliminated: u64;
+    frame_sroa_rewrites_and_elisions: u64;
     scalar_rewrites_and_elisions: u64;
 }
 
@@ -35,6 +39,7 @@ public machine optimize_abstract_slices(
         false -> {
             let run_scalar_and_cfg: bool8 = |selections|::opt_selections_contains(selections, |catalog|::OPT_TARGET_SCALAR_CLEANUP);
             let run_inlining: bool8 = |selections|::opt_selections_contains(selections, |catalog|::OPT_SELECTED_ACYCLIC_CALL_INLINING);
+            let run_inv_params: bool8 = |selections|::opt_selections_contains(selections, |catalog|::OPT_INVARIANT_BLOCK_PARAMETER_ELIMINATION);
             let folded: u64 = match run_scalar_and_cfg {
                 true ->
                     |cpu_probe_and_cfg|::fold_cpu_feature_probes_and_const_branches(
@@ -65,6 +70,23 @@ public machine optimize_abstract_slices(
                 true -> |cpu_probe_and_cfg|::normalize_rpo_and_prune_blocks(functions, function_count, blocks, terminators),
                 false -> 0u64
             };
+            let inv_params_eliminated: u64 = match run_inv_params {
+                true ->
+                    |invariant_block_params|::eliminate_invariant_block_parameters(
+                        @functions[..],
+                        function_count,
+                        blocks,
+                        terminators,
+                        operations,
+                        bindings,
+                        arguments
+                    ),
+                false -> 0u64
+            };
+            let frame_sroa_changes: u64 = match run_scalar_and_cfg {
+                true -> |frame_sroa|::run_frame_sroa(@functions[..], function_count, blocks, @terminators[..], operations, @bindings[..], @arguments[..]),
+                false -> 0u64
+            };
             let scalar_changes: u64 = match run_scalar_and_cfg {
                 true -> |scalar_cleanup|::run_target_scalar_cleanup(@functions[..], function_count, blocks, terminators, operations, bindings, arguments),
                 false -> 0u64
@@ -73,6 +95,8 @@ public machine optimize_abstract_slices(
                 cpu_probes_and_branches_folded: folded,
                 calls_inlined: inlined,
                 blocks_normalized_or_pruned: cfg_changes,
+                invariant_block_params_eliminated: inv_params_eliminated,
+                frame_sroa_rewrites_and_elisions: frame_sroa_changes,
                 scalar_rewrites_and_elisions: scalar_changes
             }
         }

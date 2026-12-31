@@ -1,0 +1,1286 @@
+// Target-neutral invariant block-parameter elimination pass.
+//
+// Runs in place over `AbstractOperationProgram` buffers for functions with
+// `2..=256` blocks whose virtual register IDs stay within `INV_PARAM_VREG_LIMIT`
+// (`< 512`):
+//   1. Per-function validation and pre-scan recording operation-defined vregs,
+//      obligated-operation uses, and incoming-edge block ownership for each
+//      `ScalarBinding.parameter`.
+//   2. For each non-entry block `B`, identifies any block parameter `P` whose
+//      incoming bindings on all edges targeting `B` are either self-loops
+//      (`argument == P`) or the same single non-zero value `V != P` that is not
+//      itself a parameter of `B`, with at least one edge passing `V`.
+//   3. Rewrites every use of `P` across all blocks in the function to `V`,
+//      compacts `P` out of every incoming edge targeting `B` while zeroing
+//      vacated trailing binding slots, and decrements `blocks[B].scalar_param_count`.
+//
+// Fail-closed guarantees:
+//   - Any function that is `assembly_verbatim`, has `blocks_len <= 1` or
+//     `blocks_len > 256`, has out-of-bounds spans, has an unknown or malformed
+//     terminator, or references any vreg >= 512 is skipped untouched.
+//   - Any parameter used by an operation with `obligation != 0` is never
+//     eliminated, and operations with `obligation != 0` are never rewritten.
+
+use {native_abstract_operations}/abstract_operation_program.omg as abstract_ir;
+
+const INV_PARAM_VREG_LIMIT: u64 = 512u64;
+const INV_PARAM_BLOCK_LIMIT: u64 = 256u64;
+const INV_PARAM_ROUND_LIMIT: u64 = 4u64;
+const OWNER_BLOCK_NONE: u16 = 65535u16;
+
+data InvariantParamScratch {
+    defined_by_op: [bool8; 512];
+    used_by_obligated_op: [bool8; 512];
+    multi_block_param: [bool8; 512];
+    owner_block_offset: [u16; 512];
+}
+
+data LocalBlockLookup [copy] {
+    found: bool8;
+    local_offset: u16;
+}
+
+data EdgeParamCheck [copy] {
+    found_count: u64;
+    state: InvariantCheckState;
+}
+
+data InvariantCheckState [copy] {
+    disqualified: bool8;
+    has_replacement: bool8;
+    replacement_value: u64;
+}
+
+machine reset_scratch_tables(
+    defined_by_op: @mutable [bool8],
+    used_by_obligated_op: @mutable [bool8],
+    multi_block_param: @mutable [bool8],
+    owner_block_offset: @mutable [u16],
+    scalar_param_count: u64,
+    entry_index: u64
+)
+    requires defined_by_op.length == INV_PARAM_VREG_LIMIT
+        && used_by_obligated_op.length == INV_PARAM_VREG_LIMIT
+        && multi_block_param.length == INV_PARAM_VREG_LIMIT
+        && owner_block_offset.length == INV_PARAM_VREG_LIMIT
+        && entry_index <= INV_PARAM_VREG_LIMIT
+    terminates by INV_PARAM_VREG_LIMIT - entry_index
+{
+    match entry_index < INV_PARAM_VREG_LIMIT {
+        true -> {
+            defined_by_op[entry_index] = entry_index <= scalar_param_count;
+            used_by_obligated_op[entry_index] = false;
+            multi_block_param[entry_index] = false;
+            owner_block_offset[entry_index] = OWNER_BLOCK_NONE;
+            reset_scratch_tables(defined_by_op, used_by_obligated_op, multi_block_param, owner_block_offset, scalar_param_count, entry_index + 1u64)
+        },
+        false -> {}
+    };
+}
+
+machine find_local_block_offset(
+    blocks: @[|abstract_ir|::AbstractBlockEntry],
+    block_start: u64,
+    block_end: u64,
+    target_block_id: u64
+) -> LocalBlockLookup
+    requires block_start <= block_end && block_end <=
+    blocks.length
+    requires block_end - block_start <= INV_PARAM_BLOCK_LIMIT
+{
+    scan_blocks(blocks, block_start, block_start, block_end, target_block_id)
+
+    machine scan_blocks(
+        source_blocks: @[|abstract_ir|::AbstractBlockEntry],
+        base_index: u64,
+        block_index: u64,
+        limit_index: u64,
+        wanted_block_id: u64
+    ) -> LocalBlockLookup
+        requires base_index <= block_index && block_index <= limit_index && limit_index <= source_blocks.length
+        requires limit_index - base_index <= INV_PARAM_BLOCK_LIMIT
+        terminates by limit_index - block_index
+    {
+        let outcome: LocalBlockLookup = match block_index < limit_index {
+            false -> LocalBlockLookup { found: false, local_offset: OWNER_BLOCK_NONE },
+            true ->
+                match (source_blocks[block_index].row.block_id as u64) == wanted_block_id {
+                    true -> LocalBlockLookup { found: true, local_offset: (block_index - base_index) as u16 },
+                    false -> scan_blocks(source_blocks, base_index, block_index + 1u64, limit_index, wanted_block_id)
+                }
+        };
+        outcome
+    }
+}
+
+machine validate_argument_span(
+    arguments: @[u32],
+    span: |abstract_ir|::CallArgumentSpan,
+    mark_obligated: bool8,
+    used_by_obligated_op: @mutable [bool8]
+) -> bool8
+    requires used_by_obligated_op.length == INV_PARAM_VREG_LIMIT
+{
+    let span_start: u64 = span.start as u64;
+    let span_count: u64 = span.count as u64;
+    let outcome: bool8 = match span_start <= arguments.length && span_count <= arguments.length - span_start {
+        false -> false,
+        true -> check_entries(arguments, span_start, span_start + span_count, mark_obligated, used_by_obligated_op)
+    };
+    outcome
+
+    machine check_entries(
+        argument_values: @[u32],
+        argument_index: u64,
+        argument_end: u64,
+        record_obligated: bool8,
+        obligated_uses: @mutable [bool8]
+    ) -> bool8
+        requires argument_index <= argument_end && argument_end <= argument_values.length
+        requires obligated_uses.length == INV_PARAM_VREG_LIMIT
+        terminates by argument_end - argument_index
+    {
+        let outcome: bool8 = match argument_index < argument_end {
+            false -> true,
+            true -> {
+                let value_id: u64 = argument_values[argument_index] as u64;
+                match value_id < INV_PARAM_VREG_LIMIT {
+                    false -> false,
+                    true -> {
+                        match record_obligated && value_id != 0u64 {
+                            true -> {
+                                obligated_uses[value_id] = true;
+                            },
+                            false -> {}
+                        };
+                        check_entries(argument_values, argument_index + 1u64, argument_end, record_obligated, obligated_uses)
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine validate_edge_and_record_owners(
+    bindings: @[|abstract_ir|::ScalarBinding],
+    edge: |abstract_ir|::ScalarEdge,
+    target_offset: u16,
+    owner_block_offset: @mutable [u16],
+    multi_block_param: @mutable [bool8]
+) -> bool8
+    requires owner_block_offset.length == INV_PARAM_VREG_LIMIT && multi_block_param.length == INV_PARAM_VREG_LIMIT
+{
+    let edge_start: u64 = edge.start as u64;
+    let edge_count: u64 = edge.count as u64;
+    let outcome: bool8 = match edge_start <= bindings.length && edge_count <= bindings.length - edge_start {
+        false -> false,
+        true -> scan_bindings(bindings, edge_start, edge_start + edge_count, target_offset, owner_block_offset, multi_block_param)
+    };
+    outcome
+
+    machine scan_bindings(
+        binding_rows: @[|abstract_ir|::ScalarBinding],
+        binding_index: u64,
+        binding_end: u64,
+        destination_offset: u16,
+        owners: @mutable [u16],
+        multi_block: @mutable [bool8]
+    ) -> bool8
+        requires binding_index <= binding_end && binding_end <= binding_rows.length
+        requires owners.length == INV_PARAM_VREG_LIMIT && multi_block.length == INV_PARAM_VREG_LIMIT
+        terminates by binding_end - binding_index
+    {
+        let outcome: bool8 = match binding_index < binding_end {
+            false -> true,
+            true -> {
+                let argument_id: u64 = binding_rows[binding_index].argument as u64;
+                let parameter_id: u64 = binding_rows[binding_index].parameter as u64;
+                match argument_id < INV_PARAM_VREG_LIMIT && parameter_id < INV_PARAM_VREG_LIMIT {
+                    false -> false,
+                    true -> {
+                        match parameter_id != 0u64 {
+                            true -> {
+                                let existing_owner: u16 = owners[parameter_id];
+                                match existing_owner == OWNER_BLOCK_NONE {
+                                    true -> {
+                                        owners[parameter_id] = destination_offset;
+                                    },
+                                    false -> {
+                                        match existing_owner != destination_offset {
+                                            true -> {
+                                                multi_block[parameter_id] = true;
+                                            },
+                                            false -> {}
+                                        };
+                                    }
+                                };
+                            },
+                            false -> {}
+                        };
+                        scan_bindings(binding_rows, binding_index + 1u64, binding_end, destination_offset, owners, multi_block)
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine scan_block_ops_prescan(
+    operations: @[|abstract_ir|::AbstractOperationEntry],
+    arguments: @[u32],
+    operation_index: u64,
+    operation_end: u64,
+    defined_by_op: @mutable [bool8],
+    used_by_obligated_op: @mutable [bool8]
+) -> bool8
+    requires operation_index <= operation_end && operation_end <= operations.length
+    requires defined_by_op.length == INV_PARAM_VREG_LIMIT && used_by_obligated_op.length == INV_PARAM_VREG_LIMIT
+    terminates by operation_end - operation_index
+{
+    let outcome: bool8 = match operation_index < operation_end {
+        false -> true,
+        true -> {
+            let result_id: u64 = operations[operation_index].result_value_id;
+            let left_id: u64 = operations[operation_index].left_value_id;
+            let right_id: u64 = operations[operation_index].right_value_id;
+            let third_id: u64 = operations[operation_index].third_value_id;
+            let has_obligation: bool8 = operations[operation_index].obligation != 0u64;
+            let ids_in_range: bool8 = result_id < INV_PARAM_VREG_LIMIT && left_id < INV_PARAM_VREG_LIMIT && right_id < INV_PARAM_VREG_LIMIT && third_id < INV_PARAM_VREG_LIMIT;
+            match ids_in_range && validate_argument_span(arguments, operations[operation_index].arguments, has_obligation, used_by_obligated_op) {
+                false -> false,
+                true -> {
+                    match result_id != 0u64 {
+                        true -> {
+                            defined_by_op[result_id] = true;
+                        },
+                        false -> {}
+                    };
+                    match has_obligation {
+                        true -> {
+                            match left_id != 0u64 {
+                                true -> {
+                                    used_by_obligated_op[left_id] = true;
+                                },
+                                false -> {}
+                            };
+                            match right_id != 0u64 {
+                                true -> {
+                                    used_by_obligated_op[right_id] = true;
+                                },
+                                false -> {}
+                            };
+                            match third_id != 0u64 {
+                                true -> {
+                                    used_by_obligated_op[third_id] = true;
+                                },
+                                false -> {}
+                            };
+                        },
+                        false -> {}
+                    };
+                    scan_block_ops_prescan(operations, arguments, operation_index + 1u64, operation_end, defined_by_op, used_by_obligated_op)
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine prescan_function(
+    blocks: @[|abstract_ir|::AbstractBlockEntry],
+    terminators: @[|abstract_ir|::AbstractTerminatorEntry],
+    operations: @[|abstract_ir|::AbstractOperationEntry],
+    bindings: @[|abstract_ir|::ScalarBinding],
+    arguments: @[u32],
+    block_start: u64,
+    block_index: u64,
+    block_end: u64,
+    defined_by_op: @mutable [bool8],
+    used_by_obligated_op: @mutable [bool8],
+    owner_block_offset: @mutable [u16],
+    multi_block_param: @mutable [bool8]
+) -> bool8
+    requires block_start <= block_index && block_index <= block_end && block_end <=
+    blocks.length && block_end <= terminators.length
+    requires block_end - block_start <= INV_PARAM_BLOCK_LIMIT
+    requires defined_by_op.length == INV_PARAM_VREG_LIMIT
+        && used_by_obligated_op.length == INV_PARAM_VREG_LIMIT
+        && owner_block_offset.length == INV_PARAM_VREG_LIMIT
+        && multi_block_param.length == INV_PARAM_VREG_LIMIT
+    terminates by block_end - block_index
+{
+    let outcome: bool8 = match block_index < block_end {
+        false -> true,
+        true -> {
+            let ops_start: u64 = blocks[block_index].operations_start as u64;
+            let ops_len: u64 = blocks[block_index].operations_len as u64;
+            let term_value_id: u64 = terminators[block_index].value_id as u64;
+            match ops_start <= operations.length && ops_len <= operations.length - ops_start && term_value_id < INV_PARAM_VREG_LIMIT {
+                false -> false,
+                true -> {
+                    let ops_ok: bool8 = scan_block_ops_prescan(operations, arguments, ops_start, ops_start + ops_len, defined_by_op, used_by_obligated_op);
+                    let ret_fields_ok: bool8 = match ops_ok {
+                        false -> false,
+                        true -> validate_argument_span(arguments, terminators[block_index].returned_fields, false, used_by_obligated_op)
+                    };
+                    let edges_ok: bool8 = match ret_fields_ok {
+                        false -> false,
+                        true -> {
+                            let terminator_kind: u8 = terminators[block_index].terminator_kind;
+                            let taken_edge: |abstract_ir|::ScalarEdge = terminators[block_index].scalar_edges.taken;
+                            let other_edge: |abstract_ir|::ScalarEdge = terminators[block_index].scalar_edges.other;
+                            match {
+                                terminator_kind == |abstract_ir|::ADMIT_TERM_JUMP -> {
+                                    let target_lookup: LocalBlockLookup = find_local_block_offset(
+                                        blocks,
+                                        block_start,
+                                        block_end,
+                                        terminators[block_index].true_target_block
+                                    );
+                                    match target_lookup.found && other_edge.count == 0u32 {
+                                        false -> false,
+                                        true ->
+                                            validate_edge_and_record_owners(
+                                                bindings,
+                                                taken_edge,
+                                                target_lookup.local_offset,
+                                                owner_block_offset,
+                                                multi_block_param
+                                            )
+                                    }
+                                },
+                                terminator_kind == |abstract_ir|::ADMIT_TERM_BRANCH -> {
+                                    let true_lookup: LocalBlockLookup = find_local_block_offset(
+                                        blocks,
+                                        block_start,
+                                        block_end,
+                                        terminators[block_index].true_target_block
+                                    );
+                                    let false_lookup: LocalBlockLookup = find_local_block_offset(
+                                        blocks,
+                                        block_start,
+                                        block_end,
+                                        terminators[block_index].false_target_block
+                                    );
+                                    match true_lookup.found && false_lookup.found {
+                                        false -> false,
+                                        true -> {
+                                            let taken_ok: bool8 = validate_edge_and_record_owners(
+                                                bindings,
+                                                taken_edge,
+                                                true_lookup.local_offset,
+                                                owner_block_offset,
+                                                multi_block_param
+                                            );
+                                            match taken_ok {
+                                                false -> false,
+                                                true ->
+                                                    validate_edge_and_record_owners(
+                                                        bindings,
+                                                        other_edge,
+                                                        false_lookup.local_offset,
+                                                        owner_block_offset,
+                                                        multi_block_param
+                                                    )
+                                            }
+                                        }
+                                    }
+                                },
+                                terminator_kind == |abstract_ir|::ADMIT_TERM_RETURN_VALUE || terminator_kind == |abstract_ir|::ADMIT_TERM_RETURN_UNIT || terminator_kind == |abstract_ir|::ADMIT_TERM_CRASH ->
+                                    taken_edge.count == 0u32 && other_edge.count == 0u32,
+                                _ -> false
+                            }
+                        }
+                    };
+                    match edges_ok {
+                        false -> false,
+                        true ->
+                            prescan_function(
+                                blocks,
+                                terminators,
+                                operations,
+                                bindings,
+                                arguments,
+                                block_start,
+                                block_index + 1u64,
+                                block_end,
+                                defined_by_op,
+                                used_by_obligated_op,
+                                owner_block_offset,
+                                multi_block_param
+                            )
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine inspect_incoming_edge_for_param(
+    bindings: @[|abstract_ir|::ScalarBinding],
+    edge: |abstract_ir|::ScalarEdge,
+    parameter_id: u64,
+    target_block_offset: u16,
+    owner_block_offset: @[u16],
+    multi_block_param: @[bool8],
+    current_state: InvariantCheckState
+) -> InvariantCheckState
+    requires owner_block_offset.length == INV_PARAM_VREG_LIMIT && multi_block_param.length == INV_PARAM_VREG_LIMIT
+{
+    let edge_start: u64 = edge.start as u64;
+    let edge_count: u64 = edge.count as u64;
+    let outcome: InvariantCheckState = match current_state.disqualified || edge_start > bindings.length || edge_count > bindings.length - edge_start {
+        true -> InvariantCheckState {
+                disqualified: true,
+                has_replacement: false,
+                replacement_value: 0u64
+            },
+        false -> {
+            let check_result: EdgeParamCheck = scan_edge_bindings(
+                bindings,
+                edge_start,
+                edge_start + edge_count,
+                parameter_id,
+                target_block_offset,
+                owner_block_offset,
+                multi_block_param,
+                EdgeParamCheck { found_count: 0u64, state: current_state }
+            );
+            match check_result.state.disqualified || check_result.found_count != 1u64 {
+                true -> InvariantCheckState {
+                        disqualified: true,
+                        has_replacement: false,
+                        replacement_value: 0u64
+                    },
+                false -> check_result.state
+            }
+        }
+    };
+    outcome
+
+    machine scan_edge_bindings(
+        binding_rows: @[|abstract_ir|::ScalarBinding],
+        binding_index: u64,
+        binding_end: u64,
+        candidate_param: u64,
+        destination_offset: u16,
+        owners: @[u16],
+        multi_block: @[bool8],
+        accumulator: EdgeParamCheck
+    ) -> EdgeParamCheck
+        requires binding_index <= binding_end && binding_end <= binding_rows.length
+        requires owners.length == INV_PARAM_VREG_LIMIT && multi_block.length == INV_PARAM_VREG_LIMIT
+        terminates by binding_end - binding_index
+    {
+        let outcome: EdgeParamCheck = match binding_index < binding_end && !accumulator.state.disqualified {
+            false -> accumulator,
+            true -> {
+                let bound_param: u64 = binding_rows[binding_index].parameter as u64;
+                let next_accumulator: EdgeParamCheck = match bound_param == candidate_param {
+                    false -> accumulator,
+                    true -> {
+                        let argument_id: u64 = binding_rows[binding_index].argument as u64;
+                        let next_found: u64 = accumulator.found_count +| 1u64;
+                        let next_state: InvariantCheckState = match {
+                            argument_id == 0u64 || argument_id >= INV_PARAM_VREG_LIMIT ->
+                                InvariantCheckState {
+                                    disqualified: true,
+                                    has_replacement: false,
+                                    replacement_value: 0u64
+                                },
+                            argument_id == candidate_param -> accumulator.state,
+                            owners[argument_id] == destination_offset || multi_block[argument_id] ->
+                                InvariantCheckState {
+                                    disqualified: true,
+                                    has_replacement: false,
+                                    replacement_value: 0u64
+                                },
+                            !accumulator.state.has_replacement ->
+                                InvariantCheckState {
+                                    disqualified: false,
+                                    has_replacement: true,
+                                    replacement_value: argument_id
+                                },
+                            accumulator.state.replacement_value == argument_id -> accumulator.state,
+                            _ -> InvariantCheckState {
+                                    disqualified: true,
+                                    has_replacement: false,
+                                    replacement_value: 0u64
+                                }
+                        };
+                        EdgeParamCheck { found_count: next_found, state: next_state }
+                    }
+                };
+                scan_edge_bindings(binding_rows, binding_index + 1u64, binding_end, candidate_param, destination_offset, owners, multi_block, next_accumulator)
+            }
+        };
+        outcome
+    }
+}
+
+machine check_param_invariance_across_edges(
+    terminators: @[|abstract_ir|::AbstractTerminatorEntry],
+    bindings: @[|abstract_ir|::ScalarBinding],
+    block_index: u64,
+    block_end: u64,
+    target_block_id: u64,
+    target_block_offset: u16,
+    parameter_id: u64,
+    owner_block_offset: @[u16],
+    multi_block_param: @[bool8],
+    current_state: InvariantCheckState
+) -> InvariantCheckState
+    requires block_index <= block_end && block_end <= terminators.length
+    requires owner_block_offset.length == INV_PARAM_VREG_LIMIT && multi_block_param.length == INV_PARAM_VREG_LIMIT
+    terminates by block_end - block_index
+{
+    let outcome: InvariantCheckState = match block_index < block_end && !current_state.disqualified {
+        false -> current_state,
+        true -> {
+            let terminator_kind: u8 = terminators[block_index].terminator_kind;
+            let next_state: InvariantCheckState = match {
+                terminator_kind == |abstract_ir|::ADMIT_TERM_JUMP ->
+                    match terminators[block_index].true_target_block == target_block_id {
+                        true ->
+                            inspect_incoming_edge_for_param(
+                                bindings,
+                                terminators[block_index].scalar_edges.taken,
+                                parameter_id,
+                                target_block_offset,
+                                owner_block_offset,
+                                multi_block_param,
+                                current_state
+                            ),
+                        false -> current_state
+                    },
+                terminator_kind == |abstract_ir|::ADMIT_TERM_BRANCH -> {
+                    let after_taken: InvariantCheckState = match terminators[block_index].true_target_block == target_block_id {
+                        true ->
+                            inspect_incoming_edge_for_param(
+                                bindings,
+                                terminators[block_index].scalar_edges.taken,
+                                parameter_id,
+                                target_block_offset,
+                                owner_block_offset,
+                                multi_block_param,
+                                current_state
+                            ),
+                        false -> current_state
+                    };
+                    match terminators[block_index].false_target_block == target_block_id {
+                        true ->
+                            inspect_incoming_edge_for_param(
+                                bindings,
+                                terminators[block_index].scalar_edges.other,
+                                parameter_id,
+                                target_block_offset,
+                                owner_block_offset,
+                                multi_block_param,
+                                after_taken
+                            ),
+                        false -> after_taken
+                    }
+                },
+                terminator_kind == |abstract_ir|::ADMIT_TERM_RETURN_VALUE || terminator_kind == |abstract_ir|::ADMIT_TERM_RETURN_UNIT || terminator_kind == |abstract_ir|::ADMIT_TERM_CRASH ->
+                    current_state,
+                _ -> InvariantCheckState {
+                        disqualified: true,
+                        has_replacement: false,
+                        replacement_value: 0u64
+                    }
+            };
+            check_param_invariance_across_edges(
+                terminators,
+                bindings,
+                block_index + 1u64,
+                block_end,
+                target_block_id,
+                target_block_offset,
+                parameter_id,
+                owner_block_offset,
+                multi_block_param,
+                next_state
+            )
+        }
+    };
+    outcome
+}
+
+machine replace_argument_span_value(
+    arguments: @mutable [u32],
+    span: |abstract_ir|::CallArgumentSpan,
+    old_value_id: u32,
+    new_value_id: u32
+) {
+    let span_start: u64 = span.start as u64;
+    let span_count: u64 = span.count as u64;
+    match span_start <= arguments.length && span_count <= arguments.length - span_start {
+        true -> replace_entries(arguments, span_start, span_start + span_count, old_value_id, new_value_id),
+        false -> {}
+    };
+
+    machine replace_entries(
+        argument_values: @mutable [u32],
+        argument_index: u64,
+        argument_end: u64,
+        target_value: u32,
+        replacement_value: u32
+    )
+        requires argument_index <= argument_end && argument_end <= argument_values.length
+        terminates by argument_end - argument_index
+    {
+        match argument_index < argument_end {
+            true -> {
+                match argument_values[argument_index] == target_value {
+                    true -> {
+                        argument_values[argument_index] = replacement_value;
+                    },
+                    false -> {}
+                };
+                replace_entries(argument_values, argument_index + 1u64, argument_end, target_value, replacement_value)
+            },
+            false -> {}
+        };
+    }
+}
+
+machine replace_edge_argument_value(
+    bindings: @mutable [|abstract_ir|::ScalarBinding],
+    edge: |abstract_ir|::ScalarEdge,
+    old_value_id: u32,
+    new_value_id: u32
+) {
+    let edge_start: u64 = edge.start as u64;
+    let edge_count: u64 = edge.count as u64;
+    match edge_start <= bindings.length && edge_count <= bindings.length - edge_start {
+        true -> replace_bindings(bindings, edge_start, edge_start + edge_count, old_value_id, new_value_id),
+        false -> {}
+    };
+
+    machine replace_bindings(
+        binding_rows: @mutable [|abstract_ir|::ScalarBinding],
+        binding_index: u64,
+        binding_end: u64,
+        target_value: u32,
+        replacement_value: u32
+    )
+        requires binding_index <= binding_end && binding_end <= binding_rows.length
+        terminates by binding_end - binding_index
+    {
+        match binding_index < binding_end {
+            true -> {
+                match binding_rows[binding_index].argument == target_value {
+                    true -> {
+                        binding_rows[binding_index].argument = replacement_value;
+                    },
+                    false -> {}
+                };
+                replace_bindings(binding_rows, binding_index + 1u64, binding_end, target_value, replacement_value)
+            },
+            false -> {}
+        };
+    }
+}
+
+machine replace_block_op_uses(
+    operations: @mutable [|abstract_ir|::AbstractOperationEntry],
+    arguments: @mutable [u32],
+    operation_index: u64,
+    operation_end: u64,
+    old_value_id: u64,
+    new_value_id: u64
+)
+    requires operation_index <= operation_end && operation_end <= operations.length
+    requires old_value_id < INV_PARAM_VREG_LIMIT && new_value_id < INV_PARAM_VREG_LIMIT
+    terminates by operation_end - operation_index
+{
+    match operation_index < operation_end {
+        true -> {
+            match operations[operation_index].obligation == 0u64 {
+                true -> {
+                    match operations[operation_index].left_value_id == old_value_id {
+                        true -> {
+                            operations[operation_index].left_value_id = new_value_id;
+                        },
+                        false -> {}
+                    };
+                    match operations[operation_index].right_value_id == old_value_id {
+                        true -> {
+                            operations[operation_index].right_value_id = new_value_id;
+                        },
+                        false -> {}
+                    };
+                    match operations[operation_index].third_value_id == old_value_id {
+                        true -> {
+                            operations[operation_index].third_value_id = new_value_id;
+                        },
+                        false -> {}
+                    };
+                    replace_argument_span_value(arguments, operations[operation_index].arguments, old_value_id as u32, new_value_id as u32);
+                },
+                false -> {}
+            };
+            replace_block_op_uses(operations, arguments, operation_index + 1u64, operation_end, old_value_id, new_value_id)
+        },
+        false -> {}
+    };
+}
+
+machine replace_all_uses_in_function(
+    blocks: @[|abstract_ir|::AbstractBlockEntry],
+    terminators: @mutable [|abstract_ir|::AbstractTerminatorEntry],
+    operations: @mutable [|abstract_ir|::AbstractOperationEntry],
+    bindings: @mutable [|abstract_ir|::ScalarBinding],
+    arguments: @mutable [u32],
+    block_index: u64,
+    block_end: u64,
+    old_value_id: u64,
+    new_value_id: u64
+)
+    requires block_index <= block_end && block_end <=
+    blocks.length && block_end <= terminators.length
+    requires old_value_id < INV_PARAM_VREG_LIMIT && new_value_id < INV_PARAM_VREG_LIMIT
+    terminates by block_end - block_index
+{
+    match block_index < block_end {
+        true -> {
+            let ops_start: u64 = blocks[block_index].operations_start as u64;
+            let ops_len: u64 = blocks[block_index].operations_len as u64;
+            match ops_start <= operations.length && ops_len <= operations.length - ops_start {
+                true -> replace_block_op_uses(operations, arguments, ops_start, ops_start + ops_len, old_value_id, new_value_id),
+                false -> {}
+            };
+            let old_u32: u32 = old_value_id as u32;
+            let new_u32: u32 = new_value_id as u32;
+            match terminators[block_index].value_id == old_u32 {
+                true -> {
+                    terminators[block_index].value_id = new_u32;
+                },
+                false -> {}
+            };
+            replace_argument_span_value(arguments, terminators[block_index].returned_fields, old_u32, new_u32);
+            replace_edge_argument_value(bindings, terminators[block_index].scalar_edges.taken, old_u32, new_u32);
+            replace_edge_argument_value(bindings, terminators[block_index].scalar_edges.other, old_u32, new_u32);
+            replace_all_uses_in_function(blocks, terminators, operations, bindings, arguments, block_index + 1u64, block_end, old_value_id, new_value_id)
+        },
+        false -> {}
+    };
+}
+
+machine remove_param_from_edge(
+    bindings: @mutable [|abstract_ir|::ScalarBinding],
+    edge: |abstract_ir|::ScalarEdge,
+    parameter_id: u32
+) -> |abstract_ir|::ScalarEdge {
+    let edge_start: u64 = edge.start as u64;
+    let edge_count: u64 = edge.count as u64;
+    let outcome: |abstract_ir|::ScalarEdge = match edge_start <= bindings.length && edge_count <= bindings.length - edge_start {
+        false -> edge,
+        true -> {
+            let new_count: u64 = compact_bindings(bindings, edge_start, edge_count, 0u64, 0u64, parameter_id);
+            zero_vacated_slots(bindings, edge_start + new_count, edge_start + edge_count);
+            |abstract_ir|::ScalarEdge { start: edge.start, count: new_count as u32 }
+        }
+    };
+    outcome
+
+    machine compact_bindings(
+        binding_rows: @mutable [|abstract_ir|::ScalarBinding],
+        span_start: u64,
+        span_count: u64,
+        read_offset: u64,
+        write_offset: u64,
+        removed_parameter: u32
+    ) -> u64
+        requires span_start <= binding_rows.length && span_count <= binding_rows.length - span_start
+        requires write_offset <= read_offset && read_offset <= span_count
+        ensures result <= span_count
+        terminates by span_count - read_offset
+    {
+        let outcome: u64 = match read_offset < span_count {
+            false -> write_offset,
+            true -> {
+                let read_index: u64 = span_start + read_offset;
+                let write_index: u64 = span_start + write_offset;
+                match binding_rows[read_index].parameter == removed_parameter {
+                    true -> compact_bindings(binding_rows, span_start, span_count, read_offset + 1u64, write_offset, removed_parameter),
+                    false -> {
+                        match write_offset != read_offset {
+                            true -> {
+                                binding_rows[write_index] = binding_rows[read_index];
+                            },
+                            false -> {}
+                        };
+                        compact_bindings(binding_rows, span_start, span_count, read_offset + 1u64, write_offset + 1u64, removed_parameter)
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine zero_vacated_slots(
+        binding_rows: @mutable [|abstract_ir|::ScalarBinding],
+        slot_index: u64,
+        slot_end: u64
+    )
+        requires slot_index <= slot_end && slot_end <= binding_rows.length
+        terminates by slot_end - slot_index
+    {
+        match slot_index < slot_end {
+            true -> {
+                binding_rows[slot_index] = |abstract_ir|::ScalarBinding { .. };
+                zero_vacated_slots(binding_rows, slot_index + 1u64, slot_end)
+            },
+            false -> {}
+        };
+    }
+}
+
+machine remove_param_from_incoming_edges(
+    terminators: @mutable [|abstract_ir|::AbstractTerminatorEntry],
+    bindings: @mutable [|abstract_ir|::ScalarBinding],
+    block_index: u64,
+    block_end: u64,
+    target_block_id: u64,
+    parameter_id: u32
+)
+    requires block_index <= block_end && block_end <= terminators.length
+    terminates by block_end - block_index
+{
+    match block_index < block_end {
+        true -> {
+            let terminator_kind: u8 = terminators[block_index].terminator_kind;
+            match terminator_kind == |abstract_ir|::ADMIT_TERM_JUMP {
+                true -> {
+                    match terminators[block_index].true_target_block == target_block_id {
+                        true -> {
+                            let compacted_taken: |abstract_ir|::ScalarEdge = remove_param_from_edge(
+                                bindings,
+                                terminators[block_index].scalar_edges.taken,
+                                parameter_id
+                            );
+                            terminators[block_index].scalar_edges.taken = compacted_taken;
+                        },
+                        false -> {}
+                    };
+                },
+                false -> {
+                    match terminator_kind == |abstract_ir|::ADMIT_TERM_BRANCH {
+                        true -> {
+                            match terminators[block_index].true_target_block == target_block_id {
+                                true -> {
+                                    let compacted_taken: |abstract_ir|::ScalarEdge = remove_param_from_edge(
+                                        bindings,
+                                        terminators[block_index].scalar_edges.taken,
+                                        parameter_id
+                                    );
+                                    terminators[block_index].scalar_edges.taken = compacted_taken;
+                                },
+                                false -> {}
+                            };
+                            match terminators[block_index].false_target_block == target_block_id {
+                                true -> {
+                                    let compacted_other: |abstract_ir|::ScalarEdge = remove_param_from_edge(
+                                        bindings,
+                                        terminators[block_index].scalar_edges.other,
+                                        parameter_id
+                                    );
+                                    terminators[block_index].scalar_edges.other = compacted_other;
+                                },
+                                false -> {}
+                            };
+                        },
+                        false -> {}
+                    };
+                }
+            };
+            remove_param_from_incoming_edges(terminators, bindings, block_index + 1u64, block_end, target_block_id, parameter_id)
+        },
+        false -> {}
+    };
+}
+
+machine eliminate_invariant_params_for_block(
+    blocks: @mutable [|abstract_ir|::AbstractBlockEntry],
+    terminators: @mutable [|abstract_ir|::AbstractTerminatorEntry],
+    operations: @mutable [|abstract_ir|::AbstractOperationEntry],
+    bindings: @mutable [|abstract_ir|::ScalarBinding],
+    arguments: @mutable [u32],
+    block_start: u64,
+    block_end: u64,
+    target_block_index: u64,
+    target_block_id: u64,
+    target_block_offset: u16,
+    scalar_param_count: u64,
+    defined_by_op: @[bool8],
+    used_by_obligated_op: @[bool8],
+    multi_block_param: @[bool8],
+    owner_block_offset: @mutable [u16],
+    parameter_id: u64,
+    eliminated_count: u64
+) -> u64
+    requires block_start <= target_block_index && target_block_index < block_end && block_end <=
+    blocks.length && block_end <= terminators.length
+    requires defined_by_op.length == INV_PARAM_VREG_LIMIT
+        && used_by_obligated_op.length == INV_PARAM_VREG_LIMIT
+        && multi_block_param.length == INV_PARAM_VREG_LIMIT
+        && owner_block_offset.length == INV_PARAM_VREG_LIMIT
+    requires parameter_id <= INV_PARAM_VREG_LIMIT
+    terminates by INV_PARAM_VREG_LIMIT - parameter_id
+{
+    let outcome: u64 = match parameter_id < INV_PARAM_VREG_LIMIT {
+        false -> eliminated_count,
+        true -> {
+            let is_candidate: bool8 = parameter_id > scalar_param_count && !defined_by_op[parameter_id] && !multi_block_param[parameter_id] && !used_by_obligated_op[parameter_id]
+                && owner_block_offset[parameter_id] == target_block_offset;
+            let next_eliminated: u64 = match is_candidate {
+                false -> eliminated_count,
+                true -> {
+                    let initial_state: InvariantCheckState = InvariantCheckState {
+                        disqualified: false,
+                        has_replacement: false,
+                        replacement_value: 0u64
+                    };
+                    let check_state: InvariantCheckState = check_param_invariance_across_edges(
+                        @terminators[..],
+                        @bindings[..],
+                        block_start,
+                        block_end,
+                        target_block_id,
+                        target_block_offset,
+                        parameter_id,
+                        @owner_block_offset[..],
+                        multi_block_param,
+                        initial_state
+                    );
+                    let replacement_value: u64 = check_state.replacement_value;
+                    let can_eliminate: bool8 = !check_state.disqualified && check_state.has_replacement && replacement_value != 0u64 && replacement_value != parameter_id
+                        && replacement_value < INV_PARAM_VREG_LIMIT;
+                    match can_eliminate {
+                        false -> eliminated_count,
+                        true -> {
+                            replace_all_uses_in_function(
+                                @blocks[..],
+                                terminators,
+                                operations,
+                                bindings,
+                                arguments,
+                                block_start,
+                                block_end,
+                                parameter_id,
+                                replacement_value
+                            );
+                            remove_param_from_incoming_edges(terminators, bindings, block_start, block_end, target_block_id, parameter_id as u32);
+                            match blocks[target_block_index].scalar_param_count > 0u64 {
+                                true -> {
+                                    blocks[target_block_index].scalar_param_count = blocks[target_block_index].scalar_param_count - 1u64;
+                                },
+                                false -> {}
+                            };
+                            owner_block_offset[parameter_id] = OWNER_BLOCK_NONE;
+                            eliminated_count +| 1u64
+                        }
+                    }
+                }
+            };
+            eliminate_invariant_params_for_block(
+                blocks,
+                terminators,
+                operations,
+                bindings,
+                arguments,
+                block_start,
+                block_end,
+                target_block_index,
+                target_block_id,
+                target_block_offset,
+                scalar_param_count,
+                defined_by_op,
+                used_by_obligated_op,
+                multi_block_param,
+                owner_block_offset,
+                parameter_id + 1u64,
+                next_eliminated
+            )
+        }
+    };
+    outcome
+}
+
+machine run_elimination_round(
+    blocks: @mutable [|abstract_ir|::AbstractBlockEntry],
+    terminators: @mutable [|abstract_ir|::AbstractTerminatorEntry],
+    operations: @mutable [|abstract_ir|::AbstractOperationEntry],
+    bindings: @mutable [|abstract_ir|::ScalarBinding],
+    arguments: @mutable [u32],
+    block_start: u64,
+    block_index: u64,
+    block_end: u64,
+    entry_block_id: u64,
+    scalar_param_count: u64,
+    defined_by_op: @[bool8],
+    used_by_obligated_op: @[bool8],
+    multi_block_param: @[bool8],
+    owner_block_offset: @mutable [u16],
+    eliminated_count: u64
+) -> u64
+    requires block_start <= block_index && block_index <= block_end && block_end <=
+    blocks.length && block_end <= terminators.length
+    requires block_end - block_start <= INV_PARAM_BLOCK_LIMIT
+    requires defined_by_op.length == INV_PARAM_VREG_LIMIT
+        && used_by_obligated_op.length == INV_PARAM_VREG_LIMIT
+        && multi_block_param.length == INV_PARAM_VREG_LIMIT
+        && owner_block_offset.length == INV_PARAM_VREG_LIMIT
+    terminates by block_end - block_index
+{
+    let outcome: u64 = match block_index < block_end {
+        false -> eliminated_count,
+        true -> {
+            let block_id: u64 = blocks[block_index].row.block_id as u64;
+            let next_eliminated: u64 = match block_id == entry_block_id {
+                true -> eliminated_count,
+                false ->
+                    eliminate_invariant_params_for_block(
+                        blocks,
+                        terminators,
+                        operations,
+                        bindings,
+                        arguments,
+                        block_start,
+                        block_end,
+                        block_index,
+                        block_id,
+                        (block_index - block_start) as u16,
+                        scalar_param_count,
+                        defined_by_op,
+                        used_by_obligated_op,
+                        multi_block_param,
+                        owner_block_offset,
+                        1u64,
+                        eliminated_count
+                    )
+            };
+            run_elimination_round(
+                blocks,
+                terminators,
+                operations,
+                bindings,
+                arguments,
+                block_start,
+                block_index + 1u64,
+                block_end,
+                entry_block_id,
+                scalar_param_count,
+                defined_by_op,
+                used_by_obligated_op,
+                multi_block_param,
+                owner_block_offset,
+                next_eliminated
+            )
+        }
+    };
+    outcome
+}
+
+machine run_elimination_rounds(
+    blocks: @mutable [|abstract_ir|::AbstractBlockEntry],
+    terminators: @mutable [|abstract_ir|::AbstractTerminatorEntry],
+    operations: @mutable [|abstract_ir|::AbstractOperationEntry],
+    bindings: @mutable [|abstract_ir|::ScalarBinding],
+    arguments: @mutable [u32],
+    block_start: u64,
+    block_end: u64,
+    entry_block_id: u64,
+    scalar_param_count: u64,
+    defined_by_op: @[bool8],
+    used_by_obligated_op: @[bool8],
+    multi_block_param: @[bool8],
+    owner_block_offset: @mutable [u16],
+    remaining_rounds: u64,
+    eliminated_total: u64
+) -> u64
+    requires block_start <= block_end && block_end <=
+    blocks.length && block_end <= terminators.length
+    requires block_end - block_start <= INV_PARAM_BLOCK_LIMIT
+    requires defined_by_op.length == INV_PARAM_VREG_LIMIT
+        && used_by_obligated_op.length == INV_PARAM_VREG_LIMIT
+        && multi_block_param.length == INV_PARAM_VREG_LIMIT
+        && owner_block_offset.length == INV_PARAM_VREG_LIMIT
+    terminates by remaining_rounds
+{
+    let outcome: u64 = match remaining_rounds == 0u64 {
+        true -> eliminated_total,
+        false -> {
+            let eliminated_in_round: u64 = run_elimination_round(
+                blocks,
+                terminators,
+                operations,
+                bindings,
+                arguments,
+                block_start,
+                block_start,
+                block_end,
+                entry_block_id,
+                scalar_param_count,
+                defined_by_op,
+                used_by_obligated_op,
+                multi_block_param,
+                owner_block_offset,
+                0u64
+            );
+            match eliminated_in_round == 0u64 {
+                true -> eliminated_total,
+                false ->
+                    run_elimination_rounds(
+                        blocks,
+                        terminators,
+                        operations,
+                        bindings,
+                        arguments,
+                        block_start,
+                        block_end,
+                        entry_block_id,
+                        scalar_param_count,
+                        defined_by_op,
+                        used_by_obligated_op,
+                        multi_block_param,
+                        owner_block_offset,
+                        remaining_rounds - 1u64,
+                        eliminated_total +| eliminated_in_round
+                    )
+            }
+        }
+    };
+    outcome
+}
+
+machine eliminate_single_function(
+    function_entry: @|abstract_ir|::AbstractFunctionEntry,
+    blocks: @mutable [|abstract_ir|::AbstractBlockEntry],
+    terminators: @mutable [|abstract_ir|::AbstractTerminatorEntry],
+    operations: @mutable [|abstract_ir|::AbstractOperationEntry],
+    bindings: @mutable [|abstract_ir|::ScalarBinding],
+    arguments: @mutable [u32],
+    scratch: @mutable InvariantParamScratch
+) -> u64 {
+    let blocks_start: u64 = function_entry.row.blocks_start as u64;
+    let blocks_len: u64 = function_entry.row.blocks_len as u64;
+    let scalar_param_count: u64 = function_entry.signature.scalar_params.count as u64;
+    let entry_block_id: u64 = function_entry.row.entry_block_id as u64;
+    let outcome: u64 = match function_entry.assembly_verbatim || blocks_len <= 1u64 || blocks_len > INV_PARAM_BLOCK_LIMIT || blocks_start > blocks.length
+            || blocks_len > blocks.length - blocks_start || blocks_start > terminators.length || blocks_len > terminators.length - blocks_start {
+        true -> 0u64,
+        false -> {
+            let block_end: u64 = blocks_start + blocks_len;
+            reset_scratch_tables(
+                @mutable scratch.defined_by_op[..],
+                @mutable scratch.used_by_obligated_op[..],
+                @mutable scratch.multi_block_param[..],
+                @mutable scratch.owner_block_offset[..],
+                scalar_param_count,
+                0u64
+            );
+            let eligible: bool8 = prescan_function(
+                @blocks[..],
+                @terminators[..],
+                @operations[..],
+                @bindings[..],
+                @arguments[..],
+                blocks_start,
+                blocks_start,
+                block_end,
+                @mutable scratch.defined_by_op[..],
+                @mutable scratch.used_by_obligated_op[..],
+                @mutable scratch.owner_block_offset[..],
+                @mutable scratch.multi_block_param[..]
+            );
+            match eligible {
+                false -> 0u64,
+                true ->
+                    run_elimination_rounds(
+                        blocks,
+                        terminators,
+                        operations,
+                        bindings,
+                        arguments,
+                        blocks_start,
+                        block_end,
+                        entry_block_id,
+                        scalar_param_count,
+                        @scratch.defined_by_op[..],
+                        @scratch.used_by_obligated_op[..],
+                        @scratch.multi_block_param[..],
+                        @mutable scratch.owner_block_offset[..],
+                        INV_PARAM_ROUND_LIMIT,
+                        0u64
+                    )
+            }
+        }
+    };
+    outcome
+}
+
+public machine eliminate_invariant_block_parameters(
+    functions: @[|abstract_ir|::AbstractFunctionEntry],
+    function_count: u64,
+    blocks: @mutable [|abstract_ir|::AbstractBlockEntry],
+    terminators: @mutable [|abstract_ir|::AbstractTerminatorEntry],
+    operations: @mutable [|abstract_ir|::AbstractOperationEntry],
+    bindings: @mutable [|abstract_ir|::ScalarBinding],
+    arguments: @mutable [u32]
+) -> u64 {
+    let bounded_function_count: u64 = match function_count <= functions.length {
+        true -> function_count,
+        false -> functions.length
+    };
+    mutable scratch: InvariantParamScratch = InvariantParamScratch { .. };
+    visit_functions(functions, 0u64, bounded_function_count, blocks, terminators, operations, bindings, arguments, @mutable scratch, 0u64)
+
+    machine visit_functions(
+        source_functions: @[|abstract_ir|::AbstractFunctionEntry],
+        function_index: u64,
+        function_limit: u64,
+        mutable_blocks: @mutable [|abstract_ir|::AbstractBlockEntry],
+        mutable_terminators: @mutable [|abstract_ir|::AbstractTerminatorEntry],
+        mutable_operations: @mutable [|abstract_ir|::AbstractOperationEntry],
+        mutable_bindings: @mutable [|abstract_ir|::ScalarBinding],
+        mutable_arguments: @mutable [u32],
+        pass_scratch: @mutable InvariantParamScratch,
+        total_eliminated: u64
+    ) -> u64
+        requires function_index <= function_limit && function_limit <= source_functions.length
+        terminates by function_limit - function_index
+    {
+        let outcome: u64 = match function_index < function_limit {
+            false -> total_eliminated,
+            true -> {
+                let function_eliminated: u64 = eliminate_single_function(
+                    @source_functions[function_index],
+                    mutable_blocks,
+                    mutable_terminators,
+                    mutable_operations,
+                    mutable_bindings,
+                    mutable_arguments,
+                    pass_scratch
+                );
+                visit_functions(
+                    source_functions,
+                    function_index + 1u64,
+                    function_limit,
+                    mutable_blocks,
+                    mutable_terminators,
+                    mutable_operations,
+                    mutable_bindings,
+                    mutable_arguments,
+                    pass_scratch,
+                    total_eliminated +| function_eliminated
+                )
+            }
+        };
+        outcome
+    }
+}
