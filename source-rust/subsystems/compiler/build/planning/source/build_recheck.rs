@@ -150,7 +150,7 @@ impl BuildRecheck {
                 .into());
             }
             let current_constants = BuildConstants {
-                folded_under_providers: false,
+                folded_under_providers: judgment.invocation.folded_under_providers,
                 read: judgment.invocation.evaluated_constants.clone(),
             };
             crate::build_execution::settle_rejoined_build_slice_from_side_tables(
@@ -497,6 +497,13 @@ pub mod test_support {
     pub fn swap_first_constant_value_with_second(product: &mut PlannedProduct) {
         let mismatched_value = product.evaluated.constants.read[1].value.clone();
         product.evaluated.constants.read[0].value = mismatched_value;
+    }
+
+    pub fn replace_interpreter_providers(
+        product: &mut PlannedProduct,
+        providers: source_compiler::InterpretedProviderSelections,
+    ) {
+        product.evaluated.interpreter_providers = providers;
     }
 
     pub fn has_product_scope_files(product: &PlannedProduct) -> bool {

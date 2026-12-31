@@ -371,16 +371,31 @@ impl SideTableBuildInterval {
         publication: terminal_codec::TerminalPublication,
         timings: &mut CompileTimings,
     ) -> Result<SideTableBuildJudgment, Vec<Diagnostic>> {
-        let prepared = self.prepare_bodies(timings)?;
-        self.lower_subject(&prepared, timings)?.check(timings)?;
-        self.judge_entry(entry, publication, Some(prepared), None, timings)
+        let (provider_conformance_symbols, prepared_provider_selections) =
+            self.resolve_provider_selections()?;
+        let (prepared, folded_under_providers) =
+            self.prepare_bodies(&prepared_provider_selections, timings)?;
+        self.lower_subject(
+            &prepared,
+            &provider_conformance_symbols,
+            &prepared_provider_selections,
+            timings,
+        )?
+        .check(timings)?;
+        self.judge_entry(
+            entry,
+            publication,
+            Some((prepared, folded_under_providers)),
+            None,
+            timings,
+        )
     }
 
     fn judge_entry(
         mut self,
         entry: BuildEntry<'_>,
         publication: terminal_codec::TerminalPublication,
-        prepared: Option<prepared_source::side_table::PreparedSideTable>,
+        prepared: Option<(prepared_source::side_table::PreparedSideTable, bool)>,
         proof_session: Option<&crate::ProofSession>,
         timings: &mut CompileTimings,
     ) -> Result<SideTableBuildJudgment, Vec<Diagnostic>> {
@@ -430,13 +445,25 @@ impl SideTableBuildInterval {
                 ]
             })?;
         let rejoinable_constants = self.rejoinable_const_declarations();
+        let (provider_conformance_symbols, prepared_provider_selections) =
+            self.resolve_provider_selections()?;
 
-        let prepared = match prepared.or_else(|| self.appended.take()) {
-            Some(prepared) => prepared,
-            None => self.prepare_bodies(timings)?,
+        let (prepared, folded_under_providers) = match prepared {
+            Some(prepared_with_provenance) => prepared_with_provenance,
+            None => match self
+                .appended
+                .take()
+                .filter(|_| prepared_provider_selections.is_empty())
+            {
+                Some(mut prepared) => {
+                    let folded_under_providers = self.settle_prepared_constants(&mut prepared)?;
+                    (prepared, folded_under_providers)
+                }
+                None => self.prepare_bodies(&prepared_provider_selections, timings)?,
+            },
         };
         let Self {
-            providers,
+            providers: _,
             program,
             files,
             appended: _,
@@ -489,123 +516,6 @@ impl SideTableBuildInterval {
             files.as_ref(),
             crate::driver::declaration_usage::AdvisoryRoots::Build(entry_span.source_id),
         );
-
-        let mut provider_conformance_symbols: Vec<(u32, bool)> = Vec::new();
-        let mut prepared_provider_selections: Vec<
-            prepared_typed_trees_to_lowered_program::side_table_lowering::PreparedProviderSelection,
-        > = Vec::new();
-        if !providers.explicit.is_empty() || !providers.defaults.is_empty() {
-            use prepared_typed_trees_to_lowered_program::side_table_lowering::{
-                DeclaredBoundaryMethod, PreparedProviderSelection,
-            };
-            use semantic_vocabulary::source_selections::ProductTarget;
-            let interpreter_target = ProductTarget::Interpreter.canonical_name();
-            let choices =
-                crate::compile_product::provider_choices::prepare_provider_choices_from_side_tables(
-                    &providers.explicit,
-                    &providers.defaults,
-                    Some(interpreter_target),
-                )?;
-            for selection in &choices.selections {
-                let Some(trait_def) = program
-                    .resolved
-                    .unique_item_for_symbol(&program.ast, selection.subject.symbol)
-                    .and_then(|handle| {
-                        let Item::Trait(trait_def) = program.ast.root_item(handle) else {
-                            return None;
-                        };
-                        trait_def.is_boundary.then_some(trait_def)
-                    })
-                else {
-                    continue;
-                };
-                let Some(conformance) = program
-                    .resolved
-                    .unique_item_for_symbol(&program.ast, selection.provider.symbol)
-                    .and_then(|handle| {
-                        let Item::Conformance(conformance) = program.ast.root_item(handle) else {
-                            return None;
-                        };
-                        Some(conformance)
-                    })
-                else {
-                    continue;
-                };
-                if program
-                    .resolved
-                    .conformance_trait(selection.provider.symbol)
-                    != Some(selection.subject.symbol)
-                {
-                    return Err(vec![Diagnostic::error(
-                        "selected Build provider does not implement the resolved boundary service",
-                    )]);
-                }
-                let conf_sym = selection.provider.symbol.raw();
-                if !provider_conformance_symbols
-                    .iter()
-                    .any(|&(symbol, _)| symbol == conf_sym)
-                {
-                    provider_conformance_symbols.push((conf_sym, true));
-                }
-                let schema_name = trait_def.name.as_str(&program.ast).to_owned();
-                let provider_name = conformance
-                    .alias
-                    .as_ref()
-                    .map(|alias| alias.as_str(&program.ast))
-                    .unwrap_or(&selection.provider.path)
-                    .to_owned();
-                let package = files
-                    .get(conformance.trait_name.source_span().source_id)
-                    .and_then(|file| file.package_identity);
-                let custody = match package {
-                    Some(pkg) => {
-                        semantic_vocabulary::compiler_evaluation::DeclarationCustody::Package(pkg)
-                    }
-                    None => {
-                        semantic_vocabulary::compiler_evaluation::DeclarationCustody::UnownedUser
-                    }
-                };
-                let methods = DeclaredBoundaryMethod::for_trait_with_parents(
-                    &program.ast,
-                    &program.dense_index,
-                    &program.resolved,
-                    selection.subject.symbol,
-                    trait_def,
-                )
-                .map_err(|reason| vec![Diagnostic::error(reason)])?;
-                if methods.is_empty() {
-                    continue;
-                }
-                if !prepared_provider_selections.iter().any(|row| {
-                    row.selected
-                        && row.target_name.as_ref() == interpreter_target
-                        && row.trait_symbol_id == selection.subject.symbol.raw()
-                        && row.conformance_symbol_id == conf_sym
-                }) {
-                    prepared_provider_selections.push(PreparedProviderSelection {
-                        composition_mode: selection.composition_mode,
-                        target_name: std::sync::Arc::from(interpreter_target),
-                        schema_name: std::sync::Arc::from(schema_name),
-                        schema_application: None,
-                        trait_symbol_id: selection.subject.symbol.raw(),
-                        provider_name: std::sync::Arc::from(provider_name),
-                        provider_application: None,
-                        conformance_symbol_id: conf_sym,
-                        subject_type_args: Vec::new(),
-                        subject_type_arg_domains: Vec::new(),
-                        provider_type_args: Vec::new(),
-                        provider_type_arg_refs: Vec::new(),
-                        package,
-                        custody,
-                        selected: true,
-                        physical_entry: None,
-                        exported: false,
-                        methods,
-                        member_overrides: Vec::new(),
-                    });
-                }
-            }
-        }
 
         let prepared_bodies = stats.prepared.machine_count;
         let prelude_reuse = frontend
@@ -768,6 +678,7 @@ impl SideTableBuildInterval {
                 build_receiver_validation,
                 rejoinable_constants,
                 evaluated_constants,
+                folded_under_providers,
                 resolved_provider_backings,
             },
             declaration_usage,
@@ -781,34 +692,215 @@ impl SideTableBuildInterval {
         self,
         timings: &mut CompileTimings,
     ) -> Result<(Vec<ConstantRead>, crate::DeclarationUsageAdvisories), Vec<Diagnostic>> {
-        let prepared = self.prepare_bodies(timings)?;
-        let subject = self.lower_subject(&prepared, timings)?;
+        let (provider_conformance_symbols, prepared_provider_selections) =
+            self.resolve_provider_selections()?;
+        let (prepared, _folded_under_providers) =
+            self.prepare_bodies(&prepared_provider_selections, timings)?;
+        let subject = self.lower_subject(
+            &prepared,
+            &provider_conformance_symbols,
+            &prepared_provider_selections,
+            timings,
+        )?;
         drop(prepared);
         drop(self);
         subject.check(timings)
     }
 
+    fn resolve_provider_selections(
+        &self,
+    ) -> Result<
+        (
+            Vec<(u32, bool)>,
+            Vec<
+                prepared_typed_trees_to_lowered_program::side_table_lowering::PreparedProviderSelection,
+            >,
+        ),
+        Vec<Diagnostic>,
+    >{
+        use prepared_typed_trees_to_lowered_program::side_table_lowering::{
+            DeclaredBoundaryMethod, PreparedProviderSelection,
+        };
+        use semantic_vocabulary::source_selections::ProductTarget;
+        use syntax_trees::item::Item;
+
+        let mut provider_conformance_symbols: Vec<(u32, bool)> = Vec::new();
+        let mut prepared_provider_selections: Vec<PreparedProviderSelection> = Vec::new();
+        if self.providers.explicit.is_empty() && self.providers.defaults.is_empty() {
+            return Ok((provider_conformance_symbols, prepared_provider_selections));
+        }
+
+        let interpreter_target = ProductTarget::Interpreter.canonical_name();
+        let choices =
+            crate::compile_product::provider_choices::prepare_provider_choices_from_side_tables(
+                &self.providers.explicit,
+                &self.providers.defaults,
+                Some(interpreter_target),
+            )?;
+        for selection in &choices.selections {
+            let Some(trait_def) = self
+                .program
+                .resolved
+                .unique_item_for_symbol(&self.program.ast, selection.subject.symbol)
+                .and_then(|handle| {
+                    let Item::Trait(trait_def) = self.program.ast.root_item(handle) else {
+                        return None;
+                    };
+                    trait_def.is_boundary.then_some(trait_def)
+                })
+            else {
+                continue;
+            };
+            let Some(conformance) = self
+                .program
+                .resolved
+                .unique_item_for_symbol(&self.program.ast, selection.provider.symbol)
+                .and_then(|handle| {
+                    let Item::Conformance(conformance) = self.program.ast.root_item(handle) else {
+                        return None;
+                    };
+                    Some(conformance)
+                })
+            else {
+                continue;
+            };
+            if self
+                .program
+                .resolved
+                .conformance_trait(selection.provider.symbol)
+                != Some(selection.subject.symbol)
+            {
+                return Err(vec![Diagnostic::error(
+                    "selected Build provider does not implement the resolved boundary service",
+                )]);
+            }
+            let conf_sym = selection.provider.symbol.raw();
+            if !provider_conformance_symbols
+                .iter()
+                .any(|&(symbol, _)| symbol == conf_sym)
+            {
+                provider_conformance_symbols.push((conf_sym, true));
+            }
+            let schema_name = trait_def.name.as_str(&self.program.ast).to_owned();
+            let provider_name = conformance
+                .alias
+                .as_ref()
+                .map(|alias| alias.as_str(&self.program.ast))
+                .unwrap_or(&selection.provider.path)
+                .to_owned();
+            let package = self
+                .files
+                .get(conformance.trait_name.source_span().source_id)
+                .and_then(|file| file.package_identity);
+            let custody = match package {
+                Some(pkg) => {
+                    semantic_vocabulary::compiler_evaluation::DeclarationCustody::Package(pkg)
+                }
+                None => semantic_vocabulary::compiler_evaluation::DeclarationCustody::UnownedUser,
+            };
+            let methods = DeclaredBoundaryMethod::for_trait_with_parents(
+                &self.program.ast,
+                &self.program.dense_index,
+                &self.program.resolved,
+                selection.subject.symbol,
+                trait_def,
+            )
+            .map_err(|reason| vec![Diagnostic::error(reason)])?;
+            if methods.is_empty() {
+                continue;
+            }
+            if !prepared_provider_selections.iter().any(|row| {
+                row.selected
+                    && row.target_name.as_ref() == interpreter_target
+                    && row.trait_symbol_id == selection.subject.symbol.raw()
+                    && row.conformance_symbol_id == conf_sym
+            }) {
+                prepared_provider_selections.push(PreparedProviderSelection {
+                    composition_mode: selection.composition_mode,
+                    target_name: std::sync::Arc::from(interpreter_target),
+                    schema_name: std::sync::Arc::from(schema_name),
+                    schema_application: None,
+                    trait_symbol_id: selection.subject.symbol.raw(),
+                    provider_name: std::sync::Arc::from(provider_name),
+                    provider_application: None,
+                    conformance_symbol_id: conf_sym,
+                    subject_type_args: Vec::new(),
+                    subject_type_arg_domains: Vec::new(),
+                    provider_type_args: Vec::new(),
+                    provider_type_arg_refs: Vec::new(),
+                    package,
+                    custody,
+                    selected: true,
+                    physical_entry: None,
+                    exported: false,
+                    methods,
+                    member_overrides: Vec::new(),
+                });
+            }
+        }
+        Ok((provider_conformance_symbols, prepared_provider_selections))
+    }
+
+    fn settle_prepared_constants(
+        &self,
+        prepared: &mut prepared_source::side_table::PreparedSideTable,
+    ) -> Result<bool, Vec<Diagnostic>> {
+        let interpreter_target =
+            semantic_vocabulary::source_selections::ProductTarget::Interpreter.canonical_name();
+        let targets = [interpreter_target];
+        crate::driver::prepare_typed_source::settle_stage04_side_table_constants_with_providers(
+            &self.program,
+            prepared,
+            &[],
+            crate::compile_time_invocations::ConstantProviderInputs {
+                targets: &targets,
+                explicit: &self.providers.explicit,
+                defaults: &self.providers.defaults,
+            },
+        )
+    }
+
     fn prepare_bodies(
         &self,
+        prepared_provider_selections: &[prepared_typed_trees_to_lowered_program::side_table_lowering::PreparedProviderSelection],
         timings: &mut CompileTimings,
-    ) -> Result<prepared_source::side_table::PreparedSideTable, Vec<Diagnostic>> {
+    ) -> Result<(prepared_source::side_table::PreparedSideTable, bool), Vec<Diagnostic>> {
         let program = &self.program;
         let typed_nodes = session::nodes(program);
-        crate::driver::frontend_pipeline::FrontendPipeline::new(
+        let explicit_provider_bindings: Vec<
+            typed_trees_to_prepared_typed_trees::ExplicitProviderBinding,
+        > = prepared_provider_selections
+            .iter()
+            .map(
+                |row| typed_trees_to_prepared_typed_trees::ExplicitProviderBinding {
+                    requirement_symbol_id: row.trait_symbol_id,
+                    provider_symbol_id: row.conformance_symbol_id,
+                    kind: prepared_source::side_table::ProviderBindingKind::BoundaryRequirement,
+                },
+            )
+            .collect();
+        let mut prepared = crate::driver::frontend_pipeline::FrontendPipeline::new(
             crate::driver::frontend_pipeline::FrontendMode::Build,
             timings,
         )
         .stage04_prepare(
             program,
             typed_nodes,
-            typed_trees_to_prepared_typed_trees::PreparationOptions::default(),
-            true,
-        )
+            typed_trees_to_prepared_typed_trees::PreparationOptions {
+                explicit_provider_bindings: &explicit_provider_bindings,
+                ..Default::default()
+            },
+            false,
+        )?;
+        let folded_under_providers = self.settle_prepared_constants(&mut prepared)?;
+        Ok((prepared, folded_under_providers))
     }
 
     fn lower_subject(
         &self,
         prepared: &prepared_source::side_table::PreparedSideTable,
+        provider_conformance_symbols: &[(u32, bool)],
+        prepared_provider_selections: &[prepared_typed_trees_to_lowered_program::side_table_lowering::PreparedProviderSelection],
         timings: &mut CompileTimings,
     ) -> Result<LoweredBuildSubject, Vec<Diagnostic>> {
         use prepared_typed_trees_to_lowered_program::{
@@ -860,6 +952,8 @@ impl SideTableBuildInterval {
             },
             SideTableLoweringRequest {
                 sources: Some(files.as_ref()),
+                provider_conformance_symbols,
+                prepared_provider_selections,
                 publication,
                 ..Default::default()
             },
@@ -930,11 +1024,41 @@ fn collect_evaluated_constant_reads(
     use prepared_source::side_table::PreparedConstValue;
     use syntax_trees::item::Item;
 
+    let mut boundary_traits: Vec<u32> = ast
+        .root_item_handles()
+        .iter()
+        .copied()
+        .filter(
+            |&item| matches!(ast.root_item(item), Item::Trait(trait_def) if trait_def.is_boundary),
+        )
+        .filter_map(|item| {
+            resolved
+                .item_symbol(dense_index, item)
+                .map(|symbol| symbol.raw())
+        })
+        .collect();
+    boundary_traits.sort_unstable();
+    boundary_traits.dedup();
+
     let mut reads = Vec::new();
     for &item_handle in &ast.roots.items {
         let Item::Const(constant) = ast.root_item(item_handle) else {
             continue;
         };
+        if let Some(const_type_sym) =
+            resolved.type_symbol(dense_index, constant.declaration.type_reference)
+            && boundary_traits.binary_search(&const_type_sym.raw()).is_ok()
+        {
+            continue;
+        }
+        if constant.value().is_valid()
+            && matches!(
+                ast.expressions.expression(constant.value()),
+                syntax_trees::expression::ExpressionNode::RequirementBinding(_)
+            )
+        {
+            continue;
+        }
         let span = constant.name.source_span();
         let Some(source_file) = files.file_at(span) else {
             continue;
@@ -1246,6 +1370,7 @@ pub struct SideTableBuildInvocation {
         Result<symbol_resolved_trees::side_table::SymbolId, &'static str>,
     pub rejoinable_constants: Vec<(source_admission::SourceFile, Span, u64)>,
     pub evaluated_constants: Vec<ConstantRead>,
+    pub folded_under_providers: bool,
     pub resolved_provider_backings: Vec<ResolvedBuildProviderBacking>,
 }
 
@@ -3382,5 +3507,228 @@ machine build(builder: @mutable Build) {
         for (key, count, example) in buckets.iter().take(25) {
             eprintln!("  BUCKET {count:4}  {key}  (e.g. {example})");
         }
+    }
+
+    #[test]
+    fn build_folds_pure_machine_and_provider_constants_and_rejects_diverging_targets() {
+        use retained_product_selections::{RetainedProviderSelection, RetainedProviderSubject};
+        use semantic_vocabulary::source_selections::{CompositionMode, ProductTarget};
+        use source_admission::RetainedDeclaration;
+        use source_declarations::declaration_selection::BuildSelectionOrigin;
+
+        let text = r#"
+boundary trait ValueSource {
+    machine val() -> u64 reaches none;
+}
+
+ProviderOne satisfies ValueSource {
+    machine val() -> u64 reaches none { 11u64 }
+}
+
+ProviderTwo satisfies ValueSource {
+    machine val() -> u64 reaches none { 29u64 }
+}
+
+machine double_five() -> u64 reaches none { 10u64 }
+machine read_provider_val() -> u64 { ValueSource::val() }
+
+const PURE_VAL: u64 = double_five();
+const PROVIDER_VAL: u64 = read_provider_val();
+
+machine build() -> u64 reaches none {
+    PURE_VAL + PROVIDER_VAL
+}
+"#;
+        let (stage, source_id, entry_span) = build_stage_from_source(
+            "package/build.omg",
+            "package",
+            None,
+            SourceOrigin::User,
+            text,
+        );
+        let source_file = stage
+            .parsed
+            .files
+            .get(source_id)
+            .expect("fixture source file")
+            .clone();
+        let span_of = |needle: &str| {
+            let offset = text.find(needle).expect("needle present in fixture");
+            Span::new(offset, offset + needle.len())
+        };
+        let trait_decl = RetainedDeclaration::from_source_occurrence(
+            source_file.clone(),
+            span_of("ValueSource"),
+            symbols::SymbolKind::Trait,
+        );
+        let provider_one_decl = RetainedDeclaration::from_source_occurrence(
+            source_file.clone(),
+            span_of("ProviderOne"),
+            symbols::SymbolKind::Conformance,
+        );
+        let provider_two_decl = RetainedDeclaration::from_source_occurrence(
+            source_file.clone(),
+            span_of("ProviderTwo"),
+            symbols::SymbolKind::Conformance,
+        );
+        let entry_decl = RetainedDeclaration::from_source_occurrence(
+            source_file,
+            entry_span,
+            symbols::SymbolKind::Machine,
+        );
+        let origin = BuildSelectionOrigin::from_retained_parts(
+            entry_decl.clone(),
+            entry_decl,
+            entry_span,
+            None,
+        )
+        .expect("valid build selection origin");
+
+        let make_selection =
+            |provider: RetainedDeclaration, identity: &str, target: Option<ProductTarget>| {
+                RetainedProviderSelection {
+                    subject: RetainedProviderSubject::Declaration {
+                        declaration: trait_decl.clone(),
+                        identity: Box::from("ValueSource"),
+                        application: None,
+                    },
+                    provider,
+                    record_constants: Vec::new(),
+                    provider_identity: Box::from(identity),
+                    provider_application: None,
+                    target,
+                    composition_mode: CompositionMode::Fused,
+                    origin: origin.clone(),
+                }
+            };
+
+        // Positive twin: Build selects ProviderOne and folds both PURE_VAL and PROVIDER_VAL.
+        let mut providers_one = crate::InterpretedProviderSelections::default();
+        providers_one.extend_package_defaults([make_selection(
+            provider_one_decl.clone(),
+            "ProviderOne",
+            Some(ProductTarget::Interpreter),
+        )]);
+        let judgment_one = stage
+            .clone()
+            .prepare_side_table(&providers_one, &mut CompileTimings::default())
+            .and_then(|interval| {
+                interval.judge_and_publish(
+                    BuildEntry::Selected,
+                    terminal_codec::TerminalPublication::Invocation,
+                    &mut CompileTimings::default(),
+                )
+            })
+            .expect("Build with provider-folded constant must compile and settle");
+        assert!(
+            judgment_one.invocation.folded_under_providers,
+            "provider-folded Build constant must set folded_under_providers"
+        );
+        let pure_read = judgment_one
+            .invocation
+            .evaluated_constants
+            .iter()
+            .find(|read| read.name.as_ref() == "PURE_VAL")
+            .expect("PURE_VAL recorded in evaluated_constants");
+        assert_eq!(
+            pure_read.value.as_ref().and_then(|v| v.encoding()),
+            Some("i:10")
+        );
+        let provider_read_one = judgment_one
+            .invocation
+            .evaluated_constants
+            .iter()
+            .find(|read| read.name.as_ref() == "PROVIDER_VAL")
+            .expect("PROVIDER_VAL recorded in evaluated_constants");
+        assert_eq!(
+            provider_read_one.value.as_ref().and_then(|v| v.encoding()),
+            Some("i:11")
+        );
+
+        // Selecting ProviderTwo produces a distinct settled constant value.
+        let mut providers_two = crate::InterpretedProviderSelections::default();
+        providers_two.extend_package_defaults([make_selection(
+            provider_two_decl.clone(),
+            "ProviderTwo",
+            Some(ProductTarget::Interpreter),
+        )]);
+        let judgment_two = stage
+            .clone()
+            .prepare_side_table(&providers_two, &mut CompileTimings::default())
+            .and_then(|interval| {
+                interval.judge_and_publish(
+                    BuildEntry::Selected,
+                    terminal_codec::TerminalPublication::Invocation,
+                    &mut CompileTimings::default(),
+                )
+            })
+            .expect("Build with ProviderTwo must compile and settle");
+        assert!(judgment_two.invocation.folded_under_providers);
+        let provider_read_two = judgment_two
+            .invocation
+            .evaluated_constants
+            .iter()
+            .find(|read| read.name.as_ref() == "PROVIDER_VAL")
+            .expect("PROVIDER_VAL recorded under ProviderTwo");
+        assert_eq!(
+            provider_read_two.value.as_ref().and_then(|v| v.encoding()),
+            Some("i:29")
+        );
+
+        // Negative twin: two realized Product targets selecting diverging providers for
+        // PROVIDER_VAL must fail closed naming both diverging targets.
+        let interval = stage
+            .prepare_side_table(&Default::default(), &mut CompileTimings::default())
+            .expect("interval resolves and types");
+        let mut prepared = typed_trees_to_prepared_typed_trees::prepare_syntax_side_table(
+            &interval.program.ast,
+            &interval.program.dense_index,
+            &interval.program.resolved,
+            &interval.program.typed,
+        );
+        let diverging_selections = [
+            make_selection(
+                provider_one_decl,
+                "ProviderOne",
+                Some(ProductTarget::LinuxX86_64),
+            ),
+            make_selection(
+                provider_two_decl,
+                "ProviderTwo",
+                Some(ProductTarget::WindowsX86_64),
+            ),
+        ];
+        let diverging_explicit =
+            crate::compile_product::provider_declarations::rejoin_in_scope_from_side_tables(
+                &interval.program.ast,
+                &interval.program.dense_index,
+                &interval.program.resolved,
+                &interval.files,
+                &diverging_selections,
+                source_provenance::DependencyScope::Build,
+                false,
+            )
+            .expect("rejoin diverging target selections");
+        let target_names = [
+            ProductTarget::LinuxX86_64.canonical_name(),
+            ProductTarget::WindowsX86_64.canonical_name(),
+        ];
+        let diagnostics =
+            crate::driver::prepare_typed_source::settle_stage04_side_table_constants_with_providers(
+                &interval.program,
+                &mut prepared,
+                &[],
+                crate::compile_time_invocations::ConstantProviderInputs {
+                    targets: &target_names,
+                    explicit: &diverging_explicit,
+                    defaults: &[],
+                },
+            )
+            .expect_err("diverging target providers must fail closed");
+        let joined = diagnostics::join_messages(&diagnostics);
+        assert!(
+            joined.contains("linux_x86_64") && joined.contains("windows_x86_64"),
+            "diverging target diagnostic must name both targets: {joined}"
+        );
     }
 }

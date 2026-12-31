@@ -6,28 +6,35 @@ use diagnostics::Diagnostic;
 /// Settle a rejoined Build slice directly from a compiled
 /// [`source_compiler::SideTableBuildInvocation`] without constructing legacy `TypedTrees`.
 ///
-/// Fails closed if constants were folded under providers, if any read lacks a
-/// rejoinable declaration or value, or if `rejoinable_constants` differs from
-/// `current_constants`.
+/// Fails closed if provider-folding provenance differs between the executed and
+/// retyped Build contexts, if any read in either context lacks a rejoinable
+/// declaration or evaluated value, or if the rejoined `(const_id, value)` sets
+/// differ between `constants` and `current_constants`.
 pub fn settle_rejoined_build_slice_from_side_tables(
     constants: &BuildConstants,
     current_constants: &BuildConstants,
     rejoined: &source_compiler::SideTableBuildInvocation,
     subject_validation: BuildSubjectValidation,
 ) -> Result<source_compiler::compile_time_invocations::SourceCompletionAccounting, CompileFailure> {
-    if constants.folded_under_providers {
-        return Err(vec![Diagnostic::error(
-            "unsupported Build constant: constants folded during Build cannot yet be used in a Product typed after Build",
-        )
-        .with_refusal_kind(diagnostics::BuildRefusalKind::BuildAdmissionInvalid)]
+    if constants.folded_under_providers != current_constants.folded_under_providers {
+        return Err(vec![
+            Diagnostic::error(
+                "retyped Build constant provider-folding provenance differs from the executed Build context",
+            )
+            .with_refusal_kind(diagnostics::BuildRefusalKind::BuildAdmissionInvalid),
+        ]
         .into());
     }
-    if constants.read.is_empty() && subject_validation != BuildSubjectValidation::NeedsOwnerCheck {
+    if constants.read.is_empty()
+        && current_constants.read.is_empty()
+        && subject_validation != BuildSubjectValidation::NeedsOwnerCheck
+    {
         return Ok(Default::default());
     }
     let refusals = constants
         .read
         .iter()
+        .chain(current_constants.read.iter())
         .filter(|read| read.declaration.is_none() || read.value.is_none())
         .map(|read| {
             Diagnostic::error(format!(
@@ -268,5 +275,20 @@ mod tests {
             super::compare_rejoined_constants(&BuildConstants::default(), &current, &index)
                 .is_err()
         );
+
+        // Missing declaration or value in compare_rejoined_constants fails closed.
+        let mut missing_decl = current.clone();
+        missing_decl.read[0].declaration = None;
+        let refusals =
+            super::compare_rejoined_constants(&missing_decl, &current, &index).unwrap_err();
+        assert_eq!(refusals.len(), 1);
+        assert_admission_error(&refusals[0]);
+
+        let mut missing_value = current.clone();
+        missing_value.read[1].value = None;
+        let refusals =
+            super::compare_rejoined_constants(&current, &missing_value, &index).unwrap_err();
+        assert_eq!(refusals.len(), 1);
+        assert_admission_error(&refusals[0]);
     }
 }

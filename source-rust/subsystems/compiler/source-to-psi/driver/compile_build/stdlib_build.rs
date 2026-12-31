@@ -73,6 +73,7 @@ pub struct StdlibBuildCompanion {
     pub call_site_spans: Vec<(semantic_vocabulary::MachineId, u8, u64, SourceSpan)>,
     pub dependency_calls: Vec<StdlibBuildDependencyCall>,
     pub evaluated_constants: Vec<StdlibBuildConstantRead>,
+    pub folded_under_providers: bool,
     pub rejoinable_constants: Vec<(SourceId, Span, u64)>,
     pub resolved_provider_backings: Vec<ResolvedBuildProviderBacking>,
 }
@@ -385,6 +386,7 @@ pub fn encode_stdlib_build_psi(inputs: StdlibBuildEmissionInputs<'_>) -> Result<
             })
             .collect(),
         evaluated_constants,
+        folded_under_providers: invocation.folded_under_providers,
         rejoinable_constants,
         resolved_provider_backings: invocation.resolved_provider_backings.clone(),
     };
@@ -457,6 +459,7 @@ where
         call_site_spans,
         dependency_calls,
         evaluated_constants,
+        folded_under_providers,
         rejoinable_constants,
         resolved_provider_backings,
     } = companion;
@@ -555,6 +558,7 @@ where
             build_receiver_validation: Ok(receiver_symbol),
             rejoinable_constants: rebuilt_rejoinable_constants,
             evaluated_constants: rebuilt_evaluated_constants,
+            folded_under_providers,
             resolved_provider_backings,
         },
         declaration_usage: crate::DeclarationUsageAdvisories::default(),

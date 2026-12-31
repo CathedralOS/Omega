@@ -517,6 +517,7 @@ pub(crate) fn prepare_build_evaluation(
         .map(package_compilation::BuildSnapshotRequest::arguments)
         .unwrap_or_default();
     let evaluated_constants = std::mem::take(&mut invocation.evaluated_constants);
+    let folded_under_providers = invocation.folded_under_providers;
     let declaration_usage = judgment.declaration_usage;
     let execution = PreparedBuildExecution::prepare(
         invocation,
@@ -543,7 +544,7 @@ pub(crate) fn prepare_build_evaluation(
         restricted_build_requests,
         base_source_consumption_commitment,
         constants: crate::build_evaluation_result::BuildConstants {
-            folded_under_providers: false,
+            folded_under_providers,
             read: evaluated_constants,
         },
         interpreter_providers,
@@ -1108,9 +1109,11 @@ machine build(builder: @mutable BuildPlan) {
     }
 
     #[test]
-    fn rejoin_accepts_empty_constants_and_refuses_provider_folding() {
+    fn rejoin_settles_provider_folded_constants_and_fails_closed_on_drift_or_missing_facts() {
         let source = r#"
+const LIMIT: u64 = 4u64;
 machine build<'storage>(plan: @mutable BuildPlan<'storage>) reaches none {
+    let _limit: u64 = LIMIT;
     plan.product = BuildProduct::Package { name: "rejoin" };
 }
 "#;
@@ -1122,19 +1125,102 @@ machine build<'storage>(plan: @mutable BuildPlan<'storage>) reaches none {
             BuildSubjectValidation::Checked,
         )
         .expect("empty constants settle cleanly without TypedTrees");
-        let provider_folded = BuildConstants {
+
+        // Positive twin: provider-folded constants with matching provenance and values settle.
+        let matching_provider_folded = BuildConstants {
             folded_under_providers: true,
-            ..Default::default()
+            read: judgment.invocation.evaluated_constants.clone(),
         };
+        settle_rejoined_build_slice_from_side_tables(
+            &matching_provider_folded,
+            &matching_provider_folded,
+            &judgment.invocation,
+            BuildSubjectValidation::Checked,
+        )
+        .expect("matching provider-folded Build constants must settle on rejoin");
+
+        // Negative twin 1: provider-folding provenance drift (true vs false and false vs true).
+        let non_provider = BuildConstants {
+            folded_under_providers: false,
+            read: judgment.invocation.evaluated_constants.clone(),
+        };
+        let drift_err = settle_rejoined_build_slice_from_side_tables(
+            &matching_provider_folded,
+            &non_provider,
+            &judgment.invocation,
+            BuildSubjectValidation::Checked,
+        )
+        .expect_err("provider-folding provenance drift (true vs false) must fail closed");
+        assert!(
+            drift_err
+                .into_diagnostics()
+                .iter()
+                .any(|diag| diag.refusal_kind
+                    == Some(diagnostics::BuildRefusalKind::BuildAdmissionInvalid.into())),
+            "provenance drift must fail with BuildAdmissionInvalid"
+        );
         assert!(
             settle_rejoined_build_slice_from_side_tables(
-                &provider_folded,
-                &BuildConstants::default(),
+                &non_provider,
+                &matching_provider_folded,
                 &judgment.invocation,
                 BuildSubjectValidation::Checked,
             )
             .is_err(),
-            "provider-folded constants must fail closed on side-table rejoin"
+            "provider-folding provenance drift (false vs true) must fail closed"
+        );
+
+        // Negative twin 2: provider-folded constant value differs on rejoin.
+        let mut diverged_provider_folded = matching_provider_folded.clone();
+        diverged_provider_folded.read[0].value = Some("u:99".to_owned().into());
+        let value_err = settle_rejoined_build_slice_from_side_tables(
+            &matching_provider_folded,
+            &diverged_provider_folded,
+            &judgment.invocation,
+            BuildSubjectValidation::Checked,
+        )
+        .expect_err("diverging provider-folded constant value must fail closed");
+        let value_messages = diagnostics::join_messages(&value_err.into_diagnostics());
+        assert!(
+            value_messages.contains(
+                "retyped Build constant demand or value differs from the executed Build context"
+            ),
+            "unexpected value mismatch diagnostic: {value_messages}"
+        );
+
+        // Negative twin 3: missing declaration or missing value fails closed with BuildAdmissionInvalid.
+        let mut missing_declaration = matching_provider_folded.clone();
+        missing_declaration.read[0].declaration = None;
+        let missing_decl_err = settle_rejoined_build_slice_from_side_tables(
+            &missing_declaration,
+            &matching_provider_folded,
+            &judgment.invocation,
+            BuildSubjectValidation::Checked,
+        )
+        .expect_err("ConstantRead with declaration: None must fail closed");
+        assert!(
+            missing_decl_err
+                .into_diagnostics()
+                .iter()
+                .any(|diag| diag.refusal_kind
+                    == Some(diagnostics::BuildRefusalKind::BuildAdmissionInvalid.into()))
+        );
+
+        let mut missing_value = matching_provider_folded.clone();
+        missing_value.read[0].value = None;
+        let missing_value_err = settle_rejoined_build_slice_from_side_tables(
+            &matching_provider_folded,
+            &missing_value,
+            &judgment.invocation,
+            BuildSubjectValidation::Checked,
+        )
+        .expect_err("ConstantRead with value: None must fail closed");
+        assert!(
+            missing_value_err
+                .into_diagnostics()
+                .iter()
+                .any(|diag| diag.refusal_kind
+                    == Some(diagnostics::BuildRefusalKind::BuildAdmissionInvalid.into()))
         );
     }
 
