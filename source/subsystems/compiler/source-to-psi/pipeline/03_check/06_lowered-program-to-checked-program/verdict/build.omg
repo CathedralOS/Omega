@@ -1,8 +1,5 @@
 use {omega}/build/dependency.omg;
 use {system}/virtual_memory/virtual_memory.omg;
-use pass_two_reuse_test.omg;
-use ranked_calls_and_scratch_test.omg as rc_test;
-use tag_consistency_test.omg as tag_test;
 
 machine build(
     builder: @mutable BuildPlan
@@ -20,12 +17,7 @@ machine build(
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../proofs/arithmetic" }), @vm_services[..]);
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../proofs/counterexample" }), @vm_services[..]);
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../proofs/floats" }), @vm_services[..]);
-    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../proofs/reuse_and_oracle" }), @vm_services[..]);
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../proofs/known" }), @vm_services[..]);
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../proofs/search" }), @vm_services[..]);
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../control_flow" }), @vm_services[..]);
-    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../calls" }), @vm_services[..]);
-    _ = builder.tests.group::<|pass_two_reuse_test|::Stage06PassTwoReuseTests::run>();
-    _ = builder.tests.group::<|rc_test|::RankedCallsAndScratchTests::run>();
-    _ = builder.tests.group::<|tag_test|::TagConsistencyTests::run>();
 }

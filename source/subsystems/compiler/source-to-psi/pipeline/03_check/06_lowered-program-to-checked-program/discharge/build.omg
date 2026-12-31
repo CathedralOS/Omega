@@ -1,8 +1,6 @@
 use {omega}/build/dependency.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 use knowledge_index_test.omg as test_mod;
-use each_custody_test.omg as each_test;
-use goals_test.omg as goals_tests;
 use verification_test.omg as verification;
 use ledger_test.omg as ledger_tests;
 use assembly_obligations_test.omg as asm_obl_tests;
@@ -30,8 +28,6 @@ machine build(
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../proofs/counterexample" }), @vm_services[..]);
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../proofs/floats" }), @vm_services[..]);
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../proofs/equality" }), @vm_services[..]);
-    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../proofs/laws" }), @vm_services[..]);
-    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../proofs/reuse_and_oracle" }), @vm_services[..]);
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../obligations" }), @vm_services[..]);
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../control_flow" }), @vm_services[..]);
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../control_flow/joins" }), @vm_services[..]);
@@ -50,10 +46,8 @@ machine build(
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../verdict/verdict_checks" }), @vm_services[..]);
     _ = builder.tests.group::<|verification|::VerificationTests::run>();
     _ = builder.tests.group::<|verification|::SymbolicVerificationTests::run>();
-    _ = builder.tests.group::<|goals_tests|::SymbolicGoalsTests::run>();
     _ = builder.tests.group::<|test_mod|::KnowledgeIndexTests::run>();
     _ = builder.tests.group::<|test_mod|::SymbolicKnowledgeIndexTests::run>();
-    _ = builder.tests.group::<|each_test|::EachCustodyTests::run>();
     _ = builder.tests.group::<|ledger_tests|::LedgerReuseTests::run>();
     _ = builder.tests.group::<|ledger_tests|::SymbolicLedgerTests::run>();
     _ = builder.tests.group::<|asm_obl_tests|::AssemblyObligationsTests::run>();

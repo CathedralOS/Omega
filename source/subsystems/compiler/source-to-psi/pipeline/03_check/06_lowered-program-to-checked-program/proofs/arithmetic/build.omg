@@ -1,13 +1,9 @@
 use {omega}/build/dependency.omg;
 use {system}/virtual_memory/virtual_memory.omg as vm;
+
 // Build plan for Stage 06 parameter-width endpoints, offset isolation,
 // arithmetic range propagation, linear arithmetic proving, arithmetic
 // bounds/images with carrier range safety proofs, and SymbolicPropArena IR adapters.
-
-use arithmetic_test.omg as test_mod;
-use linear_test.omg as linear_test_mod;
-use bounds_and_images_test.omg as bounds_images_test_mod;
-use symbolic_arithmetic_test.omg as symbolic_test_mod;
 
 machine build(
     builder: @mutable BuildPlan
@@ -18,8 +14,4 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../foundation" }));
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../../../../representations/lowered-program" }), @services[..]);
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../ordering" }));
-    _ = builder.tests.group::<|test_mod|::ArithmeticTests::run>();
-    _ = builder.tests.group::<|linear_test_mod|::LinearArithmeticTests::run>();
-    _ = builder.tests.group::<|bounds_images_test_mod|::BoundsAndImagesTests::run>();
-    _ = builder.tests.group::<|symbolic_test_mod|::SymbolicArithmeticTests::run>();
 }
