@@ -652,6 +652,97 @@ machine ref_param_unmodified_in_entry_block(
     ref_param_path_unmodified(program, facts, machine_idx, block_idx, before_inst, param_local, field_offset_plus_one, 0u32)
 }
 
+machine block_all_clean_for_field(
+    program: @|lowered_program|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    block_slot: u64,
+    param_local: u32,
+    protected: ProtectedField
+) -> bool8
+    requires block_slot < program.
+    blocks.length
+{
+    let block: |lowered_program|::LoweredBlock = |lowered_program|::blocks_at(program, block_slot);
+    let start: u64 = block.inst_start as u64;
+    let count: u64 = block.inst_count as u64;
+    let outcome: bool8 = match count == 0u64 {
+        true -> true,
+        false -> {
+            let last: u64 = start +| (count - 1u64);
+            match last < (program.inst_count as u64) && last < program.insts.length && start <= last {
+                true -> scan_clean_for_field(program, facts, start, last, param_local, protected),
+                false -> false
+            }
+        }
+    };
+    outcome
+}
+
+machine block_edges_to_target(
+    block: |lowered_program|::LoweredBlock,
+    target_block: u32
+) -> bool8 {
+    transition block.terminator_kind {
+        |lowered_program|::TERM_JUMP -> block.term_target_true == target_block,
+        |lowered_program|::TERM_BRANCH -> block.term_target_true == target_block || block.term_target_false == target_block,
+        _ -> false
+    }
+}
+
+machine is_disjoint_param_field_borrow(
+    program: @|lowered_program|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    candidate_instruction: |lowered_program|::LoweredInst,
+    param_local: u32,
+    protected_field: u64
+) -> bool8 {
+    candidate_instruction.op == |lowered_program|::OP_BORROW && param_owner_is_product_record(program, facts, param_local) && is_disjoint_param_field_target(
+        program,
+        candidate_instruction.arg_a,
+        param_local,
+        protected_field,
+        8u32
+    )
+}
+
+machine scan_clean_for_field(
+    program: @|lowered_program|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    start: u64,
+    cursor: u64,
+    param_local: u32,
+    protected: ProtectedField
+) -> bool8
+    requires cursor < program.insts.length && start <= cursor
+    terminates by cursor - start
+{
+    let candidate_instruction: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, cursor);
+    let safe_local_write: bool8 = (candidate_instruction.op == |lowered_program|::OP_FIELD_WRITE || candidate_instruction.op == |lowered_program|::OP_INDEX_WRITE)
+        && |projection_bounds|::is_disjoint_write_value(program, facts, candidate_instruction.arg_a, param_local);
+    let safe_field_write: bool8 = protected.outer > 0u64 && is_disjoint_param_field_write(program, facts, candidate_instruction, param_local, protected);
+    let safe_call: bool8 = (candidate_instruction.op == |lowered_program|::OP_CALL || candidate_instruction.op == |lowered_program|::OP_BOUNDARY_CALL)
+        && |projection_bounds|::call_preserves_field(program, facts, candidate_instruction, param_local, protected.outer);
+    let safe_borrow: bool8 = candidate_instruction.op == |lowered_program|::OP_BORROW && candidate_instruction.arg_b != |lowered_types|::REF_ACCESS_SHARED
+        && (|projection_bounds|::is_disjoint_write_value(program, facts, candidate_instruction.arg_a, param_local) || (protected.outer > 0u64
+        && is_disjoint_param_field_borrow(program, facts, candidate_instruction, param_local, protected.outer - 1u64)));
+    let mutating: bool8 = ((candidate_instruction.op == |lowered_program|::OP_FIELD_WRITE || candidate_instruction.op == |lowered_program|::OP_INDEX_WRITE)
+        && !safe_local_write && !safe_field_write) || ((candidate_instruction.op == |lowered_program|::OP_CALL || candidate_instruction.op == |lowered_program|::OP_BOUNDARY_CALL)
+        && !safe_call) || candidate_instruction.op == |lowered_program|::OP_INDIRECT_CALL || candidate_instruction.op == |lowered_program|::OP_REGISTER_ACCESS
+        || candidate_instruction.op == |lowered_program|::OP_DESCRIPTOR_OP || candidate_instruction.op == |lowered_program|::OP_ATOMIC_OP || candidate_instruction.op == |lowered_program|::OP_ATOMIC_FENCE
+        || candidate_instruction.op == |lowered_program|::OP_BYTE_WORD_WRITE || (candidate_instruction.op == |lowered_program|::OP_STORE_LOCAL
+        && candidate_instruction.arg_a == param_local) || (candidate_instruction.op == |lowered_program|::OP_BORROW && candidate_instruction.arg_b != |lowered_types|::REF_ACCESS_SHARED
+        && !safe_borrow);
+    let outcome: bool8 = match mutating {
+        true -> false,
+        false ->
+            match cursor > start {
+                true -> scan_clean_for_field(program, facts, start, cursor - 1u64, param_local, protected),
+                false -> true
+            }
+    };
+    outcome
+}
+
 machine ref_param_path_unmodified(
     program: @|lowered_program|::LoweredProgram,
     facts: @|lowered_types|::LoweredTypes,
@@ -677,7 +768,7 @@ machine ref_param_path_unmodified(
                     let cursor: u64 = before_slot -| 1u64;
                     match cursor >= program.insts.length || start > cursor {
                         true -> false,
-                        false -> scan_clean(program, facts, start, cursor, param_local, protected)
+                        false -> scan_clean_for_field(program, facts, start, cursor, param_local, protected)
                     }
                 }
             };
@@ -778,43 +869,6 @@ machine ref_param_path_unmodified(
         outcome
     }
 
-    machine block_all_clean(
-        program: @|lowered_program|::LoweredProgram,
-        facts: @|lowered_types|::LoweredTypes,
-        blk_slot: u64,
-        param_local: u32,
-        protected: ProtectedField
-    ) -> bool8
-        requires blk_slot < program.
-        blocks.length
-    {
-        let block: |lowered_program|::LoweredBlock = |lowered_program|::blocks_at(program, blk_slot);
-        let start: u64 = block.inst_start as u64;
-        let count: u64 = block.inst_count as u64;
-        let outcome: bool8 = match count == 0u64 {
-            true -> true,
-            false -> {
-                let last: u64 = start +| (count - 1u64);
-                match last < (program.inst_count as u64) && last < program.insts.length && start <= last {
-                    true -> scan_clean(program, facts, start, last, param_local, protected),
-                    false -> false
-                }
-            }
-        };
-        outcome
-    }
-
-    machine block_edges_to(
-        block: |lowered_program|::LoweredBlock,
-        target_block: u32
-    ) -> bool8 {
-        transition block.terminator_kind {
-            |lowered_program|::TERM_JUMP -> block.term_target_true == target_block,
-            |lowered_program|::TERM_BRANCH -> block.term_target_true == target_block || block.term_target_false == target_block,
-            _ -> false
-        }
-    }
-
     machine scan_pred_blocks(
         program: @|lowered_program|::LoweredProgram,
         facts: @|lowered_types|::LoweredTypes,
@@ -845,7 +899,7 @@ machine ref_param_path_unmodified(
             _ -> {
                 let candidate_slot: u64 = b_start + offset;
                 let candidate_id: u32 = (candidate_slot + 1u64) as u32;
-                let connects: bool8 = block_edges_to(|lowered_program|::blocks_at(program, candidate_slot), target_block);
+                let connects: bool8 = block_edges_to_target(|lowered_program|::blocks_at(program, candidate_slot), target_block);
                 match !connects || visited[offset] {
                     true ->
                         scan_pred_blocks(
@@ -863,7 +917,7 @@ machine ref_param_path_unmodified(
                             tail
                         ),
                     false -> {
-                        let clean: bool8 = block_all_clean(program, facts, candidate_slot, param_local, protected);
+                        let clean: bool8 = block_all_clean_for_field(program, facts, candidate_slot, param_local, protected);
                         match !clean || tail >= queue.length {
                             true -> 0u64,
                             false -> {
@@ -976,56 +1030,438 @@ machine ref_param_path_unmodified(
         };
         outcome
     }
+}
 
-    machine is_disjoint_param_field_borrow(
+data PredScanSinceResult [copy] {
+    next_tail_plus_one: u64;
+    reached_read: bool8;
+}
+
+// Return true only when every CFG path from `after_inst` (in its defining
+// block `read_block`) to `before_inst` in `block_idx` preserves
+// `(param_local, outer_field, child_field)`. Fails closed if any reverse path
+// reaches `entry_block` without hitting `read_block`, if `read_block` is never
+// reached, or if `require_strict_block` holds and `read_block == block_idx`.
+public machine ref_param_path_unmodified_since(
+    program: @|lowered_program|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    machine_idx: u32,
+    block_idx: u32,
+    before_inst: u32,
+    after_inst: u32,
+    param_local: u32,
+    outer_field: u64,
+    child_field: u32,
+    require_strict_block: bool8
+) -> bool8 {
+    let protected: ProtectedField = ProtectedField { outer: outer_field, child: child_field };
+    let machine_slot: u64 = (machine_idx as u64) -| 1u64;
+    let block_slot: u64 = (block_idx as u64) -| 1u64;
+    let before_slot: u64 = (before_inst as u64) -| 1u64;
+    let after_slot: u64 = (after_inst as u64) -| 1u64;
+    let outcome: bool8 = match {
+        machine_idx == 0u32 || machine_slot >= program.machines.length || block_idx == 0u32 || block_slot >= program.blocks.length -> false,
+        before_inst == 0u32 || before_slot >(program.inst_count as u64) || after_inst == 0u32 || after_slot >= (program.inst_count as u64) || after_slot >= program.insts.length ->
+            false,
+        _ -> {
+            let owner: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, machine_slot);
+            let block_start: u64 = owner.block_start as u64;
+            let block_count: u64 = owner.block_count as u64;
+            match block_count == 0u64 || block_start > 4294967295u64 || block_count > 4294967295u64 - block_start || block_start > program.blocks.length
+                    || block_count > program.blocks.length - block_start || block_slot < block_start || block_slot >= block_start + block_count {
+                true -> false,
+                false -> {
+                    let read_block: u32 = find_inst_block(program, block_start, block_count, 0u64, after_slot);
+                    let read_slot: u64 = (read_block as u64) -| 1u64;
+                    match {
+                        read_block == 0u32 || read_slot >= program.blocks.length -> false,
+                        read_block == block_idx ->
+                            match require_strict_block || after_inst >= before_inst {
+                                true -> false,
+                                false ->
+                                    match after_slot + 1u64 >= before_slot {
+                                        true -> true,
+                                        false -> {
+                                            let last_before: u64 = before_slot -| 1u64;
+                                            last_before < program.insts.length && after_slot + 1u64 <= last_before && scan_clean_for_field(
+                                                program,
+                                                facts,
+                                                after_slot + 1u64,
+                                                last_before,
+                                                param_local,
+                                                protected
+                                            )
+                                        }
+                                    }
+                            },
+                        owner.entry_block == block_idx -> false,
+                        _ -> {
+                            let target_start: u64 = |lowered_program|::blocks_at(program, block_slot).inst_start as u64;
+                            let prefix_clean: bool8 = match before_slot == 0u64 || before_slot <= target_start {
+                                true -> true,
+                                false -> {
+                                    let cursor: u64 = before_slot -| 1u64;
+                                    cursor < program.insts.length && target_start <= cursor && scan_clean_for_field(
+                                        program,
+                                        facts,
+                                        target_start,
+                                        cursor,
+                                        param_local,
+                                        protected
+                                    )
+                                }
+                            };
+                            let read_blk: |lowered_program|::LoweredBlock = |lowered_program|::blocks_at(program, read_slot);
+                            let read_end: u64 = (read_blk.inst_start as u64) +| (read_blk.inst_count as u64);
+                            let suffix_clean: bool8 = match after_slot + 1u64 >= read_end {
+                                true -> true,
+                                false -> {
+                                    let read_last: u64 = read_end -| 1u64;
+                                    read_last < (program.inst_count as u64) && read_last < program.insts.length && after_slot + 1u64 <= read_last
+                                        && scan_clean_for_field(program, facts, after_slot + 1u64, read_last, param_local, protected)
+                                }
+                            };
+                            match !prefix_clean || !suffix_clean {
+                                true -> false,
+                                false ->
+                                    match block_count <= 64u64 {
+                                        true -> {
+                                            mutable visited: [bool8; 64];
+                                            mutable queue: [u32; 64];
+                                            queue[0] = block_idx;
+                                            walk_predecessors_since(
+                                                program,
+                                                facts,
+                                                block_start,
+                                                block_count,
+                                                owner.entry_block,
+                                                read_block,
+                                                block_idx,
+                                                param_local,
+                                                protected,
+                                                @mutable visited[..],
+                                                @mutable queue[..],
+                                                0u64,
+                                                1u64,
+                                                false,
+                                                block_count
+                                            )
+                                        },
+                                        false ->
+                                            walk_predecessors_since_large(
+                                                program,
+                                                facts,
+                                                block_start,
+                                                block_count,
+                                                owner.entry_block,
+                                                read_block,
+                                                block_idx,
+                                                param_local,
+                                                protected,
+                                                0u8
+                                            )
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine find_inst_block(
         program: @|lowered_program|::LoweredProgram,
-        facts: @|lowered_types|::LoweredTypes,
-        cand: |lowered_program|::LoweredInst,
-        param_local: u32,
-        protected_field: u64
-    ) -> bool8 {
-        cand.op == |lowered_program|::OP_BORROW && param_owner_is_product_record(program, facts, param_local) && is_disjoint_param_field_target(
-            program,
-            cand.arg_a,
-            param_local,
-            protected_field,
-            8u32
-        )
+        block_start: u64,
+        block_count: u64,
+        offset: u64,
+        inst_slot: u64
+    ) -> u32
+        requires block_start <= 4294967295u64 && block_count <= 4294967295u64 - block_start && block_start <= program.
+        blocks.length && block_count <= program.
+        blocks.length - block_start && offset <= block_count
+        terminates by block_count - offset
+    {
+        let outcome: u32 = match offset >= block_count {
+            true -> 0u32,
+            false -> {
+                let candidate_slot: u64 = block_start + offset;
+                let block_row: |lowered_program|::LoweredBlock = |lowered_program|::blocks_at(program, candidate_slot);
+                let start: u64 = block_row.inst_start as u64;
+                let end: u64 = start +| (block_row.inst_count as u64);
+                match inst_slot >= start && inst_slot < end && candidate_slot < 4294967295u64 {
+                    true -> (candidate_slot + 1u64) as u32,
+                    false -> find_inst_block(program, block_start, block_count, offset + 1u64, inst_slot)
+                }
+            }
+        };
+        outcome
     }
 
-    machine scan_clean(
+    machine walk_predecessors_since_large(
         program: @|lowered_program|::LoweredProgram,
         facts: @|lowered_types|::LoweredTypes,
-        start: u64,
-        cursor: u64,
+        block_start: u64,
+        block_count: u64,
+        entry_block: u32,
+        read_block: u32,
+        block_idx: u32,
         param_local: u32,
-        protected: ProtectedField
+        protected: ProtectedField,
+        enter: u8
     ) -> bool8
-        requires cursor < program.insts.length && start <= cursor
-        terminates by cursor - start
+        requires block_count > 0u64 && block_start <= 4294967295u64 && block_count <= 4294967295u64 - block_start && block_start <= program.
+        blocks.length && block_count <= program.
+        blocks.length - block_start && block_count < 18446744073709551615u64 && enter <= 1u8
+        terminates by 1u8 - enter
     {
-        let candidate_instruction: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, cursor);
-        let safe_local_write: bool8 = (candidate_instruction.op == |lowered_program|::OP_FIELD_WRITE || candidate_instruction.op == |lowered_program|::OP_INDEX_WRITE)
-            && |projection_bounds|::is_disjoint_write_value(program, facts, candidate_instruction.arg_a, param_local);
-        let safe_field_write: bool8 = protected.outer > 0u64 && is_disjoint_param_field_write(program, facts, candidate_instruction, param_local, protected);
-        let safe_call: bool8 = (candidate_instruction.op == |lowered_program|::OP_CALL || candidate_instruction.op == |lowered_program|::OP_BOUNDARY_CALL)
-            && |projection_bounds|::call_preserves_field(program, facts, candidate_instruction, param_local, protected.outer);
-        let safe_borrow: bool8 = candidate_instruction.op == |lowered_program|::OP_BORROW && candidate_instruction.arg_b != |lowered_types|::REF_ACCESS_SHARED
-            && (|projection_bounds|::is_disjoint_write_value(program, facts, candidate_instruction.arg_a, param_local) || (protected.outer > 0u64
-            && is_disjoint_param_field_borrow(program, facts, candidate_instruction, param_local, protected.outer - 1u64)));
-        let mutating: bool8 = ((candidate_instruction.op == |lowered_program|::OP_FIELD_WRITE || candidate_instruction.op == |lowered_program|::OP_INDEX_WRITE)
-            && !safe_local_write && !safe_field_write) || ((candidate_instruction.op == |lowered_program|::OP_CALL || candidate_instruction.op == |lowered_program|::OP_BOUNDARY_CALL)
-            && !safe_call) || candidate_instruction.op == |lowered_program|::OP_INDIRECT_CALL || candidate_instruction.op == |lowered_program|::OP_REGISTER_ACCESS
-            || candidate_instruction.op == |lowered_program|::OP_DESCRIPTOR_OP || candidate_instruction.op == |lowered_program|::OP_ATOMIC_OP
-            || candidate_instruction.op == |lowered_program|::OP_ATOMIC_FENCE || candidate_instruction.op == |lowered_program|::OP_BYTE_WORD_WRITE
-            || (candidate_instruction.op == |lowered_program|::OP_STORE_LOCAL && candidate_instruction.arg_a == param_local) || (candidate_instruction.op == |lowered_program|::OP_BORROW
-            && candidate_instruction.arg_b != |lowered_types|::REF_ACCESS_SHARED && !safe_borrow);
-        let outcome: bool8 = match (mutating) {
-            true -> false,
-            false -> {
-                match (cursor > start) {
-                    true -> scan_clean(program, facts, start, cursor - 1u64, param_local, protected),
-                    false -> true
+        let outcome: bool8 = match enter == 0u8 {
+            true -> walk_predecessors_since_large(program, facts, block_start, block_count, entry_block, read_block, block_idx, param_local, protected, 1u8),
+            false ->
+                match |dynamic_buffer|::allocate_zeroed::<bool8>(block_count) {
+                    |dynamic_buffer|::CreateOutcome::Failed -> false,
+                    |dynamic_buffer|::CreateOutcome::Ok { buffer as visited_buf } -> {
+                        mutable visited_dyn: |dynamic_buffer|::DynamicBuffer<bool8> = move visited_buf;
+                        match |dynamic_buffer|::allocate_zeroed::<u32>(block_count) {
+                            |dynamic_buffer|::CreateOutcome::Failed -> {
+                                |dynamic_buffer|::release::<bool8>(move visited_dyn);
+                                false
+                            },
+                            |dynamic_buffer|::CreateOutcome::Ok { buffer as queue_buf } -> {
+                                mutable queue_dyn: |dynamic_buffer|::DynamicBuffer<u32> = move queue_buf;
+                                let visited: @mutable [bool8] = |dynamic_buffer|::as_mut_slice::<bool8>(@mutable visited_dyn);
+                                let queue: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable queue_dyn);
+                                queue[0] = block_idx;
+                                let check_result: bool8 = walk_predecessors_since(
+                                    program,
+                                    facts,
+                                    block_start,
+                                    block_count,
+                                    entry_block,
+                                    read_block,
+                                    block_idx,
+                                    param_local,
+                                    protected,
+                                    visited,
+                                    queue,
+                                    0u64,
+                                    1u64,
+                                    false,
+                                    block_count
+                                );
+                                |dynamic_buffer|::release::<u32>(move queue_dyn);
+                                |dynamic_buffer|::release::<bool8>(move visited_dyn);
+                                check_result
+                            }
+                        }
+                    }
+                }
+        };
+        outcome
+    }
+
+    machine scan_pred_blocks_since(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        block_start: u64,
+        block_count: u64,
+        offset: u64,
+        entry_block: u32,
+        read_block: u32,
+        origin_block: u32,
+        target_block: u32,
+        param_local: u32,
+        protected: ProtectedField,
+        visited: @mutable [bool8],
+        queue: @mutable [u32],
+        tail: u64,
+        reached_read: bool8
+    ) -> PredScanSinceResult
+        requires block_start <= 4294967295u64 && block_count <= 4294967295u64 - block_start && block_start <= program.
+        blocks.length && block_count <= program.
+        blocks.length - block_start
+            && block_count <= visited.length
+            && block_count <= queue.length
+            && queue.length < 18446744073709551615u64
+            && offset <= block_count
+            && tail <= queue.length
+        terminates by block_count - offset
+    {
+        let failed: PredScanSinceResult = PredScanSinceResult { next_tail_plus_one: 0u64, reached_read: false };
+        let outcome: PredScanSinceResult = match {
+            offset >= block_count -> PredScanSinceResult { next_tail_plus_one: tail + 1u64, reached_read: reached_read },
+            block_start + offset >= 4294967295u64 -> failed,
+            _ -> {
+                let candidate_slot: u64 = block_start + offset;
+                let candidate_id: u32 = (candidate_slot + 1u64) as u32;
+                let connects: bool8 = block_edges_to_target(|lowered_program|::blocks_at(program, candidate_slot), target_block);
+                match !connects || visited[offset] {
+                    true ->
+                        scan_pred_blocks_since(
+                            program,
+                            facts,
+                            block_start,
+                            block_count,
+                            offset + 1u64,
+                            entry_block,
+                            read_block,
+                            origin_block,
+                            target_block,
+                            param_local,
+                            protected,
+                            visited,
+                            queue,
+                            tail,
+                            reached_read
+                        ),
+                    false ->
+                        match {
+                            candidate_id == read_block -> {
+                                visited[offset] = true;
+                                scan_pred_blocks_since(
+                                    program,
+                                    facts,
+                                    block_start,
+                                    block_count,
+                                    offset + 1u64,
+                                    entry_block,
+                                    read_block,
+                                    origin_block,
+                                    target_block,
+                                    param_local,
+                                    protected,
+                                    visited,
+                                    queue,
+                                    tail,
+                                    true
+                                )
+                            },
+                            candidate_id == entry_block -> failed,
+                            _ -> {
+                                let clean: bool8 = block_all_clean_for_field(program, facts, candidate_slot, param_local, protected);
+                                match !clean || tail >= queue.length {
+                                    true -> failed,
+                                    false -> {
+                                        visited[offset] = true;
+                                        match candidate_id != origin_block {
+                                            true -> {
+                                                queue[tail] = candidate_id;
+                                                scan_pred_blocks_since(
+                                                    program,
+                                                    facts,
+                                                    block_start,
+                                                    block_count,
+                                                    offset + 1u64,
+                                                    entry_block,
+                                                    read_block,
+                                                    origin_block,
+                                                    target_block,
+                                                    param_local,
+                                                    protected,
+                                                    visited,
+                                                    queue,
+                                                    tail + 1u64,
+                                                    reached_read
+                                                )
+                                            },
+                                            false ->
+                                                scan_pred_blocks_since(
+                                                    program,
+                                                    facts,
+                                                    block_start,
+                                                    block_count,
+                                                    offset + 1u64,
+                                                    entry_block,
+                                                    read_block,
+                                                    origin_block,
+                                                    target_block,
+                                                    param_local,
+                                                    protected,
+                                                    visited,
+                                                    queue,
+                                                    tail,
+                                                    reached_read
+                                                )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine walk_predecessors_since(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        block_start: u64,
+        block_count: u64,
+        entry_block: u32,
+        read_block: u32,
+        origin_block: u32,
+        param_local: u32,
+        protected: ProtectedField,
+        visited: @mutable [bool8],
+        queue: @mutable [u32],
+        head: u64,
+        tail: u64,
+        reached_read: bool8,
+        fuel: u64
+    ) -> bool8
+        requires block_start <= 4294967295u64 && block_count <= 4294967295u64 - block_start && block_start <= program.
+        blocks.length && block_count <= program.
+        blocks.length - block_start
+            && block_count <= visited.length
+            && block_count <= queue.length
+            && queue.length < 18446744073709551615u64
+            && head <= tail
+            && tail <= queue.length
+        terminates by fuel
+    {
+        let outcome: bool8 = match {
+            head >= tail -> reached_read,
+            fuel == 0u64 -> false,
+            _ -> {
+                let target_block: u32 = queue[head];
+                let step: PredScanSinceResult = scan_pred_blocks_since(
+                    program,
+                    facts,
+                    block_start,
+                    block_count,
+                    0u64,
+                    entry_block,
+                    read_block,
+                    origin_block,
+                    target_block,
+                    param_local,
+                    protected,
+                    visited,
+                    queue,
+                    tail,
+                    reached_read
+                );
+                match step.next_tail_plus_one == 0u64 || step.next_tail_plus_one - 1u64 < tail || step.next_tail_plus_one - 1u64 > queue.length {
+                    true -> false,
+                    false ->
+                        walk_predecessors_since(
+                            program,
+                            facts,
+                            block_start,
+                            block_count,
+                            entry_block,
+                            read_block,
+                            origin_block,
+                            param_local,
+                            protected,
+                            visited,
+                            queue,
+                            head + 1u64,
+                            step.next_tail_plus_one - 1u64,
+                            step.reached_read,
+                            fuel - 1u64
+                        )
                 }
             }
         };
