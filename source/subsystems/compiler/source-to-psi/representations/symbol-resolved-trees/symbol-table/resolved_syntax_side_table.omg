@@ -11111,7 +11111,8 @@ public const BUILD_CALL_REQUIRE_WIRE_COMPATIBILITY: u8 = 11u8;
 public const BUILD_CALL_AUDIT_SERVICE: u8 = 12u8;
 public const BUILD_CALL_AWAIT_PROVIDER: u8 = 13u8;
 public const BUILD_CALL_EXPORT_PROVIDER: u8 = 14u8;
-public const BUILD_CALL_UNSUPPORTED: u8 = 15u8;
+public const BUILD_CALL_EXPORT_MATHEMATICS: u8 = 15u8;
+public const BUILD_CALL_UNSUPPORTED: u8 = 16u8;
 
 public data BuildCallResult [copy] {
     found: bool8;
@@ -11218,6 +11219,7 @@ public machine build_call_from_member(
         spelling_equals(member_name, "audit_service") -> BuildCallResult { found: true, call_kind: BUILD_CALL_AUDIT_SERVICE },
         spelling_equals(member_name, "await_provider") -> BuildCallResult { found: true, call_kind: BUILD_CALL_AWAIT_PROVIDER },
         spelling_equals(member_name, "export_provider") -> BuildCallResult { found: true, call_kind: BUILD_CALL_EXPORT_PROVIDER },
+        spelling_equals(member_name, "export_mathematics") -> BuildCallResult { found: true, call_kind: BUILD_CALL_EXPORT_MATHEMATICS },
         _ -> BuildCallResult { found: false, call_kind: 0u8 }
     };
     outcome
@@ -11249,6 +11251,7 @@ public machine build_call_selection_operation(
             },
         call_kind == BUILD_CALL_AWAIT_PROVIDER -> |build_ops|::BuildOperationResult { found: true, op: |build_ops|::BUILD_OP_PROVIDER_READINESS },
         call_kind == BUILD_CALL_EXPORT_PROVIDER -> |build_ops|::BuildOperationResult { found: true, op: |build_ops|::BUILD_OP_PROVIDER_EXPORT },
+        call_kind == BUILD_CALL_EXPORT_MATHEMATICS -> |build_ops|::BuildOperationResult { found: true, op: |build_ops|::BUILD_OP_MATHEMATICS_EXPORT },
         call_kind == BUILD_CALL_BIND || call_kind == BUILD_CALL_EXCLUDE_CRASH || call_kind == BUILD_CALL_EXCLUDE_PHYSICAL_AUTHORITY || call_kind == BUILD_CALL_UNSUPPORTED ->
             |build_ops|::BuildOperationResult { found: false, op: 0u8 },
         _ -> |build_ops|::BuildOperationResult { found: false, op: 0u8 }

@@ -454,7 +454,28 @@ public machine test_build_ops_and_bundled_files()
     let rec_prov: |build_operations|::ProductRecordingOperation = |build_operations|::build_op_product_recording_operation(|build_operations|::BUILD_OP_PROVIDER_SELECTION);
     let rec_audit: |build_operations|::ProductRecordingOperation = |build_operations|::build_op_product_recording_operation(|build_operations|::BUILD_OP_SERVICE_AUDIT);
     let rec_log: |build_operations|::ProductRecordingOperation = |build_operations|::build_op_product_recording_operation(|build_operations|::BUILD_OP_LOG_WRITE_LINE);
-    let ops_ok: bool8 = r_prov.found && r_prov.role == |build_operations|::ROLE_PROVIDER && r_wire4.found && r_wire4.role == |build_operations|::ROLE_WIRE_COMPATIBILITY_FACT
+    let r_math: |build_operations|::ProductOperandRoleResult = |build_operations|::build_op_product_operand_role(
+        |build_operations|::BUILD_OP_MATHEMATICS_EXPORT,
+        0u64
+    );
+    let r_math_oob: |build_operations|::ProductOperandRoleResult = |build_operations|::build_op_product_operand_role(
+        |build_operations|::BUILD_OP_MATHEMATICS_EXPORT,
+        1u64
+    );
+    let rec_math: |build_operations|::ProductRecordingOperation = |build_operations|::build_op_product_recording_operation(|build_operations|::BUILD_OP_MATHEMATICS_EXPORT);
+    let math_lookup: |build_operations|::BuildOperationResult = |build_operations|::build_op_from_call_target("export_mathematics");
+    let math_ok: bool8 = math_lookup.found && math_lookup.op == |build_operations|::BUILD_OP_MATHEMATICS_EXPORT && bytes_eq(
+        |build_operations|::build_op_authored_spelling(|build_operations|::BUILD_OP_MATHEMATICS_EXPORT),
+        "export_mathematics"
+    ) && |build_operations|::build_op_selects_product_declarations(|build_operations|::BUILD_OP_MATHEMATICS_EXPORT) && |build_operations|::build_op_has_designated_operands(|build_operations|::BUILD_OP_MATHEMATICS_EXPORT)
+        && r_math.found && r_math.role == |build_operations|::ROLE_MATHEMATICAL_DEFINITION && !r_math_oob.found && !|build_operations|::build_op_product_operand_count_valid(
+        |build_operations|::BUILD_OP_MATHEMATICS_EXPORT,
+        0u64
+    ) && |build_operations|::build_op_product_operand_count_valid(|build_operations|::BUILD_OP_MATHEMATICS_EXPORT, 1u64) && !|build_operations|::build_op_product_operand_count_valid(
+        |build_operations|::BUILD_OP_MATHEMATICS_EXPORT,
+        2u64
+    ) && rec_math.found && rec_math.protocol_op == |build_operations|::SEL_PROTO_SELECT && rec_math.ordinary_operand_count == 1u64;
+    let ops_ok: bool8 = math_ok && r_prov.found && r_prov.role == |build_operations|::ROLE_PROVIDER && r_wire4.found && r_wire4.role == |build_operations|::ROLE_WIRE_COMPATIBILITY_FACT
         && !r_bad.found && |build_operations|::build_op_product_operand_count_valid(|build_operations|::BUILD_OP_TEST_GROUP_REGISTRATION, 1u64)
         && |build_operations|::build_op_product_operand_count_valid(|build_operations|::BUILD_OP_TEST_GROUP_REGISTRATION, 2u64) && !|build_operations|::build_op_product_operand_count_valid(
         |build_operations|::BUILD_OP_TEST_GROUP_REGISTRATION,

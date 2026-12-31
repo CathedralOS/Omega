@@ -24,6 +24,7 @@ const BUILD_DESIGNATED_OPERATIONS: &[&str] = &[
     "export_native",
     "select_provider",
     "export_provider",
+    "export_mathematics",
     "select_representation",
     "service",
     "enable_unsafe",

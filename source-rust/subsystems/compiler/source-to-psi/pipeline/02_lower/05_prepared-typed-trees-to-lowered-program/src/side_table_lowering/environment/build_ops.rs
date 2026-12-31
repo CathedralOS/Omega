@@ -284,7 +284,8 @@ pub(super) fn try_lower_designated_build_statement(
         | BuildCall::BindNative
         | BuildCall::ExportNative
         | BuildCall::AwaitProvider
-        | BuildCall::ExportProvider => {
+        | BuildCall::ExportProvider
+        | BuildCall::ExportMathematics => {
             let operation = operation.selection().expect("targeted Build selection");
             let expression =
                 lower_targeted_selection(lowerer, expression_handle, call, operation, &arguments)?;
@@ -1682,6 +1683,21 @@ fn lower_targeted_selection(
     if !operation.product_operand_count_valid(operands.len()) {
         return Err(invalid("wrong number of Build declaration operands"));
     }
+    if operation == BuildOperation::MathematicsExport {
+        let [operand] = operands.as_slice() else {
+            return Err(invalid(
+                "Build::export_mathematics requires one mathematical declaration operand",
+            ));
+        };
+        if operand.path.is_empty()
+            || operand.application.is_some()
+            || operand.const_unsigned.is_some()
+        {
+            return Err(invalid(
+                "Build::export_mathematics operand must name one unapplied mathematical declaration",
+            ));
+        }
+    }
     let [builder, options @ ..] = arguments else {
         return Err(invalid("Build selection requires a builder"));
     };
@@ -1709,7 +1725,8 @@ fn lower_targeted_selection(
             | BuildOperation::RepresentationSelection
             | BuildOperation::ServiceExclusion
             | BuildOperation::ServiceAudit
-            | BuildOperation::BoundaryAcceptance,
+            | BuildOperation::BoundaryAcceptance
+            | BuildOperation::MathematicsExport,
             None,
             [],
         ) => (Selection::Select, None, None),

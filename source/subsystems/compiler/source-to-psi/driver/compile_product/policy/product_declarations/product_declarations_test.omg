@@ -710,3 +710,163 @@ public machine test_service_audit_buffered_duplicate_compaction()
         };
     }
 }
+
+public machine test_mathematics_export_admission_positive_and_negative_twins()
+    satisfies CompilerDriverProductDeclarationsTests::run
+    crashes? Trap
+{
+    let occurrence_one: |product_declarations|::DeclarationOccurrenceKey = |product_declarations|::DeclarationOccurrenceKey {
+        source_id: 1u64,
+        span_start: 10u64,
+        span_end: 50u64
+    };
+    let occurrence_two: |product_declarations|::DeclarationOccurrenceKey = |product_declarations|::DeclarationOccurrenceKey {
+        source_id: 1u64,
+        span_start: 60u64,
+        span_end: 100u64
+    };
+    let valid_row: |product_declarations|::MathematicalExportFormationRow = |product_declarations|::MathematicalExportFormationRow {
+        occurrence: occurrence_one,
+        author_symbol_id: 42u64,
+        request_signature_id: 3001u64,
+        operand_count: 1u64,
+        authored_path_id: 101u64,
+        symbol_id: 7001u64,
+        package_identity_id: 9001u64,
+        module_path_id: 8001u64,
+        canonical_name_id: 6001u64,
+        source_content_digest_id: 5001u64,
+        author_in_build_scope: true,
+        shape_valid: true,
+        operand_has_application: false,
+        target_is_mathematical_let: true,
+        target_is_public: true,
+        target_is_transparent: true,
+        target_is_unique: true,
+        target_in_scope: true,
+        target_is_product_scope: true
+    };
+    let uncalled_row: |product_declarations|::MathematicalExportFormationRow = |product_declarations|::MathematicalExportFormationRow {
+        occurrence: occurrence_two,
+        author_symbol_id: 43u64,
+        request_signature_id: 3002u64,
+        operand_count: 1u64,
+        authored_path_id: 102u64,
+        symbol_id: 7002u64,
+        package_identity_id: 9001u64,
+        module_path_id: 8002u64,
+        canonical_name_id: 6002u64,
+        source_content_digest_id: 5002u64,
+        author_in_build_scope: true,
+        shape_valid: true,
+        operand_has_application: false,
+        target_is_mathematical_let: true,
+        target_is_public: true,
+        target_is_transparent: true,
+        target_is_unique: true,
+        target_in_scope: true,
+        target_is_product_scope: true
+    };
+    let formations: [|product_declarations|::MathematicalExportFormationRow; 2] = [valid_row, uncalled_row];
+    let executed: [|product_declarations|::ExecutedDeclarationEvent; 2] = [
+        |product_declarations|::ExecutedDeclarationEvent {
+            occurrence: occurrence_one,
+            request_signature_id: 3001u64,
+            author_symbol_id: 42u64,
+            closed_requirement_template_id: 0u64,
+            closed_requirement_symbol_id: 0u64,
+            operation: |product_declarations|::OP_MATHEMATICS_EXPORT,
+            has_target_or_composition: false,
+            has_valid_author: true,
+            closed_requirement_valid: false,
+            has_evaluated_configuration: false
+        },
+        |product_declarations|::ExecutedDeclarationEvent {
+            occurrence: occurrence_one,
+            request_signature_id: 3001u64,
+            author_symbol_id: 42u64,
+            closed_requirement_template_id: 0u64,
+            closed_requirement_symbol_id: 0u64,
+            operation: |product_declarations|::OP_MATHEMATICS_EXPORT,
+            has_target_or_composition: false,
+            has_valid_author: true,
+            closed_requirement_valid: false,
+            has_evaluated_configuration: false
+        }
+    ];
+
+    // Positive twin: executed selection resolves exact identity + digest and deduplicates repeats;
+    // unexecuted helper formation (`uncalled_row`) is never registered.
+    mutable exports: [|product_declarations|::AdmittedMathematicalExportRow; 2];
+    let admitted: |product_declarations|::DeclarationAdmission = |product_declarations|::admit_mathematics_exports(
+        true,
+        formations[..],
+        executed[..],
+        @mutable exports[..]
+    );
+    require_true(admitted.status == |product_declarations|::DECL_OK && admitted.count == 1u64);
+    require_true(exports[0u64].symbol_id == 7001u64 && exports[0u64].package_identity_id == 9001u64 && exports[0u64].module_path_id == 8001u64
+        && exports[0u64].canonical_name_id == 6001u64 && exports[0u64].source_content_digest_id == 5001u64 && exports[0u64].selecting_machine_id == 42u64);
+
+    // Negative twin: unexecuted branch / helper produces zero exports.
+    let none_executed: |product_declarations|::DeclarationAdmission = |product_declarations|::admit_mathematics_exports(
+        true,
+        formations[..],
+        executed[0u64..0u64],
+        @mutable exports[..]
+    );
+    require_true(none_executed.status == |product_declarations|::DECL_OK && none_executed.count == 0u64);
+
+    // Negative twin: private `let` refused.
+    mutable private_row: |product_declarations|::MathematicalExportFormationRow = valid_row;
+    private_row.target_is_public = false;
+    require_true(|product_declarations|::validate_mathematics_export_formation(private_row) == |product_declarations|::DECL_OPERAND_INVALID);
+
+    // Negative twin: bodyless `boundary let` assumption refused.
+    mutable assumption_row: |product_declarations|::MathematicalExportFormationRow = valid_row;
+    assumption_row.target_is_transparent = false;
+    require_true(|product_declarations|::validate_mathematics_export_formation(assumption_row) == |product_declarations|::DECL_OPERAND_INVALID);
+
+    // Negative twin: applied generic `def::<u0>` refused.
+    mutable applied_row: |product_declarations|::MathematicalExportFormationRow = valid_row;
+    applied_row.operand_has_application = true;
+    require_true(|product_declarations|::validate_mathematics_export_formation(applied_row) == |product_declarations|::DECL_OPERAND_INVALID);
+
+    // Negative twin: ordinary machine/data/trait/const refused.
+    mutable non_math_row: |product_declarations|::MathematicalExportFormationRow = valid_row;
+    non_math_row.target_is_mathematical_let = false;
+    require_true(|product_declarations|::validate_mathematics_export_formation(non_math_row) == |product_declarations|::DECL_OPERAND_INVALID);
+
+    // Negative twin: missing/renamed symbol refused.
+    mutable missing_row: |product_declarations|::MathematicalExportFormationRow = valid_row;
+    missing_row.symbol_id = 0u64;
+    require_true(|product_declarations|::validate_mathematics_export_formation(missing_row) == |product_declarations|::DECL_OPERAND_INVALID);
+
+    // Negative twin: ambiguous import refused.
+    mutable ambiguous_row: |product_declarations|::MathematicalExportFormationRow = valid_row;
+    ambiguous_row.target_is_unique = false;
+    require_true(|product_declarations|::validate_mathematics_export_formation(ambiguous_row) == |product_declarations|::DECL_OPERAND_INVALID);
+
+    // Negative twin: spoofed non-Build author refused.
+    mutable spoofed_row: |product_declarations|::MathematicalExportFormationRow = valid_row;
+    spoofed_row.author_in_build_scope = false;
+    require_true(|product_declarations|::validate_mathematics_export_formation(spoofed_row) == |product_declarations|::DECL_AUTHOR_INVALID);
+
+    // Negative twin: missing Build activation refused.
+    let no_activation: |product_declarations|::DeclarationAdmission = |product_declarations|::admit_mathematics_exports(
+        false,
+        formations[..],
+        executed[0u64..1u64],
+        @mutable exports[..]
+    );
+    require_true(no_activation.status == |product_declarations|::DECL_ACTIVATION_MISSING && no_activation.count == 0u64);
+
+    // Negative twin: output buffer capacity exceeded fails closed.
+    let no_room: |product_declarations|::DeclarationAdmission = |product_declarations|::admit_mathematics_exports(
+        true,
+        formations[..],
+        executed[0u64..1u64],
+        @mutable exports[0u64..0u64]
+    );
+    require_true(no_room.status == |product_declarations|::DECL_CAPACITY_EXCEEDED && no_room.count == 0u64);
+}

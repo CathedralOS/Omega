@@ -2,10 +2,11 @@
 // rehashing and decoding, product path resolution, and refusal state transitions.
 
 use super::{
-    CallRoute, CallRouteKind, FileAliasEntry, MachineOverloadEntry, ResolveRefusal,
+    BuildCall, CallRoute, CallRouteKind, FileAliasEntry, MachineOverloadEntry, ResolveRefusal,
     ResolveRefusalKind, ResolvedSideTable, ResolvedSyntaxProgram, SymbolId,
 };
 use arena::Handle;
+use language_core::build_operations::BuildOperation;
 use numeric_literals::IntegerLiteral;
 use source_text::{SourceId, SourceSpan, Span};
 use syntax_trees::SyntaxTrees;
@@ -14,6 +15,19 @@ use syntax_trees::identifier::Identifier;
 use syntax_trees::item::{Item, ItemHandle, UseItem};
 use syntax_trees::statement::{StatementHandle, StatementNode};
 use syntax_trees::types::TypeReferenceHandle;
+
+#[test]
+fn build_call_export_mathematics_maps_to_mathematics_export_operation() {
+    assert_eq!(
+        BuildCall::from_member("export_mathematics"),
+        Some(BuildCall::ExportMathematics)
+    );
+    assert_eq!(
+        BuildCall::ExportMathematics.selection(),
+        Some(BuildOperation::MathematicsExport)
+    );
+    assert_eq!(BuildCall::from_member("export_mathematics_extra"), None);
+}
 
 #[test]
 fn product_operands_preserve_importer_and_reject_shadowing_aliases() {
