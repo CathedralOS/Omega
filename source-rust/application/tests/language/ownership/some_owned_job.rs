@@ -435,21 +435,30 @@ machine main() {}
     assert!(report.contains("requires a [linear] package"), "{report}");
 }
 
-// @Incomplete: Only Linux x86_64 gnu and macOS arm64 foreign bindings are wired here; Windows and Linux arm64 hosts skip this runtime test.
 #[cfg(any(
     all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
-    all(target_os = "macos", target_arch = "aarch64")
+    all(target_os = "linux", target_arch = "aarch64", target_env = "gnu"),
+    all(target_os = "macos", target_arch = "aarch64"),
+    all(target_os = "macos", target_arch = "x86_64"),
+    all(target_os = "windows", target_arch = "x86_64"),
+    all(target_os = "windows", target_arch = "aarch64")
 ))]
-fn host_alloc_and_exit_bindings() -> (&'static str, &'static str, &'static str) {
+fn host_exit_binding() -> (&'static str, &'static str) {
     #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
     {
         (
             "linux_x86_64",
             r#"|binding|::ForeignBinding::DllImport { import: |binding|::DllImport::ElfVersioned {
-                object: "libc.so.6", symbol: "calloc", version: "GLIBC_2.2.5"
-            } }"#,
-            r#"|binding|::ForeignBinding::DllImport { import: |binding|::DllImport::ElfVersioned {
                 object: "libc.so.6", symbol: "exit", version: "GLIBC_2.2.5"
+            } }"#,
+        )
+    }
+    #[cfg(all(target_os = "linux", target_arch = "aarch64", target_env = "gnu"))]
+    {
+        (
+            "linux_arm64",
+            r#"|binding|::ForeignBinding::DllImport { import: |binding|::DllImport::ElfVersioned {
+                object: "libc.so.6", symbol: "exit", version: "GLIBC_2.17"
             } }"#,
         )
     }
@@ -458,10 +467,34 @@ fn host_alloc_and_exit_bindings() -> (&'static str, &'static str, &'static str) 
         (
             "macos_arm64",
             r#"|binding|::ForeignBinding::DllImport { import: |binding|::DllImport::MachODylibSymbol {
-                install_name: "libSystem.B.dylib", symbol: "_calloc"
+                install_name: "libSystem.B.dylib", symbol: "_exit"
             } }"#,
+        )
+    }
+    #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+    {
+        (
+            "macos_x86_64",
             r#"|binding|::ForeignBinding::DllImport { import: |binding|::DllImport::MachODylibSymbol {
                 install_name: "libSystem.B.dylib", symbol: "_exit"
+            } }"#,
+        )
+    }
+    #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
+    {
+        (
+            "windows_x86_64",
+            r#"|binding|::ForeignBinding::DllImport { import: |binding|::DllImport::PeByName {
+                library: "kernel32.dll", export: "ExitProcess"
+            } }"#,
+        )
+    }
+    #[cfg(all(target_os = "windows", target_arch = "aarch64"))]
+    {
+        (
+            "windows_arm64",
+            r#"|binding|::ForeignBinding::DllImport { import: |binding|::DllImport::PeByName {
+                library: "kernel32.dll", export: "ExitProcess"
             } }"#,
         )
     }
@@ -469,13 +502,17 @@ fn host_alloc_and_exit_bindings() -> (&'static str, &'static str, &'static str) 
 
 #[cfg(any(
     all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
-    all(target_os = "macos", target_arch = "aarch64")
+    all(target_os = "linux", target_arch = "aarch64", target_env = "gnu"),
+    all(target_os = "macos", target_arch = "aarch64"),
+    all(target_os = "macos", target_arch = "x86_64"),
+    all(target_os = "windows", target_arch = "x86_64"),
+    all(target_os = "windows", target_arch = "aarch64")
 ))]
 #[test]
 fn runtime_resident_backing_establishes_packs_mutates_and_retires_with_native_psi_agreement() {
     use std::process::{Command, Stdio};
 
-    let (target, _alloc_binding, exit_binding) = host_alloc_and_exit_bindings();
+    let (target, exit_binding) = host_exit_binding();
     let build = format!(
         r#"use main.omg as app;
 use {{omega}}/build/dependency.omg;

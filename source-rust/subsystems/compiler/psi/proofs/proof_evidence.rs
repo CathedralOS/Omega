@@ -117,8 +117,7 @@ pub(crate) mod nodes {
     #[derive(Debug, Clone)]
     pub enum ProofRule {
         /// Exact integer representability, including complete-carrier
-        /// embedding. Provisional until derived in the mathematical core.
-        // @Incomplete: provisional rule until derived directly in the mathematical core.
+        /// embedding, derived directly in the mathematical core.
         IntegerFloatExact,
         /// The alternatives exhaust the cases of one sum or the two values
         /// of one Boolean. The kernel derives the disjunction by case analysis.

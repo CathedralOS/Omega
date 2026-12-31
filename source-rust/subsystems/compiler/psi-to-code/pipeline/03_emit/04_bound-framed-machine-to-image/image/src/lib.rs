@@ -103,7 +103,6 @@ mod import_code;
 #[cfg(test)]
 pub(crate) use ::wire::codec_bytes;
 
-mod dirty_buffer;
 #[path = "final_image/final_image.rs"]
 mod final_image;
 pub(crate) use ::wire::digest_encoder;
@@ -119,16 +118,12 @@ mod region_extent;
 mod relocation_envelope;
 #[path = "relocation/relocations/relocations.rs"]
 mod relocations;
-#[path = "relocation/sliding_window.rs"]
-mod sliding_window;
 #[path = "imports/slot_thunk.rs"]
 mod slot_thunk;
 mod stream_emit;
 mod symbols;
-mod unwind_debug;
 
 pub use builder::{FinalImageInput, build_final_image};
-pub use dirty_buffer::{DirtyBuffer, DirtyRangeState};
 pub use final_image::{
     FinalDataRegion, FinalDataRegionOrigin, FinalExecutableRegion, FinalExecutableRegionOrigin,
     FinalExecutableTextDigest, FinalFunctionUnwind, FinalImage, FinalImageImport,
@@ -153,10 +148,6 @@ pub use output::{
 };
 pub use relocation_envelope::validate_final_text_relocation_envelope;
 pub use relocations::{apply_relocations, validate_relative_relocation_target};
-pub use sliding_window::{
-    RELOC_WINDOW_BYTES, RelocationPatchSite, SlidingWindowStats, patch_relocations_sliding_window,
-    patch_relocations_sliding_window_slice,
-};
 pub use slot_thunk::SlotThunkIsa;
 pub use stream_emit::{
     Fixup, FixupKind, FixupSection, ImportTarget, OutputBuffer, relocate_sections,
@@ -165,7 +156,6 @@ pub use symbols::{
     final_image_entry_symbol, final_image_imports_symbol, final_image_symbol_address,
     final_image_symbol_name,
 };
-pub use unwind_debug::{LineMapEntry, LineMapTable, UnwindEntry, UnwindTable};
 
 pub fn align_to(value: usize, alignment: usize) -> usize {
     let alignment = alignment.max(1);

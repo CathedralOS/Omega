@@ -102,26 +102,6 @@ fn aarch64_relocations_reject_misaligned_and_high_bit_wrapping_targets() {
             .is_err(),
         "Branch26 delta exceeding 2^63 must not wrap into range"
     );
-
-    // Sliding window must still reject misaligned AArch64 sites after reloading at site.offset.
-    let mut backing = vec![0u8; 32];
-    let mut window = [0u8; 16];
-    let misaligned_pageoff = [crate::RelocationPatchSite {
-        kind: RelocationKind::Aarch64PageOffset12,
-        offset: 1,
-        target_address: 0x404123,
-    }];
-    assert!(
-        crate::patch_relocations_sliding_window_slice(
-            &mut backing,
-            &mut window,
-            0x40_1000,
-            target::Architecture::Aarch64,
-            &misaligned_pageoff,
-        )
-        .is_err(),
-        "sliding window must check true section offset for Aarch64PageOffset12"
-    );
 }
 
 #[test]

@@ -39,7 +39,7 @@ Physical evidence covers a narrow scope: unoptimized handoffs, exact D29 records
 
 `RequestedNativeArtifact::emit_admitted` builds the optimized scope `ValidatedOptimizedProjection` via `NativePhysicalEvidenceScope::from_fragment_publication` from the published fragment object and its boundary-application coverage, rejecting artifacts missing that coverage. That scope carries fragment-publication records matched against selected-plan rows for three cases: installed-provider internal calls, structural boundary results, and kernel entries without symbolic imports. `NativePhysicalEvidenceScope::Unavailable` carries no evidence.
 
-Structural results currently support one claim-free affine record containing one signed 64-bit integer field under a rooted fixed token. On Linux x86-64 and AArch64 this works end to end across construction, owned Unit-call transfer, mixed-input structural return, caller discard, native argument setup, object/image replay, and installation. Wider records, projections, borrows, services, and content proofs are not yet supported.
+Structural boundary and call results carry full aggregate layouts and scalar-reference codecs rather than a single-field `i64` record: `foreign_calls.rs` and `hashing.rs` verify and bind the complete `StructuralTypeDeclaration`, multiplicity, qualifications, projected qualifications, claims, layout, and ABI placement across supported hosted targets, while `mixed_structural_scalar.rs` rejoins arbitrary mixed structural/scalar signatures against admitted emission facts.
 
 ### Scalar home identity
 

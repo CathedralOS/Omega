@@ -10,6 +10,21 @@ machine main() crashes? Trap {
 }
 ";
 
+const LINEAR_BINDER: &str = "use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg;
+data Coin [linear] access |layout|::DroppedBy<|reflect|::callable(spend)> { value: u8; }
+machine spend(coin: Coin) { let Coin { value as _ } = move coin; }
+machine keep<T [linear]>(item: T) -> T { item }
+machine main() crashes? Trap {
+    let kept: Coin = keep::<Coin>(Coin { value: 3 });
+    let observed: u8 = kept.value;
+    spend(move kept);
+    transition observed == 3 { true -> done(), false -> bad() }
+    machine done() {}
+    machine bad() crashes Trap { crash Trap; }
+}
+";
+
 const AFFINE_TO_LINEAR_BINDER: &str = "data Coin { value: u8; }
 machine keep<T [linear]>(item: T) -> T { item }
 machine main() crashes? Trap {
@@ -57,10 +72,9 @@ fn a_copy_binder_accepts_a_copy_type_and_refuses_an_affine_one() {
     );
 }
 
-// @Incomplete: we omit the `[linear]` positive twin here because the checker does not
-// yet accept linear data with a cleanup machine in a signature.
 #[test]
-fn a_linear_binder_refuses_an_affine_type() {
+fn a_linear_binder_accepts_a_linear_type_and_refuses_an_affine_one() {
+    observations::assert_silent_return(|| project(LINEAR_BINDER), &["main.omg"]);
     let (result, output) = observations::run(
         &project(AFFINE_TO_LINEAR_BINDER),
         &["--check"],
