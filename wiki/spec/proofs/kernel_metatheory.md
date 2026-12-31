@@ -20,9 +20,9 @@ The checking judgments are:
 
 Terms cover `Variable`, `Sort` (`Type level` relevant / `Strict level` irrelevant),
 `Pi`, `Lambda`, `Apply`, `Sigma`, `Pair`, `Fst`, `Snd`, `Two`, `TwoZero`,
-`TwoOne`, `CaseTwo`, `Id`, `Refl`, `IdElim`, the strict layer (`Empty`,
-`EmptyElim`, `Squash`, `SquashIntro`, `SquashElim`, `Box`, `BoxIntro`,
-`BoxElim`), and `Constant{declaration, levels}`. Universe levels are `Constant`,
+`TwoOne`, `CaseTwo`, `Id`, `Refl`, `IdEliminate`, the strict layer (`Empty`,
+`EmptyEliminate`, `Squash`, `SquashIntro`, `SquashEliminate`, `Box`, `BoxIntro`,
+`BoxEliminate`), and `Constant{declaration, levels}`. Universe levels are `Constant`,
 `Parameter(index)`, `Successor`, and `Maximum`—no `imax`, matching the predicative
 core. Native inductive type formers, constructors, and recursors are ordinary
 `Constant` references whose declaration kinds (`Inductive`, `Constructor`,
@@ -73,7 +73,7 @@ in stages:
    - `Pair` compares at a `Sigma` shared type; pair eta runs in both directions
      at a `Sigma` shared type.
    - Neutral spines (`Apply`, `Fst`, `Snd`, stuck
-     `CaseTwo`/`IdElim`/`EmptyElim`/`SquashElim`/`BoxElim`, and stuck native
+     `CaseTwo`/`IdEliminate`/`EmptyEliminate`/`SquashEliminate`/`BoxEliminate`, and stuck native
      recursor applications) compare at inferred types.
    - `Id`/`Refl`/`Squash`/`SquashIntro`/`Box`/`BoxIntro` compare at the shared
      type's structure.
@@ -436,12 +436,12 @@ rules (which need separate justification).
 | Congruence for every constructor (§3.1 text: "congruence rules for every constructor"; Fig. 1 prints "(congruence rules omitted)") | Head-matched typed recursion for every former, introduction and stuck eliminator | Matches. |
 | Definitional proof irrelevance at a strict type (§3.2) | Typed conversion accepts any two terms whose shared type has a `Strict` sort | Matches; the shared type decides, never the terms' shapes. |
 | `sEmpty : sProp_level` at every level, no premise (§3.3) | `Empty` infers `Strict 0` only | Restriction: only the `level = 0` instance. Without cumulativity, `sEmpty` is not a `Strict 1` proposition. |
-| `sEmpty_rect Target proof : Target` into any `Univ_level` (§3.3) | `EmptyElim` forms a target of either sort and checks the scrutinee against `Empty` | Matches. |
+| `sEmpty_rect Target proof : Target` into any `Univ_level` (§3.3) | `EmptyEliminate` forms a target of either sort and checks the scrutinee against `Empty` | Matches. |
 | Derived `sUnit := sEmpty → sEmpty` (§3.3) | Derived, with no former | Matches. |
 | Squash formation from `Type_level` into `sProp_level`; `sq` (§3.4) | `Squash` requires a `Type` domain and forms `Strict` at its level; `SquashIntro` | Matches the primitive rule. The predicative encoding's `target_level < source_level` side condition belongs to the encoding, not to this primitive. |
-| `unsq Target handler scrutinee : Target` with `Target : sProp_target_level` (§3.4) | `SquashElim` requires a strict target and `handler : Carrier → Target` | Matches; ι-unsq is the computation the irrelevance makes harmless. |
+| `unsq Target handler scrutinee : Target` with `Target : sProp_target_level` (§3.4) | `SquashEliminate` requires a strict target and `handler : Carrier → Target` | Matches; ι-unsq is the computation the irrelevance makes harmless. |
 | Box formation from `sProp_level` into `Type_level`; `box` (§3.5; printed `Prop_level`, `sProp_level` meant) | `Box` requires a `Strict` domain and forms `Type` at its level; `BoxIntro` | Matches. |
-| `unbox` with a motive into `Type_motive_level` or `sProp_motive_level`; `unbox Motive handler (box proof) ≡ handler proof` (§3.5) | `BoxElim` accepts a motive into either sort; ι-unbox | Matches. |
+| `unbox` with a motive into `Type_motive_level` or `sProp_motive_level`; `unbox Motive handler (box proof) ≡ handler proof` (§3.5) | `BoxEliminate` accepts a motive into either sort; ι-unbox | Matches. |
 
 Beyond the reference figure, the kernel adds typed function eta, relevant
 identity, `Two`, and native inductive blocks, justified in earlier sections.
