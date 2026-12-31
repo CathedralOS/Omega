@@ -1,0 +1,171 @@
+// Stage 03 cyclic contract detector (`wiki/spec/language/state_contracts.md#explicit-call-contracts`).
+// Mirrors: `03_symbol-resolved-trees-to-typed-trees/src/side_table/declarations/contract_cycles.rs`
+//
+// Rejects any contract edge `(owner, callee)` whose endpoints lie on a cycle in the combined
+// contract-plus-body call graph, while allowing valid recursive predicates called from an
+// acyclic contract.
+public const CONTRACT_CYCLE_NONE: u8 = 0u8;
+public const CONTRACT_CYCLE_FOUND: u8 = 1u8;
+public const CONTRACT_CYCLE_CAPACITY: u8 = 2u8;
+
+public data ContractCallEdge [copy] {
+    owner: u32;
+    callee: u32;
+}
+
+public data ContractCycleOutcome [copy] {
+    status: u8;
+    owner: u32;
+    callee: u32;
+}
+
+public machine detect_contract_cycle(
+    machine_count: u64,
+    contract_edges: @[ContractCallEdge],
+    body_edges: @[ContractCallEdge],
+    visited: @mutable [bool8],
+    queue: @mutable [u32]
+) -> ContractCycleOutcome
+    requires machine_count <= visited.length
+    requires machine_count <= queue.length
+{
+    check_edges(machine_count, contract_edges, body_edges, visited, queue, 0u64)
+
+    machine check_edges(
+        machine_count: u64,
+        contract_edges: @[ContractCallEdge],
+        body_edges: @[ContractCallEdge],
+        visited: @mutable [bool8],
+        queue: @mutable [u32],
+        edge_index: u64
+    ) -> ContractCycleOutcome
+        requires machine_count <= visited.length
+        requires machine_count <= queue.length
+        requires edge_index <= contract_edges.length
+        terminates by contract_edges.length - edge_index
+    {
+        let outcome: ContractCycleOutcome = match edge_index < contract_edges.length {
+            false -> ContractCycleOutcome { status: CONTRACT_CYCLE_NONE, owner: 0u32, callee: 0u32 },
+            true -> {
+                let edge: ContractCallEdge = contract_edges[edge_index];
+                let owner_idx: u64 = edge.owner as u64;
+                let callee_idx: u64 = edge.callee as u64;
+                match {
+                    owner_idx >= machine_count || callee_idx >= machine_count ->
+                        ContractCycleOutcome {
+                            status: CONTRACT_CYCLE_CAPACITY,
+                            owner: edge.owner,
+                            callee: edge.callee
+                        },
+                    edge.owner == edge.callee -> ContractCycleOutcome {
+                            status: CONTRACT_CYCLE_FOUND,
+                            owner: edge.owner,
+                            callee: edge.callee
+                        },
+                    _ -> {
+                        clear_visited(visited, machine_count, 0u64);
+                        visited[callee_idx] = true;
+                        queue[0u64] = edge.callee;
+                        match reaches_target(machine_count, contract_edges, body_edges, visited, queue, 0u64, 1u64, edge.owner) {
+                            true -> ContractCycleOutcome {
+                                    status: CONTRACT_CYCLE_FOUND,
+                                    owner: edge.owner,
+                                    callee: edge.callee
+                                },
+                            false -> check_edges(machine_count, contract_edges, body_edges, visited, queue, edge_index + 1u64)
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine clear_visited(
+        visited: @mutable [bool8],
+        limit: u64,
+        index: u64
+    )
+        requires limit <= visited.length
+        requires index <= limit
+        terminates by limit - index
+    {
+        match index < limit {
+            false -> {},
+            true -> {
+                visited[index] = false;
+            }
+        };
+        transition index < limit {
+            false -> {},
+            true -> clear_visited(visited, limit, index + 1u64)
+        }
+    }
+
+    machine reaches_target(
+        machine_count: u64,
+        contract_edges: @[ContractCallEdge],
+        body_edges: @[ContractCallEdge],
+        visited: @mutable [bool8],
+        queue: @mutable [u32],
+        head: u64,
+        tail: u64,
+        target: u32
+    ) -> bool8
+        requires machine_count <= visited.length
+        requires machine_count <= queue.length
+        requires head <= tail
+        requires tail <= machine_count
+        terminates by machine_count - head
+    {
+        let outcome: bool8 = match head < tail {
+            false -> false,
+            true -> {
+                let current: u32 = queue[head];
+                let after_contract: u64 = enqueue_outgoing(machine_count, contract_edges, current, visited, queue, tail, 0u64);
+                let after_body: u64 = enqueue_outgoing(machine_count, body_edges, current, visited, queue, after_contract, 0u64);
+                let target_idx: u64 = target as u64;
+                match target_idx < machine_count && visited[target_idx] {
+                    true -> true,
+                    false -> reaches_target(machine_count, contract_edges, body_edges, visited, queue, head + 1u64, after_body, target)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine enqueue_outgoing(
+        machine_count: u64,
+        edges: @[ContractCallEdge],
+        source: u32,
+        visited: @mutable [bool8],
+        queue: @mutable [u32],
+        tail: u64,
+        edge_index: u64
+    ) -> u64
+        requires machine_count <= visited.length
+        requires machine_count <= queue.length
+        requires tail <= machine_count
+        requires edge_index <= edges.length
+        ensures result >= tail && result <= machine_count
+        terminates by edges.length - edge_index
+    {
+        let outcome: u64 = match edge_index < edges.length {
+            false -> tail,
+            true -> {
+                let edge: ContractCallEdge = edges[edge_index];
+                let callee_idx: u64 = edge.callee as u64;
+                let next_tail: u64 = match edge.owner == source && callee_idx < machine_count && !visited[callee_idx] && tail < machine_count {
+                    true -> {
+                        visited[callee_idx] = true;
+                        queue[tail] = edge.callee;
+                        tail + 1u64
+                    },
+                    false -> tail
+                };
+                enqueue_outgoing(machine_count, edges, source, visited, queue, next_tail, edge_index + 1u64)
+            }
+        };
+        outcome
+    }
+}

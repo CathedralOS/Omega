@@ -1,3 +1,4 @@
+use contract_cycles.omg;
 use invocations_and_parameter_domains.omg;
 use membership_domain_selections.omg;
 use runtime_callable_inventory.omg;
@@ -1010,4 +1011,70 @@ public machine test_pinned_call_and_explicit_local_lifetime_matching_rules()
         |signatures_and_lifetimes|::check_explicit_lifetime_subset(@only_alpha[..], @alpha_and_beta[..]) as u32,
         |signatures_and_lifetimes|::LIFETIME_MATCH_EXPLICIT_LOCAL_MISMATCH as u32
     );
+}
+
+public machine test_contract_cycle_detection()
+    satisfies Stage03ContractsAndSignaturesTests::run
+    crashes? Trap
+{
+    mutable visited: [bool8; 4] = [false, false, false, false];
+    mutable queue: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+
+    // Positive: acyclic contract calling a recursive predicate (body self-loop on node 1) passes.
+    let valid_contract: [|contract_cycles|::ContractCallEdge; 1] = [|contract_cycles|::ContractCallEdge { owner: 0u32, callee: 1u32 }];
+    let valid_body: [|contract_cycles|::ContractCallEdge; 2] = [
+        |contract_cycles|::ContractCallEdge { owner: 0u32, callee: 0u32 },
+        |contract_cycles|::ContractCallEdge { owner: 1u32, callee: 1u32 }
+    ];
+    let valid_outcome: |contract_cycles|::ContractCycleOutcome = |contract_cycles|::detect_contract_cycle(
+        2u64,
+        @valid_contract[..],
+        @valid_body[..],
+        @mutable visited[..],
+        @mutable queue[..]
+    );
+    assert_equal_u32(valid_outcome.status as u32, |contract_cycles|::CONTRACT_CYCLE_NONE as u32);
+
+    // Negative 1: direct self-cycle in contract rejects.
+    let self_contract: [|contract_cycles|::ContractCallEdge; 1] = [|contract_cycles|::ContractCallEdge { owner: 0u32, callee: 0u32 }];
+    let empty_body: [|contract_cycles|::ContractCallEdge; 0] = [];
+    let self_outcome: |contract_cycles|::ContractCycleOutcome = |contract_cycles|::detect_contract_cycle(
+        1u64,
+        @self_contract[..],
+        @empty_body[..],
+        @mutable visited[..],
+        @mutable queue[..]
+    );
+    assert_equal_u32(self_outcome.status as u32, |contract_cycles|::CONTRACT_CYCLE_FOUND as u32);
+    assert_equal_u32(self_outcome.owner, 0u32);
+    assert_equal_u32(self_outcome.callee, 0u32);
+
+    // Negative 2: mutual contract cycle (0 -> 1 -> 0) rejects even with non-recursive bodies.
+    let mutual_contract: [|contract_cycles|::ContractCallEdge; 2] = [
+        |contract_cycles|::ContractCallEdge { owner: 0u32, callee: 1u32 },
+        |contract_cycles|::ContractCallEdge { owner: 1u32, callee: 0u32 }
+    ];
+    let mutual_outcome: |contract_cycles|::ContractCycleOutcome = |contract_cycles|::detect_contract_cycle(
+        2u64,
+        @mutual_contract[..],
+        @empty_body[..],
+        @mutable visited[..],
+        @mutable queue[..]
+    );
+    assert_equal_u32(mutual_outcome.status as u32, |contract_cycles|::CONTRACT_CYCLE_FOUND as u32);
+
+    // Negative 3: indirect cycle through a non-recursive helper body (0 --contract--> 1 --body--> 2 --contract--> 0) rejects.
+    let indirect_contract: [|contract_cycles|::ContractCallEdge; 2] = [
+        |contract_cycles|::ContractCallEdge { owner: 0u32, callee: 1u32 },
+        |contract_cycles|::ContractCallEdge { owner: 2u32, callee: 0u32 }
+    ];
+    let indirect_body: [|contract_cycles|::ContractCallEdge; 1] = [|contract_cycles|::ContractCallEdge { owner: 1u32, callee: 2u32 }];
+    let indirect_outcome: |contract_cycles|::ContractCycleOutcome = |contract_cycles|::detect_contract_cycle(
+        3u64,
+        @indirect_contract[..],
+        @indirect_body[..],
+        @mutable visited[..],
+        @mutable queue[..]
+    );
+    assert_equal_u32(indirect_outcome.status as u32, |contract_cycles|::CONTRACT_CYCLE_FOUND as u32);
 }
