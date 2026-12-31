@@ -792,6 +792,57 @@ impl SelectedInstructionKind {
             Self::PackedClmulStepU64x2Reg => PRODUCT.x86(X86::Pclmulqdq).arm(Arm::Pmull),
             // Swapping operands would also have to exchange selector bits.
             Self::PackedClmulProductU64x2Reg { .. } => VALUE.x86(X86::Pclmulqdq).arm(Arm::Pmull),
+            Self::PackedUnaryRoundReg {
+                round: crate::PackedUnaryRound::AesMixColumns,
+            } => VALUE.arm(Arm::Aes),
+            Self::PackedUnaryRoundReg {
+                round: crate::PackedUnaryRound::AesInverseMixColumns,
+            } => VALUE.x86(X86::AesNi).arm(Arm::Aes),
+            Self::PackedBinaryRoundReg {
+                round: crate::PackedBinaryRound::AesEncryptRound,
+            } => VALUE.x86(X86::AesNi),
+            Self::PackedBinaryRoundReg {
+                round: crate::PackedBinaryRound::AesEncryptLastRound,
+            } => VALUE.x86(X86::AesNi),
+            Self::PackedBinaryRoundReg {
+                round: crate::PackedBinaryRound::AesDecryptRound,
+            } => VALUE.x86(X86::AesNi),
+            Self::PackedBinaryRoundReg {
+                round: crate::PackedBinaryRound::AesDecryptLastRound,
+            } => VALUE.x86(X86::AesNi),
+            Self::PackedBinaryRoundReg {
+                round: crate::PackedBinaryRound::AesEncryptAfterKey,
+            } => VALUE.arm(Arm::Aes),
+            Self::PackedBinaryRoundReg {
+                round: crate::PackedBinaryRound::AesDecryptAfterKey,
+            } => VALUE.arm(Arm::Aes),
+            Self::PackedBinaryRoundReg {
+                round: crate::PackedBinaryRound::Sha256Message1,
+            } => VALUE.x86(X86::ShaNi).arm(Arm::Sha2),
+            Self::PackedBinaryRoundReg {
+                round: crate::PackedBinaryRound::Sha256Message2,
+            } => VALUE.x86(X86::ShaNi),
+            Self::PackedBinaryRoundReg {
+                round: crate::PackedBinaryRound::RotateAndExclusiveOr1,
+            } => VALUE.arm(Arm::Sha3),
+            Self::PackedTernaryRoundReg {
+                round: crate::PackedTernaryRound::Sha256Rounds2,
+            } => VALUE.x86(X86::ShaNi),
+            Self::PackedTernaryRoundReg {
+                round: crate::PackedTernaryRound::Sha256HashUpper,
+            } => VALUE.arm(Arm::Sha2),
+            Self::PackedTernaryRoundReg {
+                round: crate::PackedTernaryRound::Sha256HashLower,
+            } => VALUE.arm(Arm::Sha2),
+            Self::PackedTernaryRoundReg {
+                round: crate::PackedTernaryRound::Sha256Schedule1,
+            } => VALUE.arm(Arm::Sha2),
+            Self::PackedTernaryRoundReg {
+                round: crate::PackedTernaryRound::ExclusiveOr3,
+            } => VALUE.arm(Arm::Sha3),
+            Self::PackedTernaryRoundReg {
+                round: crate::PackedTernaryRound::BitClearExclusiveOr,
+            } => VALUE.arm(Arm::Sha3),
             Self::PackedMulAddBytesU8I8SatToI16x8Reg => RIGHT_ZERO.x86(Avx).arm(Arm::Neon),
             Self::PackedMulAddBytesU8I8SatToI16x16Reg => RIGHT_ZERO.x86(Avx2),
             Self::PackedCmpGtU16x8Reg | Self::PackedSubHalvingU16x8Reg => SELF_ZERO.arm(Arm::Neon),
@@ -1246,7 +1297,7 @@ mod tests {
             $( ($effect:ident, $schedule:ident) => [
                 $( $variant:ident $({ $($named:tt)* })? $(( $($tuple:tt)* ))? ),+ $(,)?
             ]; )+) => {{
-                let examples: [Kind; 545] = [
+                let examples: [Kind; 548] = [
                     $( $( $sample!($variant), )+ )+
                     $( $( Kind::$extra $fields, )+ )+
                 ];
@@ -1299,6 +1350,9 @@ mod tests {
             [FloatResultPolicy] { form: FloatResultPolicyForm::ALL[0] }
             [PackedShuffleI16x8Reg, PackedShuffleGeneralI16x8Reg] { lanes: [0, 1, 2, 3, 4, 5, 6, 7] }
             [PackedClmulProductU64x2Reg] { lanes: 0 }
+        [PackedUnaryRoundReg] { round: crate::PackedUnaryRound::AesMixColumns }
+        [PackedBinaryRoundReg] { round: crate::PackedBinaryRound::AesEncryptRound }
+        [PackedTernaryRoundReg] { round: crate::PackedTernaryRound::Sha256Rounds2 }
             [PackedShiftRightArithmeticI16x8Reg, PackedShiftRightArithmeticI32x4Reg,
                 PackedRoundingShiftRightArithmeticI32x4Reg, PackedVexShiftLeftU32x4Reg,
                 PackedVexShiftRightArithmeticI32x4Reg, PackedShiftLeftU32x4Reg,

@@ -759,7 +759,7 @@ fn encoded_and_size(
                 PackedShiftRightArithmeticI16x8Reg, PackedWidenU8x8ToI16x8Reg,
                 PackedWidenHighU8x16ToI16x8Reg, PackedNarrowI16x8ToU8x8SaturatingReg,
                 PackedShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg, PackedAbsI16x8Reg,
-                PackedAbsI8x16Reg, PackedAbsI32x4Reg, PackedSqrtF32x4Reg, PackedNegF32x4Reg,
+                PackedUnaryRoundReg, PackedAbsI8x16Reg, PackedAbsI32x4Reg, PackedSqrtF32x4Reg, PackedNegF32x4Reg,
                 PackedSqrtF64x2Reg, PackedConvertI32x4ToF32x4Reg,
                 PackedConvertF32x4ToI32x4SaturatingReg,
                 PackedRoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturatingReg,
@@ -776,6 +776,8 @@ fn encoded_and_size(
                 PackedFromGpr64Pair, PackedUdotU8x16ToU32x4Reg] => (plain(vec![0, 1], vec![2]), exact(8));
             [CopyI64, PackedCopy128Reg, Float64ToVector128, Vector128ToFloat64, CopyFloat64] => (plain(vec![0], vec![1]), range(0, Some(4)));
             [TrailingZerosU64, TrailingZerosU32, PackedWidenDupU8x4ToI16x8Reg] => (plain(vec![0], vec![1]), exact(8));
+            [PackedBinaryRoundReg] => (plain(vec![0, 1], vec![2]), range(4, Some(8)));
+            [PackedTernaryRoundReg] => (plain(vec![0, 1, 2], vec![3]), range(4, Some(8)));
             [PackedBitSelectF32x4Reg, PackedBitSelectI16x8Reg] => (plain(vec![0, 1, 2], vec![3]), range(4, Some(8)));
             [PackedMaterializeZero, MaterializeScalarFloatImmediate] => (plain(vec![], vec![0]), exact(4));
             [PackedShuffleI16x8Reg, PackedDifferenceReg] => (plain(vec![0, 1], vec![2]), range(4, Some(8)));

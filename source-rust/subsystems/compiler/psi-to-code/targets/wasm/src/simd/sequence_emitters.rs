@@ -683,6 +683,8 @@ pub(super) fn emit_reduce_int_wasm(
         | U::BitcastU8x32ToI8x32
         | U::LoadLeI32x8
         | U::CastU64x2ToU8x16
+        | U::AesMixColumns
+        | U::AesInverseMixColumns
         | U::CastU8x16ToU64x2 => unreachable!(),
     };
     for &shift in shifts {

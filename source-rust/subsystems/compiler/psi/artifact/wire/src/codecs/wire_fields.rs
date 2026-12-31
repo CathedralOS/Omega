@@ -492,6 +492,15 @@ packed_op_codec! {
         207 => BitOrI8x64,
         208 => BitXorI8x64,
         209 => ClmulProductU64x2(lanes: u8 < 4, "invalid carryless product lanes"),
+        210 => AesEncryptRound,
+        211 => AesEncryptLastRound,
+        212 => AesDecryptRound,
+        213 => AesDecryptLastRound,
+        214 => AesEncryptAfterKey,
+        215 => AesDecryptAfterKey,
+        216 => Sha256Message1,
+        217 => Sha256Message2,
+        218 => RotateAndExclusiveOr1,
     }
     PackedIntegerUnary: semantic_vocabulary::PackedIntegerUnaryOperation, "PackedIntegerUnaryOperation" {
         0 => ShiftRightArithmeticI16x8(count: u8 < 16, "packed shift count exceeds the lane width"),
@@ -582,6 +591,8 @@ packed_op_codec! {
         85 => MovemaskU8x32,
         86 => ShiftRightLogicalI16x16(count: u8 < 16, "packed shift count exceeds the lane width"),
         87 => BitcastU8x32ToI16x16,
+        88 => AesMixColumns,
+        89 => AesInverseMixColumns,
     }
     PackedFloatUnary: semantic_vocabulary::PackedFloatUnaryOperation, "PackedFloatUnaryOperation" {
         0 => SplatF32x8, 1 => HsumF32x8, 2 => SqrtF32x4, 3 => SqrtF64x2,
@@ -606,6 +617,12 @@ packed_op_codec! {
         0 => TableLookup2U8x16, 1 => MulAddI16x8, 2 => MulSubI16x8, 3 => WidenMulAddU8x8ToU16x8,
         4 => UdotAddU8x16ToU32x4, 5 => SdotAddI8x16ToI32x4, 7 => SdotAddI8x32ToI32x8,
         6 => UsdotAddU8I8x16ToI32x4, 8 => UsdotAddU8I8x32ToI32x8, 9 => UsdotAddU8I8x64ToI32x16,
+        10 => Sha256Rounds2,
+        11 => Sha256HashUpper,
+        12 => Sha256HashLower,
+        13 => Sha256Schedule1,
+        14 => ExclusiveOr3,
+        15 => BitClearExclusiveOr,
     }
     PackedFloatTernary: semantic_vocabulary::PackedFloatTernaryOperation, "PackedFloatTernaryOperation" {
         0 => FmaF32x4, 3 => FmaF32x8, 7 => FmaF32x16, 5 => FmaF64x2, 6 => BitSelectF32x4,
@@ -884,7 +901,7 @@ mod packed_operation_tests {
                 (207, BitOrI8x64),
                 (208, BitXorI8x64),
             ],
-            &[210],
+            &[219],
         );
         check_selectors::<PackedIntegerUnary, _>(
             &[
@@ -901,11 +918,11 @@ mod packed_operation_tests {
                 (85, MovemaskU8x32),
                 (87, BitcastU8x32ToI16x16),
             ],
-            &[88],
+            &[90],
         );
         check_selectors::<PackedIntegerTernary, _>(
             &[(9, PackedIntegerTernaryOperation::UsdotAddU8I8x64ToI32x16)],
-            &[10],
+            &[16],
         );
         check_selectors::<PackedFloatUnary, _>(
             &[

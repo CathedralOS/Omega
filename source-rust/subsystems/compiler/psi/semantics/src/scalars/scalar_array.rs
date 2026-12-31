@@ -19,6 +19,13 @@ pub fn packed_integer_array_type<'types>(
 ) -> Option<semantic_vocabulary::IntegerType> {
     use semantic_vocabulary::{IntegerSign, PackedIntegerBinaryOperation::*};
     let (sign, bits, lanes) = match (operation, role) {
+        (
+            AesEncryptRound | AesEncryptLastRound | AesDecryptRound | AesDecryptLastRound
+            | AesEncryptAfterKey | AesDecryptAfterKey,
+            _,
+        ) => (IntegerSign::Unsigned, 8, 16),
+        (Sha256Message1 | Sha256Message2, _) => (IntegerSign::Unsigned, 32, 4),
+        (RotateAndExclusiveOr1, _) => (IntegerSign::Unsigned, 64, 2),
         (ClmulProductU64x2 { lanes: 4.. }, _) => return None,
         (
             WrappingAddU8x16
@@ -311,6 +318,10 @@ pub fn packed_integer_ternary_array_type<'types>(
 ) -> Option<semantic_vocabulary::IntegerType> {
     use semantic_vocabulary::{IntegerSign, PackedIntegerTernaryOperation::*};
     let (sign, bits, lanes) = match (operation, role) {
+        (Sha256Rounds2 | Sha256HashUpper | Sha256HashLower | Sha256Schedule1, _) => {
+            (IntegerSign::Unsigned, 32, 4)
+        }
+        (ExclusiveOr3 | BitClearExclusiveOr, _) => (IntegerSign::Unsigned, 8, 16),
         (TableLookup2U8x16, _) => (IntegerSign::Unsigned, 8, 16),
         (MulAddI16x8 | MulSubI16x8, _) => (IntegerSign::Signed, 16, 8),
         (WidenMulAddU8x8ToU16x8, PackedArrayRole::Input | PackedArrayRole::RightInput) => {
@@ -360,6 +371,7 @@ pub fn packed_integer_unary_array_type<'types>(
 ) -> Option<semantic_vocabulary::IntegerType> {
     use semantic_vocabulary::{IntegerSign, PackedIntegerUnaryOperation::*};
     let (sign, bits, lanes) = match (operation, role) {
+        (AesMixColumns | AesInverseMixColumns, _) => (IntegerSign::Unsigned, 8, 16),
         (ShiftRightArithmeticI16x8 { count: 0..=15 } | AbsI16x8, _)
         | (
             LoadI16x4ZeroExtend | WidenU8x8ToI16x8 | WidenU8x4ToI16x8 | WidenDupU8x4ToI16x8

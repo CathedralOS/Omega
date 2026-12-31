@@ -48,6 +48,7 @@ mod packed_float;
 mod packed_integer;
 mod packed_integer_unary_ternary;
 mod packed_lanes;
+mod rounds;
 #[cfg(test)]
 use packed_integer::packed_binary_lanes;
 #[cfg(test)]

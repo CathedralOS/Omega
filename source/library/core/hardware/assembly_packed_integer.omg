@@ -268,6 +268,120 @@ public machine vpxor<'left, 'right>(
 ) -> [u8; 16]
     reaches none;
 
+// Typed vector instructions read all operands before overwriting any place.
+// The last SHA256RNDS2 input supplies the implicit XMM0 value.
+public machine aesenc<'state, 'source>(
+    state: @'state [u8; 16],
+    source: @'source [u8; 16]
+) -> [u8; 16]
+    reaches none;
+
+public machine aesenclast<'state, 'source>(
+    state: @'state [u8; 16],
+    source: @'source [u8; 16]
+) -> [u8; 16]
+    reaches none;
+
+public machine aesdec<'state, 'source>(
+    state: @'state [u8; 16],
+    source: @'source [u8; 16]
+) -> [u8; 16]
+    reaches none;
+
+public machine aesdeclast<'state, 'source>(
+    state: @'state [u8; 16],
+    source: @'source [u8; 16]
+) -> [u8; 16]
+    reaches none;
+
+public machine aese<'state, 'source>(
+    state: @'state [u8; 16],
+    source: @'source [u8; 16]
+) -> [u8; 16]
+    reaches none;
+
+public machine aesd<'state, 'source>(
+    state: @'state [u8; 16],
+    source: @'source [u8; 16]
+) -> [u8; 16]
+    reaches none;
+
+public machine aesmc<'state>(
+    state: @'state [u8; 16]
+) -> [u8; 16]
+    reaches none;
+
+public machine aesimc<'state>(
+    state: @'state [u8; 16]
+) -> [u8; 16]
+    reaches none;
+
+public machine sha256msg1<'state, 'source>(
+    state: @'state [u32; 4],
+    source: @'source [u32; 4]
+) -> [u32; 4]
+    reaches none;
+
+public machine sha256su0<'state, 'source>(
+    state: @'state [u32; 4],
+    source: @'source [u32; 4]
+) -> [u32; 4]
+    reaches none;
+
+public machine sha256msg2<'state, 'source>(
+    state: @'state [u32; 4],
+    source: @'source [u32; 4]
+) -> [u32; 4]
+    reaches none;
+
+public machine sha256rnds2<'state, 'source, 'words>(
+    state: @'state [u32; 4],
+    source: @'source [u32; 4],
+    words: @'words [u32; 4]
+) -> [u32; 4]
+    reaches none;
+
+public machine sha256h<'state, 'source, 'words>(
+    state: @'state [u32; 4],
+    source: @'source [u32; 4],
+    words: @'words [u32; 4]
+) -> [u32; 4]
+    reaches none;
+
+public machine sha256h2<'state, 'source, 'words>(
+    state: @'state [u32; 4],
+    source: @'source [u32; 4],
+    words: @'words [u32; 4]
+) -> [u32; 4]
+    reaches none;
+
+public machine sha256su1<'state, 'source, 'words>(
+    state: @'state [u32; 4],
+    source: @'source [u32; 4],
+    words: @'words [u32; 4]
+) -> [u32; 4]
+    reaches none;
+
+public machine eor3<'state, 'source, 'words>(
+    state: @'state [u8; 16],
+    source: @'source [u8; 16],
+    words: @'words [u8; 16]
+) -> [u8; 16]
+    reaches none;
+
+public machine bcax<'state, 'source, 'words>(
+    state: @'state [u8; 16],
+    source: @'source [u8; 16],
+    words: @'words [u8; 16]
+) -> [u8; 16]
+    reaches none;
+
+public machine rax1<'state, 'source>(
+    state: @'state [u64; 2],
+    source: @'source [u64; 2]
+) -> [u64; 2]
+    reaches none;
+
 // Each selector chooses a single pair of little-endian 64-bit halves.
 // The destructive x86 form reads its left operand from the old destination.
 public machine pclmulqdq<'left, 'right, const Control: u64>(

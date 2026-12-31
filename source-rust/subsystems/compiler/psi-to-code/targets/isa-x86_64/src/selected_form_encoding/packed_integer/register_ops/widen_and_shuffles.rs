@@ -1,3 +1,4 @@
+use crate::x86_64_encoding::crypto::{CryptoInstruction, CryptoOperation};
 use calling_conventions::MachineRegister;
 
 use super::super::{
@@ -18,6 +19,88 @@ pub(super) fn try_spec(
         // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
         #[allow(clippy::wildcard_enum_match_arm)]
         match kind {
+            Kind::PackedUnaryRoundReg { round } => {
+                use selected_instructions::PackedUnaryRound::*;
+                check_alt(physical, alternative, Family::PackedUnaryRoundReg)?;
+                let [source_xmm, destination_xmm] = resolve_xmms::<2>(physical, operands)?;
+                let operation = match round {
+                    AesInverseMixColumns => CryptoOperation::AesInverseMixColumns,
+                    AesMixColumns => return Err(Error::EncodedFormMismatch),
+                };
+                Ok(pure_spec(
+                    vec![Insn::Crypto(CryptoInstruction {
+                        operation,
+                        destination_xmm,
+                        source_xmm,
+                    })],
+                    operands,
+                    1,
+                ))
+            }
+            Kind::PackedBinaryRoundReg { round } => {
+                use selected_instructions::PackedBinaryRound::*;
+                check_alt(physical, alternative, Family::PackedBinaryRoundReg)?;
+                let [state, source_xmm, destination_xmm] = resolve_xmms::<3>(physical, operands)?;
+                let operation = match round {
+                    AesEncryptRound => CryptoOperation::AesEncryptRound,
+                    AesEncryptLastRound => CryptoOperation::AesEncryptLastRound,
+                    AesDecryptRound => CryptoOperation::AesDecryptRound,
+                    AesDecryptLastRound => CryptoOperation::AesDecryptLastRound,
+                    Sha256Message1 => CryptoOperation::Sha256Message1,
+                    Sha256Message2 => CryptoOperation::Sha256Message2,
+                    AesEncryptAfterKey | AesDecryptAfterKey | RotateAndExclusiveOr1 => {
+                        return Err(Error::EncodedFormMismatch);
+                    }
+                };
+                let mut sequence = Vec::with_capacity(2);
+                if state != destination_xmm {
+                    if source_xmm == destination_xmm {
+                        return Err(Error::EncodedFormMismatch);
+                    }
+                    sequence.push(xmm2!(CopyPacked, destination_xmm, state));
+                }
+                sequence.push(Insn::Crypto(CryptoInstruction {
+                    operation,
+                    destination_xmm,
+                    source_xmm,
+                }));
+                Ok(pure_spec(sequence, operands, 2))
+            }
+            Kind::PackedTernaryRoundReg { round } => {
+                use selected_instructions::PackedTernaryRound::*;
+                check_alt(physical, alternative, Family::PackedTernaryRoundReg)?;
+                let [state, source_xmm, words, result] = resolve_xmms::<4>(physical, operands)?;
+                match round {
+                    Sha256Rounds2 => {
+                        // The constraint reserves XMM0..3. XMM0 is the implicit
+                        // message input. Use XMM1 for the destructive state so
+                        // the allocated output may overlap any source.
+                        if [state, source_xmm, words, result]
+                            .into_iter()
+                            .any(|register| register < 2)
+                        {
+                            return Err(Error::EncodedFormMismatch);
+                        }
+                        Ok(pure_spec(
+                            vec![
+                                xmm2!(CopyPacked, 0, words),
+                                xmm2!(CopyPacked, 1, state),
+                                Insn::Crypto(CryptoInstruction {
+                                    operation: CryptoOperation::Sha256Rounds2,
+                                    destination_xmm: 1,
+                                    source_xmm,
+                                }),
+                                xmm2!(CopyPacked, result, 1),
+                            ],
+                            operands,
+                            3,
+                        )
+                        .with_regs(XMM0_TO_3))
+                    }
+                    Sha256HashUpper | Sha256HashLower | Sha256Schedule1 | ExclusiveOr3
+                    | BitClearExclusiveOr => Err(Error::EncodedFormMismatch),
+                }
+            }
             Kind::PackedClmulProductU64x2Reg { lanes } => {
                 check_alt(physical, alternative, Family::PackedClmulProductU64x2Reg)?;
                 let [left, right, result] = resolve_xmms::<3>(physical, operands)?;

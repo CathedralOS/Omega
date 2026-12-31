@@ -3199,31 +3199,10 @@ public machine asm_catalog_entry(
                         let packed: |packed_intrinsics|::PackedIntegerResult = |packed_intrinsics|::packed_integer_from_mnemonic(mnemonic);
                         match packed.found {
                             true -> {
-                                match packed.primitive <= |packed_intrinsics|::PACKED_BIT_XOR_I8X64 {
-                                    true -> entry_contract(contract_without_side_effects(ASM_SHAPE_PACKED_INTEGER, packed.primitive, ASM_TARGET_ANY)),
-                                    false -> {
-                                        match packed.primitive {
-                                            |packed_intrinsics|::PACKED_PCLMULQDQ ->
-                                                entry_contract(contract_without_side_effects(
-                                                    ASM_SHAPE_PACKED_INTEGER,
-                                                    packed.primitive,
-                                                    |scratch_registers|::ASM_TARGET_X86_64
-                                                )),
-                                            |packed_intrinsics|::PACKED_PMULL ->
-                                                entry_contract(contract_without_side_effects(
-                                                    ASM_SHAPE_PACKED_INTEGER,
-                                                    packed.primitive,
-                                                    |scratch_registers|::ASM_TARGET_AARCH64
-                                                )),
-                                            |packed_intrinsics|::PACKED_PMULL2 ->
-                                                entry_contract(contract_without_side_effects(
-                                                    ASM_SHAPE_PACKED_INTEGER,
-                                                    packed.primitive,
-                                                    |scratch_registers|::ASM_TARGET_AARCH64
-                                                )),
-                                            _ -> lookup_core_or_refusal(mnemonic)
-                                        }
-                                    }
+                                let form: |packed_intrinsics|::PackedAssemblyForm = |packed_intrinsics|::assembly_form(packed.primitive);
+                                match form.target == 255u8 {
+                                    true -> lookup_core_or_refusal(mnemonic),
+                                    false -> entry_contract(contract_without_side_effects(ASM_SHAPE_PACKED_INTEGER, packed.primitive, form.target))
                                 }
                             },
                             false -> lookup_core_or_refusal(mnemonic)

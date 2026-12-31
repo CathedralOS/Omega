@@ -356,7 +356,8 @@ mod extmul_tests {
             1,
             2,
             &mut signed_ops,
-        );
+        )
+        .unwrap();
         assert!(contains_simd_subop(&signed_ops, 0xBC));
         assert!(contains_simd_subop(&signed_ops, 0xBD));
         assert!(!contains_simd_subop(&signed_ops, 0x9C));
@@ -370,7 +371,8 @@ mod extmul_tests {
             1,
             2,
             &mut unsigned_ops,
-        );
+        )
+        .unwrap();
         assert!(contains_simd_subop(&unsigned_ops, 0xBE));
         assert!(contains_simd_subop(&unsigned_ops, 0xBF));
         assert!(!contains_simd_subop(&unsigned_ops, 0x9E));

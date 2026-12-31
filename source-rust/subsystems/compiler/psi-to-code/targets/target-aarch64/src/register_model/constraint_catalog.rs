@@ -386,6 +386,9 @@ pub fn aarch64_register_constraint_catalog(
         [AARCH64_PACKED_ADD_F32X4_REG, AARCH64_PACKED_SUB_F32X4_REG, AARCH64_PACKED_MUL_F32X4_REG]
             => [UseVector128, UseVector128, DefVector128], uses ["fpcr"];
         [AARCH64_PACKED_SHUFFLE_U32X4_REG] => [UseVector128, EarlyDefVector128];
+        [AARCH64_PACKED_UNARY_ROUND_REG] => [UseVector128, DefVector128];
+        [AARCH64_PACKED_BINARY_ROUND_REG] => [UseVector128, UseVector128, EarlyDefVector128];
+        [AARCH64_PACKED_TERNARY_ROUND_REG] => [UseVector128, UseVector128, UseVector128, EarlyDefVector128];
         // Packed register-resident rows with vector/GPR scratch clobbers.
         [AARCH64_PACKED_DEINTERLEAVE3_U8X16_MEM_TO_REGS]
             => [UseGpr64, EarlyDefVector128, EarlyDefVector128, EarlyDefVector128],

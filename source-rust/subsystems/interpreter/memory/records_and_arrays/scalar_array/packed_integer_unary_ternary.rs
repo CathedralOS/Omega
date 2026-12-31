@@ -1,4 +1,4 @@
-// Exhaustive packed integer unary (88 variants) and ternary (10 variants) SIMD dispatch.
+// Exhaustive packed integer unary and ternary SIMD dispatch.
 
 use super::packed_lanes::{clamp_i16_to_u8, clamp_i32_to_i16};
 use super::*;
@@ -283,6 +283,13 @@ impl TerminalExecution<'_> {
             source,
         };
         match unary_operation {
+            AesMixColumns | AesInverseMixColumns => {
+                let input = run.input_u64::<16>()?.map(|byte| byte as u8);
+                let output =
+                    super::rounds::mix_columns(input, unary_operation == AesInverseMixColumns);
+                run.execution
+                    .publish_unsigned_lanes(result, result_int, 16, output.map(u64::from))
+            }
             ShiftRightArithmeticI16x8 { .. }
             | ShiftLeftI16x8 { .. }
             | ShiftRightLogicalI16x8 { .. }
@@ -677,6 +684,45 @@ impl TerminalExecution<'_> {
             }
         };
         match ternary_operation {
+            Sha256Rounds2 | Sha256HashUpper | Sha256HashLower | Sha256Schedule1 => {
+                let state: [u64; 4] =
+                    self.packed_input_u64_lanes(first, role_check(PackedArrayRole::Input))?;
+                let next: [u64; 4] =
+                    self.packed_input_u64_lanes(second, role_check(PackedArrayRole::RightInput))?;
+                let addends: [u64; 4] =
+                    self.packed_input_u64_lanes(third, role_check(PackedArrayRole::ThirdInput))?;
+                let [state, next, addends] =
+                    [state, next, addends].map(|words| words.map(|word| word as u32));
+                let output = match ternary_operation {
+                    Sha256Rounds2 => super::rounds::rounds_two(state, next, addends),
+                    Sha256HashUpper => super::rounds::sha256(state, next, &addends).0,
+                    Sha256HashLower => super::rounds::sha256(next, state, &addends).1,
+                    Sha256Schedule1 => super::rounds::schedule_accumulate(state, next, addends),
+                    _ => return Err(malformed()),
+                };
+                self.publish_unsigned_lanes(result, result_int, 4, output.map(u64::from))
+            }
+            ExclusiveOr3 | BitClearExclusiveOr => {
+                let bytes: [u64; 16] =
+                    self.packed_input_u64_lanes(first, role_check(PackedArrayRole::Input))?;
+                let middle: [u64; 16] =
+                    self.packed_input_u64_lanes(second, role_check(PackedArrayRole::RightInput))?;
+                let tail: [u64; 16] =
+                    self.packed_input_u64_lanes(third, role_check(PackedArrayRole::ThirdInput))?;
+                self.publish_unsigned_lanes(
+                    result,
+                    result_int,
+                    16,
+                    (0..16).map(|lane| {
+                        let combined = if ternary_operation == ExclusiveOr3 {
+                            middle[lane] ^ tail[lane]
+                        } else {
+                            middle[lane] & !tail[lane]
+                        };
+                        bytes[lane] ^ combined
+                    }),
+                )
+            }
             TableLookup2U8x16 => {
                 let first_table: [u64; 16] =
                     self.packed_input_u64_lanes(first, role_check(PackedArrayRole::Input))?;
@@ -958,6 +1004,8 @@ fn compute_i16x8_unary_lanes(
         | BitcastU8x32ToI8x32
         | LoadLeI32x8
         | CastU64x2ToU8x16
+        | AesMixColumns
+        | AesInverseMixColumns
         | CastU8x16ToU64x2 => return Err(malformed()),
     })
 }

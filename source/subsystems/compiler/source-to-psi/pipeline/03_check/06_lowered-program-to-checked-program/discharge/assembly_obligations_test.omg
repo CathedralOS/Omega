@@ -221,6 +221,23 @@ public machine test_packed_op_cpu_guards_and_vector_control_invalidation_twins()
         |cpu_features|::aarch64_feature_set_empty()
     );
 
+    // An empty feature row means that no encoding exists on this ISA.
+    // Even a trap route and an arbitrary feature proof cannot supply one.
+    let arm_only: |asm_obl|::CpuGuardVerdict = |asm_obl|::check_packed_op_cpu_guard(
+        |packed_intrinsics|::PACKED_EXCLUSIVE_OR3,
+        x86_baseline,
+        0xffffffffu32,
+        true
+    );
+    let x86_only: |asm_obl|::CpuGuardVerdict = |asm_obl|::check_packed_op_cpu_guard(
+        |packed_intrinsics|::PACKED_AES_ENCRYPT_ROUND,
+        arm_baseline,
+        0xffffffffu32,
+        true
+    );
+    require_true(arm_only.status == |asm_obl|::CPU_GUARD_ERR_UNKNOWN_ARCH);
+    require_true(x86_only.status == |asm_obl|::CPU_GUARD_ERR_UNKNOWN_ARCH);
+
     // PACKED_FMA_F32X8 requires AVX + FMA3 on x86_64 (and NEON on aarch64).
     let avx_bit: u32 = |cpu_features|::x86_feature_bit(|cpu_features|::X86_FEATURE_AVX);
     let avx2_bit: u32 = |cpu_features|::x86_feature_bit(|cpu_features|::X86_FEATURE_AVX2);

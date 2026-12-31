@@ -32,17 +32,18 @@ macro_rules! opcodes {
     (
         plain { $($plain:ident,)* }
         scalar { $($scalar:ident($field:ident:$ty:ty),)* }
+        rounds { $($round:ident($ty_round:ident),)* }
         bytes { $($bytes:ident,)* }
         cold { $($cold:ident $pattern:tt => $pool:ident,)* }
     ) => {
         #[repr(u16)]
-        enum Tag { $($plain,)* $($scalar,)* $($bytes,)* $($cold,)* }
+        enum Tag { $($plain,)* $($scalar,)* $($round,)* $($bytes,)* $($cold,)* }
 
         impl SelectedPayloads {
             /// Copy a kind across functions, rejecting dangling source indices.
             pub fn import_kind(&mut self, source: &Self, mut kind: Kind) -> Option<Kind> {
                 match kind {
-                    $(Kind::$plain |)* $(Kind::$scalar { .. } |)* $(Kind::$bytes { .. })|* => (),
+                    $(Kind::$plain |)* $(Kind::$scalar { .. } |)* $(Kind::$round { .. } |)* $(Kind::$bytes { .. })|* => (),
                     $(Kind::$cold $pattern => {
                         import_payload!(kind, source, self, $pool, $cold);
                     },)*
@@ -56,6 +57,7 @@ macro_rules! opcodes {
                 match kind {
                     $(Kind::$plain => (Tag::$plain as u16, 0),)*
                     $(Kind::$scalar { $field } => (Tag::$scalar as u16, $field as u64),)*
+                    $(Kind::$round { round } => (Tag::$round as u16, round as u64),)*
                     $(Kind::$bytes { lanes } =>
                         (Tag::$bytes as u16, u64::from(push(&mut self.cold_bytes, lanes))),)*
                     $(Kind::$cold $pattern =>
@@ -67,6 +69,7 @@ macro_rules! opcodes {
                 match row.op_tag {
                     $(tag if tag == Tag::$plain as u16 => Kind::$plain,)*
                     $(tag if tag == Tag::$scalar as u16 => Kind::$scalar { $field: row.payload as $ty },)*
+                    $(tag if tag == Tag::$round as u16 => Kind::$round { round: crate::$ty_round::ALL[row.payload as usize] },)*
                     $(tag if tag == Tag::$bytes as u16 =>
                         Kind::$bytes { lanes: self.cold_bytes[row.payload as usize] },)*
                     $(tag if tag == Tag::$cold as u16 => {
@@ -82,6 +85,7 @@ macro_rules! opcodes {
         #[cfg(test)]
         pub(super) fn inline_examples() -> Vec<Kind> {
             vec![$(Kind::$plain,)* $(Kind::$scalar { $field: <$ty>::MAX },)*
+                 $(Kind::$round { round: crate::$ty_round::ALL[0] },)*
                  $(Kind::$bytes { lanes: [255, 1, 2, 3, 4, 5, 6, 7] },)*]
         }
     }
@@ -528,6 +532,11 @@ scalar {
     BitwiseOrI64Immediate(mask:u64),
     BitwiseXorI64Immediate(mask:u64),
     ReturnAggregate(fragment_count:u8),
+}
+rounds {
+    PackedUnaryRoundReg(PackedUnaryRound),
+    PackedBinaryRoundReg(PackedBinaryRound),
+    PackedTernaryRoundReg(PackedTernaryRound),
 }
 bytes {
     PackedShuffleI16x8Reg,

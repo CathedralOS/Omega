@@ -262,31 +262,25 @@ public machine assembly_source_operand_mask(
                             1u8,
                         shape == |inline_asm|::ASM_SHAPE_PACKED_INTEGER -> {
                             let total_sources: u64 = |packed_intrinsics|::packed_integer_inputs(payload) +| |packed_intrinsics|::packed_integer_immediates(payload);
-                            match total_sources == 1u64 {
-                                true -> 2u8,
-                                false ->
-                                    match total_sources == 2u64 {
-                                        true -> 6u8,
-                                        false ->
-                                            match total_sources == 3u64 {
-                                                true ->
-                                                    match |packed_intrinsics|::reads_destination(payload) {
-                                                        true -> 7u8,
-                                                        false -> 14u8
-                                                    },
-                                                false -> {
-                                                    |lowered_program|::record_refusal(
-                                                        program,
-                                                        |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR,
-                                                        span.start as u64,
-                                                        span.end as u64,
-                                                        payload as u32
-                                                    );
-                                                    let none_mask: u8 = 0u8;
-                                                    none_mask
-                                                }
-                                            }
+                            match total_sources >= 1u64 && total_sources <= 3u64 {
+                                true -> {
+                                    let sources: u8 = (1u8 << (total_sources as u8)) -| 1u8;
+                                    match |packed_intrinsics|::reads_destination(payload) {
+                                        true -> sources,
+                                        false -> sources << 1u8
                                     }
+                                },
+                                false -> {
+                                    |lowered_program|::record_refusal(
+                                        program,
+                                        |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR,
+                                        span.start as u64,
+                                        span.end as u64,
+                                        payload as u32
+                                    );
+                                    let none_mask: u8 = 0u8;
+                                    none_mask
+                                }
                             }
                         },
                         shape == |inline_asm|::ASM_SHAPE_CHECKED_RETURN || shape == |inline_asm|::ASM_SHAPE_JUMP_STATE || shape == |inline_asm|::ASM_SHAPE_JUMP_ZERO_FLAG || shape == |inline_asm|::ASM_SHAPE_HALT || shape == |inline_asm|::ASM_SHAPE_SWAP_GS_BASE || shape == |inline_asm|::ASM_SHAPE_MEMORY_FENCE || shape == |inline_asm|::ASM_SHAPE_INTERRUPT_CONTROL || shape == |inline_asm|::ASM_SHAPE_FLAGS_SNAPSHOT || shape == |inline_asm|::ASM_SHAPE_TIME_STAMP_COUNTER_READ || shape == |inline_asm|::ASM_SHAPE_CONTROL_REGISTER_READ || shape == |inline_asm|::ASM_SHAPE_SYSTEM_REGISTER_READ || shape == |inline_asm|::ASM_SHAPE_SCHEDULING_HINT ->

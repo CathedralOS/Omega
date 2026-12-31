@@ -46,7 +46,7 @@ pub const fn check_packed_primitive_for_x86(
 ) -> Result<(), X86FeatureSet> {
     let required = packed_primitive_features(primitive).x86_64;
     let missing = available.missing_for(required);
-    if missing.is_empty() {
+    if !required.is_empty() && missing.is_empty() {
         Ok(())
     } else {
         Err(missing)
@@ -60,7 +60,7 @@ pub const fn check_packed_primitive_for_aarch64(
 ) -> Result<(), Aarch64FeatureSet> {
     let required = packed_primitive_features(primitive).aarch64;
     let missing = available.missing_for(required);
-    if missing.is_empty() {
+    if !required.is_empty() && missing.is_empty() {
         Ok(())
     } else {
         Err(missing)
@@ -195,23 +195,28 @@ mod tests {
     }
 
     #[test]
-    fn every_packed_primitive_declares_non_empty_x86_and_aarch64_requirements() {
+    fn every_packed_primitive_requires_features_on_each_supported_target() {
+        use language_core::inline_assembly::AsmTargetApplicability;
         for primitive in PackedIntegerPrimitive::ALL {
-            let req = packed_primitive_features(primitive);
-            assert!(
-                !req.x86_64.is_empty(),
-                "{primitive:?} must declare x86-64 feature requirements"
-            );
-            assert!(
-                !req.aarch64.is_empty(),
-                "{primitive:?} must declare AArch64 feature requirements"
-            );
-            assert!(req.x86_64.with_implied().contains(X86TargetFeature::Sse2));
-            assert!(
-                req.aarch64
-                    .with_implied()
-                    .contains(Aarch64TargetFeature::Neon)
-            );
+            let requirements = packed_primitive_features(primitive);
+            let (architecture, _) = primitive.assembly_form();
+            match architecture {
+                AsmTargetApplicability::X86_64 => assert!(!requirements.x86_64.is_empty()),
+                AsmTargetApplicability::Aarch64 => assert!(!requirements.aarch64.is_empty()),
+                AsmTargetApplicability::Any => {
+                    assert!(!requirements.x86_64.is_empty());
+                    assert!(!requirements.aarch64.is_empty());
+                }
+            }
+            if requirements.x86_64.is_empty() {
+                assert!(check_packed_primitive_for_x86(primitive, X86FeatureSet::EMPTY).is_err());
+            }
+            if requirements.aarch64.is_empty() {
+                assert!(
+                    check_packed_primitive_for_aarch64(primitive, Aarch64FeatureSet::EMPTY)
+                        .is_err()
+                );
+            }
         }
     }
 

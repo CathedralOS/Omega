@@ -30,7 +30,7 @@ macro_rules! packed_integer_primitives {
         }
 
         impl PackedIntegerPrimitive {
-            pub const ALL: [Self; 380] = [
+            pub const ALL: [Self; 398] = [
                 $(Self::$first,)+
                 $(Self::$earlier,)+
                 $(Self::$bitwise,)+
@@ -480,6 +480,24 @@ packed_integer_primitives! {
     Pclmulqdq => (("pclmulqdq", 2, 1), X86_64, true),
     Pmull => (("pmull", 2, 0), Aarch64, false),
     Pmull2 => (("pmull2", 2, 0), Aarch64, false),
+    AesEncryptRound => (("aesenc", 2, 0), X86_64, true),
+    AesEncryptLastRound => (("aesenclast", 2, 0), X86_64, true),
+    AesDecryptRound => (("aesdec", 2, 0), X86_64, true),
+    AesDecryptLastRound => (("aesdeclast", 2, 0), X86_64, true),
+    AesEncryptAfterKey => (("aese", 2, 0), Aarch64, true),
+    AesDecryptAfterKey => (("aesd", 2, 0), Aarch64, true),
+    AesMixColumns => (("aesmc", 1, 0), Aarch64, false),
+    AesInverseMixColumns => (("aesimc", 1, 0), Any, false),
+    Sha256Message1 => (("sha256msg1", 2, 0), X86_64, true),
+    Sha256Schedule0 => (("sha256su0", 2, 0), Aarch64, true),
+    Sha256Message2 => (("sha256msg2", 2, 0), X86_64, true),
+    Sha256Rounds2 => (("sha256rnds2", 3, 0), X86_64, true),
+    Sha256HashUpper => (("sha256h", 3, 0), Aarch64, true),
+    Sha256HashLower => (("sha256h2", 3, 0), Aarch64, true),
+    Sha256Schedule1 => (("sha256su1", 3, 0), Aarch64, true),
+    ExclusiveOr3 => (("eor3", 3, 0), Aarch64, false),
+    BitClearExclusiveOr => (("bcax", 3, 0), Aarch64, false),
+    RotateAndExclusiveOr1 => (("rax1", 2, 0), Aarch64, false),
 }
 
 impl PackedIntegerPrimitive {

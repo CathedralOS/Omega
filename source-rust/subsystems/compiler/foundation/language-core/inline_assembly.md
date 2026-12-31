@@ -18,14 +18,14 @@ In Omega, check both `lower/assembly/instructions.omg` (the checked graph) and `
 
 ## How to read coverage
 
-The unit test `catalog_exposure_counts_distinguish_aliases_and_refused_forms` resolves a fixture of ordinary spellings and the complete register and packed tables. Its unit is a distinct source contract, before operand widths or target options. Each contract is counted once. `movq` and `sysretq` add spellings to existing contracts. The fixture covers 466 spellings and 464 contracts.
+The unit test `catalog_exposure_counts_distinguish_aliases_and_refused_forms` resolves a fixture of ordinary spellings and the complete register and packed tables. Its unit is a distinct source contract, before operand widths or target options. Each contract is counted once. `movq` and `sysretq` add spellings to existing contracts. The fixture covers 484 spellings and 482 contracts.
 
 | Exposure | Distinct contracts | Required evidence |
 | --- | ---: | --- |
 | Generated only | 2 | `lidt` and `eret` require a compiler-owned derivation. |
 | Explicit refusal | 5 | `serialize` and `isb` need instruction-stream events. `invd`, `wbinvd` and `wbnoinvd` need cache effects and an execution environment. |
 | Semantic data and control | 21 | Check typed inputs, outputs, exits and live flags. Arithmetic and products have no exact instruction encoding in published Psi. |
-| Typed packed operations | 380 | Check each operation's lane, immediate, feature and target contracts. A portable operation does not certify an ISA mnemonic. |
+| Typed packed operations | 398 | Check each operation's lane, immediate, feature and target contracts. A portable operation does not certify an ISA mnemonic. |
 | Tested verbatim identity | 1 | `nop` survives verbatim emission and may disappear in a semantic body. |
 | Other target operations | 55 | Fences, hints, ports, processor state and privileged exits each need their own authority and execution checks. |
 

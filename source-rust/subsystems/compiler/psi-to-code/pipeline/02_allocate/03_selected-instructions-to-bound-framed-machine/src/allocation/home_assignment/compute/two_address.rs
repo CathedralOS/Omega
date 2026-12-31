@@ -454,6 +454,9 @@ impl PreparedTwoAddressPreferences {
                             | SelectedInstructionKind::PackedBitXorU64x2Reg
                             | SelectedInstructionKind::PackedClmulStepU64x2Reg
                             | SelectedInstructionKind::PackedClmulProductU64x2Reg { .. }
+                            | SelectedInstructionKind::PackedUnaryRoundReg { .. }
+                            | SelectedInstructionKind::PackedBinaryRoundReg { .. }
+                            | SelectedInstructionKind::PackedTernaryRoundReg { .. }
                             | SelectedInstructionKind::PackedClmulXorU64x2Reg
                             | SelectedInstructionKind::PackedAddF32x4Reg
                             | SelectedInstructionKind::PackedSubF32x4Reg

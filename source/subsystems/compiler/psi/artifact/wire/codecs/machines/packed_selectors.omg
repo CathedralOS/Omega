@@ -53,7 +53,7 @@ public machine read_selector_detail(
     let value: u8 = selector.value;
     let outcome: SelectorDetail = match {
         selector.status != |codec|::CODEC_OK -> SelectorDetail { status: selector.status, .. },
-        tag == OP_PACKED_INTEGER_UNARY && value <= 87u8 -> {
+        tag == OP_PACKED_INTEGER_UNARY && value <= 89u8 -> {
             let imm: ImmediateRead = read_unary_immediate(reader, bytes, value);
             SelectorDetail {
                 status: imm.status,
@@ -62,7 +62,7 @@ public machine read_selector_detail(
                 immediate: imm.value
             }
         },
-        tag == OP_PACKED_INTEGER_BINARY && value <= 209u8 -> {
+        tag == OP_PACKED_INTEGER_BINARY && value <= 218u8 -> {
             let imm: ImmediateRead = read_binary_immediate(reader, bytes, value);
             SelectorDetail {
                 status: imm.status,
@@ -71,7 +71,7 @@ public machine read_selector_detail(
                 immediate: imm.value
             }
         },
-        tag == OP_PACKED_INTEGER_TERNARY && value <= 9u8 -> SelectorDetail {
+        tag == OP_PACKED_INTEGER_TERNARY && value <= 15u8 -> SelectorDetail {
                 status: |codec|::CODEC_OK,
                 count: 3u64,
                 selector: value,

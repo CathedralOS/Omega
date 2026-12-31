@@ -356,6 +356,8 @@ field!(
             bytes.u8(*count);
         }
         semantic_vocabulary::PackedIntegerUnaryOperation::BitcastU8x32ToI16x16 => bytes.u8(87),
+        semantic_vocabulary::PackedIntegerUnaryOperation::AesMixColumns => bytes.u8(88),
+        semantic_vocabulary::PackedIntegerUnaryOperation::AesInverseMixColumns => bytes.u8(89),
     }
     }
 );
@@ -654,6 +656,15 @@ field!(
         semantic_vocabulary::PackedIntegerBinaryOperation::BitAndI8x64 => bytes.u8(206),
         semantic_vocabulary::PackedIntegerBinaryOperation::BitOrI8x64 => bytes.u8(207),
         semantic_vocabulary::PackedIntegerBinaryOperation::BitXorI8x64 => bytes.u8(208),
+        semantic_vocabulary::PackedIntegerBinaryOperation::AesEncryptRound => bytes.u8(210),
+        semantic_vocabulary::PackedIntegerBinaryOperation::AesEncryptLastRound => bytes.u8(211),
+        semantic_vocabulary::PackedIntegerBinaryOperation::AesDecryptRound => bytes.u8(212),
+        semantic_vocabulary::PackedIntegerBinaryOperation::AesDecryptLastRound => bytes.u8(213),
+        semantic_vocabulary::PackedIntegerBinaryOperation::AesEncryptAfterKey => bytes.u8(214),
+        semantic_vocabulary::PackedIntegerBinaryOperation::AesDecryptAfterKey => bytes.u8(215),
+        semantic_vocabulary::PackedIntegerBinaryOperation::Sha256Message1 => bytes.u8(216),
+        semantic_vocabulary::PackedIntegerBinaryOperation::Sha256Message2 => bytes.u8(217),
+        semantic_vocabulary::PackedIntegerBinaryOperation::RotateAndExclusiveOr1 => bytes.u8(218),
         semantic_vocabulary::PackedIntegerBinaryOperation::ClmulProductU64x2 { lanes } => {
             bytes.u8(209);
             bytes.u8(*lanes);
@@ -759,6 +770,12 @@ field!(
         semantic_vocabulary::PackedIntegerTernaryOperation::UsdotAddU8I8x16ToI32x4 => bytes.u8(6),
         semantic_vocabulary::PackedIntegerTernaryOperation::UsdotAddU8I8x32ToI32x8 => bytes.u8(8),
         semantic_vocabulary::PackedIntegerTernaryOperation::UsdotAddU8I8x64ToI32x16 => bytes.u8(9),
+        semantic_vocabulary::PackedIntegerTernaryOperation::Sha256Rounds2 => bytes.u8(10),
+        semantic_vocabulary::PackedIntegerTernaryOperation::Sha256HashUpper => bytes.u8(11),
+        semantic_vocabulary::PackedIntegerTernaryOperation::Sha256HashLower => bytes.u8(12),
+        semantic_vocabulary::PackedIntegerTernaryOperation::Sha256Schedule1 => bytes.u8(13),
+        semantic_vocabulary::PackedIntegerTernaryOperation::ExclusiveOr3 => bytes.u8(14),
+        semantic_vocabulary::PackedIntegerTernaryOperation::BitClearExclusiveOr => bytes.u8(15),
     }
 );
 field!(

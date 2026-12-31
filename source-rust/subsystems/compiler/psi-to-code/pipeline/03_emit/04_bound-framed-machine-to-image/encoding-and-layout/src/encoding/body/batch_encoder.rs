@@ -3021,6 +3021,9 @@ impl WorkerBatchState {
             | Kind::PackedBitXorU64x2Reg
             | Kind::PackedClmulStepU64x2Reg
             | Kind::PackedClmulProductU64x2Reg { .. }
+            | Kind::PackedUnaryRoundReg { .. }
+            | Kind::PackedBinaryRoundReg { .. }
+            | Kind::PackedTernaryRoundReg { .. }
             | Kind::PackedClmulXorU64x2Reg
             | Kind::PackedAddF32x4Reg
             | Kind::PackedSubF32x4Reg
@@ -5290,6 +5293,9 @@ impl WorkerBatchState {
             | Kind::PackedBitXorU64x2Reg
             | Kind::PackedClmulStepU64x2Reg
             | Kind::PackedClmulProductU64x2Reg { .. }
+            | Kind::PackedUnaryRoundReg { .. }
+            | Kind::PackedBinaryRoundReg { .. }
+            | Kind::PackedTernaryRoundReg { .. }
             | Kind::PackedClmulXorU64x2Reg
             | Kind::PackedAddF32x4Reg
             | Kind::PackedSubF32x4Reg

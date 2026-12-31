@@ -317,7 +317,7 @@ macro_rules! with_plain_instruction_groups {
                 PackedWidenMulAddI32x2ToI64x2Reg, PackedWidenMulAddU32x2ToU64x2Reg,
                 PackedWidenMulAddU8x8ToU16x8Reg,
             ];
-            (PURE_PACKED, VecCrypto) => [PackedClmulStepU64x2Reg, PackedClmulProductU64x2Reg { .. }, PackedClmulXorU64x2Reg];
+            (PURE_PACKED, VecCrypto) => [PackedClmulStepU64x2Reg, PackedClmulProductU64x2Reg { .. }, PackedUnaryRoundReg { .. }, PackedBinaryRoundReg { .. }, PackedTernaryRoundReg { .. }, PackedClmulXorU64x2Reg];
             (PURE_PACKED, VecConvert) => [
                 PackedConvertF16x4ToF32x4Reg, PackedConvertF16x8ToF32x8Reg,
                 PackedConvertF32x4ToF16x4Reg, PackedConvertF32x4ToI32x4SaturatingReg,

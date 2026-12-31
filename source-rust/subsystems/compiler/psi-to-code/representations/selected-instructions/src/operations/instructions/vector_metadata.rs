@@ -111,6 +111,9 @@ impl SelectedInstructionKind {
             | Self::PackedBitXorU64x2Reg
             | Self::PackedClmulStepU64x2Reg
             | Self::PackedClmulProductU64x2Reg { .. }
+            | Self::PackedUnaryRoundReg { .. }
+            | Self::PackedBinaryRoundReg { .. }
+            | Self::PackedTernaryRoundReg { .. }
             | Self::PackedClmulXorU64x2Reg
             | Self::PackedAddF32x4Reg
             | Self::PackedSubF32x4Reg

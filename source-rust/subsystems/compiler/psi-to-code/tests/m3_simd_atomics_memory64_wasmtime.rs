@@ -276,7 +276,7 @@ fn simd_all_packed_variants_validate_and_execute_in_wasmtime() {
     for (idx, op) in int_unaries.iter().copied().enumerate() {
         let mut sc = TestScratch::new(2, false);
         let mut body = Vec::new();
-        emit_packed_integer_unary(&mut sc, op, 0, 1, &mut body);
+        emit_packed_integer_unary(&mut sc, op, 0, 1, &mut body).unwrap();
         let m = WasmModule {
             types: vec![ptr2_type.clone()],
             imports: Vec::new(),
@@ -308,7 +308,7 @@ fn simd_all_packed_variants_validate_and_execute_in_wasmtime() {
     for (idx, op) in int_binaries.iter().copied().enumerate() {
         let mut sc = TestScratch::new(3, false);
         let mut body = Vec::new();
-        emit_packed_integer_binary(&mut sc, op, 0, 1, 2, &mut body);
+        emit_packed_integer_binary(&mut sc, op, 0, 1, 2, &mut body).unwrap();
         let m = WasmModule {
             types: vec![ptr3_type.clone()],
             imports: Vec::new(),
@@ -486,7 +486,8 @@ fn simd_all_packed_variants_validate_and_execute_in_wasmtime() {
         b,
         destination,
         &mut body,
-    );
+    )
+    .unwrap();
     let lane2_sum = sc.alloc_local(ValType::I32);
     body.extend([
         Instruction::LocalGet(destination),
@@ -507,7 +508,8 @@ fn simd_all_packed_variants_validate_and_execute_in_wasmtime() {
         b,
         destination,
         &mut body,
-    );
+    )
+    .unwrap();
     let udot0 = sc.alloc_local(ValType::I32);
     body.extend([
         Instruction::LocalGet(destination),

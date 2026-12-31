@@ -47,6 +47,8 @@ pub(crate) use ::wire::digest_encoder;
 pub mod analysis;
 pub mod effects;
 pub mod operations;
+mod packed_rounds;
+pub use packed_rounds::{PackedBinaryRound, PackedTernaryRound, PackedUnaryRound};
 mod payloads;
 pub mod program;
 pub mod slab;

@@ -93,7 +93,8 @@ machine resident_copy_inst(
     }
 }
 
-machine product_encoding(
+machine packed_encoding(
+    operation: u8,
     arm: bool8,
     selector: u8,
     lanes: u64,
@@ -113,18 +114,22 @@ machine product_encoding(
     mutable calls: [|physical|::PhysicalStackCall; 4];
 
     let destination: u8 = match arm {
-        true -> 2u8,
+        true ->
+            match operation == |machine_forms|::OP_PACKED_INTEGER_TERNARY {
+                true -> 3u8,
+                false -> 2u8
+            },
         false -> 0u8
     };
     let instruction: |bound_ir|::BoundInstructionEntry = |bound_ir|::BoundInstructionEntry {
-        opcode: |machine_forms|::OP_PACKED_INTEGER_BINARY,
+        opcode: operation,
         auxiliary_kind: selector,
         immediate_value: lanes,
         register_class: |machine_forms|::REG_CLASS_VEC128,
         destination_preg: destination,
         source_left_preg: 0u8,
         source_right_preg: 1u8,
-        source_third_preg: |bound_ir|::PHYS_REG_NONE,
+        source_third_preg: 2u8,
         ..
     };
     let cursor: |text|::EncodeCursor = match arm {
@@ -171,18 +176,18 @@ public machine test_single_product_lane_controls()
     crashes? Trap
 {
     mutable bytes: [u8; 128];
-    let mixed: |text|::EncodeCursor = product_encoding(false, 209u8, 1u64, @mutable bytes[..]);
+    let mixed: |text|::EncodeCursor = packed_encoding(|machine_forms|::OP_PACKED_INTEGER_BINARY, false, 209u8, 1u64, @mutable bytes[..]);
     require_ok(mixed.status == |emitter|::EMIT_OK && mixed.text_len == 6u64);
     require_ok(read_le_u32(@bytes[..], 0u64) == 0x443a0f66u32 && bytes[4] == 0xc1u8 && bytes[5] == 1u8);
-    let fold: |text|::EncodeCursor = product_encoding(false, 11u8, 0u64, @mutable bytes[..]);
+    let fold: |text|::EncodeCursor = packed_encoding(|machine_forms|::OP_PACKED_INTEGER_BINARY, false, 11u8, 0u64, @mutable bytes[..]);
     require_ok(fold.status == |emitter|::EMIT_OK && fold.text_len > 12u64);
-    let low: |text|::EncodeCursor = product_encoding(true, 209u8, 0u64, @mutable bytes[..]);
+    let low: |text|::EncodeCursor = packed_encoding(|machine_forms|::OP_PACKED_INTEGER_BINARY, true, 209u8, 0u64, @mutable bytes[..]);
     require_ok(low.status == |emitter|::EMIT_OK && low.text_len == 4u64);
     require_ok(read_le_u32(@bytes[..], 0u64) == 0x0ee1e002u32);
-    let high: |text|::EncodeCursor = product_encoding(true, 209u8, 3u64, @mutable bytes[..]);
+    let high: |text|::EncodeCursor = packed_encoding(|machine_forms|::OP_PACKED_INTEGER_BINARY, true, 209u8, 3u64, @mutable bytes[..]);
     require_ok(high.status == |emitter|::EMIT_OK && high.text_len == 4u64);
     require_ok(read_le_u32(@bytes[..], 0u64) == 0x4ee1e002u32);
-    let mismatch: |text|::EncodeCursor = product_encoding(true, 209u8, 1u64, @mutable bytes[..]);
+    let mismatch: |text|::EncodeCursor = packed_encoding(|machine_forms|::OP_PACKED_INTEGER_BINARY, true, 209u8, 1u64, @mutable bytes[..]);
     require_ok(mismatch.status != |emitter|::EMIT_OK);
 }
 
@@ -856,4 +861,30 @@ public machine test_x86_64_literal_address_pool_and_arm64_refusal()
         @mutable image_output[..]
     );
     require_ok(!a64_refused.admitted && a64_refused.status == |emitter|::EMIT_REFUSAL_UNSUPPORTED_OP);
+}
+
+public machine test_packed_round_operand_order()
+    satisfies HostedEmitPipelineTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable bytes: [u8; 128];
+    let aes: |text|::EncodeCursor = packed_encoding(|machine_forms|::OP_PACKED_INTEGER_BINARY, false, 210u8, 0u64, @mutable bytes[..]);
+    require_ok(aes.status == |emitter|::EMIT_OK && aes.text_len == 5u64);
+    require_ok(read_le_u32(@bytes[..], 0u64) == 0xdc380f66u32 && bytes[4] == 0xc1u8);
+    // Both the first operand and output are XMM0. Save it in XMM3 before
+    // installing the message from XMM2. The other explicit source is XMM1.
+    let rounds: |text|::EncodeCursor = packed_encoding(|machine_forms|::OP_PACKED_INTEGER_TERNARY, false, 10u8, 0u64, @mutable bytes[..]);
+    require_ok(rounds.status == |emitter|::EMIT_OK && rounds.text_len == 36u64);
+    require_ok(read_le_u32(@bytes[..], 10u64) == 0xd86f0f66u32);
+    require_ok(read_le_u32(@bytes[..], 14u64) == 0xc26f0f66u32);
+    require_ok(read_le_u32(@bytes[..], 18u64) == 0xd9cb380fu32);
+    require_ok(read_le_u32(@bytes[..], 22u64) == 0xc36f0f66u32);
+    let columns: |text|::EncodeCursor = packed_encoding(|machine_forms|::OP_PACKED_INTEGER_UNARY, true, 89u8, 0u64, @mutable bytes[..]);
+    require_ok(columns.status == |emitter|::EMIT_OK && columns.text_len == 4u64 && read_le_u32(@bytes[..], 0u64) == 0x4e287802u32);
+    let hash: |text|::EncodeCursor = packed_encoding(|machine_forms|::OP_PACKED_INTEGER_TERNARY, true, 11u8, 0u64, @mutable bytes[..]);
+    require_ok(hash.status == |emitter|::EMIT_OK && hash.text_len == 8u64);
+    require_ok(read_le_u32(@bytes[..], 0u64) == 0x4ea01c03u32 && read_le_u32(@bytes[..], 4u64) == 0x5e024023u32);
+    let triple: |text|::EncodeCursor = packed_encoding(|machine_forms|::OP_PACKED_INTEGER_TERNARY, true, 14u8, 0u64, @mutable bytes[..]);
+    require_ok(triple.status == |emitter|::EMIT_OK && triple.text_len == 4u64 && read_le_u32(@bytes[..], 0u64) == 0xce010803u32);
 }

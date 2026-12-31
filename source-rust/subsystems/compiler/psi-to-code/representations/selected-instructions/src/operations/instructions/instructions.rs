@@ -648,6 +648,9 @@ pub enum SelectedInstructionKind {
     PackedBitXorU64x2Reg,
     PackedClmulStepU64x2Reg,
     PackedClmulProductU64x2Reg { lanes: u8 },
+    PackedUnaryRoundReg { round: crate::PackedUnaryRound },
+    PackedBinaryRoundReg { round: crate::PackedBinaryRound },
+    PackedTernaryRoundReg { round: crate::PackedTernaryRound },
     PackedClmulXorU64x2Reg,
     PackedAddF32x4Reg,
     PackedSubF32x4Reg,
@@ -1415,7 +1418,7 @@ define_instruction_forms! {
         PackedWidenU8x8ToI16x8Reg, PackedWidenHighU8x16ToI16x8Reg,
         PackedNarrowI16x8ToU8x8SaturatingReg, PackedAddU8x16Reg, PackedMinI16x8Reg,
         PackedCmpGtI16x8Reg, PackedBitAndI16x8Reg, PackedBitAndNotI16x8Reg, PackedAddU32x4Reg,
-        PackedUdotU8x16ToU32x4Reg, PackedBitXorU64x2Reg, PackedClmulStepU64x2Reg, PackedClmulProductU64x2Reg { .. },
+        PackedUdotU8x16ToU32x4Reg, PackedBitXorU64x2Reg, PackedClmulStepU64x2Reg, PackedClmulProductU64x2Reg { .. }, PackedUnaryRoundReg { .. }, PackedBinaryRoundReg { .. }, PackedTernaryRoundReg { .. },
         PackedClmulXorU64x2Reg, PackedAddF32x4Reg, ScalarFloatBinaryReg { .. },
         ScalarFloatUnaryReg { .. }, ScalarFloatCompareReg { .. }, CopyFloat64,
         ScalarFloatCompareFlags { .. }, SelectI64 { .. }, PackedSubF32x4Reg, PackedMulF32x4Reg,
@@ -1989,6 +1992,9 @@ macro_rules! selected_instruction_family {
             | $crate::SelectedInstructionKind::PackedBitXorU64x2Reg
             | $crate::SelectedInstructionKind::PackedClmulStepU64x2Reg
             | $crate::SelectedInstructionKind::PackedClmulProductU64x2Reg { .. }
+            | $crate::SelectedInstructionKind::PackedUnaryRoundReg { .. }
+            | $crate::SelectedInstructionKind::PackedBinaryRoundReg { .. }
+            | $crate::SelectedInstructionKind::PackedTernaryRoundReg { .. }
             | $crate::SelectedInstructionKind::PackedClmulXorU64x2Reg
             | $crate::SelectedInstructionKind::PackedBitSelectI16x8Reg
             | $crate::SelectedInstructionKind::PackedBitOrU8x16Reg

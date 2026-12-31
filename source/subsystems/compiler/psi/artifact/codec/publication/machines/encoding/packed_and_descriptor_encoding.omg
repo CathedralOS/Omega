@@ -264,7 +264,7 @@ machine packed_operand_count(
 machine packed_integer_unary_imm(
     selector: u8
 ) -> u8 {
-    let outcome: u8 = match selector > 87u8 {
+    let outcome: u8 = match selector > 89u8 {
         true -> IMM_INVALID,
         false -> {
             let max15: bool8 = selector == 0u8 || selector == 23u8 || selector == 24u8 || selector == 29u8 || selector == 30u8 || selector == 37u8
@@ -303,7 +303,7 @@ machine packed_integer_binary_imm(
     selector: u8
 ) -> u8 {
     let outcome: u8 = match {
-        selector > 209u8 -> IMM_INVALID,
+        selector > 218u8 -> IMM_INVALID,
         selector == 209u8 -> IMM_U8_MAX_3,
         _ -> {
             let k1: u8 = match selector == 2u8 {
@@ -337,7 +337,7 @@ machine packed_immediate_kind(
     };
     let k_int_ter: u8 = match op_tag == OP_PACKED_INTEGER_TERNARY {
         true ->
-            match selector <= 9u8 {
+            match selector <= 15u8 {
                 true -> IMM_NONE,
                 false -> IMM_INVALID
             },

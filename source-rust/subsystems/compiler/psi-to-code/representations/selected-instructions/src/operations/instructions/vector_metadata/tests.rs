@@ -171,6 +171,15 @@ fn packed_128_forms() {
             PackedBitXorU64x2Reg,
             PackedClmulStepU64x2Reg,
             PackedClmulProductU64x2Reg { lanes: 0 },
+            PackedUnaryRoundReg {
+                round: crate::PackedUnaryRound::AesMixColumns,
+            },
+            PackedBinaryRoundReg {
+                round: crate::PackedBinaryRound::AesEncryptRound,
+            },
+            PackedTernaryRoundReg {
+                round: crate::PackedTernaryRound::Sha256Rounds2,
+            },
             PackedClmulXorU64x2Reg,
             PackedAddF32x4Reg,
             PackedSubF32x4Reg,

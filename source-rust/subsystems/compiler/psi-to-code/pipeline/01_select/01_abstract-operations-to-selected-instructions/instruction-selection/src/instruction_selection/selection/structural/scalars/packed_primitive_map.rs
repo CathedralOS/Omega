@@ -32,6 +32,15 @@ pub(super) fn packed_instruction_primitive(
                 PackedIntegerBinaryOperation::UdotU8x16ToU32x4 => P::UdotU8x16ToU32x4,
                 PackedIntegerBinaryOperation::BitXorU64x2 => P::BitXorU64x2,
                 PackedIntegerBinaryOperation::ClmulStepU64x2 => P::ClmulStepU64x2,
+                PackedIntegerBinaryOperation::AesEncryptRound => P::AesEncryptRound,
+                PackedIntegerBinaryOperation::AesEncryptLastRound => P::AesEncryptLastRound,
+                PackedIntegerBinaryOperation::AesDecryptRound => P::AesDecryptRound,
+                PackedIntegerBinaryOperation::AesDecryptLastRound => P::AesDecryptLastRound,
+                PackedIntegerBinaryOperation::AesEncryptAfterKey => P::AesEncryptAfterKey,
+                PackedIntegerBinaryOperation::AesDecryptAfterKey => P::AesDecryptAfterKey,
+                PackedIntegerBinaryOperation::Sha256Message1 => P::Sha256Message1,
+                PackedIntegerBinaryOperation::Sha256Message2 => P::Sha256Message2,
+                PackedIntegerBinaryOperation::RotateAndExclusiveOr1 => P::RotateAndExclusiveOr1,
                 PackedIntegerBinaryOperation::ClmulProductU64x2 { .. } => P::Pclmulqdq,
                 PackedIntegerBinaryOperation::AbsDiffI16x8 => P::AbsDiffI16x8,
                 PackedIntegerBinaryOperation::WrappingMulI16x8 => P::WrappingMulI16x8,
@@ -415,6 +424,8 @@ pub(super) fn packed_instruction_primitive(
                     P::ShiftRightLogicalI16x16
                 }
                 PackedIntegerUnaryOperation::BitcastI16x16ToU8x32 => P::BitcastI16x16ToU8x32,
+                PackedIntegerUnaryOperation::AesMixColumns => P::AesMixColumns,
+                PackedIntegerUnaryOperation::AesInverseMixColumns => P::AesInverseMixColumns,
                 PackedIntegerUnaryOperation::BitcastU8x32ToI16x16 => P::BitcastU8x32ToI16x16,
                 PackedIntegerUnaryOperation::MovemaskU8x32 => P::MovemaskU8x32,
                 PackedIntegerUnaryOperation::AbsI8x32 => P::AbsI8x32,
@@ -424,6 +435,12 @@ pub(super) fn packed_instruction_primitive(
         }
         LegalizedScalarInstructionKind::PackedIntegerTernary { operation, .. } => {
             Some(match operation {
+                semantic_vocabulary::PackedIntegerTernaryOperation::Sha256Rounds2 => P::Sha256Rounds2,
+                semantic_vocabulary::PackedIntegerTernaryOperation::Sha256HashUpper => P::Sha256HashUpper,
+                semantic_vocabulary::PackedIntegerTernaryOperation::Sha256HashLower => P::Sha256HashLower,
+                semantic_vocabulary::PackedIntegerTernaryOperation::Sha256Schedule1 => P::Sha256Schedule1,
+                semantic_vocabulary::PackedIntegerTernaryOperation::ExclusiveOr3 => P::ExclusiveOr3,
+                semantic_vocabulary::PackedIntegerTernaryOperation::BitClearExclusiveOr => P::BitClearExclusiveOr,
                 semantic_vocabulary::PackedIntegerTernaryOperation::TableLookup2U8x16 => {
                     P::TableLookup2U8x16
                 }
@@ -606,6 +623,33 @@ pub(super) fn packed_operation<'a>(
                 IntegerBinary::UdotU8x16ToU32x4 => Kind::PackedUdotU8x16ToU32x4Reg,
                 IntegerBinary::BitXorU64x2 => Kind::PackedBitXorU64x2Reg,
                 IntegerBinary::ClmulStepU64x2 => Kind::PackedClmulStepU64x2Reg,
+                IntegerBinary::AesEncryptRound => Kind::PackedBinaryRoundReg {
+                    round: selected_instructions::PackedBinaryRound::AesEncryptRound,
+                },
+                IntegerBinary::AesEncryptLastRound => Kind::PackedBinaryRoundReg {
+                    round: selected_instructions::PackedBinaryRound::AesEncryptLastRound,
+                },
+                IntegerBinary::AesDecryptRound => Kind::PackedBinaryRoundReg {
+                    round: selected_instructions::PackedBinaryRound::AesDecryptRound,
+                },
+                IntegerBinary::AesDecryptLastRound => Kind::PackedBinaryRoundReg {
+                    round: selected_instructions::PackedBinaryRound::AesDecryptLastRound,
+                },
+                IntegerBinary::AesEncryptAfterKey => Kind::PackedBinaryRoundReg {
+                    round: selected_instructions::PackedBinaryRound::AesEncryptAfterKey,
+                },
+                IntegerBinary::AesDecryptAfterKey => Kind::PackedBinaryRoundReg {
+                    round: selected_instructions::PackedBinaryRound::AesDecryptAfterKey,
+                },
+                IntegerBinary::Sha256Message1 => Kind::PackedBinaryRoundReg {
+                    round: selected_instructions::PackedBinaryRound::Sha256Message1,
+                },
+                IntegerBinary::Sha256Message2 => Kind::PackedBinaryRoundReg {
+                    round: selected_instructions::PackedBinaryRound::Sha256Message2,
+                },
+                IntegerBinary::RotateAndExclusiveOr1 => Kind::PackedBinaryRoundReg {
+                    round: selected_instructions::PackedBinaryRound::RotateAndExclusiveOr1,
+                },
                 IntegerBinary::ClmulProductU64x2 { lanes } => {
                     Kind::PackedClmulProductU64x2Reg { lanes: *lanes }
                 }
@@ -855,6 +899,18 @@ pub(super) fn packed_operation<'a>(
                     16,
                     Kind::PackedShiftRightArithmeticI16x8Reg { count: *count },
                 ),
+                IntegerUnary::AesMixColumns => (
+                    16,
+                    Kind::PackedUnaryRoundReg {
+                        round: selected_instructions::PackedUnaryRound::AesMixColumns,
+                    },
+                ),
+                IntegerUnary::AesInverseMixColumns => (
+                    16,
+                    Kind::PackedUnaryRoundReg {
+                        round: selected_instructions::PackedUnaryRound::AesInverseMixColumns,
+                    },
+                ),
                 IntegerUnary::WidenU8x8ToI16x8 => (8, Kind::PackedWidenU8x8ToI16x8Reg),
                 IntegerUnary::NarrowI16x8ToU8x8Saturating => {
                     (16, Kind::PackedNarrowI16x8ToU8x8SaturatingReg)
@@ -1086,6 +1142,42 @@ pub(super) fn packed_operation<'a>(
             c: third_operand,
         } => {
             let (kind, input_bytes) = match operation {
+                IntegerTernary::Sha256Rounds2 => (
+                    Kind::PackedTernaryRoundReg {
+                        round: selected_instructions::PackedTernaryRound::Sha256Rounds2,
+                    },
+                    16,
+                ),
+                IntegerTernary::Sha256HashUpper => (
+                    Kind::PackedTernaryRoundReg {
+                        round: selected_instructions::PackedTernaryRound::Sha256HashUpper,
+                    },
+                    16,
+                ),
+                IntegerTernary::Sha256HashLower => (
+                    Kind::PackedTernaryRoundReg {
+                        round: selected_instructions::PackedTernaryRound::Sha256HashLower,
+                    },
+                    16,
+                ),
+                IntegerTernary::Sha256Schedule1 => (
+                    Kind::PackedTernaryRoundReg {
+                        round: selected_instructions::PackedTernaryRound::Sha256Schedule1,
+                    },
+                    16,
+                ),
+                IntegerTernary::ExclusiveOr3 => (
+                    Kind::PackedTernaryRoundReg {
+                        round: selected_instructions::PackedTernaryRound::ExclusiveOr3,
+                    },
+                    16,
+                ),
+                IntegerTernary::BitClearExclusiveOr => (
+                    Kind::PackedTernaryRoundReg {
+                        round: selected_instructions::PackedTernaryRound::BitClearExclusiveOr,
+                    },
+                    16,
+                ),
                 IntegerTernary::TableLookup2U8x16 => (Kind::PackedTableLookup2U8x16Reg, 16),
                 IntegerTernary::MulAddI16x8 => (Kind::PackedMulAddI16x8Reg, 16),
                 IntegerTernary::MulSubI16x8 => (Kind::PackedMulSubI16x8Reg, 16),
