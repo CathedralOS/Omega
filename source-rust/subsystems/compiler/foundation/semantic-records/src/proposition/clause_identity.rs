@@ -2,8 +2,8 @@
 // (`ClauseIdentity`) used on either side of a source Identity.
 
 use crate::{
-    FloatMeaningClauseValue, IeeeFloatFormat, PlaceId, ScalarReadProjection, ScalarTerm,
-    ScalarType, StructuralCaseId, StructuralCaseSubject, StructuralTypeId,
+    ContentPlaceVersion, FloatMeaningClauseValue, IeeeFloatFormat, PlaceId, ScalarReadProjection,
+    ScalarTerm, ScalarType, StructuralCaseId, StructuralCaseSubject, StructuralTypeId,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
@@ -14,6 +14,38 @@ pub enum ClauseCarrier {
     /// The meaning of an IEEE value of this format, kept distinct from raw
     /// representation identity and from IEEE comparison.
     FloatMeaning(IeeeFloatFormat),
+    /// The exact sequence of bytes observed at a readable byte sequence's
+    /// storage version, distinct from descriptor, alias, or length equality.
+    ByteContents,
+}
+
+/// An operand of a `ClauseCarrier::ByteContents` identity: either an explicit
+/// portable observation of a byte sequence at a storage version and projection
+/// path, or a concrete finite byte sequence literal.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
+pub enum ByteContentsClauseValue {
+    Observation {
+        version: ContentPlaceVersion,
+        root: PlaceId,
+        path: Vec<ScalarReadProjection>,
+    },
+    Literal(Vec<u8>),
+}
+
+impl ByteContentsClauseValue {
+    pub fn indices(&self) -> impl DoubleEndedIterator<Item = &ScalarTerm> {
+        let path: &[ScalarReadProjection] = match self {
+            Self::Observation { path, .. } => path.as_slice(),
+            Self::Literal(_) => &[],
+        };
+        path.iter().filter_map(|projection| match projection {
+            ScalarReadProjection::Index(term) => Some(term.as_ref()),
+            ScalarReadProjection::Extent
+            | ScalarReadProjection::Alignment
+            | ScalarReadProjection::Referent
+            | ScalarReadProjection::Static(_) => None,
+        })
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
@@ -124,6 +156,9 @@ pub enum ClauseOperand {
         case: StructuralCaseId,
         subject: u32,
     },
+    /// An explicit portable byte-sequence content observation or concrete byte
+    /// sequence literal carried at `ClauseCarrier::ByteContents`.
+    ByteContents(ByteContentsClauseValue),
 }
 
 impl ClauseOperand {
@@ -133,7 +168,11 @@ impl ClauseOperand {
         let (term, path): (_, &mut [ScalarReadProjection]) = match self {
             Self::Scalar(term) => (Some(term), &mut []),
             Self::ProjectedInput(subject) => (None, &mut subject.path),
-            Self::Input(_)
+            Self::ByteContents(ByteContentsClauseValue::Observation { path, .. }) => {
+                (None, path.as_mut_slice())
+            }
+            Self::ByteContents(ByteContentsClauseValue::Literal(_))
+            | Self::Input(_)
             | Self::Formal(_)
             | Self::Application { .. }
             | Self::MathematicalApplication { .. }
@@ -166,6 +205,65 @@ pub struct ClauseIdentity {
 }
 
 impl ClauseIdentity {
+    /// Build a portable two-operand `ByteContents` identity comparing the
+    /// observed or literal byte contents of `left` and `right`.
+    pub fn byte_contents(left: ByteContentsClauseValue, right: ByteContentsClauseValue) -> Self {
+        Self {
+            values: vec![
+                ClauseValue {
+                    carrier: ClauseCarrier::ByteContents,
+                    operand: ClauseOperand::ByteContents(left),
+                },
+                ClauseValue {
+                    carrier: ClauseCarrier::ByteContents,
+                    operand: ClauseOperand::ByteContents(right),
+                },
+            ],
+            left: 0,
+            right: 1,
+        }
+    }
+
+    /// Whether this Identity compares two values at `ClauseCarrier::ByteContents`.
+    pub fn is_byte_contents(&self) -> bool {
+        self.values
+            .get(self.left as usize)
+            .is_some_and(|value| matches!(value.carrier, ClauseCarrier::ByteContents))
+    }
+
+    /// Returns the left and right `ByteContents` operands of a validated
+    /// `ByteContents` identity.
+    pub fn byte_contents_pair(
+        &self,
+    ) -> Option<(&ByteContentsClauseValue, &ByteContentsClauseValue)> {
+        let left = match self.values.get(self.left as usize)? {
+            ClauseValue {
+                carrier: ClauseCarrier::ByteContents,
+                operand: ClauseOperand::ByteContents(value),
+            } => value,
+            _ => return None,
+        };
+        let right = match self.values.get(self.right as usize)? {
+            ClauseValue {
+                carrier: ClauseCarrier::ByteContents,
+                operand: ClauseOperand::ByteContents(value),
+            } => value,
+            _ => return None,
+        };
+        Some((left, right))
+    }
+
+    /// Whether two literal byte sequences are equal when both sides of a
+    /// `ByteContents` identity are concrete byte literals.
+    pub fn byte_contents_literal_equality(&self) -> Option<bool> {
+        let (ByteContentsClauseValue::Literal(left), ByteContentsClauseValue::Literal(right)) =
+            self.byte_contents_pair()?
+        else {
+            return None;
+        };
+        Some(left == right)
+    }
+
     /// Whether a value applies an operation no implementation selected,
     /// such as a trait law's sibling requirement read in the trait itself.
     pub fn has_abstract_operation(&self) -> bool {
@@ -181,8 +279,8 @@ impl ClauseIdentity {
     }
 
     /// Whether a Psi module may publish this Identity: a whole input, or a
-    /// field of one, at its data type, a scalar term at its scalar type, and a
-    /// float meaning.
+    /// field of one, at its data type, a scalar term at its scalar type, a
+    /// float meaning, or a byte-sequence content observation/literal.
     /// A selected application carries its concrete conformance member and
     /// implementation. The module checker also verifies its callable signature.
     pub fn is_portable(&self) -> bool {
@@ -202,6 +300,7 @@ impl ClauseIdentity {
                         ClauseCarrier::FloatMeaning(_),
                         ClauseOperand::FloatMeaning(_)
                     )
+                    | (ClauseCarrier::ByteContents, ClauseOperand::ByteContents(_))
             )
         })
     }
@@ -273,8 +372,49 @@ impl ClauseIdentity {
         }) {
             return Err(invalid());
         }
+        if self.is_byte_contents()
+            && (self.values.len() != 2
+                || !self.values.iter().all(|value| {
+                    matches!(
+                        (value.carrier, &value.operand),
+                        (ClauseCarrier::ByteContents, ClauseOperand::ByteContents(_))
+                    )
+                }))
+        {
+            return Err(invalid());
+        }
         for (position, value) in self.values.iter().enumerate() {
             match &value.operand {
+                ClauseOperand::ByteContents(contents) => {
+                    if value.carrier != ClauseCarrier::ByteContents {
+                        return Err(invalid());
+                    }
+                    if let ByteContentsClauseValue::Observation { path, .. } = contents {
+                        for step in path {
+                            match step {
+                                ScalarReadProjection::Index(index) => {
+                                    index.validate()?;
+                                    if !matches!(index.scalar_type(), ScalarType::Integer(ty) if !ty.is_address())
+                                    {
+                                        return Err(invalid());
+                                    }
+                                }
+                                ScalarReadProjection::Extent | ScalarReadProjection::Alignment => {
+                                    return Err(invalid());
+                                }
+                                ScalarReadProjection::Static(
+                                    crate::CanonicalStructuralPathSegment::Referent,
+                                ) => {
+                                    return Err(
+                                        crate::PropositionError::NonCanonicalScalarReadProjection,
+                                    );
+                                }
+                                ScalarReadProjection::Referent
+                                | ScalarReadProjection::Static(_) => {}
+                            }
+                        }
+                    }
+                }
                 ClauseOperand::ProjectedInput(subject) => {
                     if !matches!(value.carrier, ClauseCarrier::Structural(_)) {
                         return Err(invalid());
@@ -308,7 +448,9 @@ impl ClauseIdentity {
                 }
                 ClauseOperand::Application { arguments, .. }
                 | ClauseOperand::MathematicalApplication { arguments, .. } => {
-                    if arguments.iter().any(|&arg| arg as usize >= position) {
+                    if value.carrier == ClauseCarrier::ByteContents
+                        || arguments.iter().any(|&arg| arg as usize >= position)
+                    {
                         return Err(invalid());
                     }
                 }
@@ -331,7 +473,11 @@ impl ClauseIdentity {
                         return Err(invalid());
                     }
                 }
-                ClauseOperand::Input(_) | ClauseOperand::Formal(_) => {}
+                ClauseOperand::Input(_) | ClauseOperand::Formal(_) => {
+                    if value.carrier == ClauseCarrier::ByteContents {
+                        return Err(invalid());
+                    }
+                }
                 ClauseOperand::FloatMeaning(_) => return Err(invalid()),
             }
         }

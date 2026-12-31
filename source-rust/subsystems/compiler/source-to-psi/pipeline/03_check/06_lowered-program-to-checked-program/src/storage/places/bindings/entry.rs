@@ -300,6 +300,34 @@ impl crate::Bindings for AtEntry<'_, '_> {
         ))
     }
 
+    fn byte_contents(
+        &mut self,
+        _version: semantic_vocabulary::ContentPlaceVersion,
+        root: PlaceId,
+        path: &[semantic_vocabulary::ScalarReadProjection],
+    ) -> Result<semantic_vocabulary::ByteContentsClauseValue, crate::Unbound> {
+        let formal = terminal_psi::StructuralParameterDeclaration::find_by_place(
+            &self.storage.lowered.structural_parameters,
+            root,
+        )
+        .ok_or_else(|| {
+            crate::Unbound::Refused(self.storage.foreign(
+                Construct::Machine,
+                "a clause names storage that is no input",
+            ))
+        })?;
+        if formal.access == terminal_psi::StructuralAccess::WriteOnlyBorrow {
+            return Err(crate::Unbound::Unproved(
+                "a write-only parameter has no readable byte contents",
+            ));
+        }
+        Ok(semantic_vocabulary::ByteContentsClauseValue::Observation {
+            version: semantic_vocabulary::ContentPlaceVersion::Entry,
+            root,
+            path: path.to_vec(),
+        })
+    }
+
     fn case(
         &mut self,
         root: PlaceId,

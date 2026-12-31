@@ -694,7 +694,7 @@ pub(crate) fn decide_identity<T>(
 }
 
 pub(crate) fn is_non_integer_declaration_identity(clause: &ClauseIdentity) -> bool {
-    !clause.is_float_meaning() && clause.integer_subjects().is_none()
+    !clause.is_float_meaning() && !clause.is_byte_contents() && clause.integer_subjects().is_none()
 }
 
 pub(crate) fn contains_non_integer_declaration_identity(proposition: &Proposition) -> bool {

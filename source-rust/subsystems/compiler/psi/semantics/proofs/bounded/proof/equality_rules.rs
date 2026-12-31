@@ -11,12 +11,30 @@ pub(super) fn check_equality_symmetry(
     acceptance: &mut AcceptanceBuilder,
 ) -> Result<(), ProofError> {
     dispatched_rule!(proof, acceptance, ProofRule::EqualitySymmetry { equality } => EqualitySymmetry);
-    let Proposition::Equal(left, right) = &equality.conclusion else {
-        return Err(ProofError::RulePremiseMismatch("equality symmetry"));
-    };
-    matches!(&proof.conclusion, Proposition::Equal(a, b) if a == right && b == left)
-        .then_some(())
-        .ok_or(ProofError::EqualityConclusionMismatch)
+    match (&equality.conclusion, &proof.conclusion) {
+        (Proposition::Equal(left, right), Proposition::Equal(a, b)) => (a == right && b == left)
+            .then_some(())
+            .ok_or(ProofError::EqualityConclusionMismatch),
+        (
+            Proposition::DeclarationIdentity(premise),
+            Proposition::DeclarationIdentity(conclusion),
+        ) => {
+            let Some((left, right)) = premise.byte_contents_pair() else {
+                return Err(ProofError::RulePremiseMismatch("equality symmetry"));
+            };
+            let Some((a, b)) = conclusion.byte_contents_pair() else {
+                return Err(ProofError::EqualityConclusionMismatch);
+            };
+            (a == right && b == left)
+                .then_some(())
+                .ok_or(ProofError::EqualityConclusionMismatch)
+        }
+        (Proposition::Equal(..), _) => Err(ProofError::EqualityConclusionMismatch),
+        (Proposition::DeclarationIdentity(premise), _) if premise.is_byte_contents() => {
+            Err(ProofError::EqualityConclusionMismatch)
+        }
+        _ => Err(ProofError::RulePremiseMismatch("equality symmetry")),
+    }
 }
 
 /// A true builtin comparison gives identity at its original integer type.
@@ -309,6 +327,31 @@ pub(crate) fn equality_transitivity_relation(
             } else {
                 ProofError::EqualityMiddleMismatch
             })
+        }
+        (
+            Proposition::DeclarationIdentity(left_clause),
+            Proposition::DeclarationIdentity(right_clause),
+        ) => {
+            let (Some((left_lhs, left_rhs)), Some((right_lhs, right_rhs))) = (
+                left_clause.byte_contents_pair(),
+                right_clause.byte_contents_pair(),
+            ) else {
+                return Err(ProofError::RulePremiseMismatch("equality transitivity"));
+            };
+            let Proposition::DeclarationIdentity(expected_clause) = conclusion else {
+                return Err(ProofError::RuleConclusionMismatch("equality transitivity"));
+            };
+            let Some((expected_lhs, expected_rhs)) = expected_clause.byte_contents_pair() else {
+                return Err(ProofError::RuleConclusionMismatch("equality transitivity"));
+            };
+            if left_rhs != right_lhs {
+                return Err(ProofError::EqualityMiddleMismatch);
+            }
+            if expected_lhs == left_lhs && expected_rhs == right_rhs {
+                Ok(())
+            } else {
+                Err(ProofError::EqualityConclusionMismatch)
+            }
         }
         _ => Err(ProofError::RulePremiseMismatch("equality transitivity")),
     }

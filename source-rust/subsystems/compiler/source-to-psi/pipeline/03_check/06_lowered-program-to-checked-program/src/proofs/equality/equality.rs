@@ -443,9 +443,12 @@ pub(crate) fn discharge(
     }
     for &(row, premise) in &flattened_assumptions {
         let justification = tables.knowledge.get(row).map(|row| &row.justification);
-        // A FloatMeaning Identity belongs to the float meaning prover.
-        if matches!(premise, Proposition::DeclarationIdentity(actual) if actual.is_float_meaning())
-        {
+        // FloatMeaning and ByteContents identities belong to `proofs::prove`.
+        if matches!(
+            premise,
+            Proposition::DeclarationIdentity(actual)
+                if actual.is_float_meaning() || actual.is_byte_contents()
+        ) {
             continue;
         }
         if let Some(Justification::EntryRequirement { clause }) = justification
@@ -470,6 +473,7 @@ pub(crate) fn discharge(
                     | ClauseOperand::Application { .. }
                     | ClauseOperand::MathematicalApplication { .. }
                     | ClauseOperand::FloatMeaning(_)
+                    | ClauseOperand::ByteContents(_)
                     | ClauseOperand::Construction { .. }
                     | ClauseOperand::CaseTest { .. } => true,
                 };
@@ -567,6 +571,7 @@ pub(crate) fn discharge(
                 | ClauseOperand::Application { .. }
                 | ClauseOperand::MathematicalApplication { .. }
                 | ClauseOperand::FloatMeaning(_)
+                | ClauseOperand::ByteContents(_)
                 | ClauseOperand::Construction { .. }
                 | ClauseOperand::CaseTest { .. } => continue,
             };

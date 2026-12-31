@@ -410,6 +410,9 @@ fn write_identity(
                 writer.u8(3);
                 <float_meaning_wire::Format as Field<IeeeFloatFormat>>::write(writer, &format)?;
             }
+            ClauseCarrier::ByteContents => {
+                writer.u8(4);
+            }
         }
         match &value.operand {
             ClauseOperand::ProjectedInput(subject) => {
@@ -519,6 +522,72 @@ fn write_identity(
                 writer.id(*case);
                 writer.u32(*subject);
             }
+            ClauseOperand::ByteContents(contents) => {
+                writer.u8(9);
+                match contents {
+                    semantic_vocabulary::ByteContentsClauseValue::Observation {
+                        version,
+                        root,
+                        path,
+                    } => {
+                        writer.u8(0);
+                        crate::terms::scalar::encode_content_place_version(writer, *version);
+                        writer.id(*root);
+                        writer.len("byte-contents path", path.len())?;
+                        for step in path {
+                            match step {
+                                semantic_vocabulary::ScalarReadProjection::Static(
+                                    semantic_vocabulary::CanonicalStructuralPathSegment::Field(
+                                        field,
+                                    ),
+                                ) => {
+                                    writer.u8(1);
+                                    writer.id(*field);
+                                }
+                                semantic_vocabulary::ScalarReadProjection::Static(
+                                    semantic_vocabulary::CanonicalStructuralPathSegment::FixedIndex(
+                                        index,
+                                    ),
+                                ) => {
+                                    writer.u8(2);
+                                    writer.u64(*index);
+                                }
+                                semantic_vocabulary::ScalarReadProjection::Static(
+                                    semantic_vocabulary::CanonicalStructuralPathSegment::Case(case),
+                                ) => {
+                                    writer.u8(3);
+                                    writer.id(*case);
+                                }
+                                semantic_vocabulary::ScalarReadProjection::Index(index) => {
+                                    writer.u8(4);
+                                    encode_scalar_term(writer, index)?;
+                                }
+                                semantic_vocabulary::ScalarReadProjection::Referent => {
+                                    writer.u8(5);
+                                }
+                                semantic_vocabulary::ScalarReadProjection::Static(
+                                    semantic_vocabulary::CanonicalStructuralPathSegment::Referent,
+                                ) => {
+                                    return Err(CodecError::MalformedProposition(
+                                        semantic_vocabulary::PropositionError::NonCanonicalScalarReadProjection,
+                                    ));
+                                }
+                                semantic_vocabulary::ScalarReadProjection::Extent
+                                | semantic_vocabulary::ScalarReadProjection::Alignment => {
+                                    return Err(CodecError::MalformedProposition(
+                                        semantic_vocabulary::PropositionError::InvalidClauseIdentity,
+                                    ));
+                                }
+                            }
+                        }
+                    }
+                    semantic_vocabulary::ByteContentsClauseValue::Literal(bytes) => {
+                        writer.u8(1);
+                        writer.len("byte-contents literal", bytes.len())?;
+                        writer.bytes(bytes);
+                    }
+                }
+            }
         }
     }
     writer.u32(clause.left);
@@ -527,13 +596,16 @@ fn write_identity(
 }
 
 /// A published Identity: each value an input at its data type, a scalar term
-/// at its scalar type or a float meaning. The forms only the checker's ordering key holds
-/// are refused by tag.
+/// at its scalar type, a float meaning, or a byte-contents observation/literal.
+/// The forms only the checker's ordering key holds are refused by tag.
 fn read_identity(
     reader: &mut Reader<'_>,
     scratch: &mut impl PropositionOperandScratch,
 ) -> Result<semantic_vocabulary::ClauseIdentity, CodecError> {
-    use semantic_vocabulary::{ClauseCarrier, ClauseIdentity, ClauseOperand, ClauseValue};
+    use semantic_vocabulary::{
+        ByteContentsClauseValue, CanonicalStructuralPathSegment, ClauseCarrier, ClauseIdentity,
+        ClauseOperand, ClauseValue, ScalarReadProjection,
+    };
     let count = bounded_count(reader, 2)?;
     let mut values = Vec::new();
     if count > 0 {
@@ -548,6 +620,7 @@ fn read_identity(
             3 => ClauseCarrier::FloatMeaning(<float_meaning_wire::Format as Field<
                 IeeeFloatFormat,
             >>::read(reader)?),
+            4 => ClauseCarrier::ByteContents,
             tag => return Err(CodecError::InvalidTag("Identity carrier", tag)),
         };
         let operand = match reader.u8()? {
@@ -575,6 +648,54 @@ fn read_identity(
                     arguments,
                 }
             }
+            9 => match reader.u8()? {
+                0 => {
+                    let version = crate::terms::scalar::decode_content_place_version(reader)?;
+                    let root = reader.id("PlaceId")?;
+                    let step_count = bounded_count(reader, 1)?;
+                    let mut path = Vec::new();
+                    if step_count > 0 {
+                        path.try_reserve_exact(step_count)
+                            .map_err(|_| CodecError::CollectionTooLong("byte-contents path"))?;
+                    }
+                    for _ in 0..step_count {
+                        let step = match reader.u8()? {
+                            1 => {
+                                ScalarReadProjection::Static(CanonicalStructuralPathSegment::Field(
+                                    reader.id("StructuralFieldId")?,
+                                ))
+                            }
+                            2 => ScalarReadProjection::Static(
+                                CanonicalStructuralPathSegment::FixedIndex(reader.u64()?),
+                            ),
+                            3 => {
+                                ScalarReadProjection::Static(CanonicalStructuralPathSegment::Case(
+                                    reader.id("StructuralCaseId")?,
+                                ))
+                            }
+                            4 => {
+                                ScalarReadProjection::Index(Box::new(scratch.read_scalar(reader)?))
+                            }
+                            5 => ScalarReadProjection::Referent,
+                            tag => {
+                                return Err(CodecError::InvalidTag("ByteContentsProjection", tag));
+                            }
+                        };
+                        path.push(step);
+                    }
+                    ClauseOperand::ByteContents(ByteContentsClauseValue::Observation {
+                        version,
+                        root,
+                        path,
+                    })
+                }
+                1 => {
+                    let byte_len = bounded_count(reader, 1)?;
+                    let bytes = reader.take(byte_len)?.to_vec();
+                    ClauseOperand::ByteContents(ByteContentsClauseValue::Literal(bytes))
+                }
+                tag => return Err(CodecError::InvalidTag("ByteContentsOperand", tag)),
+            },
             tag => return Err(CodecError::InvalidTag("Identity operand", tag)),
         };
         values.push(ClauseValue { carrier, operand });

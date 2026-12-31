@@ -444,16 +444,137 @@ impl<'a> Prover<'a> {
         absurd
     }
 
+    /// Detect contradictions among active `ByteContents` facts:
+    /// 1. A negated equality (`ByteContents(a, b) => Falsehood`, direct or guarded
+    ///    by a proved scalar condition) whose positive equality `a == b` follows
+    ///    from active `ByteContents` equalities (including reflexivity).
+    /// 2. Two distinct byte-sequence literals connected by active `ByteContents`
+    ///    equalities (`Literal(a) == Literal(b)` with `a != b`), refuted by the
+    ///    kernel's `PrimitiveJudgment::ClosedIntegerRelation`.
+    pub(in crate::proofs::prove) fn refute_byte_contents(
+        &mut self,
+        goal: &Proposition,
+    ) -> Option<ProofNode> {
+        let edges = self.collect_byte_contents_edges();
+        let fact_count = self.facts.len();
+        for index in 0..fact_count {
+            let Proposition::Implication {
+                premise,
+                conclusion,
+            } = self.facts[index].proposition()
+            else {
+                continue;
+            };
+            if matches!(conclusion.as_ref(), Proposition::Falsehood)
+                && let Proposition::DeclarationIdentity(clause) = premise.as_ref()
+                && let Some((left, right)) = clause.byte_contents_pair()
+            {
+                let left = left.clone();
+                let right = right.clone();
+                if let Some(eq_proof) = Self::prove_byte_contents_from_edges(&left, &right, &edges)
+                {
+                    let absurd = node(
+                        Proposition::Falsehood,
+                        ProofRule::ImplicationElimination {
+                            implication: self.facts[index].proof_arc(&self.facts),
+                            premise: Arc::new(eq_proof),
+                        },
+                    );
+                    return Some(ex_falso(absurd, goal));
+                }
+            } else if let Proposition::Implication {
+                premise: inner_premise,
+                conclusion: inner_conclusion,
+            } = conclusion.as_ref()
+                && matches!(inner_conclusion.as_ref(), Proposition::Falsehood)
+                && let Proposition::DeclarationIdentity(clause) = inner_premise.as_ref()
+                && let Some((left, right)) = clause.byte_contents_pair()
+            {
+                let left = left.clone();
+                let right = right.clone();
+                let guard = premise.as_ref().clone();
+                let inner_neg = conclusion.as_ref().clone();
+                let Some(eq_proof) = Self::prove_byte_contents_from_edges(&left, &right, &edges)
+                else {
+                    continue;
+                };
+                let guard_proof = if let Some(exact) = self.exact_fact(&guard) {
+                    Some(self.facts[exact].proof(&self.facts))
+                } else if matches!(guard, Proposition::Equal(..)) {
+                    self.prove_direct_subgoal(&guard).ok()
+                } else {
+                    None
+                };
+                if let Some(guard_proof) = guard_proof {
+                    let neg_proof = node(
+                        inner_neg,
+                        ProofRule::ImplicationElimination {
+                            implication: self.facts[index].proof_arc(&self.facts),
+                            premise: Arc::new(guard_proof),
+                        },
+                    );
+                    let absurd = node(
+                        Proposition::Falsehood,
+                        ProofRule::ImplicationElimination {
+                            implication: Arc::new(neg_proof),
+                            premise: Arc::new(eq_proof),
+                        },
+                    );
+                    return Some(ex_falso(absurd, goal));
+                }
+            }
+        }
+        let mut literals: Vec<semantic_vocabulary::ByteContentsClauseValue> = Vec::new();
+        for (left, right, _) in &edges {
+            for side in [left, right] {
+                if matches!(
+                    side,
+                    semantic_vocabulary::ByteContentsClauseValue::Literal(_)
+                ) && !literals.iter().any(|existing| existing == side)
+                {
+                    literals.push(side.clone());
+                }
+            }
+        }
+        for first_index in 0..literals.len() {
+            for second_index in (first_index + 1)..literals.len() {
+                let first = &literals[first_index];
+                let second = &literals[second_index];
+                if let Some(eq_proof) = Self::prove_byte_contents_from_edges(first, second, &edges)
+                {
+                    let neg_prop = Proposition::Implication {
+                        premise: Box::new(eq_proof.conclusion.clone()),
+                        conclusion: Box::new(Proposition::Falsehood),
+                    };
+                    let neg_proof = primitive(neg_prop, PrimitiveJudgment::ClosedIntegerRelation);
+                    let absurd = node(
+                        Proposition::Falsehood,
+                        ProofRule::ImplicationElimination {
+                            implication: Arc::new(neg_proof),
+                            premise: Arc::new(eq_proof),
+                        },
+                    );
+                    return Some(ex_falso(absurd, goal));
+                }
+            }
+        }
+        None
+    }
+
     pub(in crate::proofs::prove) fn contradiction(
         &mut self,
         goal: &Proposition,
         local_only: bool,
     ) -> Option<ProofNode> {
-        if let Some(absurd) = self.refute_closed_relation(goal, local_only).or_else(|| {
-            (!local_only)
-                .then(|| self.refute_ieee_relations(goal))
-                .flatten()
-        }) {
+        if let Some(absurd) = self
+            .refute_closed_relation(goal, local_only)
+            .or_else(|| self.refute_byte_contents(goal))
+            .or_else(|| {
+                (!local_only)
+                    .then(|| self.refute_ieee_relations(goal))
+                    .flatten()
+            })
+        {
             return Some(absurd);
         }
         // Facts stay fixed during this search. Build a candidate's proof

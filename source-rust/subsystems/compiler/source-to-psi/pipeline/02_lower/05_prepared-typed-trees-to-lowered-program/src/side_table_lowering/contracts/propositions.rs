@@ -333,31 +333,70 @@ fn byte_literal_comparison(
 ) -> Checked<Option<Proposition>> {
     let expressions = &context.syntax.expressions;
     let byte_view = |expression| {
-        let (root, path, record) = resolve_structural_place(context, scope, expression)?;
+        let (version, root, path, record) =
+            resolve_structural_place_with_version(context, scope, expression)?;
         matches!(
             context.records.get(record).map(|record| &record.shape),
             Some(StorageShape::ByteSequence(
                 terminal_psi::ByteSequenceCarrier::BorrowedView { .. }
+                    | terminal_psi::ByteSequenceCarrier::BoundedView { .. }
+                    | terminal_psi::ByteSequenceCarrier::BoundedOwned { .. }
             ))
         )
-        .then_some((root, path))
+        .then_some((version, root, path))
     };
-    let (view, bytes) = if let ExpressionNode::String(bytes) = expressions.expression(left) {
-        (right, bytes)
-    } else if let ExpressionNode::String(bytes) = expressions.expression(right) {
-        (left, bytes)
-    } else {
-        if byte_view(left).is_some() && byte_view(right).is_some() {
-            let mut error = Unserved::Expression(
-                "byte-view content comparison in contract clause requires a quoted operand",
-            )
-            .at_machine(scope.machine_id);
-            error.source_span = Some(expressions.source_span(left));
-            return Err(error);
+    let (view, bytes) = match (expressions.expression(left), expressions.expression(right)) {
+        (ExpressionNode::String(left_bytes), ExpressionNode::String(right_bytes)) => {
+            let matches = left_bytes == right_bytes;
+            let holds = if operator == BinaryOperator::NotEqual {
+                !matches
+            } else {
+                matches
+            };
+            return Ok(Some(if holds {
+                Proposition::Truth
+            } else {
+                Proposition::Falsehood
+            }));
         }
-        return Ok(None);
+        (ExpressionNode::String(bytes), _) => (right, bytes),
+        (_, ExpressionNode::String(bytes)) => (left, bytes),
+        _ => {
+            if let (
+                Some((left_version, left_root, left_path)),
+                Some((right_version, right_root, right_path)),
+            ) = (byte_view(left), byte_view(right))
+            {
+                let equality = Proposition::DeclarationIdentity(
+                    semantic_vocabulary::ClauseIdentity::byte_contents(
+                        semantic_vocabulary::ByteContentsClauseValue::Observation {
+                            version: left_version,
+                            root: left_root,
+                            path: left_path
+                                .into_iter()
+                                .map(ScalarReadProjection::from)
+                                .collect(),
+                        },
+                        semantic_vocabulary::ByteContentsClauseValue::Observation {
+                            version: right_version,
+                            root: right_root,
+                            path: right_path
+                                .into_iter()
+                                .map(ScalarReadProjection::from)
+                                .collect(),
+                        },
+                    ),
+                );
+                return Ok(Some(if operator == BinaryOperator::NotEqual {
+                    negate_proposition(equality)
+                } else {
+                    equality
+                }));
+            }
+            return Ok(None);
+        }
     };
-    let Some((root, path)) = byte_view(view) else {
+    let Some((_, root, path)) = byte_view(view) else {
         return Ok(None);
     };
     if intrinsic_expression(context, view) == Some(IntrinsicDeclaration::Old) {

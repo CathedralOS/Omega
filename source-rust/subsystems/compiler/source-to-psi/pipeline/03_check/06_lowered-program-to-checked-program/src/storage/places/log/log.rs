@@ -2132,7 +2132,10 @@ impl Storage<'_> {
             let Proposition::DeclarationIdentity(identity) = clause else {
                 continue;
             };
-            if identity.is_float_meaning() || identity.validate().is_err() {
+            if identity.is_float_meaning()
+                || identity.is_byte_contents()
+                || identity.validate().is_err()
+            {
                 continue;
             }
             let left = &identity.values[identity.left as usize];

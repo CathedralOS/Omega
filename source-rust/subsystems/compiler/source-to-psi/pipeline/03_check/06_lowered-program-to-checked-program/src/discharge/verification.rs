@@ -1466,10 +1466,38 @@ fn classify_and_count_batch_item(
                             *ieee_arith = true;
                         } else {
                             for value in &clause.values {
-                                if let semantic_vocabulary::ClauseOperand::Scalar(term) =
-                                    &value.operand
-                                {
-                                    scalar_stack.push(term);
+                                match &value.operand {
+                                    semantic_vocabulary::ClauseOperand::Scalar(term) => {
+                                        scalar_stack.push(term);
+                                    }
+                                    semantic_vocabulary::ClauseOperand::ByteContents(
+                                        semantic_vocabulary::ByteContentsClauseValue::Observation {
+                                            path,
+                                            ..
+                                        },
+                                    ) => {
+                                        for step in path {
+                                            if let semantic_vocabulary::ScalarReadProjection::Index(
+                                                term,
+                                            ) = step
+                                            {
+                                                scalar_stack.push(term);
+                                            }
+                                        }
+                                    }
+                                    semantic_vocabulary::ClauseOperand::ByteContents(
+                                        semantic_vocabulary::ByteContentsClauseValue::Literal(_),
+                                    )
+                                    | semantic_vocabulary::ClauseOperand::Input(_)
+                                    | semantic_vocabulary::ClauseOperand::ProjectedInput(_)
+                                    | semantic_vocabulary::ClauseOperand::Formal(_)
+                                    | semantic_vocabulary::ClauseOperand::Application { .. }
+                                    | semantic_vocabulary::ClauseOperand::MathematicalApplication {
+                                        ..
+                                    }
+                                    | semantic_vocabulary::ClauseOperand::FloatMeaning(_)
+                                    | semantic_vocabulary::ClauseOperand::Construction { .. }
+                                    | semantic_vocabulary::ClauseOperand::CaseTest { .. } => {}
                                 }
                             }
                         }

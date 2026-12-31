@@ -738,6 +738,18 @@ impl ClauseBindings for Subjects<'_> {
             scalar_type,
         })
     }
+    fn byte_contents(
+        &mut self,
+        version: semantic_vocabulary::ContentPlaceVersion,
+        root: PlaceId,
+        path: &[semantic_vocabulary::ScalarReadProjection],
+    ) -> Result<semantic_vocabulary::ByteContentsClauseValue, Self::Error> {
+        Ok(semantic_vocabulary::ByteContentsClauseValue::Observation {
+            version,
+            root: self.sum(root)?,
+            path: path.to_vec(),
+        })
+    }
 }
 
 /// `arguments` give the contract's scalar subjects, and `sums` the place of

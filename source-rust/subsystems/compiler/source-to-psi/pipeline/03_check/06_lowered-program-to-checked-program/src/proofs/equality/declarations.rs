@@ -379,6 +379,14 @@ impl crate::Bindings for NoBindings {
     ) -> Result<ScalarTerm, crate::Unbound> {
         match *self {}
     }
+    fn byte_contents(
+        &mut self,
+        _: semantic_vocabulary::ContentPlaceVersion,
+        _: PlaceId,
+        _: &[semantic_vocabulary::ScalarReadProjection],
+    ) -> Result<semantic_vocabulary::ByteContentsClauseValue, crate::Unbound> {
+        match *self {}
+    }
     fn case(
         &mut self,
         _: PlaceId,
@@ -1856,7 +1864,9 @@ impl<'a, B: crate::Bindings<Error = crate::Unbound> + ?Sized> Declarations<'a, B
                             .map_err(|_| "too many law formals")?,
                     ))
                 }
-                ClauseOperand::Formal(_) | ClauseOperand::FloatMeaning(_) => {
+                ClauseOperand::Formal(_)
+                | ClauseOperand::FloatMeaning(_)
+                | ClauseOperand::ByteContents(_) => {
                     return Err("no whole-value mathematical input for this clause operand");
                 }
             };

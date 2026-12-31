@@ -1155,6 +1155,15 @@ impl<B: Bindings<Error = Unbound> + ?Sized> Bindings for ErasedTerms<'_, B> {
         self.runtime.byte_predicate(predicate, root, path)
     }
 
+    fn byte_contents(
+        &mut self,
+        version: semantic_vocabulary::ContentPlaceVersion,
+        root: PlaceId,
+        path: &[semantic_vocabulary::ScalarReadProjection],
+    ) -> Result<semantic_vocabulary::ByteContentsClauseValue, Unbound> {
+        self.runtime.byte_contents(version, root, path)
+    }
+
     fn case(
         &mut self,
         root: PlaceId,

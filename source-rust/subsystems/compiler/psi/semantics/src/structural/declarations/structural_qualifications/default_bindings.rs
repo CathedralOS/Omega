@@ -317,6 +317,17 @@ impl crate::substitution::clauses::ClauseBindings for DefaultBindings {
     ) -> Result<ScalarTerm, Self::Error> {
         self.0.byte_predicate(predicate, root, path)
     }
+    fn byte_contents(
+        &mut self,
+        version: semantic_vocabulary::ContentPlaceVersion,
+        root: PlaceId,
+        path: &[semantic_vocabulary::ScalarReadProjection],
+    ) -> Result<semantic_vocabulary::ByteContentsClauseValue, Self::Error> {
+        if version != ContentPlaceVersion::Current {
+            return Err("a default predicate observes invocation-entry contents");
+        }
+        self.0.byte_contents(version, root, path)
+    }
     fn structural_read(
         &mut self,
         version: semantic_vocabulary::ContentPlaceVersion,
@@ -705,6 +716,23 @@ impl crate::substitution::clauses::ClauseBindings for Rerooted {
             self.root,
             self.path(root, path)?,
         ))
+    }
+
+    fn byte_contents(
+        &mut self,
+        version: semantic_vocabulary::ContentPlaceVersion,
+        root: PlaceId,
+        path: &[semantic_vocabulary::ScalarReadProjection],
+    ) -> Result<semantic_vocabulary::ByteContentsClauseValue, Self::Error> {
+        Ok(semantic_vocabulary::ByteContentsClauseValue::Observation {
+            version,
+            root: self.root,
+            path: self.prefixed_path(
+                root,
+                path,
+                semantic_vocabulary::ScalarReadProjection::Referent,
+            )?,
+        })
     }
 
     fn structural_read(

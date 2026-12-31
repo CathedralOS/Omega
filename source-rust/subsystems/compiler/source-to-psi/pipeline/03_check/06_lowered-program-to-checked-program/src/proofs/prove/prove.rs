@@ -312,7 +312,9 @@ fn covered<F: Fn(ValueId) -> bool, W: Fn(ValueId) -> bool>(
     match goal {
         Proposition::Truth | Proposition::Falsehood => true,
         Proposition::DeclarationIdentity(clause)
-            if clause.is_float_meaning() || clause.integer_subjects().is_some() =>
+            if clause.is_float_meaning()
+                || clause.is_byte_contents()
+                || clause.integer_subjects().is_some() =>
         {
             true
         }

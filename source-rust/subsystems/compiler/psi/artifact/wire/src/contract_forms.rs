@@ -587,6 +587,26 @@ impl<S: RestatedSources> terminal_semantics::substitution::clauses::ClauseBindin
         Ok(ScalarTerm::byte_sequence_predicate(predicate, root, path))
     }
 
+    fn byte_contents(
+        &mut self,
+        version: semantic_vocabulary::ContentPlaceVersion,
+        root: semantic_vocabulary::PlaceId,
+        path: &[ScalarReadProjection],
+    ) -> Result<semantic_vocabulary::ByteContentsClauseValue, Self::Error> {
+        if version != semantic_vocabulary::ContentPlaceVersion::Current {
+            return Err("a restated clause cannot name a prior invocation's storage snapshot");
+        }
+        if !self.sources.keeps_byte_predicates() {
+            return Err("clause byte-contents observation has no byte source correspondence");
+        }
+        let (root, path) = self.read_path(root, path)?;
+        Ok(semantic_vocabulary::ByteContentsClauseValue::Observation {
+            version,
+            root,
+            path,
+        })
+    }
+
     /// An identity operand names a formal's value at a path; the actual's
     /// storage supplied that value, so the restated operand reads the same
     /// path beneath the argument's storage (`main.left` over a formal lent

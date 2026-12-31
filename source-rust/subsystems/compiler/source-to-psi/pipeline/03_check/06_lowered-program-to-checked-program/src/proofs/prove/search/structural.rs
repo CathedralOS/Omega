@@ -813,6 +813,9 @@ impl<'a> Prover<'a> {
             Proposition::DeclarationIdentity(clause) if clause.is_float_meaning() => {
                 self.float_meaning(goal)
             }
+            Proposition::DeclarationIdentity(clause) if clause.is_byte_contents() => {
+                self.byte_contents(goal)
+            }
             Proposition::DeclarationIdentity(identity) => {
                 let (.., left, right) = identity
                     .integer_subjects()
@@ -1717,6 +1720,158 @@ impl<'a> Prover<'a> {
             }
         }
         None
+    }
+
+    /// Collect active `ByteContents` equality edges `(left, right, proof)` from
+    /// direct facts and from scalar-guarded implications whose guard holds.
+    pub(in crate::proofs::prove) fn collect_byte_contents_edges(
+        &mut self,
+    ) -> Vec<(
+        semantic_vocabulary::ByteContentsClauseValue,
+        semantic_vocabulary::ByteContentsClauseValue,
+        ProofNode,
+    )> {
+        let mut edges = Vec::new();
+        let fact_count = self.facts.len();
+        for index in 0..fact_count {
+            if let Proposition::DeclarationIdentity(clause) = self.facts[index].proposition() {
+                if let Some((left, right)) = clause.byte_contents_pair() {
+                    edges.push((
+                        left.clone(),
+                        right.clone(),
+                        self.facts[index].proof(&self.facts),
+                    ));
+                }
+            } else if let Proposition::Implication {
+                premise,
+                conclusion,
+            } = self.facts[index].proposition()
+                && let Proposition::DeclarationIdentity(clause) = conclusion.as_ref()
+                && let Some((left, right)) = clause.byte_contents_pair()
+            {
+                let left = left.clone();
+                let right = right.clone();
+                let premise = premise.as_ref().clone();
+                let conclusion = conclusion.as_ref().clone();
+                let premise_proof = if let Some(exact) = self.exact_fact(&premise) {
+                    Some(self.facts[exact].proof(&self.facts))
+                } else if matches!(premise, Proposition::Equal(..)) {
+                    self.prove_direct_subgoal(&premise).ok()
+                } else {
+                    None
+                };
+                if let Some(premise_proof) = premise_proof {
+                    let derived = node(
+                        conclusion,
+                        ProofRule::ImplicationElimination {
+                            implication: self.facts[index].proof_arc(&self.facts),
+                            premise: Arc::new(premise_proof),
+                        },
+                    );
+                    edges.push((left, right, derived));
+                }
+            }
+        }
+        edges
+    }
+
+    /// Prove `ByteContents(start, target)` from a pre-collected set of active
+    /// byte-contents equality edges using reflexivity, symmetry, and transitivity.
+    pub(in crate::proofs::prove) fn prove_byte_contents_from_edges(
+        start: &semantic_vocabulary::ByteContentsClauseValue,
+        target: &semantic_vocabulary::ByteContentsClauseValue,
+        edges: &[(
+            semantic_vocabulary::ByteContentsClauseValue,
+            semantic_vocabulary::ByteContentsClauseValue,
+            ProofNode,
+        )],
+    ) -> Option<ProofNode> {
+        let goal_prop = Proposition::DeclarationIdentity(
+            semantic_vocabulary::ClauseIdentity::byte_contents(start.clone(), target.clone()),
+        );
+        if start == target {
+            return Some(primitive(goal_prop, PrimitiveJudgment::ReflexiveEquality));
+        }
+        if edges.is_empty() {
+            return None;
+        }
+        let mut visited: Vec<semantic_vocabulary::ByteContentsClauseValue> = vec![start.clone()];
+        let mut proofs: Vec<Option<ProofNode>> = vec![None];
+        let mut cursor = 0usize;
+        while cursor < visited.len() {
+            let current = visited[cursor].clone();
+            let current_proof = proofs[cursor].clone();
+            cursor += 1;
+            for (left, right, edge_proof) in edges {
+                let (next, step_proof) = if *left == current {
+                    (right, edge_proof.clone())
+                } else if *right == current {
+                    let flipped_prop = Proposition::DeclarationIdentity(
+                        semantic_vocabulary::ClauseIdentity::byte_contents(
+                            right.clone(),
+                            left.clone(),
+                        ),
+                    );
+                    let flipped = node(
+                        flipped_prop,
+                        ProofRule::EqualitySymmetry {
+                            equality: Arc::new(edge_proof.clone()),
+                        },
+                    );
+                    (left, flipped)
+                } else {
+                    continue;
+                };
+                if visited.iter().any(|seen| seen == next) {
+                    continue;
+                }
+                let combined = match &current_proof {
+                    None => step_proof,
+                    Some(prefix) => {
+                        let combined_prop = Proposition::DeclarationIdentity(
+                            semantic_vocabulary::ClauseIdentity::byte_contents(
+                                start.clone(),
+                                next.clone(),
+                            ),
+                        );
+                        node(
+                            combined_prop,
+                            ProofRule::EqualityTransitivity {
+                                left_equals_middle: Arc::new(prefix.clone()),
+                                middle_equals_right: Arc::new(step_proof),
+                            },
+                        )
+                    }
+                };
+                if next == target {
+                    return Some(combined);
+                }
+                visited.push(next.clone());
+                proofs.push(Some(combined));
+            }
+        }
+        None
+    }
+
+    pub(in crate::proofs::prove) fn byte_contents(
+        &mut self,
+        goal: &Proposition,
+    ) -> Result<ProofNode, Unproven> {
+        let Proposition::DeclarationIdentity(clause) = goal else {
+            return Err("not a byte-contents identity");
+        };
+        let Some((left, right)) = clause.byte_contents_pair() else {
+            return Err("not a byte-contents identity");
+        };
+        if left == right {
+            return Ok(primitive(
+                goal.clone(),
+                PrimitiveJudgment::ReflexiveEquality,
+            ));
+        }
+        let edges = self.collect_byte_contents_edges();
+        Self::prove_byte_contents_from_edges(left, right, &edges)
+            .ok_or("byte contents equality is not established")
     }
 }
 

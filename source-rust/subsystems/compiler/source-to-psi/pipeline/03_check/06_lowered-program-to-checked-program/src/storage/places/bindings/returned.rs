@@ -569,6 +569,67 @@ impl<'a, Inputs: InputPlaces<'a>> crate::Bindings for Returned<'_, 'a, Inputs> {
             }
         }
     }
+    fn byte_contents(
+        &mut self,
+        version: semantic_vocabulary::ContentPlaceVersion,
+        root: PlaceId,
+        path: &[semantic_vocabulary::ScalarReadProjection],
+    ) -> Result<semantic_vocabulary::ByteContentsClauseValue, crate::Unbound> {
+        if let Some(result) = self.result_place(root).cloned() {
+            if version == semantic_vocabulary::ContentPlaceVersion::Entry {
+                return Err(crate::Unbound::Refused(self.storage.foreign(
+                    self.concerns,
+                    "a result has no invocation-entry contents",
+                )));
+            }
+            let leaf = if path.is_empty() {
+                result
+            } else {
+                indexed_place(
+                    self.storage,
+                    self.inputs.references(),
+                    self.tables,
+                    result,
+                    path,
+                    self.point,
+                )?
+            };
+            return self.held_at(&leaf)?.byte_contents_of(&leaf);
+        }
+        let access = self.formal_access(root)?;
+        if access == terminal_psi::StructuralAccess::WriteOnlyBorrow {
+            return Err(crate::Unbound::Unproved(
+                "a write-only parameter has no readable byte contents",
+            ));
+        }
+        if version == semantic_vocabulary::ContentPlaceVersion::Entry
+            || matches!(
+                access,
+                terminal_psi::StructuralAccess::Owned
+                    | terminal_psi::StructuralAccess::SharedBorrow
+            )
+        {
+            return self.inputs.byte_contents(
+                semantic_vocabulary::ContentPlaceVersion::Entry,
+                root,
+                path,
+            );
+        }
+        let base = self.inputs.input_place(root, &[])?;
+        let leaf = if path.is_empty() {
+            base
+        } else {
+            indexed_place(
+                self.storage,
+                self.inputs.references(),
+                self.tables,
+                base,
+                path,
+                self.point,
+            )?
+        };
+        self.held_at(&leaf)?.byte_contents_of(&leaf)
+    }
     fn case(
         &mut self,
         root: PlaceId,

@@ -162,6 +162,22 @@ impl PredicateBudget {
                                 }
                             }
                         }
+                        semantic_vocabulary::ClauseOperand::ByteContents(contents) => {
+                            match contents {
+                                semantic_vocabulary::ByteContentsClauseValue::Observation {
+                                    path,
+                                    ..
+                                } => {
+                                    self.count(path.len())?;
+                                    for index in contents.indices() {
+                                        self.scalar(index, depth + 1)?;
+                                    }
+                                }
+                                semantic_vocabulary::ByteContentsClauseValue::Literal(bytes) => {
+                                    self.count(bytes.len())?;
+                                }
+                            }
+                        }
                     }
                 }
             }

@@ -826,6 +826,15 @@ impl PropositionContext {
                         crate::ClauseOperand::Input(subject) => {
                             self.check_place_exists(subject.root())?;
                         }
+                        crate::ClauseOperand::ByteContents(value) => {
+                            if let crate::ByteContentsClauseValue::Observation { root, .. } = value
+                            {
+                                self.check_place_exists(*root)?;
+                            }
+                            for index in value.indices() {
+                                index.validate_with_context(self)?;
+                            }
+                        }
                         crate::ClauseOperand::Formal(_)
                         | crate::ClauseOperand::Application { .. }
                         | crate::ClauseOperand::MathematicalApplication { .. }
