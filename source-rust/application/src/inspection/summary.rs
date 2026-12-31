@@ -597,6 +597,10 @@ fn write_operation_summary(
         | other @ OperationKind::SaturatingIntegerMultiply { .. }
         | other @ OperationKind::TrappingInteger { .. }
         | other @ OperationKind::AtomicAccess { .. }
+        | other @ OperationKind::ScalarSelect { .. }
+        | other @ OperationKind::ScalarClassify { .. }
+        | other @ OperationKind::ScalarDeclassify { .. }
+        | other @ OperationKind::ReclassifyStorage { .. }
         | other @ OperationKind::AtomicFence { .. } => {
             let _ = writeln!(
                 output,

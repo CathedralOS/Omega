@@ -1349,6 +1349,7 @@ fn routed_domain_weakening_checks_restoration_without_blocking_field_writes() {
         id: scalar_val,
         scalar_type: u32_ty,
         qualifications: ScalarQualificationSetId::default(),
+        secrecy: Default::default(),
     }];
     caller.blocks = vec![Block {
         id: block_id,

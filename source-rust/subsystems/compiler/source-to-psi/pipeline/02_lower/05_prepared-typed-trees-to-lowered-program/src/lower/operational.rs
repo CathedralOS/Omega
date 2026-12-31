@@ -182,6 +182,9 @@ fn expression(machine: MachineId, value: &Expression) -> Checked<()> {
         | ExpressionKind::Referent(operand)
         | ExpressionKind::Cast(operand)
         | ExpressionKind::Requalify(operand)
+        | ExpressionKind::ScalarClassify(operand)
+        | ExpressionKind::ScalarDeclassify(operand)
+        | ExpressionKind::ReclassifyStorage(operand)
         | ExpressionKind::Establish { operand, .. }
         | ExpressionKind::RequireValueIndices { operand, .. }
         | ExpressionKind::Field { base: operand, .. }
@@ -197,6 +200,15 @@ fn expression(machine: MachineId, value: &Expression) -> Checked<()> {
         | ExpressionKind::Borrow { place: operand, .. }
         | ExpressionKind::EstablishAccessReference { place: operand, .. } => {
             expression(machine, operand)?
+        }
+        ExpressionKind::ScalarSelect {
+            condition,
+            when_true,
+            when_false,
+        } => {
+            expression(machine, condition)?;
+            expression(machine, when_true)?;
+            expression(machine, when_false)?;
         }
         ExpressionKind::Call {
             callee, arguments, ..

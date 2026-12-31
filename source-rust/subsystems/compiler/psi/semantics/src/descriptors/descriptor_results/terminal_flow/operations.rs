@@ -396,6 +396,7 @@ impl FlowAdapter<'_> {
             }
             terminal_psi::structural_leaf_copy_pair_pattern!()
             | OperationKind::MoveStructuralValue { .. }
+            | OperationKind::ReclassifyStorage { .. }
             | OperationKind::TransformContent { .. } => {
                 self.adapt_structural_transport(position, operation, result?, &mut step)?;
             }
@@ -744,7 +745,10 @@ impl FlowAdapter<'_> {
             | OperationKind::SaturatingIntegerMultiply { .. }
             | OperationKind::TrappingInteger { .. }
             | OperationKind::AtomicAccess { .. }
-            | OperationKind::AtomicFence { .. } => {}
+            | OperationKind::AtomicFence { .. }
+            | OperationKind::ScalarSelect { .. }
+            | OperationKind::ScalarClassify { .. }
+            | OperationKind::ScalarDeclassify { .. } => {}
         }
 
         // Record unresolved invocations only after attempting exact
@@ -1034,6 +1038,7 @@ impl FlowAdapter<'_> {
                 self.location(*source, path, None)
             }
             OperationKind::MoveStructuralValue { source }
+            | OperationKind::ReclassifyStorage { source }
             | OperationKind::TransformContent { source, .. } => {
                 self.location(source.place, &source.path, None)
             }
@@ -1363,6 +1368,9 @@ pub(super) fn is_pure_scalar_operation(kind: &OperationKind) -> bool {
             | OperationKind::WrappingIntegerMultiply { .. }
             | OperationKind::SaturatingIntegerMultiply { .. }
             | OperationKind::AtomicFence { .. }
+            | OperationKind::ScalarSelect { .. }
+            | OperationKind::ScalarClassify { .. }
+            | OperationKind::ScalarDeclassify { .. }
     )
 }
 
@@ -1403,7 +1411,10 @@ pub(super) fn is_pure_scalar_op_tag(tag: OpTag) -> bool {
         | OpTag::SaturatingIntegerSubtract
         | OpTag::WrappingIntegerMultiply
         | OpTag::SaturatingIntegerMultiply
-        | OpTag::AtomicFence => true,
+        | OpTag::AtomicFence
+        | OpTag::ScalarSelect
+        | OpTag::ScalarClassify
+        | OpTag::ScalarDeclassify => true,
         OpTag::CpuSupports
         | OpTag::ActivateTaskRegister
         | OpTag::PackedIntegerUnary
@@ -1452,6 +1463,7 @@ pub(super) fn is_pure_scalar_op_tag(tag: OpTag) -> bool {
         | OpTag::EstablishStructuralCase
         | OpTag::StructuralCaseMembership
         | OpTag::MoveStructuralValue
+        | OpTag::ReclassifyStorage
         | OpTag::DecomposeStructuralValue
         | OpTag::TransformContent
         | OpTag::StructuralLeafCopy

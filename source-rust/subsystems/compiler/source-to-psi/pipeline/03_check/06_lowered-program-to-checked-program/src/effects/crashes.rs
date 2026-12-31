@@ -1060,6 +1060,10 @@ pub(crate) fn publish_routes(
                 | OperationKind::SaturatingIntegerMultiply { .. }
                 | OperationKind::TrappingInteger { .. }
                 | OperationKind::AtomicAccess { .. }
+                | OperationKind::ScalarSelect { .. }
+                | OperationKind::ScalarClassify { .. }
+                | OperationKind::ScalarDeclassify { .. }
+                | OperationKind::ReclassifyStorage { .. }
                 | OperationKind::AtomicFence { .. } => unreachable!("indexed direct call"),
             },
             None => match &mut block.terminator {

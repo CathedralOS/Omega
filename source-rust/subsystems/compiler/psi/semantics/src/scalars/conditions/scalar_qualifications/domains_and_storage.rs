@@ -146,6 +146,7 @@ pub(super) fn validate_arguments(
                     required.sort_unstable();
                 }
                 if actual.scalar_type != *carrier
+                    || actual.secrecy.is_secret()
                     || qualification_domains(module, actual.qualifications)
                         != Some(required.as_slice())
                 {
@@ -172,6 +173,19 @@ pub fn field_qualifications(
         })
 }
 
+/// The declared secrecy of one scalar field, defaulting to public when absent.
+pub fn field_secrecy(
+    module: &TerminalModule,
+    field: semantic_vocabulary::StructuralFieldId,
+) -> semantic_vocabulary::ScalarSecrecy {
+    let fields = &module.types.scalar_qualifications.fields;
+    sorted_index_by_u64_id(fields, field.get(), |row| row.field.get())
+        .map(|index| &fields[index])
+        .map_or(semantic_vocabulary::ScalarSecrecy::Public, |row| {
+            row.value_type.secrecy
+        })
+}
+
 /// The whole-value scalar qualification set retained on an addressable primitive.
 pub fn primitive_qualifications(
     module: &TerminalModule,
@@ -182,6 +196,19 @@ pub fn primitive_qualifications(
         .map(|index| &primitives[index])
         .map_or(ScalarQualificationSetId::ZERO, |row| {
             row.value_type.qualifications
+        })
+}
+
+/// The declared secrecy of an addressable primitive scalar storage type, defaulting to public.
+pub fn primitive_secrecy(
+    module: &TerminalModule,
+    type_id: semantic_vocabulary::StructuralTypeId,
+) -> semantic_vocabulary::ScalarSecrecy {
+    let primitives = &module.types.scalar_qualifications.primitives;
+    sorted_index_by_u64_id(primitives, type_id.get(), |row| row.structural_type.get())
+        .map(|index| &primitives[index])
+        .map_or(semantic_vocabulary::ScalarSecrecy::Public, |row| {
+            row.value_type.secrecy
         })
 }
 
@@ -204,6 +231,7 @@ pub(super) fn checked_introduction(
     let after = members(destination.qualifications)?;
     let returns = &module.types.scalar_qualifications.returns;
     Ok(source.scalar_type == destination.scalar_type
+        && source.secrecy == destination.secrecy
         && before.len() < after.len()
         && before
             .iter()

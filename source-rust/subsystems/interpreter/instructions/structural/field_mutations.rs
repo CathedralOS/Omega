@@ -612,6 +612,10 @@ impl TerminalExecution<'_> {
             | OperationKind::SaturatingIntegerMultiply { .. }
             | OperationKind::TrappingInteger { .. }
             | OperationKind::AtomicAccess { .. }
+            | OperationKind::ScalarSelect { .. }
+            | OperationKind::ScalarClassify { .. }
+            | OperationKind::ScalarDeclassify { .. }
+            | OperationKind::ReclassifyStorage { .. }
             | OperationKind::AtomicFence { .. } => return Err(malformed()),
         };
         let retired = self.content_parent_claims(parents, derivations)?;
@@ -1743,6 +1747,10 @@ impl TerminalExecution<'_> {
             | OperationKind::SaturatingIntegerMultiply { .. }
             | OperationKind::TrappingInteger { .. }
             | OperationKind::AtomicAccess { .. }
+            | OperationKind::ScalarSelect { .. }
+            | OperationKind::ScalarClassify { .. }
+            | OperationKind::ScalarDeclassify { .. }
+            | OperationKind::ReclassifyStorage { .. }
             | OperationKind::AtomicFence { .. } => return Err(malformed()),
         };
         if declared_root != root || declared_field != field || declared_path.len() != path.len() {

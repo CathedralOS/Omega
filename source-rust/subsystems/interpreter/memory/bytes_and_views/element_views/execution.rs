@@ -297,6 +297,10 @@ impl TerminalExecution<'_> {
             | OperationKind::SaturatingIntegerMultiply { .. }
             | OperationKind::TrappingInteger { .. }
             | OperationKind::AtomicAccess { .. }
+            | OperationKind::ScalarSelect { .. }
+            | OperationKind::ScalarClassify { .. }
+            | OperationKind::ScalarDeclassify { .. }
+            | OperationKind::ReclassifyStorage { .. }
             | OperationKind::AtomicFence { .. } => return Err(malformed()),
         };
         let Some(result) = operation.result.as_structural() else {
@@ -508,6 +512,10 @@ impl TerminalExecution<'_> {
             | OperationKind::SaturatingIntegerMultiply { .. }
             | OperationKind::TrappingInteger { .. }
             | OperationKind::AtomicAccess { .. }
+            | OperationKind::ScalarSelect { .. }
+            | OperationKind::ScalarClassify { .. }
+            | OperationKind::ScalarDeclassify { .. }
+            | OperationKind::ReclassifyStorage { .. }
             | OperationKind::AtomicFence { .. } => return Err(malformed()),
         };
         if declared_source.place != source.place {

@@ -756,6 +756,7 @@ impl<'a> Storage<'a> {
             }
             OperationKind::BorrowAt { .. }
             | OperationKind::UpgradeMutability { .. }
+            | OperationKind::ReclassifyStorage { .. }
             | OperationKind::EstablishNativeCodeLayout { .. }
             | OperationKind::EstablishAccessReference { .. }
             | OperationKind::EstablishElementView { .. }
@@ -1079,8 +1080,11 @@ impl<'a> Storage<'a> {
             // readability and same-view measurements remain independently checked.
             OperationKind::ByteSequenceEqual { .. }
             | OperationKind::ByteSequencePredicate { .. } => self.observed_byte_views(operation)?,
-            // A fence orders observations without replacing any stored value.
-            OperationKind::AtomicFence { .. } => {}
+            // A fence or pure scalar secrecy operation orders or classifies without replacing storage.
+            OperationKind::AtomicFence { .. }
+            | OperationKind::ScalarSelect { .. }
+            | OperationKind::ScalarClassify { .. }
+            | OperationKind::ScalarDeclassify { .. } => {}
             // A completed port output or register/control operation takes scalar
             // operands and writes no Omega storage place.
             OperationKind::PortWrite { .. }

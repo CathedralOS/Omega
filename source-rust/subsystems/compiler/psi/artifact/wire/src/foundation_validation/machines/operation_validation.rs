@@ -789,6 +789,12 @@ pub(in crate::foundation_validation) fn validate_operation_foundation(
                 return malformed("scalar call declares a Unit result");
             }
         }
+        OperationKind::ScalarSelect { .. }
+        | OperationKind::ScalarClassify { .. }
+        | OperationKind::ScalarDeclassify { .. }
+        | OperationKind::ReclassifyStorage { .. } => {
+            return malformed("classified secret operation wire admission is not yet supported");
+        }
         OperationKind::AtomicAccess {
             place,
             path,

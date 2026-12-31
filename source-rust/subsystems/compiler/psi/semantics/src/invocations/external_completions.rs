@@ -255,6 +255,7 @@ mod tests {
             id: ValueId::new(id).unwrap(),
             scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
             qualifications: ScalarQualificationSetId::ZERO,
+            secrecy: Default::default(),
         }
     }
 

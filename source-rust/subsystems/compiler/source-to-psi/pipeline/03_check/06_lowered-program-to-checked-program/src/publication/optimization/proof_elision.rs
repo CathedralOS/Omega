@@ -184,6 +184,10 @@ pub(super) fn elide_proof_checks_lazy(
                 | OperationKind::WrappingIntegerMultiply { .. }
                 | OperationKind::SaturatingIntegerMultiply { .. }
                 | OperationKind::TrappingInteger { .. }
+                | OperationKind::ScalarSelect { .. }
+                | OperationKind::ScalarClassify { .. }
+                | OperationKind::ScalarDeclassify { .. }
+                | OperationKind::ReclassifyStorage { .. }
                 | OperationKind::AtomicAccess { .. }
                 | OperationKind::AtomicFence { .. } => {}
             }
@@ -196,6 +200,7 @@ pub(super) fn elide_proof_checks_lazy(
                 continue;
             };
             if result.qualifications != ScalarQualificationSetId::ZERO
+                || result.secrecy.is_secret()
                 || short_circuit_guards.contains(result.id)
             {
                 continue;
@@ -410,6 +415,10 @@ pub(super) fn elide_proof_checks_lazy(
                 | OperationKind::SaturatingIntegerMultiply { .. }
                 | OperationKind::TrappingInteger { .. }
                 | OperationKind::AtomicAccess { .. }
+                | OperationKind::ScalarSelect { .. }
+                | OperationKind::ScalarClassify { .. }
+                | OperationKind::ScalarDeclassify { .. }
+                | OperationKind::ReclassifyStorage { .. }
                 | OperationKind::AtomicFence { .. } => None,
             };
             if let Some(replacement) = replacement

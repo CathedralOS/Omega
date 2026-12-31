@@ -56,6 +56,7 @@ fn value(raw: u64, scalar_type: ScalarType) -> ValueDeclaration {
         id: ValueId::new(raw).unwrap(),
         scalar_type,
         qualifications: Default::default(),
+        secrecy: Default::default(),
     }
 }
 

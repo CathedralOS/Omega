@@ -29,6 +29,7 @@ fn val_decl(id: u64) -> ValueDeclaration {
         id: ValueId::new(id).unwrap(),
         scalar_type: ScalarType::Integer(u64_ty()),
         qualifications: Default::default(),
+        secrecy: Default::default(),
     }
 }
 
@@ -511,6 +512,7 @@ fn fast_edge_distinguishes_self_rebind_swap_from_direct_binding() {
                             semantic_vocabulary::BooleanWidth::BYTE,
                         ),
                         qualifications: Default::default(),
+                        secrecy: Default::default(),
                     }),
                     OperationKind::IntegerLessThan {
                         left: loop_a.id,
@@ -551,11 +553,13 @@ fn fast_edge_distinguishes_self_rebind_swap_from_direct_binding() {
                     id: ValueId::new(8).unwrap(),
                     scalar_type: ScalarType::Integer(u64_ty()),
                     qualifications: Default::default(),
+                    secrecy: Default::default(),
                 },
                 ValueDeclaration {
                     id: ValueId::new(9).unwrap(),
                     scalar_type: ScalarType::Integer(u64_ty()),
                     qualifications: Default::default(),
+                    secrecy: Default::default(),
                 },
             ]
             .into(),
@@ -732,6 +736,7 @@ fn fast_return_rejects_mismatched_scalar_type_and_result_kind() {
         id: ValueId::new(1).unwrap(),
         scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
         qualifications: Default::default(),
+        secrecy: Default::default(),
     };
     callee.contract.parameters = Vec::new();
     callee.contract.result = TerminalMachineResult::Scalar(val_decl(2));
@@ -887,6 +892,7 @@ fn integer_constant_rejects_out_of_range_literal_on_fast_and_slow_paths() {
             id: ValueId::new(1).unwrap(),
             scalar_type: ScalarType::Integer(u8_ty),
             qualifications: Default::default(),
+            secrecy: Default::default(),
         };
         module.machines[0].contract.parameters = Vec::new();
         module.machines[0].contract.result = TerminalMachineResult::Scalar(result);
@@ -1923,6 +1929,7 @@ fn fast_establish_scalar_case_and_store_plain_inline_into_nested_record_and_arra
         id: ValueId::new(id).unwrap(),
         scalar_type: ScalarType::Integer(u64_ty()),
         qualifications: Default::default(),
+        secrecy: Default::default(),
     };
     let v_val = val_decl(1);
     let v_tag = val_decl(2);
@@ -2323,6 +2330,7 @@ fn straight_line_deferred_loop_matches_single_step_work_usage_and_trap() {
             id: ValueId::new(4).unwrap(),
             scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
             qualifications: Default::default(),
+            secrecy: Default::default(),
         };
         let step_val = val_decl(5);
         let next_val = val_decl(6);
@@ -2581,6 +2589,7 @@ fn tail_borrowed_call_preserves_lifo_return_metering_and_budget_resume() {
         id: ValueId::new(3).unwrap(),
         scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
         qualifications: Default::default(),
+        secrecy: Default::default(),
     };
     let step_cur = val_decl(4);
     let step_one = val_decl(5);
@@ -2938,16 +2947,19 @@ fn single_engine_hot_ops_complete_cold_scalar_paths_and_fail_closed_with_exact_m
                 id: ValueId::new(1).unwrap(),
                 scalar_type: ScalarType::Integer(i32_ty),
                 qualifications: Default::default(),
+                secrecy: Default::default(),
             };
             let v2 = ValueDeclaration {
                 id: ValueId::new(2).unwrap(),
                 scalar_type: ScalarType::Integer(i32_ty),
                 qualifications: Default::default(),
+                secrecy: Default::default(),
             };
             let v3 = ValueDeclaration {
                 id: ValueId::new(3).unwrap(),
                 scalar_type: ScalarType::Integer(i32_ty),
                 qualifications: Default::default(),
+                secrecy: Default::default(),
             };
             module.machines[0].result = TerminalMachineResult::Scalar(v3);
             module.machines[0].blocks[0].operations = vec![
@@ -3052,11 +3064,13 @@ fn single_engine_hot_ops_complete_cold_scalar_paths_and_fail_closed_with_exact_m
                 id: ValueId::new(1).unwrap(),
                 scalar_type: ScalarType::Integer(u64_addr),
                 qualifications: Default::default(),
+                secrecy: Default::default(),
             };
             let p2 = ValueDeclaration {
                 id: ValueId::new(2).unwrap(),
                 scalar_type: ScalarType::Integer(u64_addr),
                 qualifications: Default::default(),
+                secrecy: Default::default(),
             };
             module.machines[0].parameters = vec![p1, p2];
             if is_cmp {
@@ -3064,6 +3078,7 @@ fn single_engine_hot_ops_complete_cold_scalar_paths_and_fail_closed_with_exact_m
                     id: ValueId::new(3).unwrap(),
                     scalar_type: bool_ty,
                     qualifications: Default::default(),
+                    secrecy: Default::default(),
                 };
                 module.machines[0].result = TerminalMachineResult::Scalar(r);
                 module.machines[0].blocks[0].operations = vec![Operation::unsuspended(
@@ -3085,6 +3100,7 @@ fn single_engine_hot_ops_complete_cold_scalar_paths_and_fail_closed_with_exact_m
                     id: ValueId::new(3).unwrap(),
                     scalar_type: ScalarType::Integer(u64_addr),
                     qualifications: Default::default(),
+                    secrecy: Default::default(),
                 };
                 module.machines[0].result = TerminalMachineResult::Scalar(r);
                 module.machines[0].blocks[0].operations = vec![Operation::unsuspended(

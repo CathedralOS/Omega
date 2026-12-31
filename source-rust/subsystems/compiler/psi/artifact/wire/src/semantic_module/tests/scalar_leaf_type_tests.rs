@@ -14,6 +14,7 @@ fn result(identity: u64, scalar_type: ScalarType) -> OperationResult {
         id: ValueId::new(identity).unwrap(),
         scalar_type,
         qualifications: ScalarQualificationSetId::ZERO,
+        secrecy: Default::default(),
     })
 }
 

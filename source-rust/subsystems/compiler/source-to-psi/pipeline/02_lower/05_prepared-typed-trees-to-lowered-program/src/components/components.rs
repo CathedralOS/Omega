@@ -1451,6 +1451,9 @@ fn expression<'body>(value: &'body Expression, terminal: bool, sites: &mut BodyW
         | ExpressionKind::IntegerBitOp { operand, .. }
         | ExpressionKind::Cast(operand)
         | ExpressionKind::Requalify(operand)
+        | ExpressionKind::ScalarClassify(operand)
+        | ExpressionKind::ScalarDeclassify(operand)
+        | ExpressionKind::ReclassifyStorage(operand)
         | ExpressionKind::EstablishActivationClaim {
             committed: operand, ..
         }
@@ -1467,6 +1470,15 @@ fn expression<'body>(value: &'body Expression, terminal: bool, sites: &mut BodyW
         | ExpressionKind::IsCase {
             subject: operand, ..
         } => expression(operand, false, sites),
+        ExpressionKind::ScalarSelect {
+            condition,
+            when_true,
+            when_false,
+        } => {
+            expression(condition, false, sites);
+            expression(when_true, false, sites);
+            expression(when_false, false, sites);
+        }
         ExpressionKind::Field { base, .. } => {
             if let BodyWalk::Direct {
                 candidates,

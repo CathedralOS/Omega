@@ -72,7 +72,9 @@ impl<'a> SideTableContext<'a> {
                         } else {
                             match value_type {
                                 ValueType::Scalar(scalar, qualification) => {
-                                    if qualification.policy.is_some() {
+                                    if qualification.policy.is_some()
+                                        || qualification.secrecy.is_secret()
+                                    {
                                         self.intern_scalar_element_record(scalar, qualification);
                                     }
                                     Some(self.scalar_home_identity(scalar, qualification))
@@ -801,11 +803,13 @@ impl<'a> SideTableContext<'a> {
                 self.intern_scalar_element_record(
                     scalar_type,
                     Qualification {
+                        secrecy: qual.secrecy,
                         policy: qual.policy,
                         domains: crate::body::DomainSet::EMPTY,
                     },
                 ),
                 Qualification {
+                    secrecy: semantic_vocabulary::ScalarSecrecy::Public,
                     policy: None,
                     domains: qual.domains,
                 },

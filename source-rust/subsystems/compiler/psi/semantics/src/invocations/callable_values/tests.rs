@@ -31,6 +31,7 @@ fn value(id: u64) -> ValueDeclaration {
         id: ValueId::new(id).unwrap(),
         scalar_type: ScalarType::Callable(contract_id()),
         qualifications: ScalarQualificationSetId::ZERO,
+        secrecy: Default::default(),
     }
 }
 fn machine(id: u64) -> TerminalMachine {

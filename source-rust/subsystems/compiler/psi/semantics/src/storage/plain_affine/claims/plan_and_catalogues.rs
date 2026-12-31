@@ -254,7 +254,11 @@ impl ClaimsPlan {
                     | Op::SaturatingIntegerMultiply { .. }
                     | Op::TrappingInteger { .. }
                     | Op::AtomicAccess { .. }
-                    | Op::AtomicFence { .. } => {}
+                    | Op::AtomicFence { .. }
+                    | Op::ScalarSelect { .. }
+                    | Op::ScalarClassify { .. }
+                    | Op::ScalarDeclassify { .. }
+                    | Op::ReclassifyStorage { .. } => {}
                 }
             }
             for (edge, actions) in block.terminator.cleanup_rosters_mut() {

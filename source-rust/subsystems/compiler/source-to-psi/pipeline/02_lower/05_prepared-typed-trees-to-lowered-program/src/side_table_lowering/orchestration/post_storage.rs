@@ -709,6 +709,7 @@ fn queue_pre_extracted_native_callback_conformances(
                     .expect("nonzero value id"),
                 scalar_type,
                 qualifications: semantic_vocabulary::ScalarQualificationSetId::ZERO,
+                secrecy: semantic_vocabulary::ScalarSecrecy::Public,
             })
             .collect();
         let result = match &boundary.result {
@@ -719,6 +720,7 @@ fn queue_pre_extracted_native_callback_conformances(
                         .expect("nonzero result value id"),
                     scalar_type: qualified_scalar.scalar_type,
                     qualifications: qualified_scalar.qualifications,
+                    secrecy: semantic_vocabulary::ScalarSecrecy::Public,
                 })
             }
             terminal_psi::BoundaryMachineResult::Structural(structural) => {

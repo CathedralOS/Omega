@@ -975,6 +975,10 @@ fn operation_has_storage_uses(kind: &terminal_psi::OperationKind) -> bool {
         | OperationKind::SaturatingIntegerDivide { .. }
         | OperationKind::SaturatingIntegerRemainder { .. }
         | OperationKind::TrappingInteger { .. }
+        | OperationKind::ScalarSelect { .. }
+        | OperationKind::ScalarClassify { .. }
+        | OperationKind::ScalarDeclassify { .. }
+        | OperationKind::ReclassifyStorage { .. }
         | OperationKind::AtomicFence { .. } => false,
         OperationKind::ActivateTaskRegister { .. }
         | OperationKind::ReloadSegmentDescriptors { .. }

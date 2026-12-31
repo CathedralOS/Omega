@@ -62,6 +62,7 @@ fn straight_line_length_does_not_change_observations_or_retained_states() {
         id: ValueId::new(1).unwrap(),
         qualifications: set,
         scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        secrecy: Default::default(),
     };
     for length in [4, 512] {
         let operations = (1..=length)
@@ -275,6 +276,7 @@ fn scalar_successor_module() -> TerminalModule {
         id: ValueId::new(1).unwrap(),
         scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
         qualifications: ScalarQualificationSetId::ZERO,
+        secrecy: Default::default(),
     };
     let destination = ValueDeclaration {
         id: ValueId::new(2).unwrap(),
@@ -465,6 +467,7 @@ fn unused_public_headers_require_a_declared_normal_subject() {
         id: ValueId::new(1).unwrap(),
         scalar_type: carrier,
         qualifications: Default::default(),
+        secrecy: Default::default(),
     });
     header
         .parameter_order
@@ -473,6 +476,7 @@ fn unused_public_headers_require_a_declared_normal_subject() {
         id: result,
         scalar_type: carrier,
         qualifications: Default::default(),
+        secrecy: Default::default(),
     });
     header
         .membership_ensures
@@ -553,11 +557,13 @@ fn refinement_uses_exact_result_membership_and_its_declared_closure() {
         id: ValueId::new(4).unwrap(),
         scalar_type: carrier,
         qualifications: Default::default(),
+        secrecy: Default::default(),
     });
     let selected = terminal_psi::TerminalMachineResult::Scalar(ValueDeclaration {
         id: ValueId::new(9).unwrap(),
         scalar_type: carrier,
         qualifications: set,
+        secrecy: Default::default(),
     });
     let promise = |domain| RuntimeDomainMembership::Scalar {
         subject: ScalarTerm::value(ValueId::new(4).unwrap(), carrier),
@@ -675,6 +681,7 @@ fn refinement_uses_exact_result_membership_and_its_declared_closure() {
             value_type: semantic_vocabulary::QualifiedScalarType {
                 scalar_type: carrier,
                 qualifications: set,
+                secrecy: Default::default(),
             },
         });
     let result = TerminalMachineResult::Structural(StructuralResultDeclaration {

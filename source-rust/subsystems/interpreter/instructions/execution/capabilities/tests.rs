@@ -382,6 +382,7 @@ fn processor_state_serves_system_control_registers_msrs_ports_and_interrupt_cont
             id: result_id,
             scalar_type: ScalarType::Integer(ty),
             qualifications: Default::default(),
+            secrecy: Default::default(),
         }),
         required_contract: None,
         static_reach_binding: None,
@@ -643,6 +644,7 @@ fn processor_state_serves_descriptor_tables_segments_and_task_register() {
             id: result_id,
             scalar_type: ScalarType::Integer(u16_ty),
             qualifications: Default::default(),
+            secrecy: Default::default(),
         }),
         required_contract: None,
         static_reach_binding: None,
@@ -1308,6 +1310,7 @@ fn ordinary_assembly_plan_cannot_admit_a_boundary_candidate() {
         id: ValueId::new(1).unwrap(),
         scalar_type: ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 32).unwrap()),
         qualifications: Default::default(),
+        secrecy: Default::default(),
     });
     let view = terminal_psi::AsmRegisterView::from_scratch_slot(0).unwrap();
     let target = Some("linux_x86_64");
@@ -1414,6 +1417,7 @@ fn native_address_formation_is_refused_only_when_reachable() {
                 semantic_vocabulary::IntegerType::address(64).unwrap(),
             ),
             qualifications: Default::default(),
+            secrecy: Default::default(),
         });
     forming.blocks[0].operations[1].result = OperationResult::Structural(
         terminal_psi::SlabItem::new(terminal_psi::StructuralOperationResult {

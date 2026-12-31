@@ -766,6 +766,7 @@ fn constant_artifact(through_boundary: bool) -> Arc<CanonicalTerminalArtifact> {
         id: ValueId::new(1).unwrap(),
         scalar_type: ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap()),
         qualifications: Default::default(),
+        secrecy: Default::default(),
     };
     let block = BlockId::new(1).unwrap();
     let mut module = TerminalModule::for_entry(entry);

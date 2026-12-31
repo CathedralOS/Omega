@@ -372,6 +372,7 @@ pub(crate) fn module(
                     id: predicate.subject,
                     scalar_type: domain.carrier,
                     qualifications: semantic_vocabulary::ScalarQualificationSetId::ZERO,
+                    secrecy: semantic_vocabulary::ScalarSecrecy::Public,
                 }],
                 result: None,
                 roots: Vec::new(),

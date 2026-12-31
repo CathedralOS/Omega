@@ -1565,6 +1565,7 @@ fn a_backedge_keeps_candidate_and_backing_uses_live_until_their_definition() {
                 semantic_vocabulary::BooleanWidth::BYTE,
             ),
             qualifications: semantic_vocabulary::ScalarQualificationSetId::ZERO,
+            secrecy: Default::default(),
         }),
         OperationKind::BooleanConstant { value: true },
     ));
@@ -1609,6 +1610,7 @@ fn a_dead_borrowed_header_can_rejoin_a_path_that_never_entered_it() {
             semantic_vocabulary::BooleanWidth::BYTE,
         ),
         qualifications: semantic_vocabulary::ScalarQualificationSetId::ZERO,
+        secrecy: Default::default(),
     });
     machine
         .contract
@@ -1913,6 +1915,7 @@ fn a_backedge_captures_both_swapped_owners_before_rebinding_their_names() {
             semantic_vocabulary::BooleanWidth::BYTE,
         ),
         qualifications: semantic_vocabulary::ScalarQualificationSetId::ZERO,
+        secrecy: Default::default(),
     });
     machine
         .contract
@@ -3768,6 +3771,7 @@ fn copyable_root_reconciles_one_sided_reference_release_at_join_and_rejects_post
             semantic_vocabulary::BooleanWidth::BYTE,
         ),
         qualifications: semantic_vocabulary::ScalarQualificationSetId::ZERO,
+        secrecy: Default::default(),
     }];
     contract.structural_parameters = vec![StructuralParameterDeclaration {
         place: id(1),
@@ -3941,6 +3945,7 @@ fn copyable_home_retires_only_on_the_branch_that_establishes_it() {
             semantic_vocabulary::BooleanWidth::BYTE,
         ),
         qualifications: semantic_vocabulary::ScalarQualificationSetId::ZERO,
+        secrecy: Default::default(),
     });
     machine
         .contract
@@ -5522,11 +5527,13 @@ fn slab_transferred_input_liveness_and_index_relations_match_blocks_with_cleared
             id: ValueId::new(1).unwrap(),
             scalar_type: u64_ty,
             qualifications: Default::default(),
+            secrecy: Default::default(),
         },
         ValueDeclaration {
             id: ValueId::new(2).unwrap(),
             scalar_type: u64_ty,
             qualifications: Default::default(),
+            secrecy: Default::default(),
         },
     ];
     let mut entry_block = Block::plain(
@@ -5563,6 +5570,7 @@ fn slab_transferred_input_liveness_and_index_relations_match_blocks_with_cleared
                 id: ValueId::new(3).unwrap(),
                 scalar_type: u64_ty,
                 qualifications: Default::default(),
+                secrecy: Default::default(),
             }),
             OperationKind::IntegerConstant {
                 value: IntegerValue::Unsigned(5),
@@ -5574,6 +5582,7 @@ fn slab_transferred_input_liveness_and_index_relations_match_blocks_with_cleared
                 id: ValueId::new(4).unwrap(),
                 scalar_type: bool_ty,
                 qualifications: Default::default(),
+                secrecy: Default::default(),
             }),
             OperationKind::IntegerLessThan {
                 left: ValueId::new(1).unwrap(),

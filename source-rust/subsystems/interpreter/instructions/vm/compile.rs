@@ -2620,6 +2620,10 @@ pub(super) fn compile_op(
         | OperationKind::IntegerBitOp { .. }
         | OperationKind::TrappingInteger { .. }
         | OperationKind::AtomicAccess { .. }
+        | OperationKind::ScalarSelect { .. }
+        | OperationKind::ScalarClassify { .. }
+        | OperationKind::ScalarDeclassify { .. }
+        | OperationKind::ReclassifyStorage { .. }
         | OperationKind::AtomicFence { .. } => {}
     }
     CompiledOp::Cold

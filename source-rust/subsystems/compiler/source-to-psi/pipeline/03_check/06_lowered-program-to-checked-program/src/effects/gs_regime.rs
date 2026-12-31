@@ -270,6 +270,10 @@ fn validate_machine(machine: &TerminalMachine) -> Checked<()> {
                 | OperationKind::SaturatingIntegerMultiply { .. }
                 | OperationKind::TrappingInteger { .. }
                 | OperationKind::AtomicAccess { .. }
+                | OperationKind::ScalarSelect { .. }
+                | OperationKind::ScalarClassify { .. }
+                | OperationKind::ScalarDeclassify { .. }
+                | OperationKind::ReclassifyStorage { .. }
                 | OperationKind::AtomicFence { .. } => {
                     if operation_calls_ordinary_code(operation) {
                         match regime {

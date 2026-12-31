@@ -143,6 +143,10 @@ pub(super) fn hoistable_pure_scalar_operands(
         | Op::SaturatingIntegerRemainder { .. }
         | Op::TrappingInteger { .. }
         | Op::AtomicAccess { .. }
+        | Op::ScalarSelect { .. }
+        | Op::ScalarClassify { .. }
+        | Op::ScalarDeclassify { .. }
+        | Op::ReclassifyStorage { .. }
         | Op::AtomicFence { .. } => return None,
     })
 }

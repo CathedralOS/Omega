@@ -229,6 +229,10 @@ pub(super) fn pure_expr_key(
         | Op::SaturatingIntegerRemainder { .. }
         | Op::TrappingInteger { .. }
         | Op::AtomicAccess { .. }
+        | Op::ScalarSelect { .. }
+        | Op::ScalarClassify { .. }
+        | Op::ScalarDeclassify { .. }
+        | Op::ReclassifyStorage { .. }
         | Op::AtomicFence { .. } => return None,
     })
 }
@@ -387,6 +391,10 @@ pub(super) fn number_global_values_lazy(
                 | OperationKind::SaturatingIntegerMultiply { .. }
                 | OperationKind::TrappingInteger { .. }
                 | OperationKind::AtomicAccess { .. }
+                | OperationKind::ScalarSelect { .. }
+                | OperationKind::ScalarClassify { .. }
+                | OperationKind::ScalarDeclassify { .. }
+                | OperationKind::ReclassifyStorage { .. }
                 | OperationKind::AtomicFence { .. } => None,
             };
             if let (Some(literal), Some(slot)) = (literal, const_operands.get_mut(result.id)) {
@@ -583,6 +591,7 @@ pub(super) fn eliminate_dead_pure_scalars_lazy(
                 continue;
             };
             if result.qualifications == ScalarQualificationSetId::ZERO
+                && result.secrecy.is_public()
                 && is_dead_eliminable_pure_scalar(&operation.kind)
                 && zero_constant(result.scalar_type).is_some()
                 && let Some(slot) = eliminable_defs.get_mut(result.id)

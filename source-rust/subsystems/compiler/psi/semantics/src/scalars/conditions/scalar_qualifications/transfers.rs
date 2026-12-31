@@ -45,22 +45,27 @@ pub(super) fn validate_transfers(
                 _ => false,
             };
             !carrier_matches
-        }) || primitive.value_type.qualifications.is_empty()
-            || !qualification_domains(module, primitive.value_type.qualifications).is_some_and(
-                |domains| {
-                    !domains.iter().any(|id| {
-                        !scalar_domain(module, *id).is_some_and(|domain| {
-                            domain.carrier == primitive.value_type.scalar_type
+        }) || (primitive.value_type.qualifications.is_empty()
+            && primitive.value_type.secrecy.is_public())
+            || (!primitive.value_type.qualifications.is_empty()
+                && !qualification_domains(module, primitive.value_type.qualifications).is_some_and(
+                    |domains| {
+                        !domains.iter().any(|id| {
+                            !scalar_domain(module, *id).is_some_and(|domain| {
+                                domain.carrier == primitive.value_type.scalar_type
+                            })
                         })
-                    })
-                },
-            )
+                    },
+                ))
         {
             return malformed("primitive scalar storage lost its complete declared type");
         }
         let atomic = declaration
             .is_some_and(|ty| matches!(ty.shape, terminal_psi::StructuralTypeShape::AtomicCell(_)));
-        if atomic && !atomic_resident_admits_zero(module, primitive.value_type.qualifications)? {
+        if atomic
+            && !primitive.value_type.qualifications.is_empty()
+            && !atomic_resident_admits_zero(module, primitive.value_type.qualifications)?
+        {
             return malformed("atomic resident domain does not admit the cell's initial zero");
         }
     }
@@ -244,7 +249,8 @@ pub(super) fn validate_machine_transfers(
                     match (operation.result.scalar_ref(), &boundary.result) {
                         (Some(actual), terminal_psi::BoundaryMachineResult::Scalar(formal))
                             if actual.scalar_type == formal.scalar_type
-                                && actual.qualifications == formal.qualifications => {}
+                                && actual.qualifications == formal.qualifications
+                                && actual.secrecy == formal.secrecy => {}
                         (
                             None,
                             terminal_psi::BoundaryMachineResult::Unit
@@ -260,7 +266,10 @@ pub(super) fn validate_machine_transfers(
                 continue;
             }
             let check_write = |field, value| {
-                if declared.get(value)?.qualifications != field_qualifications(module, field) {
+                let actual = declared.get(value)?;
+                if actual.qualifications != field_qualifications(module, field)
+                    || actual.secrecy != field_secrecy(module, field)
+                {
                     return malformed(
                         "scalar field write does not preserve its complete declared type",
                     );
@@ -320,6 +329,11 @@ pub(super) fn validate_machine_transfers(
                     )?;
                     let expected = primitive_result_domains(module, result)?;
                     let source = declared.get(*value)?;
+                    if source.secrecy != primitive_secrecy(module, result.structural_type) {
+                        return malformed(
+                            "primitive initializer does not preserve declared secrecy",
+                        );
+                    }
                     let actual = qualification_domains(module, source.qualifications).ok_or(
                         ScalarQualificationError::MalformedStructuralFoundation(
                             "primitive initializer names an absent qualification set",
@@ -600,7 +614,11 @@ pub(super) fn validate_machine_transfers(
                 | OperationKind::WrappingIntegerMultiply { .. }
                 | OperationKind::SaturatingIntegerMultiply { .. }
                 | OperationKind::TrappingInteger { .. }
-                | OperationKind::AtomicFence { .. } => {}
+                | OperationKind::AtomicFence { .. }
+                | OperationKind::ScalarSelect { .. }
+                | OperationKind::ScalarClassify { .. }
+                | OperationKind::ScalarDeclassify { .. }
+                | OperationKind::ReclassifyStorage { .. } => {}
             }
             let Some(result) = operation.result.scalar_ref() else {
                 continue;
@@ -614,7 +632,9 @@ pub(super) fn validate_machine_transfers(
                                 "scalar field names an absent qualification set",
                             ),
                         )?;
-                    if qualification_domains(module, result.qualifications) != Some(expected) {
+                    if qualification_domains(module, result.qualifications) != Some(expected)
+                        || result.secrecy != field_secrecy(module, *field)
+                    {
                         return malformed(
                             "scalar field read differs from its declared qualification",
                         );
@@ -643,6 +663,49 @@ pub(super) fn validate_machine_transfers(
                         );
                     }
                 }
+                OperationKind::ScalarClassify { value } => {
+                    let operand = declared.get(*value)?;
+                    if operand.scalar_type != result.scalar_type
+                        || operand.qualifications != result.qualifications
+                        || !result.secrecy.is_secret()
+                    {
+                        return malformed(
+                            "scalar classification does not preserve carrier and qualifications",
+                        );
+                    }
+                }
+                OperationKind::ScalarDeclassify { value, .. } => {
+                    let operand = declared.get(*value)?;
+                    if !operand.secrecy.is_secret()
+                        || operand.scalar_type != result.scalar_type
+                        || operand.qualifications != result.qualifications
+                        || !result.secrecy.is_public()
+                    {
+                        return malformed(
+                            "scalar release requires secret input and matching public result",
+                        );
+                    }
+                }
+                OperationKind::ScalarSelect {
+                    condition,
+                    when_true,
+                    when_false,
+                } => {
+                    let cond = declared.get(*condition)?;
+                    let left = declared.get(*when_true)?;
+                    let right = declared.get(*when_false)?;
+                    if !cond.scalar_type.is_boolean()
+                        || left.scalar_type != right.scalar_type
+                        || result.scalar_type != left.scalar_type
+                        || left.qualifications != right.qualifications
+                        || result.qualifications != left.qualifications
+                        || result.secrecy != cond.secrecy.join(left.secrecy).join(right.secrecy)
+                    {
+                        return malformed(
+                            "scalar selection does not preserve carrier, qualifications and secrecy",
+                        );
+                    }
+                }
                 _ if qualified => {
                     return malformed(
                         "ordinary scalar operation cannot establish a declared domain",
@@ -664,6 +727,7 @@ pub(super) fn validate_machine_transfers(
                 | OperationKind::MachineAddress { .. }
                 | OperationKind::BorrowAt { .. }
                 | OperationKind::UpgradeMutability { .. }
+                | OperationKind::ReclassifyStorage { .. }
                 | OperationKind::StorageAddress { .. }
                 | OperationKind::StorageAlignment { .. }
                 | OperationKind::FixedArrayLength { .. }
@@ -876,9 +940,13 @@ pub(super) fn validate_field_types(
                 found = true;
                 if field.relevance.is_erased()
                     || field.field_type.scalar_type() != Some(row.value_type.scalar_type)
-                    || row.value_type.qualifications.is_empty()
+                    || (row.value_type.qualifications.is_empty()
+                        && row.value_type.secrecy.is_public())
                 {
                     return malformed("scalar field qualification changes its declared carrier");
+                }
+                if row.value_type.qualifications.is_empty() {
+                    continue;
                 }
                 // An atomic field's resident domains are kept by each atomic
                 // event (`validate_atomic_resident`), never by its owner's

@@ -773,6 +773,10 @@ fn propagate_machine_effects(module: &TerminalModule, effects: &mut [MachineEffe
                     | OperationKind::WrappingIntegerMultiply { .. }
                     | OperationKind::SaturatingIntegerMultiply { .. }
                     | OperationKind::AtomicAccess { .. }
+                    | OperationKind::ScalarSelect { .. }
+                    | OperationKind::ScalarClassify { .. }
+                    | OperationKind::ScalarDeclassify { .. }
+                    | OperationKind::ReclassifyStorage { .. }
                     | OperationKind::AtomicFence { .. } => {}
                 }
             }

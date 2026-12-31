@@ -1102,6 +1102,7 @@ mod no_normal_result_tests {
             id: ValueId::new(raw).unwrap(),
             scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
             qualifications: Default::default(),
+            secrecy: Default::default(),
         }
     }
 

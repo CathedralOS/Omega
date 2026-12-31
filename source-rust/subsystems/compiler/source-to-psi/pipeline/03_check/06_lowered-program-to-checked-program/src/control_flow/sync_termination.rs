@@ -1073,6 +1073,7 @@ mod tests {
                 id: id::<ValueId>(1),
                 scalar_type: u64_scalar(),
                 qualifications: Default::default(),
+                secrecy: Default::default(),
             }),
             OperationKind::AtomicAccess {
                 place: word_place,
@@ -1317,6 +1318,7 @@ mod tests {
                 id: id::<ValueId>(2),
                 scalar_type: u64_scalar(),
                 qualifications: Default::default(),
+                secrecy: Default::default(),
             }),
             OperationKind::AtomicAccess {
                 place: word_place,
@@ -1336,6 +1338,7 @@ mod tests {
                 id: id::<ValueId>(3),
                 scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
                 qualifications: Default::default(),
+                secrecy: Default::default(),
             }),
             OperationKind::IntegerEqual {
                 left: id::<ValueId>(2),

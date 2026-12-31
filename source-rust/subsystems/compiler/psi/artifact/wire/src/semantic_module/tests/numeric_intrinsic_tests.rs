@@ -28,6 +28,7 @@ pub(crate) fn module(meaning: NumericIntrinsic) -> TerminalModule {
     boundary.result = BoundaryMachineResult::Scalar(QualifiedScalarType {
         scalar_type: result,
         qualifications: ScalarQualificationSetId::ZERO,
+        secrecy: Default::default(),
     });
     module.interfaces.boundary_machines.push(boundary);
     module

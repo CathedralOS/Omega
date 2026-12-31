@@ -1000,6 +1000,7 @@ pub(crate) fn collect_theorem_parameters(context: &mut SideTableContext<'_>) -> 
                             scalar_type,
                             qualifications: semantic_vocabulary::ScalarQualificationSetId::default(
                             ),
+                            secrecy: semantic_vocabulary::ScalarSecrecy::Public,
                         });
                     }
                     ValueType::Record(structural_type, _, _) => {

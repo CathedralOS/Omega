@@ -831,6 +831,7 @@ fn parallel_native_calls_and_reference_slots_match_serial_bit_for_bit() {
             id: value(1),
             scalar_type: address,
             qualifications: semantic_vocabulary::ScalarQualificationSetId::ZERO,
+            secrecy: Default::default(),
         });
         contract.parameter_order.push(BoundaryParameterKind::Scalar);
         let parameter = terminal_psi::StructuralParameterDeclaration {

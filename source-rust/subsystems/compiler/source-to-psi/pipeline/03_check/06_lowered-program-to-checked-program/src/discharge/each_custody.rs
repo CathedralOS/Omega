@@ -1035,7 +1035,8 @@ fn step_non_sparse_operation(
 ) {
     match &operation.kind {
         OperationKind::MoveStructuralValue { source }
-        | OperationKind::TransformContent { source, .. } => {
+        | OperationKind::TransformContent { source, .. }
+        | OperationKind::ReclassifyStorage { source } => {
             if let Some(dest) = operation.result.as_structural() {
                 if let Some(source_key) = state.resolve_argument(source) {
                     state.move_subtree(
@@ -1237,6 +1238,9 @@ fn step_non_sparse_operation(
         | OperationKind::WrappingIntegerMultiply { .. }
         | OperationKind::SaturatingIntegerMultiply { .. }
         | OperationKind::TrappingInteger { .. }
+        | OperationKind::ScalarSelect { .. }
+        | OperationKind::ScalarClassify { .. }
+        | OperationKind::ScalarDeclassify { .. }
         | OperationKind::AtomicAccess { .. }
         | OperationKind::AtomicFence { .. } => {
             if let Some(dest) = operation.result.as_structural() {

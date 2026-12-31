@@ -435,6 +435,7 @@ fn sample_rich_module() -> TerminalModule {
             id: ValueId::new(1).unwrap(),
             scalar_type: plain_u64(),
             qualifications: Default::default(),
+            secrecy: Default::default(),
         }),
         OperationKind::IntegerConstant {
             value: IntegerValue::Unsigned(7),
@@ -546,6 +547,7 @@ fn sample_rich_module() -> TerminalModule {
                 id: v_u64,
                 scalar_type: plain_u64(),
                 qualifications: Default::default(),
+                secrecy: Default::default(),
             }),
             OperationKind::IntegerConstant {
                 value: IntegerValue::Unsigned(42),
@@ -557,6 +559,7 @@ fn sample_rich_module() -> TerminalModule {
                 id: v_add,
                 scalar_type: plain_u64(),
                 qualifications: Default::default(),
+                secrecy: Default::default(),
             }),
             OperationKind::WrappingIntegerAdd {
                 left: v_u64,
@@ -619,6 +622,7 @@ fn sample_rich_module() -> TerminalModule {
             id: v_block_param,
             scalar_type: plain_u64(),
             qualifications: Default::default(),
+            secrecy: Default::default(),
         }],
         Terminator::ReturnUnit {
             edge: EdgeId::new(3).unwrap(),
@@ -719,6 +723,7 @@ fn sample_rich_module() -> TerminalModule {
             id: v_case_param,
             scalar_type: plain_u64(),
             qualifications: Default::default(),
+            secrecy: Default::default(),
         }],
         Terminator::Jump {
             edge: EdgeId::new(7).unwrap(),
@@ -736,6 +741,7 @@ fn sample_rich_module() -> TerminalModule {
             id: v_sum_val,
             scalar_type: plain_u64(),
             qualifications: Default::default(),
+            secrecy: Default::default(),
         }),
         OperationKind::IntegerConstant {
             value: IntegerValue::Signed(-9),
@@ -806,6 +812,7 @@ fn sample_rich_module() -> TerminalModule {
                 id: v_cond,
                 scalar_type: plain_bool(),
                 qualifications: Default::default(),
+                secrecy: Default::default(),
             }],
             structural_parameters: vec![StructuralParameterDeclaration {
                 place: p_in,

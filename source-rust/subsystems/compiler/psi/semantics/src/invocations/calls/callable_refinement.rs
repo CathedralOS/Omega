@@ -1254,11 +1254,13 @@ mod correspondence_and_obligation_tests {
             id: ValueId::new(1).unwrap(),
             scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
             qualifications: ScalarQualificationSetId::ZERO,
+            secrecy: Default::default(),
         };
         let v2 = ValueDeclaration {
             id: ValueId::new(2).unwrap(),
             scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
             qualifications: ScalarQualificationSetId::ZERO,
+            secrecy: Default::default(),
         };
         let proof = MachineContract::empty(ContractId::new(1).unwrap());
         let selected_parameters = [v1];

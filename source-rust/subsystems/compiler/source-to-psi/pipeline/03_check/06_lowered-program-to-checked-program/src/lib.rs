@@ -156,6 +156,7 @@ mod effects {
     pub(crate) mod fx_control;
     pub(crate) mod gs_regime;
     pub(crate) mod operational;
+    pub(crate) mod secret_flow;
     pub(crate) mod static_reach;
 }
 mod control_flow {

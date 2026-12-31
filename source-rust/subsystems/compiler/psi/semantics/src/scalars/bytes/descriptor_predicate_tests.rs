@@ -104,6 +104,7 @@ fn fixture(second_arrival: u64) -> TerminalModule {
         id: ValueId::new(1).unwrap(),
         scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
         qualifications: Default::default(),
+        secrecy: Default::default(),
     });
     contract.structural_parameters = vec![
         parameter(1, 0, StructuralAccess::SharedBorrow),
@@ -153,6 +154,7 @@ fn fixture(second_arrival: u64) -> TerminalModule {
                 id: ValueId::new(2).unwrap(),
                 scalar_type: count,
                 qualifications: Default::default(),
+                secrecy: Default::default(),
             }),
             OperationKind::ByteSequenceLength {
                 source: argument(3),
@@ -164,6 +166,7 @@ fn fixture(second_arrival: u64) -> TerminalModule {
                 id: ValueId::new(3).unwrap(),
                 scalar_type: count,
                 qualifications: Default::default(),
+                secrecy: Default::default(),
             }),
             OperationKind::IntegerConstant {
                 value: IntegerValue::Unsigned(0),

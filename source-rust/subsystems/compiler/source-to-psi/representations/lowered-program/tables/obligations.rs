@@ -951,6 +951,7 @@ mod width_inventory_tests {
             qualifications: semantic_vocabulary::ScalarQualificationSetId::ZERO,
             id: ValueId::new(1).unwrap(),
             scalar_type: ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap()),
+            secrecy: Default::default(),
         });
         contract.parameter_order.push(BoundaryParameterKind::Scalar);
         if let Some(root) = root {

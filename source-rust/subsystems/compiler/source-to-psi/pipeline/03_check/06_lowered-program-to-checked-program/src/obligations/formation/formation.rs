@@ -527,6 +527,7 @@ mod refusal_tests {
             id: ValueId::new(id).unwrap(),
             scalar_type: ScalarType::Integer(u64_ty),
             qualifications: semantic_vocabulary::ScalarQualificationSetId::ZERO,
+            secrecy: Default::default(),
         };
         let a = var(1);
         let b = var(2);

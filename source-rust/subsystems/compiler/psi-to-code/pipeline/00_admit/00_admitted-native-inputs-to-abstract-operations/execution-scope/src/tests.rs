@@ -24,6 +24,7 @@ fn machine(identity: u64, kind: OperationKind) -> TerminalMachine {
         id: ValueId::new(1).unwrap(),
         scalar_type: scalar_type(),
         qualifications: Default::default(),
+        secrecy: Default::default(),
     };
     TerminalMachine {
         id: machine_id(identity),
@@ -324,6 +325,7 @@ fn hardware_entry_binds_x86_64_arrival_contracts_and_rejects_mismatched_targets_
                     id: ValueId::new(raw).unwrap(),
                     scalar_type: u64_ty,
                     qualifications: Default::default(),
+                    secrecy: Default::default(),
                 });
                 body.contract
                     .parameter_order
@@ -340,6 +342,7 @@ fn hardware_entry_binds_x86_64_arrival_contracts_and_rejects_mismatched_targets_
                         id,
                         scalar_type: u64_ty,
                         qualifications: Default::default(),
+                        secrecy: Default::default(),
                     }),
                     OperationKind::IntegerConstant {
                         value: IntegerValue::Unsigned(u128::from(raw)),
@@ -510,6 +513,7 @@ fn selected_scope_omits_dormant_scalar_work_and_retains_calls_from_all_blocks() 
         id: ValueId::new(2).unwrap(),
         scalar_type: scalar_type(),
         qualifications: Default::default(),
+        secrecy: Default::default(),
     });
     block.operations[0].kind = call(2);
     block.terminator = Terminator::Return {
@@ -845,6 +849,7 @@ fn wasm_target_admits_portable_operations_and_rejects_asm_and_hardware_privilege
                 id: ValueId::new(2).unwrap(),
                 scalar_type: bool_ty,
                 qualifications: Default::default(),
+                secrecy: Default::default(),
             }),
             OperationKind::CpuSupports {
                 feature: target::CpuFeature::X86_64(target::X86TargetFeature::Avx2),
@@ -856,6 +861,7 @@ fn wasm_target_admits_portable_operations_and_rejects_asm_and_hardware_privilege
                 id: ValueId::new(2).unwrap(),
                 scalar_type: bool_ty,
                 qualifications: Default::default(),
+                secrecy: Default::default(),
             }),
             OperationKind::CpuSupports {
                 feature: target::CpuFeature::Aarch64(target::Aarch64TargetFeature::Neon),
@@ -965,6 +971,7 @@ fn wasm_target_admits_portable_operations_and_rejects_asm_and_hardware_privilege
                 id: ValueId::new(2).unwrap(),
                 scalar_type: scalar_type(),
                 qualifications: Default::default(),
+                secrecy: Default::default(),
             }),
             OperationKind::RegisterAccess {
                 service: Some(service),
@@ -1049,6 +1056,7 @@ fn address_use_overrides_a_direct_call_even_after_visiting_the_callee() {
                 id: ValueId::new(2).unwrap(),
                 scalar_type: ScalarType::Integer(IntegerType::address(64).unwrap()),
                 qualifications: Default::default(),
+                secrecy: Default::default(),
             }),
             OperationKind::MachineAddress {
                 machine: machine_id(2),

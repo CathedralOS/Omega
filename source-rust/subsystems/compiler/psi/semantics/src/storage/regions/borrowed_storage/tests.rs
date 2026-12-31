@@ -1840,6 +1840,7 @@ fn precise_call_write_regions_slab_matches_blocks_with_cleared_callee_blocks() {
                 id: ValueId::new(1).unwrap(),
                 scalar_type: u8_ty,
                 qualifications: Default::default(),
+                secrecy: Default::default(),
             }),
             OperationKind::IntegerConstant {
                 value: semantic_vocabulary::IntegerValue::Unsigned(3),

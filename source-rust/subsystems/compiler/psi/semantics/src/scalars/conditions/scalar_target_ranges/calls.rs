@@ -549,7 +549,11 @@ fn array_extent_literal_conditions_from(
                 | OperationKind::SaturatingIntegerMultiply { .. }
                 | OperationKind::TrappingInteger { .. }
                 | OperationKind::AtomicAccess { .. }
-                | OperationKind::AtomicFence { .. } => continue,
+                | OperationKind::AtomicFence { .. }
+                | OperationKind::ScalarSelect { .. }
+                | OperationKind::ScalarClassify { .. }
+                | OperationKind::ScalarDeclassify { .. }
+                | OperationKind::ReclassifyStorage { .. } => continue,
             };
             let Some(result) = operation.result.structural() else {
                 continue;

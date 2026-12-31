@@ -141,6 +141,7 @@ impl<'a> SideTableContext<'a> {
                 let carrier_type_id = TypeId::new(row.data_first).ok_or_else(|| {
                     Unserved::Type("missing carrier for ClassifiedScalar").at_machine(machine_id)
                 })?;
+                let mut is_public = false;
                 if row.data_second == typed_trees::side_table::SECRECY_MODALITY_PARAM
                     && let Some(parameters_span) = active_type_parameters
                 {
@@ -165,19 +166,32 @@ impl<'a> SideTableContext<'a> {
                                 == Some(symbol_resolved_trees::side_table::IntrinsicDeclaration::Secrecy)
                             && variant_index == 0
                         {
-                            return self.lookup_type_read_only(
-                                machine_id,
-                                carrier_type_id,
-                                spec_type_arguments,
-                                active_type_parameters,
-                            );
+                            is_public = true;
                         }
                     }
                 }
-                Err(Unserved::Type(
-                    "classified secret scalar execution lowering is not yet supported",
-                )
-                .at_machine(machine_id))
+                let Some(base_value) = self.lookup_type_read_only(
+                    machine_id,
+                    carrier_type_id,
+                    spec_type_arguments,
+                    active_type_parameters,
+                )?
+                else {
+                    return Ok(None);
+                };
+                if is_public {
+                    Ok(Some(base_value))
+                } else if let Some(ValueType::Scalar(scalar, qualification)) = base_value {
+                    Ok(Some(Some(ValueType::Scalar(
+                        scalar,
+                        qualification.with_secrecy(semantic_vocabulary::ScalarSecrecy::Secret),
+                    ))))
+                } else {
+                    Err(
+                        Unserved::Type("classified scalar carrier must lower to a scalar type")
+                            .at_machine(machine_id),
+                    )
+                }
             }
             TypeKind::PolicyInteger => {
                 let carrier_type_id = TypeId::new(row.data_first).ok_or_else(|| {
@@ -791,6 +805,7 @@ impl<'a> SideTableContext<'a> {
                 let carrier_type_id = TypeId::new(row.data_first).ok_or_else(|| {
                     Unserved::Type("missing carrier for ClassifiedScalar").at_machine(machine_id)
                 })?;
+                let mut is_public = false;
                 if row.data_second == typed_trees::side_table::SECRECY_MODALITY_PARAM
                     && let Some(parameters_span) = self.active_type_parameters
                 {
@@ -817,18 +832,25 @@ impl<'a> SideTableContext<'a> {
                                 )
                             && variant_index == 0
                         {
-                            return self.lower_type(
-                                machine_id,
-                                carrier_type_id,
-                                spec_type_arguments,
-                            );
+                            is_public = true;
                         }
                     }
                 }
-                Err(Unserved::Type(
-                    "classified secret scalar execution lowering is not yet supported",
-                )
-                .at_machine(machine_id))
+                let base_value =
+                    self.lower_type(machine_id, carrier_type_id, spec_type_arguments)?;
+                if is_public {
+                    Ok(base_value)
+                } else if let Some(ValueType::Scalar(scalar, qualification)) = base_value {
+                    Ok(Some(ValueType::Scalar(
+                        scalar,
+                        qualification.with_secrecy(semantic_vocabulary::ScalarSecrecy::Secret),
+                    )))
+                } else {
+                    Err(
+                        Unserved::Type("classified scalar carrier must lower to a scalar type")
+                            .at_machine(machine_id),
+                    )
+                }
             }
             TypeKind::GenericParam => {
                 self.lower_generic_param_type(machine_id, row, spec_type_arguments)

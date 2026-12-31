@@ -982,5 +982,11 @@ pub(super) fn lower(
             assert_eq!((caller, site), (machine.id, operation.id));
             event
         }
+        OperationKind::ScalarSelect { .. }
+        | OperationKind::ScalarClassify { .. }
+        | OperationKind::ScalarDeclassify { .. }
+        | OperationKind::ReclassifyStorage { .. } => {
+            Err(LoweringError::UnsupportedSecretOperation(operation.id))
+        }
     }
 }

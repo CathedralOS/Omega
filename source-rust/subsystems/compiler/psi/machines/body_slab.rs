@@ -270,6 +270,7 @@ const QUALIFIED: u16 = 2;
 const WIDE_RESULT: u16 = 4;
 const WIDE_A: u16 = 8;
 const WIDE_B: u16 = 16;
+const SECRET_RESULT: u16 = 32;
 
 const WIDE_PRIMARY: u8 = 1;
 // Upper flag bits of a stored terminator describe the enclosing block.
@@ -312,11 +313,17 @@ impl OpRow {
                 } else {
                     slab.op_quals[self.result_id as usize]
                 };
+                let secrecy = if self.flags & SECRET_RESULT != 0 {
+                    semantic_vocabulary::ScalarSecrecy::Secret
+                } else {
+                    semantic_vocabulary::ScalarSecrecy::Public
+                };
                 ResultFields::Scalar(ValueDeclaration {
                     id: ValueId::new(slab.expand(raw, self.flags, WIDE_RESULT))
                         .expect("value identity"),
                     qualifications,
                     scalar_type: CompactScalarType(self.result_meta).decode(slab),
+                    secrecy,
                 })
             }
             2 => ResultFields::Structural(std::borrow::Cow::Borrowed(

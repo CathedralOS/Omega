@@ -150,6 +150,18 @@ pub enum BorrowWindow {
 #[derive(Debug, Clone, PartialEq)]
 pub enum ExpressionKind {
     CpuSupports(language_core::cpu_features::CpuFeature),
+    /// Eager branchless scalar selection (`|secret|::select`).
+    ScalarSelect {
+        condition: Arc<Expression>,
+        when_true: Arc<Expression>,
+        when_false: Arc<Expression>,
+    },
+    /// Explicit scalar classification (`public as Secret<T>`).
+    ScalarClassify(Arc<Expression>),
+    /// Explicit scalar release (`|secret|::declassify`).
+    ScalarDeclassify(Arc<Expression>),
+    /// Zero-copy public-to-secret reclassification of a shared slice or consumed owned array.
+    ReclassifyStorage(Arc<Expression>),
     /// Operand indices follow source evaluation order.
     Atomic(AtomicOperation),
     /// Value-producing inline assembly read (`in`, `read_cr*`, `rdmsr`, `pushfq`, system registers).

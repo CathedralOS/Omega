@@ -692,6 +692,10 @@ fn compute_module_callable_summaries(
                     | OperationKind::SaturatingIntegerMultiply { .. }
                     | OperationKind::TrappingInteger { .. }
                     | OperationKind::AtomicAccess { .. }
+                    | OperationKind::ScalarSelect { .. }
+                    | OperationKind::ScalarClassify { .. }
+                    | OperationKind::ScalarDeclassify { .. }
+                    | OperationKind::ReclassifyStorage { .. }
                     | OperationKind::AtomicFence { .. } => None,
                 };
                 if let Some(callee_id) = callee_id
@@ -823,6 +827,7 @@ fn summarize_callable_machine(
                 | OperationKind::ElementViewFixedArray { source, .. }
                 | OperationKind::ByteSequenceSubslice { source, .. }
                 | OperationKind::MoveStructuralValue { source }
+                | OperationKind::ReclassifyStorage { source }
                 | OperationKind::DecomposeStructuralValue { subject: source } => {
                     if let Some(destination_place) = res_place {
                         graph.add_place_to_place(source.place, destination_place);
@@ -1082,6 +1087,9 @@ fn summarize_callable_machine(
                 | OperationKind::SaturatingIntegerMultiply { .. }
                 | OperationKind::TrappingInteger { .. }
                 | OperationKind::AtomicAccess { .. }
+                | OperationKind::ScalarSelect { .. }
+                | OperationKind::ScalarClassify { .. }
+                | OperationKind::ScalarDeclassify { .. }
                 | OperationKind::AtomicFence { .. } => {}
             }
         }
@@ -1266,6 +1274,7 @@ fn operation_used_scalars_and_places(operation: &Operation) -> (Vec<ValueId>, Ve
             places.extend(elements.iter().map(|element| element.place));
         }
         OperationKind::MoveStructuralValue { source }
+        | OperationKind::ReclassifyStorage { source }
         | OperationKind::DecomposeStructuralValue { subject: source }
         | OperationKind::EstablishReference { source, .. }
         | OperationKind::EstablishAccessReference { source, .. }
@@ -1380,6 +1389,9 @@ fn operation_used_scalars_and_places(operation: &Operation) -> (Vec<ValueId>, Ve
         | OperationKind::SaturatingIntegerMultiply { .. }
         | OperationKind::TrappingInteger { .. }
         | OperationKind::AtomicAccess { .. }
+        | OperationKind::ScalarSelect { .. }
+        | OperationKind::ScalarClassify { .. }
+        | OperationKind::ScalarDeclassify { .. }
         | OperationKind::AtomicFence { .. } => {}
     }
     (values, places)
@@ -1690,6 +1702,7 @@ impl<'a> super::super::Storage<'a> {
                         graph.add_value_to_place(*value, destination.place);
                     }
                     OperationKind::MoveStructuralValue { source }
+                    | OperationKind::ReclassifyStorage { source }
                     | OperationKind::DecomposeStructuralValue { subject: source }
                     | OperationKind::EstablishReference { source, .. }
                     | OperationKind::EstablishAccessReference { source, .. }
@@ -1903,6 +1916,9 @@ impl<'a> super::super::Storage<'a> {
                     | OperationKind::SaturatingIntegerMultiply { .. }
                     | OperationKind::TrappingInteger { .. }
                     | OperationKind::AtomicAccess { .. }
+                    | OperationKind::ScalarSelect { .. }
+                    | OperationKind::ScalarClassify { .. }
+                    | OperationKind::ScalarDeclassify { .. }
                     | OperationKind::AtomicFence { .. } => {}
                 }
             }

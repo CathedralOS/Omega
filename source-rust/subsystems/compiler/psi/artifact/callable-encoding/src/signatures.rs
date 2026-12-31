@@ -13,8 +13,30 @@ use terminal_psi::{
     StructuralParameterDeclaration, StructuralPathSegment, TerminalMachineResult, ValueDeclaration,
 };
 
+pub struct Declaration;
+impl Field<ValueDeclaration> for Declaration {
+    fn write(writer: &mut Writer, value: &ValueDeclaration) -> Result<(), CodecError> {
+        if value.secrecy.is_secret() {
+            return Err(CodecError::MalformedStructuralFoundation(
+                "classified secret scalar wire serialization is not yet supported",
+            ));
+        }
+        Id::write(writer, &value.id)?;
+        Scalar::write(writer, &value.scalar_type)?;
+        QualificationSet::write(writer, &value.qualifications)
+    }
+
+    fn read(reader: &mut Reader<'_>) -> Result<ValueDeclaration, CodecError> {
+        Ok(ValueDeclaration {
+            id: Id::read(reader)?,
+            scalar_type: Scalar::read(reader)?,
+            qualifications: QualificationSet::read(reader)?,
+            secrecy: semantic_vocabulary::ScalarSecrecy::Public,
+        })
+    }
+}
+
 wire_record! {
-    Declaration: ValueDeclaration { id: Id, scalar_type: Scalar, qualifications: QualificationSet }
     Claim: EntryClaim { claim: Id, input: Id, path: Path }
     StructuralParameter: StructuralParameterDeclaration {
         place: Id,

@@ -319,6 +319,7 @@ fn fact_transport_stage00_to_stage02_dropped_psioevd_seal_is_rejected() {
             id: ValueId::new(4).unwrap(),
             scalar_type: u64_scalar(),
             qualifications: Default::default(),
+            secrecy: Default::default(),
         }),
         kind: OperationKind::ExactIntegerSubtract {
             left: length_parameter,

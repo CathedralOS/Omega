@@ -1488,6 +1488,10 @@ fn is_scalar_step(operation: &terminal_psi::Operation) -> bool {
                 | OperationKind::WrappingIntegerMultiply { .. }
                 | OperationKind::SaturatingIntegerMultiply { .. }
                 | OperationKind::AtomicFence { .. }
+                | OperationKind::ScalarSelect { .. }
+                | OperationKind::ScalarClassify { .. }
+                | OperationKind::ScalarDeclassify { .. }
+                | OperationKind::ReclassifyStorage { .. }
         )
 }
 
@@ -1529,6 +1533,10 @@ fn is_scalar_step_row(op_row: &OpRow, tag: OpTag) -> bool {
                 | OpTag::WrappingIntegerMultiply
                 | OpTag::SaturatingIntegerMultiply
                 | OpTag::AtomicFence
+                | OpTag::ScalarSelect
+                | OpTag::ScalarClassify
+                | OpTag::ScalarDeclassify
+                | OpTag::ReclassifyStorage
         )
 }
 
@@ -1654,7 +1662,11 @@ fn is_pure_scalar_tile_operation(kind: &OperationKind) -> bool {
         | OperationKind::ScalarStructuralField { .. }
         | OperationKind::TrappingInteger { .. }
         | OperationKind::AtomicAccess { .. }
-        | OperationKind::AtomicFence { .. } => false,
+        | OperationKind::AtomicFence { .. }
+        | OperationKind::ScalarSelect { .. }
+        | OperationKind::ScalarClassify { .. }
+        | OperationKind::ScalarDeclassify { .. }
+        | OperationKind::ReclassifyStorage { .. } => false,
     }
 }
 
@@ -1780,7 +1792,11 @@ fn is_pure_scalar_tile_op_tag(tag: OpTag) -> bool {
         | OpTag::ScalarStructuralField
         | OpTag::TrappingInteger
         | OpTag::AtomicAccess
-        | OpTag::AtomicFence => false,
+        | OpTag::AtomicFence
+        | OpTag::ScalarSelect
+        | OpTag::ScalarClassify
+        | OpTag::ScalarDeclassify
+        | OpTag::ReclassifyStorage => false,
     }
 }
 
@@ -1881,6 +1897,7 @@ mod tests {
             id: ValueId::new(id).expect("value id"),
             qualifications: ScalarQualificationSetId::ZERO,
             scalar_type,
+            secrecy: Default::default(),
         }
     }
 

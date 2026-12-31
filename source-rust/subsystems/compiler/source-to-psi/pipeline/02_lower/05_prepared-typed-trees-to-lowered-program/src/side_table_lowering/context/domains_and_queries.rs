@@ -1624,7 +1624,11 @@ impl<'a> SideTableContext<'a> {
         scalar: ScalarType,
         qualification: Qualification,
     ) -> String {
-        let mut identity = format!("{scalar:?}");
+        let mut identity = if qualification.secrecy.is_secret() {
+            format!("secret {scalar:?}")
+        } else {
+            format!("{scalar:?}")
+        };
         if let Some(policy) = qualification.policy {
             identity.push_str(&format!(" in {policy:?}"));
         }
@@ -1645,10 +1649,9 @@ impl<'a> SideTableContext<'a> {
     }
 
     /// Returns the primitive storage home identity for a scalar value.
-    /// Policy-qualified scalars (`Wrapping`, `Saturating`, `Trapping`) use
-    /// their policy-qualified `PrimitiveScalar` storage home, whereas plain
-    /// and domain-only scalars share the base scalar home so domains attach
-    /// to the parameter or place.
+    /// Policy-qualified and secret scalars use their qualified `PrimitiveScalar`
+    /// storage home, whereas plain and domain-only public scalars share the base
+    /// scalar home so domains attach to the parameter or place.
     pub(crate) fn scalar_home_identity(
         &self,
         scalar: ScalarType,
@@ -1657,7 +1660,7 @@ impl<'a> SideTableContext<'a> {
         use application_identity::type_identity::encoding::{atom, compound};
         use application_identity::type_identity::vocabulary::{Label, TypeForm};
 
-        if qualification.policy.is_some() {
+        if qualification.policy.is_some() || qualification.secrecy.is_secret() {
             return std::sync::Arc::from(self.scalar_identity(scalar, qualification));
         }
         // Match named scalar witnesses in the source record table. Callable

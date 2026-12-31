@@ -290,6 +290,7 @@ fn byte_carrier_copy_refuses_a_named_domain_on_a_scalar_field() {
             value_type: QualifiedScalarType {
                 scalar_type: carrier,
                 qualifications: set,
+                secrecy: Default::default(),
             },
         });
     });

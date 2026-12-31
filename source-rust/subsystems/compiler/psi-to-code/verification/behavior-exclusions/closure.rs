@@ -1160,6 +1160,10 @@ fn inspect_machine<'module>(
                     | OperationKind::SaturatingIntegerMultiply { .. }
                     | OperationKind::TrappingInteger { .. }
                     | OperationKind::AtomicAccess { .. }
+                    | OperationKind::ScalarSelect { .. }
+                    | OperationKind::ScalarClassify { .. }
+                    | OperationKind::ScalarDeclassify { .. }
+                    | OperationKind::ReclassifyStorage { .. }
                     | OperationKind::AtomicFence { .. } => {}
                 }
             };
@@ -2125,6 +2129,7 @@ mod boundary_reach_tests {
             id: ValueId::new(1).unwrap(),
             scalar_type: ScalarType::Callable(contract),
             qualifications: ScalarQualificationSetId::ZERO,
+            secrecy: Default::default(),
         }];
         let helper_call_op = Operation::unsuspended(
             OperationId::new(1).unwrap(),

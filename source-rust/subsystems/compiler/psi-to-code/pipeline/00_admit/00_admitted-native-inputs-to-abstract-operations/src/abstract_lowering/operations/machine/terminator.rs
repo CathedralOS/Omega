@@ -579,6 +579,7 @@ mod return_structural_tests {
             id: ValueId::new(2).unwrap(),
             scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
             qualifications: Default::default(),
+            secrecy: Default::default(),
         });
         for result in [
             TerminalMachineResult::Unit,
@@ -625,6 +626,7 @@ mod return_structural_tests {
             id: ValueId::new(2).unwrap(),
             scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
             qualifications: Default::default(),
+            secrecy: Default::default(),
         });
         let expected_error = LoweringError::UnsupportedStructuralReturn {
             machine: MachineId::new(7246).unwrap(),

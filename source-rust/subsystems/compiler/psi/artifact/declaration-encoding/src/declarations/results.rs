@@ -176,7 +176,27 @@ wire_record! {
             qualifications: Ids,
             projected_qualifications: List<PathQualification, 12>,
         }
-        QualifiedScalar: QualifiedScalarType { scalar_type: Scalar, qualifications: QualificationSet }
+}
+
+pub struct QualifiedScalar;
+impl Field<QualifiedScalarType> for QualifiedScalar {
+    fn write(writer: &mut Writer, value: &QualifiedScalarType) -> Result<(), CodecError> {
+        if value.secrecy.is_secret() {
+            return Err(CodecError::MalformedStructuralFoundation(
+                "classified secret scalar wire serialization is not yet supported",
+            ));
+        }
+        Scalar::write(writer, &value.scalar_type)?;
+        QualificationSet::write(writer, &value.qualifications)
+    }
+
+    fn read(reader: &mut Reader<'_>) -> Result<QualifiedScalarType, CodecError> {
+        Ok(QualifiedScalarType {
+            scalar_type: Scalar::read(reader)?,
+            qualifications: QualificationSet::read(reader)?,
+            secrecy: semantic_vocabulary::ScalarSecrecy::Public,
+        })
+    }
 }
 
 wire_enum! {

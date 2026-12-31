@@ -133,7 +133,7 @@ pub use scalars::packed_operations::{
     PackedIntegerBinaryOperation, PackedIntegerTernaryOperation, PackedIntegerUnaryOperation,
     ScalarBitOperation,
 };
-pub use scalars::qualified_scalar_type::QualifiedScalarType;
+pub use scalars::qualified_scalar_type::{QualifiedScalarType, ScalarSecrecy};
 pub use scalars::scalar_refinement::{ScalarRefinement, ScalarRefinementError};
 
 #[path = "storage/storage.rs"]

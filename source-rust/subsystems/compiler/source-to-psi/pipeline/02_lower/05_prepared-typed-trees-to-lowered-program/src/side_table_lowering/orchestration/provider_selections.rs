@@ -504,6 +504,7 @@ pub(in crate::side_table_lowering) fn attach_side_table_fixed_image_providers(
                 id: semantic_vocabulary::ValueId::new(1).expect("nonzero result value id"),
                 scalar_type: ScalarType::Integer(address),
                 qualifications: semantic_vocabulary::ScalarQualificationSetId::ZERO,
+                secrecy: semantic_vocabulary::ScalarSecrecy::Public,
             }),
             proof: terminal_psi::MachineContract::empty(
                 semantic_vocabulary::ContractId::new(1).expect("nonzero contract"),

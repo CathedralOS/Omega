@@ -2830,6 +2830,10 @@ fn operation_may_emit_storage_facts(kind: &terminal_psi::OperationKind) -> bool 
         | OperationKind::WrappingIntegerMultiply { .. }
         | OperationKind::SaturatingIntegerMultiply { .. }
         | OperationKind::TrappingInteger { .. }
+        | OperationKind::ScalarSelect { .. }
+        | OperationKind::ScalarClassify { .. }
+        | OperationKind::ScalarDeclassify { .. }
+        | OperationKind::ReclassifyStorage { .. }
         | OperationKind::AtomicFence { .. } => false,
         OperationKind::StorageAlignment { .. }
         | OperationKind::FixedArrayLength { .. }
@@ -3339,8 +3343,71 @@ pub(super) fn form_scalar_op_facts(
                 | terminal_psi::OperationKind::WrappingIntegerMultiply { .. }
                 | terminal_psi::OperationKind::SaturatingIntegerMultiply { .. }
                 | terminal_psi::OperationKind::TrappingInteger { .. }
+                | terminal_psi::OperationKind::ScalarClassify { .. }
+                | terminal_psi::OperationKind::ScalarDeclassify { .. }
+                | terminal_psi::OperationKind::ReclassifyStorage { .. }
                 | terminal_psi::OperationKind::AtomicAccess { .. }
                 | terminal_psi::OperationKind::AtomicFence { .. } => {}
+                terminal_psi::OperationKind::ScalarSelect {
+                    condition,
+                    when_true,
+                    when_false,
+                } => {
+                    if let Some(result) = operation.result.scalar_ref()
+                        && let (Some(&cond_ty), Some(&true_ty), Some(&false_ty)) = (
+                            types.get(condition),
+                            types.get(when_true),
+                            types.get(when_false),
+                        )
+                        && cond_ty.is_boolean()
+                        && true_ty == result.scalar_type
+                        && false_ty == result.scalar_type
+                    {
+                        let cond_true = Proposition::Equal(
+                            ScalarTerm::value(condition, cond_ty),
+                            ScalarTerm::Boolean(true),
+                        );
+                        let cond_false = Proposition::Equal(
+                            ScalarTerm::value(condition, cond_ty),
+                            ScalarTerm::Boolean(false),
+                        );
+                        let eq_true = Proposition::Equal(
+                            ScalarTerm::value(result.id, result.scalar_type),
+                            ScalarTerm::value(when_true, true_ty),
+                        );
+                        let eq_false = Proposition::Equal(
+                            ScalarTerm::value(result.id, result.scalar_type),
+                            ScalarTerm::value(when_false, false_ty),
+                        );
+                        push_knowledge(
+                            tables,
+                            Proposition::Implication {
+                                premise: Box::new(cond_true.clone()),
+                                conclusion: Box::new(eq_true.clone()),
+                            },
+                            ProgramPoint::AfterOperation(operation.id),
+                            Justification::OperationSemantics(operation.id),
+                        );
+                        push_knowledge(
+                            tables,
+                            Proposition::Implication {
+                                premise: Box::new(cond_false.clone()),
+                                conclusion: Box::new(eq_false.clone()),
+                            },
+                            ProgramPoint::AfterOperation(operation.id),
+                            Justification::OperationSemantics(operation.id),
+                        );
+                        push_knowledge(
+                            tables,
+                            Proposition::Disjunction(vec![
+                                Proposition::Conjunction(vec![cond_true, eq_true]),
+                                Proposition::Conjunction(vec![cond_false, eq_false]),
+                            ]),
+                            ProgramPoint::AfterOperation(operation.id),
+                            Justification::OperationSemantics(operation.id),
+                        );
+                    }
+                }
             }
             if let terminal_psi::OperationKind::ReadScalarApplication { application } =
                 operation.kind

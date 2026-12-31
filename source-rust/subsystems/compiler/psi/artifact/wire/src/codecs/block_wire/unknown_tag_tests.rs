@@ -18,6 +18,7 @@ fn module_with_one_operation() -> (TerminalModule, Vec<u8>, usize) {
             id: ValueId::new(1).unwrap(),
             scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
             qualifications: ScalarQualificationSetId::ZERO,
+            secrecy: Default::default(),
         }),
         kind: OperationKind::BooleanConstant { value: true },
     };

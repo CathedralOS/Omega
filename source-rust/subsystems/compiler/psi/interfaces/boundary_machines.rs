@@ -751,15 +751,18 @@ impl BoundaryMachineDeclaration {
     }
 
     pub fn scalar_contract_result(&self) -> Option<ValueDeclaration> {
-        let scalar_type = self.result.scalar()?;
+        let BoundaryMachineResult::Scalar(qualified) = self.result else {
+            return None;
+        };
         Some(ValueDeclaration {
             id: ValueId::new(
                 u64::try_from(self.scalar_parameters.len())
                     .ok()?
                     .checked_add(1)?,
             )?,
-            scalar_type,
+            scalar_type: qualified.scalar_type,
             qualifications: Default::default(),
+            secrecy: qualified.secrecy,
         })
     }
 
@@ -772,6 +775,7 @@ impl BoundaryMachineDeclaration {
                     id: ValueId::new(u64::try_from(position).ok()?.checked_add(1)?)?,
                     scalar_type: *scalar_type,
                     qualifications: Default::default(),
+                    secrecy: semantic_vocabulary::ScalarSecrecy::Public,
                 })
             })
             .collect()

@@ -285,7 +285,11 @@ fn stays_moved(
                 | OperationKind::SaturatingIntegerMultiply { .. }
                 | OperationKind::TrappingInteger { .. }
                 | OperationKind::AtomicAccess { .. }
-                | OperationKind::AtomicFence { .. } => {}
+                | OperationKind::AtomicFence { .. }
+                | OperationKind::ScalarSelect { .. }
+                | OperationKind::ScalarClassify { .. }
+                | OperationKind::ScalarDeclassify { .. }
+                | OperationKind::ReclassifyStorage { .. } => {}
             }
             if operation
                 .kind

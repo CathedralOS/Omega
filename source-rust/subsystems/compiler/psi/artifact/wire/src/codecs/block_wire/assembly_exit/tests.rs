@@ -22,6 +22,7 @@ fn declaration(id: u64, value_type: ScalarType) -> ValueDeclaration {
         id: ValueId::new(id).unwrap(),
         scalar_type: value_type,
         qualifications: Default::default(),
+        secrecy: Default::default(),
     }
 }
 

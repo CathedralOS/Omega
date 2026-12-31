@@ -2061,6 +2061,76 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             )));
         }
 
+        if intrinsic == Some(symbol_resolved_trees::side_table::IntrinsicDeclaration::SecretSelect)
+            && let [cond_handle, true_handle, false_handle] = argument_handles.as_slice()
+        {
+            let condition = self.lower_expression(*cond_handle)?;
+            let when_true = self.lower_expression(*true_handle)?;
+            let when_false = self.lower_expression(*false_handle)?;
+            let (
+                Some(ValueType::Scalar(cond_scalar, cond_qual)),
+                Some(ValueType::Scalar(true_scalar, true_qual)),
+                Some(ValueType::Scalar(false_scalar, false_qual)),
+            ) = (condition.result, when_true.result, when_false.result)
+            else {
+                return Err(crate::reject(
+                    self.machine_id,
+                    source,
+                    "`select` requires a Boolean flag and two scalar alternatives",
+                ));
+            };
+            if !cond_scalar.is_boolean() || true_scalar != false_scalar {
+                return Err(crate::reject(
+                    self.machine_id,
+                    source,
+                    "`select` requires a Boolean flag and matching scalar alternatives",
+                ));
+            }
+            let combined_secrecy = cond_qual
+                .secrecy
+                .join(true_qual.secrecy)
+                .join(false_qual.secrecy);
+            let result_qual = true_qual.with_secrecy(combined_secrecy);
+            return Ok(Some(Expression::new(
+                ExpressionKind::ScalarSelect {
+                    condition: std::sync::Arc::new(condition),
+                    when_true: std::sync::Arc::new(when_true),
+                    when_false: std::sync::Arc::new(when_false),
+                },
+                Some(ValueType::Scalar(true_scalar, result_qual)),
+                source,
+            )));
+        }
+
+        if intrinsic
+            == Some(symbol_resolved_trees::side_table::IntrinsicDeclaration::SecretDeclassify)
+            && let [value_handle] = argument_handles.as_slice()
+        {
+            let value = self.lower_expression(*value_handle)?;
+            let Some(ValueType::Scalar(scalar, qual)) = value.result else {
+                return Err(crate::reject(
+                    self.machine_id,
+                    source,
+                    "`declassify` requires a secret scalar operand",
+                ));
+            };
+            if !qual.secrecy.is_secret() {
+                return Err(crate::reject(
+                    self.machine_id,
+                    source,
+                    "`declassify` requires a secret scalar operand",
+                ));
+            }
+            return Ok(Some(Expression::new(
+                ExpressionKind::ScalarDeclassify(std::sync::Arc::new(value)),
+                Some(ValueType::Scalar(
+                    scalar,
+                    qual.with_secrecy(semantic_vocabulary::ScalarSecrecy::Public),
+                )),
+                source,
+            )));
+        }
+
         // 2. Method calls on an `AtomicCell` receiver (`cell.value.load(...)`, `store(...)`, etc.)
         let (recv_handle, method_name): (ExpressionHandle, String) =
             if call.receiver.is_valid() && !call.target_is_static {

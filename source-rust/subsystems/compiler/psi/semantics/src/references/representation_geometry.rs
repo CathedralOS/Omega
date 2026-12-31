@@ -473,7 +473,11 @@ fn reference_captures(
                 | Op::SaturatingIntegerMultiply { .. }
                 | Op::TrappingInteger { .. }
                 | Op::AtomicAccess { .. }
-                | Op::AtomicFence { .. } => {}
+                | Op::AtomicFence { .. }
+                | Op::ScalarSelect { .. }
+                | Op::ScalarClassify { .. }
+                | Op::ScalarDeclassify { .. }
+                | Op::ReclassifyStorage { .. } => {}
             }
             operation.kind.visit_storage_uses_with_arguments(
                 |_| true,
@@ -1586,6 +1590,7 @@ mod tests {
                 value_type: semantic_vocabulary::QualifiedScalarType {
                     scalar_type: scalar,
                     qualifications: semantic_vocabulary::ScalarQualificationSetId::new(1),
+                    secrecy: Default::default(),
                 },
             });
         assert_eq!(
@@ -2119,6 +2124,7 @@ mod tests {
                 value_type: semantic_vocabulary::QualifiedScalarType {
                     scalar_type: u32_scalar,
                     qualifications: ScalarQualificationSetId::new(1),
+                    secrecy: Default::default(),
                 },
             });
 
@@ -2363,6 +2369,7 @@ mod tests {
                 value_type: semantic_vocabulary::QualifiedScalarType {
                     scalar_type: u32_scalar,
                     qualifications: ScalarQualificationSetId::new(1),
+                    secrecy: Default::default(),
                 },
             });
         module
@@ -2374,6 +2381,7 @@ mod tests {
                 value_type: semantic_vocabulary::QualifiedScalarType {
                     scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
                     qualifications: ScalarQualificationSetId::new(1),
+                    secrecy: Default::default(),
                 },
             });
 
@@ -2427,6 +2435,7 @@ mod tests {
                 value_type: semantic_vocabulary::QualifiedScalarType {
                     scalar_type: u8_scalar,
                     qualifications: ScalarQualificationSetId::new(1),
+                    secrecy: Default::default(),
                 },
             });
         module
@@ -2438,6 +2447,7 @@ mod tests {
                 value_type: semantic_vocabulary::QualifiedScalarType {
                     scalar_type: u8_scalar,
                     qualifications: ScalarQualificationSetId::new(1),
+                    secrecy: Default::default(),
                 },
             });
         assert_eq!(

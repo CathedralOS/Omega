@@ -113,6 +113,7 @@ pub enum LoweringError {
     VerifiedWrappingShiftMalformed(semantic_vocabulary::OperationId),
     VerifiedExactShiftMalformed(semantic_vocabulary::OperationId),
     VerifiedIeeeFloatMalformed(semantic_vocabulary::OperationId),
+    UnsupportedSecretOperation(semantic_vocabulary::OperationId),
 }
 
 diagnostics::debug_display!(LoweringError);

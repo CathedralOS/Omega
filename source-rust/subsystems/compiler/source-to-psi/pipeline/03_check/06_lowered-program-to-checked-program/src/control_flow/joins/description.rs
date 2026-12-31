@@ -2241,6 +2241,7 @@ mod dominance_row_index_tests {
                     id: val,
                     scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
                     qualifications: ScalarQualificationSetId::ZERO,
+                    secrecy: Default::default(),
                 }),
                 OperationKind::BooleanConstant { value: true },
             )

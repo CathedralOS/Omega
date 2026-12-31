@@ -1547,6 +1547,14 @@ impl<'artifact> TerminalExecution<'artifact> {
                             OperationKind::AtomicFence { .. } => {
                                 OperationFlow::Advance
                             }
+                            OperationKind::ScalarSelect { .. }
+                            | OperationKind::ScalarClassify { .. }
+                            | OperationKind::ScalarDeclassify { .. }
+                            | OperationKind::ReclassifyStorage { .. } => {
+                                return Err(TerminalInterpretError::UnsupportedSemanticVariant(
+                                    "classified scalar operations require interpreter secret support (#30773)",
+                                ));
+                            }
                             OperationKind::AtomicAccess {
                                 place,
                                 ref path,

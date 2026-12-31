@@ -496,6 +496,10 @@ fn direct_call_callee(kind: &OperationKind) -> Option<semantic_vocabulary::Machi
         | OperationKind::SaturatingIntegerMultiply { .. }
         | OperationKind::TrappingInteger { .. }
         | OperationKind::AtomicAccess { .. }
+        | OperationKind::ScalarSelect { .. }
+        | OperationKind::ScalarClassify { .. }
+        | OperationKind::ScalarDeclassify { .. }
+        | OperationKind::ReclassifyStorage { .. }
         | OperationKind::AtomicFence { .. } => None,
     }
 }
@@ -609,6 +613,7 @@ mod tests {
             id: ValueId::new(index).unwrap(),
             scalar_type: ScalarType::IeeeFloat(IeeeFloatFormat::Binary64),
             qualifications: ScalarQualificationSetId::ZERO,
+            secrecy: Default::default(),
         };
         let fma = Operation::unsuspended(
             OperationId::new(1).unwrap(),

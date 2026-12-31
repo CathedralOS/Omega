@@ -323,6 +323,10 @@ impl<'a> Storage<'a> {
             | OperationKind::SaturatingIntegerMultiply { .. }
             | OperationKind::TrappingInteger { .. }
             | OperationKind::AtomicAccess { .. }
+            | OperationKind::ScalarSelect { .. }
+            | OperationKind::ScalarClassify { .. }
+            | OperationKind::ScalarDeclassify { .. }
+            | OperationKind::ReclassifyStorage { .. }
             | OperationKind::AtomicFence { .. } => return Ok(Vec::new()),
         };
         let byte = IntegerType::new(IntegerSign::Unsigned, 8).expect("u8 is valid");
@@ -663,6 +667,10 @@ impl<'a> Storage<'a> {
             | OperationKind::SaturatingIntegerMultiply { .. }
             | OperationKind::TrappingInteger { .. }
             | OperationKind::AtomicAccess { .. }
+            | OperationKind::ScalarSelect { .. }
+            | OperationKind::ScalarClassify { .. }
+            | OperationKind::ScalarDeclassify { .. }
+            | OperationKind::ReclassifyStorage { .. }
             | OperationKind::AtomicFence { .. } => {
                 return Err(self.foreign(concerns, "array view has no formation operation"));
             }
@@ -1167,6 +1175,10 @@ impl<'a> Storage<'a> {
             | OperationKind::SaturatingIntegerMultiply { .. }
             | OperationKind::TrappingInteger { .. }
             | OperationKind::AtomicAccess { .. }
+            | OperationKind::ScalarSelect { .. }
+            | OperationKind::ScalarClassify { .. }
+            | OperationKind::ScalarDeclassify { .. }
+            | OperationKind::ReclassifyStorage { .. }
             | OperationKind::AtomicFence { .. } => Err(self.foreign(
                 Construct::Operation(operation.id),
                 "byte observations requested for another operation",
@@ -1574,6 +1586,10 @@ impl<'a> Storage<'a> {
             | OperationKind::SaturatingIntegerMultiply { .. }
             | OperationKind::TrappingInteger { .. }
             | OperationKind::AtomicAccess { .. }
+            | OperationKind::ScalarSelect { .. }
+            | OperationKind::ScalarClassify { .. }
+            | OperationKind::ScalarDeclassify { .. }
+            | OperationKind::ReclassifyStorage { .. }
             | OperationKind::AtomicFence { .. } => unreachable!(),
         };
         let concerns = Construct::Operation(operation.id);
@@ -2431,6 +2447,10 @@ impl<'a> Storage<'a> {
             | OperationKind::SaturatingIntegerMultiply { .. }
             | OperationKind::TrappingInteger { .. }
             | OperationKind::AtomicAccess { .. }
+            | OperationKind::ScalarSelect { .. }
+            | OperationKind::ScalarClassify { .. }
+            | OperationKind::ScalarDeclassify { .. }
+            | OperationKind::ReclassifyStorage { .. }
             | OperationKind::AtomicFence { .. } => unreachable!(),
         };
         let concerns = Construct::Operation(operation.id);
@@ -2671,6 +2691,66 @@ impl<'a> Storage<'a> {
                         ScalarTerm::value(*start, scalar),
                     )
                 }
+                OperationKind::ReclassifyStorage { source } => {
+                    if (!self.current_extent(producer, trace)?
+                        || !self.current_extent(producer, &history)?)
+                        && self.repeated_extent(producer)?
+                    {
+                        return Ok(None);
+                    }
+                    let mut leaf = self.argument(source, concerns)?;
+                    leaf.segments
+                        .push(terminal_check_tables::bindings::Segment::Extent);
+                    let (block, after) =
+                        self.graph.locate(ProgramPoint::AfterOperation(producer))?;
+                    match self.reaching(
+                        references,
+                        tables,
+                        super::super::Asked::Contents(&leaf),
+                        (block, after - 1),
+                        &mut history,
+                        concerns,
+                    )? {
+                        super::super::Reached::Extent(previous) => {
+                            producer = previous;
+                            continue;
+                        }
+                        super::super::Reached::Value(value) => {
+                            let actual = tables.values.checked(value, self.machine, concerns)?;
+                            if actual.scalar_type != scalar {
+                                return Err(self.foreign(
+                                    concerns,
+                                    "reclassified collection extent has another scalar type",
+                                ));
+                            }
+                            return Ok(Some(ScalarTerm::value(value, scalar)));
+                        }
+                        super::super::Reached::Input(_)
+                        | super::super::Reached::InputProjection(_) => {
+                            return Ok(self.entry_read(
+                                tables,
+                                &leaf,
+                                &[],
+                                scalar,
+                                super::super::EntryContents::Unwritten,
+                            ));
+                        }
+                        super::super::Reached::Cycle
+                        | super::super::Reached::ErasedTerm(_)
+                        | super::super::Reached::Zero(_)
+                        | super::super::Reached::PackedLane { .. }
+                        | super::super::Reached::BytePredicate(_)
+                        | super::super::Reached::Case(_)
+                        | super::super::Reached::ExcludedCase
+                        | super::super::Reached::Established(_)
+                        | super::super::Reached::NamedCase { .. }
+                        | super::super::Reached::Unknown
+                        | super::super::Reached::Unestablished
+                        | super::super::Reached::Open
+                        | super::super::Reached::PossiblyOpen
+                        | super::super::Reached::Closed => return Ok(None),
+                    }
+                }
                 OperationKind::CpuSupports { .. }
                 | OperationKind::ActivateTaskRegister { .. }
                 | OperationKind::PackedIntegerUnary { .. }
@@ -2785,6 +2865,9 @@ impl<'a> Storage<'a> {
                 | OperationKind::SaturatingIntegerMultiply { .. }
                 | OperationKind::TrappingInteger { .. }
                 | OperationKind::AtomicAccess { .. }
+                | OperationKind::ScalarSelect { .. }
+                | OperationKind::ScalarClassify { .. }
+                | OperationKind::ScalarDeclassify { .. }
                 | OperationKind::AtomicFence { .. } => return Ok(None),
             }
             .map_err(|error| {

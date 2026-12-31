@@ -216,6 +216,95 @@ impl BodyLowerer<'_, '_> {
             _ => None,
         };
         if window.is_none()
+            && let (
+                Some(ValueType::Record(source_record, ..)),
+                Some(ValueType::Record(destination_record, ..)),
+            ) = (place.result, target)
+            && source_record != destination_record
+        {
+            let primitive_of = |elem_id| match shape(elem_id) {
+                Some(StorageShape::PrimitiveScalar {
+                    scalar_type,
+                    qualification,
+                }) => Some((*scalar_type, *qualification)),
+                _ => None,
+            };
+            let slice_element = |record_id| match shape(record_id) {
+                Some(StorageShape::ElementView {
+                    element, access, ..
+                }) => primitive_of(*element).map(|(scalar, qual)| (scalar, qual, *access)),
+                Some(StorageShape::ByteSequence(
+                    terminal_psi::ByteSequenceCarrier::BorrowedView { access },
+                )) => Some((
+                    ScalarType::Integer(
+                        IntegerType::new(IntegerSign::Unsigned, 8).expect("u8 is valid"),
+                    ),
+                    crate::body::Qualification::NONE,
+                    *access,
+                )),
+                _ => None,
+            };
+            if let (Some((s1, q1, src_acc)), Some((s2, q2, dst_acc))) = (
+                slice_element(source_record),
+                slice_element(destination_record),
+            ) && s1 == s2
+                && q1.policy == q2.policy
+                && q1.domains == q2.domains
+                && q1.secrecy != q2.secrecy
+            {
+                let held_access = explicit
+                    .or_else(|| match place.kind {
+                        ExpressionKind::Slot(slot) => self.scope.borrowed_access(slot),
+                        _ => None,
+                    })
+                    .map(borrowed_access);
+                let is_shared_view = requested == StructuralAccess::SharedBorrow
+                    && !matches!(src_acc, Some(StructuralAccess::MutableBorrow))
+                    && !matches!(dst_acc, Some(StructuralAccess::MutableBorrow))
+                    && held_access != Some(StructuralAccess::MutableBorrow);
+                if is_shared_view && q1.secrecy.is_public() && q2.secrecy.is_secret() {
+                    return Ok(Expression::new(
+                        ExpressionKind::ReclassifyStorage(std::sync::Arc::new(place)),
+                        target,
+                        source,
+                    ));
+                }
+                return Err(crate::reject(
+                    self.machine_id,
+                    source,
+                    if q1.secrecy.is_secret() {
+                        "cannot strip secrecy from a slice view with `as`"
+                    } else {
+                        "cannot reclassify a mutable borrow with `as`"
+                    },
+                ));
+            } else if let (
+                Some(StorageShape::Reference {
+                    referent: src_ref, ..
+                }),
+                Some(StorageShape::Reference {
+                    referent: dst_ref, ..
+                }),
+            ) = (shape(source_record), target_shape)
+                && src_ref != dst_ref
+                && let (Some((_, q1)), Some((_, q2))) =
+                    (primitive_of(*src_ref), primitive_of(*dst_ref))
+                && q1.secrecy != q2.secrecy
+            {
+                return Err(crate::reject(
+                    self.machine_id,
+                    source,
+                    if q1.secrecy.is_secret() {
+                        "cannot strip secrecy through a reference recast"
+                    } else if requested == StructuralAccess::MutableBorrow {
+                        "cannot reclassify a mutable borrow with `as`"
+                    } else {
+                        "cannot reclassify a scalar reference with `as`"
+                    },
+                ));
+            }
+        }
+        if window.is_none()
             && !target_shape.is_some_and(|view| view.descriptor_length_operation().is_some())
             && let ExpressionKind::CollectionSubslice {
                 base: subslice_base,

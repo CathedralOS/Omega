@@ -489,6 +489,7 @@ mod tests {
             id: val_id,
             scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
             qualifications: ScalarQualificationSetId::ZERO,
+            secrecy: Default::default(),
         };
         let structural_formal = StructuralParameterDeclaration {
             position: 0,

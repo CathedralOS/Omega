@@ -374,7 +374,11 @@ impl FlowAdapter<'_> {
             | OperationKind::SaturatingIntegerMultiply { .. }
             | OperationKind::TrappingInteger { .. }
             | OperationKind::AtomicAccess { .. }
-            | OperationKind::AtomicFence { .. } => {}
+            | OperationKind::AtomicFence { .. }
+            | OperationKind::ScalarSelect { .. }
+            | OperationKind::ScalarClassify { .. }
+            | OperationKind::ScalarDeclassify { .. }
+            | OperationKind::ReclassifyStorage { .. } => {}
         }
         Some(())
     }
@@ -1006,6 +1010,10 @@ impl FlowAdapter<'_> {
             OperationKind::SelectMachine { .. }
             | OperationKind::AtomicAccess { .. }
             | OperationKind::AtomicFence { .. }
+            | OperationKind::ScalarSelect { .. }
+            | OperationKind::ScalarClassify { .. }
+            | OperationKind::ScalarDeclassify { .. }
+            | OperationKind::ReclassifyStorage { .. }
             | OperationKind::PortWrite { .. }
             | OperationKind::RegisterAccess { .. }
             | OperationKind::ReadSegmentSelector { .. }

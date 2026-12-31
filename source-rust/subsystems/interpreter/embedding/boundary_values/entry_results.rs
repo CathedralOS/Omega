@@ -319,6 +319,7 @@ pub(crate) mod tests {
                 id: ValueId::new(1).unwrap(),
                 scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
                 qualifications: Default::default(),
+                secrecy: Default::default(),
             });
         program_mut.fixture_module_mut().machines[0].blocks[0].terminator = returned();
         program_mut.fixture_module_mut().machines[0].blocks[0]
@@ -329,6 +330,7 @@ pub(crate) mod tests {
                     id: ValueId::new(1).unwrap(),
                     scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
                     qualifications: Default::default(),
+                    secrecy: Default::default(),
                 }),
                 OperationKind::BooleanConstant { value: true },
             ));

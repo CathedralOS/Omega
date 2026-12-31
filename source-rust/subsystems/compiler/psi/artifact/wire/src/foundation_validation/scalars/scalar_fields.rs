@@ -212,16 +212,18 @@ pub(crate) fn validate(
                     terminal_psi::StructuralFieldType::AtomicBoundedInteger(_)
                 )
                 || field.field_type.scalar_type() != Some(row.value_type.scalar_type)
-                || row.value_type.qualifications.is_empty()
+                || (row.value_type.qualifications.is_empty() && row.value_type.secrecy.is_public())
             {
                 return malformed("scalar field membership changes its declared carrier");
             }
         }
-        for domain in domains(module, row.value_type.qualifications)? {
-            if !super::super::scalar_domain(module, *domain)
-                .is_some_and(|entry| entry.carrier == row.value_type.scalar_type)
-            {
-                return malformed("scalar field membership has a different domain carrier");
+        if !row.value_type.qualifications.is_empty() {
+            for domain in domains(module, row.value_type.qualifications)? {
+                if !super::super::scalar_domain(module, *domain)
+                    .is_some_and(|entry| entry.carrier == row.value_type.scalar_type)
+                {
+                    return malformed("scalar field membership has a different domain carrier");
+                }
             }
         }
     }
@@ -294,6 +296,7 @@ mod tests {
                 value_type: QualifiedScalarType {
                     scalar_type: u64_scalar,
                     qualifications: set_id,
+                    secrecy: Default::default(),
                 },
             });
         module

@@ -695,6 +695,7 @@ pub(crate) fn compute_claim_needs_walk(module: &terminal_psi::TerminalModule) ->
                         | OperationKind::MergeActivationClaim { .. }
                         | OperationKind::DecomposeStructuralValue { .. }
                         | OperationKind::TransformContent { .. }
+                        | OperationKind::ReclassifyStorage { .. }
                         | OperationKind::CallMachine { .. } => {
                             required = true;
                             break 'blocks;
@@ -811,6 +812,9 @@ pub(crate) fn compute_claim_needs_walk(module: &terminal_psi::TerminalModule) ->
                         | OperationKind::SaturatingIntegerMultiply { .. }
                         | OperationKind::TrappingInteger { .. }
                         | OperationKind::AtomicAccess { .. }
+                        | OperationKind::ScalarSelect { .. }
+                        | OperationKind::ScalarClassify { .. }
+                        | OperationKind::ScalarDeclassify { .. }
                         | OperationKind::AtomicFence { .. } => {}
                     }
                     if !operation.kind.claim_transfers().is_empty() {

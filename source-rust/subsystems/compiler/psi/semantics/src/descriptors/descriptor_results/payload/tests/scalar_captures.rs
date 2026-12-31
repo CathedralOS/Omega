@@ -290,6 +290,7 @@ fn successor_diagnostics_keep_actual_operands_and_target_parameters() {
             id: actual,
             scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
             qualifications: ScalarQualificationSetId::ZERO,
+            secrecy: Default::default(),
         }),
         OperationKind::BooleanConstant { value: true },
     ));
@@ -314,6 +315,7 @@ fn successor_diagnostics_keep_actual_operands_and_target_parameters() {
         id: ValueId::new(2).unwrap(),
         scalar_type: ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap()),
         qualifications: ScalarQualificationSetId::ZERO,
+        secrecy: Default::default(),
     });
     body.blocks.push(arrival);
     module.machines.push(body);
@@ -487,6 +489,7 @@ fn nonreturning_local_calls_retain_write_effects_and_actual_backing() {
                     id: ValueId::new(1).unwrap(),
                     scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
                     qualifications: ScalarQualificationSetId::ZERO,
+                    secrecy: Default::default(),
                 }),
                 OperationKind::BooleanConstant { value: true },
             ),
@@ -1334,6 +1337,7 @@ fn stored_sequence_call_inputs_keep_the_callers_capture() {
                 id: ValueId::new(id).unwrap(),
                 scalar_type: ScalarType::Integer(integer),
                 qualifications: ScalarQualificationSetId::ZERO,
+                secrecy: Default::default(),
             }),
             OperationKind::IntegerConstant {
                 value: semantic_vocabulary::IntegerValue::Unsigned(value),
@@ -1732,6 +1736,7 @@ fn stored_sequence_call_inputs_keep_the_callers_capture() {
             semantic_vocabulary::BooleanWidth::BYTE,
         ),
         qualifications: ScalarQualificationSetId::ZERO,
+        secrecy: Default::default(),
     }];
     body.parameter_order = vec![terminal_psi::BoundaryParameterKind::Scalar];
     body.structural_parameters.clear();
@@ -2536,16 +2541,19 @@ fn moving_sequence_values_does_not_write_their_backing() {
                 id: index,
                 scalar_type: integer,
                 qualifications: ScalarQualificationSetId::ZERO,
+                secrecy: Default::default(),
             },
             ValueDeclaration {
                 id: value,
                 scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
                 qualifications: ScalarQualificationSetId::ZERO,
+                secrecy: Default::default(),
             },
             ValueDeclaration {
                 id: length,
                 scalar_type: integer,
                 qualifications: ScalarQualificationSetId::ZERO,
+                secrecy: Default::default(),
             },
         ];
         body.parameter_order = vec![
@@ -2656,6 +2664,7 @@ fn stored_and_forwarded_scalars_keep_evaluated_binders_and_both_edge_cuts() {
         id: ValueId::new(id).unwrap(),
         scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
         qualifications: ScalarQualificationSetId::ZERO,
+        secrecy: Default::default(),
     };
     let mut machine = machine(1);
     let original = scalar(1);
@@ -2855,6 +2864,7 @@ fn scalar_process_exit_external_completion_keeps_access_frame_resolved() {
             id: ValueId::new(1).unwrap(),
             scalar_type,
             qualifications: ScalarQualificationSetId::ZERO,
+            secrecy: Default::default(),
         };
         done.parameters.push(code);
         done.parameter_order

@@ -67,6 +67,10 @@ impl TerminalExecution<'_> {
             | OperationKind::EstablishStructuralLocal { .. }
             | OperationKind::EstablishZeroedStructural { .. }
             | OperationKind::EstablishTrivialAffineLocal { .. }
+            | OperationKind::ScalarSelect { .. }
+            | OperationKind::ScalarClassify { .. }
+            | OperationKind::ScalarDeclassify { .. }
+            | OperationKind::ReclassifyStorage { .. }
             | OperationKind::AtomicFence { .. } => return Ok(Cow::Borrowed(operation)),
             OperationKind::CpuSupports { .. }
             | OperationKind::ActivateTaskRegister { .. }

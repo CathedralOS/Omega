@@ -43,6 +43,7 @@ pub(in crate::side_table_lowering) fn publish_boundary_declaration_contracts(
                     .expect("nonzero value id"),
                 scalar_type,
                 qualifications: semantic_vocabulary::ScalarQualificationSetId::ZERO,
+                secrecy: semantic_vocabulary::ScalarSecrecy::Public,
             })
             .collect();
         let result = match &boundary.result {
@@ -53,6 +54,7 @@ pub(in crate::side_table_lowering) fn publish_boundary_declaration_contracts(
                         .expect("nonzero result value id"),
                     scalar_type: qualified_scalar.scalar_type,
                     qualifications: qualified_scalar.qualifications,
+                    secrecy: semantic_vocabulary::ScalarSecrecy::Public,
                 })
             }
             terminal_psi::BoundaryMachineResult::Structural(structural) => {
@@ -1411,6 +1413,7 @@ pub fn build_side_table_entry_arrival_witnesses(
                 id: formal_value,
                 scalar_type: parameter_declaration.scalar_type,
                 qualifications: parameter_declaration.qualifications,
+                secrecy: semantic_vocabulary::ScalarSecrecy::Public,
             });
             argument_values.push(formal_value);
             actuals.push(Actual::Value(formal_value));
@@ -1457,6 +1460,7 @@ pub fn build_side_table_entry_arrival_witnesses(
                         id: ret_val,
                         scalar_type: ret_decl.scalar_type,
                         qualifications: ret_decl.qualifications,
+                        secrecy: semantic_vocabulary::ScalarSecrecy::Public,
                     }),
                     terminal_psi::OperationKind::Call {
                         callee: *callee_id,

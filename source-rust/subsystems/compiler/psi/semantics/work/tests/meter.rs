@@ -289,6 +289,7 @@ fn primitive_local_actions_charge_one_unit_atomically_at_their_own_sites() {
             qualifications: Default::default(),
             id: value_id(47),
             scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+            secrecy: Default::default(),
         }),
         kind: OperationKind::PrimitiveScalarRead {
             source: place_id(23),
@@ -512,6 +513,7 @@ fn operation() -> Operation {
             qualifications: Default::default(),
             id: value_id(1),
             scalar_type,
+            secrecy: Default::default(),
         }),
         kind: OperationKind::IntegerConstant {
             value: IntegerValue::Signed(7),

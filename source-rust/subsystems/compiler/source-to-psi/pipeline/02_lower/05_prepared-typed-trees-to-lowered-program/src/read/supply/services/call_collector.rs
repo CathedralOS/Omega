@@ -521,7 +521,19 @@ fn collect_expression<'a>(expression: &'a Expression, calls: &mut CallCollector<
         | E::BitwiseNot(base)
         | E::Cast(base)
         | E::Requalify(base)
+        | E::ScalarClassify(base)
+        | E::ScalarDeclassify(base)
+        | E::ReclassifyStorage(base)
         | E::Referent(base) => collect_expression(base, calls),
+        E::ScalarSelect {
+            condition,
+            when_true,
+            when_false,
+        } => {
+            collect_expression(condition, calls);
+            collect_expression(when_true, calls);
+            collect_expression(when_false, calls);
+        }
         E::Borrow { place, access, .. } | E::EstablishAccessReference { place, access, .. } => {
             collect_expression(place, calls);
             // An exclusive borrower can replace the callback before its next read.

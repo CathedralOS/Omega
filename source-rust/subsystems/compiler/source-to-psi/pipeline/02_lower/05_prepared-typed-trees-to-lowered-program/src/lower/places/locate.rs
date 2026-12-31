@@ -1089,8 +1089,55 @@ impl<'a> Lowering<'a> {
             | ExpressionKind::BitwiseNot(_)
             | ExpressionKind::IntegerBitOp { .. }
             | ExpressionKind::Cast(_)
-            | ExpressionKind::ShortCircuit { .. } => {
+            | ExpressionKind::ShortCircuit { .. }
+            | ExpressionKind::ScalarSelect { .. }
+            | ExpressionKind::ScalarClassify(_)
+            | ExpressionKind::ScalarDeclassify(_) => {
                 Err(self.internal("a scalar operation has a record type"))
+            }
+            ExpressionKind::ReclassifyStorage(operand) => {
+                let value_type = expression.result.ok_or_else(|| {
+                    self.internal("a reclassification has no complete record type")
+                })?;
+                let at = continuing!(self.located(operand));
+                let access = match self.record_type(record)?.shape {
+                    StorageShape::ElementView {
+                        access: None | Some(StructuralAccess::SharedBorrow),
+                        ..
+                    } => StructuralAccess::SharedBorrow,
+                    StorageShape::FixedArray { .. } => StructuralAccess::Owned,
+                    _ => {
+                        return Err(self.internal(
+                            "reclassify storage requires a shared element view or owned fixed array",
+                        ));
+                    }
+                };
+                let operation = self.operation_identity(expression.source);
+                let path = self.storage_path(
+                    &at.path,
+                    ExecutionSite::Operation(operation),
+                    expression.source,
+                )?;
+                let (root, place) = self.produce(
+                    operation,
+                    value_type,
+                    OperationKind::ReclassifyStorage {
+                        source: StructuralArgument {
+                            place: at.root,
+                            path: path.into(),
+                            access,
+                        },
+                    },
+                )?;
+                self.unknown_contents(place, operation)?;
+                self.name_contents(place, value_type)?;
+                Ok(Reached::Value(Located {
+                    root,
+                    place,
+                    path: Vec::new(),
+                    record,
+                    fresh: true,
+                }))
             }
             // The operand's value under another set of domains: nothing is
             // computed (domains.md: "removing `D` with a cast changes no bits

@@ -532,7 +532,11 @@ machine entry(storage: @Raw) -> i32 {
             | OperationKind::SaturatingIntegerMultiply { .. }
             | OperationKind::TrappingInteger { .. }
             | OperationKind::AtomicAccess { .. }
-            | OperationKind::AtomicFence { .. } => None,
+            | OperationKind::AtomicFence { .. }
+            | OperationKind::ScalarSelect { .. }
+            | OperationKind::ScalarClassify { .. }
+            | OperationKind::ScalarDeclassify { .. }
+            | OperationKind::ReclassifyStorage { .. } => None,
         })
         .expect("u64 constant 1");
     for block in &mut machine.blocks {
@@ -722,7 +726,11 @@ machine entry() -> i64 {
             | OperationKind::SaturatingIntegerMultiply { .. }
             | OperationKind::TrappingInteger { .. }
             | OperationKind::AtomicAccess { .. }
-            | OperationKind::AtomicFence { .. } => None,
+            | OperationKind::AtomicFence { .. }
+            | OperationKind::ScalarSelect { .. }
+            | OperationKind::ScalarClassify { .. }
+            | OperationKind::ScalarDeclassify { .. }
+            | OperationKind::ReclassifyStorage { .. } => None,
         })
         .expect("fixture must contain a ReleaseReference operation");
     let err = storage

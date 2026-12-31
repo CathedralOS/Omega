@@ -200,7 +200,11 @@ impl MachineAddressIndex {
                     | OperationKind::SaturatingIntegerMultiply { .. }
                     | OperationKind::TrappingInteger { .. }
                     | OperationKind::AtomicAccess { .. }
-                    | OperationKind::AtomicFence { .. } => {}
+                    | OperationKind::AtomicFence { .. }
+                    | OperationKind::ScalarSelect { .. }
+                    | OperationKind::ScalarClassify { .. }
+                    | OperationKind::ScalarDeclassify { .. }
+                    | OperationKind::ReclassifyStorage { .. } => {}
                 }
             }
         }

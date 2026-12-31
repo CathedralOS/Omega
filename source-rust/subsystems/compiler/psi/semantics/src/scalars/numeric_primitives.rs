@@ -929,6 +929,7 @@ pub fn populate_canonical_boundary(
         terminal_psi::BoundaryMachineResult::Scalar(semantic_vocabulary::QualifiedScalarType {
             scalar_type: expected_result,
             qualifications: semantic_vocabulary::ScalarQualificationSetId::default(),
+            secrecy: semantic_vocabulary::ScalarSecrecy::Public,
         });
     boundary.result_lifetimes = Some(Vec::new());
     boundary.crash_routes = expected_crashes;

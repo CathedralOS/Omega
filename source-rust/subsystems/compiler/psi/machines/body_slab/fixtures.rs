@@ -760,6 +760,7 @@ pub(super) fn blocks_with_type(scalar_type: ScalarType) -> Vec<Block> {
         id: value,
         scalar_type,
         qualifications: ScalarQualificationSetId::new(12),
+        secrecy: Default::default(),
     };
     let mut blocks: Vec<_> = terms
         .into_iter()

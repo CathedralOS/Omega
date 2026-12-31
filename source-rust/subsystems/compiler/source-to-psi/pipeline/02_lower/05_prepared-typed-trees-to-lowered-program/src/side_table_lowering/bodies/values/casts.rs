@@ -590,6 +590,96 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 }
             }
         };
+        if let (
+            Some(ValueType::Scalar(src_scalar, src_qual)),
+            Some(ValueType::Scalar(dst_scalar, dst_qual)),
+        ) = (operand.result, target_type)
+            && src_qual.secrecy != dst_qual.secrecy
+        {
+            if src_qual.secrecy.is_secret() && dst_qual.secrecy.is_public() {
+                return Err(crate::reject(
+                    self.machine_id,
+                    source,
+                    "cannot strip secrecy with `as`; use `|secret|::declassify`",
+                ));
+            }
+            if src_scalar == dst_scalar
+                && src_qual.policy == dst_qual.policy
+                && src_qual.domains == dst_qual.domains
+            {
+                return Ok(Expression::new(
+                    ExpressionKind::ScalarClassify(std::sync::Arc::new(operand)),
+                    target_type,
+                    source,
+                ));
+            }
+            // Different carrier (e.g. `u8 as Secret<u32>`): perform the public carrier
+            // conversion first and then classify the converted scalar.
+            let public_target = ValueType::Scalar(
+                dst_scalar,
+                dst_qual.with_secrecy(semantic_vocabulary::ScalarSecrecy::Public),
+            );
+            let converted = Expression::new(
+                ExpressionKind::Cast(std::sync::Arc::new(operand)),
+                Some(public_target),
+                source,
+            );
+            return Ok(Expression::new(
+                ExpressionKind::ScalarClassify(std::sync::Arc::new(converted)),
+                target_type,
+                source,
+            ));
+        }
+        if let (Some(ValueType::Record(src_rec, ..)), Some(ValueType::Record(dst_rec, ..))) =
+            (operand.result, target_type)
+            && src_rec != dst_rec
+            && let (
+                Some(StorageShape::FixedArray {
+                    element: src_elem,
+                    length: src_len,
+                    ..
+                }),
+                Some(StorageShape::FixedArray {
+                    element: dst_elem,
+                    length: dst_len,
+                    ..
+                }),
+            ) = (
+                self.context.records.get(src_rec).map(|r| &r.shape),
+                self.context.records.get(dst_rec).map(|r| &r.shape),
+            )
+            && src_len == dst_len
+            && let (
+                Some(StorageShape::PrimitiveScalar {
+                    scalar_type: s1,
+                    qualification: q1,
+                }),
+                Some(StorageShape::PrimitiveScalar {
+                    scalar_type: s2,
+                    qualification: q2,
+                }),
+            ) = (
+                self.context.records.get(*src_elem).map(|r| &r.shape),
+                self.context.records.get(*dst_elem).map(|r| &r.shape),
+            )
+            && s1 == s2
+            && q1.policy == q2.policy
+            && q1.domains == q2.domains
+            && q1.secrecy != q2.secrecy
+        {
+            if q1.secrecy.is_secret() {
+                return Err(crate::reject(
+                    self.machine_id,
+                    source,
+                    "cannot strip secrecy from an array with `as`",
+                ));
+            }
+            return Ok(Expression::new(
+                ExpressionKind::ReclassifyStorage(std::sync::Arc::new(operand)),
+                target_type,
+                source,
+            ));
+        }
         let operand_scalar = operand.result.and_then(ValueType::scalar);
         let operand_is_byte_bool = operand_scalar
             == Some(ScalarType::BooleanBits(

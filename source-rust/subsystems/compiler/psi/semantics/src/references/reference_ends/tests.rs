@@ -459,6 +459,7 @@ fn cyclic_ancestry_module(cyclic: bool, with_exit_operation: bool) -> TerminalMo
                 id: v_out,
                 scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
                 qualifications: Default::default(),
+                secrecy: Default::default(),
             }),
             OperationKind::BooleanConstant { value: true },
         )]
@@ -535,11 +536,13 @@ fn cyclic_ancestry_module(cyclic: bool, with_exit_operation: bool) -> TerminalMo
                     id: v_c1,
                     scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
                     qualifications: Default::default(),
+                    secrecy: Default::default(),
                 },
                 ValueDeclaration {
                     id: v_c2,
                     scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
                     qualifications: Default::default(),
+                    secrecy: Default::default(),
                 },
             ],
             structural_parameters: vec![StructuralParameterDeclaration {

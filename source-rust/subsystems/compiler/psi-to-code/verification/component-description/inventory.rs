@@ -239,6 +239,10 @@ pub fn derive_component_inventory(
                         | OperationKind::StorageAlignment { .. }
                         | OperationKind::FixedArrayLength { .. }
                         | OperationKind::PrimitiveScalarRead { .. }
+                        | OperationKind::ScalarSelect { .. }
+                        | OperationKind::ScalarClassify { .. }
+                        | OperationKind::ScalarDeclassify { .. }
+                        | OperationKind::ReclassifyStorage { .. }
                         | OperationKind::AtomicFence { .. }
                         | OperationKind::AtomicAccess { .. }
                         | OperationKind::StructuralScalarFieldStore { .. }
@@ -426,6 +430,10 @@ pub fn derive_component_inventory(
                         | OperationKind::StorageAlignment { .. }
                         | OperationKind::FixedArrayLength { .. }
                         | OperationKind::PrimitiveScalarRead { .. }
+                        | OperationKind::ScalarSelect { .. }
+                        | OperationKind::ScalarClassify { .. }
+                        | OperationKind::ScalarDeclassify { .. }
+                        | OperationKind::ReclassifyStorage { .. }
                         | OperationKind::AtomicFence { .. }
                         | OperationKind::AtomicAccess { .. }
                         | OperationKind::StructuralScalarFieldStore { .. }

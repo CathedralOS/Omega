@@ -110,6 +110,7 @@ mod tests {
             id: ValueId::new(id).unwrap(),
             scalar_type: ScalarType::Integer(u64_type()),
             qualifications: ScalarQualificationSetId::ZERO,
+            secrecy: Default::default(),
         }
     }
 

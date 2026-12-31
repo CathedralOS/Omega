@@ -1541,6 +1541,10 @@ fn wrapper_closure_only_views_input_extent(
                 | terminal_psi::OperationKind::SaturatingIntegerMultiply { .. }
                 | terminal_psi::OperationKind::TrappingInteger { .. }
                 | terminal_psi::OperationKind::AtomicAccess { .. }
+                | terminal_psi::OperationKind::ScalarSelect { .. }
+                | terminal_psi::OperationKind::ScalarClassify { .. }
+                | terminal_psi::OperationKind::ScalarDeclassify { .. }
+                | terminal_psi::OperationKind::ReclassifyStorage { .. }
                 | terminal_psi::OperationKind::AtomicFence { .. } => {}
             };
             true

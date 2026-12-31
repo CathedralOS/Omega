@@ -1540,12 +1540,24 @@ macro_rules! call_walk {
                     ExpressionKind::Field { base, .. }
                     | ExpressionKind::Cast(base)
                     | ExpressionKind::Requalify(base)
+                    | ExpressionKind::ScalarClassify(base)
+                    | ExpressionKind::ScalarDeclassify(base)
+                    | ExpressionKind::ReclassifyStorage(base)
                     | ExpressionKind::Establish { operand: base, .. }
                     | ExpressionKind::RequireValueIndices { operand: base, .. }
                     | ExpressionKind::Borrow { place: base, .. }
                     | ExpressionKind::OwnedTemporary { value: base, .. }
                     | ExpressionKind::CollectionMeasure { base, .. } => {
                         visit_expression_calls($access(base), visitor);
+                    }
+                    ExpressionKind::ScalarSelect {
+                        condition,
+                        when_true,
+                        when_false,
+                    } => {
+                        visit_expression_calls($access(condition), visitor);
+                        visit_expression_calls($access(when_true), visitor);
+                        visit_expression_calls($access(when_false), visitor);
                     }
                     ExpressionKind::Strict { left, right, .. } => {
                         visit_expression_calls($access(left), visitor);
@@ -2733,6 +2745,10 @@ fn transferred_owners(
             | ExpressionKind::IntegerBitOp { .. }
             | ExpressionKind::Cast(_)
             | ExpressionKind::Requalify(_)
+            | ExpressionKind::ScalarSelect { .. }
+            | ExpressionKind::ScalarClassify(_)
+            | ExpressionKind::ScalarDeclassify(_)
+            | ExpressionKind::ReclassifyStorage(_)
             | ExpressionKind::Establish { .. }
             | ExpressionKind::RequireValueIndices { .. }
             | ExpressionKind::ShortCircuit { .. }
@@ -2910,6 +2926,10 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             | ExpressionKind::Referent(_)
             | ExpressionKind::OwnedTemporary { .. }
             | ExpressionKind::Requalify(_)
+            | ExpressionKind::ScalarSelect { .. }
+            | ExpressionKind::ScalarClassify(_)
+            | ExpressionKind::ScalarDeclassify(_)
+            | ExpressionKind::ReclassifyStorage(_)
             | ExpressionKind::Establish { .. }
             | ExpressionKind::RequireValueIndices { .. } => {
                 return place;

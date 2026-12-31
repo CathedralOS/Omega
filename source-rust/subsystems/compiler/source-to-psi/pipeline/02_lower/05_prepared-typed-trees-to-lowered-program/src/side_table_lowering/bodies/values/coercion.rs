@@ -586,6 +586,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     Some(ValueType::Scalar(
                         scalar,
                         crate::body::Qualification {
+                            secrecy: qual.secrecy,
                             policy: qual.policy,
                             domains: crate::body::Qualification::NONE.domains,
                         },
@@ -933,6 +934,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                         qualification: elem_qual,
                                     } => {
                                         let effective = crate::body::Qualification {
+                                            secrecy: qualification.secrecy.join(elem_qual.secrecy),
                                             policy: qualification.policy.or(elem_qual.policy),
                                             domains: if qualification.domains.is_empty() {
                                                 elem_qual.domains
@@ -1174,6 +1176,10 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     | ExpressionKind::IntegerBitOp { .. }
                     | ExpressionKind::Cast(_)
                     | ExpressionKind::Requalify(_)
+                    | ExpressionKind::ScalarSelect { .. }
+                    | ExpressionKind::ScalarClassify(_)
+                    | ExpressionKind::ScalarDeclassify(_)
+                    | ExpressionKind::ReclassifyStorage(_)
                     | ExpressionKind::Establish { .. }
                     | ExpressionKind::RequireValueIndices { .. }
                     | ExpressionKind::ShortCircuit { .. }
@@ -1860,6 +1866,10 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             | ExpressionKind::IntegerBitOp { .. }
             | ExpressionKind::Cast(_)
             | ExpressionKind::Requalify(_)
+            | ExpressionKind::ScalarSelect { .. }
+            | ExpressionKind::ScalarClassify(_)
+            | ExpressionKind::ScalarDeclassify(_)
+            | ExpressionKind::ReclassifyStorage(_)
             | ExpressionKind::Establish { .. }
             | ExpressionKind::RequireValueIndices { .. }
             | ExpressionKind::ShortCircuit { .. }

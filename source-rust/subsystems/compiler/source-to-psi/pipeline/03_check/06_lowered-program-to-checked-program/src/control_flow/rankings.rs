@@ -1661,6 +1661,10 @@ impl Normalize<'_> {
                             | OperationKind::ExactIntegerShiftRight { .. }
                             | OperationKind::TrappingInteger { .. }
                             | OperationKind::AtomicAccess { .. }
+                            | OperationKind::ScalarSelect { .. }
+                            | OperationKind::ScalarClassify { .. }
+                            | OperationKind::ScalarDeclassify { .. }
+                            | OperationKind::ReclassifyStorage { .. }
                             | OperationKind::AtomicFence { .. } => unreachable!(),
                         };
                         let left = self.value(
@@ -1828,6 +1832,10 @@ impl Normalize<'_> {
                             | OperationKind::SaturatingIntegerMultiply { .. }
                             | OperationKind::TrappingInteger { .. }
                             | OperationKind::AtomicAccess { .. }
+                            | OperationKind::ScalarSelect { .. }
+                            | OperationKind::ScalarClassify { .. }
+                            | OperationKind::ScalarDeclassify { .. }
+                            | OperationKind::ReclassifyStorage { .. }
                             | OperationKind::AtomicFence { .. } => unreachable!(),
                         };
                         let left = self.value(
@@ -2200,6 +2208,10 @@ impl Normalize<'_> {
                     | OperationKind::IntegerLessOrEqual { .. }
                     | OperationKind::IntegerBitOp { .. }
                     | OperationKind::AtomicAccess { .. }
+                    | OperationKind::ScalarSelect { .. }
+                    | OperationKind::ScalarClassify { .. }
+                    | OperationKind::ScalarDeclassify { .. }
+                    | OperationKind::ReclassifyStorage { .. }
                     | OperationKind::AtomicFence { .. } => Err(refusal(
                         RefusalReason::ForeignIdentity,
                         self.machine.id,

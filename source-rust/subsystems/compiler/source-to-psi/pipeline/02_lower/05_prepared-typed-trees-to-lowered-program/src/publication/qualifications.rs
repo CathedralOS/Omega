@@ -1869,7 +1869,7 @@ impl Qualifications {
         qualification: Qualification,
     ) -> Checked<Option<ScalarQualificationSetId>> {
         let foreign = |detail| identity(machine, detail);
-        if qualification.is_none() {
+        if qualification.policy.is_none() && qualification.domains.is_empty() {
             return Ok(Some(ScalarQualificationSetId::ZERO));
         }
         let sentinel = ScalarDomainId::new(1).ok_or_else(|| foreign("scalar domain sentinel"))?;
@@ -1916,7 +1916,7 @@ impl Qualifications {
         qualification: Qualification,
     ) -> Checked<ScalarQualificationSetId> {
         let foreign = |detail| identity(machine, detail);
-        if qualification.is_none() {
+        if qualification.policy.is_none() && qualification.domains.is_empty() {
             return Ok(ScalarQualificationSetId::ZERO);
         }
         let sentinel = ScalarDomainId::new(1).ok_or_else(|| foreign("scalar domain sentinel"))?;

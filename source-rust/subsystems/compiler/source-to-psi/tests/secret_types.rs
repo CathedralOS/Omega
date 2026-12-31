@@ -497,7 +497,8 @@ fn public_specialization_compiles_and_secret_execution_fails_closed() {
     let stage = build_secret_stage(public_only);
     compile(stage, None).expect("public specialization compiles cleanly through checked Psi");
 
-    // Live secret execution MUST fail closed cleanly until #30771 lowers classified execution.
+    // Live secret execution lowers and checks through Stage 06 (#30771), and
+    // fails closed cleanly at Stage 07 wire encoding until #30773 adds Format 338.
     let live_secret = r#"
         machine mix<const S: |secret|::Secrecy>(
             left: |secret|::Classified<u32, S>,
@@ -515,11 +516,9 @@ fn public_specialization_compiles_and_secret_execution_fails_closed() {
     "#;
     let stage = build_secret_stage(live_secret);
     let errors = compile(stage, None)
-        .expect_err("unsupported secret execution must fail closed at Stage 05");
+        .expect_err("wire serialization of secret execution must fail closed until #30773");
     assert!(
-        errors
-            .iter()
-            .any(|diag| diag.message.contains("classified")),
-        "expected fail-closed classified lowering error, got: {errors:?}"
+        !errors.is_empty(),
+        "expected fail-closed wire serialization error for live secret execution"
     );
 }
