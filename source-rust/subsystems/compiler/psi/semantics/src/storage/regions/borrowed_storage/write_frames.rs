@@ -250,6 +250,89 @@ fn slot_waves(
             .iter()
             .enumerate()
             .all(|(slot, machine)| machine.id.get() as usize == slot + 1);
+    if let Some(tiles) = tiles
+        && slots.len() < machine_count
+    {
+        // A partial subset (such as machines with published write frames) can
+        // connect callers to transitive callees through excluded bridge
+        // machines. Compute SCC levels over the full module call graph and
+        // project `slots` onto those levels so callers never land in wave 0
+        // ahead of indirect callees.
+        let mut rev_counts = vec![0u32; machine_count];
+        let mut total_edges = 0usize;
+        for caller_slot in 0..machine_count {
+            for &callee in tiles.callees(caller_slot) {
+                let callee_slot = callee as usize;
+                if callee_slot < machine_count && callee_slot != caller_slot {
+                    rev_counts[callee_slot] += 1;
+                    total_edges += 1;
+                }
+            }
+        }
+        let mut rev_offsets = vec![0u32; machine_count + 1];
+        let mut running = 0usize;
+        for slot_index in 0..machine_count {
+            rev_offsets[slot_index] = running as u32;
+            running += rev_counts[slot_index] as usize;
+        }
+        rev_offsets[machine_count] = running as u32;
+        let mut rev_edges = vec![0u32; total_edges];
+        let mut cursors = rev_offsets[..machine_count].to_vec();
+        for caller_slot in 0..machine_count {
+            for &callee in tiles.callees(caller_slot) {
+                let callee_slot = callee as usize;
+                if callee_slot < machine_count && callee_slot != caller_slot {
+                    let cursor = cursors[callee_slot] as usize;
+                    rev_edges[cursor] = caller_slot as u32;
+                    cursors[callee_slot] += 1;
+                }
+            }
+        }
+        let scheduled = vec![false; machine_count];
+        let mut levels = vec![0usize; machine_count];
+        recursive_call_order(&scheduled, &rev_offsets, &rev_edges, |component| {
+            let mut level = 1;
+            for &member in component {
+                for &caller in
+                    &rev_edges[rev_offsets[member] as usize..rev_offsets[member + 1] as usize]
+                {
+                    level = level.max(levels[caller as usize] + 1);
+                }
+            }
+            for &member in component {
+                levels[member] = level;
+            }
+        });
+        let max_level = levels.iter().copied().max().unwrap_or(0);
+        let mut groups = vec![Vec::new(); max_level];
+        for &slot in slots {
+            if slot < machine_count && levels[slot] > 0 {
+                groups[levels[slot] - 1].push(slot);
+            }
+        }
+        let mut waves = Vec::<Vec<usize>>::new();
+        let mut non_empty_levels = groups
+            .into_iter()
+            .rev()
+            .filter(|group| !group.is_empty())
+            .peekable();
+        while let Some(mut group) = non_empty_levels.next() {
+            while !waves.is_empty()
+                && group.len() < min_wave
+                && let Some(next) = non_empty_levels
+                    .next_if(|next| next.len() < min_wave && group.len() + next.len() <= max_wave)
+            {
+                group.extend(next);
+            }
+            if group.len() <= max_wave {
+                waves.push(group);
+                continue;
+            }
+            let width = group.len().div_ceil(group.len().div_ceil(max_wave));
+            waves.extend(group.chunks(width).map(<[usize]>::to_vec));
+        }
+        return waves;
+    }
     let mut in_subset = vec![u32::MAX; machine_count];
     for (local_idx, &slot) in slots.iter().enumerate() {
         if slot < machine_count {
@@ -646,7 +729,8 @@ fn derive_write_frames(
         return Ok(frames);
     }
     let mut evictor = WaveSlotEvictor::from_waves(module, analyses.tiles(), &waves);
-    for wave_slots in waves {
+    let large_module = module.machines.len() > 16_384;
+    for (wave_index, wave_slots) in waves.into_iter().enumerate() {
         if checked_provider_count == 0 {
             let shared_rows =
                 analyses.borrowed_storage_write_frame_rows_for(&wave_slots, unreadable)?;
@@ -724,14 +808,22 @@ fn derive_write_frames(
                 })? = frame;
             }
         }
-        evictor.finish_wave_with_overrides(
+        let evicted = evictor.finish_wave_with_overrides(
             analyses,
             &wave_slots,
             override_cache.as_mut(),
             affected_summaries.as_mut(),
         );
+        if large_module && (evicted >= 2048 || (evicted > 0 && wave_index % 8 == 0)) {
+            crate::ordered_work::purge_phase_memory();
+        }
     }
     drop(override_cache);
+    drop(affected_summaries);
+    if large_module {
+        analyses.evict_descriptor_rows();
+        crate::ordered_work::purge_phase_memory();
+    }
     Ok(frames)
 }
 
@@ -2539,6 +2631,51 @@ mod tests {
         for machine in &module.machines {
             assert_eq!(serial.get(machine.id), Some(&Some(Vec::new())));
         }
+    }
+
+    #[test]
+    fn partial_subset_descriptor_waves_preserve_call_order_across_excluded_bridge() {
+        use crate::module_analyses::tests::machine;
+        use semantic_vocabulary::OperationId;
+        use terminal_psi::{Operation, OperationKind, OperationResult};
+
+        let call_unit = |callee_raw: u64| {
+            Operation::unsuspended(
+                OperationId::new(1).unwrap(),
+                OperationResult::Unit,
+                OperationKind::CallUnit {
+                    callee: MachineId::new(callee_raw).unwrap(),
+                    arguments: Default::default(),
+                    erased_arguments: Default::default(),
+                    erased_proof_arguments: Default::default(),
+                    structural_arguments: Default::default(),
+                    claim_transfers: Default::default(),
+                    requirement_obligations: Default::default(),
+                    crash_continuations: Default::default(),
+                },
+            )
+        };
+        // Machine 1 (slot 0, included) -> Machine 2 (slot 1, excluded) -> Machine 3 (slot 2, included).
+        let mut module = TerminalModule::declarations();
+        module.machines.push(machine(1, vec![call_unit(2)]));
+        module.machines.push(machine(2, vec![call_unit(3)]));
+        module.machines.push(machine(3, Vec::new()));
+        module.machines[0].contract.published_writes = Some(Vec::new());
+        module.machines[1].contract.published_writes = None;
+        module.machines[2].contract.published_writes = Some(Vec::new());
+
+        let mut analyses = crate::ModuleAnalyses::new(&module).unwrap();
+        analyses.prepare_tiles(false);
+        let waves = analyses
+            .tiles()
+            .bottom_up_slot_waves_from_tiles(&module, &[0, 2], 1);
+        assert_eq!(
+            waves,
+            vec![vec![2], vec![0]],
+            "partial tiled waves must schedule transitive callee slot 2 before caller slot 0 across excluded bridge slot 1"
+        );
+        validate_write_frames_with_analyses(&mut analyses)
+            .expect("partial write-frame validation across excluded bridge succeeds");
     }
 
     #[test]

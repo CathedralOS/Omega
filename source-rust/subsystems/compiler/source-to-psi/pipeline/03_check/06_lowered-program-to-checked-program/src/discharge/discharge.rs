@@ -120,6 +120,591 @@ pub(crate) struct PassOneMachineSnapshot {
     pub(crate) obligations_len: usize,
     pub(crate) beyond: std::sync::Arc<[ValueId]>,
     pub(crate) call_witnesses: std::sync::Arc<[prove::CallResultWitness]>,
+    pub(crate) borrowed_header_ends: std::sync::Arc<[(EdgeId, PlaceId)]>,
+    pub(crate) callee_contracts_fingerprint: Option<u64>,
+}
+
+fn compute_callee_contracts_fingerprint(
+    module: &TerminalModule,
+    lowered: &TerminalMachine,
+    tables: &MachineTables,
+) -> Option<u64> {
+    use std::hash::{Hash, Hasher};
+
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    lowered.contract.crash_routes.hash(&mut hasher);
+    lowered.contract.declared_crash_routes.hash(&mut hasher);
+    lowered.contract.declared_must_crash.hash(&mut hasher);
+    lowered.contract.published_writes.hash(&mut hasher);
+    let count = module.machines.len();
+    for invocation in tables.invocations.values() {
+        match invocation.callee {
+            Callee::Declared(semantic_vocabulary::TargetMachineCallable::Machine(callee_id)) => {
+                let callee_slot = usize::try_from(callee_id.get() - 1).ok()?;
+                let callee = module.machines.get(callee_slot)?;
+                if callee.id != callee_id || callee_slot >= count {
+                    return None;
+                }
+                1u8.hash(&mut hasher);
+                callee_id.hash(&mut hasher);
+                callee.contract.crash_routes.hash(&mut hasher);
+                callee.contract.declared_crash_routes.hash(&mut hasher);
+                callee.contract.declared_must_crash.hash(&mut hasher);
+                callee.contract.published_writes.hash(&mut hasher);
+            }
+            Callee::Declared(semantic_vocabulary::TargetMachineCallable::Boundary(boundary_id)) => {
+                2u8.hash(&mut hasher);
+                boundary_id.hash(&mut hasher);
+            }
+            Callee::Selected { .. } => return None,
+        }
+    }
+    Some(hasher.finish())
+}
+
+fn lookup_renamed_value(renames: &[(ValueId, ValueId)], value: ValueId) -> ValueId {
+    for &(old_value, new_value) in renames {
+        if value == old_value {
+            return new_value;
+        }
+    }
+    value
+}
+
+fn remap_integer_math_term(
+    term: &semantic_vocabulary::IntegerMathTerm,
+    renames: &[(ValueId, ValueId)],
+) -> semantic_vocabulary::IntegerMathTerm {
+    use semantic_vocabulary::IntegerMathTerm;
+    match term {
+        IntegerMathTerm::IntegerLiteral(literal) => IntegerMathTerm::IntegerLiteral(*literal),
+        IntegerMathTerm::MathValue { source_type, value } => IntegerMathTerm::MathValue {
+            source_type: *source_type,
+            value: lookup_renamed_value(renames, *value),
+        },
+        IntegerMathTerm::Embed(scalar) => {
+            let mut remapped = (**scalar).clone();
+            remapped.remap_value_ids(|value| lookup_renamed_value(renames, value));
+            IntegerMathTerm::Embed(Box::new(remapped))
+        }
+        IntegerMathTerm::Add(left, right) => IntegerMathTerm::Add(
+            Box::new(remap_integer_math_term(left, renames)),
+            Box::new(remap_integer_math_term(right, renames)),
+        ),
+        IntegerMathTerm::Subtract(left, right) => IntegerMathTerm::Subtract(
+            Box::new(remap_integer_math_term(left, renames)),
+            Box::new(remap_integer_math_term(right, renames)),
+        ),
+        IntegerMathTerm::Multiply(left, right) => IntegerMathTerm::Multiply(
+            Box::new(remap_integer_math_term(left, renames)),
+            Box::new(remap_integer_math_term(right, renames)),
+        ),
+        IntegerMathTerm::Quotient(left, right) => IntegerMathTerm::Quotient(
+            Box::new(remap_integer_math_term(left, renames)),
+            Box::new(remap_integer_math_term(right, renames)),
+        ),
+        IntegerMathTerm::Remainder(left, right) => IntegerMathTerm::Remainder(
+            Box::new(remap_integer_math_term(left, renames)),
+            Box::new(remap_integer_math_term(right, renames)),
+        ),
+        IntegerMathTerm::ShiftLeft { value, count } => IntegerMathTerm::ShiftLeft {
+            value: Box::new(remap_integer_math_term(value, renames)),
+            count: Box::new(remap_integer_math_term(count, renames)),
+        },
+    }
+}
+
+fn remap_proof_node_memoized(
+    node: &terminal_psi::ProofNode,
+    renames: &[(ValueId, ValueId)],
+    depth: u16,
+    memo_entries: &mut Vec<(usize, std::sync::Arc<terminal_psi::ProofNode>)>,
+    memo_buckets: &mut Vec<u32>,
+) -> Option<terminal_psi::ProofNode> {
+    use terminal_psi::{
+        CorrelatedAffineBranchWitness, IntegerAffineWitness, IntegerCastChainWitness,
+        IntegerCorrelatedForbiddenRootWitness, ProofNode, ProofRule,
+    };
+
+    const EMPTY_BUCKET: u32 = u32::MAX;
+    let hash_address =
+        |address: usize| -> usize { (address.wrapping_mul(0x9e37_79b9_7f4a_7c15usize)) >> 32 };
+    if depth == 0 {
+        return None;
+    }
+    let next_depth = depth - 1;
+    let map_arc = |child: &std::sync::Arc<ProofNode>,
+                   entries: &mut Vec<(usize, std::sync::Arc<ProofNode>)>,
+                   buckets: &mut Vec<u32>|
+     -> Option<std::sync::Arc<ProofNode>> {
+        let address = std::sync::Arc::as_ptr(child) as usize;
+        if !buckets.is_empty() {
+            let mask = buckets.len() - 1;
+            let mut slot = hash_address(address) & mask;
+            while buckets[slot] != EMPTY_BUCKET {
+                let (entry_address, entry_node) = &entries[buckets[slot] as usize];
+                if *entry_address == address {
+                    return Some(std::sync::Arc::clone(entry_node));
+                }
+                slot = (slot + 1) & mask;
+            }
+        }
+        let remapped = std::sync::Arc::new(remap_proof_node_memoized(
+            child, renames, next_depth, entries, buckets,
+        )?);
+        let next_count = entries.len() + 1;
+        if buckets.is_empty() || next_count * 10 > buckets.len() * 7 {
+            let next_capacity = if buckets.is_empty() {
+                16
+            } else {
+                buckets.len() * 2
+            };
+            buckets.clear();
+            buckets.resize(next_capacity, EMPTY_BUCKET);
+            let mask = next_capacity - 1;
+            for (entry_index, (entry_address, _)) in entries.iter().enumerate() {
+                let mut slot = hash_address(*entry_address) & mask;
+                while buckets[slot] != EMPTY_BUCKET {
+                    slot = (slot + 1) & mask;
+                }
+                buckets[slot] = entry_index as u32;
+            }
+        }
+        let entry_index = entries.len() as u32;
+        entries.push((address, std::sync::Arc::clone(&remapped)));
+        let mask = buckets.len() - 1;
+        let mut slot = hash_address(address) & mask;
+        while buckets[slot] != EMPTY_BUCKET {
+            slot = (slot + 1) & mask;
+        }
+        buckets[slot] = entry_index;
+        Some(remapped)
+    };
+    let map_arcs = |children: &[std::sync::Arc<ProofNode>],
+                    entries: &mut Vec<(usize, std::sync::Arc<ProofNode>)>,
+                    buckets: &mut Vec<u32>|
+     -> Option<Vec<std::sync::Arc<ProofNode>>> {
+        let mut out = Vec::with_capacity(children.len());
+        for child in children {
+            out.push(map_arc(child, entries, buckets)?);
+        }
+        Some(out)
+    };
+    let map_scalar = |term: &semantic_vocabulary::ScalarTerm| {
+        let mut cloned = term.clone();
+        cloned.remap_value_ids(|value| lookup_renamed_value(renames, value));
+        cloned
+    };
+    let rule = match &node.rule {
+        ProofRule::Primitive(judgment) => ProofRule::Primitive(*judgment),
+        ProofRule::SemanticAxiom { index } => ProofRule::SemanticAxiom { index: *index },
+        ProofRule::Assumption { index } => ProofRule::Assumption { index: *index },
+        ProofRule::IntegerFloatExact => ProofRule::IntegerFloatExact,
+        ProofRule::StructuralCaseExhaustion => ProofRule::StructuralCaseExhaustion,
+        ProofRule::FloatIntegerConversion { premise, computed } => {
+            ProofRule::FloatIntegerConversion {
+                premise: map_arc(premise, memo_entries, memo_buckets)?,
+                computed: match computed {
+                    Some(proof) => Some(map_arc(proof, memo_entries, memo_buckets)?),
+                    None => None,
+                },
+            }
+        }
+        ProofRule::ValueEqualityTransport {
+            premise,
+            equalities,
+        } => ProofRule::ValueEqualityTransport {
+            premise: map_arc(premise, memo_entries, memo_buckets)?,
+            equalities: map_arcs(equalities, memo_entries, memo_buckets)?,
+        },
+        ProofRule::PredicateDenotation { premise } => ProofRule::PredicateDenotation {
+            premise: map_arc(premise, memo_entries, memo_buckets)?,
+        },
+        ProofRule::ConjunctionIntroduction(parts) => {
+            ProofRule::ConjunctionIntroduction(map_arcs(parts, memo_entries, memo_buckets)?)
+        }
+        ProofRule::ConjunctionElimination {
+            conjunction,
+            conjunct,
+        } => ProofRule::ConjunctionElimination {
+            conjunction: map_arc(conjunction, memo_entries, memo_buckets)?,
+            conjunct: *conjunct,
+        },
+        ProofRule::DisjunctionIntroduction { disjunct, index } => {
+            ProofRule::DisjunctionIntroduction {
+                disjunct: map_arc(disjunct, memo_entries, memo_buckets)?,
+                index: *index,
+            }
+        }
+        ProofRule::DisjunctionElimination {
+            disjunction,
+            branches,
+        } => ProofRule::DisjunctionElimination {
+            disjunction: map_arc(disjunction, memo_entries, memo_buckets)?,
+            branches: map_arcs(branches, memo_entries, memo_buckets)?,
+        },
+        ProofRule::ImplicationIntroduction { body } => ProofRule::ImplicationIntroduction {
+            body: map_arc(body, memo_entries, memo_buckets)?,
+        },
+        ProofRule::ImplicationElimination {
+            implication,
+            premise,
+        } => ProofRule::ImplicationElimination {
+            implication: map_arc(implication, memo_entries, memo_buckets)?,
+            premise: map_arc(premise, memo_entries, memo_buckets)?,
+        },
+        ProofRule::EqualityTransitivity {
+            left_equals_middle,
+            middle_equals_right,
+        } => ProofRule::EqualityTransitivity {
+            left_equals_middle: map_arc(left_equals_middle, memo_entries, memo_buckets)?,
+            middle_equals_right: map_arc(middle_equals_right, memo_entries, memo_buckets)?,
+        },
+        ProofRule::EqualitySymmetry { equality } => ProofRule::EqualitySymmetry {
+            equality: map_arc(equality, memo_entries, memo_buckets)?,
+        },
+        ProofRule::IntegerOrderWeakening { relation } => ProofRule::IntegerOrderWeakening {
+            relation: map_arc(relation, memo_entries, memo_buckets)?,
+        },
+        ProofRule::IntegerOrderDiscreteness { relation } => ProofRule::IntegerOrderDiscreteness {
+            relation: map_arc(relation, memo_entries, memo_buckets)?,
+        },
+        ProofRule::IntegerMathOrderTranslation { relation, addend } => {
+            ProofRule::IntegerMathOrderTranslation {
+                relation: map_arc(relation, memo_entries, memo_buckets)?,
+                addend: std::sync::Arc::new(remap_integer_math_term(addend, renames)),
+            }
+        }
+        ProofRule::IntegerMultiplyOrder {
+            nonnegative,
+            relation,
+        } => ProofRule::IntegerMultiplyOrder {
+            nonnegative: map_arc(nonnegative, memo_entries, memo_buckets)?,
+            relation: map_arc(relation, memo_entries, memo_buckets)?,
+        },
+        ProofRule::IntegerOrderAntisymmetry { forward, backward } => {
+            ProofRule::IntegerOrderAntisymmetry {
+                forward: map_arc(forward, memo_entries, memo_buckets)?,
+                backward: map_arc(backward, memo_entries, memo_buckets)?,
+            }
+        }
+        ProofRule::IntegerSubtractOrder {
+            difference,
+            positive,
+        } => ProofRule::IntegerSubtractOrder {
+            difference: map_arc(difference, memo_entries, memo_buckets)?,
+            positive: map_arc(positive, memo_entries, memo_buckets)?,
+        },
+        ProofRule::IntegerAddOrder { sum, positive } => ProofRule::IntegerAddOrder {
+            sum: map_arc(sum, memo_entries, memo_buckets)?,
+            positive: map_arc(positive, memo_entries, memo_buckets)?,
+        },
+        ProofRule::IntegerSubtractAntitone {
+            smaller,
+            larger,
+            order,
+        } => ProofRule::IntegerSubtractAntitone {
+            smaller: map_arc(smaller, memo_entries, memo_buckets)?,
+            larger: map_arc(larger, memo_entries, memo_buckets)?,
+            order: map_arc(order, memo_entries, memo_buckets)?,
+        },
+        ProofRule::IntegerLessOrEqualTransitivity {
+            left_less_or_equal_middle,
+            middle_less_or_equal_right,
+        } => ProofRule::IntegerLessOrEqualTransitivity {
+            left_less_or_equal_middle: map_arc(
+                left_less_or_equal_middle,
+                memo_entries,
+                memo_buckets,
+            )?,
+            middle_less_or_equal_right: map_arc(
+                middle_less_or_equal_right,
+                memo_entries,
+                memo_buckets,
+            )?,
+        },
+        ProofRule::IntegerStrictOrderTransitivity {
+            left_to_middle,
+            middle_to_right,
+        } => ProofRule::IntegerStrictOrderTransitivity {
+            left_to_middle: map_arc(left_to_middle, memo_entries, memo_buckets)?,
+            middle_to_right: map_arc(middle_to_right, memo_entries, memo_buckets)?,
+        },
+        ProofRule::IntegerOrderSubstitution {
+            relation,
+            equality,
+            endpoint,
+        } => ProofRule::IntegerOrderSubstitution {
+            relation: map_arc(relation, memo_entries, memo_buckets)?,
+            equality: map_arc(equality, memo_entries, memo_buckets)?,
+            endpoint: *endpoint,
+        },
+        ProofRule::IntegerAffineBound {
+            root_bound,
+            witness,
+        } => ProofRule::IntegerAffineBound {
+            root_bound: map_arc(root_bound, memo_entries, memo_buckets)?,
+            witness: std::sync::Arc::new(IntegerAffineWitness {
+                root: map_scalar(&witness.root),
+                target: map_scalar(&witness.target),
+                definition_axioms: witness.definition_axioms.clone(),
+                literal_axioms: witness.literal_axioms.clone(),
+            }),
+        },
+        ProofRule::IntegerExactAddDefinitionBound {
+            left_bound,
+            right_bound,
+            definition_axiom,
+        } => ProofRule::IntegerExactAddDefinitionBound {
+            left_bound: map_arc(left_bound, memo_entries, memo_buckets)?,
+            right_bound: map_arc(right_bound, memo_entries, memo_buckets)?,
+            definition_axiom: *definition_axiom,
+        },
+        ProofRule::IntegerExactSubtractDefinitionBound {
+            left_bound,
+            right_bound,
+            definition_axiom,
+        } => ProofRule::IntegerExactSubtractDefinitionBound {
+            left_bound: map_arc(left_bound, memo_entries, memo_buckets)?,
+            right_bound: map_arc(right_bound, memo_entries, memo_buckets)?,
+            definition_axiom: *definition_axiom,
+        },
+        ProofRule::IntegerCastBound {
+            root_bound,
+            witness,
+        } => ProofRule::IntegerCastBound {
+            root_bound: map_arc(root_bound, memo_entries, memo_buckets)?,
+            witness: std::sync::Arc::new(IntegerCastChainWitness {
+                root: map_scalar(&witness.root),
+                target: map_scalar(&witness.target),
+                definition_axioms: witness.definition_axioms.clone(),
+            }),
+        },
+        ProofRule::IntegerCorrelatedForbiddenRoots { witness } => {
+            ProofRule::IntegerCorrelatedForbiddenRoots {
+                witness: std::sync::Arc::new(IntegerCorrelatedForbiddenRootWitness {
+                    dividend: CorrelatedAffineBranchWitness {
+                        root: map_scalar(&witness.dividend.root),
+                        target: map_scalar(&witness.dividend.target),
+                        steps: witness.dividend.steps.clone(),
+                    },
+                    divisor: CorrelatedAffineBranchWitness {
+                        root: map_scalar(&witness.divisor.root),
+                        target: map_scalar(&witness.divisor.target),
+                        steps: witness.divisor.steps.clone(),
+                    },
+                    definition_axiom_count: witness.definition_axiom_count,
+                    lower_bound_axiom: witness.lower_bound_axiom,
+                    upper_bound_axiom: witness.upper_bound_axiom,
+                    conclusion: witness
+                        .conclusion
+                        .clone()
+                        .remapped_value_ids(|value| lookup_renamed_value(renames, value))
+                        .ok()?,
+                }),
+            }
+        }
+        ProofRule::IntegerPowerOfTwoOrder { order } => ProofRule::IntegerPowerOfTwoOrder {
+            order: map_arc(order, memo_entries, memo_buckets)?,
+        },
+        ProofRule::IeeeFloatOrderChain(parts) => {
+            ProofRule::IeeeFloatOrderChain(map_arcs(parts, memo_entries, memo_buckets)?)
+        }
+        ProofRule::FloatMeaningNormalization(parts) => {
+            ProofRule::FloatMeaningNormalization(map_arcs(parts, memo_entries, memo_buckets)?)
+        }
+        ProofRule::IntegerMathRemainderZero(parts) => {
+            ProofRule::IntegerMathRemainderZero(map_arcs(parts, memo_entries, memo_buckets)?)
+        }
+    };
+    let conclusion = node
+        .conclusion
+        .clone()
+        .remapped_value_ids(|value| lookup_renamed_value(renames, value))
+        .ok()?;
+    Some(ProofNode { conclusion, rule })
+}
+
+/// Rewrites and kernel-verifies Pass 1 `OperationSafety` evidence seals when
+/// optimization only replaced duplicate unqualified `IntegerConstant` `ValueId`s
+/// on checked arithmetic operations. Fails closed (`None`) on any unexpected
+/// assumption reference, goal mismatch, or kernel verification failure so the
+/// caller falls back to full Pass 2 machine discharge.
+fn remap_and_verify_const_seals(
+    machine_id: MachineId,
+    lowered: &TerminalMachine,
+    tables: &MachineTables,
+    mut seals: Vec<ObligationEvidenceSeal>,
+    renames: &[(ValueId, ValueId)],
+) -> Option<Vec<ObligationEvidenceSeal>> {
+    use semantic_vocabulary::{PropositionContext, ScalarQualificationSetId};
+    use terminal_check_tables::obligations::ExecutionSite;
+
+    if renames.is_empty() || seals.is_empty() {
+        return Some(seals);
+    }
+    let context = PropositionContext::from_value_types_and_places(
+        tables.values.iter().filter_map(|(value_id, row)| {
+            row.rigid.is_none().then_some((value_id, row.scalar_type))
+        }),
+        lowered
+            .structural_places
+            .iter()
+            .map(|place| (place.id, place.kind)),
+    )
+    .ok()?;
+    let types = context
+        .machine_value_types(tables.values.len())
+        .unwrap_or_else(|| std::sync::Arc::new(tables.values.map(|_, row| row.scalar_type)));
+
+    // Single linear pass over `lowered.operations()`: verify all replacement
+    // targets are unqualified IntegerConstants of matching type and index
+    // operations by OperationId for O(log N) goal lookups.
+    let mut target_verified = vec![false; renames.len()];
+    for &(old_value, new_value) in renames {
+        let old_type = types.get(old_value).copied()?;
+        let new_type = types.get(new_value).copied()?;
+        if old_type != new_type {
+            return None;
+        }
+    }
+    let mut ops_by_id: Vec<(semantic_vocabulary::OperationId, &terminal_psi::Operation)> =
+        Vec::new();
+    for operation in lowered.operations() {
+        ops_by_id.push((operation.id, operation));
+        if matches!(
+            operation.kind,
+            terminal_psi::OperationKind::IntegerConstant { .. }
+        ) && let Some(result) = operation.result.scalar()
+            && result.qualifications == ScalarQualificationSetId::ZERO
+        {
+            for (rename_index, &(_, new_value)) in renames.iter().enumerate() {
+                if result.id == new_value
+                    && types.get(new_value).copied() == Some(result.scalar_type)
+                {
+                    target_verified[rename_index] = true;
+                }
+            }
+        }
+    }
+    if target_verified.iter().any(|&verified| !verified) {
+        return None;
+    }
+    if ops_by_id.len() > 1 && !ops_by_id.is_sorted_by_key(|&(id, _)| id) {
+        ops_by_id.sort_unstable_by_key(|&(id, _)| id);
+    }
+
+    let mentions_old = |proposition: &Proposition| {
+        proposition
+            .any_value_id(|value_id| renames.iter().any(|&(old_value, _)| old_value == value_id))
+    };
+
+    let mut memo_entries: Vec<(usize, std::sync::Arc<terminal_psi::ProofNode>)> = Vec::new();
+    let mut memo_buckets: Vec<u32> = Vec::new();
+    for seal in &mut seals {
+        let quick_goal = seal.goal().ok()?;
+        let goal_hit = mentions_old(&quick_goal);
+        let (assumption_hit, axiom_hit) = if seal.has_no_hypotheses() {
+            (false, false)
+        } else {
+            let quick = seal.decode_hypotheses_and_oracle().ok()?;
+            (
+                quick.assumptions.iter().any(mentions_old),
+                quick.axioms.iter().any(mentions_old),
+            )
+        };
+        if assumption_hit {
+            return None;
+        }
+        if !goal_hit && !axiom_hit {
+            continue;
+        }
+        let mut parts = seal.decode_parts().ok()?;
+        if goal_hit {
+            let obligation_row = tables.obligations.get(seal.obligation)?;
+            let ObligationKind::OperationSafety {
+                site: ExecutionSite::Operation(operation_id),
+            } = obligation_row.kind
+            else {
+                return None;
+            };
+            let op_pos = ops_by_id
+                .binary_search_by_key(&operation_id, |&(id, _)| id)
+                .ok()?;
+            let operation = ops_by_id[op_pos].1;
+            let semantics =
+                terminal_semantics::proof_bearing_scalar_leaf_semantics(operation, types.as_ref())
+                    .ok()??;
+            if semantics.obligation() != seal.obligation {
+                return None;
+            }
+            let expected_goal = semantics.canonical_goal().kernel_proposition().ok()?;
+            parts.goal = parts
+                .goal
+                .remapped_value_ids(|value| lookup_renamed_value(renames, value))
+                .ok()?;
+            if parts.goal != expected_goal {
+                return None;
+            }
+        }
+        for axiom in &mut parts.axioms {
+            if mentions_old(axiom) {
+                let taken = std::mem::replace(axiom, Proposition::Truth);
+                *axiom = taken
+                    .remapped_value_ids(|value| lookup_renamed_value(renames, value))
+                    .ok()?;
+            }
+        }
+        memo_entries.clear();
+        memo_buckets.clear();
+        parts.proof_evidence.proof = remap_proof_node_memoized(
+            &parts.proof_evidence.proof,
+            renames,
+            256,
+            &mut memo_entries,
+            &mut memo_buckets,
+        )?;
+        let mut updated = ObligationEvidenceSeal::seal(
+            machine_id,
+            seal.obligation,
+            &parts.goal,
+            &parts.assumptions,
+            &parts.axioms,
+            &parts.proof_evidence,
+        )
+        .ok()?;
+        let decoded = updated.decode_hypotheses_and_oracle().ok()?;
+        if decoded.identity.get() != seal.obligation.get() {
+            return None;
+        }
+        let observed_axioms = formed_observation_axioms(&parts.goal, &decoded.axioms);
+        artifacts::compile_timings::counters::record_kernel_verification();
+        let _route = ObligationEvidenceSeal::verify_oracle_streams_online(
+            &context,
+            &parts.goal,
+            &decoded.assumptions,
+            &decoded.axioms,
+            &observed_axioms,
+            decoded.identity,
+            decoded.proof_system_marker,
+            decoded.bit_bytes,
+            decoded.literal_bytes,
+        )
+        .ok()?;
+        if let std::borrow::Cow::Owned(observed) = observed_axioms {
+            updated = ObligationEvidenceSeal::seal(
+                machine_id,
+                seal.obligation,
+                &parts.goal,
+                &parts.assumptions,
+                &observed,
+                &parts.proof_evidence,
+            )
+            .ok()?;
+        }
+        *seal = updated;
+    }
+    Some(seals)
 }
 
 /// Compacted assumption and axiom propositions paired with their non-zero
@@ -555,6 +1140,10 @@ pub(crate) struct PassOneSnapshotSlot {
     /// Compressed cold `MachineTables` columns extracted at Pass-1 wave
     /// completion and restored in Pass 2 only for rechecked machines.
     pub(crate) cold_tables: Option<terminal_check_tables::ColdMachineTablesBlob>,
+    /// Verified duplicate `IntegerConstant` value renames applied to
+    /// `OperationSafety` arithmetic operands; verified online against the
+    /// proof kernel before reusing Pass 1 outputs.
+    pub(crate) seal_const_renames: Option<Box<[(ValueId, ValueId)]>>,
 }
 
 /// Captured in dense machine order, before optimization runs.
@@ -659,10 +1248,12 @@ pub(crate) struct PassOneReusePending {
     pub(crate) pass_one_seals: Option<PassOneMachineSeals>,
     pub(crate) pass_one_context: Option<PassOneContextHandle>,
     pub(crate) cold_tables: Option<terminal_check_tables::ColdMachineTablesBlob>,
+    pub(crate) seal_const_renames: Option<Box<[(ValueId, ValueId)]>>,
 }
 
 pub(crate) struct PassOneReuseSlot {
     changed: bool,
+    has_seal_const_renames: bool,
     borrowed_header_ends: Option<std::sync::Arc<[(EdgeId, PlaceId)]>>,
     pub(crate) pending: std::sync::Mutex<PassOneReusePending>,
 }
@@ -694,7 +1285,29 @@ impl PassOneMachineReuse {
     pub(crate) fn can_reuse_machine(&self, slot: usize) -> bool {
         self.changed_cfg_or_non_scalar.get(slot) == Some(&false)
             && self.slots.get(slot).is_some_and(|row| {
-                !row.changed && row.pending.lock().is_ok_and(|guard| guard.entry.is_some())
+                !row.changed
+                    && row.borrowed_header_ends.is_some()
+                    && row.pending.lock().is_ok_and(|guard| guard.entry.is_some())
+            })
+    }
+
+    #[inline]
+    pub(crate) fn has_seal_const_renames(&self, slot: usize) -> bool {
+        self.slots
+            .get(slot)
+            .is_some_and(|row| row.has_seal_const_renames)
+    }
+
+    /// Whether `slot` is an `affected_only` machine whose affine plan must run
+    /// fresh, after which Pass 1 discharge outputs may be reused if its
+    /// borrowed-header ends and direct callee contracts are unchanged.
+    #[inline]
+    pub(crate) fn has_post_affine_reuse_entry(&self, slot: usize) -> bool {
+        self.changed_cfg_or_non_scalar.get(slot) == Some(&false)
+            && self.slots.get(slot).is_some_and(|row| {
+                !row.changed
+                    && row.borrowed_header_ends.is_none()
+                    && row.pending.lock().is_ok_and(|guard| guard.entry.is_some())
             })
     }
 
@@ -784,6 +1397,7 @@ impl PassOneMachineReuse {
             )| {
                 let machine_unchanged = changed_machines.get(slot).copied() == Some(false);
                 let cold_tables = captured.cold_tables;
+                let captured_seal_const_renames = captured.seal_const_renames;
                 let (entry, keep_pass_one_seals, keep_pass_one_context) = if machine_unchanged
                     && let Some(snapshot) = captured.machine
                     && let Some(mut taken) = maybe_discharge
@@ -845,14 +1459,21 @@ impl PassOneMachineReuse {
                     });
                     (None, pass_one_seals, captured.pass_one_context)
                 };
+                let seal_const_renames = if entry.is_some() {
+                    captured_seal_const_renames
+                } else {
+                    None
+                };
                 PassOneReuseSlot {
                     changed: !machine_unchanged,
+                    has_seal_const_renames: seal_const_renames.is_some(),
                     borrowed_header_ends: if machine_unchanged {
                         captured.borrowed_header_ends
                     } else {
                         None
                     },
                     pending: std::sync::Mutex::new(PassOneReusePending {
+                        seal_const_renames,
                         entry,
                         pass_one_seals: keep_pass_one_seals,
                         pass_one_context: keep_pass_one_context,
@@ -2744,7 +3365,10 @@ pub(crate) fn finish_discharge_with_reuse(
                         if let Some(ends_arc) = captured_machine.borrowed_header_ends.as_mut()
                             && !ends_arc.is_empty()
                         {
-                            *ends_arc = std::sync::Arc::from(&**ends_arc);
+                            let rehomed = std::sync::Arc::from(&**ends_arc);
+                            captured_machine.snapshot.borrowed_header_ends =
+                                std::sync::Arc::clone(&rehomed);
+                            *ends_arc = rehomed;
                         }
                         let context_handle = captured_machine
                             .pass_one_context
@@ -2820,7 +3444,9 @@ pub(crate) fn finish_discharge_with_reuse(
             pure_reuse_entries.push((slot_index, id, tables, None));
         } else {
             let (id, tables) = entry.as_mut().expect("populated slot");
-            if let Some(blob) = reuse_ref.and_then(|reuse| reuse.take_cold_tables(slot)) {
+            if !reuse_ref.is_some_and(|reuse| reuse.has_post_affine_reuse_entry(slot))
+                && let Some(blob) = reuse_ref.and_then(|reuse| reuse.take_cold_tables(slot))
+            {
                 tables.restore_cold_tables(&blob).map_err(|_| {
                     crate::verdict::affine::AffineStreamFailure::Refused(refusal(
                         RefusalReason::ForeignIdentity,
@@ -2896,17 +3522,21 @@ pub(crate) fn finish_discharge_with_reuse(
                 ));
                 return;
             }
-            if let Err(refused) = terminal_machine(&module.machines, id, id) {
-                first_discharge_failure.fetch_min(id.get(), std::sync::atomic::Ordering::Relaxed);
-                *settled = Some((
-                    StreamedMachineOutcome::DischargeRefusal {
-                        refused,
-                        unavailable: Vec::new(),
-                    },
-                    false,
-                ));
-                return;
-            }
+            let lowered = match terminal_machine(&module.machines, id, id) {
+                Ok(lowered) => lowered,
+                Err(refused) => {
+                    first_discharge_failure
+                        .fetch_min(id.get(), std::sync::atomic::Ordering::Relaxed);
+                    *settled = Some((
+                        StreamedMachineOutcome::DischargeRefusal {
+                            refused,
+                            unavailable: Vec::new(),
+                        },
+                        false,
+                    ));
+                    return;
+                }
+            };
             if !inputs.requirement
                 && let Some(reuse) = reuse_ref
                 && reuse.machine_changed(machine_slot) == Some(false)
@@ -2925,9 +3555,12 @@ pub(crate) fn finish_discharge_with_reuse(
                     && entry.snapshot.beyond.is_empty()
                     && entry.snapshot.call_witnesses.is_empty();
                 if analyses_match && let Some(reused) = pending_guard.entry.take() {
-                    let _ = pending_guard.cold_tables.take();
+                    let renames = pending_guard.seal_const_renames.take();
+                    if renames.is_none() {
+                        let _ = pending_guard.cold_tables.take();
+                    }
                     drop(pending_guard);
-                    let Some(decoded) = reused.seals.into_seals(machine_slot) else {
+                    let Some(mut decoded) = reused.seals.into_seals(machine_slot) else {
                         *settled = Some((
                             StreamedMachineOutcome::DischargeRefusal {
                                 refused: refusal(
@@ -2942,6 +3575,17 @@ pub(crate) fn finish_discharge_with_reuse(
                         ));
                         return;
                     };
+                    if let Some(renames) = renames {
+                        let Some(verified_seals) =
+                            remap_and_verify_const_seals(id, lowered, tables, decoded, &renames)
+                        else {
+                            return;
+                        };
+                        decoded = verified_seals;
+                        if let Ok(mut guard) = reuse_slot.pending.lock() {
+                            let _ = guard.cold_tables.take();
+                        }
+                    }
                     if let Some(machine_proofs) = batch
                         .as_ref()
                         .and_then(|batch| batch.machines.get(machine_slot))
@@ -3005,14 +3649,95 @@ pub(crate) fn finish_discharge_with_reuse(
                 }
             }
         };
-        if pure_reuse_entries.len() >= 64 && workers > 1 {
-            use worker_budget::prelude::*;
-            pure_reuse_entries
-                .par_iter_mut()
-                .for_each(resolve_pure_reuse);
+        let mut pure_reuse_remap = Vec::new();
+        let mut pure_reuse_fast = Vec::new();
+        if let Some(reuse) = reuse_ref {
+            for entry in pure_reuse_entries {
+                let slot = usize::try_from(entry.1.get() - 1).unwrap_or(usize::MAX);
+                if reuse.has_seal_const_renames(slot) {
+                    pure_reuse_remap.push(entry);
+                } else {
+                    pure_reuse_fast.push(entry);
+                }
+            }
         } else {
-            pure_reuse_entries.iter_mut().for_each(resolve_pure_reuse);
+            pure_reuse_fast = pure_reuse_entries;
         }
+        if pure_reuse_fast.len() >= 64 && workers > 1 {
+            use worker_budget::prelude::*;
+            pure_reuse_fast.par_iter_mut().for_each(resolve_pure_reuse);
+        } else {
+            pure_reuse_fast.iter_mut().for_each(resolve_pure_reuse);
+        }
+        if pure_reuse_remap.len() >= 2 && workers > 1 {
+            // Sort heaviest machines first (LPT by obligation count) and pack into
+            // `lane_count` balanced per-worker lanes so Lane 0 always starts with
+            // the single heaviest machine and never completes early enough to
+            // retract sibling worker offers in `worker_budget::dispatch`.
+            pure_reuse_remap.sort_unstable_by_key(|(_, id, tables, _)| {
+                (std::cmp::Reverse(tables.obligations.len()), *id)
+            });
+            let lane_count = workers.min(pure_reuse_remap.len());
+            let mut lane_loads = vec![0usize; lane_count];
+            let mut lanes: Vec<Vec<_>> = (0..lane_count).map(|_| Vec::new()).collect();
+            for entry in pure_reuse_remap.drain(..) {
+                let weight = entry.2.obligations.len().max(1);
+                let mut lightest_lane = 0usize;
+                let mut lightest_load = lane_loads[0];
+                for (lane_index, &load) in lane_loads.iter().enumerate().skip(1) {
+                    if load < lightest_load {
+                        lightest_load = load;
+                        lightest_lane = lane_index;
+                    }
+                }
+                lane_loads[lightest_lane] = lane_loads[lightest_lane].saturating_add(weight);
+                lanes[lightest_lane].push(entry);
+            }
+            {
+                use worker_budget::prelude::*;
+                lanes.par_iter_mut().for_each(|lane| {
+                    for entry in lane {
+                        resolve_pure_reuse(entry);
+                    }
+                });
+            }
+            for lane in lanes {
+                pure_reuse_remap.extend(lane);
+            }
+            pure_reuse_remap.sort_unstable_by_key(|entry| entry.0);
+        } else {
+            pure_reuse_remap.iter_mut().for_each(resolve_pure_reuse);
+        }
+        pure_reuse_entries = if pure_reuse_remap.is_empty() {
+            pure_reuse_fast
+        } else if pure_reuse_fast.is_empty() {
+            pure_reuse_remap
+        } else {
+            let mut merged = Vec::with_capacity(pure_reuse_fast.len() + pure_reuse_remap.len());
+            let mut fast_iter = pure_reuse_fast.into_iter().peekable();
+            let mut remap_iter = pure_reuse_remap.into_iter().peekable();
+            loop {
+                match (fast_iter.peek(), remap_iter.peek()) {
+                    (Some(fast_entry), Some(remap_entry)) => {
+                        if fast_entry.0 <= remap_entry.0 {
+                            merged.push(fast_iter.next().expect("peeked fast entry"));
+                        } else {
+                            merged.push(remap_iter.next().expect("peeked remap entry"));
+                        }
+                    }
+                    (Some(_), None) => {
+                        merged.extend(fast_iter);
+                        break;
+                    }
+                    (None, Some(_)) => {
+                        merged.extend(remap_iter);
+                        break;
+                    }
+                    (None, None) => break,
+                }
+            }
+            merged
+        };
         for (slot_index, machine_id, tables, settled) in pure_reuse_entries {
             if let Some((outcome, counted_pass_hit)) = settled {
                 if counted_pass_hit {
@@ -3116,6 +3841,7 @@ pub(crate) fn finish_discharge_with_reuse(
         let active_total = active_work.len();
         if total_machines > 16_384 {
             wave_analyses.evict_descriptor_rows();
+            worker_budget::purge_phase_memory();
         }
         let wave_chunks: Vec<
             &[(
@@ -3504,6 +4230,147 @@ pub(crate) fn finish_discharge_with_reuse(
                         in_process_reused: false,
                     });
                 }
+                // Post-affine proof reuse for `affected_only` Pass-2 machines:
+                // affine ownership + reference ends just ran fresh above; if
+                // `borrowed_header_ends` and direct callee contracts match Pass 1
+                // verbatim (and any duplicate-constant seal renames kernel-verify),
+                // reuse Pass 1 discharge outputs without running proof search.
+                if !inputs.requirement
+                    && local_affine_unavailable.is_empty()
+                    && let Some(verified) = local_affine.as_ref()
+                    && verified.claims.is_ok()
+                    && let Some(reuse) = reuse_ref
+                    && reuse.machine_changed(machine_slot) == Some(false)
+                    && let Some(reuse_slot) = reuse.slots.get(machine_slot)
+                    && let Ok(mut pending_guard) = reuse_slot.pending.lock()
+                    && let Some(entry) = pending_guard.entry.as_ref()
+                {
+                    let analyses_match = tables.obligations.len() == entry.snapshot.obligations_len
+                        && unreached.formals.is_empty()
+                        && unreached.results.is_empty()
+                        && unreached.witnesses.is_empty()
+                        && entry.snapshot.beyond.is_empty()
+                        && entry.snapshot.call_witnesses.is_empty()
+                        && verified.borrowed_header_ends.as_ref()
+                            == entry.snapshot.borrowed_header_ends.as_ref()
+                        && entry.snapshot.callee_contracts_fingerprint.is_some()
+                        && entry.snapshot.callee_contracts_fingerprint
+                            == compute_callee_contracts_fingerprint(module, lowered, tables);
+                    if analyses_match && let Some(reused) = pending_guard.entry.take() {
+                        let renames = pending_guard.seal_const_renames.take();
+                        if renames.is_none() {
+                            let _ = pending_guard.cold_tables.take();
+                        }
+                        drop(pending_guard);
+                        let Some(decoded_raw) = reused.seals.into_seals(machine_slot) else {
+                            drop(owned_formed);
+                            drop(local_affine);
+                            return Ok(StreamedMachineOutcome::DischargeRefusal {
+                                refused: refusal(
+                                    RefusalReason::ForeignIdentity,
+                                    id,
+                                    Construct::Machine,
+                                    "pass 1 compressed obligation seals failed decoding",
+                                ),
+                                unavailable: Vec::new(),
+                            });
+                        };
+                        let verified_seals = if let Some(renames) = renames {
+                            let updated = remap_and_verify_const_seals(
+                                id, lowered, tables, decoded_raw, &renames,
+                            );
+                            if updated.is_some()
+                                && let Ok(mut guard) = reuse_slot.pending.lock()
+                            {
+                                let _ = guard.cold_tables.take();
+                            }
+                            updated
+                        } else {
+                            Some(decoded_raw)
+                        };
+                        if let Some(decoded) = verified_seals {
+                            if let Some(machine_proofs) = batch
+                                .as_ref()
+                                .and_then(|batch| batch.machines.get(machine_slot))
+                            {
+                                machine_proofs.mark_pass_reused();
+                            }
+                            pass_hits.fetch_add(1, Ordering::Relaxed);
+                            drop(owned_formed);
+                            drop(local_affine);
+                            let _ = release_accepted_machine_tables(
+                                tables,
+                                retention,
+                                !inputs.branches.is_empty(),
+                                preserve_lowered_tables,
+                                false,
+                            );
+                            let collapse_verdicts = !capture_prelude
+                                && matches!(
+                                    retention,
+                                    DischargeRetention::ReleaseProofEvidence { .. }
+                                );
+                            let (discharge, verified_obligation_count) = match reused.discharge {
+                                Some(discharge) => (discharge, None),
+                                None => {
+                                    let compact_count = if collapse_verdicts {
+                                        u32::try_from(tables.obligations.len())
+                                            .ok()
+                                            .filter(|&count| count != Discharge::UNCOLLAPSED_VERDICTS)
+                                    } else {
+                                        None
+                                    };
+                                    let verdicts = if compact_count.is_some() {
+                                        IdTable::default()
+                                    } else {
+                                        tables.obligations.map(|_, _| Ok(Discharged::Verified))
+                                    };
+                                    (
+                                        MachineDischarge {
+                                            verdicts,
+                                            uses: Vec::new(),
+                                            windows: Vec::new(),
+                                            #[cfg(any(test, feature = "test-support"))]
+                                            weakened_joins: Vec::new(),
+                                            conflicts: Vec::new(),
+                                            counterexamples: Vec::new(),
+                                            branch_warnings: branch_warnings::Deferred::default(),
+                                            reused_seals: Vec::new(),
+                                        },
+                                        compact_count,
+                                    )
+                                }
+                            };
+                            return Ok(StreamedMachineOutcome::Checked {
+                                machine: discharge,
+                                verified_obligation_count,
+                                seals: decoded.into_boxed_slice(),
+                                facts: reused.facts,
+                                capture: None,
+                                unavailable: Vec::new(),
+                                prelude_affine: None,
+                                in_process_certificates: 0,
+                                in_process_reused: false,
+                            });
+                        }
+                    }
+                }
+                if let Some(blob) = reuse_ref.and_then(|reuse| reuse.take_cold_tables(machine_slot))
+                    && tables.restore_cold_tables(&blob).is_err()
+                {
+                    drop(owned_formed);
+                    drop(local_affine);
+                    first_discharge_failure.fetch_min(id.get(), Ordering::Relaxed);
+                    return Ok(StreamedMachineOutcome::DischargeRefusal {
+                        refused: refusal(
+                            RefusalReason::ForeignIdentity,
+                            id,
+                            Construct::Machine,
+                            "pass 1 compressed cold machine tables failed decoding",
+                        ),
+                        unavailable: local_affine_unavailable,
+                    });
+                }
                 let proved = if theorems.is_empty() {
                     &[][..]
                 } else {
@@ -3520,13 +4387,18 @@ pub(crate) fn finish_discharge_with_reuse(
                     && let Some(verified) = local_affine.as_ref()
                     && verified.claims.is_ok()
                 {
+                    let ends = std::sync::Arc::clone(&verified.borrowed_header_ends);
                     Some((
                         PassOneMachineSnapshot {
                             obligations_len: tables.obligations.len(),
                             beyond: std::sync::Arc::from(beyond.as_slice()),
                             call_witnesses: std::sync::Arc::from(call_witnesses.as_slice()),
+                            borrowed_header_ends: std::sync::Arc::clone(&ends),
+                            callee_contracts_fingerprint: compute_callee_contracts_fingerprint(
+                                module, lowered, tables,
+                            ),
                         },
-                        Some(std::sync::Arc::clone(&verified.borrowed_header_ends)),
+                        Some(ends),
                     ))
                 } else {
                     None

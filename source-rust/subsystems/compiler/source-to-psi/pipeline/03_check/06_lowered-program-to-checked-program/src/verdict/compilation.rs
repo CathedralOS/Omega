@@ -200,6 +200,23 @@ pub(crate) struct OptimizationChanges {
     pub(crate) rechecks: Vec<Recheck>,
     pub(crate) storage_scalar_changed: Box<[bool]>,
     pub(crate) ranked_scc_changed: Box<[bool]>,
+    pub(crate) ranked_scc_remaps: Box<
+        [(
+            usize,
+            Box<
+                [(
+                    semantic_vocabulary::CycleComponentId,
+                    semantic_vocabulary::CycleComponentId,
+                )],
+            >,
+        )],
+    >,
+    pub(crate) seal_const_renames: Box<
+        [(
+            usize,
+            Box<[(semantic_vocabulary::ValueId, semantic_vocabulary::ValueId)]>,
+        )],
+    >,
 }
 
 impl OptimizationChanges {
@@ -210,6 +227,8 @@ impl OptimizationChanges {
             rechecks,
             storage_scalar_changed: vec![true; count].into_boxed_slice(),
             ranked_scc_changed: vec![true; count].into_boxed_slice(),
+            ranked_scc_remaps: Box::default(),
+            seal_const_renames: Box::default(),
         }
     }
 }
@@ -217,7 +236,7 @@ impl OptimizationChanges {
 /// Re-judges only the optimized root closure in Pass 2 against the already-checked
 /// generic forms, conformance witnesses, and laws retained from Pass 1.
 pub(crate) fn rejudge_optimized_closure(
-    accepted: super::AcceptedClosure,
+    mut accepted: super::AcceptedClosure,
     additional: &mut [super::AcceptedClosure],
     mut reuse: PassOneReuse,
     opt_changes: OptimizationChanges,
@@ -232,6 +251,8 @@ pub(crate) fn rejudge_optimized_closure(
         rechecks: changes,
         storage_scalar_changed,
         ranked_scc_changed,
+        ranked_scc_remaps,
+        seal_const_renames,
     } = opt_changes;
     let mut optimized = accepted.elaboration;
     // Conclusion publishes candidates and accepted callable headers.
@@ -416,7 +437,40 @@ pub(crate) fn rejudge_optimized_closure(
             &optimized.tables,
             &structural_changes,
         );
-        let prove = pass_two_proof_recheck_targets(&optimized.tables, &changes, &affected);
+        let mut prove = pass_two_proof_recheck_targets(&optimized.tables, &changes, &affected);
+        for (slot_index, remaps) in ranked_scc_remaps.iter() {
+            if changes.get(*slot_index) != Some(&Recheck::None)
+                || prove.get(*slot_index).copied() != Some(false)
+            {
+                continue;
+            }
+            let remapped = remap_pass_one_ranked_scc_verdicts(
+                fact_accounting,
+                *slot_index,
+                remaps,
+                &optimized.module.machines[*slot_index],
+                &mut accepted.discharge,
+            );
+            if !remapped {
+                prove[*slot_index] = true;
+            }
+        }
+        for (slot_index, renames) in seal_const_renames.into_vec() {
+            if changes.get(slot_index) != Some(&Recheck::None)
+                || prove.get(slot_index).copied() != Some(false)
+            {
+                continue;
+            }
+            if fact_accounting != crate::FactAccountingMode::Disabled {
+                prove[slot_index] = true;
+                continue;
+            }
+            if let Some(slot) = snapshots.slots.get_mut(slot_index) {
+                slot.seal_const_renames = Some(renames);
+            } else {
+                prove[slot_index] = true;
+            }
+        }
         let mut needs_cold_decompress = vec![false; snapshots.slots.len()];
         for (slot_index, ((slot, needs_proof), needs_plan)) in snapshots
             .slots
@@ -430,10 +484,10 @@ pub(crate) fn rejudge_optimized_closure(
             }
             if needs_proof {
                 slot.machine = None;
+                slot.seal_const_renames = None;
             }
             let lowered_machine = &optimized.module.machines[slot_index];
             if changes[slot_index] != Recheck::None
-                || *needs_plan
                 || needs_proof
                 || slot.machine.is_none()
                 || lowered_machine.hardware_entry().is_some()
@@ -959,6 +1013,90 @@ pub(crate) fn judge_compilation_judgment(
 /// callee's defining body equation and therefore propagate proof rechecks to
 /// callers. These proof dependencies never invalidate a storage plan by
 /// themselves.
+/// Remaps Pass 1 `Discharged::FiniteIntegerRanking` witnesses in place after
+/// `ControlFlowCleanup` deterministically swaps inverted conditional edges
+/// inside `TerminalRankedScc::Natural` cycles. Fails closed (`false`) if fact
+/// accounting is active, verdicts were unexpectedly collapsed, or any ranking
+/// component lacks a unique matching cycle in `after_machine.ranked_scc`.
+fn remap_pass_one_ranked_scc_verdicts(
+    fact_accounting: crate::FactAccountingMode,
+    slot_index: usize,
+    remaps: &[(
+        semantic_vocabulary::CycleComponentId,
+        semantic_vocabulary::CycleComponentId,
+    )],
+    after_machine: &terminal_psi::TerminalMachine,
+    discharge: &mut crate::Discharge,
+) -> bool {
+    if fact_accounting != crate::FactAccountingMode::Disabled || remaps.is_empty() {
+        return false;
+    }
+    if discharge
+        .verified_obligation_counts
+        .get(slot_index)
+        .copied()
+        .is_some_and(|count| count != crate::Discharge::UNCOLLAPSED_VERDICTS)
+    {
+        return false;
+    }
+    let Some(terminal_psi::TerminalRankedScc::Natural(after_cycles)) =
+        after_machine.ranked_scc.as_ref()
+    else {
+        return false;
+    };
+    let Some(machine_discharge) = discharge.machines.get_mut(after_machine.id) else {
+        return false;
+    };
+    let after_identities: Vec<semantic_vocabulary::CycleComponentId> = after_cycles
+        .iter()
+        .map(|cycle| {
+            terminal_semantics::control_graph::control_cycle_identity(after_machine, cycle)
+        })
+        .collect();
+    let mut updates: Vec<(
+        semantic_vocabulary::ObligationId,
+        semantic_vocabulary::CycleComponentId,
+        usize,
+    )> = Vec::new();
+    for (obligation_id, verdict) in machine_discharge.verdicts.iter() {
+        let Ok(crate::Discharged::FiniteIntegerRanking(ranking)) = verdict else {
+            continue;
+        };
+        let target_id = if let Some(&(_, mapped_id)) = remaps
+            .iter()
+            .find(|&&(old_id, _)| old_id == ranking.component)
+        {
+            mapped_id
+        } else {
+            ranking.component
+        };
+        let mut matched_cycle_index = None;
+        for (cycle_index, &cycle_id) in after_identities.iter().enumerate() {
+            if cycle_id == target_id {
+                if matched_cycle_index.is_some() {
+                    return false;
+                }
+                matched_cycle_index = Some(cycle_index);
+            }
+        }
+        let Some(cycle_index) = matched_cycle_index else {
+            return false;
+        };
+        updates.push((obligation_id, target_id, cycle_index));
+    }
+    for (obligation_id, target_id, cycle_index) in updates {
+        let Some(Ok(crate::Discharged::FiniteIntegerRanking(ranking_arc))) =
+            machine_discharge.verdicts.get_mut(obligation_id)
+        else {
+            return false;
+        };
+        let ranking = std::sync::Arc::make_mut(ranking_arc);
+        ranking.component = target_id;
+        ranking.bindings = after_cycles[cycle_index].clone();
+    }
+    true
+}
+
 fn pass_two_proof_recheck_targets(
     tables: &terminal_check_tables::CheckTables,
     changes: &[super::Recheck],
@@ -966,13 +1104,34 @@ fn pass_two_proof_recheck_targets(
 ) -> Vec<bool> {
     use super::Recheck;
 
+    let count = changes.len();
+    if affected.len() != count {
+        return vec![true; count];
+    }
     let mut prove: Vec<bool> = changes
         .iter()
-        .zip(affected)
-        .map(|(&change, &dependent)| dependent || change != Recheck::None)
+        .map(|&change| change != Recheck::None)
         .collect();
     let mut equations = Vec::new();
     for (caller, machine_tables) in tables.machines.iter() {
+        let Ok(caller_slot) = usize::try_from(caller.get() - 1) else {
+            prove.fill(true);
+            return prove;
+        };
+        if caller_slot >= count {
+            prove.fill(true);
+            return prove;
+        }
+        if affected[caller_slot]
+            && machine_tables.invocations.values().any(|invocation| {
+                matches!(
+                    invocation.callee,
+                    terminal_check_tables::edges::Callee::Selected { .. }
+                )
+            })
+        {
+            prove[caller_slot] = true;
+        }
         for row in &machine_tables.applied_operations {
             equations.push((
                 u32::try_from(row.callee.get() - 1).unwrap_or(u32::MAX),
@@ -1845,6 +2004,255 @@ mod tests {
             ),
             "Pass 2 selective cold-table restore must accept: {:?}",
             rejudged.verdicts.first()
+        );
+    }
+
+    #[test]
+    fn pass_two_affected_only_reuses_proofs_post_affine_and_fails_closed_on_contract_mismatch() {
+        let source = "            machine helper(value: u64) -> u64                 requires value < 100u64                 ensures result < 110u64                 { value + 10u64 }
+            machine entry(value: u64) -> u64                 requires value < 100u64                 ensures result < 110u64                 { helper(value) }";
+        let policy = crate::ProofWorkPolicy::default();
+        let mut captured = None;
+        let (pass_one, _) = examine_for_pass_reuse(
+            crate::test_pipeline::lower_entry_with_core(source),
+            policy,
+            crate::PassOneDischargeReuse::Capture(&mut captured),
+        );
+        let mut snapshots = captured.expect("Pass 1 snapshots");
+        let count = snapshots.slots.len();
+        assert!(count >= 2);
+        let helper_slot = 0usize;
+        let entry_slot = 1usize;
+
+        // Simulate `helper` having `Recheck::Body` while `entry` is `affected_only`
+        // (`changes[entry] == None`, `affected[entry] == true`, `prove[entry] == false`):
+        // `borrowed_header_ends` is cleared so affine runs fresh on `entry`, while
+        // `snapshot` remains intact for post-affine proof reuse.
+        let mut body_changes = vec![false; count];
+        body_changes[helper_slot] = true;
+        snapshots.slots[helper_slot].machine = None;
+        snapshots.slots[helper_slot].borrowed_header_ends = None;
+        snapshots.slots[entry_slot].borrowed_header_ends = None;
+        let post_affine_reuse = crate::PassOneMachineReuse::build(
+            snapshots,
+            pass_one.discharged,
+            Vec::new(),
+            None,
+            &body_changes,
+            body_changes.clone(),
+        );
+        assert!(
+            !post_affine_reuse.can_reuse_machine(entry_slot),
+            "affected_only slot must NOT bypass affine via can_reuse_machine"
+        );
+        assert!(
+            post_affine_reuse.has_post_affine_reuse_entry(entry_slot),
+            "affected_only slot must retain post-affine proof reuse entry"
+        );
+        let (reused_examined, _) = examine_for_pass_reuse(
+            crate::test_pipeline::lower_entry_with_core(source),
+            policy,
+            crate::PassOneDischargeReuse::Reuse(&post_affine_reuse),
+        );
+        assert!(
+            reused_examined
+                .discharged
+                .machines
+                .values()
+                .all(|machine| machine.verdicts.values().all(Result::is_ok)),
+            "post-affine reuse must accept valid affected_only caller"
+        );
+
+        // Negative fail-closed twin: corrupting `callee_contracts_fingerprint`
+        // must bounce `entry` out of post-affine reuse into full active discharge
+        // and catch a broken contract body.
+        let mut captured_bad = None;
+        let (pass_one_bad, _) = examine_for_pass_reuse(
+            crate::test_pipeline::lower_entry_with_core(source),
+            policy,
+            crate::PassOneDischargeReuse::Capture(&mut captured_bad),
+        );
+        let mut bad_snapshots = captured_bad.expect("Pass 1 snapshots");
+        bad_snapshots.slots[helper_slot].machine = None;
+        bad_snapshots.slots[helper_slot].borrowed_header_ends = None;
+        bad_snapshots.slots[entry_slot].borrowed_header_ends = None;
+        if let Some(snapshot) = bad_snapshots.slots[entry_slot].machine.as_mut() {
+            snapshot.callee_contracts_fingerprint =
+                snapshot.callee_contracts_fingerprint.map(|fp| fp ^ 1);
+        }
+        let bad_reuse = crate::PassOneMachineReuse::build(
+            bad_snapshots,
+            pass_one_bad.discharged,
+            Vec::new(),
+            None,
+            &body_changes,
+            body_changes.clone(),
+        );
+        let invalid_entry_source = "            machine helper(value: u64) -> u64                 requires value < 100u64                 ensures result < 110u64                 { value + 10u64 }
+            machine entry(value: u64) -> u64                 requires value < 100u64                 ensures result < 50u64                 { helper(value) }";
+        let (rejected_examined, _) = examine_for_pass_reuse(
+            crate::test_pipeline::lower_entry_with_core(invalid_entry_source),
+            policy,
+            crate::PassOneDischargeReuse::Reuse(&bad_reuse),
+        );
+        assert!(
+            rejected_examined
+                .discharged
+                .machines
+                .values()
+                .any(|machine| machine.verdicts.values().any(Result::is_err)),
+            "mismatched callee_contracts_fingerprint must fail closed into full discharge"
+        );
+    }
+
+    #[test]
+    fn pass_two_ranked_scc_and_same_const_seal_renames_verify_and_fail_closed() {
+        let source = "            machine count_up(index: u64, limit: u64, total: u64, parity: bool8) -> u64                 requires index <= limit && limit < 100u64 && total <= index                 ensures result <= 100u64                 terminates by limit - index             {
+                let one_a: u64 = 1u64;
+                let one_b: u64 = 1u64;
+                let next_index: u64 = index + one_a;
+                let skip_add: bool8 = !parity;
+                let next_total: u64 = match skip_add {
+                    true -> total,
+                    false -> total + one_b,
+                };
+                transition index >= limit {
+                    true -> total,
+                    false -> count_up(next_index, limit, next_total, false),
+                }
+            }
+            machine entry(limit: u64) -> u64                 requires limit < 100u64                 ensures result <= 100u64             {
+                count_up(0u64, limit, 0u64, false)
+            }";
+        let compilation = terminal_check_tables::compilation::TerminalCompilation::Prepared(
+            terminal_check_tables::compilation::PreparedCompilation {
+                root_purpose: terminal_check_tables::RootPurpose::Execution,
+                synchronization_providers: Vec::new(),
+                arrivals: Vec::new(),
+                mathematics: terminal_check_tables::mathematics::MathematicalSignature::default(),
+                forms: Vec::new(),
+                witnesses: Vec::new(),
+                selection_witnesses: Vec::new(),
+                specializations: arena::IdTable::default(),
+                closure: Ok(crate::test_pipeline::lower_entry_with_core(source)),
+                further: Vec::new(),
+            },
+        );
+        let policy = crate::ProofWorkPolicy::default();
+        let accounting = crate::FactAccountingMode::Disabled;
+        let outcome = judge_compilation_judgment(
+            compilation,
+            CompilationJudgmentRequest {
+                policy,
+                options: CompilationJudgmentOptions::production(
+                    crate::AdvisoryRequest::Deferred,
+                    accounting,
+                ),
+                retain_reuse: true,
+                proof_session: None,
+                verified_prelude: None,
+                retained_analyses: None,
+            },
+        );
+        let mut accepted = match outcome.judgment.verdicts.into_iter().next().unwrap() {
+            Ok(RouteVerdict::Accepted(accepted)) => {
+                std::sync::Arc::try_unwrap(accepted).expect("sole owner of test closure")
+            }
+            other => panic!("expected accepted closure, got {other:?}"),
+        };
+        let reuse = outcome.reuse.expect("Pass 1 reuse captured");
+        reuse.restore_lowered_inputs(&mut accepted.elaboration.tables.machines);
+
+        let selections = optimization::PsiOptimizationSelections::new([
+            optimization::PsiOptimization::ControlFlowCleanup,
+            optimization::PsiOptimization::SparseConditionalConstantPropagation,
+            optimization::PsiOptimization::CopyPropagation,
+            optimization::PsiOptimization::GlobalValueNumbering,
+            optimization::PsiOptimization::DeadPureScalarElimination,
+            optimization::PsiOptimization::ProofCheckElision,
+            optimization::PsiOptimization::LoopInvariantScalarMotion,
+            optimization::PsiOptimization::StateSpecialization,
+            optimization::PsiOptimization::RepresentationSpecialization,
+        ])
+        .unwrap();
+        let monitor = crate::reports::slow_check::ClosureMonitor::start(&accepted.elaboration);
+        let changes = crate::publication::apply_closure_for_test(
+            &mut accepted.elaboration,
+            &selections,
+            monitor.handle(),
+        )
+        .expect("apply_closure succeeds");
+        let count_slot = accepted
+            .elaboration
+            .module
+            .machines
+            .iter()
+            .position(|machine| machine.ranked_scc.is_some())
+            .expect("ranked loop machine");
+        assert_eq!(
+            changes.rechecks[count_slot],
+            Recheck::None,
+            "deterministic ranked_scc flip + duplicate IntegerConstant GVN must qualify for Recheck::None"
+        );
+        assert!(
+            changes
+                .ranked_scc_remaps
+                .iter()
+                .any(|(slot, remaps)| *slot == count_slot && !remaps.is_empty()),
+            "ranked_scc_remaps must record deterministic cycle remap for count_up"
+        );
+        assert!(
+            changes
+                .seal_const_renames
+                .iter()
+                .any(|(slot, renames)| *slot == count_slot && !renames.is_empty()),
+            "seal_const_renames must record duplicate IntegerConstant rename for count_up"
+        );
+        let (rejudged, _) =
+            rejudge_optimized_closure(accepted, &mut [], reuse, changes, policy, accounting, None);
+        let accepted_pass2 = match rejudged.verdicts.into_iter().next().unwrap() {
+            Ok(RouteVerdict::Accepted(accepted)) => accepted,
+            other => panic!("Pass 2 rejudge failed: {other:?}"),
+        };
+        let validator = terminal_codec::EvidenceSealValidator::new(
+            &accepted_pass2.elaboration().module,
+            accepted_pass2.seals(),
+        );
+        assert!(
+            validator.validate_all().is_ok(),
+            "kernel-verified renamed seals must pass EvidenceSealValidator: {:?}",
+            validator.validate_all()
+        );
+
+        // Negative fail-closed twin: a bogus `ranked_scc_remaps` target must fail
+        // closed (return false) instead of accepting a mismatched ranking witness.
+        let mut owned_pass2 =
+            std::sync::Arc::try_unwrap(accepted_pass2).expect("sole owner of pass 2 closure");
+        let bogus_cycle_id = semantic_vocabulary::CycleComponentId::new(999_999).unwrap();
+        let original_cycle = match owned_pass2.elaboration.module.machines[count_slot]
+            .ranked_scc
+            .as_ref()
+            .expect("ranked_scc")
+        {
+            terminal_psi::TerminalRankedScc::Natural(cycles) => {
+                terminal_semantics::control_graph::control_cycle_identity(
+                    &owned_pass2.elaboration.module.machines[count_slot],
+                    &cycles[0],
+                )
+            }
+            terminal_psi::TerminalRankedScc::SynchronizationRetry(_) => {
+                panic!("expected Natural ranked_scc")
+            }
+        };
+        assert!(
+            !remap_pass_one_ranked_scc_verdicts(
+                accounting,
+                count_slot,
+                &[(original_cycle, bogus_cycle_id)],
+                &owned_pass2.elaboration.module.machines[count_slot],
+                &mut owned_pass2.discharge,
+            ),
+            "unknown target CycleComponentId must fail closed"
         );
     }
 }

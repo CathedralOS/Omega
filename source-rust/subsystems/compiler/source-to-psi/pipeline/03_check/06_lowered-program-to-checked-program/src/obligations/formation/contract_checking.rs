@@ -342,6 +342,12 @@ pub(crate) fn prepare_contract_checking_collecting<'source>(
             None => terminal_semantics::ModuleAnalyses::new(&elaboration.module).ok(),
         }
         .map(|analyses| analyses.with_nominal_calls(&elaboration.nominal_calls));
+        if let Some(analyses) = shared_analyses.as_mut()
+            && elaboration.module.machines.len() > 16_384
+            && analyses.tiles().get(0).is_none()
+        {
+            analyses.prepare_tiles(worker_budget::current_workers() > 1);
+        }
         let shape_result = {
             use terminal_semantics::structural_qualifications::validate_generic_shape_consuming;
             let generic_shape_result = if skip_unchanged_non_scalar {
