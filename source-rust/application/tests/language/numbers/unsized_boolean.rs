@@ -742,12 +742,52 @@ machine field_delta(left: u64, right: u64, target: u64) -> u64 crashes? Trap {
     target - bufs.rows[1].start
 }
 
+machine merge_pick(
+    source_slice: @[u64],
+    destination_slice: @mutable [u64],
+    left_cursor: u64,
+    right_cursor: u64,
+    write_cursor: u64,
+    take_left: bool8
+) -> u64 {
+    let done: bool8 = write_cursor >= destination_slice.length;
+    let can_write: bool8 = !done && match take_left {
+        true -> left_cursor < source_slice.length,
+        false -> right_cursor < source_slice.length
+    };
+    let chosen: u64 = match can_write {
+        false -> 0u64,
+        true ->
+            match take_left {
+                true -> {
+                    destination_slice[write_cursor] = source_slice[left_cursor];
+                    source_slice[left_cursor]
+                },
+                false -> {
+                    destination_slice[write_cursor] = source_slice[right_cursor];
+                    source_slice[right_cursor]
+                }
+            }
+    };
+    chosen
+}
+
 machine main() crashes? Trap {
     let values: [u64; 3] = [10u64, 20u64, 30u64];
+    mutable output: [u64; 2] = [0u64, 0u64];
     let hit: u64 = guarded_read(true, 1u64, 3u64, @values[..]);
     let miss: u64 = guarded_read(false, 9u64, 3u64, @values[..]);
     let delta: u64 = field_delta(59u64, 10u64, 17u64);
-    match hit == 20u64 && miss == 0u64 && delta == 7u64 {
+    let left_pick: u64 = merge_pick(@values[..], @mutable output[..], 1u64, 2u64, 0u64, true);
+    let right_pick: u64 = merge_pick(@values[..], @mutable output[..], 1u64, 2u64, 1u64, false);
+    match hit == 20u64
+        && miss == 0u64
+        && delta == 7u64
+        && left_pick == 20u64
+        && right_pick == 30u64
+        && output[0] == 20u64
+        && output[1] == 30u64
+    {
         true -> {},
         false -> { crash Trap; },
     };
