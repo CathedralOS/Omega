@@ -2276,6 +2276,7 @@ public const CATALOG_CLAUSE_FLAG_CRASH_GUARD: u32 = 2u32;
 public const CATALOG_CLAUSE_FLAG_CRASH_TRAP: u32 = 4u32;
 public const CATALOG_CLAUSE_FLAG_CRASH_ABORT: u32 = 8u32;
 public const CATALOG_CLAUSE_FLAG_CRASH_GUARANTEED: u32 = 16u32;
+public const CATALOG_CLAUSE_FLAG_FIELD_DOMAIN_ASSUMPTION: u32 = 32u32;
 
 // Wire-compatible scalar contract relation tags (1:1 `integer_evidence::SCALAR_PROP_*`).
 public const CATALOG_WIRE_REL_EQUAL: u8 = 4u8;

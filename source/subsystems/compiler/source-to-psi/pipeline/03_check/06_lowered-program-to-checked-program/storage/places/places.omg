@@ -905,7 +905,8 @@ public machine module_type_clauses_build(
             true -> true,
             false -> {
                 let tid: u32 = invs[entry_index].type_id;
-                match tid == 0u32 || ((tid - 1u32) as u64) >= max_slot {
+                let is_field_dom: bool8 = (invs[entry_index].flags & |st|::CATALOG_CLAUSE_FLAG_FIELD_DOMAIN_ASSUMPTION) != 0u32;
+                match is_field_dom || tid == 0u32 || ((tid - 1u32) as u64) >= max_slot {
                     true -> seed_invariants_loop(invs, cls, max_slot, entry_index + 1u64),
                     false -> {
                         let slot: u64 = (tid - 1u32) as u64;

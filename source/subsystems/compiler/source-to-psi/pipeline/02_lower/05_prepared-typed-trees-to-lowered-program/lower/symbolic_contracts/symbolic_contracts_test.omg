@@ -6402,3 +6402,197 @@ public machine test_address_bound_lowers_to_wide_math_literal_twins()
             }
     };
 }
+
+public machine test_field_domain_predicate_substitution_twins()
+    satisfies SymbolicContractsTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |typed_side|::typed_syntax_side_table_create() {
+        |typed_side|::TypedSyntaxSideTableCreateOutcome::Failed -> assert_true(false),
+        |typed_side|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } ->
+            match |sa|::symbolic_arena_create() {
+                |sa|::SymbolicPropArenaCreateOutcome::Failed -> {
+                    |typed_side|::typed_syntax_side_table_release(move typed_init);
+                    assert_true(false);
+                },
+                |sa|::SymbolicPropArenaCreateOutcome::Ok { arena as arena_init } -> {
+                    mutable typed: |typed_side|::TypedSyntaxSideTable = move typed_init;
+                    |typed_side|::init_typed_side_table(@mutable typed);
+                    mutable arena: |sa|::SymbolicPropArena = move arena_init;
+
+                    // Intern scalar types: address (64-bit unsigned address) and u64.
+                    let addr_int_ty: u32 = |sc|::intern_typed_int_type(@mutable arena, @typed.pool, |typed_side|::TYPE_ADDRESS);
+                    let u64_int_ty: u32 = |sc|::intern_typed_int_type(@mutable arena, @typed.pool, |typed_side|::TYPE_U64);
+                    let addr_sc_ty: u32 = |sc|::intern_typed_scalar_type(@mutable arena, @typed.pool, |typed_side|::TYPE_ADDRESS);
+                    let u64_sc_ty: u32 = |sc|::intern_typed_scalar_type(@mutable arena, @typed.pool, |typed_side|::TYPE_U64);
+
+                    // Build `Region<AddressSpace, Mode, Fill, base, length>::Backed` predicate:
+                    //   embed(ARG+3) + embed(ARG+4) <= 2^64
+                    let arg3_val: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, |sc|::PLACE_ID_DOMAIN_ARG_BASE + 3u32, addr_sc_ty);
+                    let arg4_val: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, |sc|::PLACE_ID_DOMAIN_ARG_BASE + 4u32, u64_sc_ty);
+                    let m_arg3: u32 = |sa|::symbolic_arena_intern_math_embed(@mutable arena, arg3_val);
+                    let m_arg4: u32 = |sa|::symbolic_arena_intern_math_embed(@mutable arena, arg4_val);
+                    let m_sum: u32 = |sa|::symbolic_arena_intern_math_binary(@mutable arena, |st|::MATH_KIND_ADD, m_arg3, m_arg4);
+                    let bound_limbs: [u64; 2] = [0u64, 1u64];
+                    let m_bound: u32 = |sa|::symbolic_arena_intern_math_literal_wide(@mutable arena, false, @bound_limbs[..]);
+                    let backed_prop: u32 = |sa|::symbolic_arena_intern_math_relation(@mutable arena, |sa|::PROP_NODE_MATH_LESS_OR_EQUAL, m_sum, m_bound);
+                    assert_true(backed_prop != |sa|::SYMBOLIC_NONE);
+
+                    // Build target `self.base` (field sym 101) and `self.length` (field sym 102).
+                    let base_seg: [|sa|::PathSegmentRow; 1] = [|sa|::PathSegmentRow { kind: |st|::PATH_SEG_FIELD, payload: 101u64 }];
+                    let len_seg: [|sa|::PathSegmentRow; 1] = [|sa|::PathSegmentRow { kind: |st|::PATH_SEG_FIELD, payload: 102u64 }];
+                    let self_base: u32 = |sa|::symbolic_arena_intern_scalar_field_or_extent(
+                        @mutable arena,
+                        |st|::SCALAR_KIND_INTEGER_FIELD,
+                        |st|::PLACE_VERSION_CURRENT,
+                        0u8,
+                        |sc|::PLACE_ID_SELF_BASE as u64,
+                        addr_int_ty,
+                        @base_seg[..]
+                    );
+                    let self_len: u32 = |sa|::symbolic_arena_intern_scalar_field_or_extent(
+                        @mutable arena,
+                        |st|::SCALAR_KIND_INTEGER_FIELD,
+                        |st|::PLACE_VERSION_CURRENT,
+                        0u8,
+                        |sc|::PLACE_ID_SELF_BASE as u64,
+                        u64_int_ty,
+                        @len_seg[..]
+                    );
+                    let m_self_base: u32 = |sa|::symbolic_arena_intern_math_embed(@mutable arena, self_base);
+                    let m_self_len: u32 = |sa|::symbolic_arena_intern_math_embed(@mutable arena, self_len);
+                    let expected_sum: u32 = |sa|::symbolic_arena_intern_math_binary(@mutable arena, |st|::MATH_KIND_ADD, m_self_base, m_self_len);
+                    let expected_prop: u32 = |sa|::symbolic_arena_intern_math_relation(
+                        @mutable arena,
+                        |sa|::PROP_NODE_MATH_LESS_OR_EQUAL,
+                        expected_sum,
+                        m_bound
+                    );
+
+                    // Positive twin 1: positional args [NONE, NONE, NONE, self.base, self.length] instantiate `backed_prop` == `expected_prop`.
+                    let arg_sc: [u32; 5] = [
+                        |sa|::SYMBOLIC_NONE,
+                        |sa|::SYMBOLIC_NONE,
+                        |sa|::SYMBOLIC_NONE,
+                        self_base,
+                        self_len
+                    ];
+                    let arg_ma: [u32; 5] = [
+                        |sa|::SYMBOLIC_NONE,
+                        |sa|::SYMBOLIC_NONE,
+                        |sa|::SYMBOLIC_NONE,
+                        m_self_base,
+                        m_self_len
+                    ];
+                    let inst_prop: u32 = |props|::substitute_domain_predicate_in_arena(
+                        @mutable arena,
+                        backed_prop,
+                        777u32,
+                        103u32,
+                        |sa|::SYMBOLIC_NONE,
+                        |sa|::SYMBOLIC_NONE,
+                        @arg_sc[..],
+                        @arg_ma[..]
+                    );
+                    assert_true(inst_prop != |sa|::SYMBOLIC_NONE && inst_prop == expected_prop);
+
+                    // Positive twin 2: non-generic scalar field domain `binder >= 1` instantiates into `self.length >= 1`.
+                    let binder_val: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 888u32, u64_sc_ty);
+                    let one_sc: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable arena, u64_int_ty, 1u64, false);
+                    let nonzero_prop: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_OR_EQUAL, one_sc, binder_val);
+                    let expected_nonzero: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_OR_EQUAL, one_sc, self_len);
+                    let empty_u32: [u32; 0] = [];
+                    let inst_scalar: u32 = |props|::substitute_domain_predicate_in_arena(
+                        @mutable arena,
+                        nonzero_prop,
+                        888u32,
+                        102u32,
+                        self_len,
+                        m_self_len,
+                        @empty_u32[..],
+                        @empty_u32[..]
+                    );
+                    assert_true(inst_scalar != |sa|::SYMBOLIC_NONE && inst_scalar == expected_nonzero);
+
+                    // Negative twin 1: missing arg[4] (NONE) MUST fail closed (SYMBOLIC_NONE).
+                    let missing_sc: [u32; 5] = [
+                        |sa|::SYMBOLIC_NONE,
+                        |sa|::SYMBOLIC_NONE,
+                        |sa|::SYMBOLIC_NONE,
+                        self_base,
+                        |sa|::SYMBOLIC_NONE
+                    ];
+                    let missing_ma: [u32; 5] = [
+                        |sa|::SYMBOLIC_NONE,
+                        |sa|::SYMBOLIC_NONE,
+                        |sa|::SYMBOLIC_NONE,
+                        m_self_base,
+                        |sa|::SYMBOLIC_NONE
+                    ];
+                    assert_true(|props|::substitute_domain_predicate_in_arena(
+                        @mutable arena,
+                        backed_prop,
+                        777u32,
+                        103u32,
+                        |sa|::SYMBOLIC_NONE,
+                        |sa|::SYMBOLIC_NONE,
+                        @missing_sc[..],
+                        @missing_ma[..]
+                    ) == |sa|::SYMBOLIC_NONE);
+
+                    // Negative twin 2: arbitrary free SCALAR_KIND_VALUE MUST fail closed (SYMBOLIC_NONE).
+                    let free_val: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 999u32, u64_sc_ty);
+                    let free_prop: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_OR_EQUAL, one_sc, free_val);
+                    assert_true(|props|::substitute_domain_predicate_in_arena(
+                        @mutable arena,
+                        free_prop,
+                        888u32,
+                        102u32,
+                        self_len,
+                        m_self_len,
+                        @empty_u32[..],
+                        @empty_u32[..]
+                    ) == |sa|::SYMBOLIC_NONE);
+
+                    // Negative twin 3: TRUTH, FALSEHOOD, and opaque ATOM MUST fail closed (SYMBOLIC_NONE).
+                    let p_truth: u32 = |sa|::symbolic_arena_intern_truth(@mutable arena);
+                    let p_false: u32 = |sa|::symbolic_arena_intern_falsehood(@mutable arena);
+                    let p_atom: u32 = |sa|::symbolic_arena_intern_atom(@mutable arena, 1u64);
+                    assert_true(|props|::substitute_domain_predicate_in_arena(
+                        @mutable arena,
+                        p_truth,
+                        888u32,
+                        102u32,
+                        self_len,
+                        m_self_len,
+                        @empty_u32[..],
+                        @empty_u32[..]
+                    ) == |sa|::SYMBOLIC_NONE);
+                    assert_true(|props|::substitute_domain_predicate_in_arena(
+                        @mutable arena,
+                        p_false,
+                        888u32,
+                        102u32,
+                        self_len,
+                        m_self_len,
+                        @empty_u32[..],
+                        @empty_u32[..]
+                    ) == |sa|::SYMBOLIC_NONE);
+                    assert_true(|props|::substitute_domain_predicate_in_arena(
+                        @mutable arena,
+                        p_atom,
+                        888u32,
+                        102u32,
+                        self_len,
+                        m_self_len,
+                        @empty_u32[..],
+                        @empty_u32[..]
+                    ) == |sa|::SYMBOLIC_NONE);
+
+                    |sa|::symbolic_arena_release(move arena);
+                    |typed_side|::typed_syntax_side_table_release(move typed);
+                }
+            }
+    };
+}

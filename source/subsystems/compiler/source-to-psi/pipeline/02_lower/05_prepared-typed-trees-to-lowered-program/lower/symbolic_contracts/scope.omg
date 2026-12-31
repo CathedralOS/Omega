@@ -48,6 +48,8 @@ public const SYM_LOWER_ERR_INVALID_RESULT: u8 = 10u8;
 
 // Reserved canonical synthetic place IDs for `result` and `self` when no
 // explicit symbol handle is attached.
+public const PLACE_ID_DOMAIN_ARG_BASE: u32 = 2147418112u32;
+public const PLACE_ID_DOMAIN_ARG_LIMIT: u32 = 2147483632u32;
 public const PLACE_ID_RESULT_BASE: u32 = 2147483640u32;
 public const PLACE_ID_SELF_BASE: u32 = 2147483641u32;
 

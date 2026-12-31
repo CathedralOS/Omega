@@ -2912,7 +2912,7 @@ machine verify_enclosing_invariants_for_local(
             true -> true,
             false -> {
                 let row: |sym_tables|::DataInvariantRow = invariants[cursor];
-                let step_ok: bool8 = match row.type_id != data_sym {
+                let step_ok: bool8 = match row.type_id != data_sym || (row.flags & |sym_tables|::CATALOG_CLAUSE_FLAG_FIELD_DOMAIN_ASSUMPTION) != 0u32 {
                     true -> true,
                     false ->
                         match !prop_overlaps_writes(

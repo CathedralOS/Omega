@@ -2496,3 +2496,189 @@ public machine test_layout_query_size_and_align_facts_twins()
         outcome
     }
 }
+
+// Positive and fail-closed negative twins for:
+// 1. `OP_FIELD_READ` assuming nominal record data invariants (including
+//    `CATALOG_CLAUSE_FLAG_FIELD_DOMAIN_ASSUMPTION` rows derived from constrained fields)
+//    at the projected place (e.g. enum payload extraction `Ok { mapping }`).
+// 2. `OP_STRUCT_INIT` skipping `CATALOG_CLAUSE_FLAG_FIELD_DOMAIN_ASSUMPTION` rows
+//    while still emitting `OBL_DATA_DOMAIN` for explicit (`flags == 0`) invariants.
+public machine test_field_read_data_invariant_assumption_and_field_domain_skip_twins()
+    satisfies WaveObligationsTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |lowered_program|::lowered_program_create() {
+        |lowered_program|::LoweredProgramCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |lowered_program|::LoweredProgramCreateOutcome::Ok { program as program_init } -> {
+            mutable program: |lowered_program|::LoweredProgram = move program_init;
+            |lowered_program|::init_lowered_program(@mutable program);
+
+            let wrap_ty: u32 = push_test_type(@mutable program, |lowered_types|::TY_KIND_DATA, 810u32, 0u32);
+            let field_dom_rec_ty: u32 = push_test_type(@mutable program, |lowered_types|::TY_KIND_DATA, 811u32, 0u32);
+            let explicit_rec_ty: u32 = push_test_type(@mutable program, |lowered_types|::TY_KIND_DATA, 812u32, 0u32);
+            let plain_rec_ty: u32 = push_test_type(@mutable program, |lowered_types|::TY_KIND_DATA, 813u32, 0u32);
+
+            let u64_ity: u32 = |sa|::symbolic_arena_intern_int_type(
+                @mutable program.symbolic_catalog.contract_props,
+                |sa|::IntTypeRow {
+                    carrier: |lp_val|::INT_CARRIER_FIXED,
+                    sign: |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED,
+                    bits: 64u16
+                }
+            );
+            let empty_segs: [|sa|::PathSegmentRow; 0] = [];
+            let self_f0: u32 = |sa|::symbolic_arena_intern_scalar_field_or_extent(
+                @mutable program.symbolic_catalog.contract_props,
+                |st|::SCALAR_KIND_VIEW_EXTENT,
+                |st|::PLACE_VERSION_CURRENT,
+                0u8,
+                2147483647u64,
+                u64_ity,
+                @empty_segs[..]
+            );
+            let one_t: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable program.symbolic_catalog.contract_props, u64_ity, 1u64, false);
+            let inv_prop: u32 = |sa|::symbolic_arena_intern_scalar_relation(
+                @mutable program.symbolic_catalog.contract_props,
+                |sa|::PROP_NODE_LESS_OR_EQUAL,
+                one_t,
+                self_f0
+            );
+            assert_true(inv_prop != |sa|::SYMBOLIC_NONE);
+
+            // Type 811: field-domain assumption row (flags = CATALOG_CLAUSE_FLAG_FIELD_DOMAIN_ASSUMPTION).
+            assert_true(|sym_tables|::symbolic_catalog_push_data_invariant(
+                @mutable program.symbolic_catalog,
+                |sym_tables|::DataInvariantRow {
+                    type_id: 811u32,
+                    clause_index: 0u32,
+                    prop_id: inv_prop,
+                    flags: |sym_tables|::CATALOG_CLAUSE_FLAG_FIELD_DOMAIN_ASSUMPTION
+                }
+            ) != 0u32);
+            // Type 812: explicit requires row (flags = 0).
+            assert_true(|sym_tables|::symbolic_catalog_push_data_invariant(
+                @mutable program.symbolic_catalog,
+                |sym_tables|::DataInvariantRow {
+                    type_id: 812u32,
+                    clause_index: 0u32,
+                    prop_id: inv_prop,
+                    flags: 0u32
+                }
+            ) != 0u32);
+            // Type 813: no data invariants at all (negative twin).
+
+            assert_true(|dynamic_buffer|::push_in_place::<|lowered_program|::LoweredLocal>(
+                @mutable program.locals,
+                |lowered_program|::LoweredLocal { sym_id: 8100u32, type_id: wrap_ty, is_param: true, .. }
+            ));
+            program.local_count = 1u32;
+
+            let b1: u32 = |lowered_program|::append_block(@mutable program);
+            let param_wrap: u32 = |lowered_program|::append_inst(@mutable program, b1, |lowered_program|::OP_PARAM, wrap_ty, 1u32, 0u32, 0u64);
+            // Positive twin 1: OP_FIELD_READ extracting field_dom_rec_ty assumes inv_prop at b1 entry.
+            let proj_dom: u32 = |lowered_program|::append_inst(@mutable program, b1, |lowered_program|::OP_FIELD_READ, field_dom_rec_ty, param_wrap, 1u32, 0u64);
+            // Negative twin 1: OP_FIELD_READ extracting plain_rec_ty emits no data invariant knowledge.
+            let _proj_plain: u32 = |lowered_program|::append_inst(@mutable program, b1, |lowered_program|::OP_FIELD_READ, plain_rec_ty, param_wrap, 2u32, 0u64);
+            // Positive twin 2: OP_STRUCT_INIT of field_dom_rec_ty skips CATALOG_CLAUSE_FLAG_FIELD_DOMAIN_ASSUMPTION (0 OBL_DATA_DOMAIN).
+            let init_dom: u32 = |lowered_program|::append_inst(@mutable program, b1, |lowered_program|::OP_STRUCT_INIT, field_dom_rec_ty, 0u32, 0u32, 0u64);
+            // Fail-closed negative twin 2: OP_STRUCT_INIT of explicit_rec_ty MUST emit OBL_DATA_DOMAIN!
+            let init_exp: u32 = |lowered_program|::append_inst(@mutable program, b1, |lowered_program|::OP_STRUCT_INIT, explicit_rec_ty, 0u32, 0u32, 0u64);
+
+            assert_true(|lowered_program|::set_blocks_at(
+                @mutable program,
+                0u64,
+                |lowered_program|::LoweredBlock {
+                    inst_start: 0u32,
+                    inst_count: 5u32,
+                    terminator_kind: |lowered_program|::TERM_RETURN,
+                    term_val_a: proj_dom,
+                    ..
+                }
+            ));
+            assert_true(|lowered_program|::append_machine(
+                @mutable program,
+                |lowered_program|::LoweredMachine {
+                    sym_id: 760u32,
+                    spec_id: 0u32,
+                    param_start: 0u32,
+                    param_count: 1u32,
+                    return_type: field_dom_rec_ty,
+                    entry_block: b1,
+                    block_start: 0u32,
+                    block_count: 1u32,
+                    local_start: 0u32,
+                    local_count: 1u32,
+                    assembly_verbatim: false
+                }
+            ) == 1u32);
+
+            let res: |wave_builder|::WaveBuildOutcome = |wave_builder|::build_wave_tables(@mutable program, 0u64, 1u64);
+            assert_true(res.ok && res.machines_built == 1u32);
+
+            let k_rows: @[|lp_val|::KnowledgeRow] = |dynamic_buffer|::as_slice::<|lp_val|::KnowledgeRow>(@program.wave_tables.knowledge.rows);
+            let le_assumptions: u64 = count_le_block_entry_knowledge(@program.wave_tables.body_props, k_rows, b1, 0u64, 0u64);
+            // Exactly 1 LE assumption: from proj_dom (type 811), NOT from _proj_plain (type 813).
+            assert_true(le_assumptions == 1u64);
+
+            let obl_rows: @[|lp_obl|::ObligationRow] = |dynamic_buffer|::as_slice::<|lp_obl|::ObligationRow>(@program.wave_tables.obligations.rows);
+            let dom_obls_for_field_dom: u64 = count_domain_obls_for_inst(obl_rows, init_dom, 0u64, 0u64);
+            let dom_obls_for_explicit: u64 = count_domain_obls_for_inst(obl_rows, init_exp, 0u64, 0u64);
+            assert_true(dom_obls_for_field_dom == 0u64);
+            assert_true(dom_obls_for_explicit == 1u64);
+
+            |lowered_program|::lowered_program_release(move program);
+        }
+    };
+
+    machine count_le_block_entry_knowledge(
+        arena: @|sa|::SymbolicPropArena,
+        rows: @[|lp_val|::KnowledgeRow],
+        block_id: u32,
+        cursor: u64,
+        acc: u64
+    ) -> u64
+        requires cursor <= rows.length
+        reaches none
+        terminates by rows.length - cursor
+    {
+        let out: u64 = match cursor == rows.length {
+            true -> acc,
+            false -> {
+                let row: |lp_val|::KnowledgeRow = rows[cursor];
+                let hit: bool8 = match row.available_from.kind == |lp_obl|::PT_BLOCK_ENTRY && row.available_from.primary_id == block_id {
+                    false -> false,
+                    true -> {
+                        let plk: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, row.proposition);
+                        plk.found && plk.node.kind == |sa|::PROP_NODE_LESS_OR_EQUAL
+                    }
+                };
+                match hit {
+                    true -> count_le_block_entry_knowledge(arena, rows, block_id, cursor + 1u64, acc +| 1u64),
+                    false -> count_le_block_entry_knowledge(arena, rows, block_id, cursor + 1u64, acc)
+                }
+            }
+        };
+        out
+    }
+
+    machine count_domain_obls_for_inst(
+        rows: @[|lp_obl|::ObligationRow],
+        inst_id: u32,
+        cursor: u64,
+        acc: u64
+    ) -> u64
+        requires cursor <= rows.length
+        reaches none
+        terminates by rows.length - cursor
+    {
+        transition {
+            cursor == rows.length -> acc,
+            rows[cursor].kind == |lp_obl|::OBL_DATA_DOMAIN && rows[cursor].primary_id == (inst_id as u64) ->
+                count_domain_obls_for_inst(rows, inst_id, cursor + 1u64, acc +| 1u64),
+            _ -> count_domain_obls_for_inst(rows, inst_id, cursor + 1u64, acc)
+        }
+    }
+}

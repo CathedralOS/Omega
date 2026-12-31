@@ -379,6 +379,7 @@ machine lower_emitted_machines_symbolic_contracts(
 data Pass [copy] {
     case Predicates;
     case Records;
+    case FieldDomains;
     case Machines;
 }
 
@@ -766,6 +767,31 @@ machine emit(
                         |parser|::Root::Conformance { .. } -> {},
                         |parser|::Root::Package { .. } -> {},
                         |parser|::Root::Use { .. } -> {}
+                    },
+                Pass::FieldDomains ->
+                    match root {
+                        |parser|::Root::Data { item } ->
+                            match item {
+                                |records|::DataItem::Definition { definition } -> {
+                                    let symbol: u32 = |typing|::lookup_page_root(roots, resolved, symbols, index, |resolved_syntax_side_table|::KIND_DATA);
+                                    match symbol != |resolved_syntax_side_table|::SYMBOL_NONE && definition.members.count > 0u32 && |lowered_program|::is_ok(program) {
+                                        true -> {
+                                            _ = |symbolic_catalog_lower|::lower_data_field_domain_invariants(
+                                                @roots.tables,
+                                                resolved,
+                                                typed,
+                                                prepared,
+                                                definition,
+                                                symbol,
+                                                @mutable program.symbolic_catalog
+                                            );
+                                        },
+                                        false -> {}
+                                    };
+                                },
+                                |records|::DataItem::Alias { .. } -> {}
+                            },
+                        _ -> {}
                     },
                 Pass::Machines ->
                     match root {
@@ -2181,6 +2207,7 @@ public machine summarize_prepared_file(
                     mutable values: |stage05|::ExprValueMap = move created_values;
                     emit(Pass::Predicates, source, @decoded[..used], @parsed.roots, @direct[..], resolved, typed, prepared, @mutable values, program, 0);
                     emit(Pass::Records, source, @decoded[..used], @parsed.roots, @direct[..], resolved, typed, prepared, @mutable values, program, 0);
+                    emit(Pass::FieldDomains, source, @decoded[..used], @parsed.roots, @direct[..], resolved, typed, prepared, @mutable values, program, 0);
                     emit(Pass::Machines, source, @decoded[..used], @parsed.roots, @direct[..], resolved, typed, prepared, @mutable values, program, 0);
                     |stage05|::expr_value_map_release(move values);
                     |stage05|::finish_lowered_program(resolved, typed, program)
@@ -2277,6 +2304,7 @@ public machine lower_file_records(
                     mutable values: |stage05|::ExprValueMap = move created_values;
                     emit(Pass::Predicates, source, @decoded[..used], @parsed.roots, @direct[..], resolved, typed, prepared, @mutable values, program, 0);
                     emit(Pass::Records, source, @decoded[..used], @parsed.roots, @direct[..], resolved, typed, prepared, @mutable values, program, 0);
+                    emit(Pass::FieldDomains, source, @decoded[..used], @parsed.roots, @direct[..], resolved, typed, prepared, @mutable values, program, 0);
                     |stage05|::expr_value_map_release(move values);
                     match program.record_candidate_count > 0 && |lowered_program|::is_ok(program) {
                         true -> |record_storage|::close_records(typed, program),
@@ -3054,8 +3082,30 @@ machine run_lower_passes(
                 @mutable loaded
             )
     };
-    let lowered: ModuleResult = match records in ModuleResult::Complete {
+    let field_domains: ModuleResult = match program.summarizing && records in ModuleResult::Complete {
         false -> records,
+        true ->
+            run_pass(
+                Pass::FieldDomains,
+                source,
+                parsed,
+                entry,
+                bytes,
+                additional,
+                bindings,
+                pages,
+                facts,
+                resolved,
+                typed,
+                prepared,
+                values,
+                program,
+                scratch,
+                @mutable loaded
+            )
+    };
+    let lowered: ModuleResult = match field_domains in ModuleResult::Complete {
+        false -> field_domains,
         true ->
             run_pass(
                 Pass::Machines,
@@ -3239,6 +3289,9 @@ machine run_pass(
                     |packed|::KIND_MACHINE | |packed|::KIND_MATHEMATICAL
                 ),
             Pass::Records -> false,
+            Pass::FieldDomains ->
+                summary.known && offset <= 18446744073709551615u64 - summary.expressions && ((file_selection && binding.module_scope == |resolved_syntax_side_table|::SYMBOL_NONE)
+                    || |packed|::lacks_kinds(summary, |packed|::KIND_DATA)),
             Pass::Machines ->
                 summary.known && candidates == 0 && offset <= 18446744073709551615u64 - summary.expressions && ((file_selection && binding.module_scope == |resolved_syntax_side_table|::SYMBOL_NONE)
                     || |packed|::lacks_kinds(summary, bodies) || !page_has_lowerable_body(resolved, prepared, binding.root_syms, 0u64))
@@ -3289,6 +3342,11 @@ machine run_pass(
                 let read_mask_bits: u16 = match pass {
                     Pass::Predicates -> |packed|::MASK_ALL,
                     Pass::Records ->
+                        match |packed|::lacks_kinds(summary, |packed|::KIND_HEADER_EXPRS) {
+                            true -> |packed|::MASK_NO_EXPR_NO_FLOW,
+                            false -> |packed|::MASK_ALL
+                        },
+                    Pass::FieldDomains ->
                         match |packed|::lacks_kinds(summary, |packed|::KIND_HEADER_EXPRS) {
                             true -> |packed|::MASK_NO_EXPR_NO_FLOW,
                             false -> |packed|::MASK_ALL
@@ -3422,6 +3480,7 @@ machine lower_records(
                     let symbols: @[u32] = |resolve|::symbols(resolved, binding.root_syms);
                     emit(Pass::Predicates, @empty[..], @empty[..], roots, symbols, resolved, typed, prepared, values, program, 0);
                     emit(Pass::Records, @empty[..], @empty[..], roots, symbols, resolved, typed, prepared, values, program, 0);
+                    emit(Pass::FieldDomains, @empty[..], @empty[..], roots, symbols, resolved, typed, prepared, values, program, 0);
                 },
                 false -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0)
             };

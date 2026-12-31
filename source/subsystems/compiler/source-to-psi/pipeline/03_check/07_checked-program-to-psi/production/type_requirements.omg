@@ -1570,7 +1570,7 @@ public machine publish_sum_group_with_fields(
             true -> true,
             false -> {
                 let row: |sym_tables|::DataInvariantRow = invariants[cursor];
-                match row.type_id != owner {
+                match row.type_id != owner || (row.flags & |sym_tables|::CATALOG_CLAUSE_FLAG_FIELD_DOMAIN_ASSUMPTION) != 0u32 {
                     true ->
                         collect_sum_invariants(
                             arena,
@@ -1715,7 +1715,7 @@ public machine publish_record_requirements_with_fields(
             true -> true,
             false -> {
                 let row: |sym_tables|::DataInvariantRow = invariants[cursor];
-                match row.type_id != owner {
+                match row.type_id != owner || (row.flags & |sym_tables|::CATALOG_CLAUSE_FLAG_FIELD_DOMAIN_ASSUMPTION) != 0u32 {
                     true ->
                         collect_record_invariants(
                             arena,

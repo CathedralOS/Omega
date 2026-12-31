@@ -182,7 +182,7 @@ machine span(
     requires index <= rows.length
     terminates by rows.length - index
 {
-    let selected: bool8 = index < rows.length && rows[index].type_id == carrier;
+    let selected: bool8 = index < rows.length && rows[index].type_id == carrier && (rows[index].flags & |tables|::CATALOG_CLAUSE_FLAG_FIELD_DOMAIN_ASSUMPTION) == 0u32;
     let valid: bool8 = index < rows.length && rows[index].prop_id != 0u32 && (rows[index].clause_index as u64) == count && (count == 0u64 || first +| count == index);
     let start: u64 = match selected && count == 0u64 {
         true -> index,
