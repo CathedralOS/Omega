@@ -2156,6 +2156,76 @@ pub(crate) fn lower_declarations_and_signatures(
             .and_then(|machine_source| context.machine_decl(machine_source))
             .map(|decl| decl.name.source_span().source_id)
     });
+    // Fail closed on any uninstantiated generic machine in the audited user
+    // files that declares an `Identity` ensures clause outside the supported
+    // abstract trait-law and callable generic proof-machine shapes. This runs
+    // for both executable and declaration-only (`--check --verify`) checks.
+    {
+        let mut audited_files = arena::FlatFnvMap::new();
+        if let Some(primary) = template_check_source_id
+            && !context.resolved.build_sources.contains(&primary)
+        {
+            audited_files.insert(primary.0, ());
+        }
+        if let Some(sources) = context.sources {
+            for file in sources.files() {
+                if file.origin == source_admission::SourceOrigin::User
+                    && file.dependency_scope == source_provenance::DependencyScope::Product
+                    && !context.resolved.build_sources.contains(&file.source_id)
+                {
+                    audited_files.insert(file.source_id.0, ());
+                }
+            }
+        }
+        for plan in &context.machine_plans {
+            if let Some(decl) = context.machine_decl(plan.source) {
+                let sid = decl.name.source_span().source_id;
+                let is_toolchain = context
+                    .sources
+                    .and_then(|sources| sources.get(sid))
+                    .is_some_and(|file| file.origin.is_toolchain());
+                if !is_toolchain && !context.resolved.build_sources.contains(&sid) {
+                    audited_files.insert(sid.0, ());
+                }
+            }
+        }
+        for &(_symbol_id, source) in &machine_sources {
+            if context.first_machine_for_source(source).is_some() {
+                continue;
+            }
+            let MachineSource::Item(handle) = source else {
+                continue;
+            };
+            if is_proof_step(handle) {
+                continue;
+            }
+            let Some(decl) = context.machine_decl(source) else {
+                continue;
+            };
+            let declaration_source_id = decl.name.source_span().source_id;
+            if !audited_files.contains_key(declaration_source_id.0)
+                || decl.bodyless
+                || decl.boundary
+                || decl.type_parameters.is_empty()
+                || context.enclosing_machine_parameters(source).is_some()
+            {
+                continue;
+            }
+            if !super::structural_laws::is_abstract_trait_law(context, decl)
+                && !super::structural_laws::is_callable_generic_proof_machine(context, decl)
+                && super::structural_laws::has_identity_ensures_clause(context, decl)
+            {
+                return Err(crate::reject(
+                    bootstrap_machine,
+                    crate::SourceOrigin::of(decl.name.source_span()),
+                    format!(
+                        "uninstantiated generic machine `{}` declares an `Identity` ensures contract that cannot be checked abstractly",
+                        decl.name.as_str(context.syntax)
+                    ),
+                ));
+            }
+        }
+    }
     if !declaration_roots {
         // Template planning can only add machines from an already checked file.
         let mut checked_files = arena::FlatFnvMap::new();
