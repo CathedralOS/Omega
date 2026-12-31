@@ -4958,6 +4958,37 @@ data ContractSpanLookup [copy] {
     span: |sym_tables|::MachineContractSpan;
 }
 
+data BoundaryContractLookup [copy] {
+    found: bool8;
+    row: |sym_tables|::BoundaryContractRow;
+}
+
+machine lookup_boundary_contract(
+    catalog: @|sym_tables|::SymbolicCatalog,
+    boundary_id: u32
+) -> BoundaryContractLookup
+    reaches none
+{
+    let rows: @[|sym_tables|::BoundaryContractRow] = |dynamic_buffer|::as_slice::<|sym_tables|::BoundaryContractRow>(@catalog.boundary_contracts);
+    scan_boundary_contracts(rows, boundary_id, rows.length)
+
+    machine scan_boundary_contracts(
+        rows: @[|sym_tables|::BoundaryContractRow],
+        target_id: u32,
+        remaining: u64
+    ) -> BoundaryContractLookup
+        requires remaining <= rows.length
+        reaches none
+        terminates by remaining
+    {
+        transition {
+            remaining == 0u64 -> BoundaryContractLookup { found: false, row: |sym_tables|::BoundaryContractRow { .. } },
+            rows[remaining - 1u64].boundary_id == target_id -> BoundaryContractLookup { found: true, row: rows[remaining - 1u64] },
+            _ -> scan_boundary_contracts(rows, target_id, remaining - 1u64)
+        }
+    }
+}
+
 machine lookup_machine_contract_span(
     catalog: @|sym_tables|::SymbolicCatalog,
     machine_id: u32
@@ -7031,6 +7062,206 @@ machine build_machine_with_scratch(
                         match |dynamic_buffer|::push_in_place::<|lp_edges|::Actual>(@mutable scratch.call_actuals, actual) {
                             false -> false,
                             true -> collect_call_actuals_loop(program, scratch, args_start, arg_count, offset + 1u64)
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine build_boundary_call_param_remap(
+        program: @|lowered_program|::LoweredProgram,
+        scratch: @mutable WaveBuilderScratch,
+        param_start: u32,
+        param_len: u32,
+        args_start: u64,
+        arg_count: u64
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+    {
+        |dynamic_buffer|::clear::<u32>(@mutable scratch.extra.call_remap_from_vals);
+        |dynamic_buffer|::clear::<u32>(@mutable scratch.extra.call_remap_to_terms);
+        |dynamic_buffer|::clear::<u64>(@mutable scratch.extra.call_remap_from_places);
+        |dynamic_buffer|::clear::<u64>(@mutable scratch.extra.call_remap_to_places);
+        transition arg_count == 0u64 {
+            true -> true,
+            false -> walk_boundary_args(program, scratch, param_start as u64, param_len as u64, args_start, arg_count, 0u64)
+        }
+
+        machine walk_boundary_args(
+            program: @|lowered_program|::LoweredProgram,
+            scratch: @mutable WaveBuilderScratch,
+            p_start: u64,
+            p_len: u64,
+            args_start: u64,
+            arg_count: u64,
+            param_idx: u64
+        ) -> bool8
+            requires param_idx <= arg_count
+            reaches |virtual_memory|::OsPageMemory
+            terminates by arg_count - param_idx
+        {
+            let outcome: bool8 = match param_idx == arg_count {
+                true -> true,
+                false -> {
+                    let aslot: u64 = args_start +| param_idx;
+                    match aslot >= program.args.length {
+                        true -> true,
+                        false -> {
+                            let arg_inst_id: u32 = |lowered_program|::args_at(program, aslot);
+                            let arg_term: u32 = read_u32_map(@scratch.inst_scalar_terms, arg_inst_id);
+                            let raw_arg_place: u32 = read_u32_map(@scratch.inst_place_ids, arg_inst_id);
+                            let arg_local: u32 = read_u32_map(@scratch.extra.mut_state.inst_source_local, arg_inst_id);
+                            let ver_place: u32 = match arg_local != 0u32 {
+                                true -> read_u32_map(@scratch.extra.mut_state.block_local_place, arg_local),
+                                false -> 0u32
+                            };
+                            let arg_place: u32 = match ver_place != 0u32 {
+                                true -> ver_place,
+                                false -> raw_arg_place
+                            };
+                            let pos_key: u32 = ((param_idx +| 1u64) & 4294967295u64) as u32;
+                            let psyms: @[u32] = |dynamic_buffer|::as_slice::<u32>(@program.symbolic_catalog.boundary_param_syms);
+                            let sym_key: u32 = match param_idx < p_len && (p_start +| param_idx) < psyms.length {
+                                true -> psyms[p_start +| param_idx],
+                                false -> 0u32
+                            };
+                            let sym_ok: bool8 = match sym_key != 0u32 {
+                                false -> true,
+                                true -> {
+                                    let t_ok: bool8 = match arg_term != |sa|::SYMBOLIC_NONE {
+                                        false -> true,
+                                        true ->
+                                            |dynamic_buffer|::push_in_place::<u32>(@mutable scratch.extra.call_remap_from_vals, sym_key) && |dynamic_buffer|::push_in_place::<u32>(
+                                                @mutable scratch.extra.call_remap_to_terms,
+                                                arg_term
+                                            )
+                                    };
+                                    match t_ok && arg_place != 0u32 {
+                                        false -> t_ok,
+                                        true ->
+                                            |dynamic_buffer|::push_in_place::<u64>(@mutable scratch.extra.call_remap_from_places, sym_key as u64)
+                                                && |dynamic_buffer|::push_in_place::<u64>(@mutable scratch.extra.call_remap_to_places, arg_place as u64)
+                                    }
+                                }
+                            };
+                            let pos_ok: bool8 = match sym_ok && sym_key != pos_key {
+                                false -> sym_ok,
+                                true -> {
+                                    let t_ok: bool8 = match arg_term != |sa|::SYMBOLIC_NONE {
+                                        false -> true,
+                                        true ->
+                                            |dynamic_buffer|::push_in_place::<u32>(@mutable scratch.extra.call_remap_from_vals, pos_key) && |dynamic_buffer|::push_in_place::<u32>(
+                                                @mutable scratch.extra.call_remap_to_terms,
+                                                arg_term
+                                            )
+                                    };
+                                    match t_ok && arg_place != 0u32 {
+                                        false -> t_ok,
+                                        true ->
+                                            |dynamic_buffer|::push_in_place::<u64>(@mutable scratch.extra.call_remap_from_places, pos_key as u64)
+                                                && |dynamic_buffer|::push_in_place::<u64>(@mutable scratch.extra.call_remap_to_places, arg_place as u64)
+                                    }
+                                }
+                            };
+                            match !pos_ok {
+                                true -> false,
+                                false -> walk_boundary_args(program, scratch, p_start, p_len, args_start, arg_count, param_idx + 1u64)
+                            }
+                        }
+                    }
+                }
+            };
+            outcome
+        }
+    }
+
+    machine emit_boundary_guarantees_loop(
+        program: @mutable |lowered_program|::LoweredProgram,
+        scratch: @mutable WaveBuilderScratch,
+        inv_id: u32,
+        boundary_sym: u32,
+        block_id: u32,
+        inst_id: u32,
+        ens_start: u32,
+        ens_len: u32,
+        offset: u32,
+        pt_after: |lp_obl|::ProgramPoint
+    ) -> bool8
+        requires offset <= ens_len
+        reaches |virtual_memory|::OsPageMemory
+        terminates by ens_len - offset
+    {
+        let outcome: bool8 = match offset == ens_len {
+            true -> true,
+            false -> {
+                let slot: u64 = (ens_start as u64) +| (offset as u64);
+                let clauses_slice: @[u32] = |dynamic_buffer|::as_slice::<u32>(@program.symbolic_catalog.boundary_clauses);
+                match slot >= clauses_slice.length {
+                    true -> false,
+                    false -> {
+                        let raw_prop_id: u32 = clauses_slice[slot];
+                        let from_v: @[u32] = |dynamic_buffer|::as_slice::<u32>(@scratch.extra.call_remap_from_vals);
+                        let to_t: @[u32] = |dynamic_buffer|::as_slice::<u32>(@scratch.extra.call_remap_to_terms);
+                        let from_p: @[u64] = |dynamic_buffer|::as_slice::<u64>(@scratch.extra.call_remap_from_places);
+                        let to_p: @[u64] = |dynamic_buffer|::as_slice::<u64>(@scratch.extra.call_remap_to_places);
+                        let transplanted: u32 = match from_v.length == to_t.length && from_p.length == to_p.length {
+                            true ->
+                                transplant_prop_between_arenas(
+                                    @mutable program.wave_tables.body_props,
+                                    @program.symbolic_catalog.contract_props,
+                                    raw_prop_id,
+                                    from_v,
+                                    to_t,
+                                    from_p,
+                                    to_p
+                                ),
+                            false -> |sa|::SYMBOLIC_NONE
+                        };
+                        let step_ok: bool8 = match transplanted == |sa|::SYMBOLIC_NONE {
+                            true -> true,
+                            false -> {
+                                let prems: @[u32] = |dynamic_buffer|::as_slice::<u32>(@scratch.entry_premises);
+                                let know_id: u32 = |lp_know|::knowledge_table_push(
+                                    @mutable program.wave_tables.knowledge,
+                                    transplanted,
+                                    pt_after,
+                                    |lp_val|::Justification {
+                                        kind: |lp_val|::JUST_CALLEE_GUARANTEE,
+                                        primary_id: inv_id as u64,
+                                        clause_or_selected: offset as u64,
+                                        holds: true
+                                    },
+                                    prems
+                                );
+                                know_id != 0u32 && |dynamic_buffer|::push_in_place::<|sym_tables|::AppliedOperationRow>(
+                                    @mutable program.wave_tables.auxiliary.applied_operations,
+                                    |sym_tables|::AppliedOperationRow {
+                                        callee_machine_id: boundary_sym,
+                                        has_site: true,
+                                        site_block: block_id,
+                                        site_operation: inst_id,
+                                        statement_prop_id: transplanted
+                                    }
+                                )
+                            }
+                        };
+                        match !step_ok {
+                            true -> false,
+                            false ->
+                                emit_boundary_guarantees_loop(
+                                    program,
+                                    scratch,
+                                    inv_id,
+                                    boundary_sym,
+                                    block_id,
+                                    inst_id,
+                                    ens_start,
+                                    ens_len,
+                                    offset + 1u32,
+                                    pt_after
+                                )
                         }
                     }
                 }
@@ -14759,7 +14990,7 @@ machine build_machine_with_scratch(
                             && |dynamic_buffer|::push_in_place::<u64>(@mutable scratch.extra.call_remap_to_places, call_res_place as u64)
                     }
                 };
-                let guar_ok: bool8 = match res_bind_ok && callee_span.found && callee_span.span.ensures_len > 0u32 {
+                let call_guar_ok: bool8 = match res_bind_ok && callee_span.found && callee_span.span.ensures_len > 0u32 {
                     false -> res_bind_ok,
                     true ->
                         emit_callee_guarantees_loop(
@@ -14774,6 +15005,45 @@ machine build_machine_with_scratch(
                             0u32,
                             pt_after
                         )
+                };
+                let b_contract: BoundaryContractLookup = match call_guar_ok && op == |lowered_program|::OP_BOUNDARY_CALL && boundary_sym != 0u32 {
+                    true -> lookup_boundary_contract(@program.symbolic_catalog, boundary_sym),
+                    false -> BoundaryContractLookup { found: false, row: |sym_tables|::BoundaryContractRow { .. } }
+                };
+                let guar_ok: bool8 = match call_guar_ok && b_contract.found && b_contract.row.ensures_len > 0u32 {
+                    false -> call_guar_ok,
+                    true -> {
+                        let b_remap_ok: bool8 = build_boundary_call_param_remap(
+                            @$program,
+                            scratch,
+                            b_contract.row.param_start,
+                            b_contract.row.param_len,
+                            inst.arg_b as u64,
+                            inst.imm_u64
+                        );
+                        let b_res_v_ok: bool8 = match b_remap_ok && val_term != |sa|::SYMBOLIC_NONE {
+                            true ->
+                                |dynamic_buffer|::push_in_place::<u32>(@mutable scratch.extra.call_remap_from_vals, CONTRACT_RESULT_PLACE_ID)
+                                    && |dynamic_buffer|::push_in_place::<u32>(@mutable scratch.extra.call_remap_to_terms, val_term),
+                            false -> b_remap_ok
+                        };
+                        let b_res_p_ok: bool8 = b_res_v_ok && |dynamic_buffer|::push_in_place::<u64>(
+                            @mutable scratch.extra.call_remap_from_places,
+                            CONTRACT_RESULT_PLACE_ID as u64
+                        ) && |dynamic_buffer|::push_in_place::<u64>(@mutable scratch.extra.call_remap_to_places, call_res_place as u64);
+                        b_res_p_ok && emit_boundary_guarantees_loop(
+                            program,
+                            scratch,
+                            inv_id,
+                            boundary_sym,
+                            block_id,
+                            inst_id,
+                            b_contract.row.ensures_start,
+                            b_contract.row.ensures_len,
+                            0u32,
+                            pt_after
+                        )
+                    }
                 };
                 let ret_inv_ok: bool8 = match guar_ok && nominal_data_symbol_for_type(@program.types.pool, inst.type_id) != 0u32 {
                     false -> guar_ok,

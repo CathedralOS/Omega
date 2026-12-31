@@ -880,7 +880,8 @@ public machine lower_boundary_symbolic_contract_with_predicates(
                                                         ens_slice.length > 0u64 -> ens_slice[0u64],
                                                         _ -> 0u32
                                                     };
-                                                    let pushed_id: u32 = |sym_tables|::symbolic_catalog_push_boundary_contract(
+                                                    let pushed_id: u32 = push_boundary_contract_with_scope_params(
+                                                        @scope,
                                                         catalog,
                                                         boundary_symbol,
                                                         req_slice,
@@ -913,6 +914,71 @@ public machine lower_boundary_symbolic_contract_with_predicates(
             }
     };
     outcome
+
+    machine push_boundary_contract_with_scope_params(
+        scope: @|sc|::ClauseScope,
+        catalog: @mutable |sym_tables|::SymbolicCatalog,
+        boundary_symbol: u32,
+        req_slice: @[u32],
+        ens_slice: @[u32],
+        dom_slice: @[|sym_tables|::BoundaryDomainReqRow],
+        crash_ceiling_kind: u8,
+        flags_u8: u8
+    ) -> u32
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let bindings: @[|sc|::ClauseBindingRow] = |dynamic_buffer|::as_slice::<|sc|::ClauseBindingRow>(@scope.bindings);
+        let outcome: u32 = match |dynamic_buffer|::allocate::<u32>(bindings.length) {
+            |dynamic_buffer|::CreateOutcome::Failed -> 0u32,
+            |dynamic_buffer|::CreateOutcome::Ok { buffer as p_init } -> {
+                mutable param_syms: |dynamic_buffer|::DynamicBuffer<u32> = move p_init;
+                let filled_ok: bool8 = collect_scope_param_place_ids(bindings, 0u64, @mutable param_syms);
+                let pushed: u32 = match filled_ok {
+                    false -> 0u32,
+                    true ->
+                        |sym_tables|::symbolic_catalog_push_boundary_contract_with_params(
+                            catalog,
+                            boundary_symbol,
+                            req_slice,
+                            ens_slice,
+                            dom_slice,
+                            |dynamic_buffer|::as_slice::<u32>(@param_syms),
+                            crash_ceiling_kind,
+                            flags_u8
+                        )
+                };
+                |dynamic_buffer|::release::<u32>(move param_syms);
+                pushed
+            }
+        };
+        outcome
+
+        machine collect_scope_param_place_ids(
+            bindings: @[|sc|::ClauseBindingRow],
+            cursor: u64,
+            out_syms: @mutable |dynamic_buffer|::DynamicBuffer<u32>
+        ) -> bool8
+            requires cursor <= bindings.length
+            reaches |virtual_memory|::OsPageMemory
+            terminates by bindings.length - cursor
+        {
+            let ok: bool8 = match cursor == bindings.length {
+                true -> true,
+                false -> {
+                    let row: |sc|::ClauseBindingRow = bindings[cursor];
+                    let step_ok: bool8 = match row.is_result {
+                        true -> true,
+                        false -> |dynamic_buffer|::push_in_place::<u32>(out_syms, row.place_id)
+                    };
+                    match step_ok {
+                        false -> false,
+                        true -> collect_scope_param_place_ids(bindings, cursor + 1u64, out_syms)
+                    }
+                }
+            };
+            ok
+        }
+    }
 
     machine collect_boundary_param_domains_loop(
         scope: @|sc|::ClauseScope,

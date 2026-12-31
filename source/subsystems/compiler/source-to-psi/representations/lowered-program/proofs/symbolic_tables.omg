@@ -63,6 +63,8 @@ public data BoundaryContractRow [copy] {
     ensures_len: u32;
     domain_req_start: u32;
     domain_req_len: u32;
+    param_start: u32;
+    param_len: u32;
     crash_ceiling_kind: u8;
     flags: u8;
 }
@@ -213,6 +215,7 @@ public data SymbolicCatalog [linear] {
     boundary_contracts: |dynamic_buffer|::DynamicBuffer<BoundaryContractRow>;
     boundary_clauses: |dynamic_buffer|::DynamicBuffer<u32>;
     boundary_domain_reqs: |dynamic_buffer|::DynamicBuffer<BoundaryDomainReqRow>;
+    boundary_param_syms: |dynamic_buffer|::DynamicBuffer<u32>;
     data_invariants: |dynamic_buffer|::DynamicBuffer<DataInvariantRow>;
     domain_predicates: |dynamic_buffer|::DynamicBuffer<DomainPredicateRow>;
     machine_ranks: |dynamic_buffer|::DynamicBuffer<MachineRankRow>;
@@ -626,38 +629,53 @@ public machine symbolic_catalog_create(
                                                             |sa|::symbolic_arena_release(move contract_props);
                                                             SymbolicCatalogCreateOutcome::Failed
                                                         },
-                                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as math_predicate_param_vals } -> {
-                                                            let {
-                                                                first as machine_spans,
-                                                                second as machine_requires,
-                                                                third as machine_ensures,
-                                                                fourth as machine_memberships
-                                                            } = move first_quad;
-                                                            let {
-                                                                first as boundary_contracts,
-                                                                second as boundary_clauses,
-                                                                third as boundary_domain_reqs,
-                                                                fourth as data_invariants
-                                                            } = move second_quad;
-                                                            SymbolicCatalogCreateOutcome::Ok {
-                                                                catalog: SymbolicCatalog {
-                                                                    contract_props: move contract_props,
-                                                                    machine_spans: move machine_spans,
-                                                                    machine_requires: move machine_requires,
-                                                                    machine_ensures: move machine_ensures,
-                                                                    machine_memberships: move machine_memberships,
-                                                                    boundary_contracts: move boundary_contracts,
-                                                                    boundary_clauses: move boundary_clauses,
-                                                                    boundary_domain_reqs: move boundary_domain_reqs,
-                                                                    data_invariants: move data_invariants,
-                                                                    domain_predicates: move domain_predicates,
-                                                                    machine_ranks: move machine_ranks,
-                                                                    math_predicate_defs: move math_predicate_defs,
-                                                                    math_predicate_param_vals: move math_predicate_param_vals,
-                                                                    math_signature: move math_signature
+                                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as math_predicate_param_vals } ->
+                                                            match |dynamic_buffer|::allocate::<u32>(0u64) {
+                                                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                                                    |dynamic_buffer|::release::<u32>(move math_predicate_param_vals);
+                                                                    |dynamic_buffer|::release::<MathPredicateDefRow>(move math_predicate_defs);
+                                                                    |dynamic_buffer|::release::<MachineRankRow>(move machine_ranks);
+                                                                    |dynamic_buffer|::release::<DomainPredicateRow>(move domain_predicates);
+                                                                    release_lazy_quad::<BoundaryContractRow, u32, BoundaryDomainReqRow, DataInvariantRow>(move second_quad);
+                                                                    release_lazy_quad::<MachineContractSpan, ContractClauseRow, ContractClauseRow, ContractMembershipRow>(move first_quad);
+                                                                    math_signature_release(move math_signature);
+                                                                    |sa|::symbolic_arena_release(move contract_props);
+                                                                    SymbolicCatalogCreateOutcome::Failed
+                                                                },
+                                                                |dynamic_buffer|::CreateOutcome::Ok { buffer as boundary_param_syms } -> {
+                                                                    let {
+                                                                        first as machine_spans,
+                                                                        second as machine_requires,
+                                                                        third as machine_ensures,
+                                                                        fourth as machine_memberships
+                                                                    } = move first_quad;
+                                                                    let {
+                                                                        first as boundary_contracts,
+                                                                        second as boundary_clauses,
+                                                                        third as boundary_domain_reqs,
+                                                                        fourth as data_invariants
+                                                                    } = move second_quad;
+                                                                    SymbolicCatalogCreateOutcome::Ok {
+                                                                        catalog: SymbolicCatalog {
+                                                                            contract_props: move contract_props,
+                                                                            machine_spans: move machine_spans,
+                                                                            machine_requires: move machine_requires,
+                                                                            machine_ensures: move machine_ensures,
+                                                                            machine_memberships: move machine_memberships,
+                                                                            boundary_contracts: move boundary_contracts,
+                                                                            boundary_clauses: move boundary_clauses,
+                                                                            boundary_domain_reqs: move boundary_domain_reqs,
+                                                                            boundary_param_syms: move boundary_param_syms,
+                                                                            data_invariants: move data_invariants,
+                                                                            domain_predicates: move domain_predicates,
+                                                                            machine_ranks: move machine_ranks,
+                                                                            math_predicate_defs: move math_predicate_defs,
+                                                                            math_predicate_param_vals: move math_predicate_param_vals,
+                                                                            math_signature: move math_signature
+                                                                        }
+                                                                    }
                                                                 }
                                                             }
-                                                        }
                                                     }
                                             }
                                     }
@@ -683,6 +701,7 @@ public machine symbolic_catalog_release(
         boundary_contracts,
         boundary_clauses,
         boundary_domain_reqs,
+        boundary_param_syms,
         data_invariants,
         domain_predicates,
         machine_ranks,
@@ -696,6 +715,7 @@ public machine symbolic_catalog_release(
     |dynamic_buffer|::release::<MachineRankRow>(move machine_ranks);
     |dynamic_buffer|::release::<DomainPredicateRow>(move domain_predicates);
     |dynamic_buffer|::release::<DataInvariantRow>(move data_invariants);
+    |dynamic_buffer|::release::<u32>(move boundary_param_syms);
     |dynamic_buffer|::release::<BoundaryDomainReqRow>(move boundary_domain_reqs);
     |dynamic_buffer|::release::<u32>(move boundary_clauses);
     |dynamic_buffer|::release::<BoundaryContractRow>(move boundary_contracts);
@@ -719,6 +739,7 @@ public machine symbolic_catalog_clear(
     |dynamic_buffer|::clear::<BoundaryContractRow>(@mutable catalog.boundary_contracts);
     |dynamic_buffer|::clear::<u32>(@mutable catalog.boundary_clauses);
     |dynamic_buffer|::clear::<BoundaryDomainReqRow>(@mutable catalog.boundary_domain_reqs);
+    |dynamic_buffer|::clear::<u32>(@mutable catalog.boundary_param_syms);
     |dynamic_buffer|::clear::<DataInvariantRow>(@mutable catalog.data_invariants);
     |dynamic_buffer|::clear::<DomainPredicateRow>(@mutable catalog.domain_predicates);
     |dynamic_buffer|::clear::<MachineRankRow>(@mutable catalog.machine_ranks);
@@ -863,15 +884,42 @@ public machine symbolic_catalog_push_boundary_contract(
 ) -> u32
     reaches |virtual_memory|::OsPageMemory
 {
+    let empty_params: [u32; 0] = [];
+    symbolic_catalog_push_boundary_contract_with_params(
+        catalog,
+        boundary_id,
+        requires_prop_ids,
+        ensures_prop_ids,
+        domain_reqs,
+        @empty_params[..],
+        crash_ceiling_kind,
+        flags
+    )
+}
+
+public machine symbolic_catalog_push_boundary_contract_with_params(
+    catalog: @mutable SymbolicCatalog,
+    boundary_id: u32,
+    requires_prop_ids: @[u32],
+    ensures_prop_ids: @[u32],
+    domain_reqs: @[BoundaryDomainReqRow],
+    param_syms: @[u32],
+    crash_ceiling_kind: u8,
+    flags: u8
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
     let prop_limit: u64 = catalog.contract_props.props.prop_nodes.length;
     let valid_clauses: bool8 = valid_contract_props_loop(requires_prop_ids, prop_limit, 0u64) && valid_contract_props_loop(ensures_prop_ids, prop_limit, 0u64)
         && valid_domain_reqs_loop(domain_reqs, prop_limit, 0u64);
     let contract_count: u64 = catalog.boundary_contracts.length;
     let clause_mark: u64 = catalog.boundary_clauses.length;
     let domain_mark: u64 = catalog.boundary_domain_reqs.length;
+    let param_mark: u64 = catalog.boundary_param_syms.length;
     let reqs_fit: bool8 = clause_mark <= TABLES_HANDLE_LIMIT && requires_prop_ids.length <= TABLES_HANDLE_LIMIT - clause_mark;
     let doms_fit: bool8 = domain_mark <= TABLES_HANDLE_LIMIT && domain_reqs.length <= TABLES_HANDLE_LIMIT - domain_mark;
-    let outcome: u32 = match valid_clauses && reqs_fit && doms_fit && contract_count < TABLES_HANDLE_LIMIT {
+    let params_fit: bool8 = param_mark <= TABLES_HANDLE_LIMIT && param_syms.length <= TABLES_HANDLE_LIMIT - param_mark;
+    let outcome: u32 = match valid_clauses && reqs_fit && doms_fit && params_fit && contract_count < TABLES_HANDLE_LIMIT {
         false -> 0u32,
         true -> {
             let reqs_ok: bool8 = match requires_prop_ids.length == 0u64 {
@@ -896,10 +944,19 @@ public machine symbolic_catalog_push_boundary_contract(
                         false -> |dynamic_buffer|::extend_from_slice_in_place::<BoundaryDomainReqRow>(@mutable catalog.boundary_domain_reqs, domain_reqs)
                     }
             };
-            match dom_ok && ens_fit {
+            let param_ok: bool8 = match dom_ok {
+                false -> false,
+                true ->
+                    match param_syms.length == 0u64 {
+                        true -> true,
+                        false -> |dynamic_buffer|::extend_from_slice_in_place::<u32>(@mutable catalog.boundary_param_syms, param_syms)
+                    }
+            };
+            match param_ok && ens_fit {
                 false -> {
                     |dynamic_buffer|::truncate::<u32>(@mutable catalog.boundary_clauses, clause_mark);
                     |dynamic_buffer|::truncate::<BoundaryDomainReqRow>(@mutable catalog.boundary_domain_reqs, domain_mark);
+                    |dynamic_buffer|::truncate::<u32>(@mutable catalog.boundary_param_syms, param_mark);
                     0u32
                 },
                 true -> {
@@ -911,6 +968,8 @@ public machine symbolic_catalog_push_boundary_contract(
                         ensures_len: ensures_prop_ids.length as u32,
                         domain_req_start: domain_mark as u32,
                         domain_req_len: domain_reqs.length as u32,
+                        param_start: param_mark as u32,
+                        param_len: param_syms.length as u32,
                         crash_ceiling_kind: crash_ceiling_kind,
                         flags: flags
                     };
@@ -918,6 +977,7 @@ public machine symbolic_catalog_push_boundary_contract(
                         false -> {
                             |dynamic_buffer|::truncate::<u32>(@mutable catalog.boundary_clauses, clause_mark);
                             |dynamic_buffer|::truncate::<BoundaryDomainReqRow>(@mutable catalog.boundary_domain_reqs, domain_mark);
+                            |dynamic_buffer|::truncate::<u32>(@mutable catalog.boundary_param_syms, param_mark);
                             0u32
                         },
                         true -> (contract_count + 1u64) as u32
