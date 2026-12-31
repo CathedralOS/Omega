@@ -647,6 +647,38 @@ impl<'source> Known<'source> {
                 }
                 continue;
             }
+            // Keep the order between the actual scalar operands as well as
+            // its expanded form. Endpoint chains (e.g. a widening followed by
+            // saturating arithmetic) use the defining values as witnesses.
+            if transport.selected.len() > 1
+                && matches!(
+                    transported.as_ref(),
+                    Proposition::LessOrEqual(..) | Proposition::LessThan(..)
+                )
+                && let Proposition::Equal(ScalarTerm::Value { id, .. }, ScalarTerm::Boolean(_))
+                | Proposition::Equal(ScalarTerm::Boolean(_), ScalarTerm::Value { id, .. }) =
+                    fact.proposition()
+                && let Some(Some(slot)) = defined.get(*id)
+                && let equation = self.equations[*slot]
+                && let Ok(order @ (Proposition::LessOrEqual(..) | Proposition::LessThan(..))) =
+                    check_value_equality_denotation(
+                        context,
+                        fact.proposition(),
+                        std::iter::once(self.facts[equation].proposition()),
+                    )
+                && &order != transported.as_ref()
+            {
+                flatten_owned(
+                    order,
+                    Origin::Transport {
+                        premise: index,
+                        equalities: vec![equation],
+                    },
+                    None,
+                    &mut self.facts,
+                    conjuncts,
+                );
+            }
             // Capture only the equations available before this derivation.
             // Adding its consequence below cannot make it its own premise.
             let origin = Origin::Transport {

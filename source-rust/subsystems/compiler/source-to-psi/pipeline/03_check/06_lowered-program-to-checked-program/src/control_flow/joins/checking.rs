@@ -997,6 +997,15 @@ pub(crate) fn check<'a>(
                                 target,
                                 &current,
                                 &required,
+                                ArrivalFacts::ScalarObservations,
+                            )
+                        })
+                        .or_else(|| {
+                            multi_arrival_parameter_fallback(
+                                machine,
+                                target,
+                                &current,
+                                &required,
                                 ArrivalFacts::ParametersAndGuards,
                             )
                         })
@@ -1253,6 +1262,7 @@ fn single_arrival_identity_fallback(
 }
 
 enum ArrivalFacts {
+    ScalarObservations,
     ParametersAndGuards,
     DirectEqualities,
 }
@@ -1341,6 +1351,25 @@ fn multi_arrival_parameter_fallback(
             let mut kept_parts = Vec::new();
             for part in arm_parts {
                 let retain = match facts {
+                    // A storage observation may not survive substitution on every
+                    // arrival. Keep independent scalar constraints in the same
+                    // arm, including ranges not mentioning the Boolean result.
+                    // As for every inferred predicate, recheck ALL incoming edges.
+                    ArrivalFacts::ScalarObservations => {
+                        let mut observes_storage = false;
+                        part.visit_scalar_terms(|term| {
+                            observes_storage |= matches!(
+                                term,
+                                ScalarTerm::StructuralRead { .. }
+                                    | ScalarTerm::BooleanField { .. }
+                                    | ScalarTerm::IntegerField { .. }
+                                    | ScalarTerm::IeeeFloatField { .. }
+                                    | ScalarTerm::ViewExtent { .. }
+                                    | ScalarTerm::ByteSequencePredicate { .. }
+                            );
+                        });
+                        !observes_storage
+                    }
                     ArrivalFacts::ParametersAndGuards => {
                         mentions_join_parameter(part) || is_literal_guard(part)
                     }

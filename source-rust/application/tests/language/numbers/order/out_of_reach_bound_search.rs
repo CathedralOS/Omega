@@ -17,7 +17,8 @@ fn saved_span_guard_retains_the_narrowing_bound() {
 
 #[test]
 fn saturating_difference_keeps_the_projected_upper_bound() {
-    let location = include_str!("../../../fixtures/numbers/run/projected_saturating_bound/main.omg");
+    let location =
+        include_str!("../../../fixtures/numbers/run/projected_saturating_bound/main.omg");
     program::assert_silent_return(location);
     let too_wide = location
         .replace("extent: u32", "extent: u64")
