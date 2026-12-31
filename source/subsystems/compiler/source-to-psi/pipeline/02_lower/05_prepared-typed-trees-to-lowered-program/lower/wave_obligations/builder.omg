@@ -10456,7 +10456,7 @@ machine build_machine_with_scratch(
                             |lp_obl|::ObligationRow {
                                 kind: |lp_obl|::OBL_CALL_REQUIREMENT,
                                 primary_id: inv_id as u64,
-                                secondary_id: cursor,
+                                secondary_id: scratch.call_requirements.length,
                                 aux_tag: |lp_edges|::CALLEE_SELECTED,
                                 aux_id: final_goal as u64,
                                 created_at: before

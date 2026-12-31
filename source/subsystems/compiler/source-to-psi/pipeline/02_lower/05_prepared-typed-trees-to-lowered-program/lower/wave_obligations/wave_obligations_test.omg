@@ -1044,3 +1044,153 @@ public machine test_single_init_mut_slice_preserves_entry_place_and_reassigned_v
         }
     }
 }
+
+public machine test_boundary_call_requires_zero_based_secondary_id()
+    satisfies WaveObligationsTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |lowered_program|::lowered_program_create() {
+        |lowered_program|::LoweredProgramCreateOutcome::Failed -> assert_true(false),
+        |lowered_program|::LoweredProgramCreateOutcome::Ok { program as prog_init } -> {
+            mutable program: |lowered_program|::LoweredProgram = move prog_init;
+
+            // Seed an earlier boundary member (100) at global cursor 0, then target
+            // member (200) with two scalar-bound requires at cursors 1..2 plus a
+            // fail-closed BOUNDARY_REQ_UNPROVED row at cursor 3.
+            assert_true(|lowered_program|::append_boundary_requires(
+                @mutable program,
+                |lowered_program|::BoundaryRequirementPrecondition {
+                    member: 100u32,
+                    param_index: 1u32,
+                    kind: |lowered_program|::BOUNDARY_REQ_SCALAR_BOUND,
+                    lower: true,
+                    upper: true,
+                    endpoint: 0i128,
+                    ..
+                }
+            ));
+            assert_true(|lowered_program|::append_boundary_requires(
+                @mutable program,
+                |lowered_program|::BoundaryRequirementPrecondition {
+                    member: 200u32,
+                    param_index: 0u32,
+                    kind: |lowered_program|::BOUNDARY_REQ_SCALAR_BOUND,
+                    lower: true,
+                    upper: true,
+                    endpoint: 0i128,
+                    ..
+                }
+            ));
+            assert_true(|lowered_program|::append_boundary_requires(
+                @mutable program,
+                |lowered_program|::BoundaryRequirementPrecondition {
+                    member: 200u32,
+                    param_index: 1u32,
+                    kind: |lowered_program|::BOUNDARY_REQ_SCALAR_BOUND,
+                    lower: true,
+                    upper: true,
+                    endpoint: 0i128,
+                    ..
+                }
+            ));
+            assert_true(|lowered_program|::append_boundary_requires(
+                @mutable program,
+                |lowered_program|::BoundaryRequirementPrecondition {
+                    member: 200u32,
+                    kind: |lowered_program|::BOUNDARY_REQ_UNPROVED,
+                    ..
+                }
+            ));
+
+            // Inst 1: const 0u64; Inst 2: const 0u64; Inst 3: OP_BOUNDARY_CALL member=200(1, 2)
+            assert_true(|lowered_program|::set_args_at(@mutable program, 0u64, 1u32));
+            assert_true(|lowered_program|::set_args_at(@mutable program, 1u64, 2u32));
+            program.arg_count = 2u32;
+
+            assert_true(|lowered_program|::set_insts_at(
+                @mutable program,
+                0u64,
+                |lowered_program|::LoweredInst {
+                    op: |lowered_program|::OP_CONST_UINT,
+                    type_id: |typed_side|::TYPE_U64,
+                    imm_u64: 0u64,
+                    ..
+                }
+            ));
+            assert_true(|lowered_program|::set_insts_at(
+                @mutable program,
+                1u64,
+                |lowered_program|::LoweredInst {
+                    op: |lowered_program|::OP_CONST_UINT,
+                    type_id: |typed_side|::TYPE_U64,
+                    imm_u64: 0u64,
+                    ..
+                }
+            ));
+            assert_true(|lowered_program|::set_insts_at(
+                @mutable program,
+                2u64,
+                |lowered_program|::LoweredInst {
+                    op: |lowered_program|::OP_BOUNDARY_CALL,
+                    type_id: |typed_side|::TYPE_I32,
+                    selection: 200u32,
+                    arg_b: 0u32,
+                    imm_u64: 2u64,
+                    ..
+                }
+            ));
+            program.inst_count = 3u32;
+
+            assert_true(|lowered_program|::set_blocks_at(
+                @mutable program,
+                0u64,
+                |lowered_program|::LoweredBlock {
+                    inst_start: 0u32,
+                    inst_count: 3u32,
+                    terminator_kind: |lowered_program|::TERM_RETURN,
+                    term_val_a: 3u32,
+                    ..
+                }
+            ));
+            program.block_count = 1u32;
+
+            assert_true(|lowered_program|::set_machines_at(
+                @mutable program,
+                0u64,
+                |lowered_program|::LoweredMachine {
+                    sym_id: 600u32,
+                    spec_id: 0u32,
+                    param_start: 0u32,
+                    param_count: 0u32,
+                    return_type: |typed_side|::TYPE_I32,
+                    entry_block: 1u32,
+                    block_start: 0u32,
+                    block_count: 1u32,
+                    local_start: 0u32,
+                    local_count: 0u32,
+                    assembly_verbatim: false
+                }
+            ));
+            program.machine_count = 1u32;
+
+            let res: |wave_builder|::WaveBuildOutcome = |wave_builder|::build_wave_tables(@mutable program, 0u64, 1u64);
+            assert_true(res.ok && res.machines_built == 1u32);
+
+            let obl_rows: @[|lp_obl|::ObligationRow] = |dynamic_buffer|::as_slice::<|lp_obl|::ObligationRow>(@program.wave_tables.obligations.rows);
+            assert_true(obl_rows.length == 3u64);
+            // Positive: per-invocation secondary_id must be 0-based (0, 1, 2), NOT global cursor (1, 2, 3).
+            assert_true(obl_rows[0u64].kind == |lp_obl|::OBL_CALL_REQUIREMENT && obl_rows[0u64].secondary_id == 0u64);
+            assert_true(obl_rows[1u64].kind == |lp_obl|::OBL_CALL_REQUIREMENT && obl_rows[1u64].secondary_id == 1u64);
+            // Negative twin: BOUNDARY_REQ_UNPROVED emits secondary_id == 2 with PROP_NODE_FALSEHOOD.
+            assert_true(obl_rows[2u64].kind == |lp_obl|::OBL_CALL_REQUIREMENT && obl_rows[2u64].secondary_id == 2u64);
+            let unproved_prop: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(
+                @program.wave_tables.body_props,
+                (obl_rows[2u64].aux_id & 4294967295u64) as u32
+            );
+            assert_true(unproved_prop.found && unproved_prop.node.kind == |sa|::PROP_NODE_FALSEHOOD);
+
+            |lowered_program|::lowered_program_release(move program);
+        }
+    };
+}
