@@ -45,10 +45,11 @@ machine permits(
     owner: u64,
     service: u32
 ) -> bool8 {
+    let authored: bool8 = |ir|::service_row_authored(rows, owner);
     let base: u64 = |ir|::service_row_base(rows, owner);
     let count: u64 = |ir|::service_row_count(rows, owner);
     let symbols: @[u64] = |ir|::service_row_symbols_slice(rows);
-    service == 0 || (base <= symbols.length && count <= symbols.length - base && includes_service(symbols, base, count, service as u64))
+    service == 0 || (authored && base <= symbols.length && count <= symbols.length - base && includes_service(symbols, base, count, service as u64))
 
     machine includes_service(
         symbols: @[u64],
