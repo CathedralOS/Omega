@@ -96,6 +96,22 @@ pub struct MachineBodySpan {
     pub ops_start: u32,
     pub ops_len: u32,
 }
+impl MachineBodySpan {
+    /// Empty body span representing a bodyless machine.
+    pub const EMPTY: Self = Self {
+        slab: 0,
+        blocks_start: 0,
+        blocks_len: 0,
+        ops_start: 0,
+        ops_len: 0,
+    };
+
+    #[inline]
+    pub const fn is_empty(self) -> bool {
+        self.blocks_len == 0
+    }
+}
+
 const _: () =
     assert!(size_of::<MachineBodySpan>() == 20 && !std::mem::needs_drop::<MachineBodySpan>());
 const _: () = {
@@ -335,6 +351,22 @@ fn sparse<T>(column: &[(u32, T)], wave_block: u32) -> Option<&T> {
         .map(|index| &column[index].1)
 }
 impl WaveBodySlab {
+    /// Wave index matching [`MachineBodySpan::slab`] for spans issued by this slab.
+    #[inline]
+    pub const fn index(&self) -> u32 {
+        self.index
+    }
+
+    #[inline]
+    pub fn block_count(&self) -> usize {
+        self.blocks.len()
+    }
+
+    #[inline]
+    pub fn op_count(&self) -> usize {
+        self.ops.len()
+    }
+
     /// Refuse a span issued by another wave instead of reading unrelated rows.
     fn check_owner(&self, span: MachineBodySpan) {
         assert_eq!(span.slab, self.index, "body span belongs to another wave");
@@ -423,5 +455,144 @@ impl WaveBodySlab {
                 }
             })
             .collect()
+    }
+}
+
+/// Flat wave-slab body storage attached to [`crate::Psi`].
+///
+/// `slabs` holds immutable shared [`WaveBodySlab`] waves (`slab.index() == position`),
+/// and `spans` maps each `Psi::machines` slot to its [`MachineBodySpan`].
+/// Boxed slices keep empty modules allocation-free and avoid bare `Vec` fields.
+#[derive(Default, Clone)]
+pub struct WaveBodyTable {
+    slabs: Box<[std::sync::Arc<WaveBodySlab>]>,
+    spans: Box<[MachineBodySpan]>,
+}
+
+const _: () = assert!(size_of::<WaveBodyTable>() == 32);
+
+impl std::fmt::Debug for WaveBodyTable {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let total_blocks: usize = self.slabs.iter().map(|slab| slab.block_count()).sum();
+        let total_ops: usize = self.slabs.iter().map(|slab| slab.op_count()).sum();
+        formatter
+            .debug_struct("WaveBodyTable")
+            .field("slabs", &self.slabs.len())
+            .field("spans", &self.spans.len())
+            .field("total_blocks", &total_blocks)
+            .field("total_ops", &total_ops)
+            .finish()
+    }
+}
+
+impl PartialEq for WaveBodyTable {
+    fn eq(&self, other: &Self) -> bool {
+        if self.spans != other.spans || self.slabs.len() != other.slabs.len() {
+            return false;
+        }
+        let mut needs_content_check = false;
+        for (left_slab, right_slab) in self.slabs.iter().zip(other.slabs.iter()) {
+            if !std::sync::Arc::ptr_eq(left_slab, right_slab) {
+                if left_slab.index() != right_slab.index()
+                    || left_slab.block_count() != right_slab.block_count()
+                    || left_slab.op_count() != right_slab.op_count()
+                {
+                    return false;
+                }
+                needs_content_check = true;
+            }
+        }
+        if !needs_content_check {
+            return true;
+        }
+        for &span in &self.spans {
+            if span.is_empty() {
+                continue;
+            }
+            let slab_index = span.slab as usize;
+            let left_slab = &self.slabs[slab_index];
+            let right_slab = &other.slabs[slab_index];
+            if std::sync::Arc::ptr_eq(left_slab, right_slab) {
+                continue;
+            }
+            if left_slab.materialize_blocks(span) != right_slab.materialize_blocks(span) {
+                return false;
+            }
+        }
+        true
+    }
+}
+
+impl Eq for WaveBodyTable {}
+
+impl WaveBodyTable {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Construct a wave-body table from finished slabs and per-machine spans.
+    ///
+    /// Panics if any slab's `index()` does not match its slot in `slabs` or if
+    /// any non-empty span references an out-of-range slab.
+    pub fn from_parts(
+        slabs: Vec<std::sync::Arc<WaveBodySlab>>,
+        spans: Vec<MachineBodySpan>,
+    ) -> Self {
+        for (position, slab) in slabs.iter().enumerate() {
+            assert_eq!(
+                slab.index() as usize,
+                position,
+                "wave body slab index must match its position in WaveBodyTable"
+            );
+        }
+        for &span in &spans {
+            if !span.is_empty() {
+                assert!(
+                    (span.slab as usize) < slabs.len(),
+                    "machine body span references missing wave slab"
+                );
+            }
+        }
+        Self {
+            slabs: slabs.into_boxed_slice(),
+            spans: spans.into_boxed_slice(),
+        }
+    }
+
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.slabs.is_empty() && self.spans.is_empty()
+    }
+
+    #[inline]
+    pub fn slabs(&self) -> &[std::sync::Arc<WaveBodySlab>] {
+        &self.slabs
+    }
+
+    #[inline]
+    pub fn spans(&self) -> &[MachineBodySpan] {
+        &self.spans
+    }
+
+    #[inline]
+    pub fn slab(&self, index: u32) -> Option<&WaveBodySlab> {
+        self.slabs.get(index as usize).map(std::sync::Arc::as_ref)
+    }
+
+    #[inline]
+    pub fn span(&self, machine_slot: usize) -> Option<MachineBodySpan> {
+        self.spans.get(machine_slot).copied()
+    }
+
+    #[inline]
+    pub fn machine_body(&self, machine_slot: usize) -> Option<(&WaveBodySlab, MachineBodySpan)> {
+        let span = self.span(machine_slot)?;
+        let slab = self.slab(span.slab)?;
+        Some((slab, span))
+    }
+
+    pub fn materialize_blocks(&self, machine_slot: usize) -> Option<Vec<Block>> {
+        let (slab, span) = self.machine_body(machine_slot)?;
+        Some(slab.materialize_blocks(span))
     }
 }

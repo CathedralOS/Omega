@@ -118,7 +118,7 @@ macro_rules! proof_field {
 }
 
 macro_rules! module_wire_record {
-    ($model:ident $layout:tt; $vocabulary:ident, $machines:ident; $($table:ident $field:ident: $codec:ty,)*) => {
+    ($model:ident $layout:tt; $vocabulary:ident, $machines:ident, $wave_bodies:ident; $($table:ident $field:ident: $codec:ty,)*) => {
         struct Module;
         impl Module {
             fn write_column(
@@ -126,7 +126,7 @@ macro_rules! module_wire_record {
                 target_column: usize,
             ) -> Result<(Vec<u8>, psi_declaration_encoding::EncodedIntegerTypes), CodecError> {
                 let $model $layout = module;
-                let _ = ($vocabulary, $machines);
+                let _ = ($vocabulary, $machines, $wave_bodies);
                 let mut writer = Writer::default();
                 $(
                     if columns::$table == target_column {
@@ -164,7 +164,7 @@ macro_rules! module_wire_record {
             // membership. Discard the scratch bytes after each independent row.
             fn close(tables: &mut Tables<Writer>, module: &$model) -> Result<(), CodecError> {
                 let $model $layout = module;
-                let _ = $vocabulary;
+                let _ = ($vocabulary, $wave_bodies);
                 $(
                     <$codec as Field<_>>::write(&mut tables[columns::$table], $field)?;
                     tables[columns::$table].clear();
@@ -188,12 +188,13 @@ macro_rules! module_wire_record {
                 let $machines = columns::rows(
                     tables, MACHINES, count, crate::machine_wire::read_machine_row,
                 )?;
+                let $wave_bodies = terminal_psi::machines::WaveBodyTable::new();
                 Ok($model $layout)
             }
 
             fn write_declarations(writer: &mut Writer, module: &$model) -> Result<(), CodecError> {
                 let $model $layout = module;
-                let _ = $machines;
+                let _ = ($machines, $wave_bodies);
                 Vocabulary::write(writer, $vocabulary)?;
                 let names = machine_names(module)?;
                 $(proof_field!(writer, names, $field, $field, $codec);)*
@@ -212,6 +213,7 @@ module_wire_record! {
         identities,
         entry,
         machines,
+        wave_bodies,
         types: terminal_psi::TypeDeclarations {
             scalar_qualifications,
             structural_types,
@@ -286,7 +288,7 @@ module_wire_record! {
             native_layouts,
         },
     };
-    vocabulary_marker, machines;
+    vocabulary_marker, machines, wave_bodies;
     DECLARATIONS entry: Optional<callable_wire::Callable>,
     IDENTITIES identities: Identities,
     PROOFS theorem_parameters: List<theorem_parameter_wire::Parameter>,

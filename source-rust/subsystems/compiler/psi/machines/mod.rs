@@ -21,7 +21,7 @@ mod block;
 pub mod body_slab;
 pub use body_slab::{
     BlockRow, CompactScalarType, MachineBodySpan, OpRow, Span32, TermRow, WaveBodyBuilder,
-    WaveBodySlab,
+    WaveBodySlab, WaveBodyTable,
 };
 mod calls;
 #[path = "effect-contracts/effect_contracts.rs"]
