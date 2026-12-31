@@ -1437,14 +1437,31 @@ impl RegionPool {
 }
 
 /// Active frontier working state reused across blocks and edges with zero
-/// per-block `Vec` allocations.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+/// per-block `Vec` allocations. Maintains compact `u64` live/non-whole bitsets
+/// in lockstep with `regions` when `bitsets_synced` is true so copies, loads,
+/// stores, join checks, and open-window checks scale with actually-live slots
+/// rather than total places or total borrowed headers in the machine.
+#[derive(Debug, Clone, Default, Eq)]
 pub(super) struct WorkState {
     pub(super) regions: Vec<RegionHandle>,
+    pub(super) live_bits: Vec<u64>,
+    pub(super) non_whole_bits: Vec<u64>,
+    pub(super) live_count: usize,
+    pub(super) bitsets_synced: bool,
     pub(super) erased_sources: Vec<Option<bool>>,
     pub(super) active: Vec<PlaceId>,
     pub(super) claims: claims::ClaimsState,
     pub(super) residents: resident::Contents,
+}
+
+impl PartialEq for WorkState {
+    fn eq(&self, other: &Self) -> bool {
+        self.regions == other.regions
+            && self.erased_sources == other.erased_sources
+            && self.active == other.active
+            && self.claims == other.claims
+            && self.residents == other.residents
+    }
 }
 
 const WORK_STATE_RETENTION_LIMIT: usize = 4_096;
@@ -1452,15 +1469,113 @@ const WORK_STATE_RETENTION_LIMIT: usize = 4_096;
 impl WorkState {
     pub(super) fn clear(&mut self) {
         self.regions.clear();
+        self.live_bits.clear();
+        self.non_whole_bits.clear();
+        self.live_count = 0;
+        self.bitsets_synced = false;
         self.erased_sources.clear();
         self.active.clear();
         self.claims.clear();
         self.residents.clear();
     }
 
+    pub(super) fn init_regions_from_roots(&mut self, roots: &[Option<Root>]) {
+        let place_count = roots.len();
+        let words = place_count.div_ceil(64);
+        self.regions.clear();
+        self.regions.reserve(place_count);
+        self.live_bits.clear();
+        self.live_bits.resize(words, 0);
+        self.non_whole_bits.clear();
+        self.non_whole_bits.resize(words, 0);
+        self.live_count = 0;
+        for (raw, root) in roots.iter().enumerate() {
+            if root.as_ref().is_some_and(|root| root.parameter) {
+                self.regions.push(RegionHandle::WHOLE_AVAILABLE);
+                self.live_bits[raw >> 6] |= 1u64 << (raw & 63);
+                self.live_count += 1;
+            } else {
+                self.regions.push(RegionHandle::NONE);
+            }
+        }
+        self.bitsets_synced = true;
+    }
+
+    #[inline]
+    pub(super) fn set_region(&mut self, raw: usize, handle: RegionHandle) {
+        let previous = self.regions[raw];
+        if previous == handle {
+            return;
+        }
+        self.regions[raw] = handle;
+        if self.bitsets_synced {
+            let word = raw >> 6;
+            let bit = 1u64 << (raw & 63);
+            let was_live = previous.is_some();
+            let is_live = handle.is_some();
+            if was_live != is_live {
+                if is_live {
+                    self.live_bits[word] |= bit;
+                    self.live_count += 1;
+                } else {
+                    self.live_bits[word] &= !bit;
+                    self.live_count -= 1;
+                }
+            }
+            if is_live && handle != RegionHandle::WHOLE_AVAILABLE {
+                self.non_whole_bits[word] |= bit;
+            } else {
+                self.non_whole_bits[word] &= !bit;
+            }
+        }
+    }
+
+    #[inline]
+    pub(super) fn take_region(&mut self, raw: usize) -> RegionHandle {
+        let previous = self.regions[raw];
+        if previous.is_some() {
+            self.set_region(raw, RegionHandle::NONE);
+        }
+        previous
+    }
+
+    #[inline]
+    pub(super) fn has_any_non_whole(&self) -> bool {
+        !self.bitsets_synced || self.non_whole_bits.iter().any(|&word| word != 0)
+    }
+
+    #[cfg(test)]
+    pub(super) fn sync_bitsets_from_regions(&mut self) {
+        let words = self.regions.len().div_ceil(64);
+        self.live_bits.clear();
+        self.live_bits.resize(words, 0);
+        self.non_whole_bits.clear();
+        self.non_whole_bits.resize(words, 0);
+        self.live_count = 0;
+        for (raw, &handle) in self.regions.iter().enumerate() {
+            if handle.is_some() {
+                let word = raw >> 6;
+                let bit = 1u64 << (raw & 63);
+                self.live_bits[word] |= bit;
+                self.live_count += 1;
+                if handle != RegionHandle::WHOLE_AVAILABLE {
+                    self.non_whole_bits[word] |= bit;
+                }
+            }
+        }
+        self.bitsets_synced = true;
+    }
+
     pub(super) fn copy_from(&mut self, source: &Self) {
         self.regions.clear();
         self.regions.extend_from_slice(&source.regions);
+        self.live_bits.clear();
+        self.live_bits.extend_from_slice(&source.live_bits);
+        self.non_whole_bits.clear();
+        self.non_whole_bits
+            .extend_from_slice(&source.non_whole_bits);
+        self.live_count = source.live_count;
+        self.bitsets_synced = source.bitsets_synced;
         self.erased_sources.clear();
         self.erased_sources
             .extend_from_slice(&source.erased_sources);
@@ -1471,26 +1586,57 @@ impl WorkState {
     }
 
     /// Sparse copy preserving exact dense `regions` contents while touching
-    /// only `borrowed_roots` and `active` slots (every other slot is guaranteed
-    /// `RegionHandle::NONE` throughout a machine walk).
+    /// only set bits in `live_bits` (or `borrowed_roots` + `active` for manual
+    /// test states without synced bitsets).
     pub(super) fn copy_from_sparse(&mut self, source: &Self, borrowed_roots: &[usize]) {
         if self.regions.len() != source.regions.len() {
             self.copy_from(source);
             return;
         }
-        for &raw in borrowed_roots {
-            self.regions[raw] = RegionHandle::NONE;
-        }
-        for &place in &self.active {
-            let raw = (place.get() - 1) as usize;
-            self.regions[raw] = RegionHandle::NONE;
-        }
-        for &raw in borrowed_roots {
-            self.regions[raw] = source.regions[raw];
-        }
-        for &place in &source.active {
-            let raw = (place.get() - 1) as usize;
-            self.regions[raw] = source.regions[raw];
+        if self.bitsets_synced
+            && source.bitsets_synced
+            && self.live_bits.len() == source.live_bits.len()
+        {
+            for (word_index, (&dst_word, &src_word)) in
+                self.live_bits.iter().zip(&source.live_bits).enumerate()
+            {
+                let base = word_index << 6;
+                let mut clear_mask = dst_word & !src_word;
+                while clear_mask != 0 {
+                    let bit = clear_mask.trailing_zeros() as usize;
+                    clear_mask &= clear_mask - 1;
+                    self.regions[base + bit] = RegionHandle::NONE;
+                }
+                let mut copy_mask = src_word;
+                while copy_mask != 0 {
+                    let bit = copy_mask.trailing_zeros() as usize;
+                    copy_mask &= copy_mask - 1;
+                    let raw = base + bit;
+                    self.regions[raw] = source.regions[raw];
+                }
+            }
+            self.live_bits.copy_from_slice(&source.live_bits);
+            self.non_whole_bits.copy_from_slice(&source.non_whole_bits);
+            self.live_count = source.live_count;
+        } else {
+            self.bitsets_synced = false;
+            self.live_bits.clear();
+            self.non_whole_bits.clear();
+            self.live_count = 0;
+            for &raw in borrowed_roots {
+                self.regions[raw] = RegionHandle::NONE;
+            }
+            for &place in &self.active {
+                let raw = (place.get() - 1) as usize;
+                self.regions[raw] = RegionHandle::NONE;
+            }
+            for &raw in borrowed_roots {
+                self.regions[raw] = source.regions[raw];
+            }
+            for &place in &source.active {
+                let raw = (place.get() - 1) as usize;
+                self.regions[raw] = source.regions[raw];
+            }
         }
         if !source.erased_sources.is_empty() || !self.erased_sources.is_empty() {
             self.erased_sources.clear();
@@ -1507,6 +1653,12 @@ impl WorkState {
         self.clear();
         if self.regions.capacity() > WORK_STATE_RETENTION_LIMIT {
             self.regions = Vec::new();
+        }
+        if self.live_bits.capacity() > WORK_STATE_RETENTION_LIMIT / 64 {
+            self.live_bits = Vec::new();
+        }
+        if self.non_whole_bits.capacity() > WORK_STATE_RETENTION_LIMIT / 64 {
+            self.non_whole_bits = Vec::new();
         }
         if self.erased_sources.capacity() > WORK_STATE_RETENTION_LIMIT {
             self.erased_sources = Vec::new();
@@ -1607,6 +1759,7 @@ pub(super) struct EnteringTable {
     active_slab: Vec<PlaceId>,
     claims_pool: Vec<claims::ClaimsState>,
     residents_pool: Vec<resident::Contents>,
+    scratch_live_bits: Vec<u64>,
 }
 
 const UNSET_SLOT: u32 = u32::MAX;
@@ -1625,6 +1778,10 @@ impl EnteringTable {
         self.active_slab.clear();
         self.claims_pool.clear();
         self.residents_pool.clear();
+        let words = place_count.div_ceil(64);
+        if self.scratch_live_bits.len() < words {
+            self.scratch_live_bits.resize(words, 0);
+        }
     }
 
     pub(super) fn clear(&mut self) {
@@ -1637,6 +1794,7 @@ impl EnteringTable {
         self.active_slab.clear();
         self.claims_pool.clear();
         self.residents_pool.clear();
+        self.scratch_live_bits.clear();
     }
 
     pub(super) fn trim_oversized(&mut self) {
@@ -1658,6 +1816,9 @@ impl EnteringTable {
         }
         if self.residents_pool.capacity() > 64 {
             self.residents_pool = Vec::new();
+        }
+        if self.scratch_live_bits.capacity() > WORK_STATE_RETENTION_LIMIT / 64 {
+            self.scratch_live_bits = Vec::new();
         }
     }
 
@@ -1713,11 +1874,33 @@ impl EnteringTable {
     ) {
         let block = self.blocks[block_slot];
         debug_assert!(block.present);
+        let words = self.place_count.div_ceil(64);
         if destination.regions.len() != self.place_count {
             destination.regions.clear();
             destination
                 .regions
                 .resize(self.place_count, RegionHandle::NONE);
+            destination.live_bits.clear();
+            destination.live_bits.resize(words, 0);
+            destination.non_whole_bits.clear();
+            destination.non_whole_bits.resize(words, 0);
+            destination.live_count = 0;
+            destination.bitsets_synced = true;
+        } else if destination.bitsets_synced && destination.live_bits.len() == words {
+            for (word_index, word) in destination.live_bits.iter_mut().enumerate() {
+                let mut mask = *word;
+                if mask != 0 {
+                    *word = 0;
+                    let base = word_index << 6;
+                    while mask != 0 {
+                        let bit = mask.trailing_zeros() as usize;
+                        mask &= mask - 1;
+                        destination.regions[base + bit] = RegionHandle::NONE;
+                    }
+                }
+            }
+            destination.non_whole_bits.fill(0);
+            destination.live_count = 0;
         } else {
             for &raw in borrowed_roots {
                 destination.regions[raw] = RegionHandle::NONE;
@@ -1726,11 +1909,17 @@ impl EnteringTable {
                 let raw = (place.get() - 1) as usize;
                 destination.regions[raw] = RegionHandle::NONE;
             }
+            destination.live_bits.clear();
+            destination.live_bits.resize(words, 0);
+            destination.non_whole_bits.clear();
+            destination.non_whole_bits.resize(words, 0);
+            destination.live_count = 0;
+            destination.bitsets_synced = true;
         }
         let region_start = block.region_start as usize;
         let region_end = region_start + block.region_len as usize;
         for &(raw, handle) in &self.region_entries[region_start..region_end] {
-            destination.regions[raw as usize] = handle;
+            destination.set_region(raw as usize, handle);
         }
         if self.erased_len == 0 {
             destination.erased_sources.clear();
@@ -1794,32 +1983,47 @@ impl EnteringTable {
         debug_assert_eq!(source.regions.len(), self.place_count);
         debug_assert_eq!(source.erased_sources.len(), self.erased_len);
         let region_start = self.region_entries.len();
-        for &raw in borrowed_roots {
-            let handle = source.regions[raw];
-            if handle.is_some() {
-                self.region_entries.push((raw as u32, handle));
-            }
-        }
-        for &place in &source.active {
-            let raw = (place.get() - 1) as usize;
-            let handle = source.regions[raw];
-            if handle.is_some() {
-                self.region_entries.push((raw as u32, handle));
-            }
-        }
-        let slice = &mut self.region_entries[region_start..];
-        if slice.len() > 1 {
-            if !slice.is_sorted_by_key(|&(slot, _)| slot) {
-                slice.sort_unstable_by_key(|&(slot, _)| slot);
-            }
-            let mut write_cursor = 1usize;
-            for read_cursor in 1..slice.len() {
-                if slice[read_cursor].0 != slice[write_cursor - 1].0 {
-                    slice[write_cursor] = slice[read_cursor];
-                    write_cursor += 1;
+        if source.bitsets_synced {
+            for (word_index, &word) in source.live_bits.iter().enumerate() {
+                let mut mask = word;
+                let base = word_index << 6;
+                while mask != 0 {
+                    let bit = mask.trailing_zeros() as usize;
+                    mask &= mask - 1;
+                    let raw = base + bit;
+                    let handle = source.regions[raw];
+                    debug_assert!(handle.is_some());
+                    self.region_entries.push((raw as u32, handle));
                 }
             }
-            self.region_entries.truncate(region_start + write_cursor);
+        } else {
+            for &raw in borrowed_roots {
+                let handle = source.regions[raw];
+                if handle.is_some() {
+                    self.region_entries.push((raw as u32, handle));
+                }
+            }
+            for &place in &source.active {
+                let raw = (place.get() - 1) as usize;
+                let handle = source.regions[raw];
+                if handle.is_some() {
+                    self.region_entries.push((raw as u32, handle));
+                }
+            }
+            let slice = &mut self.region_entries[region_start..];
+            if slice.len() > 1 {
+                if !slice.is_sorted_by_key(|&(slot, _)| slot) {
+                    slice.sort_unstable_by_key(|&(slot, _)| slot);
+                }
+                let mut write_cursor = 1usize;
+                for read_cursor in 1..slice.len() {
+                    if slice[read_cursor].0 != slice[write_cursor - 1].0 {
+                        slice[write_cursor] = slice[read_cursor];
+                        write_cursor += 1;
+                    }
+                }
+                self.region_entries.truncate(region_start + write_cursor);
+            }
         }
         let region_len = self.region_entries.len() - region_start;
         self.store_tail(block_slot, source, region_start, region_len);
@@ -1954,6 +2158,17 @@ impl EnteringTable {
         let region_start = block.region_start as usize;
         let region_end = region_start + block.region_len as usize;
         let stored_regions = &self.region_entries[region_start..region_end];
+        if other.bitsets_synced {
+            if stored_regions.len() != other.live_count {
+                return false;
+            }
+            for &(raw, left) in stored_regions {
+                if !pool.eq_handles(left, other.regions[raw as usize]) {
+                    return false;
+                }
+            }
+            return true;
+        }
         for &(raw, left) in stored_regions {
             if !pool.eq_handles(left, other.regions[raw as usize]) {
                 return false;
@@ -2079,7 +2294,12 @@ impl EnteringTable {
         }
 
         // Intersect live regions in place: intersection only shrinks the set of
-        // non-`NONE` entries, so the block's slice never grows.
+        // non-`NONE` entries, so the block's slice never grows. Record surviving
+        // slots in `scratch_live_bits` for O(1) active-order membership tests.
+        let words = self.place_count.div_ceil(64);
+        if self.scratch_live_bits.len() < words {
+            self.scratch_live_bits.resize(words, 0);
+        }
         let mut write_offset = region_start;
         for read_offset in region_start..region_end {
             let (raw, old_mine) = self.region_entries[read_offset];
@@ -2090,6 +2310,8 @@ impl EnteringTable {
                     changed = true;
                 }
                 self.region_entries[write_offset] = (raw, next_region);
+                let slot = raw as usize;
+                self.scratch_live_bits[slot >> 6] |= 1u64 << (slot & 63);
                 write_offset += 1;
             } else {
                 changed = true;
@@ -2102,27 +2324,36 @@ impl EnteringTable {
         let old_active_start = block.active_start as usize;
         let old_active_end = old_active_start + block.active_len as usize;
         scratch_active.clear();
-        let region_slice = &self.region_entries[region_start..write_offset];
-        for &place in &self.active_slab[old_active_start..old_active_end] {
-            let raw = u32::try_from(index(place.get())?)
-                .map_err(|_| Error::malformed("place identity overflows"))?;
-            if region_at_sorted_slice(region_slice, raw).is_some() {
-                scratch_active.push(place);
-            }
-        }
-        let mut matched = 0usize;
-        for &place in &incoming.active {
-            let raw = u32::try_from(index(place.get())?)
-                .map_err(|_| Error::malformed("place identity overflows"))?;
-            if region_at_sorted_slice(region_slice, raw).is_some() {
-                if scratch_active.get(matched) != Some(&place) {
-                    return Err(Error::unsupported(
-                        "owned homes established in different orders at a reconvergence",
-                    ));
+        let active_check: Result<usize, Error> = (|| {
+            for &place in &self.active_slab[old_active_start..old_active_end] {
+                let raw = index(place.get())?;
+                if raw < self.place_count
+                    && (self.scratch_live_bits[raw >> 6] & (1u64 << (raw & 63))) != 0
+                {
+                    scratch_active.push(place);
                 }
-                matched += 1;
             }
+            let mut matched = 0usize;
+            for &place in &incoming.active {
+                let raw = index(place.get())?;
+                if raw < self.place_count
+                    && (self.scratch_live_bits[raw >> 6] & (1u64 << (raw & 63))) != 0
+                {
+                    if scratch_active.get(matched) != Some(&place) {
+                        return Err(Error::unsupported(
+                            "owned homes established in different orders at a reconvergence",
+                        ));
+                    }
+                    matched += 1;
+                }
+            }
+            Ok(matched)
+        })();
+        for &(raw, _) in &self.region_entries[region_start..write_offset] {
+            let slot = raw as usize;
+            self.scratch_live_bits[slot >> 6] = 0;
         }
+        let matched = active_check?;
         if matched != scratch_active.len() {
             return Err(Error::unsupported(
                 "owned homes established in different orders at a reconvergence",
@@ -2254,6 +2485,9 @@ pub(super) struct PlainAffineArena {
     pub(super) borrowed_roots: Vec<usize>,
     pub(super) lent_window_roots: Vec<usize>,
     pub(super) borrowed_headers: Vec<PlaceId>,
+    pub(super) borrowed_roots_bits: Vec<u64>,
+    pub(super) lent_window_roots_bits: Vec<u64>,
+    pub(super) borrowed_headers_bits: Vec<u64>,
     pub(super) residences: Vec<(usize, Residence)>,
     pub(super) scratch_selectors: Vec<semantic_vocabulary::ValueId>,
     pub(super) resolving_formations: Vec<OperationId>,
@@ -2288,6 +2522,9 @@ impl Default for PlainAffineArena {
             borrowed_roots: Vec::new(),
             lent_window_roots: Vec::new(),
             borrowed_headers: Vec::new(),
+            borrowed_roots_bits: Vec::new(),
+            lent_window_roots_bits: Vec::new(),
+            borrowed_headers_bits: Vec::new(),
             residences: Vec::new(),
             scratch_selectors: Vec::new(),
             resolving_formations: Vec::new(),
@@ -2339,6 +2576,9 @@ impl crate::machine_arena::ReusableArena for PlainAffineArena {
         self.borrowed_roots.clear();
         self.lent_window_roots.clear();
         self.borrowed_headers.clear();
+        self.borrowed_roots_bits.clear();
+        self.lent_window_roots_bits.clear();
+        self.borrowed_headers_bits.clear();
         self.residences.clear();
         self.scratch_selectors.clear();
         self.resolving_formations.clear();
@@ -2373,6 +2613,18 @@ impl crate::machine_arena::ReusableArena for PlainAffineArena {
             PLAIN_AFFINE_VEC_RETENTION_LIMIT,
         );
         trim_vec(&mut self.borrowed_headers, PLAIN_AFFINE_VEC_RETENTION_LIMIT);
+        trim_vec(
+            &mut self.borrowed_roots_bits,
+            PLAIN_AFFINE_VEC_RETENTION_LIMIT / 64,
+        );
+        trim_vec(
+            &mut self.lent_window_roots_bits,
+            PLAIN_AFFINE_VEC_RETENTION_LIMIT / 64,
+        );
+        trim_vec(
+            &mut self.borrowed_headers_bits,
+            PLAIN_AFFINE_VEC_RETENTION_LIMIT / 64,
+        );
         trim_vec(&mut self.residences, PLAIN_AFFINE_VEC_RETENTION_LIMIT);
         trim_vec(
             &mut self.scratch_selectors,

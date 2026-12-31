@@ -670,7 +670,8 @@ impl<'a> Analysis<'a> {
             .ok_or(Error::malformed("a moved region has no affine home"))?;
         let owned = root.owned;
         if owned && path.is_empty() {
-            state.regions[index(place.get())?] = RegionHandle::NONE;
+            let raw = index(place.get())?;
+            state.set_region(raw, RegionHandle::NONE);
             Ok(())
         } else {
             self.vacate_contents(state, place, path)
@@ -715,11 +716,11 @@ impl<'a> Analysis<'a> {
         let resolved = self.resolve_affine_indices(path);
         let block = self.position.map(|(block, _)| block);
         let mut rel = Self::relation_fn(&mut self.index_relations, self.body, self.module, block);
-        let slot = state
+        let raw = index(place.get())?;
+        let region = *state
             .regions
-            .get_mut(index(place.get())?)
+            .get(raw)
             .ok_or(Error::malformed("vacated contents are outside the machine"))?;
-        let region = *slot;
         if region.is_some() {
             if self
                 .regions
@@ -730,7 +731,8 @@ impl<'a> Analysis<'a> {
                     site: None,
                 });
             }
-            *slot = self.regions.set_with(region, &resolved, false, &mut rel);
+            let updated = self.regions.set_with(region, &resolved, false, &mut rel);
+            state.set_region(raw, updated);
         }
         Ok(())
     }

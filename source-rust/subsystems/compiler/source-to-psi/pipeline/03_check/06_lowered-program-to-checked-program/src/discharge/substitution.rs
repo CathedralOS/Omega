@@ -612,6 +612,22 @@ pub(crate) fn storage_conjuncts<B: Bindings<Error = Unbound> + ?Sized>(
     bindings: &mut B,
     unobserved: fn(&Proposition) -> Option<Proposition>,
 ) -> Result<Vec<Proposition>, Unbound> {
+    if !matches!(clause, Proposition::Conjunction(_)) {
+        return match substitute(clause, bindings) {
+            Ok(part) => Ok(vec![part]),
+            Err(Unbound::Unproved(_)) => {
+                let mut stated = Vec::new();
+                stated.extend(unobserved(clause));
+                match substitute_observed_premise(clause, bindings) {
+                    Ok(Proposition::Truth) | Err(Unbound::Unproved(_)) => {}
+                    Ok(observed) => stated.push(observed),
+                    Err(error) => return Err(error),
+                }
+                Ok(stated)
+            }
+            Err(error) => Err(error),
+        };
+    }
     let mut pending = vec![clause];
     let mut stated = Vec::new();
     while let Some(part) = pending.pop() {
@@ -716,7 +732,7 @@ fn without_reflexive_premises(mut proposition: Proposition) -> Proposition {
     while let Proposition::Implication {
         premise,
         conclusion,
-    } = &proposition
+    } = &mut proposition
     {
         let reflexive = |part: &Proposition| {
             matches!(part, Proposition::Equal(left, right)
@@ -755,7 +771,8 @@ fn without_reflexive_premises(mut proposition: Proposition) -> Proposition {
         if !holds {
             break;
         }
-        proposition = conclusion.as_ref().clone();
+        let next = std::mem::replace(conclusion.as_mut(), Proposition::Truth);
+        proposition = next;
     }
     proposition
 }
@@ -889,11 +906,13 @@ fn from_observed_parts<B: Bindings<Error = Unbound> + ?Sized>(
     {
         return Err(unbound);
     }
-    kept.sort();
-    kept.dedup();
+    if kept.len() > 1 {
+        kept.sort();
+        kept.dedup();
+    }
     Ok(match kept.len() {
         0 => unit,
-        1 => kept.remove(0),
+        1 => kept.pop().expect("single element"),
         _ if conjunction => Proposition::Conjunction(kept),
         _ => Proposition::Disjunction(kept),
     })
@@ -1322,6 +1341,11 @@ pub(crate) fn at_call_actuals<'a>(
         }
     };
     let mut runtime = storage.at_call(references, tables, &row.actuals, formals, site, concerns)?;
+    if erased.is_empty() {
+        return mode
+            .state(clause, &mut runtime)
+            .map_err(|unbound| unbound.refusal(id, concerns));
+    }
     runtime
         .freeze_erased_terms(&mut erased, |id| clause.any_value_id(|found| found == id))
         .and_then(|()| {

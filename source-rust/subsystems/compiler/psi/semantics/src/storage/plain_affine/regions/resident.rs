@@ -570,6 +570,7 @@ mod tests {
             active: vec![place],
             claims: Default::default(),
             residents: Default::default(),
+            ..WorkState::default()
         };
 
         let check_type_index = crate::descriptor_lifetimes::StructuralTypeIndex::new(&types);

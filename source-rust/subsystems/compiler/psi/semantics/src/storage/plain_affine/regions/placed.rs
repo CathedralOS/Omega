@@ -280,8 +280,8 @@ impl Analysis<'_> {
                     }
                     StoreTarget::Occupied => (),
                     StoreTarget::Vacant => {
-                        state.regions[raw] =
-                            self.regions.set_with(region, &selected, true, &mut rel);
+                        let updated = self.regions.set_with(region, &selected, true, &mut rel);
+                        state.set_region(raw, updated);
                     }
                     StoreTarget::AmbiguousIndex if settled => {
                         self.plan.unavailable.push(Unavailable {
@@ -365,6 +365,7 @@ mod tests {
             active: vec![place],
             claims: Default::default(),
             residents: Default::default(),
+            ..WorkState::default()
         };
         let check_type_index = crate::descriptor_lifetimes::StructuralTypeIndex::new(&types);
         let mut check = super::super::tests::owned_analysis(&check_type_index);
@@ -477,6 +478,7 @@ mod tests {
             active: vec![place],
             claims: Default::default(),
             residents: Default::default(),
+            ..WorkState::default()
         };
 
         // 1. Non-exclusive lender refuses as Violation.

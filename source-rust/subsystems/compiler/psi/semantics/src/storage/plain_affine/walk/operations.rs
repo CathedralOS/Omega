@@ -139,7 +139,8 @@ impl<'a> Analysis<'a> {
                     site: None,
                 });
             }
-            state.regions[raw] = self.regions.partition(region, &affine);
+            let partitioned = self.regions.partition(region, &affine);
+            state.set_region(raw, partitioned);
         }
         if let Some(accessor) = stable_accessor
             && self.placed_operation(state, operation, accessor, settled)?
@@ -227,10 +228,8 @@ impl<'a> Analysis<'a> {
                 })
                 .is_some()
         {
-            std::mem::replace(
-                &mut state.regions[index(value.place.get())?],
-                RegionHandle::NONE,
-            )
+            let raw = index(value.place.get())?;
+            state.take_region(raw)
         } else {
             RegionHandle::NONE
         };
@@ -405,8 +404,8 @@ impl<'a> Analysis<'a> {
                                     .selected_with(region, &path, &mut rel)
                                     .is_some_and(|field| self.regions.is_empty_vacant(field))
                             {
-                                state.regions[destination_raw] =
-                                    self.regions.set_with(region, &path, true, &mut rel);
+                                let updated = self.regions.set_with(region, &path, true, &mut rel);
+                                state.set_region(destination_raw, updated);
                             } else {
                                 return Err(Error::unsupported(
                                     "scalar reconstruction of a moved affine carrier",
@@ -724,7 +723,7 @@ impl<'a> Analysis<'a> {
                                     &mut rel,
                                 );
                             }
-                            state.regions[destination_raw] = region;
+                            state.set_region(destination_raw, region);
                         }
                     }
                 }
@@ -784,7 +783,8 @@ impl<'a> Analysis<'a> {
                     let updated =
                         self.regions
                             .set_with(region, &path, false, &mut static_index_relation);
-                    state.regions[result_raw] = self.regions.set_mode_initializing(updated);
+                    let initialized = self.regions.set_mode_initializing(updated);
+                    state.set_region(result_raw, initialized);
                 }
             }
         }

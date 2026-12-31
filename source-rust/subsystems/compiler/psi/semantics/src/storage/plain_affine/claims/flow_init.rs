@@ -8,6 +8,18 @@ impl<'shared, 'types> Flow<'shared, 'types> {
         self.mode == Mode::Verify
     }
 
+    /// Whether this machine has zero declared, fresh, indexed, or completed
+    /// logical claims, so an empty `ClaimsState` stays empty on every reachable
+    /// block when `stops_without_claims` is true.
+    pub(in crate::storage::plain_affine) fn is_claim_free(&self) -> bool {
+        self.fresh_results.is_empty()
+            && self.indexed_reserved.is_empty()
+            && self.indexed_published.is_empty()
+            && self.plan.entry_claims.is_empty()
+            && self.plan.block_entry_claims.is_empty()
+            && self.plan.loan_completions.is_empty()
+    }
+
     #[cfg(test)]
     pub fn new(
         machine: &TerminalMachine,

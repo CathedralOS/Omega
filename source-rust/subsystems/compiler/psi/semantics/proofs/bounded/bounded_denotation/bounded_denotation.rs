@@ -321,7 +321,7 @@ struct PooledBoundedVerifier {
 impl PooledBoundedVerifier {
     fn new() -> Self {
         Self {
-            denotation: Some(Denotation::new()),
+            denotation: Some(Denotation::new_pooled()),
             scratch: elaboration::ElaborationScratch::default(),
         }
     }
@@ -400,17 +400,16 @@ pub(crate) fn verify_bounded_proof_evidence_receipt_only(
     #[cfg(test)]
     crate::bounded_observations::record_denotation();
     let tier = required_integer_theory_tier(goal, assumptions, semantic_axioms, proof);
-    let prefix = tier.map(mathematical_kernel::arithmetic::CheckedIntegerPrefix::get);
     let mut guard = BoundedVerifierGuard::acquire();
     let verifier = guard.get_mut();
     let mut denotation = verifier
         .denotation
         .take()
         .expect("pooled verifier holds a denotation");
-    match prefix {
-        Some(prefix) => denotation.reset_for_checked_integer_prefix(prefix),
-        None => denotation.reset_empty(),
+    if let Some(cache) = denotation.worker_schemas.as_mut() {
+        cache.record_receipt_only_call();
     }
+    denotation.reset_for_pooled_tier(tier);
 
     let scratch = std::mem::take(&mut verifier.scratch);
     let mut elab = Elaboration::uninitialized(
@@ -433,9 +432,13 @@ pub(crate) fn verify_bounded_proof_evidence_receipt_only(
             ));
         }
         elab.root_goal_proof_addr = proof as *const ProofNode as usize;
-        let term = elab.node(proof);
+        let result = elab.node(proof);
         elab.root_goal_proof_addr = 0;
-        term
+        let mut term = result?;
+        if !matches!(proof.rule, ProofRule::ConjunctionIntroduction(_)) && elab.scope_id == 0 {
+            schema_cache::instantiate_single(&mut elab, goal, &mut term)?;
+        }
+        Ok(term)
     })();
     let (denotation, scratch, expected) = elab.into_delta_parts();
     verifier.denotation = Some(denotation);
@@ -445,55 +448,13 @@ pub(crate) fn verify_bounded_proof_evidence_receipt_only(
         .denotation
         .as_mut()
         .expect("pooled verifier holds a denotation");
-
-    match prefix {
-        Some(prefix) => {
-            let prefix_len = prefix.signature_len();
-            debug_assert!(denotation.declarations.len() >= prefix_len);
-
-            let assumption_closure = prefix
-                .verify_delta_proof_evidence_with_assumption_count(
-                    &mut denotation.arena,
-                    denotation.declarations.delta_slice(prefix_len),
-                    0,
-                    &verifier.scratch.context_bindings,
-                    term,
-                    expected,
-                    budget,
-                )
-                .map_err(BoundedDenotationError::Kernel)?;
-            Ok(MathematicalJudgmentReceipt::from_counts(
-                denotation.declarations.len(),
-                assumption_closure,
-                verifier.scratch.context_bindings.len(),
-                denotation.arena.len(),
-            ))
-        }
-        None => {
-            let evidence = MathematicalProofEvidence {
-                signature: std::mem::take(denotation.declarations.materialize_mut()),
-                level_arity: 0,
-                context: std::mem::take(&mut verifier.scratch.context_bindings),
-                term,
-                expected,
-            };
-            let verified =
-                verify_mathematical_proof_evidence(&mut denotation.arena, &evidence, budget)
-                    .map_err(BoundedDenotationError::Kernel);
-            let receipt = verified.map(|()| {
-                let assumption_closure =
-                    proof_evidence_assumption_closure_count(&denotation.arena, &evidence);
-                MathematicalJudgmentReceipt::with_assumption_closure(
-                    &denotation.arena,
-                    &evidence,
-                    assumption_closure,
-                )
-            });
-            *denotation.declarations.materialize_mut() = evidence.signature;
-            verifier.scratch.context_bindings = evidence.context;
-            receipt
-        }
-    }
+    denotation.verify_delta_with_pooled_tier(
+        tier,
+        &mut verifier.scratch.context_bindings,
+        term,
+        expected,
+        budget,
+    )
 }
 
 /// Chooses the smallest kernel-checked [`IntegerTheoryTier`] prefix that covers

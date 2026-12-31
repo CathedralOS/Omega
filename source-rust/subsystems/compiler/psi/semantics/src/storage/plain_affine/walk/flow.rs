@@ -225,46 +225,81 @@ impl<'a> Analysis<'a> {
         if let Some(place) = state.residents.vacant_owner() {
             return Ok(Some(place));
         }
-        let raw = self
-            .position
-            .and_then(|at| {
+        let raw = if self.residences.is_empty() {
+            None
+        } else {
+            self.position.and_then(|at| {
                 self.residences.iter().find_map(|(raw, capture)| {
                     let region = state.regions[*raw];
+                    if region == RegionHandle::WHOLE_AVAILABLE {
+                        return None;
+                    }
                     (capture.live.binary_search(&at).is_ok()
                         && !(region.is_some()
                             && self.regions.available_static(region, &capture.path)))
                     .then_some(*raw)
                 })
             })
-            .or_else(|| {
-                let mut earliest: Option<usize> = None;
-                for &raw in &self.lent_window_roots {
-                    let region = state.regions[raw];
-                    if region.is_some() && !self.regions.is_whole(region) {
-                        earliest = Some(earliest.map_or(raw, |best| best.min(raw)));
+        }
+        .or_else(|| {
+            if !state.has_any_non_whole() {
+                return None;
+            }
+            if state.bitsets_synced
+                && self.lent_window_roots_bits.len() == state.non_whole_bits.len()
+            {
+                // Scanning `non_whole_bits` in ascending word/bit order yields the
+                // lowest matching `raw` immediately without scanning all roots.
+                for (word_index, &non_whole) in state.non_whole_bits.iter().enumerate() {
+                    let mut mask = non_whole;
+                    if mask == 0 {
+                        continue;
+                    }
+                    let lent_word = self.lent_window_roots_bits[word_index];
+                    let base = word_index << 6;
+                    while mask != 0 {
+                        let bit = mask.trailing_zeros() as usize;
+                        mask &= mask - 1;
+                        let raw = base + bit;
+                        let region = state.regions[raw];
+                        if region.is_some() && !self.regions.is_whole(region) {
+                            let is_lent = (lent_word & (1u64 << bit)) != 0;
+                            if is_lent || self.regions.initializing_at_root(region) {
+                                return Some(raw);
+                            }
+                        }
                     }
                 }
-                for &raw in &self.borrowed_roots {
-                    let region = state.regions[raw];
-                    if region.is_some()
-                        && !self.regions.is_whole(region)
-                        && self.regions.initializing_at_root(region)
-                    {
-                        earliest = Some(earliest.map_or(raw, |best| best.min(raw)));
-                    }
+                return None;
+            }
+            let mut earliest: Option<usize> = None;
+            for &raw in &self.lent_window_roots {
+                let region = state.regions[raw];
+                if region.is_some() && !self.regions.is_whole(region) {
+                    earliest = Some(earliest.map_or(raw, |best| best.min(raw)));
                 }
-                for &place in &state.active {
-                    let raw = (place.get() - 1) as usize;
-                    let region = state.regions[raw];
-                    if region.is_some()
-                        && !self.regions.is_whole(region)
-                        && self.regions.initializing_at_root(region)
-                    {
-                        earliest = Some(earliest.map_or(raw, |best| best.min(raw)));
-                    }
+            }
+            for &raw in &self.borrowed_roots {
+                let region = state.regions[raw];
+                if region.is_some()
+                    && !self.regions.is_whole(region)
+                    && self.regions.initializing_at_root(region)
+                {
+                    earliest = Some(earliest.map_or(raw, |best| best.min(raw)));
                 }
-                earliest
-            });
+            }
+            for &place in &state.active {
+                let raw = (place.get() - 1) as usize;
+                let region = state.regions[raw];
+                if region.is_some()
+                    && !self.regions.is_whole(region)
+                    && self.regions.initializing_at_root(region)
+                {
+                    earliest = Some(earliest.map_or(raw, |best| best.min(raw)));
+                }
+            }
+            earliest
+        });
         raw.map(|raw| {
             u64::try_from(raw)
                 .ok()
@@ -849,7 +884,7 @@ impl<'a> Analysis<'a> {
                         && self.regions.is_whole(region)
                         && self.assembly_disposed_parameters.contains(place)
                     {
-                        state.regions[raw] = RegionHandle::NONE;
+                        state.set_region(raw, RegionHandle::NONE);
                         self.assembly_disposed_scratch.push(place);
                     } else {
                         arrivals.actions.clear();
@@ -861,7 +896,7 @@ impl<'a> Analysis<'a> {
                             &mut arrivals.actions,
                         )
                         .map_err(|error| error.at(Site::Edge(edge)))?;
-                        state.regions[raw] = RegionHandle::NONE;
+                        state.set_region(raw, RegionHandle::NONE);
                     }
                 }
             }
@@ -1043,10 +1078,13 @@ impl<'a> Analysis<'a> {
             // lent storage with a part still vacant there is owed back
             // incomplete. "one repaired branch does not repair another":
             // the frontier of a join is what every arrival holds.
-            if target.is_none() {
+            if target.is_none() && outgoing.has_any_non_whole() {
                 for &raw in &self.borrowed_roots {
                     let region = outgoing.regions[raw];
-                    if region.is_none() || self.regions.available_static(region, &[]) {
+                    if region.is_none()
+                        || region == RegionHandle::WHOLE_AVAILABLE
+                        || self.regions.available_static(region, &[])
+                    {
                         continue;
                     }
                     let root = self.roots[raw].as_ref().expect("borrowed root row");
@@ -1075,25 +1113,68 @@ impl<'a> Analysis<'a> {
             // is bound, leaving its backing and all loan checks untouched.
             // A surviving use still needs a name established on every arrival.
             if !self.borrowed_headers.is_empty() {
-                for place in &self.borrowed_headers {
-                    let raw = index(place.get())?;
-                    let unused = !needed_slot.is_some_and(|slot| live.contains(slot, *place));
-                    let forgotten = unused
-                        || owned_there.is_some_and(|(entering, slot)| {
-                            entering.region_at(slot, raw).is_none()
-                        });
-                    let region = outgoing.regions[raw];
-                    if forgotten && region.is_some() {
-                        if !self.regions.available_static(region, &[]) {
-                            return Err(Error::Violation {
-                                detail: "borrowed block storage still owes restoration at its last use",
-                                site: Some(Site::Edge(edge)),
+                if outgoing.bitsets_synced
+                    && self.borrowed_headers_bits.len() == outgoing.live_bits.len()
+                {
+                    for word_index in 0..self.borrowed_headers_bits.len() {
+                        let mut mask =
+                            outgoing.live_bits[word_index] & self.borrowed_headers_bits[word_index];
+                        let base = word_index << 6;
+                        while mask != 0 {
+                            let bit = mask.trailing_zeros() as usize;
+                            mask &= mask - 1;
+                            let raw = base + bit;
+                            let region = outgoing.regions[raw];
+                            if region.is_none() {
+                                continue;
+                            }
+                            let place = PlaceId::new(raw as u64 + 1).ok_or(Error::malformed(
+                                "place position is outside its identity",
+                            ))?;
+                            let unused =
+                                !needed_slot.is_some_and(|slot| live.contains(slot, place));
+                            let forgotten = unused
+                                || owned_there.is_some_and(|(entering, slot)| {
+                                    entering.region_at(slot, raw).is_none()
+                                });
+                            if forgotten {
+                                if !self.regions.available_static(region, &[]) {
+                                    return Err(Error::Violation {
+                                        detail: "borrowed block storage still owes restoration at its last use",
+                                        site: Some(Site::Edge(edge)),
+                                    });
+                                }
+                                if unused && target.is_some() && bound_output && pass.settled() {
+                                    borrowed_header_ends.push(place);
+                                }
+                                outgoing.set_region(raw, RegionHandle::NONE);
+                            }
+                        }
+                    }
+                } else {
+                    for place in &self.borrowed_headers {
+                        let raw = index(place.get())?;
+                        let region = outgoing.regions[raw];
+                        if region.is_none() {
+                            continue;
+                        }
+                        let unused = !needed_slot.is_some_and(|slot| live.contains(slot, *place));
+                        let forgotten = unused
+                            || owned_there.is_some_and(|(entering, slot)| {
+                                entering.region_at(slot, raw).is_none()
                             });
+                        if forgotten {
+                            if !self.regions.available_static(region, &[]) {
+                                return Err(Error::Violation {
+                                    detail: "borrowed block storage still owes restoration at its last use",
+                                    site: Some(Site::Edge(edge)),
+                                });
+                            }
+                            if unused && target.is_some() && bound_output && pass.settled() {
+                                borrowed_header_ends.push(*place);
+                            }
+                            outgoing.set_region(raw, RegionHandle::NONE);
                         }
-                        if unused && target.is_some() && bound_output && pass.settled() {
-                            borrowed_header_ends.push(*place);
-                        }
-                        outgoing.regions[raw] = RegionHandle::NONE;
                     }
                 }
             }
@@ -1102,20 +1183,38 @@ impl<'a> Analysis<'a> {
                 outgoing
                     .residents
                     .collect_runtime_selectors(&mut self.scratch_selectors);
-                if self.regions.has_runtime_selector() {
-                    for &raw in &self.borrowed_roots {
-                        let region = outgoing.regions[raw];
-                        if region.is_some() && self.regions.has_children(region) {
-                            self.regions
-                                .collect_runtime_selectors(region, &mut self.scratch_selectors);
+                if self.regions.has_runtime_selector() && outgoing.has_any_non_whole() {
+                    if outgoing.bitsets_synced {
+                        for (word_index, &word) in outgoing.non_whole_bits.iter().enumerate() {
+                            let mut mask = word;
+                            let base = word_index << 6;
+                            while mask != 0 {
+                                let bit = mask.trailing_zeros() as usize;
+                                mask &= mask - 1;
+                                let region = outgoing.regions[base + bit];
+                                if region.is_some() && self.regions.has_children(region) {
+                                    self.regions.collect_runtime_selectors(
+                                        region,
+                                        &mut self.scratch_selectors,
+                                    );
+                                }
+                            }
                         }
-                    }
-                    for &place in &outgoing.active {
-                        let raw = index(place.get())?;
-                        let region = outgoing.regions[raw];
-                        if region.is_some() && self.regions.has_children(region) {
-                            self.regions
-                                .collect_runtime_selectors(region, &mut self.scratch_selectors);
+                    } else {
+                        for &raw in &self.borrowed_roots {
+                            let region = outgoing.regions[raw];
+                            if region.is_some() && self.regions.has_children(region) {
+                                self.regions
+                                    .collect_runtime_selectors(region, &mut self.scratch_selectors);
+                            }
+                        }
+                        for &place in &outgoing.active {
+                            let raw = index(place.get())?;
+                            let region = outgoing.regions[raw];
+                            if region.is_some() && self.regions.has_children(region) {
+                                self.regions
+                                    .collect_runtime_selectors(region, &mut self.scratch_selectors);
+                            }
                         }
                     }
                 }
@@ -1267,7 +1366,7 @@ impl<'a> Analysis<'a> {
                                 structural_type,
                             );
                             actions.push(TerminalAffineCleanupAction::RetireHome(place));
-                            outgoing.regions[raw] = RegionHandle::NONE;
+                            outgoing.set_region(raw, RegionHandle::NONE);
                             removed_any = true;
                         } else if unrestricted
                             && let Some(there) = there_region
@@ -1276,7 +1375,7 @@ impl<'a> Analysis<'a> {
                         {
                             let intersected = self.regions.intersection(region, there);
                             if self.regions.eq_handles(intersected, there) {
-                                outgoing.regions[raw] = there;
+                                outgoing.set_region(raw, there);
                             }
                         }
                         continue;
@@ -1322,14 +1421,14 @@ impl<'a> Analysis<'a> {
                             residual_budget = residual_budget.checked_sub(added).ok_or(
                                 Error::malformed("affine residual partition exceeds its output"),
                             )?;
-                            outgoing.regions[raw] = there;
+                            outgoing.set_region(raw, there);
                         }
                     } else if can_assembly_dispose
                         && self.regions.is_whole(region)
                         && self.assembly_disposed_parameters.contains(place)
                     {
                         actions.push(TerminalAffineCleanupAction::RetireHome(place));
-                        outgoing.regions[raw] = RegionHandle::NONE;
+                        outgoing.set_region(raw, RegionHandle::NONE);
                         removed_any = true;
                         self.assembly_disposed_scratch.push(place);
                     } else {
@@ -1381,7 +1480,7 @@ impl<'a> Analysis<'a> {
                                 structural_type,
                             );
                         }
-                        outgoing.regions[raw] = RegionHandle::NONE;
+                        outgoing.set_region(raw, RegionHandle::NONE);
                         removed_any = true;
                     }
                 } else {
@@ -1511,11 +1610,11 @@ impl<'a> Analysis<'a> {
             *retired = false;
         }
         state.residents.handoff(place, &[], site)?;
-        let region = &mut state.regions[index(place.get())?];
-        if root.owned && region.is_none() {
+        let raw = index(place.get())?;
+        if root.owned && state.regions[raw].is_none() {
             state.active.push(place);
         }
-        *region = RegionHandle::from_bool(initialized);
+        state.set_region(raw, RegionHandle::from_bool(initialized));
         Ok(())
     }
 
