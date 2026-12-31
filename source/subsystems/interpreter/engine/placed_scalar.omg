@@ -1,0 +1,153 @@
+// A placed accessor is resolved by the module's access plan, never by a
+// host adapter name. The presentation field does not extend the cell path.
+use engine.omg;
+use engine/structural_ops.omg;
+use engine/paths_and_views.omg as paths;
+use instructions/values.omg;
+use memory/storage.omg;
+use record_requests.omg as requests;
+use {interpreter_memory_references}/placed/placed.omg;
+use {psi_artifact_codec}/inspection/operation_reader.omg as operations;
+use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg as calling;
+use {psi_artifact_wire}/codecs/sections/calling/access_and_calling/access_plans.omg as plans;
+use {psi_artifact_wire}/codecs/sections/calling/callable_and_contract_catalog.omg as contracts;
+use {psi_artifact_wire}/codecs/sections/structure/structural_catalog.omg as structural;
+use {psi_declaration_encoding}/declarations/places.omg;
+use {psi_declaration_encoding}/error.omg as codec;
+use {psi_declaration_encoding}/wire.omg;
+
+machine execute(
+    reader: @mutable |wire|::WireReader,
+    semantic: @[u8],
+    types: @[|structural|::StructuralRow],
+    interpreter: @mutable |storage|::InterpreterState,
+    row: @|calling|::BoundaryMachineRow,
+    plan: @|calling|::AccessViewPlanRow,
+    site: @|operations|::Operation
+) -> |engine|::OpOutcome {
+    let operation: |plans|::AccessOperation = row.accessor;
+    let arguments: @[|storage|::PlaceBinding] = |storage|::opt_as_slice::<|storage|::PlaceBinding>(@interpreter.tmp_places);
+    mutable parameters: |wire|::WireReader = |wire|::WireReader { offset: row.structural_parameters_start };
+    let count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable parameters, semantic, 1);
+    let formal: |contracts|::StructuralParameter = |contracts|::decode_structural_parameter(@mutable parameters, semantic, 0, true);
+    let invalid: |engine|::OpOutcome = |engine|::yield_op(|engine|::RunEvent::Malformed { code: 95u8 });
+    let outcome: |engine|::OpOutcome = match {
+        count.status != |codec|::CODEC_OK || count.value != 1 || arguments.length == 0 || formal.status != |codec|::CODEC_OK -> invalid,
+        !|requests|::zero_count(reader, semantic) || !|requests|::zero_count(reader, semantic) || reader.offset != site.payload_end -> invalid,
+        _ -> {
+            let cell: |storage|::PlaceBinding = arguments[0];
+            let layout: |storage|::ScalarViewLayout = cell.layout;
+            let fields: @[|storage|::FieldMeta] = |storage|::opt_as_slice::<|storage|::FieldMeta>(@interpreter.field_meta);
+            let declared: |storage|::ScalarViewLayout = |storage|::packed_record_layout(interpreter, plan.schema);
+            let formal_target: u64 = |paths|::reference_referent(types, formal.storage, formal.access);
+            let expected: u64 = match formal_target != 0 {
+                true -> formal_target,
+                false -> formal.storage
+            };
+            match {
+                cell.kind != |storage|::PLACE_HOME || cell.root_id == 0 || cell.root_id > interpreter.next_root_id || !|storage|::path_is_valid(@cell.path) ->
+                    invalid,
+                |storage|::is_decomposed(interpreter, cell.root_id, cell.path) || |storage|::is_projected_released(interpreter, cell.root_id, cell.path) ->
+                    invalid,
+                layout.scalar_schema == 0 || layout.scalar_schema != plan.schema || layout.access_carrier != plan.carrier -> invalid,
+                !layout.field_selected || layout.selected_field != operation.view_field -> invalid,
+                declared.record_start >= fields.length || declared.record_bytes != layout.element_bytes as u64 || fields[declared.record_start].identity != operation.schema_field ->
+                    invalid,
+                !|plans|::permits_scalar(semantic, plan, operation, layout.element_bytes) -> invalid,
+                formal.access != cell.access || expected != operation.accessor -> invalid,
+                !permits_transfer(cell, row, expected, site.place != 0) -> invalid,
+                _ -> transfer(semantic, interpreter, cell, row, site)
+            }
+        }
+    };
+    outcome
+}
+
+machine permits_transfer(
+    cell: |storage|::PlaceBinding,
+    row: @|calling|::BoundaryMachineRow,
+    expected: u64,
+    structural_result: bool8
+) -> bool8 {
+    let operation: |plans|::AccessOperation = row.accessor;
+    let access: u8 = |structural_ops|::wire_access_to_origin_access(cell.access);
+    let captured: |placed|::AccessReference = |placed|::AccessReference {
+        storage_kind: |placed|::ACCESS_STORAGE_RAM,
+        carrier: cell.layout.access_carrier,
+        has_selected_field: cell.layout.field_selected,
+        selected_field: operation.slot,
+        access: access,
+        ..
+    };
+    let slots: [|placed|::AccessViewPlanSlot; 1] = [|placed|::AccessViewPlanSlot { carrier: cell.layout.access_carrier, boundary_id: operation.boundary, access_slot: operation.slot, accessor_kind: operation.kind,.. }];
+    let fields: [|placed|::AccessRamFieldRow; 1] = [|placed|::AccessRamFieldRow { access_slot: operation.slot,.. }];
+    let checked: |placed|::AccessBoundaryDispatchResult = |placed|::dispatch_access_boundary_slice(
+        @slots[..],
+        1,
+        row.boundary_id,
+        row.structural_parameter_count,
+        row.scalar_parameter_count,
+        structural_result,
+        0,
+        true,
+        captured,
+        true,
+        access,
+        cell.type_id,
+        true,
+        expected,
+        @fields[..],
+        1
+    );
+    checked.ok && checked.route == |placed|::DISPATCH_PLACED_SCALAR
+}
+
+machine transfer(
+    semantic: @[u8],
+    interpreter: @mutable |storage|::InterpreterState,
+    cell: |storage|::PlaceBinding,
+    row: @|calling|::BoundaryMachineRow,
+    site: @|operations|::Operation
+) -> |engine|::OpOutcome {
+    let previous: |storage|::ScalarLookupResult = |storage|::cell_get(interpreter, cell.root_id, cell.path);
+    let exact: |places|::ScalarTypeWire = |places|::ScalarTypeWire {
+        tag: cell.layout.tag,
+        sub_tag: cell.layout.sub_tag,
+        width_bits: (cell.layout.element_bytes as u16) * 8u16,
+        ..
+    };
+    let invalid: |engine|::OpOutcome = |engine|::yield_op(|engine|::RunEvent::Malformed { code: 95u8 });
+    let outcome: |engine|::OpOutcome = match {
+        !previous.found || !|storage|::scalar_matches_type_vm(interpreter, previous.val, exact) -> invalid,
+        row.accessor.kind == |calling|::ACCESSOR_KIND_WRITE -> {
+            let arguments: @[|values|::ScalarVal] = |storage|::opt_as_slice::<|values|::ScalarVal>(@interpreter.tmp_scalars);
+            mutable parameters: |wire|::WireReader = |wire|::WireReader { offset: row.scalar_parameters_start };
+            let count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable parameters, semantic, 2);
+            let declared: |places|::ReadScalarTypeResult = |places|::decode_scalar_type_wire(@mutable parameters, semantic);
+            match {
+                !cell.layout.writable || row.result_tag != |contracts|::MACHINE_RESULT_UNIT || site.scalar.identity != 0 -> invalid,
+                count.status != |codec|::CODEC_OK || count.value != 1 || declared.status != |codec|::CODEC_OK || arguments.length == 0 -> invalid,
+                !|storage|::scalar_matches_type_vm(interpreter, arguments[0], declared.value) || !|storage|::scalar_matches_type_vm(interpreter, arguments[0], exact) ->
+                    invalid,
+                !|storage|::cell_set(interpreter, cell.root_id, cell.path, arguments[0]) -> invalid,
+                _ -> |engine|::cont_op()
+            }
+        },
+        row.accessor.kind == |calling|::ACCESSOR_KIND_READ -> {
+            mutable output: |wire|::WireReader = |wire|::WireReader { offset: row.result_start };
+            let tag: |wire|::ReadU8Result = |wire|::read_u8(@mutable output, semantic);
+            let declared: |places|::ReadScalarTypeResult = |places|::decode_scalar_type_wire(@mutable output, semantic);
+            match {
+                tag.status != |codec|::CODEC_OK || tag.value != |contracts|::MACHINE_RESULT_SCALAR || row.scalar_parameter_count != 0 || site.scalar.identity == 0 ->
+                    invalid,
+                declared.status != |codec|::CODEC_OK || !|storage|::scalar_matches_type_vm(interpreter, previous.val, declared.value) || !|storage|::scalar_matches_type_vm(interpreter, previous.val, site.scalar.scalar_type) ->
+                    invalid,
+                !|storage|::frame_set_scalar(interpreter, site.scalar.identity, |values|::with_qualifications(previous.val, site.scalar.qualifications)) ->
+                    invalid,
+                _ -> |engine|::cont_op()
+            }
+        },
+        _ -> invalid
+    };
+    outcome
+}

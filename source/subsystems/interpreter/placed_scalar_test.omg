@@ -1,0 +1,125 @@
+use engine_test.omg as fixture;
+use engine/placed_scalar.omg;
+use memory/storage.omg;
+use instructions/values.omg;
+use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg as calling;
+use {psi_artifact_wire}/codecs/sections/calling/access_and_calling/access_plans.omg as plans;
+use {psi_artifact_wire}/codecs/sections/structure/structural_catalog.omg as structural;
+use {psi_artifact_codec}/inspection/operation_reader.omg as operations;
+use {psi_declaration_encoding}/declarations/places.omg;
+use {psi_declaration_encoding}/tags.omg;
+use {psi_declaration_encoding}/wire.omg;
+
+public trait PlacedScalarTests {
+    machine run(
+        bufs: @mutable |fixture|::EngineTestBufs
+    )
+        terminates?
+        crashes? Trap;
+}
+
+public machine test_placed_scalar_store_uses_the_captured_cell(
+    bufs: @mutable |fixture|::EngineTestBufs
+)
+    satisfies PlacedScalarTests::run
+    terminates?
+    crashes? Trap
+{
+    |fixture|::reset_single_frame(@mutable bufs.vm);
+    let backing: u64 = |storage|::fresh_root_id(@mutable bufs.vm);
+    let first: |storage|::PathKey = |storage|::single_seg_path(|storage|::SEG_KIND_INDEX, 0);
+    let selected: |storage|::PathKey = |storage|::single_seg_path(|storage|::SEG_KIND_INDEX, 1);
+    |fixture|::require_ok(|storage|::cell_set(@mutable bufs.vm, backing, first, |values|::u8_val(17)));
+    |fixture|::require_ok(|storage|::cell_set(@mutable bufs.vm, backing, selected, |values|::u8_val(23)));
+    let layout: |storage|::ScalarViewLayout = |storage|::scalar_layout(|places|::SCALAR_INTEGER, |places|::INT_WIRE_UNSIGNED, 1);
+    |fixture|::require_ok(|storage|::register_field_map(@mutable bufs.vm, 34, 82, 2, 0, layout));
+    bufs.vm.structural_type_count = 1u64;
+    |fixture|::set_vm_zero_shape(@mutable bufs.vm, 0, |storage|::ZeroShape { type_id: 34, fields_start: 0, fields_end: 1, all_fields_end: 1,.. });
+    |fixture|::set_vm_field_zero(@mutable bufs.vm, 0, |values|::u8_val(0));
+    |fixture|::set_tmp_scalar(@mutable bufs.vm, 0, |values|::u8_val(0));
+
+    mutable receiver: |storage|::PlaceBinding = |fixture|::make_home_path_place(backing, 45, selected, |tags|::ACCESS_MUTABLE_BORROW);
+    receiver.layout = layout;
+    receiver.layout.scalar_schema = 34;
+    receiver.layout.access_carrier = 36;
+    receiver.layout.field_selected = true;
+    receiver.layout.selected_field = 5;
+    receiver.layout.writable = true;
+    |fixture|::require_ok(!try_store(bufs, receiver, false));
+    receiver.access = |tags|::ACCESS_SHARED_BORROW;
+    |fixture|::require_ok(!try_store(bufs, receiver, true));
+    receiver.access = |tags|::ACCESS_MUTABLE_BORROW;
+    receiver.layout.selected_field = 6;
+    |fixture|::require_ok(!try_store(bufs, receiver, true));
+    |fixture|::require_ok(|storage|::cell_get(@bufs.vm, backing, selected).val.lo == 23);
+    receiver.layout.selected_field = 5;
+    |fixture|::require_ok(try_store(bufs, receiver, true));
+    |fixture|::require_ok(|storage|::cell_get(@bufs.vm, backing, selected).val.lo == 0);
+    |fixture|::require_ok(|storage|::cell_get(@bufs.vm, backing, first).val.lo == 17);
+    |fixture|::require_ok(bufs.vm.cell_count == 2);
+}
+
+machine try_store(
+    bufs: @mutable |fixture|::EngineTestBufs,
+    receiver: |storage|::PlaceBinding,
+    writable: bool8
+) -> bool8
+    crashes? Trap
+{
+    |fixture|::set_vm_tmp_place(@mutable bufs.vm, 0, receiver);
+    mutable writer: |wire|::WireWriter = |fixture|::closed_writer();
+    |fixture|::write_record_parameter(@mutable writer, @mutable bufs.semantic[..], 45, 0, |tags|::ACCESS_MUTABLE_BORROW);
+    let scalar_start: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1);
+    _ = |places|::encode_scalar_type_wire(@mutable writer, @mutable bufs.semantic[..], |fixture|::scalar_u8_type());
+    let offsets: u64 = writer.offset;
+    _ = |wire|::write_bool(@mutable writer, @mutable bufs.semantic[..], false);
+    let entry: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 97);
+    _ = |wire|::write_bool(@mutable writer, @mutable bufs.semantic[..], false);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], |calling|::LAYOUT_SLOT_AT);
+    _ = |wire|::write_u64(@mutable writer, @mutable bufs.semantic[..], 0);
+    let permissions: u64 = writer.offset;
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], |calling|::FIELD_ACCESS_EXTERNAL);
+    _ = |wire|::write_u16(@mutable writer, @mutable bufs.semantic[..], 8);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], |calling|::EXTERNAL_READ_NONE);
+    _ = |wire|::write_bool(@mutable writer, @mutable bufs.semantic[..], writable);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], |calling|::EXPOSURE_EXPORTED);
+    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: writer.offset };
+    |fixture|::write_zero_u32s(@mutable writer, @mutable bufs.semantic[..], 2);
+    let row: |calling|::BoundaryMachineRow = |calling|::BoundaryMachineRow {
+        boundary_id: 11,
+        structural_parameter_count: 1,
+        scalar_parameter_count: 1,
+        scalar_parameters_start: scalar_start,
+        accessor: |plans|::AccessOperation {
+            boundary: 11,
+            matched: true,
+            kind: |calling|::ACCESSOR_KIND_WRITE,
+            schema_field: 2,
+            view_field: 5,
+            accessor: 45,
+            ..
+        },
+        ..
+    };
+    let plan: |calling|::AccessViewPlanRow = |calling|::AccessViewPlanRow {
+        carrier: 36,
+        schema: 34,
+        field_plan_count: 1,
+        layout_entry_count: 1,
+        field_access_count: 1,
+        placement: |calling|::CellPlacement {
+            size: 1,
+            alignment: 1,
+            offsets_start: offsets,
+            entry_start: entry,
+            permissions_start: permissions
+        },
+        ..
+    };
+    let site: |operations|::Operation = |operations|::Operation { payload_end: writer.offset, .. };
+    let types: [|structural|::StructuralRow; 0] = [];
+    |placed_scalar|::execute(@mutable reader, @bufs.semantic[..], @types[..], @mutable bufs.vm, @row, @plan, @site).kind == 0
+}

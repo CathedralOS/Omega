@@ -82,6 +82,12 @@ public data ArrayShape [copy] {
 // Offsets and lengths count target elements. A byte representation may
 // start between those elements in the original byte array.
 public data ScalarViewLayout [copy] {
+    // A whole scalar can be presented as a one-field record. Its physical
+    // root and path remain on the binding, including after field selection.
+    scalar_schema: u64;
+    access_carrier: u64;
+    selected_field: u32;
+    field_selected: bool8;
     // Keep the original array shape across further scalar conversions.
     array_type: u64;
     cells_per_element: u64;
@@ -104,6 +110,10 @@ public data ScalarViewLayout [copy] {
 public machine plain_layout(
 ) -> ScalarViewLayout {
     ScalarViewLayout {
+        scalar_schema: 0,
+        access_carrier: 0,
+        selected_field: 0,
+        field_selected: false,
         array_type: 0u64,
         cells_per_element: 1u64,
         record_start: 0u64,

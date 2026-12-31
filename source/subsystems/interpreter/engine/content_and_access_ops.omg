@@ -2163,6 +2163,10 @@ machine exec_establish_access_reference(
                                         false -> {
                                             mutable established: |st|::PlaceBinding = backing;
                                             established.type_id = site.structural_type;
+                                            established.layout.access_carrier = match backing.layout.scalar_schema != 0 {
+                                                true -> referent_type,
+                                                false -> 0u64
+                                            };
                                             established.access = result_access;
                                             established.owned_multiplicity = site.multiplicity;
                                             established.layout.writable = established.layout.writable && result_access != |tags|::ACCESS_SHARED_BORROW;
