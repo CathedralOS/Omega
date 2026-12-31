@@ -831,6 +831,28 @@ machine main() crashes? Trap {
 }
 
 #[test]
+fn recognized_forms_without_a_modeled_event_refuse_before_execution() {
+    let serialization = "requires a modeled instruction serialization event";
+    let cache = "requires a modeled cache effect and execution environment";
+    for (target, mnemonic, reason) in [
+        ("linux_x86_64", "serialize", serialization),
+        ("linux_arm64", "isb", serialization),
+        ("linux_x86_64", "invd", cache),
+        ("linux_x86_64", "wbinvd", cache),
+        ("linux_x86_64", "wbnoinvd", cache),
+    ] {
+        let source =
+            format!("asm machine body() {{ {mnemonic}; ret; }}\nmachine main() {{ body(); }}");
+        let (output, _) = observations::run(
+            &stage_source(&source),
+            &["--check", "--target", target],
+            &["main.omg"],
+        );
+        project::assert_output_refused(&output, &[reason], mnemonic);
+    }
+}
+
+#[test]
 fn semantic_arithmetic_cannot_promise_an_exact_encoding() {
     let source = r#"
 asm machine increment(seed: u32) -> u32 {
