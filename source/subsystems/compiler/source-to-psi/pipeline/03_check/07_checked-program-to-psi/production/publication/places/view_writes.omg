@@ -101,7 +101,10 @@ machine field_use(
                 @typed.pool,
                 field_type
             ));
-            let nested: bool8 = row.op == |lowered_ir|::OP_FIELD_READ && marks[slot] == FIELD_PROJECTION && |projection|::nominal(@typed.pool, field_type);
+            let nested: bool8 = row.op == |lowered_ir|::OP_FIELD_READ && marks[slot] == FIELD_PROJECTION && |projection|::owned_call_type(
+                @typed.pool,
+                field_type
+            );
             let self_store: bool8 = row.op == |lowered_ir|::OP_FIELD_WRITE && row.arg_b == row.arg_a;
             marks[value - 1] = match !self_store && (scalar || write_non_scalar || nested) {
                 true -> FIELD_PROJECTION,
