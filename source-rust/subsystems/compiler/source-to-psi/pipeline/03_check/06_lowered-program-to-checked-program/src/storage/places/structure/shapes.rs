@@ -2056,9 +2056,7 @@ mod tests {
 
     fn rewrite_float_fields_to_ieee_variant(program: &mut TerminalCompilation) {
         let mut rewritten = 0usize;
-        let TerminalCompilation::Prepared(prepared) = program else {
-            panic!("expected prepared compilation");
-        };
+        let TerminalCompilation::Prepared(prepared) = program;
         if let Ok(closure) = &mut prepared.closure {
             for ty in &mut closure.module.types.structural_types {
                 if let StructuralTypeShape::Record { fields, .. } = &mut ty.shape {
@@ -2125,9 +2123,7 @@ mod tests {
                 pair.value
             }
         "#;
-        let TerminalCompilation::Prepared(mut prepared) = prepare(source) else {
-            panic!("expected prepared compilation");
-        };
+        let TerminalCompilation::Prepared(mut prepared) = prepare(source);
         let elaboration = prepared.closure.as_mut().expect("one closure");
         let machine_id = elaboration.module.machines[0].id;
         let machine = &elaboration.module.machines[0];

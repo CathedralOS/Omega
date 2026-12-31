@@ -2,8 +2,7 @@
 // Defines Stage 05's complete handoff to Stage 06 (`TerminalCompilation` and
 // `PreparedCompilation`).
 //
-// `TerminalCompilation` either short-circuits with callable formation failures
-// or a formation defect, or delivers a `PreparedCompilation` containing:
+// `TerminalCompilation` delivers a `PreparedCompilation` containing:
 // - `closure`: the root lowered `Elaboration` (plus `further` refusal readings
 //   collected after the first refusal so one run reports every unreadable machine).
 // - `arrivals`: proof-only symbolic calls from installed arrivals to their
@@ -24,17 +23,13 @@ pub mod names;
 pub mod program;
 mod tables;
 
-use compilation::{
-    CallableArrivalWitness, CallableFormationDefect, CallableFormationFailure, GenericForms,
-};
+use compilation::{CallableArrivalWitness, GenericForms};
 use program::Elaboration;
 use symbols::SymbolHandle;
 pub use tables::*;
 
 #[derive(Debug, Clone)]
 pub enum TerminalCompilation {
-    FormationFailures(Vec<CallableFormationFailure>),
-    FormationDefect(CallableFormationDefect),
     Prepared(PreparedCompilation),
 }
 
@@ -114,7 +109,6 @@ impl TerminalCompilation {
     pub fn lowered_instruction_count(&self) -> u64 {
         match self {
             Self::Prepared(prepared) => prepared.lowered_instruction_count(),
-            Self::FormationFailures(_) | Self::FormationDefect(_) => 0,
         }
     }
 }

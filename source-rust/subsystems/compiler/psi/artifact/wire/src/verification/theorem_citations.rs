@@ -228,42 +228,8 @@ fn validate_forwarded_theorem(
     )
 }
 
-/// Explicitly verify each carried derivation against its source and complete
-/// implication. This entails a kernel check and cannot grant execution authority.
-pub fn validate_theorem_evidence(
-    module: &TerminalModule,
-    budget: &mut Budget,
-) -> Result<(), &'static str> {
-    let contexts = validate_theorem_supply_sites_collecting(module, true)?;
-    let carriers = CarrierLookup::new(module);
-    let allowance = budget.remaining();
-    for (citation, context) in module.proofs.theorem_citations.iter().zip(&contexts) {
-        let actual = context
-            .actuals
-            .get(citation.proof_position as usize)
-            .ok_or("call lost an explicit theorem argument")?;
-        if *actual
-            != theorem_citation_actual_with_context(
-                module,
-                citation,
-                context,
-                &carriers,
-                &mut Budget::new(allowance),
-            )?
-        {
-            return Err("theorem argument differs from its checked source derivation");
-        }
-    }
-    for application in &module.proofs.theorem_applications {
-        validate_application_supplies(module, &carriers, application, |expected, key, supply| {
-            named_supply(module, expected, key, supply, &mut Budget::new(allowance))
-        })?;
-    }
-    Ok(())
-}
-
 /// Check the complete invocation roster independently of theorem derivation.
-pub fn find_logical_callee<'a>(
+fn find_logical_callee<'a>(
     logical_callees: &[&'a terminal_psi::TerminalMachine],
     callee: semantic_vocabulary::MachineId,
 ) -> Option<&'a terminal_psi::TerminalMachine> {
@@ -1010,7 +976,7 @@ mod tests {
     }
 
     #[test]
-    fn validate_theorem_evidence_rejects_empty_instantiation_for_higher_order_application() {
+    fn validate_application_supplies_rejects_empty_instantiation_for_higher_order_application() {
         use crate::semantic_module::entry_tests::unit_machine;
         use semantic_vocabulary::{BlockId, EdgeId, MachineId, Proposition};
         use terminal_psi::{
@@ -1039,7 +1005,7 @@ mod tests {
             source: ProofFormalSource::GenericParameter(0),
         });
 
-        // Positive case: first-order contract with empty instantiation passes validate_theorem_evidence.
+        // Positive case: first-order contract with empty instantiation passes validate_application_supplies.
         let mut first_order_module = TerminalModule::declarations();
         first_order_module.machines = vec![owner.clone()];
         first_order_module
@@ -1064,9 +1030,11 @@ mod tests {
                 instantiation: Vec::new(),
             });
         assert!(
-            super::validate_theorem_evidence(
+            super::validate_application_supplies(
                 &first_order_module,
-                &mut mathematical_kernel::Budget::default(),
+                &CarrierLookup::new(&first_order_module),
+                &first_order_module.proofs.theorem_applications[0],
+                |_, _, _| Ok(()),
             )
             .is_ok()
         );
@@ -1075,9 +1043,11 @@ mod tests {
         let mut higher_order_module = first_order_module;
         higher_order_module.proofs.theorem_parameters[0].contract = higher_order_contract;
         assert_eq!(
-            super::validate_theorem_evidence(
+            super::validate_application_supplies(
                 &higher_order_module,
-                &mut mathematical_kernel::Budget::default(),
+                &CarrierLookup::new(&higher_order_module),
+                &higher_order_module.proofs.theorem_applications[0],
+                |_, _, _| Ok(()),
             ),
             Err("logical use needs one proof for each of its contract's own proof parameters")
         );

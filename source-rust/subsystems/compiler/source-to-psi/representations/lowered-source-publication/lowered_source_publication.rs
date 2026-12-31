@@ -86,9 +86,25 @@ mod tests {
             publication: terminal_codec::TerminalPublication::default(),
             correspondence: SourceCorrespondence::default(),
         };
+        let prepared = terminal_check_tables::PreparedCompilation {
+            root_purpose: terminal_check_tables::RootPurpose::Execution,
+            synchronization_providers: Vec::new(),
+            closure: Err(terminal_check_tables::Refusal::at(
+                terminal_check_tables::RefusalReason::Unsupported,
+                terminal_check_tables::RefusalSite::Program,
+                "round-trip fixture",
+            )),
+            further: Vec::new(),
+            arrivals: Vec::new(),
+            forms: Vec::new(),
+            witnesses: Vec::new(),
+            specializations: arena::IdTable::default(),
+            selection_witnesses: Vec::new(),
+            mathematics: Default::default(),
+        };
         let lowered = LoweredSourceFreePublication::from_lowering(
             LOWERING,
-            TerminalCompilation::FormationFailures(Vec::new()),
+            TerminalCompilation::Prepared(prepared),
             source,
         );
         let (_program, returned_source) = lowered.into_program_and_source();

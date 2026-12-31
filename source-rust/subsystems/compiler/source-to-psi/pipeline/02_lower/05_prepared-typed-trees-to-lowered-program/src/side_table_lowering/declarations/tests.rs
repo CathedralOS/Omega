@@ -470,13 +470,13 @@ fn appends_runtime_value_type_parameter_as_trailing_formal() {
 fn collect_machine_refs_prefers_stage03_overload_call_target() {
     // The typed call target takes precedence over the resolved overload group.
     let mut syntax = SyntaxTrees::new(SourceId(1));
-    let call_expression = syntax
-        .expressions
-        .insert(ExpressionNode::Call(std::sync::Arc::new(bare_call(
+    let call_expression = syntax.expressions.insert(ExpressionNode::Call(
+        syntax_trees::expression::CallRow::new(bare_call(
             ExpressionHandle::invalid(),
             Identifier::generated("add"),
             HandleSpan::empty(),
-        ))));
+        )),
+    ));
     let plain_expression = syntax.expressions.insert(ExpressionNode::Name {
         members: HandleSpan::empty(),
         application: None,

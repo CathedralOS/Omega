@@ -71,7 +71,6 @@ use semantic_vocabulary::{
 };
 use std::cmp::Reverse;
 use std::collections::VecDeque;
-use std::sync::Arc;
 use terminal_check_tables::edges::{Actual, Callee};
 use terminal_check_tables::obligations::ObligationKind;
 use terminal_check_tables::program::Elaboration;
@@ -79,7 +78,6 @@ use terminal_check_tables::values::{Justification, ValueOrigin};
 use terminal_check_tables::{MachineTables, ProgramPoint};
 use terminal_psi::{Block, OperationKind, SuccessorEdge, TerminalMachine, Terminator};
 
-use crate::discharge::{ElidedBooleanHint, ElidedBooleanKind, PassOneOptHints};
 use crate::verdict::Recheck;
 
 /// Dense per-machine CSR index of `ValueId`s pinned by `ScalarQualificationCatalog`
@@ -1843,7 +1841,6 @@ struct DetailedChange {
     recheck: Recheck,
     storage_scalar_changed: bool,
     ranked_scc_changed: bool,
-    opt_hints: Option<Arc<PassOneOptHints>>,
 }
 
 /// Check the actual edits, independent of pass selection. A locally typed
@@ -3024,13 +3021,13 @@ impl<'a> BeforeSsaVerifier<'a> {
         &self,
         candidate: &CandidateElisionRewrite,
         extra_substs: &mut Vec<(ValueId, ValueId)>,
-    ) -> Option<ElidedBooleanHint> {
+    ) -> bool {
         if !is_unqualified_boolean_scalar(
             self.tables,
             self.value_qualifications,
             candidate.result.id,
         ) {
-            return None;
+            return false;
         }
         let negated_source = if let OperationKind::BooleanNot { operand } = candidate.old_kind {
             operand
@@ -3040,49 +3037,46 @@ impl<'a> BeforeSsaVerifier<'a> {
             } else if self.bool_const_of(left) == Some(false) {
                 right
             } else {
-                return None;
+                return false;
             }
         } else {
-            return None;
+            return false;
         };
         if !is_unqualified_boolean_scalar(self.tables, self.value_qualifications, negated_source) {
-            return None;
+            return false;
         }
         if let OperationKind::BooleanNot { operand } = candidate.new_kind {
             if !matches!(candidate.old_kind, OperationKind::BooleanEqual { .. })
                 || !is_unqualified_boolean_scalar(self.tables, self.value_qualifications, operand)
             {
-                return None;
+                return false;
             }
             if negated_source != operand {
                 extra_substs.push((negated_source, operand));
             }
-            Some(ElidedBooleanHint {
-                result: candidate.result.id,
-                kind: ElidedBooleanKind::EqualFalseToNot { operand },
-            })
+            true
         } else if let OperationKind::IntegerLessOrEqual {
             left: new_left,
             right: new_right,
         } = candidate.new_kind
         {
-            let (
+            let Some((
                 OperationKind::IntegerLessThan {
                     left: orig_left,
                     right: orig_right,
                 },
                 orig_qtype,
-            ) = self.def_op.get(negated_source).copied().flatten()?
+            )) = self.def_op.get(negated_source).copied().flatten()
             else {
-                return None;
+                return false;
             };
             if orig_qtype.qualifications != ScalarQualificationSetId::ZERO {
-                return None;
+                return false;
             }
             if !self.same_unqualified_plain_integer_type(*orig_left, new_right)
                 || !self.same_unqualified_plain_integer_type(*orig_right, new_left)
             {
-                return None;
+                return false;
             }
             if *orig_right != new_left {
                 extra_substs.push((*orig_right, new_left));
@@ -3090,36 +3084,29 @@ impl<'a> BeforeSsaVerifier<'a> {
             if *orig_left != new_right {
                 extra_substs.push((*orig_left, new_right));
             }
-            Some(ElidedBooleanHint {
-                result: candidate.result.id,
-                kind: ElidedBooleanKind::NegatedLessThan {
-                    negated_comparison: negated_source,
-                    left: new_left,
-                    right: new_right,
-                },
-            })
+            true
         } else if let OperationKind::IntegerLessThan {
             left: new_left,
             right: new_right,
         } = candidate.new_kind
         {
-            let (
+            let Some((
                 OperationKind::IntegerLessOrEqual {
                     left: orig_left,
                     right: orig_right,
                 },
                 orig_qtype,
-            ) = self.def_op.get(negated_source).copied().flatten()?
+            )) = self.def_op.get(negated_source).copied().flatten()
             else {
-                return None;
+                return false;
             };
             if orig_qtype.qualifications != ScalarQualificationSetId::ZERO {
-                return None;
+                return false;
             }
             if !self.same_unqualified_plain_integer_type(*orig_left, new_right)
                 || !self.same_unqualified_plain_integer_type(*orig_right, new_left)
             {
-                return None;
+                return false;
             }
             if *orig_right != new_left {
                 extra_substs.push((*orig_right, new_left));
@@ -3127,16 +3114,9 @@ impl<'a> BeforeSsaVerifier<'a> {
             if *orig_left != new_right {
                 extra_substs.push((*orig_left, new_right));
             }
-            Some(ElidedBooleanHint {
-                result: candidate.result.id,
-                kind: ElidedBooleanKind::NegatedLessOrEqual {
-                    negated_comparison: negated_source,
-                    left: new_left,
-                    right: new_right,
-                },
-            })
+            true
         } else {
-            None
+            false
         }
     }
 
@@ -3164,15 +3144,12 @@ impl<'a> BeforeSsaVerifier<'a> {
     /// Independently verifies exact algebraic/order tautology constant folds
     /// produced by `ProofCheckElision` / SCCP (`x <= x -> true`, `x == x -> true`,
     /// `x < x -> false`, `x ^ x -> 0`, `x -% x -> 0`, `x & 0 -> 0`, `x *% 0 -> 0`,
-    /// `0 <<% c -> 0`, `0 >>% c -> 0`, `x | ~0 -> ~0`). Returns `Some(hint)` when
-    /// the fold is mathematically valid unconditionally, or `None` when the fold
+    /// `0 <<% c -> 0`, `0 >>% c -> 0`, `x | ~0 -> ~0`). Returns `true` when
+    /// the fold is mathematically valid unconditionally, or `false` when the fold
     /// requires deadness or full proof checking.
-    fn verify_pure_tautology_fold(
-        &self,
-        fold: &ConstantFoldedPureOp,
-    ) -> Option<Option<ElidedBooleanHint>> {
+    fn verify_pure_tautology_fold(&self, fold: &ConstantFoldedPureOp) -> bool {
         if fold.result.qualifications != ScalarQualificationSetId::ZERO {
-            return None;
+            return false;
         }
         let is_zero_const = |value_id: ValueId| {
             self.int_const_of(value_id)
@@ -3185,145 +3162,45 @@ impl<'a> BeforeSsaVerifier<'a> {
             OperationKind::BooleanConstant { value: true },
         ) = (&fold.old_kind, &fold.new_kind)
         {
-            return self
-                .symmetric_values_equal(*left, *right)
-                .then_some(Some(ElidedBooleanHint {
-                    result: fold.result.id,
-                    kind: ElidedBooleanKind::Constant(true),
-                }));
+            return self.symmetric_values_equal(*left, *right);
         }
         if let (
             OperationKind::IntegerLessThan { left, right },
             OperationKind::BooleanConstant { value: false },
         ) = (&fold.old_kind, &fold.new_kind)
         {
-            return self
-                .symmetric_values_equal(*left, *right)
-                .then_some(Some(ElidedBooleanHint {
-                    result: fold.result.id,
-                    kind: ElidedBooleanKind::Constant(false),
-                }));
+            return self.symmetric_values_equal(*left, *right);
         }
         if let OperationKind::WrappingIntegerSubtract { left, right }
         | OperationKind::SaturatingIntegerSubtract { left, right }
         | OperationKind::IntegerBitwiseXor { left, right } = &fold.old_kind
         {
-            return (self.symmetric_values_equal(*left, *right)
-                && zero_constant(fold.result.scalar_type).as_ref() == Some(&fold.new_kind))
-            .then_some(None);
+            return self.symmetric_values_equal(*left, *right)
+                && zero_constant(fold.result.scalar_type).as_ref() == Some(&fold.new_kind);
         }
         if let OperationKind::IntegerBitwiseAnd { left, right }
         | OperationKind::WrappingIntegerMultiply { left, right }
         | OperationKind::SaturatingIntegerMultiply { left, right } = &fold.old_kind
         {
-            return ((is_zero_const(*left) || is_zero_const(*right))
-                && zero_constant(fold.result.scalar_type).as_ref() == Some(&fold.new_kind))
-            .then_some(None);
+            return (is_zero_const(*left) || is_zero_const(*right))
+                && zero_constant(fold.result.scalar_type).as_ref() == Some(&fold.new_kind);
         }
         if let OperationKind::WrappingIntegerShiftLeft { value, .. }
         | OperationKind::WrappingIntegerShiftRight { value, .. } = &fold.old_kind
         {
-            return (is_zero_const(*value)
-                && zero_constant(fold.result.scalar_type).as_ref() == Some(&fold.new_kind))
-            .then_some(None);
+            return is_zero_const(*value)
+                && zero_constant(fold.result.scalar_type).as_ref() == Some(&fold.new_kind);
         }
         if let (
             OperationKind::IntegerBitwiseOr { left, right },
             OperationKind::IntegerConstant { value },
         ) = (&fold.old_kind, &fold.new_kind)
         {
-            return (all_ones_value(fold.result.scalar_type) == Some(*value)
+            return all_ones_value(fold.result.scalar_type) == Some(*value)
                 && (self.int_const_of(*left) == Some((fold.result.scalar_type, *value))
-                    || self.int_const_of(*right) == Some((fold.result.scalar_type, *value))))
-            .then_some(None);
+                    || self.int_const_of(*right) == Some((fold.result.scalar_type, *value)));
         }
-        None
-    }
-}
-
-/// Normalizes untrusted `(old_value -> new_value)` substitutions and
-/// `ProofCheckElision` boolean hints for Pass 2 certificate grafting.
-/// Keeps only unambiguous functional mappings and resolves short chains
-/// cleanly; Pass 2 always re-verifies every grafted proof through the kernel.
-fn build_pass_one_opt_hints(
-    substituted_operands: &[(ValueId, ValueId)],
-    elided_booleans: &[ElidedBooleanHint],
-) -> Option<Arc<PassOneOptHints>> {
-    let mut pairs: Vec<(ValueId, ValueId)> = substituted_operands
-        .iter()
-        .copied()
-        .filter(|&(old_value, new_value)| old_value != new_value)
-        .collect();
-    let mut normalized_substs: Vec<(ValueId, ValueId)> = Vec::new();
-    if !pairs.is_empty() {
-        pairs.sort_unstable();
-        pairs.dedup();
-        let mut cursor = 0usize;
-        while cursor < pairs.len() {
-            let old_value = pairs[cursor].0;
-            let mut run_end = cursor + 1;
-            while run_end < pairs.len() && pairs[run_end].0 == old_value {
-                run_end += 1;
-            }
-            // Keep only unambiguous functional mappings (`old_value` -> single `new_value`).
-            if run_end - cursor == 1 {
-                normalized_substs.push(pairs[cursor]);
-            }
-            cursor = run_end;
-        }
-        // Resolve short transitive chains (`v3 -> v2 -> v1` => `v3 -> v1`) cleanly.
-        if normalized_substs.len() > 1 {
-            let snapshot: Vec<(ValueId, ValueId)> = normalized_substs.clone();
-            for entry in &mut normalized_substs {
-                let mut target = entry.1;
-                for _ in 0..8 {
-                    let Ok(next_index) =
-                        snapshot.binary_search_by_key(&target, |&(old_id, _)| old_id)
-                    else {
-                        break;
-                    };
-                    let next_target = snapshot[next_index].1;
-                    if next_target == entry.0 || next_target == target {
-                        break;
-                    }
-                    target = next_target;
-                }
-                entry.1 = target;
-            }
-            normalized_substs.retain(|&(old_id, new_id)| old_id != new_id);
-        }
-    }
-
-    let mut normalized_elisions: Vec<ElidedBooleanHint> = Vec::new();
-    if !elided_booleans.is_empty() {
-        let mut sorted: Vec<ElidedBooleanHint> = elided_booleans.to_vec();
-        sorted.sort_unstable_by_key(|hint| hint.result);
-        let mut cursor = 0usize;
-        while cursor < sorted.len() {
-            let result = sorted[cursor].result;
-            let expected_kind = sorted[cursor].kind;
-            let mut run_end = cursor + 1;
-            let mut consistent = true;
-            while run_end < sorted.len() && sorted[run_end].result == result {
-                if sorted[run_end].kind != expected_kind {
-                    consistent = false;
-                }
-                run_end += 1;
-            }
-            if consistent {
-                normalized_elisions.push(sorted[cursor]);
-            }
-            cursor = run_end;
-        }
-    }
-
-    if normalized_substs.is_empty() && normalized_elisions.is_empty() {
-        None
-    } else {
-        Some(Arc::new(PassOneOptHints {
-            value_substitutions: normalized_substs.into_boxed_slice(),
-            elided_booleans: normalized_elisions.into_boxed_slice(),
-        }))
+        false
     }
 }
 
@@ -3343,7 +3220,6 @@ fn classify_changes_detailed(
         recheck: Recheck::Body,
         storage_scalar_changed: true,
         ranked_scc_changed: true,
-        opt_hints: None,
     };
     if before == *after {
         if let Some(before_obligations) = before_obligations
@@ -3355,7 +3231,6 @@ fn classify_changes_detailed(
             recheck: Recheck::None,
             storage_scalar_changed: false,
             ranked_scc_changed: false,
-            opt_hints: None,
         };
     }
     let value_qualifications = build_scalar_qualifications(&before, tables);
@@ -3668,14 +3543,12 @@ fn classify_changes_detailed(
         None
     };
 
-    let mut elided_booleans: Vec<ElidedBooleanHint> = Vec::new();
     let mut elision_extra_substs: Vec<(ValueId, ValueId)> = Vec::new();
     for candidate in &candidate_elisions {
-        let verified_hint = verifier
-            .as_ref()
-            .and_then(|ssa| ssa.verify_proof_elision_rewrite(candidate, &mut elision_extra_substs));
-        if let Some(hint) = verified_hint {
-            elided_booleans.push(hint);
+        let verified = verifier.as_ref().is_some_and(|ssa| {
+            ssa.verify_proof_elision_rewrite(candidate, &mut elision_extra_substs)
+        });
+        if verified {
             if candidate.has_op_hooks
                 || obligation_ops.contains(candidate.operation_id)
                 || protected.contains(candidate.result.id)
@@ -3691,11 +3564,8 @@ fn classify_changes_detailed(
     for fold in &constant_folded_pure_ops {
         let verified_tautology = verifier
             .as_ref()
-            .and_then(|ssa| ssa.verify_pure_tautology_fold(fold));
-        if let Some(maybe_bool_hint) = verified_tautology {
-            if let Some(hint) = maybe_bool_hint {
-                elided_booleans.push(hint);
-            }
+            .is_some_and(|ssa| ssa.verify_pure_tautology_fold(fold));
+        if verified_tautology {
             if fold.has_op_hooks
                 || obligation_ops.contains(fold.operation_id)
                 || protected.contains(fold.result.id)
@@ -3772,18 +3642,15 @@ fn classify_changes_detailed(
                 recheck: Recheck::None,
                 storage_scalar_changed: false,
                 ranked_scc_changed: false,
-                opt_hints: None,
             };
         }
     }
 
-    let opt_hints = build_pass_one_opt_hints(&substituted_operands, &elided_booleans);
     if inverted {
         return DetailedChange {
             recheck: Recheck::BranchPolarity,
             storage_scalar_changed,
             ranked_scc_changed,
-            opt_hints,
         };
     }
     if changed_operands {
@@ -3791,14 +3658,12 @@ fn classify_changes_detailed(
             recheck: Recheck::ScalarInputs,
             storage_scalar_changed,
             ranked_scc_changed,
-            opt_hints,
         };
     }
     DetailedChange {
         recheck: Recheck::Proofs,
         storage_scalar_changed,
         ranked_scc_changed,
-        opt_hints,
     }
 }
 
@@ -3836,7 +3701,6 @@ pub(super) fn apply_closure(
                         recheck: Recheck::None,
                         storage_scalar_changed: false,
                         ranked_scc_changed: false,
-                        opt_hints: None,
                     },
                     false,
                 );
@@ -3859,7 +3723,6 @@ pub(super) fn apply_closure(
                         recheck: Recheck::None,
                         storage_scalar_changed: false,
                         ranked_scc_changed: false,
-                        opt_hints: None,
                     },
                     false,
                 );
@@ -3907,25 +3770,21 @@ pub(super) fn apply_closure(
                 change.recheck = Recheck::Body;
                 change.storage_scalar_changed = true;
                 change.ranked_scc_changed = true;
-                change.opt_hints = None;
             }
         }
     }
     let mut rechecks = Vec::with_capacity(detailed.len());
     let mut storage_scalar_changed = Vec::with_capacity(detailed.len());
     let mut ranked_scc_changed = Vec::with_capacity(detailed.len());
-    let mut opt_hints = Vec::with_capacity(detailed.len());
     for item in detailed {
         rechecks.push(item.recheck);
         storage_scalar_changed.push(item.storage_scalar_changed);
         ranked_scc_changed.push(item.ranked_scc_changed);
-        opt_hints.push(item.opt_hints);
     }
     Ok(crate::verdict::OptimizationChanges {
         rechecks,
         storage_scalar_changed: storage_scalar_changed.into_boxed_slice(),
         ranked_scc_changed: ranked_scc_changed.into_boxed_slice(),
-        opt_hints: opt_hints.into_boxed_slice(),
     })
 }
 
@@ -4990,8 +4849,8 @@ mod tests {
     fn proof_check_elision_negated_order_and_tautology_qualify_for_recheck_none_and_tampered_or_protected_fail_closed()
      {
         use super::{
-            ElidedBooleanKind, OperationKind, Recheck, classify_changes_with_details,
-            elide_proof_checks, eliminate_dead_pure_scalars,
+            OperationKind, Recheck, classify_changes_with_details, elide_proof_checks,
+            eliminate_dead_pure_scalars,
         };
         // Positive twin 1: `!(left < right) -> right <= left` + DCE qualifies for `Recheck::None`.
         let lowered = crate::test_pipeline::lower_entry_with_core(
@@ -5038,8 +4897,7 @@ mod tests {
         assert_eq!(bad_order.recheck, Recheck::ScalarInputs);
 
         // Negative twin 1b: if the elided result is pinned in `contract.requires`
-        // (`protected_values`), `Recheck::None` MUST be refused and Pass-2 opt hints
-        // MUST still emit `ElidedBooleanKind::NegatedLessThan`.
+        // (`protected_values`), `Recheck::None` MUST be refused.
         let elided_result = machine
             .operations()
             .find(|operation| matches!(operation.kind, OperationKind::BooleanNot { .. }))
@@ -5060,13 +4918,6 @@ mod tests {
             qualifications,
         );
         assert_eq!(protected_elision.recheck, Recheck::ScalarInputs);
-        let hints = protected_elision
-            .opt_hints
-            .expect("elision hint emitted for rechecked machine");
-        assert!(hints.elided_booleans.iter().any(|hint| {
-            hint.result == elided_result.id
-                && matches!(hint.kind, ElidedBooleanKind::NegatedLessThan { .. })
-        }));
 
         // Positive twin 2: `(flag == false) -> !flag` qualifies for `Recheck::None`.
         let eq_false_lowered = crate::test_pipeline::lower_entry_with_core(
@@ -5149,7 +5000,7 @@ mod tests {
     }
 
     #[test]
-    fn lazy_apply_closure_avoids_snapshots_for_untouched_machines_and_emits_hints_for_edited_obligation_machines()
+    fn lazy_apply_closure_avoids_snapshots_for_untouched_machines_and_rechecks_edited_obligation_machines()
      {
         use super::{
             LazyMachineSnapshot, LazyProtectedValues, OperationKind, PsiOptimization,
@@ -5235,19 +5086,11 @@ mod tests {
         );
 
         // Full `apply_closure`: untouched and pure_gvn stay `Recheck::None`, while
-        // `checked_gvn` requires `Recheck::ScalarInputs` and emits GVN opt hints.
+        // `checked_gvn` requires `Recheck::ScalarInputs`.
         let monitor = crate::reports::slow_check::ClosureMonitor::start(&lowered);
         let changes = apply_closure(&mut lowered, &selections, monitor.handle())
             .expect("apply_closure succeeds");
         assert_eq!(changes.rechecks[untouched_slot], Recheck::None);
-        assert!(changes.opt_hints[untouched_slot].is_none());
         assert_eq!(changes.rechecks[checked_slot], Recheck::ScalarInputs);
-        let checked_hints = changes.opt_hints[checked_slot]
-            .as_ref()
-            .expect("checked_gvn must emit GVN value substitution hints");
-        assert!(
-            !checked_hints.value_substitutions.is_empty(),
-            "expected GVN substitution hint on ExactIntegerAdd operand"
-        );
     }
 }

@@ -72,8 +72,8 @@ pub(crate) use substitution::{
 };
 pub use verification::derive_contract_obligation;
 pub(crate) use verification::{
-    ElidedBooleanHint, ElidedBooleanKind, Hypotheses, PassOneOptHints, PendingBatchProof,
-    derive_theorem_obligation, hypotheses, verify, verify_pending_batch, verify_proof_evidence,
+    Hypotheses, PendingBatchProof, derive_theorem_obligation, hypotheses, verify,
+    verify_pending_batch, verify_proof_evidence,
 };
 
 use crate::calls::static_contracts;

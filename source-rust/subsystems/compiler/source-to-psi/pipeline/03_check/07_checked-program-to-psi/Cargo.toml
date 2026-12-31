@@ -9,7 +9,6 @@ autobenches = false
 
 
 [dependencies]
-published-source-invocation = { path = "../../../representations/published-source-invocation", default-features = false }
 build-model = { path = "../../../../build/model" }
 application-identity = { path = "../../../../psi/identities/applications" }
 artifacts = { path = "../../../../foundation/measurements" }

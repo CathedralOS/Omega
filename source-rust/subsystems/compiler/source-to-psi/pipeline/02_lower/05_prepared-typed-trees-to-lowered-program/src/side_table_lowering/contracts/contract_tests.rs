@@ -153,14 +153,12 @@ fn predicate_alias_forwards_only_representable_constants() {
         let comparison = make_binary(&mut syntax, BinaryOperator::Equal, limit, literal);
         let mut call_static = |name, position, argument| {
             let callee = make_name_at(&mut syntax, name, position);
-            syntax
-                .expressions
-                .insert(ExpressionNode::Call(std::sync::Arc::new(
-                    TableCallExpression {
-                        machine_arguments: std::sync::Arc::from([argument]),
-                        ..bare_call(callee, make_identifier(name, position), HandleSpan::empty())
-                    },
-                )))
+            syntax.expressions.insert(ExpressionNode::Call(
+                syntax_trees::expression::CallRow::new(TableCallExpression {
+                    machine_arguments: std::sync::Arc::from([argument]),
+                    ..bare_call(callee, make_identifier(name, position), HandleSpan::empty())
+                }),
+            ))
         };
         let forwarded = call_static(
             "matches",
@@ -653,19 +651,17 @@ fn lowers_resolved_conformance_method_holds_and_preserves_false_twin() {
         let argument_span = syntax
             .expressions
             .insert_expression_handles([flag_argument]);
-        let holds_call = syntax
-            .expressions
-            .insert(ExpressionNode::Call(std::sync::Arc::new(
-                TableCallExpression {
-                    receiver: proof_receiver,
-                    target_is_static: true,
-                    ..bare_call(
-                        ExpressionHandle::invalid(),
-                        make_identifier("holds", 112),
-                        argument_span,
-                    )
-                },
-            )));
+        let holds_call = syntax.expressions.insert(ExpressionNode::Call(
+            syntax_trees::expression::CallRow::new(TableCallExpression {
+                receiver: proof_receiver,
+                target_is_static: true,
+                ..bare_call(
+                    ExpressionHandle::invalid(),
+                    make_identifier("holds", 112),
+                    argument_span,
+                )
+            }),
+        ));
         let contracts =
             make_expression_contract(&mut syntax, CapabilityContractKind::Requires, holds_call);
         let body_expression = make_name_at(&mut syntax, "flag", 125);
@@ -942,22 +938,22 @@ fn float_meaning_identity_retains_projected_sources_in_both_contracts() {
             application: None,
         });
         let left_argument_handle = syntax.expressions.append_expression_handle(left_argument);
-        let left_call = syntax
-            .expressions
-            .insert(ExpressionNode::Call(std::sync::Arc::new(bare_call(
+        let left_call = syntax.expressions.insert(ExpressionNode::Call(
+            syntax_trees::expression::CallRow::new(bare_call(
                 f64_meaning_callee,
                 make_identifier("meaning", 20),
                 HandleSpan::from_parts(left_argument_handle, 1),
-            ))));
+            )),
+        ));
         let right_argument = make_name_at(&mut syntax, "x", 34);
         let right_argument_handle = syntax.expressions.append_expression_handle(right_argument);
-        let right_call = syntax
-            .expressions
-            .insert(ExpressionNode::Call(std::sync::Arc::new(bare_call(
+        let right_call = syntax.expressions.insert(ExpressionNode::Call(
+            syntax_trees::expression::CallRow::new(bare_call(
                 f64_meaning_callee,
                 make_identifier("meaning", 30),
                 HandleSpan::from_parts(right_argument_handle, 1),
-            ))));
+            )),
+        ));
         let identity_first = syntax
             .expressions
             .append_identifier_path_member(make_identifier("proof", 40));
@@ -983,13 +979,13 @@ fn float_meaning_identity_retains_projected_sources_in_both_contracts() {
         let identity_arguments = syntax
             .expressions
             .insert_expression_handles([left_call, right_call]);
-        let identity_call = syntax
-            .expressions
-            .insert(ExpressionNode::Call(std::sync::Arc::new(bare_call(
+        let identity_call = syntax.expressions.insert(ExpressionNode::Call(
+            syntax_trees::expression::CallRow::new(bare_call(
                 identity_callee,
                 make_identifier("Identity", 46),
                 identity_arguments,
-            ))));
+            )),
+        ));
         let contracts = make_expression_contract(&mut syntax, kind, identity_call);
         let body_expression = make_name_at(&mut syntax, "x", 100);
         let statements = expression_body(&mut syntax, body_expression);
@@ -1542,13 +1538,13 @@ fn pure_boolean_literal_body_synthesizes_ensures_for_transition_and_call_bodies(
         let call_arguments = syntax
             .expressions
             .insert_expression_handles([call_argument]);
-        let call_expression = syntax
-            .expressions
-            .insert(ExpressionNode::Call(std::sync::Arc::new(bare_call(
+        let call_expression = syntax.expressions.insert(ExpressionNode::Call(
+            syntax_trees::expression::CallRow::new(bare_call(
                 ExpressionHandle::invalid(),
                 make_identifier("always_holds", 7),
                 call_arguments,
-            ))));
+            )),
+        ));
         let call_statement = syntax.statements.insert(StatementNode::Call(TableCall {
             expression: call_expression,
             discards_result: false,

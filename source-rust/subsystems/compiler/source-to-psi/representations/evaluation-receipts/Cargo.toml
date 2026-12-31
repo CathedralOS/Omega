@@ -9,11 +9,7 @@ path = "accounting.rs"
 
 [dependencies]
 build-time-evaluation = { path = "../../../build/build-time" }
-build-model = { path = "../../../build/model" }
-published-source-invocation = { path = "../published-source-invocation", default-features = false }
 diagnostics = { path = "../../../../../foundation/diagnostics" }
-semantic-vocabulary = { path = "../../../foundation/semantic-records" }
 symbols = { path = "../../../foundation/declaration-identity" }
-terminal-work = { path = "../../../psi/semantics/work" }
 
 [features]

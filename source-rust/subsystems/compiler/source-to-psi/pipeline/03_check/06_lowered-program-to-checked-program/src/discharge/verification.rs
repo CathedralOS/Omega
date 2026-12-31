@@ -1060,48 +1060,6 @@ fn compact_for_verification<Assumption, Axiom>(
     }
 }
 
-/// Untrusted per-machine optimization hints recorded by `optimization::apply_closure`
-/// for Pass 2 certificate grafting. Every remapped proof MUST still pass
-/// independent `proof_admission` kernel verification against Pass 2's live
-/// dominating rows (or type-checked live-premise resolution for Pass 1
-/// `VerifiedGoalTable` entries).
-#[allow(dead_code)]
-#[derive(Debug, Clone, Default)]
-pub(crate) struct PassOneOptHints {
-    /// Sorted, deduplicated functional `(old_value, new_value)` scalar
-    /// substitutions applied by CopyProp / GVN (for example `v12 -> v5`).
-    pub(crate) value_substitutions: Box<[(ValueId, ValueId)]>,
-    /// Sorted, deduplicated pure `ProofCheckElision` boolean rewrites
-    /// (for example `!(a < b) -> b <= a`, `x == false -> !x`, `x <= x -> true`).
-    pub(crate) elided_booleans: Box<[ElidedBooleanHint]>,
-}
-
-#[allow(dead_code)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct ElidedBooleanHint {
-    pub(crate) result: ValueId,
-    pub(crate) kind: ElidedBooleanKind,
-}
-
-#[allow(dead_code)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ElidedBooleanKind {
-    NegatedLessThan {
-        negated_comparison: ValueId,
-        left: ValueId,
-        right: ValueId,
-    },
-    NegatedLessOrEqual {
-        negated_comparison: ValueId,
-        left: ValueId,
-        right: ValueId,
-    },
-    EqualFalseToNot {
-        operand: ValueId,
-    },
-    Constant(bool),
-}
-
 /// Keep the actual program-point dependencies beside the kernel's accepted
 /// proof evidence so a later consumer can reconstruct the same judgment.
 ///

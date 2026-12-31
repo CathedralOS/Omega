@@ -2324,18 +2324,16 @@ fn lowers_conformance_method_call_and_extracts_call_sites() {
     let caller_parameter = make_state_parameter(&mut syntax, "input", 30, caller_parameter_type);
     let caller_parameters = push_parameters(&mut syntax, &[caller_parameter]);
     let receiver_expression = make_name_expression(&mut syntax, &["input"]);
-    let method_call = syntax
-        .expressions
-        .insert(ExpressionNode::Call(std::sync::Arc::new(
-            TableCallExpression {
-                receiver: receiver_expression,
-                ..bare_call(
-                    ExpressionHandle::invalid(),
-                    make_identifier("measure", 45),
-                    HandleSpan::empty(),
-                )
-            },
-        )));
+    let method_call = syntax.expressions.insert(ExpressionNode::Call(
+        syntax_trees::expression::CallRow::new(TableCallExpression {
+            receiver: receiver_expression,
+            ..bare_call(
+                ExpressionHandle::invalid(),
+                make_identifier("measure", 45),
+                HandleSpan::empty(),
+            )
+        }),
+    ));
     let caller_statements = expression_body(&mut syntax, method_call);
     let caller_item = push_machine(
         &mut syntax,
@@ -4116,18 +4114,16 @@ fn enforces_service_reach_ceiling_on_boundary_trait_calls() {
         // public machine observe() -> u64 reaches Journal (or reaches none) { Journal::note(1) }
         let lit_1 = integer(&mut syntax, 1);
         let args = syntax.expressions.insert_expression_handles([lit_1]);
-        let call_note = syntax
-            .expressions
-            .insert(ExpressionNode::Call(std::sync::Arc::new(
-                TableCallExpression {
-                    target_is_static: true,
-                    ..bare_call(
-                        ExpressionHandle::invalid(),
-                        make_identifier("Journal::note", 20),
-                        args,
-                    )
-                },
-            )));
+        let call_note = syntax.expressions.insert(ExpressionNode::Call(
+            syntax_trees::expression::CallRow::new(TableCallExpression {
+                target_is_static: true,
+                ..bare_call(
+                    ExpressionHandle::invalid(),
+                    make_identifier("Journal::note", 20),
+                    args,
+                )
+            }),
+        ));
         let target = syntax
             .statements
             .insert_transition_target(TransitionTargetNode::Value(call_note));
@@ -4354,21 +4350,19 @@ fn publishes_matching_service_reach_envelope_and_suspension_crossings() {
         ..Default::default()
     }));
 
-    let call_expression = syntax
-        .expressions
-        .insert(ExpressionNode::Call(std::sync::Arc::new(
-            TableCallExpression {
-                operational_acknowledgement: language_core::CallOperationalAcknowledgement {
-                    suspend_modality: language_core::OperationalModality::May,
-                    ..Default::default()
-                },
-                ..bare_call(
-                    ExpressionHandle::invalid(),
-                    make_identifier("park", 10),
-                    HandleSpan::empty(),
-                )
+    let call_expression = syntax.expressions.insert(ExpressionNode::Call(
+        syntax_trees::expression::CallRow::new(TableCallExpression {
+            operational_acknowledgement: language_core::CallOperationalAcknowledgement {
+                suspend_modality: language_core::OperationalModality::May,
+                ..Default::default()
             },
-        )));
+            ..bare_call(
+                ExpressionHandle::invalid(),
+                make_identifier("park", 10),
+                HandleSpan::empty(),
+            )
+        }),
+    ));
     let caller_statements = expression_body(&mut syntax, call_expression);
     let caller_state = syntax.items.insert_state(&State {
         name: make_identifier("entry", 10),
@@ -5369,17 +5363,15 @@ fn generic_boundary_trait_method_specializes_explicit_and_inferred_calls_and_fai
     let callee1 = make_name_expression(&mut syntax, &["CText", "length"]);
     let arg1 = make_name_expression(&mut syntax, &["buf"]);
     let args1 = syntax.expressions.insert_expression_handles([arg1]);
-    let call1 = syntax
-        .expressions
-        .insert(ExpressionNode::Call(std::sync::Arc::new(
-            TableCallExpression {
-                machine_arguments: std::sync::Arc::from([StaticMachineArgument {
-                    const_literal: Some(IntegerLiteral::from_value(4)),
-                    ..Default::default()
-                }]),
-                ..bare_call(callee1, Default::default(), args1)
-            },
-        )));
+    let call1 = syntax.expressions.insert(ExpressionNode::Call(
+        syntax_trees::expression::CallRow::new(TableCallExpression {
+            machine_arguments: std::sync::Arc::from([StaticMachineArgument {
+                const_literal: Some(IntegerLiteral::from_value(4)),
+                ..Default::default()
+            }]),
+            ..bare_call(callee1, Default::default(), args1)
+        }),
+    ));
     // Call 2: inferred `CText::length(buf)`
     let callee2 = make_name_expression(&mut syntax, &["CText", "length"]);
     let arg2 = make_name_expression(&mut syntax, &["buf"]);
@@ -5751,18 +5743,16 @@ fn nested_generic_callback_machine_with_terminates_question_stays_silent() {
         );
 
         // Nested recursive machine `up` calling itself (unranked cycle).
-        let call_up = syntax
-            .expressions
-            .insert(ExpressionNode::Call(std::sync::Arc::new(
-                syntax_trees::expression::TableCallExpression {
-                    receiver: ExpressionHandle::default(),
-                    ..bare_call(
-                        ExpressionHandle::default(),
-                        make_identifier("up", 20),
-                        HandleSpan::empty(),
-                    )
-                },
-            )));
+        let call_up = syntax.expressions.insert(ExpressionNode::Call(
+            syntax_trees::expression::CallRow::new(syntax_trees::expression::TableCallExpression {
+                receiver: ExpressionHandle::default(),
+                ..bare_call(
+                    ExpressionHandle::default(),
+                    make_identifier("up", 20),
+                    HandleSpan::empty(),
+                )
+            }),
+        ));
         let up_statements = expression_body(&mut syntax, call_up);
         let up_state = syntax.items.insert_state(&State {
             name: make_identifier("up", 20),
@@ -5780,19 +5770,16 @@ fn nested_generic_callback_machine_with_terminates_question_stays_silent() {
 
         // Enclosing generic `push_heap<const Less>` with `terminates?` (`terminates_guarantee: false`)
         // calling nested `up()`.
-        let call_up_from_parent =
-            syntax
-                .expressions
-                .insert(ExpressionNode::Call(std::sync::Arc::new(
-                    syntax_trees::expression::TableCallExpression {
-                        receiver: ExpressionHandle::default(),
-                        ..bare_call(
-                            ExpressionHandle::default(),
-                            make_identifier("up", 30),
-                            HandleSpan::empty(),
-                        )
-                    },
-                )));
+        let call_up_from_parent = syntax.expressions.insert(ExpressionNode::Call(
+            syntax_trees::expression::CallRow::new(syntax_trees::expression::TableCallExpression {
+                receiver: ExpressionHandle::default(),
+                ..bare_call(
+                    ExpressionHandle::default(),
+                    make_identifier("up", 30),
+                    HandleSpan::empty(),
+                )
+            }),
+        ));
         let parent_statements = expression_body(&mut syntax, call_up_from_parent);
         let parent_state = syntax.items.insert_state(&State {
             name: make_identifier("push_heap", 10),

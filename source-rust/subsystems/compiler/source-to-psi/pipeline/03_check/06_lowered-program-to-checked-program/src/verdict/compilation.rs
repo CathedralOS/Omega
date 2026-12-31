@@ -3,7 +3,6 @@
 use terminal_check_tables::program::Elaboration;
 use terminal_check_tables::{Checked, Refusal, RefusalReason};
 
-use super::diagnostics::reject_formations;
 use super::examination::{ExamineOptions, JudgmentSubject, conclude, examine};
 use super::witnesses::{
     CheckedForm, CheckedPart, GenericForm, WitnessExamination, carried, carried_from_parts,
@@ -11,13 +10,10 @@ use super::witnesses::{
 };
 use super::{AppliedContracts, RouteVerdict, judge, judge_owing_with_activity};
 
-/// A compilation refused before a verdict. Binding failures carry their own
-/// source identity because no Terminal machine exists at that point.
+/// A compilation refused before a verdict.
 #[derive(Debug)]
 pub enum CompilationRefusal {
     Elaboration(Refusal),
-    #[cfg_attr(not(any(test, feature = "test-support")), allow(dead_code))]
-    Binding(crate::CallableFormationDefect),
 }
 
 /// Whole-compilation verdict list together with the slice of `verdicts`
@@ -204,8 +200,6 @@ pub(crate) struct OptimizationChanges {
     pub(crate) rechecks: Vec<Recheck>,
     pub(crate) storage_scalar_changed: Box<[bool]>,
     pub(crate) ranked_scc_changed: Box<[bool]>,
-    #[allow(dead_code)]
-    pub(crate) opt_hints: Box<[Option<std::sync::Arc<crate::discharge::PassOneOptHints>>]>,
 }
 
 impl OptimizationChanges {
@@ -216,7 +210,6 @@ impl OptimizationChanges {
             rechecks,
             storage_scalar_changed: vec![true; count].into_boxed_slice(),
             ranked_scc_changed: vec![true; count].into_boxed_slice(),
-            opt_hints: vec![None; count].into_boxed_slice(),
         }
     }
 }
@@ -239,7 +232,6 @@ pub(crate) fn rejudge_optimized_closure(
         rechecks: changes,
         storage_scalar_changed,
         ranked_scc_changed,
-        opt_hints: _,
     } = opt_changes;
     let mut optimized = accepted.elaboration;
     // Conclusion publishes candidates and accepted callable headers.
@@ -615,19 +607,7 @@ pub(crate) fn judge_compilation_judgment(
     activity.set_mode(policy.automatic_discharge);
     activity.set_index_expansion_terms(policy.index_expansion_terms);
     let activity = &mut activity;
-    let prepared = match input {
-        TerminalCompilation::FormationFailures(formations) => {
-            return CompilationJudgmentOutcome::rejected(CompilationJudgment::non_witness(vec![
-                Ok(reject_formations(formations)),
-            ]));
-        }
-        TerminalCompilation::FormationDefect(defect) => {
-            return CompilationJudgmentOutcome::rejected(CompilationJudgment::non_witness(vec![
-                Err(CompilationRefusal::Binding(defect)),
-            ]));
-        }
-        TerminalCompilation::Prepared(prepared) => prepared,
-    };
+    let TerminalCompilation::Prepared(prepared) = input;
     if let Some(verdict) = check_compilation_arrivals(prepared.arrivals, activity) {
         return CompilationJudgmentOutcome::rejected(CompilationJudgment::non_witness(vec![
             verdict,
@@ -921,7 +901,6 @@ fn check_compilation_arrivals(
                 RouteVerdict::Incomplete(unproved)
             } else {
                 RouteVerdict::Rejected {
-                    formations: Vec::new(),
                     violations: Vec::new(),
                     unproved,
                     unestablished: Vec::new(),
@@ -1467,9 +1446,10 @@ mod tests {
                 })
             })
             .expect("checked_gvn_and_elision machine");
-        assert!(
-            changes.opt_hints[checked_slot].is_some(),
-            "Pass 1 optimization must emit GVN/elision hints for checked_gvn_and_elision"
+        assert_eq!(
+            changes.rechecks[checked_slot],
+            Recheck::BranchPolarity,
+            "Pass 1 optimization must schedule BranchPolarity recheck for checked_gvn_and_elision"
         );
         let (rejudged, _) =
             rejudge_optimized_closure(accepted, &mut [], reuse, changes, policy, accounting, None);

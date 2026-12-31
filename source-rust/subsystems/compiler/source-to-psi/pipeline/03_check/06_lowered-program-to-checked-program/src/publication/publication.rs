@@ -369,7 +369,6 @@ fn accept_compilation_judgment(
                 }
             }
             Ok(RouteVerdict::Rejected {
-                formations,
                 violations,
                 unproved,
                 unestablished,
@@ -377,7 +376,6 @@ fn accept_compilation_judgment(
                 exceeded,
             }) => {
                 let before = diagnostics.len();
-                diagnostics.extend(formations.iter().map(|entry| entry.reject_diagnostic()));
                 for entry in &unestablished {
                     diagnostics.push(entry.reject_diagnostic());
                     diagnostics.extend(entry.opening_note());

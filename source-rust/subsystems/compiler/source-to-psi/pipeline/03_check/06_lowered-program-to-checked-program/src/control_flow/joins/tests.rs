@@ -232,7 +232,6 @@ fn structural_only_join_snapshots_keep_every_distinct_arrival() {
         match verdict {
             crate::RouteVerdict::Accepted(_) => {}
             crate::RouteVerdict::Rejected {
-                formations,
                 violations,
                 unproved,
                 unestablished,
@@ -240,8 +239,7 @@ fn structural_only_join_snapshots_keep_every_distinct_arrival() {
                 exceeded,
             } => {
                 assert!(
-                    formations.is_empty()
-                        && violations.is_empty()
+                    violations.is_empty()
                         && unestablished.is_empty()
                         && conflicts.is_empty()
                         && exceeded.is_empty(),
