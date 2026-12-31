@@ -710,3 +710,121 @@ machine main() reaches none {}
         &["cannot prove ensures contract for exit from wide_store"],
     );
 }
+
+#[test]
+fn dynamic_byte_slice_call_postconditions_propagate_and_reject_unproved_or_subsliced_claims() {
+    let valid = r#"
+machine write_slot(buffer: @mutable [u8], slot: u64, value: u8)
+    requires slot < buffer.length
+    ensures buffer[slot] == value
+    reaches none
+{
+    buffer[slot] = value;
+}
+
+machine forward_write_slot(buffer: @mutable [u8], slot: u64, value: u8)
+    requires slot < buffer.length
+    ensures buffer[slot] == value
+    reaches none
+{
+    write_slot(buffer, slot, value);
+}
+
+machine write_then_forward(buffer: @mutable [u8], first: u64, second: u64, value: u8)
+    requires first < buffer.length && second < buffer.length
+    ensures buffer[second] == value
+    reaches none
+{
+    buffer[first] = 0u8;
+    write_slot(buffer, second, value);
+}
+
+machine main()
+    crashes? Trap
+    reaches none
+{
+    mutable bytes: [u8; 4] = [9u8, 8u8, 7u8, 6u8];
+    forward_write_slot(@mutable bytes[..], 2u64, 42u8);
+    let ok1: bool8 = bytes[2u64] == 42u8;
+    write_then_forward(@mutable bytes[..], 0u64, 3u64, 77u8);
+    let ok2: bool8 = bytes[0u64] == 0u8 && bytes[2u64] == 42u8 && bytes[3u64] == 77u8;
+    transition ok1 && ok2 {
+        true -> {},
+        false -> { crash Trap; }
+    }
+}
+"#;
+    program::assert_silent_return(valid);
+
+    let omitted_callee_contract = r#"
+machine write_uncontracted(buffer: @mutable [u8], slot: u64, value: u8)
+    requires slot < buffer.length
+    reaches none
+{
+    buffer[slot] = value;
+}
+
+machine caller(buffer: @mutable [u8], slot: u64, value: u8)
+    requires slot < buffer.length
+    ensures buffer[slot] == value
+    reaches none
+{
+    write_uncontracted(buffer, slot, value);
+}
+
+machine main() reaches none {}
+"#;
+    program::assert_check_refused(
+        omitted_callee_contract,
+        &["cannot prove ensures contract for exit from caller"],
+    );
+
+    let subslice_mismatch = r#"
+machine write_first(buffer: @mutable [u8], value: u8)
+    requires buffer.length > 0u64
+    ensures buffer[0u64] == value
+    reaches none
+{
+    buffer[0u64] = value;
+}
+
+machine bad_subslice_caller(buffer: @mutable [u8], value: u8)
+    requires buffer.length >= 4u64
+    ensures buffer[0u64] == value
+    reaches none
+{
+    let sub: @mutable [u8] = @mutable buffer[1u64..3u64];
+    write_first(sub, value);
+}
+
+machine main() reaches none {}
+"#;
+    program::assert_check_refused(
+        subslice_mismatch,
+        &["cannot prove ensures contract for exit from bad_subslice_caller"],
+    );
+
+    let wrong_slot = r#"
+machine write_slot(buffer: @mutable [u8], slot: u64, value: u8)
+    requires slot < buffer.length
+    ensures buffer[slot] == value
+    reaches none
+{
+    buffer[slot] = value;
+}
+
+machine bad_slot_caller(buffer: @mutable [u8], first: u64, second: u64, value: u8)
+    requires first < buffer.length && second < buffer.length
+    ensures buffer[second] == value
+    reaches none
+{
+    write_slot(buffer, first, value);
+}
+
+machine main() reaches none {}
+"#;
+    program::assert_check_refused(
+        wrong_slot,
+        &["cannot prove ensures contract for exit from bad_slot_caller"],
+    );
+}

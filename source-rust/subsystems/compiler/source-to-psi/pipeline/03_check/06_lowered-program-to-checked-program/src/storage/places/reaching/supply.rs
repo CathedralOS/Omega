@@ -193,10 +193,16 @@ impl<'a> Storage<'a> {
                     );
                 }
             }
-            if matches!(
-                row.stored,
-                Stored::ViewPayload | Stored::UnknownPayloadWrite { .. }
-            ) {
+            if matches!(row.stored, Stored::UnknownPayloadWrite { .. })
+                || (matches!(row.stored, Stored::ViewPayload)
+                    && (!matches!(asked, Asked::Contents(_))
+                        || budget.observations == Observations::None
+                        || row.backing.single_place() != Some(&row.destination)
+                        || self
+                            .boundaries
+                            .call_values(index(row.operation.get()))
+                            .is_empty()))
+            {
                 return Ok(Supply::Direct(Reached::Unknown));
             }
             // A window asks only which store a path met last: the one that
@@ -621,10 +627,8 @@ impl<'a> Storage<'a> {
                     .without_identity());
             };
             let reached = match (&row.stored, asked) {
-                (
-                    Stored::MayChange(_) | Stored::ViewPayload | Stored::UnknownPayloadWrite { .. },
-                    _,
-                ) => Reached::Unknown,
+                (Stored::MayChange(_) | Stored::UnknownPayloadWrite { .. }, _) => Reached::Unknown,
+                (Stored::ViewPayload, Asked::Case(..) | Asked::Window { .. }) => Reached::Unknown,
                 (Stored::Vacated, Asked::Contents(_)) => Reached::Unestablished,
                 (Stored::Vacated, Asked::Case(..)) => Reached::Unknown,
                 (Stored::Vacated, Asked::Window { .. }) => {
@@ -730,7 +734,7 @@ impl<'a> Storage<'a> {
                         Reached::Established(beneath.len())
                     }
                 }
-                (Stored::Established, Asked::Contents(leaf)) => {
+                (Stored::Established | Stored::ViewPayload, Asked::Contents(leaf)) => {
                     let lookup = |candidate: &Lineage| -> Checked<Option<ValueId>> {
                         let values = self.boundaries.call_values(index(row.operation.get()));
                         if let Some(place) = self.interned(tables, candidate, concerns)?
@@ -764,7 +768,10 @@ impl<'a> Storage<'a> {
                     // displayed argument place (such as a domain-weakened view).
                     // When that argument uniquely resolves to this exact backing,
                     // the postcondition value supplies the backing's leaf too.
+                    // Never remap `Stored::ViewPayload` through a different
+                    // displayed view (e.g., a non-zero subslice).
                     if named.is_none()
+                        && matches!(row.stored, Stored::Established)
                         && budget.observations != Observations::None
                         && row.backing.single_place().is_some()
                         && row.destination != row.backing.place
@@ -782,7 +789,8 @@ impl<'a> Storage<'a> {
                         } else {
                             supply
                         });
-                    } else if row.backing.place.segments.is_empty()
+                    } else if matches!(row.stored, Stored::Established)
+                        && row.backing.place.segments.is_empty()
                         && matches!(self.root_kind(leaf.root, concerns)?,
                             StructuralPlaceKind::OperationResult { producer, .. }
                                 if producer == row.operation)
