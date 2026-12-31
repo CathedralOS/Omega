@@ -10,6 +10,7 @@ use production/machines/machine_order.omg;
 use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
 use {checked_program}/checked_program_verdict.omg as checked;
 use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
+use {psi_artifact_codec}/publication/declaration_tags.omg as declaration;
 use {psi_artifact_codec}/integer_evidence.omg as facts;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
 use production/values/field_projection.omg as projection;
@@ -3351,7 +3352,7 @@ machine emit_one_param_field_bound(
         true -> true,
         false -> {
             let place: |projection|::Place = |arenas_mod|::local_places_at(arenas, local_slot);
-            match place.id == 0u64 || place.storage == 0u64 {
+            match place.id == 0u64 || place.storage == 0u64 || place.access == |declaration|::ACCESS_WRITE_ONLY_BORROW {
                 true -> true,
                 false ->
                     match bound.is_length {
