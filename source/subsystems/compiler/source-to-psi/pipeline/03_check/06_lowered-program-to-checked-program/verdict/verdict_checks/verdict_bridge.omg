@@ -513,7 +513,31 @@ public machine bridge_apply_wave_slot_hint(
         false -> {
             let slot: u64 = hint.slot;
             match hint.has_range {
-                true -> |cverdict|::set_value_range_slot(verdict_out, slot, hint.range),
+                true -> {
+                    let prev_range: |cverdict|::Interval = |cverdict|::value_range_at(@$verdict_out, slot);
+                    let merged_range: |cverdict|::Interval = match prev_range.known && hint.range.known {
+                        false ->
+                            match prev_range.known && !hint.range.known {
+                                true -> prev_range,
+                                false -> hint.range
+                            },
+                        true -> {
+                            let merged_min: i128 = match hint.range.minimum > prev_range.minimum {
+                                true -> hint.range.minimum,
+                                false -> prev_range.minimum
+                            };
+                            let merged_max: i128 = match hint.range.maximum < prev_range.maximum {
+                                true -> hint.range.maximum,
+                                false -> prev_range.maximum
+                            };
+                            match merged_min <= merged_max {
+                                true -> |cverdict|::Interval { known: true, minimum: merged_min, maximum: merged_max },
+                                false -> prev_range
+                            }
+                        }
+                    };
+                    |cverdict|::set_value_range_slot(verdict_out, slot, merged_range);
+                },
                 false -> {}
             };
             match hint.exact_arithmetic_proved {

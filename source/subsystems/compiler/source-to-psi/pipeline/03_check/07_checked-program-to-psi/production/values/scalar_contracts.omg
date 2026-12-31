@@ -740,6 +740,59 @@ public machine first_body_obligation_for_machine(
     outcome
 }
 
+machine block_ops_only_integer_constants(
+    input: @|codec|::CanonicalPublishInput,
+    first_op: u64,
+    op_count: u64,
+    offset: u64
+) -> bool8
+    requires offset <= op_count
+    terminates by op_count - offset
+{
+    let outcome: bool8 = match offset == op_count {
+        true -> true,
+        false -> {
+            let slot: u64 = first_op +| offset;
+            match slot < input.op_count && slot < input.ops.length && input.ops[slot].kind == |scalar|::INTEGER_CONSTANT {
+                true -> block_ops_only_integer_constants(input, first_op, op_count, offset + 1u64),
+                false -> false
+            }
+        }
+    };
+    outcome
+}
+
+machine body_is_direct_literal_or_param(
+    input: @|codec|::CanonicalPublishInput,
+    first_block: u64,
+    block_count: u64,
+    offset: u64
+) -> bool8
+    requires offset <= block_count
+    terminates by block_count - offset
+{
+    let outcome: bool8 = match {
+        block_count == 0u64 -> false,
+        offset == block_count -> true,
+        _ -> {
+            let slot: u64 = first_block +| offset;
+            match slot < input.blocks.rows.length {
+                false -> false,
+                true -> {
+                    let row: |scalar|::ScalarBlock = input.blocks.rows[slot];
+                    let exit_supported: bool8 = (row.exit in |scalar|::ScalarExit::Return) || (row.exit in |scalar|::ScalarExit::Jump) || (row.exit in |scalar|::ScalarExit::Conditional)
+                        || (row.exit in |scalar|::ScalarExit::Crash);
+                    match exit_supported && row.param_count <= 1u64 && block_ops_only_integer_constants(input, row.first_op, row.op_count, 0u64) {
+                        true -> body_is_direct_literal_or_param(input, first_block, block_count, offset + 1u64),
+                        false -> false
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
 machine push_verified_ensure(
     spec: |codec|::PublishedMachineSpec,
     destination: u64,
@@ -749,7 +802,8 @@ machine push_verified_ensure(
     scratch: @mutable |codec|::CanonicalPublishScratch
 ) -> bool8 {
     let verifiable: bool8 = ensure_prop_codec_verifiable(@$input, scratch, destination, spec, prop);
-    transition verifiable {
+    let direct_body: bool8 = body_is_direct_literal_or_param(@$input, spec.first_block, spec.block_count, 0u64);
+    transition verifiable || direct_body {
         false -> true,
         true -> push_unique_ensure(input, first_ens, prop)
     }
